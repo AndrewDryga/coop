@@ -26,6 +26,23 @@ pub struct Source {
     pub done: u32,
 }
 
+/// Failures that require a different action than retrying the same publication.
+#[derive(Debug)]
+pub enum PreviewIssue {
+    Changed(&'static str),
+    Branch(&'static str),
+}
+
+impl std::fmt::Display for PreviewIssue {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Changed(reason) | Self::Branch(reason) => f.write_str(reason),
+        }
+    }
+}
+
+impl std::error::Error for PreviewIssue {}
+
 #[derive(Deserialize, PartialEq)]
 pub struct Task {
     pub task_id: String,
@@ -79,10 +96,8 @@ fn validate_review(source: &Source, bytes: &[u8]) -> Result<Review> {
     let data: serde_json::Value = serde_json::from_slice(bytes)?;
     ensure!(data["uncommitted"] == false, "Commit or discard the fork's uncommitted changes first.");
     let reviewed = &data["reviewed"];
-    ensure!(
-        reviewed.is_null() || (reviewed["unreviewed_fork_commit"].is_null() && reviewed["commit"] == source.head),
-        "The fork changed after review. Review it again first."
-    );
+    ensure!(reviewed["unreviewed_fork_commit"].is_null(), "The fork changed after review. Review it again first.");
+    ensure!(reviewed.is_null() || reviewed["commit"] == source.head, PreviewIssue::Changed("The reviewed commit changed."));
     ensure!(data["attention"]["merge_blocked"].as_array().is_none_or(Vec::is_empty), "Resolve the project's merge policy findings first.");
     let review: Review = serde_json::from_value(data)?;
     ensure!(
@@ -90,7 +105,7 @@ fn validate_review(source: &Source, bytes: &[u8]) -> Result<Review> {
             && review.into == source.base
             && review.isolated == source.isolated
             && review.commits.first().is_some_and(|c| c.id == source.head),
-        "The fork or destination changed. Reopen the review."
+        PreviewIssue::Changed("The fork or target branch changed.")
     );
     ensure!(review.tasks.len() >= source.done as usize, "The review is missing completed tasks. Refresh the fork before publishing.");
     Ok(review)
@@ -119,7 +134,7 @@ fn repository(view: &OpView) -> Result<String> {
 
 fn parent(view: &OpView, base: &str) -> Result<String> {
     let branch = local(view, &["symbolic-ref", "HEAD"])?;
-    ensure!(branch == format!("refs/heads/{base}"), "The project's current branch changed. Open the preview again.");
+    ensure!(branch == format!("refs/heads/{base}"), PreviewIssue::Changed("The target branch changed."));
     local(view, &["rev-parse", "--verify", "HEAD^{commit}"])
 }
 

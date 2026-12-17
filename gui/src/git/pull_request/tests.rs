@@ -84,7 +84,7 @@ fn stale_or_partial_reviews_and_redirected_pushes_are_refused() {
     reviewed["reviewed"] = json!({"commit":source.head});
     assert!(read(&reviewed).is_ok());
     reviewed["reviewed"]["commit"] = json!("different");
-    assert!(read(&reviewed).is_err());
+    assert!(matches!(read(&reviewed).err().unwrap().downcast_ref::<PreviewIssue>(), Some(PreviewIssue::Changed(_))));
     reviewed["reviewed"] = json!({"commit":source.head,"unreviewed_fork_commit":"new"});
     assert!(read(&reviewed).is_err());
     for key in ["fork", "into", "uncommitted", "commits", "tasks"] {
@@ -108,7 +108,7 @@ fn retry_after_failed_creation_keeps_code_and_evidence_separate() {
     let remote = s.dir.join("remote.git");
     let url = remote.to_str().unwrap();
     let post = s.dir.join("posted.json");
-    let reply = json!({"number":48,"state":"open","base":{"ref":"main"},
+    let reply = json!({"number":48,"state":"open","base":{"ref":"main","sha":draft.parent},
         "head":{"sha":draft.source.head,"ref":draft.branch,"repo":{"full_name":"example/product"}}});
     write_program(&gh, "exit 1");
     assert!(draft.send("Sign in", true, url, &gh).is_err());
@@ -130,8 +130,85 @@ fn retry_after_failed_creation_keeps_code_and_evidence_separate() {
     write_program(&gh, &format!("test \"$6\" != POST || exit 1\necho '[{reply}]'"));
     assert_eq!(draft.send("Sign in", true, url, &gh).unwrap(), 48);
     assert!(!post.exists());
+    let mut merged = reply.clone();
+    merged["base"]["sha"] = json!(draft.source.head);
+    write_program(&gh, &format!("echo '[{merged}]'"));
+    assert!(draft.send("Sign in", true, url, &gh).is_err());
     write_program(&gh, &format!("echo '[{}]'", reply.to_string().replace("open", "closed")));
     assert!(draft.send("Sign in", true, url, &gh).is_err());
+}
+
+#[test]
+fn independent_local_and_remote_commits_do_not_block_the_reviewed_fork() {
+    let s = Scratch::new("pr-base-tips");
+    let (source, doc) = fixture(&s);
+    let repo = Path::new(&source.dir);
+    let remote = s.dir.join("remote.git");
+    let base = s.ok(repo, &["rev-parse", "main"]);
+    s.ok(repo, &["commit", "--allow-empty", "-qm", "Local only"]);
+    let review = validate_review(&source, &serde_json::to_vec(&doc).unwrap()).unwrap();
+    let draft = Draft::from_review(source.clone(), review).unwrap();
+    let gh = s.dir.join("fake-gh");
+    let publish = |tip: &str| {
+        let reply = json!({"number":7,"state":"open","base":{"ref":"main","sha":tip},
+            "head":{"sha":source.head,"ref":draft.branch,"repo":{"full_name":"example/product"}}});
+        write_program(&gh, &format!("if [ \"$6\" = POST ]; then echo '{reply}'; else echo '[]'; fi"));
+        draft.send("Fix login", true, remote.to_str().unwrap(), &gh).unwrap()
+    };
+    assert_eq!(publish(&base), 7);
+    assert_eq!(s.ok(&remote, &["rev-parse", "main"]), base);
+    assert_eq!(s.ok(&remote, &["rev-list", &format!("main..{}", draft.branch)]), source.head);
+
+    // Another developer pushes a commit we have never fetched. Read it only in the preview.
+    s.ok(&remote, &["config", "uploadpack.allowFilter", "true"]);
+    let other = s.ok(&remote, &["commit-tree", "main^{tree}", "-p", "main", "-m", "Remote only"]);
+    s.ok(&remote, &["update-ref", "refs/heads/main", &other]);
+    assert_eq!(publish(&other), 7);
+    assert_eq!(s.ok(repo, &["rev-parse", "main"]), draft.parent);
+    assert!(!s.ok(repo, &["cat-file", "--batch-all-objects", "--batch-check=%(objectname)"]).contains(&other));
+    assert_eq!(s.ok(&remote, &["rev-parse", "main"]), other);
+}
+
+#[test]
+fn unpublished_ancestors_and_already_merged_changes_stop_before_either_push() {
+    let s = Scratch::new("pr-extra");
+    let (mut source, mut doc) = fixture(&s);
+    let repo = Path::new(&source.dir);
+    s.ok(repo, &["commit", "--allow-empty", "-qm", "Private local commit"]);
+    source.head = s.ok(repo, &["commit-tree", "main^{tree}", "-p", "main", "-m", "Fix login"]);
+    doc["commits"][0]["id"] = json!(source.head);
+    let review = validate_review(&source, &serde_json::to_vec(&doc).unwrap()).unwrap();
+    let draft = Draft::from_review(source.clone(), review).unwrap();
+    let remote = s.dir.join("remote.git");
+    let gh = s.dir.join("fake-gh");
+    write_program(&gh, "echo '[]'");
+    let refused = || {
+        let err = draft.send("Fix login", true, remote.to_str().unwrap(), &gh).unwrap_err();
+        assert_eq!(s.ok(&remote, &["for-each-ref", "--format=%(refname)"]), "refs/heads/main");
+        err.downcast::<PreviewIssue>().unwrap()
+    };
+    assert!(matches!(refused(), PreviewIssue::Branch(why) if why.contains("local commits")));
+    s.ok(repo, &["push", "../remote.git", &format!("{}:refs/heads/main", source.head)]);
+    assert!(matches!(refused(), PreviewIssue::Branch(why) if why.contains("already has all")));
+}
+
+#[test]
+fn partial_merge_needs_branch_review_instead_of_repeated_reload() {
+    let s = Scratch::new("pr-partial");
+    let (mut source, mut doc) = fixture(&s);
+    let repo = Path::new(&source.dir);
+    let first = source.head.clone();
+    source.head = s.ok(repo, &["commit-tree", "main^{tree}", "-p", &first, "-m", "Follow up"]);
+    doc["commits"].as_array_mut().unwrap().insert(0, json!({"id":source.head,"subject":"Follow up"}));
+    let review = validate_review(&source, &serde_json::to_vec(&doc).unwrap()).unwrap();
+    s.ok(repo, &["push", "../remote.git", &format!("{first}:refs/heads/main")]);
+    let draft = Draft::from_review(source, review).unwrap();
+    let remote = s.dir.join("remote.git");
+    let gh = s.dir.join("fake-gh");
+    write_program(&gh, "echo '[]'");
+    let err = draft.send("Follow up", true, remote.to_str().unwrap(), &gh).unwrap_err();
+    assert!(matches!(err.downcast::<PreviewIssue>().unwrap(), PreviewIssue::Branch(why) if why.contains("already has some")));
+    assert_eq!(s.ok(&remote, &["for-each-ref", "--format=%(refname)"]), "refs/heads/main");
 }
 
 #[test]

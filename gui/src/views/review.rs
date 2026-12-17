@@ -2683,7 +2683,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
         done: f.done,
     };
     if let Some(form) = shell.pull_request.as_ref().filter(|form| form.matches(&source)) {
-        return super::pull_request::render(shell, form, &source, held("publish").is_some(), cx);
+        return super::pull_request::render(shell, form, &source, held("publish"), cx);
     }
     let (name_a, project_a) = (f.name.clone(), project.name.clone());
     let broken = matches!(standing_of(shell, &project.name, f), "Failed" | "Checks failed");

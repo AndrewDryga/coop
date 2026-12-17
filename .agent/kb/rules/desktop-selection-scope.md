@@ -2,7 +2,7 @@
 name: desktop-selection-scope
 description: keep Git actions and commit drafts within the reviewed selection
 scope: architecture
-sources: [gui/src/views/checkout/history.rs, gui/src/views/checkout/selection.rs, gui/src/views/checkout/composer.rs, gui/src/views/checkout/feed.rs, gui/src/ui.rs, gui/src/git/checkout.rs, gui/src/git/checkout/hunks.rs, gui/src/git/checkout/undo.rs, gui/src/git/checkout/undo/preview.rs, gui/src/views/checkout.rs, gui/src/git/tests.rs, internal/cli/desktop_commit.go, internal/cli/sign.go, gui/src/views/review.rs]
+sources: [gui/src/views/checkout/history.rs, gui/src/views/checkout/selection.rs, gui/src/views/checkout/composer.rs, gui/src/views/checkout/feed.rs, gui/src/ui.rs, gui/src/git/checkout.rs, gui/src/git/checkout/hunks.rs, gui/src/git/checkout/undo.rs, gui/src/git/checkout/undo/preview.rs, gui/src/views/checkout.rs, gui/src/git/tests.rs, internal/cli/desktop_commit.go, internal/cli/sign.go, gui/src/views/review.rs, gui/src/views/pull_request.rs, gui/src/git/pull_request.rs, gui/src/git/pull_request/publish.rs]
 check: none
 updated: 2026-12-16
 ---
@@ -36,7 +36,16 @@ Keep Review signing within the unpushed range. Include unsigned merges,
 preserve parent order and rewrite only commits that need a signature or
 whose parent IDs change. An unsigned count cannot predict a rewrite count.
 
+For fork pull requests, allow independent changes to the target branch
+when the reviewed commits and merge base still match. If the preview
+goes stale, offer Reload preview in place. Keep the edited title and
+screenshot choice and require a fresh click to publish.
+
 ## Changelog
+- 2026-12-16 — The owner hit repeated preview and branch errors when the
+  checkout had unrelated commits. Checked creation, retries, existing
+  pull requests and both code and screenshot uploads. When GitHub would
+  show a different set of commits, direct the user to the branch.
 - 2026-12-16 — The owner hit a refusal when the only unsigned commit was
   a merge. Checked Sign, Sign and push, bulk push, the demo and automatic
   signers. Review uses one explicit signer. The automatic passes still

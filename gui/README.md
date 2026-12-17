@@ -443,8 +443,17 @@ and latest image with changes highlighted in a third image. With numbered
 versions and no original, it compares the last two. Tasks without images
 still appear. With no tasks, the description lists the commits.
 
-Use a GitHub.com origin with push access, sign in with `gh auth login` and
-sync the target branch first. Coop pushes the reviewed commit to a new
+Use a GitHub.com origin with push access and sign in with `gh auth login`.
+Your checkout and GitHub can have different commits on the target branch
+as long as the PR contains the same commits and diff you reviewed.
+If the PR would include other local commits, **Review branch** shows
+what you haven't pushed.
+
+If the fork, tasks or destination change, click **Reload preview**.
+Coop keeps your edited title and screenshot choice. Review the changes
+and click **Create pull request** when you're ready.
+
+Coop pushes the reviewed commit to a new
 `coop/…` branch. **Include screenshots** publishes the previewed images
 on a separate `coop-images/…` branch in the same repository, keeping them
 out of the code diff. Anyone with repository access can see those images.

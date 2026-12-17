@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use gpui::{Context, Div, Entity, FontWeight, ObjectFit, div, img, prelude::*, px};
 
-use crate::git::pull_request::{Draft, Source};
+use crate::git::pull_request::{Draft, PreviewIssue, Source};
 use crate::input::TextInput;
 use crate::theme::{self, DISPLAY};
 use crate::ui::*;
@@ -13,13 +13,17 @@ pub struct Form {
     title: Entity<TextInput>,
     draft: Option<Arc<Draft>>,
     images: bool,
-    error: Option<String>,
+    error: Option<anyhow::Error>,
     result: Option<u64>,
 }
 
 impl Form {
     pub fn matches(&self, target: &Source) -> bool {
         self.source.project == target.project && self.source.fork == target.fork
+    }
+
+    fn issue(&self) -> Option<&PreviewIssue> {
+        self.error.as_ref()?.downcast_ref()
     }
 }
 
@@ -31,21 +35,33 @@ impl Shell {
         self.run_menu = None;
         self.confirm_discard = false;
         self.confirm_merge = false;
+        let previous = self.pull_request.as_ref().filter(|f| f.matches(&source));
+        let images = previous.is_none_or(|f| f.images);
+        let edited = previous.and_then(|f| {
+            let text = f.title.read(cx).text();
+            f.draft.as_ref().map_or(!text.is_empty(), |d| d.title != text).then_some(text)
+        });
+        // A fresh input also identifies the request if an earlier read finishes late.
         let title = cx.new(|cx| TextInput::new("Pull request title", cx));
+        if let Some(text) = &edited {
+            title.update(cx, |input, cx| input.set_text(text, cx));
+        }
         cx.observe(&title, |_, _, cx| cx.notify()).detach();
-        self.pull_request =
-            Some(Form { source: source.clone(), title: title.clone(), draft: None, images: true, error: None, result: None });
+        self.pull_request = Some(Form { source: source.clone(), title: title.clone(), draft: None, images, error: None, result: None });
         cx.spawn(async move |this, cx| {
             let result = cx.background_executor().spawn(async move { Draft::prepare(source) }).await;
             let _ = this.update(cx, |this, cx| {
                 let Some(form) = this.pull_request.as_mut().filter(|f| f.title == title) else { return };
                 match result {
                     Ok(draft) => {
-                        title.update(cx, |input, cx| input.set_text(&draft.title, cx));
+                        if edited.is_none() {
+                            title.update(cx, |input, cx| input.set_text(&draft.title, cx));
+                        }
                         form.draft = Some(Arc::new(draft));
                     }
-                    Err(e) => form.error = Some(format!("{e:#}")),
+                    Err(e) => form.error = Some(e),
                 }
+                this.refresh_pr_source(cx);
                 cx.notify();
             });
         })
@@ -53,11 +69,23 @@ impl Shell {
         cx.notify();
     }
 
+    fn refresh_pr_source(&mut self, cx: &mut Context<Self>) {
+        if let Some(form) = &self.pull_request
+            && matches!(form.issue(), Some(PreviewIssue::Changed(_)))
+        {
+            let source = form.source.clone();
+            self.load_review(&source.project, &source.fork, cx);
+        }
+    }
+
     fn publish_pr(&mut self, cx: &mut Context<Self>) {
         if self.mode != Mode::Live || self.op_running() {
             return;
         }
         let Some(form) = &mut self.pull_request else { return };
+        if form.issue().is_some() {
+            return;
+        }
         let Some(draft) = form.draft.clone() else { return };
         let title = form.title.read(cx).text();
         let images = form.images;
@@ -71,7 +99,10 @@ impl Shell {
                 let active = this.pull_request.as_mut().filter(|form| form.draft.as_ref().is_some_and(|d| Arc::ptr_eq(d, &draft)));
                 match (active, result) {
                     (Some(form), Ok(number)) => form.result = Some(number),
-                    (Some(form), Err(e)) => form.error = Some(format!("{e:#}")),
+                    (Some(form), Err(e)) => {
+                        form.error = Some(e);
+                        this.refresh_pr_source(cx);
+                    }
                     (None, Ok(number)) => this.say(format!("Pull request {}/pull/{number} is on GitHub.", draft.repository), cx),
                     (None, Err(e)) => this.warn(format!("{e:#}"), cx),
                 }
@@ -83,7 +114,7 @@ impl Shell {
     }
 }
 
-pub fn render(shell: &Shell, form: &Form, source: &Source, held: bool, cx: &mut Context<Shell>) -> Div {
+pub fn render(shell: &Shell, form: &Form, source: &Source, held: Option<String>, cx: &mut Context<Shell>) -> Div {
     let close = |label, cx: &mut Context<Shell>| {
         button("close-pr", label, false).on_click(cx.listener(|this, _, _, cx| {
             this.pull_request = None;
@@ -98,9 +129,17 @@ pub fn render(shell: &Shell, form: &Form, source: &Source, held: bool, cx: &mut 
         .gap(px(10.))
         .child(div().font_family(DISPLAY).font_weight(FontWeight::SEMIBOLD).text_size(px(19.)).child("New pull request"))
         .child(div().flex_1().min_w_0().text_color(theme::muted()).clipped(source.fork.clone()));
+    let reload = |cx: &mut Context<Shell>| {
+        let source = source.clone();
+        if let Some(why) = &held {
+            idle_button("reload-pr", "Reload preview", why.clone())
+        } else {
+            button("reload-pr", "Reload preview", true).on_click(cx.listener(move |this, _, _, cx| this.preview_pr(source.clone(), cx)))
+        }
+    };
     let Some(draft) = &form.draft else {
         return pane.child(heading.child(close("Cancel", cx))).child(match &form.error {
-            Some(e) => notice(Tone::Fail, "Could not prepare the pull request", e.clone()),
+            Some(e) => notice(Tone::Warn, "Preview unavailable", format!("{e:#}")).items_center().child(reload(cx)),
             None => div().text_color(theme::muted()).child("Reading tasks and preparing screenshots…"),
         });
     };
@@ -128,7 +167,16 @@ pub fn render(shell: &Shell, form: &Form, source: &Source, held: bool, cx: &mut 
                 ),
         );
     }
-    let stale = form.source != *source;
+    // The review temporarily has no head during its background refresh.
+    let stale = match form.issue() {
+        Some(PreviewIssue::Changed(why)) => Some(*why),
+        _ if !source.head.is_empty() && form.source != *source => Some("The fork changed."),
+        _ => None,
+    };
+    let branch = match form.issue() {
+        Some(PreviewIssue::Branch(why)) => Some(*why),
+        _ => None,
+    };
     let mut body = div()
         .id("pr-preview")
         .flex_1()
@@ -267,18 +315,32 @@ pub fn render(shell: &Shell, form: &Form, source: &Source, held: bool, cx: &mut 
         .pt(px(12.))
         .border_t_1()
         .border_color(theme::rule())
-        .child(div().flex_1().min_w_0().text_color(theme::muted()).text_size(px(12.)).child("Keeps your local fork open."))
+        .child(div().flex_1().min_w_0().text_color(theme::muted()).text_size(px(12.)).child(if let Some(reason) = stale {
+            status(reason, theme::warning())
+        } else if let Some(reason) = branch {
+            div().text_color(theme::body()).child(reason)
+        } else {
+            div().child("Keeps your local fork open.")
+        }))
         .child(close(if shell.publishing_pr { "Hide" } else { "Cancel" }, cx))
         .child(if shell.publishing_pr {
             busy_button("pr-busy", "Publishing")
-        } else if stale || held || form.title.read(cx).text().trim().is_empty() {
-            idle_button("publish-pr", "Create pull request", "Wait for an up-to-date review and enter a title.")
+        } else if stale.is_some() {
+            reload(cx)
+        } else if branch.is_some() {
+            let project = source.project.clone();
+            button("pr-review-base", "Review branch", true).on_click(cx.listener(move |this, _, _, cx| this.open_branch(&project, cx)))
+        } else if let Some(why) = &held {
+            idle_button("publish-pr", "Create pull request", why.clone())
+        } else if form.title.read(cx).text().trim().is_empty() {
+            idle_button("publish-pr", "Create pull request", "Enter a title.")
         } else {
             button("publish-pr", "Create pull request", true).on_click(cx.listener(|this, _, _, cx| this.publish_pr(cx)))
         });
     pane.child(heading)
         .child(body)
-        .when_some(form.error.as_ref(), |d, error| d.child(notice(Tone::Fail, "Could not confirm the pull request", error.clone())))
-        .when(stale, |d| d.child(notice(Tone::Warn, "The fork changed", "Cancel and open a new preview before sharing.")))
+        .when_some(form.error.as_ref().filter(|_| stale.is_none() && branch.is_none()), |d, error| {
+            d.child(notice(Tone::Fail, "Could not confirm the pull request", format!("{error:#}")))
+        })
         .child(footer)
 }

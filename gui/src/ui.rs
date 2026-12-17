@@ -9495,7 +9495,7 @@ impl Shell {
     }
 
     /// Reads `coop fork review` for the open fork and shows it.
-    fn load_review(&mut self, project: &str, name: &str, cx: &mut Context<Self>) {
+    pub(crate) fn load_review(&mut self, project: &str, name: &str, cx: &mut Context<Self>) {
         let want = Landing::Fork { project: project.to_string(), name: name.to_string() };
         self.review_request += 1;
         let request = self.review_request;

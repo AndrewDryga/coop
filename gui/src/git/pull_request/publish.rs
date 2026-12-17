@@ -1,10 +1,10 @@
 //! Publish named objects, never a checkout's HEAD or a fork's local origin.
-use super::{Draft, parent, read_review, repository};
+use super::{Draft, PreviewIssue, parent, read_review, repository};
 use crate::git::{check_alternates, locate, op_view, output_within, pinned, uses_lfs};
 use crate::live;
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -102,14 +102,66 @@ impl Draft {
 
     pub fn publish(&self, title: &str, images: bool) -> Result<u64> {
         let current = op_view(&self.source.dir)?;
-        ensure!(
-            repository(&current)? == self.repository
-                && parent(&current, &self.source.base)? == self.parent
-                && read_review(&self.source)? == self.review,
-            "The fork, tasks or destination changed. Open a new preview."
-        );
+        ensure!(repository(&current)? == self.repository, PreviewIssue::Changed("The GitHub repository changed."));
+        let tip = parent(&current, &self.source.base)?;
+        ensure!(read_review(&self.source)? == self.review, PreviewIssue::Changed("The commits or tasks changed."));
+        self.check_range(&tip, false)?;
         let url = format!("https://github.com/{}.git", self.repository);
         self.send(title, images, &url, &live::find("gh"))
+    }
+
+    // A branch can move independently of the fork. Check what the PR adds,
+    // including its diff base, against the range verified by prepare_objects.
+    fn check_range(&self, tip: &str, remote: bool) -> Result<()> {
+        if tip == self.parent {
+            return Ok(());
+        }
+        let range = format!("{tip}..{}", self.source.head);
+        let limit = format!("--max-count={}", self.review.commits.len() + 1);
+        let ids = self.git_text(&["rev-list", &limit, &range])?;
+        let reviewed: BTreeSet<_> = self.review.commits.iter().map(|c| c.id.as_str()).collect();
+        let actual: BTreeSet<_> = ids.lines().collect();
+        if actual != reviewed {
+            if !remote {
+                bail!(PreviewIssue::Changed("The commits on the target branch changed."));
+            }
+            let reason = if actual.is_empty() {
+                "GitHub already has all the commits in this fork."
+            } else if actual.is_subset(&reviewed) {
+                "GitHub already has some of these commits. Pull the target branch and review the fork again."
+            } else {
+                "This fork depends on local commits. Push them first or rebase the fork."
+            };
+            bail!(PreviewIssue::Branch(reason));
+        }
+        let base = |id: &str| self.git_text(&["merge-base", "--all", id, &self.source.head]);
+        let original = base(&self.parent)?;
+        ensure!(original.lines().count() == 1 && base(tip)? == original, PreviewIssue::Changed("The fork's starting point changed."));
+        Ok(())
+    }
+
+    fn check_remote(&self, url: &str, base: &str, tip: &str) -> Result<()> {
+        ensure!(tip.len() == 40 && tip.bytes().all(|c| c.is_ascii_hexdigit()), "Invalid GitHub branch ID.");
+        if tip != self.parent
+            && !output_within(self.git(&["cat-file", "-e", &format!("{tip}^{{commit}}")]), Duration::from_secs(10))?.status.success()
+        {
+            // Read missing ancestry only into this preview. Never advertise
+            // refs from either private object store during negotiation.
+            let fetch = self.git(&[
+                "-c",
+                "fetch.negotiationAlgorithm=noop",
+                "fetch",
+                "--no-tags",
+                "--no-recurse-submodules",
+                "--no-write-fetch-head",
+                "--filter=tree:0",
+                url,
+                &format!("+{base}:refs/coop/base"),
+            ]);
+            run(fetch, "Could not read the target branch from GitHub.")?;
+            ensure!(self.git_text(&["rev-parse", "refs/coop/base"])? == tip, PreviewIssue::Changed("The GitHub branch changed."));
+        }
+        self.check_range(tip, true)
     }
 
     pub(super) fn send(&self, title: &str, images: bool, url: &str, gh: &Path) -> Result<u64> {
@@ -144,13 +196,16 @@ impl Draft {
                     && pr["base"]["ref"] == self.source.base,
                 "GitHub reports a different head or base. Check the pull request on GitHub."
             );
-            pr["number"].as_u64().context("Missing GitHub pull request number.")
+            let number = pr["number"].as_u64().context("Missing GitHub pull request number.")?;
+            ensure!(pr["state"] == "open", "Pull request #{number} for this commit is already closed or merged.");
+            let tip = pr["base"]["sha"].as_str().context("Missing GitHub base commit.")?;
+            self.check_remote(url, &format!("refs/heads/{}", self.source.base), tip)
+                .map_err(|_| anyhow::anyhow!("Pull request #{number} is open. Check its target branch on GitHub."))?;
+            Ok(number)
         };
         let existing = api(&query, None)?;
         if let Some(pr) = existing.as_array().context("Unexpected GitHub response.")?.first() {
-            let number = matching(pr)?;
-            ensure!(pr["state"] == "open", "Pull request #{number} for this commit is already closed or merged.");
-            return Ok(number);
+            return matching(pr);
         }
         self.push(url, images)?;
         let request = self.view.dir.join("pull.json");
@@ -171,21 +226,22 @@ impl Draft {
         if images && let (Some(branch), Some(sha)) = (self.image_branch(), self.evidence.as_ref()) {
             refs.push((format!("refs/heads/{branch}"), sha));
         }
-        let mut check = self.git(&["ls-remote", "--refs", url, &base]);
-        for (name, _) in &refs {
-            check.arg(name);
-        }
-        let existing = run(check, "Could not read the destination branches. Check GitHub CLI access.")?;
-        let tip = |name: &str| existing.lines().filter_map(|s| s.split_once('\t')).find(|(_, r)| *r == name).map(|(id, _)| id);
-        ensure!(
-            tip(&base) == Some(self.parent.as_str()),
-            "The GitHub base differs from your checkout. Sync the project branch and review again."
-        );
+        let read_refs = || -> Result<BTreeMap<String, String>> {
+            let mut check = self.git(&["ls-remote", "--refs", url, &base]);
+            check.args(refs.iter().map(|(name, _)| name));
+            let existing = run(check, "Could not read the destination branches. Check GitHub CLI access.")?;
+            let tips: BTreeMap<_, _> =
+                existing.lines().filter_map(|s| s.split_once('\t')).map(|(id, r)| (r.to_owned(), id.to_owned())).collect();
+            let target = tips.get(&base).with_context(|| format!("GitHub has no branch named {}.", self.source.base))?;
+            self.check_remote(url, &base, target)?;
+            Ok(tips)
+        };
+        let existing = read_refs()?;
         let mut push = self.git(&["push", "--atomic", "--no-follow-tags"]);
         let mut specs = Vec::new();
-        for (name, sha) in refs {
-            match tip(&name) {
-                Some(old) if old == sha => continue,
+        for (name, sha) in &refs {
+            match existing.get(name) {
+                Some(old) if old == *sha => continue,
                 Some(_) => bail!("{name} already exists at another commit. Nothing was overwritten."),
                 None => {
                     // An explicit empty lease permits creation only, even if
@@ -214,6 +270,10 @@ impl Draft {
         }
         push.arg(url).args(specs);
         run(push, "GitHub did not confirm the push. Check branch permissions and retry.")?;
+        // The base isn't one of the refs protected by our leases. It can
+        // move while Git or LFS uploads the branch.
+        let pushed = read_refs()?;
+        ensure!(refs.iter().all(|(name, sha)| pushed.get(name) == Some(*sha)), "The published branches changed. Check GitHub.");
         Ok(())
     }
 }
