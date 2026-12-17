@@ -32,6 +32,11 @@ Keep the commit provider and model independent of chat, task and review
 preferences. Changing file focus must preserve selected blocks in other files.
 Jump to the file within the continuous diff.
 
+Keep a fork's uncommitted files beside the committed diff in Files changed.
+Hide the switch when the fork is clean. Bind edits to that fork's folder
+and branch and keep its draft, discard history and counts separate from
+the parent checkout.
+
 Keep Review signing within the unpushed range. Include unsigned merges,
 preserve parent order and rewrite only commits that need a signature or
 whose parent IDs change. An unsigned count cannot predict a rewrite count.
@@ -46,6 +51,9 @@ alone must never trigger a fork upload. Send only the objects named
 by new pointers in the reviewed commits.
 
 ## Changelog
+- 2026-12-16 — The owner asked to commit fork edits in Files changed.
+  Checked the project badge, merge refusal, editing, history and navigation
+  from Summary. The fork and parent can both have edits at once.
 - 2026-12-16 — A Rust-only fork hit an LFS error with screenshots enabled.
   Checked the PR code push, image branch, native attachments and retries.
   The ordinary branch push has a separate Git LFS path.

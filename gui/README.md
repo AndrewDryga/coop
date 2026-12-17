@@ -401,6 +401,9 @@ The Review page follows work from a fork to the remote:
      advances to the next unviewed file, then the next outstanding comment. Mark files **Viewed** and send the review separately.
      The wrap button beside **Auto review** wraps long lines onto more rows, so every
      character can be read; the window remembers the choice.
+     When the fork has edits, switch between **Committed** and **Uncommitted**.
+     Stage files or hunks and commit directly to the fork. The review refreshes
+     after the commit. **Project changes** opens the parent checkout separately.
    - **Checks**: what the fork goes through before it lands (below).
    - **Activity**: what this window did to the fork, and the fork's own loop output.
 

@@ -600,7 +600,7 @@ fn line(shell: &mut Shell, row: usize, cx: &mut Context<Shell>) -> AnyElement {
     }
     let (anchor, staged) = preview.line_state(n, r.checked.get(&i));
     let controls = anchor.and_then(|k| selection::hunk(shell, i, preview, k, staged, cx));
-    let can_comment = !r.loading && !shell.checkout_writing && !preview.failed;
+    let can_comment = r.fork.is_none() && !r.loading && !shell.checkout_writing && !preview.failed;
     let line = review::CheckoutLine { staged, can_comment, tools: controls };
     let marked = r.comments.marked(i, &r.snapshot.files[i].path, preview, n);
     let content = review::diff_row(n, &preview.diff.rows, marked, false, false, None, Some(line));

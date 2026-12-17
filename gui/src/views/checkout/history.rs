@@ -65,11 +65,21 @@ impl Shell {
         }
     }
 
+    pub fn open_fork_history(&mut self, cx: &mut Context<Self>) {
+        self.show_fork_edits(true, cx);
+        if let Some(r) = self.checkout.as_mut().filter(|r| r.fork.is_some()) {
+            r.history = Some(History::new());
+        }
+    }
+
     pub fn close_discard_history(&mut self, cx: &mut Context<Self>) -> bool {
         if let Some(r) = &mut self.checkout
             && r.history.is_some()
         {
             r.history = None;
+            if r.fork.is_some() && r.snapshot.files.is_empty() {
+                r.showing_edits = false;
+            }
             cx.notify();
             return true;
         }

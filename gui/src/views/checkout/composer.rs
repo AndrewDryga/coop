@@ -50,7 +50,14 @@ fn wait_for_draft(mut child: Child, request: &Weak<()>) -> std::io::Result<Outpu
     Ok(Output { status, stdout: out, stderr: err })
 }
 
-fn generate(dir: &str, target: String, snapshot: &Snapshot, selection: &Selection, request: &Weak<()>) -> anyhow::Result<String> {
+fn generate(
+    dir: &str,
+    project: &str,
+    target: String,
+    snapshot: &Snapshot,
+    selection: &Selection,
+    request: &Weak<()>,
+) -> anyhow::Result<String> {
     anyhow::ensure!(request.strong_count() > 0, "Cancelled");
     let patch = checkout::draft_patch(dir, snapshot, selection)?;
     let paths: Vec<_> = selection.keys().map(|&i| &snapshot.files[i].path).collect();
@@ -58,7 +65,7 @@ fn generate(dir: &str, target: String, snapshot: &Snapshot, selection: &Selectio
     anyhow::ensure!(request.strong_count() > 0, "Cancelled");
     let mut child = Command::new(live::find("coop"))
         .arg("__desktop-commit-message")
-        .current_dir(dir)
+        .current_dir(project)
         .env("PATH", live::child_path())
         .env("NO_COLOR", "1")
         .env("COOP_NO_UPDATE_CHECK", "1")
@@ -212,6 +219,7 @@ impl Shell {
         let snapshot = r.snapshot.clone();
         let field = r.message.clone();
         let dir = r.dir.clone();
+        let project = r.fork.as_ref().map_or_else(|| dir.clone(), |f| f.parent.clone());
         let request = Arc::downgrade(r.drafting.insert(Arc::new(())));
         r.error = None;
         let demo = self.mode == Mode::Demo;
@@ -222,7 +230,7 @@ impl Shell {
                 cx.background_executor().timer(Duration::from_millis(1800)).await;
                 Ok("Increase the request limit to ten per minute".to_string())
             } else {
-                cx.background_executor().spawn(async move { generate(&dir, target, &snapshot, &selection, &worker) }).await
+                cx.background_executor().spawn(async move { generate(&dir, &project, target, &snapshot, &selection, &worker) }).await
             };
             let _ = this.update(cx, |this, cx| {
                 // An old reply must not end a replacement request.

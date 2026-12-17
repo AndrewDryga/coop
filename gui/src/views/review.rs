@@ -70,7 +70,7 @@ fn row_squares(added: u32, removed: u32) -> bool {
 
 /// Shows a row of the open diff at the top of the Files tab.
 pub fn show_row(shell: &mut Shell, row: usize) {
-    shell.tab = Tab::Files;
+    shell.show_committed_files();
     let files = shell.open_files();
     if let Some(file) = files.iter().find(|f| row >= f.row && row < f.end) {
         shell.folded.insert(file.path.clone(), false);
@@ -80,7 +80,7 @@ pub fn show_row(shell: &mut Shell, row: usize) {
 }
 
 fn has_diff(shell: &Shell, w: &World) -> bool {
-    if shell.page != Page::Review || shell.checkout.is_some() {
+    if shell.page != Page::Review || shell.standalone_checkout().is_some() || shell.fork_edits().is_some() {
         return false;
     }
     (match &shell.landing {
@@ -1220,6 +1220,8 @@ fn review_bar(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                     }))
             })
         })
+        .when(fork && shell.fork_history_available(), |d| d.child(icon_button("fork-history", "clock", "Fork discard history")
+            .on_click(cx.listener(|this, _, _, cx| this.open_fork_history(cx)))))
         // After a review was sent and the fork has new commits: those changes alone, or all of them.
         .when_some(shell.round.as_ref().map(|r| r.1), |d, newer| {
             let on = shell.round_on;
@@ -1718,7 +1720,7 @@ fn files_block(r: &ForkReview, shown: usize, cx: &mut Context<Shell>) -> Div {
                 let row = this.open_rows().and_then(|rows| rows.iter().position(|r| r.kind == RowKind::File && r.text == path));
                 match row {
                     Some(row) => show_row(this, row),
-                    None => this.tab = Tab::Files,
+                    None => this.show_committed_files(),
                 }
                 cx.notify();
             }))
@@ -2051,7 +2053,8 @@ fn checks_tab(
         (_, 1) => (StepState::Attention, flagged[0].0.clone()),
         (_, n) => (StepState::Attention, format!("{n} notes: {}", flagged[0].0)),
     };
-    let uncommitted = f.uncommitted || review.is_some_and(|r| r.uncommitted);
+    let uncommitted =
+        shell.fork_count().and_then(Result::ok).map_or_else(|| f.uncommitted || review.is_some_and(|r| r.uncommitted), |n| n > 0);
     let (left_state, left_says) =
         if uncommitted { (StepState::Attention, FORK_EDITS) } else { (StepState::Passed, "Everything in the fork is committed.") };
 
@@ -2506,7 +2509,7 @@ fn fork_activity(shell: &Shell, w: &World, project: &Project, f: &Fork, _asked: 
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         match (tab, first) {
                                             (Tab::Activity, Some(row)) => show_row(this, row),
-                                            (Tab::Activity, None) => this.tab = Tab::Files,
+                                            (Tab::Activity, None) => this.show_committed_files(),
                                             _ => this.tab = tab,
                                         }
                                         cx.notify();
@@ -2578,10 +2581,11 @@ fn checkout_action(shell: &Shell, project: &str, cx: &mut Context<Shell>) -> Opt
     if shell.mode != Mode::Live {
         return None;
     }
-    let watch = shell.checkout_watch.as_ref().filter(|watch| watch.for_project(project));
+    let watch = shell.parent_watch.as_ref().or(shell.checkout_watch.as_ref()).filter(|watch| watch.for_project(project));
     let count = watch.and_then(|watch| watch.count);
     let name = project.to_owned();
-    let label = "Uncommitted changes";
+    let on_fork = matches!(shell.landing, Some(Landing::Fork { .. }));
+    let label = if on_fork { "Project changes" } else { "Uncommitted changes" };
     let id = "local-changes";
     let changes = match count {
         None => idle_button(id, label, "Checking for changes…"),
@@ -2595,6 +2599,9 @@ fn checkout_action(shell: &Shell, project: &str, cx: &mut Context<Shell>) -> Opt
     // A discard can clean the last file. Keep its recovery route available
     // after navigating back without re-enabling the changes button.
     let undo = count == Some(Ok(0)) && watch.is_some_and(|w| !w.history.is_empty());
+    if on_fork && !undo && matches!(count, None | Some(Ok(0))) {
+        return None;
+    }
     let name = project.to_owned();
     Some(div().flex().flex_none().items_center().gap(px(8.)).child(changes).when(undo, |d| {
         d.child(button("open-undo", "Discard history", false).on_click(cx.listener(move |this, _, _, cx| this.open_discard_history(&name, cx))))
@@ -2957,6 +2964,10 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
         });
 
     let files = review.as_ref().map(|r| r.diff.files).unwrap_or(0);
+    let count = shell.fork_count();
+    let dirty = count.and_then(Result::ok).map_or_else(|| f.uncommitted || review.as_ref().is_some_and(|r| r.uncommitted), |n| n > 0);
+    let edits = shell.fork_edits();
+    let show_local = shell.mode == Mode::Live && (dirty || edits.is_some() || count == Some(Err(())));
     let ran = run_read(shell, &project.name, f);
     let check_mark = match &ran {
         Some(r) if r.exit.is_none() => Mark::Busy,
@@ -2966,7 +2977,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
         None if checks_changed(f, &head, None) => Mark::Dot(theme::warning()),
         None if f.last_checks.as_ref().is_some_and(|l| !l.passed) => Mark::Dot(theme::danger()),
         // A check that reads the fork asks for a look even when the run passed or never ran.
-        _ if f.uncommitted || review.as_ref().is_some_and(|r| r.uncommitted || !r.warnings.is_empty()) => Mark::Dot(theme::warning()),
+        _ if dirty || review.as_ref().is_some_and(|r| !r.warnings.is_empty()) => Mark::Dot(theme::warning()),
         Some(r) if r.read.gate == StepState::Passed => Mark::Dot(theme::success()),
         None if f.last_checks.as_ref().is_some_and(|l| l.passed) => Mark::Dot(theme::success()),
         _ => Mark::None,
@@ -2977,7 +2988,11 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
         vec![
             (Tab::Summary, "Summary".into(), Mark::None),
             (Tab::Checks, "Checks".into(), check_mark),
-            (Tab::Files, if files > 0 { format!("Files changed  {files}") } else { "Files changed".into() }, Mark::None),
+            (
+                Tab::Files,
+                if files > 0 && !show_local { format!("Files changed  {files}") } else { "Files changed".into() },
+                if show_local { Mark::Dot(theme::amber()) } else { Mark::None },
+            ),
             (Tab::Activity, "Conversation".into(), if thread.as_ref().is_some_and(|t| t.busy()) { Mark::Busy } else { Mark::None }),
             (Tab::Output, "Loop output".into(), if shell.fork_loop_runs(&project.name, f) { Mark::Busy } else { Mark::None }),
         ],
@@ -3007,20 +3022,21 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
         (Tab::Summary, Some(r)) => shell.rows_shown("fork-summary", ROWS_PAGE, r.commits.len() + r.files.len()),
         _ => 0,
     };
-    let body = match (shell.tab, &review) {
-        (Tab::Activity, _) => fork_activity(shell, w, project, f, asked, cx),
-        (Tab::Output, _) => fork_output(shell, w, project, f, cx),
-        (Tab::Checks, r) => checks_tab(shell, project, f, r.as_deref(), &into, looping, cx),
-        (_, None) => blank("Reading the fork…", ""),
-        (_, Some(r)) if !r.failed.is_empty() => fork_unread(project, f, &r.failed, cx),
-        (Tab::Files, Some(r)) => well().child(review_bar(shell, w, cx)).child(diff_list(
+    let body = match (shell.tab, &review, edits) {
+        (Tab::Files, _, Some(local)) => super::checkout::render(shell, local, w, cx),
+        (Tab::Activity, _, _) => fork_activity(shell, w, project, f, asked, cx),
+        (Tab::Output, _, _) => fork_output(shell, w, project, f, cx),
+        (Tab::Checks, r, _) => checks_tab(shell, project, f, r.as_deref(), &into, looping, cx),
+        (_, None, _) => blank("Reading the fork…", ""),
+        (_, Some(r), _) if !r.failed.is_empty() => fork_unread(project, f, &r.failed, cx),
+        (Tab::Files, Some(r), _) => well().child(review_bar(shell, w, cx)).child(diff_list(
             shell,
             shell.open_rows().unwrap_or_else(|| r.diff.rows.clone()),
             &project.name,
             editor,
             cx,
         )),
-        (Tab::Summary, Some(r)) => div().flex_1().min_h_0().flex().flex_col().child(
+        (Tab::Summary, Some(r), _) => div().flex_1().min_h_0().flex().flex_col().child(
             div()
                 .id("fork-summary")
                 .flex_1()
@@ -3064,8 +3080,16 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
                         )
                     })
                 })
-                .when(f.uncommitted || r.uncommitted, |d| {
-                    d.child(callout(theme::warning(), "This fork has uncommitted changes".into(), FORK_EDITS.into()))
+                .when(dirty, |d| {
+                    d.child(callout(theme::warning(), "This fork has uncommitted changes".into(), FORK_EDITS.into()).items_center().when(
+                        show_local,
+                        |d| {
+                            d.child(
+                                button("fork-edits", "Review changes", false)
+                                    .on_click(cx.listener(|this, _, _, cx| this.show_fork_edits(true, cx))),
+                            )
+                        },
+                    ))
                 })
                 .children(r.warnings.iter().enumerate().map(|(i, (title, text))| {
                     // Each warning leads to the Checks tab, which lists it with its state and what
@@ -3136,7 +3160,21 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
                 .scrolled(&shell.scroll("fork-summary")),
         ),
     };
-    div().flex_1().min_w_0().h_full().flex().flex_col().child(header).child(bar).children(breakdown).child(body)
+    let switch = (shell.tab == Tab::Files && show_local).then(|| {
+        let label = count.and_then(Result::ok).map_or_else(|| "Uncommitted".into(), |n| format!("Uncommitted  {n}"));
+        div().mx(px(20.)).mb(px(12.)).flex_none().flex().child(
+            segmented()
+                .child(
+                    segment("fork-committed", format!("Committed  {files}"), edits.is_none(), true)
+                        .on_click(cx.listener(|this, _, _, cx| this.show_fork_edits(false, cx))),
+                )
+                .child(
+                    segment("fork-uncommitted", label, edits.is_some(), false)
+                        .on_click(cx.listener(|this, _, _, cx| this.show_fork_edits(true, cx))),
+                ),
+        )
+    });
+    div().flex_1().min_w_0().h_full().flex().flex_col().child(header).child(bar).children(breakdown).children(switch).child(body)
 }
 
 /// Where a worktree stands, in a few words: what removing it would lose comes first.
@@ -3873,7 +3911,7 @@ pub fn has_list(w: &World, scope: &Scope) -> bool {
 }
 
 pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoElement {
-    if let Some(review) = &shell.checkout {
+    if let Some(review) = shell.standalone_checkout() {
         return super::checkout::render(shell, review, w, cx).into_any_element();
     }
     let projects: Vec<&Project> = w.projects.iter().filter(|p| shell.scope.has_project(&p.name)).collect();

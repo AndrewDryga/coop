@@ -789,6 +789,7 @@ pub struct Shell {
     pub landing: Option<Landing>,
     pub checkout: Option<views::checkout::Review>,
     pub checkout_notes: HashMap<(String, String), views::checkout::Comments>,
+    pub parent_watch: Option<views::checkout::Watch>,
     pub checkout_watch: Option<views::checkout::Watch>,
     pub checkout_writing: bool,
     pub review: Option<Arc<ForkReview>>,
@@ -1596,6 +1597,7 @@ impl Shell {
             review_as_new: false,
             checkout: None,
             checkout_notes: HashMap::new(),
+            parent_watch: None,
             checkout_watch: None,
             checkout_writing: false,
             landing: None,
@@ -1828,7 +1830,7 @@ impl Shell {
             cx.notify();
             return;
         }
-        if self.page == Page::Review && self.checkout.is_some() {
+        if self.page == Page::Review && self.standalone_checkout().is_some() {
             self.leave_checkout(cx);
             return;
         }
@@ -12059,7 +12061,7 @@ impl Shell {
         } else if self.page == Page::Review && self.pull_request.is_some() {
             self.pull_request = None;
             cx.notify();
-        } else if self.page == Page::Review && self.checkout.is_some() {
+        } else if self.page == Page::Review && self.standalone_checkout().is_some() {
             if !self.close_discard_history(cx) {
                 self.leave_checkout(cx)
             }
@@ -12987,7 +12989,7 @@ impl Shell {
 
     /// `side` is the width of an open side panel, which lies over the header's right end.
     fn header(&self, side: f32, cx: &mut Context<Self>) -> impl IntoElement {
-        let checkout = self.checkout.as_ref().filter(|_| self.page == Page::Review);
+        let checkout = self.standalone_checkout().filter(|_| self.page == Page::Review);
         let detail = if checkout.is_some() { Some("Uncommitted changes") } else { self.showing_activity().then_some("Blocked activity") };
         // How far the page under the title is scrolled. A line fades in under the title over the
         // first few pixels, so what scrolls up has an edge to go under, and at the top there is none.
@@ -13023,9 +13025,14 @@ impl Shell {
                     .items_center()
                     .gap(px(4.))
                     .child(
-                        icon_button_if("nav-back", "left", "Back  ⌘[", self.checkout.is_some() || self.pull_request.is_some() || !self.back.is_empty())
-                            .size(px(26.))
-                            .on_click(cx.listener(|this, _, _, cx| this.go_back(cx))),
+                        icon_button_if(
+                            "nav-back",
+                            "left",
+                            "Back  ⌘[",
+                            self.standalone_checkout().is_some() || self.pull_request.is_some() || !self.back.is_empty(),
+                        )
+                        .size(px(26.))
+                        .on_click(cx.listener(|this, _, _, cx| this.go_back(cx))),
                     )
                     .child(
                         icon_button_if("nav-forward", "right", "Forward  ⌘]", !self.forward.is_empty())
@@ -13033,7 +13040,7 @@ impl Shell {
                             .on_click(cx.listener(|this, _, _, cx| this.go_forward(cx))),
                     )
                     // Review is the page with a list beside what is open; this hides the list.
-                    .when(self.page == Page::Review && self.checkout.is_none(), |d| {
+                    .when(self.page == Page::Review && self.standalone_checkout().is_none(), |d| {
                         d.child(
                             icon_button("nav-list", "sidebar", if self.wide_diff { "Show the list  ⌘\\" } else { "Hide the list  ⌘\\" })
                                 .size(px(26.))
@@ -13280,7 +13287,7 @@ impl Render for Shell {
             // as the side panels of Tasks and Network do, instead of starting under the title.
             .when(
                 self.page == Page::Review
-                    && self.checkout.is_none()
+                    && self.standalone_checkout().is_none()
                     && !onboarding
                     && !views::review::wide(self, w)
                     && views::review::has_list(w, &self.scope),

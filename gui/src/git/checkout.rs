@@ -375,6 +375,41 @@ fn local(view: &OpView, args: &[&str]) -> Command {
     cmd
 }
 
+// A loop in the parent can reserve a fork without appearing in the
+// fork's own checkout status. Resolve the workspace again before writing.
+pub fn verify_fork(parent: &str, name: &str, dir: &str, branch: &str, isolated: bool, checked_out: &str) -> Result<()> {
+    let args = ["coop", "fork", "ls", "--json"].map(String::from);
+    let out = crate::ui::run_coop(&args, parent)?;
+    ensure!(out.status.success(), "Could not verify the fork.");
+    let listing: serde_json::Value = serde_json::from_slice(&out.stdout)?;
+    validate_fork(&listing, parent, name, dir, branch, isolated, checked_out)
+}
+
+pub(super) fn validate_fork(
+    listing: &serde_json::Value,
+    parent: &str,
+    name: &str,
+    dir: &str,
+    branch: &str,
+    isolated: bool,
+    checked_out: &str,
+) -> Result<()> {
+    let workspaces = listing["workspaces"].as_array().context("Could not verify the fork.")?;
+    let fork = crate::live::forks_from(workspaces).into_iter().find(|f| f.name == name).context("The fork is no longer available.")?;
+    ensure!(
+        !branch.is_empty()
+            && branch == name
+            && checked_out.strip_prefix("refs/heads/") == Some(branch)
+            && fork.branch == branch
+            && fork.isolated == isolated
+            && fork.path == dir
+            && !super::same_file(Path::new(parent), Path::new(dir)),
+        "The fork changed. Review its changes again."
+    );
+    ensure!(!fork.in_use() && !fork.state.is_empty(), "Wait for the fork to be idle.");
+    Ok(())
+}
+
 fn ensure_idle(dir: &str) -> Result<()> {
     let mut result = crate::ui::run_coop(&["coop".into(), "__desktop-checkout-status".into()], dir)?;
     // An unbundled development build can have an older coop on PATH.

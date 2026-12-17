@@ -770,6 +770,7 @@ fn main() {
                         }
                     }
                     ("autoreview", _) => shell.first_read(cx),
+                    ("fork-edits", _) => shell.show_fork_edits(true, cx),
                     // Fetch and rebase, as Shipped's header presses it. It pulls for real in every
                     // project in view, so give it scratch projects.
                     ("pull", _) => shell.fetch_and_rebase(cx),

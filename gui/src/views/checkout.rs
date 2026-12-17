@@ -1,4 +1,4 @@
-//! Review local changes without changing the fork or its review draft.
+//! Shared working tree review for a project or its selected fork.
 use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, atomic::Ordering};
 use std::time::Duration;
@@ -22,8 +22,24 @@ mod history;
 mod selection;
 
 // Dropping the foreground task also drops the native subscription. There is
-// only one per window, even when the project picker shows every project.
+// one checkout to inspect and, on a fork, a separate parent badge.
+#[derive(Clone, PartialEq)]
+struct ForkTarget {
+    parent: String,
+    name: String,
+    branch: String,
+    isolated: bool,
+}
+
+impl ForkTarget {
+    fn resolve(p: &crate::model::Project, name: &str) -> Option<(Self, String)> {
+        let f = p.forks.iter().find(|f| f.name == name && !f.path.is_empty() && f.path != p.path)?;
+        Some((Self { parent: p.path.clone(), name: f.name.clone(), branch: f.branch.clone(), isolated: f.isolated }, f.path.clone()))
+    }
+}
+
 pub struct Watch {
+    fork: Option<ForkTarget>,
     project: String,
     dir: String,
     open: bool,
@@ -36,7 +52,7 @@ pub struct Watch {
 
 impl Watch {
     pub(super) fn for_project(&self, name: &str) -> bool {
-        self.project == name
+        self.fork.is_none() && self.project == name
     }
 }
 
@@ -66,6 +82,8 @@ struct RemovedHunk {
 type DemoHunks = HashMap<String, Vec<&'static str>>;
 
 pub struct Review {
+    fork: Option<ForkTarget>,
+    showing_edits: bool,
     project: String,
     dir: String,
     filter: Entity<TextInput>,
@@ -149,28 +167,88 @@ fn reconcile(old: &Snapshot, new: &Snapshot, checked: &mut Selection, highlights
 }
 
 impl Shell {
-    pub fn sync_checkout_watch(&mut self, w: &World, cx: &mut Context<Self>) {
-        if self.mode != Mode::Live || self.page != Page::Review {
-            self.checkout_watch = None;
-            return;
+    pub fn standalone_checkout(&self) -> Option<&Review> {
+        self.checkout.as_ref().filter(|r| r.fork.is_none())
+    }
+
+    pub(super) fn fork_edits(&self) -> Option<&Review> {
+        self.checkout.as_ref().filter(|r| r.fork.is_some() && r.showing_edits && self.tab == Tab::Files)
+    }
+
+    pub(super) fn fork_count(&self) -> Option<Result<usize, ()>> {
+        self.checkout_watch.as_ref().filter(|w| w.fork.is_some()).and_then(|w| w.count)
+    }
+
+    pub fn show_committed_files(&mut self) {
+        self.tab = Tab::Files;
+        if let Some(r) = &mut self.checkout {
+            r.showing_edits = false;
         }
-        let target = self.checkout.as_ref().map(|r| (&r.project, &r.dir)).or_else(|| {
-            let name = self.landing.as_ref().map(Landing::project).or(self.scope.project.as_deref())?;
-            w.project(name).map(|p| (&p.name, &p.path))
-        });
-        let Some((project, dir)) = target else {
+    }
+
+    pub(super) fn fork_history_available(&self) -> bool {
+        self.checkout_watch.as_ref().is_some_and(|w| w.fork.is_some() && w.count == Some(Ok(0)) && !w.history.is_empty())
+    }
+
+    pub fn show_fork_edits(&mut self, show: bool, cx: &mut Context<Self>) {
+        self.tab = Tab::Files;
+        self.selecting = None;
+        if let Some(r) = self.checkout.as_mut().filter(|r| r.fork.is_some()) {
+            r.showing_edits = show;
+        } else if show
+            && self.mode == Mode::Live
+            && let Some(Landing::Fork { project, name }) = self.landing.clone()
+        {
+            let target = {
+                let w = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+                w.project(&project).and_then(|p| ForkTarget::resolve(p, &name))
+            };
+            if let Some((target, path)) = target {
+                self.open_checkout_at(&project, path, Some(target), cx);
+            }
+        }
+        cx.notify();
+    }
+
+    pub fn sync_checkout_watch(&mut self, w: &World, cx: &mut Context<Self>) {
+        let name = self
+            .standalone_checkout()
+            .map(|r| r.project.as_str())
+            .or_else(|| self.landing.as_ref().map(Landing::project))
+            .or(self.scope.project.as_deref());
+        let Some(p) = name.and_then(|name| w.project(name)).filter(|_| self.mode == Mode::Live && self.page == Page::Review) else {
             self.checkout_watch = None;
+            self.parent_watch = None;
             return;
         };
-        let open = self.checkout.is_some();
-        let full_history = self.checkout.as_ref().is_some_and(|r| r.history.is_some());
-        let previous = self.checkout_watch.as_ref().filter(|watch| &watch.project == project && &watch.dir == dir);
+        let fork = match &self.landing {
+            Some(Landing::Fork { name, .. }) if self.standalone_checkout().is_none() => ForkTarget::resolve(p, name),
+            _ => None,
+        };
+        let (target, dir) = fork.unzip();
+        let dir = dir.as_ref().unwrap_or(&p.path);
+        if self.checkout.as_ref().is_some_and(|r| r.fork != target || &r.dir != dir || r.project != p.name) {
+            self.stash_checkout_notes();
+        }
+        if target.is_some() {
+            self.watch_tree(&p.name, &p.path, None, true, cx);
+        } else {
+            self.parent_watch = None;
+        }
+        self.watch_tree(&p.name, dir, target, false, cx);
+    }
+
+    fn watch_tree(&mut self, project: &str, dir: &str, fork: Option<ForkTarget>, parent: bool, cx: &mut Context<Self>) {
+        let open = !parent && self.checkout.is_some();
+        let full_history = open && self.checkout.as_ref().is_some_and(|r| r.history.is_some());
+        let slot = if parent { &self.parent_watch } else { &self.checkout_watch };
+        let previous = slot.as_ref().filter(|watch| watch.project == project && watch.dir == dir && watch.fork == fork);
         if previous.is_some_and(|watch| watch.open == open && watch.full_history == full_history) {
             return;
         }
         let count = previous.and_then(|watch| watch.count);
-        let path = dir.clone();
-        let mut previews = self.checkout.as_ref().map(|r| r.feed.cache(r.snapshot.clone())).unwrap_or_default();
+        let path = dir.to_owned();
+        let mut previews = self.checkout.as_ref().filter(|_| open).map(|r| r.feed.cache(r.snapshot.clone())).unwrap_or_default();
         let task = cx.spawn(async move |this, cx| {
             let executor = cx.background_executor().clone();
             let (updates, results) = async_channel::bounded(1);
@@ -217,11 +295,12 @@ impl Shell {
             while let Ok((result, slots, history)) = results.recv().await {
                 if this
                     .update(cx, |shell, cx| {
-                        if let Some(watch) = &mut shell.checkout_watch
-                            && !shell.checkout_writing
-                            && watch.open == shell.checkout.is_some()
+                        let slot = if parent { &mut shell.parent_watch } else { &mut shell.checkout_watch };
+                        if let Some(watch) = slot
+                            && (parent || (!shell.checkout_writing && watch.open == shell.checkout.is_some()))
                         {
-                            if !watch.history_loaded
+                            if open
+                                && !watch.history_loaded
                                 && let Some(history) = shell.checkout.as_mut().and_then(|r| r.history.as_mut())
                             {
                                 // A new watch can put a different receipt at the same position.
@@ -229,7 +308,7 @@ impl Shell {
                             }
                             watch.history = history;
                             watch.history_loaded = true;
-                            shell.update_checkout(result, slots, cx);
+                            shell.update_checkout(parent, result, slots, cx);
                         }
                     })
                     .is_err()
@@ -238,9 +317,11 @@ impl Shell {
                 }
             }
         });
-        self.checkout_watch = Some(Watch {
-            project: project.clone(),
-            dir: dir.clone(),
+        let slot = if parent { &mut self.parent_watch } else { &mut self.checkout_watch };
+        *slot = Some(Watch {
+            fork,
+            project: project.to_owned(),
+            dir: dir.to_owned(),
             open,
             count,
             history: Vec::new(),
@@ -250,10 +331,13 @@ impl Shell {
         });
     }
 
-    fn update_checkout(&mut self, result: anyhow::Result<Arc<Snapshot>>, slots: Vec<feed::Slot>, cx: &mut Context<Self>) {
-        let Some(watch) = &mut self.checkout_watch else { return };
+    fn update_checkout(&mut self, parent: bool, result: anyhow::Result<Arc<Snapshot>>, slots: Vec<feed::Slot>, cx: &mut Context<Self>) {
+        let slot = if parent { &mut self.parent_watch } else { &mut self.checkout_watch };
+        let Some(watch) = slot else { return };
         watch.count = Some(result.as_ref().map(|data| data.files.len()).map_err(|_| ()));
-        if let Ok(data) = &result {
+        if watch.fork.is_none()
+            && let Ok(data) = &result
+        {
             for op in self.check_runs.values().filter(|op| op.kind == OpKind::Merge && op.project == watch.project) {
                 if let Ok(mut state) = op.state.lock()
                     && state.exit == Some(MERGE_CHECKOUT_CHANGED)
@@ -264,11 +348,21 @@ impl Shell {
             }
         }
         cx.notify();
+        if !watch.open {
+            return;
+        }
         let Some(r) = self.checkout.as_mut() else { return };
         if (self.run_menu == Some(selection::MENU) && !result.as_ref().is_ok_and(|data| &r.snapshot == data))
             || (self.run_menu == Some(composer::MENU) && !result.as_ref().is_ok_and(|data| !data.files.is_empty()))
         {
             self.run_menu = None;
+        }
+        if r.fork.is_some() && r.history.is_none() && result.as_ref().is_ok_and(|data| data.files.is_empty()) {
+            if r.message.read(cx).text().is_empty() {
+                self.checkout = None;
+                return;
+            }
+            r.showing_edits = false;
         }
         r.discarding.clear();
         r.loading = false;
@@ -383,6 +477,10 @@ impl Shell {
                 None => return self.warn("Checkout unavailable.", cx),
             },
         };
+        self.open_checkout_at(project, dir, None, cx);
+    }
+
+    fn open_checkout_at(&mut self, project: &str, dir: String, fork: Option<ForkTarget>, cx: &mut Context<Self>) {
         self.dismiss_transient_controls();
         let filter = cx.new(|cx| TextInput::new("Filter files", cx).bare());
         let message = cx.new(|cx| TextInput::new("Describe what changed and why", cx).area().bare().low());
@@ -391,6 +489,8 @@ impl Shell {
         cx.observe(&filter, |this, _, cx| this.follow_checkout_filter(false, cx)).detach();
         cx.observe(&message, |_, _, cx| cx.notify()).detach();
         self.checkout = Some(Review {
+            fork,
+            showing_edits: true,
             project: project.to_owned(),
             dir,
             filter,
@@ -478,7 +578,7 @@ impl Shell {
         let Some(r) = &self.checkout else { return };
         if r.loading
             || self.pulling.contains(&r.project)
-            || (self.mode == Mode::Live && self.project_path(&r.project).as_deref() != Some(&r.dir))
+            || (self.mode == Mode::Live && self.project_path(&r.project).as_ref() != Some(r.fork.as_ref().map_or(&r.dir, |f| &f.parent)))
         {
             return;
         }
@@ -510,6 +610,13 @@ impl Shell {
             self.edit_demo_checkout(selected, commit, restore, cx);
             return;
         }
+        if let Some(f) = &r.fork
+            && (self.fork_agent_alive(&r.project, &f.name)
+                || !matches!(&self.landing, Some(Landing::Fork { project, name }) if *project == r.project && *name == f.name))
+        {
+            return self.warn("Wait for the fork to be idle and review its changes again.", cx);
+        }
+        let fork = r.fork.clone();
         let (dir, ticket) = (r.dir.clone(), r.snapshot.clone());
         let restoring_hunk = r.removed.as_ref().is_some_and(|h| Some(&h.target) == restore.as_ref());
         let in_place = !commit;
@@ -531,6 +638,9 @@ impl Shell {
             let result = cx
                 .background_executor()
                 .spawn(async move {
+                    if let Some(f) = &fork {
+                        checkout::verify_fork(&f.parent, &f.name, &dir, &f.branch, f.isolated, &snapshot.branch)?;
+                    }
                     if let Some(selected) = selected {
                         checkout::apply(&dir, &snapshot, &selected, message.as_deref())
                             .map(|receipt| receipt.map(|receipt| (selected, Some(receipt))))
@@ -566,6 +676,9 @@ impl Shell {
                                 && commit
                             {
                                 r.message.update(cx, |field, cx| field.set_text("", cx));
+                                if let Some(f) = &r.fork {
+                                    this.load_review(&r.project.clone(), &f.name.clone(), cx);
+                                }
                             }
                             this.reload_checkout(cx);
                         }
@@ -821,7 +934,18 @@ fn actions(shell: &Shell, r: &Review, w: &World, cx: &mut Context<Shell>) -> Div
     if shell.checkout_writing && !r.loading {
         return row.child(busy_button("checkout-writing", "Updating checkout"));
     }
-    if w.project(&r.project).is_some_and(|p| p.background_loop == Some(true))
+    if let Some(fork) = &r.fork {
+        if !r.loading && r.snapshot.branch.strip_prefix("refs/heads/") != Some(&fork.name) {
+            return row.child(
+                notice(Tone::Warn, "Different branch checked out", format!("Switch the fork back to {} to commit.", fork.name)).flex_1(),
+            );
+        }
+        if shell.fork_agent_alive(&r.project, &fork.name)
+            || !w.project(&r.project).is_some_and(|p| p.forks.iter().any(|f| f.path == r.dir && f.name == fork.name && !f.in_use()))
+        {
+            return row.child(notice(Tone::Warn, "Fork in use", "Wait for the agent to finish before committing.").flex_1());
+        }
+    } else if w.project(&r.project).is_some_and(|p| p.background_loop == Some(true))
         || w.runs.iter().any(|run| run.project == r.project && run.kind == RunKind::Loop)
     {
         return row.child(notice(Tone::Warn, "Loop running", "You can review files while it finishes.").flex_1());
@@ -831,7 +955,7 @@ fn actions(shell: &Shell, r: &Review, w: &World, cx: &mut Context<Shell>) -> Div
 }
 
 pub fn render(shell: &Shell, r: &Review, w: &World, cx: &mut Context<Shell>) -> Div {
-    let mut page = div().flex_1().min_h_0().px(px(28.)).pb(px(16.)).flex().flex_col().gap(px(12.));
+    let mut page = div().flex_1().min_h_0().px(px(if r.fork.is_some() { 20. } else { 28. })).pb(px(16.)).flex().flex_col().gap(px(12.));
     if let Some(e) = &r.read_error {
         return page.child(notice(Tone::Fail, "Could not read changes", SharedString::from(e.clone()))).children(comments::tray(r, cx));
     }
