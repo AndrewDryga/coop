@@ -271,9 +271,9 @@ fn row(cols: Columns, shell: &Shell, w: &World, b: &BoxStat, place: Place, cx: &
         .border_color(theme::rule())
         .when(server, |d| d.tooltip(tip(b.container.clone())))
         .when(!server && cols.compact() && b.label != b.container, |d| d.tooltip(tip(b.name.clone())))
-        .when(nested, |d| d.bg(theme::white(0.015)))
-        .when(on, |d| d.bg(theme::white(0.05)))
-        .when(!on, |d| d.hover(|s| s.bg(theme::white(0.025))))
+        .when(nested, |d| d.bg(theme::white(0.015))) // wash: a box nested under another, a step off the page
+        .when(on, |d| d.bg(theme::wash_selected()))
+        .when(!on, |d| d.hover(|s| s.bg(theme::wash_hover())))
         .on_click(cx.listener(move |this, _, _, cx| {
             if total {
                 if !this.box_open.remove(&container) {
@@ -390,8 +390,8 @@ fn row(cols: Columns, shell: &Shell, w: &World, b: &BoxStat, place: Place, cx: &
                             action(SharedString::from(format!("ports-{}", b.container)))
                                 .px(px(theme::SPACE_6))
                                 .rounded(px(theme::RADIUS_6))
-                                .bg(theme::white(if open { 0.14 } else { 0.08 }))
-                                .hover(|s| s.bg(theme::white(0.14)))
+                                .bg(if open { theme::wash_control_hover() } else { theme::fill_control() })
+                                .hover(|s| s.bg(theme::wash_control_hover()))
                                 .font_family(MONO)
                                 .text_size(px(theme::TEXT_XS))
                                 .text_color(theme::body())
@@ -617,7 +617,7 @@ fn group_row() -> Div {
         .flex()
         .items_center()
         .gap(px(theme::SPACE_8))
-        .bg(theme::white(0.02))
+        .bg(theme::white(0.02)) // wash: a group header's band
         .border_b_1()
         .border_color(theme::rule())
 }
@@ -636,7 +636,7 @@ fn log_panel(shell: &Shell, tail: &LogTail, cx: &mut Context<Shell>) -> Div {
         .flex_col()
         .bg(theme::rail())
         .border_t_1()
-        .border_color(theme::white(0.10))
+        .border_color(theme::ring())
         .child(
             div()
                 .flex_none()
@@ -986,7 +986,7 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
         let open = shell.show_helpers;
         rows.push(
             interactive(group_row().id("helpers"))
-                .hover(|s| s.bg(theme::white(0.04)))
+                .hover(|s| s.bg(theme::wash_hover()))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.show_helpers = !this.show_helpers;
                     cx.notify();
