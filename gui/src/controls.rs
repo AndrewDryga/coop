@@ -474,9 +474,9 @@ pub fn text_field(field: &gpui::Entity<crate::input::TextInput>) -> Div {
         .flex_none()
         .items_center()
         .rounded(px(8.))
-        .bg(theme::white(0.04))
+        .bg(theme::wash_hover())
         .border_1()
-        .border_color(crate::input::frame(field, theme::white(0.08)))
+        .border_color(crate::input::frame(field, theme::ring()))
         .child(div().flex_1().min_w_0().child(field.clone()))
 }
 
