@@ -615,9 +615,10 @@ fn build_projects(parts: &mut Parts, w: &mut World, now: SystemTime, history: bo
         // of the task list made again at every publish.
         let due = |t: &Task| t.more.not_before.is_some_and(|at| at <= now);
         if p.project.tasks.iter().any(due) {
+            let titles: HashMap<String, String> = p.project.tasks.iter().map(|t| (t.id.clone(), t.title.clone())).collect();
             for t in p.project.tasks.iter_mut().filter(|t| due(t)) {
                 t.more.not_before = None;
-                t.waits = t.more.waits_on.as_ref().map(|_| "on another task".into());
+                t.waits = t.more.waits_on.as_ref().map(|on| format!("for {}", titles.get(on).unwrap_or(on)));
             }
         }
         until = p.project.tasks.iter().filter_map(|t| t.more.not_before).chain(until).min();
@@ -1533,10 +1534,12 @@ pub(crate) fn tasks_from(v: &Value) -> (Vec<Task>, [u32; 4]) {
         }
     }
     // Coop resolves a dependency across queues only when exactly one task matches.
-    let mut states = HashMap::new();
+    // A waiting card names the task it waits for by that task's title.
+    let (mut states, mut titles) = (HashMap::new(), HashMap::new());
     for task in list(v, "tasks") {
         if let Some(id) = task["id"].as_str() {
             states.entry(id).and_modify(|state| *state = None).or_insert(task["state"].as_str());
+            titles.entry(id).and_modify(|title| *title = None).or_insert(task["title"].as_str().filter(|t| !t.is_empty()));
         }
     }
     let mut open = Vec::new();
@@ -1618,8 +1621,10 @@ pub(crate) fn tasks_from(v: &Value) -> (Vec<Task>, [u32; 4]) {
             .filter_map(|b| Some(BlockedPeriod { since: time_of(b, "since")?, until: time_of(b, "until") }))
             .collect();
         task.more.stopped = t.get("loop").is_some_and(|l| !text(l, "stopped_at").is_empty());
-        if task.more.waits_on.is_some() && task.waits.is_none() {
-            task.waits = Some("on another task".into());
+        if let Some(on) = &task.more.waits_on
+            && task.waits.is_none()
+        {
+            task.waits = Some(format!("for {}", titles.get(on.as_str()).copied().flatten().unwrap_or(on)));
         }
         if let Some(at) = parse_time(&text(t, "not_before")).filter(|at| state == TaskState::Todo && *at > SystemTime::now()) {
             task.more.not_before = Some(at);
@@ -6214,15 +6219,18 @@ mod tests {
     fn snapshot_uses_the_open_question_and_only_unmet_waits() {
         let data = json!({"tasks":[
             {"state":"done","id":"first","waits_on":"older"},
-            {"state":"todo","id":"next","waits_on":"first"},
+            {"state":"todo","id":"next","waits_on":"first","title":"Ship the next step"},
             {"state":"todo","id":"later","waits_on":"next"},
+            {"state":"todo","id":"elsewhere","waits_on":"unknown"},
             {"state":"blocked","id":"ask","decisions":[
                 {"question":"old","answered":true},{"question":"new","answered":false}]}
         ]});
         let (tasks, _) = tasks_from(&data);
         let task = |id: &str| tasks.iter().find(|t| t.id == id).unwrap();
         assert!(task("first").waits.is_none() && task("next").waits.is_none());
-        assert!(task("later").waits.is_some());
+        // A waiting card names the task by its title, or by its id when the title is not known.
+        assert_eq!(task("later").waits.as_deref(), Some("for Ship the next step"));
+        assert_eq!(task("elsewhere").waits.as_deref(), Some("for unknown"));
         assert!(task("ask").needs_answer);
         let active = task("ask").more.decision.as_ref().unwrap();
         assert_eq!((active.question.as_str(), active.number, active.answered), ("new", Some(2), 1));

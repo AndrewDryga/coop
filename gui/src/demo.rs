@@ -327,7 +327,7 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
                 ("Show queue depth per priority", "Retry a job that lost"),
             ] {
                 if *title == waits {
-                    t.waits = Some(format!("after {on}"));
+                    t.waits = Some(format!("for {on}"));
                 }
             }
             p.tasks.push(t);
@@ -2778,8 +2778,11 @@ fn enrich(projects: &mut [Project]) {
                 }
                 _ => t.more.changed = Some(ago(3600 * (1 + (h % 30) as u64))),
             }
-            if let Some(what) = t.waits.clone().and_then(|w| w.strip_prefix("after ").map(String::from)) {
-                t.more.waits_on = ids.iter().find(|(title, _)| title.starts_with(&what)).map(|(_, id)| id.clone());
+            // The start of a title names the task waited for; the card names it in full, as a live card does.
+            if let Some(what) = t.waits.clone().and_then(|w| w.strip_prefix("for ").map(String::from))
+                && let Some((title, id)) = ids.iter().find(|(title, _)| title.starts_with(&what))
+            {
+                (t.more.waits_on, t.waits) = (Some(id.clone()), Some(format!("for {title}")));
             }
             if let Some(docs) = &mut t.docs {
                 let log: String = match t.state {
@@ -2828,8 +2831,10 @@ fn enrich(projects: &mut [Project]) {
         document.more.waits_on = Some(sign.id.clone());
         let mut rotate = task(&day_ago(1), "Rotate API keys without downtime", TaskState::Todo, 0, 4);
         rotate.more.waits_on = blocked;
+        let titles: Vec<(String, String)> = p.tasks.iter().chain([&sign]).map(|t| (t.id.clone(), t.title.clone())).collect();
         for mut t in [sign, document, rotate] {
-            t.waits = Some("on another task".into());
+            let on = t.more.waits_on.as_ref().and_then(|on| titles.iter().find(|(id, _)| id == on));
+            t.waits = on.map(|(_, title)| format!("for {title}"));
             t.docs = Some(docs_for(&t, "atlas-api"));
             p.tasks.push(t);
         }

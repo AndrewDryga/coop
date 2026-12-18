@@ -1042,25 +1042,13 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                     Kind::Plan { held: true, .. } => line
                         .text_color(theme::amber())
                         .child(icon("ban", 12., theme::amber()))
-                        .child(div().min_w_0().clipped("Waiting on a dependency")),
+                        .child(div().min_w_0().max_w(px(220.)).clipped(super::tasks::waits_line(p, t).unwrap_or_else(|| "Waits for another task".into()))),
                     Kind::Plan { order, led, .. } => {
-                        let after = t
-                            .more
-                            .waits_on
-                            .as_deref()
-                            .and_then(|on| p.find_task(on))
-                            .filter(|b| b.state != TaskState::Done)
-                            .map(|b| b.title.clone());
                         let days = (now - it.filed).floor() as i64;
-                        line.text_color(theme::muted()).map(|d| match (after, t.waits.clone()) {
-                            (Some(title), _) => d
-                                .child(icon("clock", 12., theme::muted()))
-                                .child(div().min_w_0().max_w(px(220.)).clipped(format!("After {title}"))),
-                            (None, Some(what)) => {
-                                d.child(icon("clock", 12., theme::muted())).child(div().min_w_0().clipped(format!("Waits {what}")))
-                            }
-                            (None, None) if led && order == 0 => d.text_color(theme::body()).child("Next"),
-                            (None, None) => d.child(if days < 1 { "Queued today".to_string() } else { format!("Queued {days}d") }),
+                        line.text_color(theme::muted()).map(|d| match super::tasks::waits_line(p, t) {
+                            Some(what) => d.child(icon("clock", 12., theme::muted())).child(div().min_w_0().max_w(px(220.)).clipped(what)),
+                            None if led && order == 0 => d.text_color(theme::body()).child("Next"),
+                            None => d.child(if days < 1 { "Queued today".to_string() } else { format!("Queued {days}d") }),
                         })
                     }
                     Kind::Blocked => line
@@ -1522,7 +1510,9 @@ fn span_lines(it: &Item, now: f64, stuck: Option<String>, run: Option<&Run>, sta
             let state = if t.needs_answer { "Needs your answer" } else { "Blocked" };
             vec![state.to_string(), format!("{filed}{}", since.unwrap_or_default())]
         }
-        Kind::Plan { held: true, .. } => vec!["Queued, waiting on a dependency".to_string(), filed],
+        Kind::Plan { held: true, .. } => {
+            vec![format!("Queued. {}", super::tasks::waits_line(it.p, t).unwrap_or_else(|| "Waits for another task".into())), filed]
+        }
         Kind::Plan { order, .. } => {
             let mut lines = vec![format!("Queued, number {} in line", order + 1), filed];
             lines.extend(it.due.map(|due| format!("Expected done about {}", clock(due, now))));

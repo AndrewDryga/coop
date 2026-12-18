@@ -1541,6 +1541,13 @@ fn screens_feed(
         .into_any_element()
 }
 
+/// What a waiting task waits for, worded one way on the card, the panel and the timeline:
+/// "Waits for <title>" for another task, "Waits until <time>" for a time still ahead.
+pub(super) fn waits_line(p: &Project, t: &Task) -> Option<String> {
+    let on = t.more.waits_on.as_deref().filter(|_| t.more.not_before.is_none()).and_then(|on| p.find_task(on));
+    on.map(|b| format!("Waits for {}", b.title)).or_else(|| t.waits.as_ref().map(|w| format!("Waits {w}")))
+}
+
 /// The commit that closed a task, when one carries its id.
 pub(super) fn proof<'a>(w: &'a World, project: &str, t: &Task) -> Option<&'a Shipped> {
     w.task_commit(project, &t.id)
@@ -2021,9 +2028,8 @@ fn card(
                             .child(num(format!("{}/{}", t.done, t.total)).text_size(px(12.)).text_color(theme::muted())),
                     )
                 })
-                .when(t.waits.is_some(), |d| {
-                    d.child(div().flex().flex_wrap().items_center().gap(px(8.)).text_size(px(12.)).when_some(t.waits.clone(), |d, what| {
-                        d.child(
+                .when_some(waits_line(p, t), |d, what| {
+                    d.child(div().flex().flex_wrap().items_center().gap(px(8.)).text_size(px(12.)).child(
                             div()
                                 .flex()
                                 .items_center()
@@ -2031,9 +2037,9 @@ fn card(
                                 .min_w_0()
                                 .text_color(theme::muted())
                                 .child(icon(if t.more.waits_on.is_some() { "branch" } else { "clock" }, 12., theme::muted()))
-                                .child(div().min_w_0().clipped(format!("Waits {what}"))),
-                        )
-                    }))
+                                .child(div().min_w_0().clipped(what)),
+                        ),
+                    )
                 })
                 // The first labels, each cut to a chip's width, and a count of the rest. The
                 // tooltips hold the whole names.
@@ -4408,7 +4414,7 @@ fn detail_extras(shell: &Shell, w: &World, p: &Project, t: &Task, cx: &mut Conte
                     .text_size(px(12.5))
                     .on_click(cx.listener(move |this, _, _, cx| this.open_task(&name, &on, cx)))
                     .child(icon("branch", 13., theme::cyan()))
-                    .child(div().flex_none().text_color(theme::muted()).child("Waits on"))
+                    .child(div().flex_none().text_color(theme::muted()).child("Waits for"))
                     .child(div().min_w_0().text_color(theme::cyan()).clipped(title)),
             )
         })
@@ -7329,6 +7335,27 @@ mod board_tests {
             held: Vec::new(),
             shipped: None,
         }
+    }
+
+    #[test]
+    fn a_waiting_task_is_worded_one_way_and_names_the_task() {
+        let first = task("first", TaskState::InProgress, &[]);
+        let mut next = task("next", TaskState::Todo, &[]);
+        next.more.waits_on = Some("first".into());
+        next.waits = Some("for first".into());
+        // A task in another queue is named as the live data named it.
+        let mut elsewhere = task("elsewhere", TaskState::Todo, &[]);
+        (elsewhere.more.waits_on, elsewhere.waits) = (Some("gone".into()), Some("for Title of gone".into()));
+        let mut timed = task("timed", TaskState::Todo, &[]);
+        (timed.more.waits_on, timed.more.not_before) = (Some("first".into()), Some(std::time::SystemTime::now()));
+        timed.waits = Some("until 14:00".into());
+        let free = task("free", TaskState::Todo, &[]);
+        let p = Project { tasks: vec![first, next, elsewhere, timed, free].into(), ..Default::default() };
+        let line = |id: &str| waits_line(&p, p.find_task(id).unwrap());
+        assert_eq!(line("next").as_deref(), Some("Waits for Title of first"));
+        assert_eq!(line("elsewhere").as_deref(), Some("Waits for Title of gone"));
+        assert_eq!(line("timed").as_deref(), Some("Waits until 14:00"));
+        assert_eq!(line("free"), None);
     }
 
     #[test]
