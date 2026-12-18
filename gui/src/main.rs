@@ -1249,7 +1249,9 @@ fn main() {
                                         said.push(Item::You("Again.".into()));
                                         said.push(Item::Agent(after));
                                     }
-                                    let state = match stage { "starting" | "stalled" => State::Starting, "failed" => State::Failed("No provider is signed in".into()), "waiting" => State::Waiting, _ => State::Working };
+                                    let state = match stage { "starting" | "stalled" => State::Starting, "failed" => State::Failed("No provider is signed in".into()),
+                                        // "thread=crashed": a stop that starting again fixes.
+                                        "crashed" => State::Failed("The agent's session ended before it answered".into()), "waiting" => State::Waiting, _ => State::Working };
                                     let mut thread = acp::Thread::shown(said, state);
                                     if matches!(stage, "starting" | "stalled") {
                                         show_startup(shell, &mut thread, &key.0, stage);

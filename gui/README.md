@@ -307,6 +307,10 @@ question (the picked one when there are several) with **Send answer** or Return;
 **Use recommendation** fills it. **Ask an agent instead** turns it into the message box to the
 task's agent, which leaves the task blocked, and **Answer the question instead** turns it back.
 
+When a task's agent stops, its notice has the button that fixes the cause: **Open Accounts** when
+the reason is a sign-in, **Start again** otherwise. Sending a message also starts it again. In the
+run options a signed-out account is muted, and a press opens Accounts instead of picking it.
+
 In **New task**, up to five projects are buttons. With more, the project button opens a list
 of every project with a filter field. Projects with multiple queues show the destination beside the project.
 Subprojects follow the same rule: up to five destinations, Root included, are buttons; with more,
@@ -1030,7 +1034,8 @@ and checks coop then has nothing left to write. Give it a scratch folder and thr
 the comment field on one.
 In `COOP_GUI_TASKS`, `queue=|<text>|<text>` sends each text in the open task while its agent
 works (after `thread=working`; an empty one sends what is typed), `queue-stop` presses Stop and
-`queue-edit=<n>` opens a queued message for editing. `said-files=<folder>` puts messages that
+`queue-edit=<n>` opens a queued message for editing. `thread=failed` (a sign-in) and `thread=crashed`
+show a stopped agent. `said-files=<folder>` puts messages that
 name files in that folder in the project conversation, with one file missing; `hover=` and
 `click=` then rest on or press a tag.
 The pointer and key steps in `COOP_GUI_TASKS` run in their order, in window points:

@@ -987,6 +987,17 @@ impl Thread {
         }
     }
 
+    /// Starts an agent that stopped with a failure again, as sending a message would, without one.
+    pub fn restart(self: &Arc<Self>) {
+        if self.can_retry_startup() {
+            return self.retry_startup();
+        }
+        if matches!(self.state(), State::Failed(_)) && !self.busy() && !self.retired.load(Ordering::Acquire) {
+            *locked(&self.asked) = std::time::Instant::now();
+            self.start(State::Preparing);
+        }
+    }
+
     pub fn sending(&self) -> u64 {
         self.sending.load(Ordering::Acquire)
     }

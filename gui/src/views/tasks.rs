@@ -4901,14 +4901,23 @@ pub fn run_pickers(shell: &Shell, w: &World, at: u8, dir: String, cx: &mut Conte
                             }),
                         )
                         .children(accounts.iter().enumerate().map(|(i, a)| {
-                            menu_row(
+                            let row = menu_row(
                                 ("account", i),
                                 None,
                                 a.name.clone(),
                                 (!a.ok).then(|| "signed out".to_string()),
                                 run_account.as_deref() == Some(a.name.as_str()),
-                            )
-                            .on_click({
+                            );
+                            // A signed-out account would only fail at start: it leads to Accounts,
+                            // as a preset that needs a sign-in does.
+                            if !a.ok {
+                                let why = format!("Sign in to {} to use it. Press to open Accounts.", a.name);
+                                return row.text_color(theme::muted()).tooltip(tip(why)).on_click(cx.listener(|this, _, _, cx| {
+                                    this.run_menu = None;
+                                    this.go(Page::Accounts, cx);
+                                }));
+                            }
+                            row.on_click({
                                 let value: Option<String> = Some(a.name.clone());
                                 cx.listener(move |this, _, _, cx| this.pick_run("account", value.clone(), cx))
                             })
@@ -6954,7 +6963,9 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
         }
         out = out.child(steps);
     }
+    // A stopped agent's own notice has the button that starts it again.
     if thread.can_retry_startup()
+        && !matches!(state, State::Failed(_))
         && !thread.delivery_uncertain()
         && if thread.spec.project_agent {
             shell.agent_open.as_ref().is_some_and(|p| !shell.queues.waits(&crate::queue::To::Agent(p.clone())))
@@ -7034,9 +7045,42 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
                 ),
             )
         }
-        State::Failed(why) => out.child(notice(Tone::Fail, "The agent stopped", why)),
+        State::Failed(why) => {
+            let fix = failure_fix(&why);
+            let (label, then) = match fix {
+                FailureFix::SignIn => ("Open Accounts", "Sign in, then send a message to start the agent again."),
+                FailureFix::Restart => ("Start again", "Sending a message also starts the agent again."),
+            };
+            let agent = thread.clone();
+            let press = button(("agent-failed-fix", thread.key()), label, false).flex_none().on_click(cx.listener(move |this, _, _, cx| {
+                match fix {
+                    FailureFix::SignIn => this.go(Page::Accounts, cx),
+                    // The simulated agent has no box to start.
+                    FailureFix::Restart if this.mode == Mode::Demo => this.say("Simulated: the agent starts again.", cx),
+                    FailureFix::Restart => agent.restart(),
+                }
+                cx.notify();
+            }));
+            let said = format!("{}. {then}", why.trim_end().trim_end_matches('.'));
+            out.child(notice(Tone::Fail, "The agent stopped", said).child(press))
+        }
         State::Off | State::Waiting => out,
     }
+}
+
+/// What fixes the cause of an agent that stopped: a sign-in, or starting it again.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum FailureFix {
+    SignIn,
+    Restart,
+}
+
+/// Reads the reason an agent stopped. The reasons are coop's and the agents' own words, so a
+/// sign-in is known by the words every one of them uses for it.
+fn failure_fix(why: &str) -> FailureFix {
+    let why = why.to_lowercase();
+    let signs = ["signed in", "sign in", "signed out", "log in", "logged in", "login", "credential", "unauthorized", "authenticat"];
+    if signs.iter().any(|s| why.contains(s)) { FailureFix::SignIn } else { FailureFix::Restart }
 }
 
 /// What a row of a task's Activity opens on a click.
@@ -7170,6 +7214,16 @@ mod choice_tests {
         assert_eq!(super::without_choices(file), "# Decision: keep it?\n\n**Why it is blocked:** A hashed key cannot be shown.");
         let headed = "# Keep it?\n\n## Why it is blocked\n\nReason.\n\n## Options\n\n- A\n\n## Recommendation\n\nA.\n\n## Notes\n\nKept.";
         assert_eq!(super::without_choices(headed), "# Keep it?\n\n## Why it is blocked\n\nReason.\n\n## Notes\n\nKept.");
+    }
+
+    #[test]
+    fn a_stopped_agent_is_fixed_by_a_sign_in_only_when_its_reason_says_so() {
+        use super::{FailureFix, failure_fix};
+        assert_eq!(failure_fix("No provider is signed in"), FailureFix::SignIn);
+        assert_eq!(failure_fix("claude: re-login required"), FailureFix::SignIn);
+        assert_eq!(failure_fix("401 Unauthorized"), FailureFix::SignIn);
+        assert_eq!(failure_fix("The agent's session ended before it answered"), FailureFix::Restart);
+        assert_eq!(failure_fix("Starting the box. The connection to coop closed during startup."), FailureFix::Restart);
     }
 
     #[test]
