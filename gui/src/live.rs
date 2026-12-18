@@ -449,6 +449,8 @@ struct Running {
     label: String,
     /// A box an editor keeps ready for an agent nobody is talking to yet.
     warm: bool,
+    /// The host addresses the run's containers publish, each with the box port it leads to.
+    published: Vec<(String, u16)>,
 }
 
 struct ProjectPart {
@@ -1080,18 +1082,31 @@ fn assign_service_files(boxes: &mut [BoxStat]) {
 }
 
 /// A filtered server's controller publishes its ports. Show them on the server that owns them.
-fn assign_server_ports(boxes: &mut [BoxStat], projects: &[Project]) {
+/// A dev server's addresses are published by co:op's helpers in a filtered project, so they move
+/// from the helper to the server's own row. The project's dev server takes the project's stable
+/// addresses. A fork's dev server has host ports of its own: it takes the addresses its run
+/// publishes (`by_run`) for the box ports the project serves.
+fn assign_server_ports(boxes: &mut [BoxStat], projects: &[Project], by_run: &HashMap<String, Vec<(String, u16)>>) {
     for index in 0..boxes.len() {
         let server = &boxes[index];
-        if !server.is_dev_server() {
+        let of_fork = server.label == "Dev server" && server.role.starts_with("fork ");
+        if !server.is_dev_server() && !of_fork {
             continue;
         }
         let Some(exec) = server.exec.clone() else { continue };
         let Some(project) = projects.iter().find(|p| p.name == server.group) else { continue };
+        // Where an address stands among the project's dev server ports, or None when it is not one.
+        let place = |address: &str| match of_fork {
+            false => project.serve_ports.iter().position(|p| p.address == address),
+            true => {
+                let (_, port) = by_run.get(&exec)?.iter().find(|(a, _)| a == address)?;
+                project.serve_ports.iter().position(|p| p.port == *port)
+            }
+        };
         let mut published = std::mem::take(&mut boxes[index].ports);
         for helper in boxes.iter_mut().filter(|b| b.internal && b.exec.as_ref() == Some(&exec)) {
             helper.ports.retain(|address| {
-                if !project.serve_ports.iter().any(|p| p.address == *address) {
+                if place(address).is_none() {
                     return true;
                 }
                 if !published.contains(address) {
@@ -1100,7 +1115,7 @@ fn assign_server_ports(boxes: &mut [BoxStat], projects: &[Project]) {
                 false
             });
         }
-        published.sort_by_key(|address| project.serve_ports.iter().position(|p| p.address == *address).unwrap_or(usize::MAX));
+        published.sort_by_key(|address| place(address).unwrap_or(usize::MAX));
         boxes[index].ports = published;
     }
 }
@@ -1177,7 +1192,9 @@ fn publish(parts: &mut Parts, w: &mut World, change: Change) {
         }
     }
     assign_service_files(&mut w.boxes);
-    assign_server_ports(&mut w.boxes, &w.projects);
+    let published: HashMap<String, Vec<(String, u16)>> =
+        parts.projects.iter().flat_map(|p| &p.running).filter(|r| !r.published.is_empty()).map(|r| (r.id.clone(), r.published.clone())).collect();
+    assign_server_ports(&mut w.boxes, &w.projects, &published);
     w.boxes.sort_by(|a, b| {
         (a.group == "This Mac")
             .cmp(&(b.group == "This Mac"))
@@ -3685,12 +3702,25 @@ fn host_ports(column: &str) -> Vec<String> {
     let mut ports: Vec<String> = Vec::new();
     for part in column.split(", ") {
         let Some((host, _)) = part.split_once("->") else { continue };
-        let said = host.replace("[::]:", "0.0.0.0:").replace(":::", "0.0.0.0:").replace("127.0.0.1:", "localhost:");
+        let said = host_address(host);
         if !ports.contains(&said) {
             ports.push(said);
         }
     }
     ports
+}
+
+/// A published host address as the window writes it.
+fn host_address(host: &str) -> String {
+    host.replace("[::]:", "0.0.0.0:").replace(":::", "0.0.0.0:").replace("127.0.0.1:", "localhost:")
+}
+
+/// One of a run's `published_ports` in `coop status --json`, written `host:port->container/protocol`:
+/// the host address as `host_ports` writes it, and the box port it leads to.
+fn published_port(said: &str) -> Option<(String, u16)> {
+    let (host, inside) = said.split_once("->")?;
+    let port = inside.split('/').next()?.parse().ok()?;
+    Some((host_address(host), port))
 }
 
 fn runtime_health(v: &Value) -> ServiceState {
@@ -4746,6 +4776,7 @@ fn running_from(v: &Value) -> Vec<Running> {
         .iter()
         .map(|r| Running {
             containers: list(r, "containers").iter().filter_map(|c| c["name"].as_str()).map(str::to_owned).collect(),
+            published: list(r, "containers").iter().flat_map(|c| list(c, "published_ports")).filter_map(|p| published_port(p.as_str()?)).collect(),
             id: text(r, "id"),
             warm: text(r, "role") == "warm",
             session: text(r, "session"),
@@ -7899,10 +7930,41 @@ mod tests {
         };
         let other = BoxStat { internal: true, exec: Some("b".into()), ports: vec![port(31002).address], ..Default::default() };
         let mut boxes = [server, controller, other];
-        assign_server_ports(&mut boxes, &[project]);
+        assign_server_ports(&mut boxes, &[project], &HashMap::new());
         assert_eq!(boxes[0].ports, ["localhost:31000", "localhost:31001"]);
         assert_eq!(boxes[1].ports, ["localhost:32000"]);
         assert_eq!(boxes[2].ports, ["localhost:31002"]);
+    }
+
+    /// Found on a real fork (2026-12-18): in a filtered project the address sits on co:op's
+    /// helper, and a fork's host ports are not the project's, so Open preview had no address.
+    #[test]
+    fn a_forks_dev_server_takes_the_addresses_its_run_publishes_for_the_projects_ports() {
+        let serve = |host: u16, port: u16| ServePort { address: format!("localhost:{host}"), name: String::new(), port, scheme: "http".into() };
+        let project = Project { name: "tally".into(), serve_ports: vec![serve(26222, 8000), serve(26223, 9000)], ..Default::default() };
+        let server =
+            BoxStat { group: "tally".into(), label: "Dev server".into(), role: "fork probe".into(), exec: Some("a".into()), ..Default::default() };
+        let controller = BoxStat {
+            internal: true,
+            exec: Some("a".into()),
+            ports: vec!["localhost:34096".into(), "localhost:34095".into(), "localhost:34097".into()],
+            ..Default::default()
+        };
+        // A fork's box that is not a dev server keeps nothing of its helper's.
+        let agent = BoxStat { group: "tally".into(), label: "Command".into(), role: "fork probe".into(), exec: Some("b".into()), ..Default::default() };
+        let its_helper = BoxStat { internal: true, exec: Some("b".into()), ports: vec!["localhost:35000".into()], ..Default::default() };
+        let said = ["127.0.0.1:34095->8000/tcp", "127.0.0.1:34096->9000/tcp", "127.0.0.1:34097->7000/tcp", "10000/tcp", "x->y"];
+        let published = HashMap::from([
+            ("a".to_string(), said.iter().filter_map(|p| published_port(p)).collect::<Vec<_>>()),
+            ("b".to_string(), vec![("localhost:35000".to_string(), 8000)]),
+        ]);
+        assert_eq!(published["a"], [("localhost:34095".to_string(), 8000), ("localhost:34096".to_string(), 9000), ("localhost:34097".to_string(), 7000)]);
+        let mut boxes = [server, controller, agent, its_helper];
+        assign_server_ports(&mut boxes, &[project], &published);
+        assert_eq!(boxes[0].ports, ["localhost:34095", "localhost:34096"], "in the project's order");
+        assert_eq!(boxes[1].ports, ["localhost:34097"], "a port the project does not serve stays on the helper");
+        assert!(boxes[2].ports.is_empty());
+        assert_eq!(boxes[3].ports, ["localhost:35000"]);
     }
 
     #[test]
