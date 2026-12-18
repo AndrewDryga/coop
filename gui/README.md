@@ -1367,7 +1367,11 @@ there and not let go, as the system reports a real drag, so the area that would 
 `tab`, `shift-tab`, `escape`, `enter`, `up`, `down` or `settings` (presses Command-comma, which opens Settings), or a
 daily shortcut: `cmd-n`, `cmd-shift-n`, `cmd-f`, `cmd-k` (opens the switcher), `cmd-r`, `cmd-w`, `cmd-/` or `cmd-enter`. After `settings`, `updates=off`, `checks` or `on`
 stands in for the updater the demo lacks, so the sheet shows its update options in that state. A `key=tab` after a click shows that
-control's focus ring in the shot.
+control's focus ring in the shot. After those steps `wait=<seconds>` (at most 900) lets what they started go on that long
+before the shot; then `then-say=<text>` sends that text in the open task's conversation, `then-as=<agent>` first changes
+its agent, and `then-wait=<seconds>` gives the answer that long. A comma ends a step, so a typed text cannot hold one.
+A step name that `COOP_GUI_TASKS` or `COOP_GUI_DO` does not know stops the run before a window opens, in screenshot
+and self-test mode alike: one line names the variable and the step (never its value), and the app exits with status 2.
 `COOP_GUI_DO=settings` opens the Settings sheet; `settings:configuration` or `settings:reader`
 shows that runtime problem and `settings:changed` another runtime chosen than the one running.
 `COOP_GUI_DO=pr-preview` with `--land fork:<project>/<fork>` opens that fork's pull request panel

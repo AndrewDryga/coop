@@ -288,6 +288,77 @@ pub fn guide() -> Vec<(&'static str, Vec<GuideRow>)> {
 }
 
 #[cfg(test)]
+mod step_tests {
+    use super::*;
+
+    #[test]
+    fn an_unknown_step_is_named_and_a_known_list_passes() {
+        assert_eq!(unknown_step("click=696x238,wiat=600,hover=1x2", Some(','), '=', TASK_STEPS), Some("wiat"));
+        assert_eq!(unknown_step("clik=10x10", Some(','), '=', TASK_STEPS), Some("clik"));
+        assert_eq!(unknown_step("bogus:secret", None, ':', DO_STEPS), Some("bogus"));
+        // A comma inside typed text ends the step, so the rest is refused instead of lost.
+        assert_eq!(unknown_step("type=Hello, world", Some(','), '=', TASK_STEPS), Some(" world"));
+        assert_eq!(unknown_step("click=1x2,wait=600,then-say=hi,grow,backlog,", Some(','), '=', TASK_STEPS), None);
+        let every = TASK_STEPS.iter().map(|n| format!("{n}=1")).collect::<Vec<_>>().join(",");
+        assert_eq!(unknown_step(&every, Some(','), '=', TASK_STEPS), None);
+        assert_eq!(unknown_step("settings:reader", None, ':', DO_STEPS), None);
+        assert!(DO_STEPS.iter().all(|n| unknown_step(n, None, ':', DO_STEPS).is_none()));
+    }
+
+    /// `TASK_STEPS` and `DO_STEPS` hold exactly the names the code reads: the arms of the two
+    /// matches, the step loop's kinds and the named lookups. A step added to the code and not to
+    /// the list would be refused; a name the code no longer reads would still pass.
+    #[test]
+    fn every_step_the_code_reads_is_known() {
+        let source = include_str!("main.rs");
+        let quoted = |text: &str| -> Vec<String> { text.split('"').skip(1).step_by(2).map(String::from).collect() };
+        let (mut tasks, mut does) = (Vec::new(), Vec::new());
+        for line in source.lines() {
+            let arm = line.trim_start();
+            let indent = line.len() - arm.len();
+            if !(arm.starts_with("(\"") || (arm.starts_with('(') && arm.contains(" @ (\""))) {
+                continue;
+            }
+            let Some((head, _)) = arm.split_once(" =>") else { continue };
+            let head = head.split(" if ").next().unwrap_or(head);
+            // Only the first element of each tuple names the step.
+            let names = head.split(") | (").flat_map(|t| quoted(t.split_once("\",").map_or(t, |(n, _)| n)));
+            match indent {
+                28 => tasks.extend(names),
+                20 => does.extend(names),
+                _ => {}
+            }
+        }
+        // The step loop's kinds, up to the click buttons' match, which ends the loop's names.
+        let step_loop = source.rsplit("for step in steps.split(',') {").next().and_then(|s| s.split("_ => continue").next()).unwrap_or("");
+        let names_in = |text: &str, open: &str, close: &str| -> Vec<String> {
+            let names = text.split(open).skip(1).filter_map(|part| part.split_once(close).map(|(n, _)| n.to_string()));
+            names.filter(|n| !n.contains(['"', ' ', '\n'])).collect()
+        };
+        tasks.extend(names_in(step_loop, "kind == \"", "\""));
+        let buttons = step_loop.rsplit("let button = match kind {").next().unwrap_or("");
+        tasks.extend(buttons.lines().filter_map(|l| l.trim_start().strip_prefix('"')?.split_once('"').map(|(n, _)| n.to_string())));
+        for (open, close) in [("strip_prefix(\"", "=\")"), ("after(\"", "=\")"), ("k == \"", "\"")] {
+            tasks.extend(names_in(source, open, close));
+        }
+        tasks.retain(|n| n != "window");
+        assert!(tasks.len() > 150 && does.len() > 12, "the scan lost the matches: {} and {}", tasks.len(), does.len());
+        for name in &tasks {
+            assert!(TASK_STEPS.contains(&name.as_str()), "COOP_GUI_TASKS reads {name:?} but TASK_STEPS lacks it");
+        }
+        for name in &does {
+            assert!(DO_STEPS.contains(&name.as_str()), "COOP_GUI_DO reads {name:?} but DO_STEPS lacks it");
+        }
+        for name in TASK_STEPS {
+            assert!(tasks.iter().any(|n| n == name), "TASK_STEPS has {name:?}, which no code reads");
+        }
+        for name in DO_STEPS {
+            assert!(does.iter().any(|n| n == name), "DO_STEPS has {name:?}, which no code reads");
+        }
+    }
+}
+
+#[cfg(test)]
 mod key_tests {
     use super::*;
 
@@ -698,6 +769,7 @@ fn args() -> Args {
             path => a.projects.push(path.to_string()),
         }
     }
+    refuse_unknown_steps();
     let probes = a.live_probes();
     // --setup-test takes its own folder. Never combine a writing probe with a demo or screenshot.
     if probes > 0
@@ -713,6 +785,57 @@ fn args() -> Args {
         a.projects = live::project_paths(&a.projects).unwrap_or_else(|e| fail(&e));
     }
     a
+}
+
+/// Every step name `COOP_GUI_TASKS` knows, each written `name` or `name=<value>`: the setup of the
+/// page, then the steps run in order and the waits before the shot.
+/// `every_step_the_code_reads_is_known` holds this list to the code that reads the steps.
+const TASK_STEPS: &[&str] = &[
+    "group", "screens", "seen", "seen-half", "visit-seen", "screen", "send-note", "close-viewer",
+    "show-seen", "pick-screens", "feed-scroll", "rail-scroll", "days", "done", "stacked", "down", "pan",
+    "zoom", "backlog", "release", "releases", "picker", "consoles", "consoles-failed", "console", "discard",
+    "merge", "said-files", "dock", "agent", "pick", "stack", "thread", "queue", "queue-stop", "queue-edit",
+    "chat", "diagnostics", "users", "boxes-open", "record", "viewed", "fold", "span", "review", "problem",
+    "no-checks", "offline", "away", "idle", "disk", "stalled", "quiet", "conflict", "changed", "checkout",
+    "merged", "merge-dirty", "host", "ask-fork", "empty", "no-needs", "fresh", "labels", "bare",
+    "labels-menu", "needs", "projects", "switch", "review-search", "long-project", "big-commits",
+    "project-menu", "queue-menu", "missing", "worktree-wait", "long-queues", "net-loading",
+    "unread-destination", "service-rules", "approval", "blocked", "approval-wait", "approval-saving",
+    "approval-refused", "approval-unread", "approval-range", "approval-rules", "unapproved", "signing",
+    "approval-mcp", "approval-fork", "approval-ssh", "approval-ssh-keys", "services", "services-files",
+    "services-started", "serve", "serve-restart", "serve-started", "serve-uses", "serve-downloading",
+    "preview", "preview-starting", "preview-running", "preview-failed", "services-refused", "services-in",
+    "approval-terminal", "stuck", "new", "opening", "opening-late", "open", "ask-agent", "folder", "attach",
+    "tag", "run-as", "search", "title", "context", "described", "details", "subtask", "typing", "create",
+    "idea", "investigate", "create-menu", "hide", "discard-form", "discard-draft", "activity", "lightbox",
+    "update", "warn", "say", "note", "shots", "compare", "swipe", "run-menu", "change", "files",
+    "fork-shots", "answer", "label",
+    "pull", "fetch", "hover", "wheel", "type", "file-over", "drafting", "updates", "key", "click",
+    "right-click", "cmd-click", "shift-click", "wait", "then-as", "then-say", "then-wait", "grow",
+];
+
+/// Every name `COOP_GUI_DO` knows, written `name` or `name:<value>`.
+const DO_STEPS: &[&str] = &["rework", "discard", "autoreview", "pr-preview", "pr", "fork-edits", "pull", "pulling", "end", "push", "push-refused", "resume", "settings", "visit"];
+
+/// The first step in `list` whose name `known` lacks: steps are split at `split` when given,
+/// and a name ends at `ends`. Only the name is returned, never the value after it.
+fn unknown_step<'a>(list: &'a str, split: Option<char>, ends: char, known: &[&str]) -> Option<&'a str> {
+    let steps: Vec<&str> = match split {
+        Some(c) => list.split(c).collect(),
+        None => vec![list],
+    };
+    steps.into_iter().map(|step| step.split_once(ends).map_or(step, |(name, _)| name)).find(|name| !name.is_empty() && !known.contains(name))
+}
+
+/// A misspelled step would be skipped without a word and the picture taken without it, so the
+/// run stops before any window opens.
+fn refuse_unknown_steps() {
+    for (var, split, ends, known) in [("COOP_GUI_TASKS", Some(','), '=', TASK_STEPS), ("COOP_GUI_DO", None, ':', DO_STEPS)] {
+        if let Some(name) = std::env::var(var).ok().and_then(|list| unknown_step(&list, split, ends, known).map(String::from)) {
+            eprintln!("coop-gui: {var} has no step named {name:?}");
+            std::process::exit(2);
+        }
+    }
 }
 
 fn fail(msg: &str) -> ! {
