@@ -1378,6 +1378,8 @@ commits…), `reopen`, `merged-tip` (Delete locally…), `verifying` or `uncheck
 `COOP_GUI_DO=push` on simulated data pushes every branch that waits; `push:<project>` pushes that one
 branch, signing first when it has unsigned commits (`dispatch`); `push-refused:<project>` ends that
 branch's push as the remote refuses it for commits this Mac lacks, with Update from the remote as its main button.
+`pulling:<project>` holds that project as an Update from the remote does, until the window closes: its
+branch's actions wait and say why.
 `COOP_GUI_DO=fork-edits` with `--land fork:<project>/<name>` shows that fork's own uncommitted
 edits; on simulated data they are two sample files.
 `blocked=<project>:203.0.113.7` in `COOP_GUI_TASKS` opens the blocked panel for an address tried on

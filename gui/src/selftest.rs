@@ -2297,6 +2297,22 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         "after a merge the window moves to the branch, the next step",
         after.0 == Some(ui::Landing::Branch { project: "atlas-api".into() }),
     );
+    // A fork whose loop failed: the header offers Restart loop, and the menu still lists Merge…,
+    // disabled with its reason, so a press leaves the menu open and asks nothing.
+    let _ = window.update(cx, |shell, _, cx| shell.open_fork("orbit-web", "calendar", cx));
+    send(cx, Vec::new());
+    press_drawn(cx, "merge-more arrow").await;
+    let merge_row = drawn_at(any, cx, "fork menu merge").await;
+    if let Some(at) = merge_row {
+        click(cx, f32::from(at.x), f32::from(at.y));
+    }
+    let waited = window.update(cx, |s, _, _| s.run_menu == Some("merge-more") && !s.confirm_merge).unwrap_or(false);
+    check("a failed fork's menu lists Merge…, disabled", merge_row.is_some() && waited);
+    let _ = window.update(cx, |s, _, cx| {
+        s.run_menu = None;
+        cx.notify();
+    });
+    send(cx, Vec::new());
     // Discard a fork: the first press only asks, the second deletes it.
     let has_fork = |cx: &mut gpui::AsyncApp| {
         window
@@ -2523,6 +2539,25 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         });
         send(cx, Vec::new());
     }
+    // While an update from the remote runs, the push menu still lists Sign and push, disabled like
+    // Sign: a press leaves the menu open and starts nothing.
+    let _ = window.update(cx, |s, _, cx| {
+        s.pulling.push("dispatch".into());
+        s.open_branch("dispatch", cx);
+        s.toggle_run_menu("push", "", cx);
+    });
+    let sign_push = drawn_at(any, cx, "branch menu sign and push").await;
+    if let Some(at) = sign_push {
+        click(cx, f32::from(at.x), f32::from(at.y));
+    }
+    let waited = window.update(cx, |s, _, _| s.run_menu == Some("push") && s.confirm_push.is_none()).unwrap_or(false);
+    check("with an update from the remote running, the push menu lists Sign and push, disabled", sign_push.is_some() && waited);
+    let _ = window.update(cx, |s, _, cx| {
+        s.pulling.retain(|p| p != "dispatch");
+        s.run_menu = None;
+        cx.notify();
+    });
+    send(cx, Vec::new());
     let unsigned_before = ahead(cx, "dispatch").1;
     press_drawn(cx, "branch sign").await;
     let quiet =

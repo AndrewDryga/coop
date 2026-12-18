@@ -1040,6 +1040,12 @@ fn main() {
                     // Update from the remote, as Shipped's header presses it. It pulls for real in every
                     // project in view, so give it scratch projects.
                     ("pull", _) => shell.fetch_and_rebase(cx),
+                    // "pulling:<project>": that project as an Update from the remote holds it, until the
+                    // window closes (demo only): its branch's actions wait and say why.
+                    ("pulling", project) if mode == Mode::Demo && !project.is_empty() => {
+                        shell.pulling.push(project.to_string());
+                        cx.notify();
+                    }
                     // The Review list scrolled to its end, where older commits are read next.
                     ("end", _) => {
                         shell.scroll("landing").handle.scroll_to_bottom();

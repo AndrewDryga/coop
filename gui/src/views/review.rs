@@ -3487,6 +3487,24 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                     && held("publish").is_none()
                     && (destination.is_none() || (broken && ahead) || (reopen && recovery.is_some()));
                 let merge = can_merge && (!direct || destination.is_some());
+                // While Merge cannot run and the header shows another step, the menu still lists it
+                // and says why. Not with nothing to merge, nor once GitHub merged it, nor beside the
+                // header's own idle Merge, which says why already.
+                let header_merge =
+                    !pulling && incoming.is_none() && !f.detached && recovery.is_none() && !fix_face && !reopen && destination.is_none();
+                let merge_why = (!can_merge && commits > 0 && cleanup.is_none() && !header_merge).then(|| {
+                    if let Some(why) = hold.clone() {
+                        why
+                    } else if incoming.is_some_and(|pr| pr.diverged) {
+                        "Open the pull request to compare the branches. Coop will keep your local commits.".to_string()
+                    } else if pulling || incoming.is_some() {
+                        "Get the latest from the pull request first.".to_string()
+                    } else if verifying {
+                        "Still checking the fork's pull request.".to_string()
+                    } else {
+                        "Restart the failed loop first.".to_string()
+                    }
+                });
                 let runnable = !busy && !f.running && review.as_ref().is_some_and(|r| r.failed.is_empty() && !r.commits.is_empty());
                 let retry = (can_merge && standing == "Checks failed") || (fix_face && !busy && !f.running && !f.detached);
                 // Every action that applies is listed; one that cannot run now says why on hover.
@@ -3534,13 +3552,18 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                         this.run_menu = None;
                         this.open_fork_in_editor(&editor_project, &editor_name, cx)
                     })))
-                    .when(merge, |d| {
+                    .map(|d| {
                         let label = if destination.is_some() { "Merge on this Mac…" } else { "Merge…" };
-                        d.child(
-                            menu_row("merge-anyway", None, label.into(), None, false)
-                                .tooltip(tip("Asks before it runs checks and merges into your local branch."))
-                                .on_click(cx.listener(|this, _, _, cx| confirm_merge(this, cx))),
-                        )
+                        match merge_why {
+                            Some(why) => d.child(placed(disabled_menu_row("merge-anyway", label, why), "fork menu merge")),
+                            None if merge => d.child(placed(
+                                menu_row("merge-anyway", None, label.into(), None, false)
+                                    .tooltip(tip("Asks before it runs checks and merges into your local branch."))
+                                    .on_click(cx.listener(|this, _, _, cx| confirm_merge(this, cx))),
+                                "fork menu merge",
+                            )),
+                            None => d,
+                        }
                     })
                     .child(if f.detached {
                         // coop fork stop keeps the fork's work and its task.
@@ -4534,13 +4557,17 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
                     let why = if b.ahead.is_empty() { "No commits to sign" } else { "All commits signed" };
                     d.child(disabled_menu_row("branch-all-signed", "Sign", why))
                 })
-                .when(unsigned > 0 && held.is_none(), |d| {
-                    d.child(menu_row("branch-sign-push", None, "Sign and push".into(), None, false).on_click(cx.listener(
-                        move |this, _, _, cx| {
-                            this.run_menu = None;
-                            this.ask_push(vec![push.clone()], false, cx);
-                        },
-                    )))
+                .when(unsigned > 0, |d| {
+                    let row = match held {
+                        Some(why) => disabled_menu_row("branch-sign-push", "Sign and push", why),
+                        None => menu_row("branch-sign-push", None, "Sign and push".into(), None, false).on_click(cx.listener(
+                            move |this, _, _, cx| {
+                                this.run_menu = None;
+                                this.ask_push(vec![push.clone()], false, cx);
+                            },
+                        )),
+                    };
+                    d.child(placed(row, "branch menu sign and push"))
                 })
                 // After the refusal, Update from the remote is the main button and Push waits here.
                 .when(refused, |d| {
