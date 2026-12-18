@@ -293,7 +293,7 @@ pub(super) fn hunk(
             }
         })
         .when(enabled, |d| {
-            d.hover(|s| s.bg(theme::white(0.08))).on_click(cx.listener(move |this, _, _, cx| {
+            d.hover(|s| s.bg(theme::wash_control_hover())).on_click(cx.listener(move |this, _, _, cx| {
                 if !this.checkout_writing
                     && let Some(r) = this.checkout.as_mut().filter(|r| !r.loading && r.feed.valid(i, &ticket))
                 {
@@ -318,7 +318,7 @@ pub(super) fn hunk(
         .bg(theme::raised())
         .border_x_1()
         .border_b_1()
-        .border_color(theme::white(0.10))
+        .border_color(theme::border_control())
         .shadow_sm()
         .font_family(theme::SANS)
         .text_size(px(theme::TEXT_SM))
@@ -340,7 +340,7 @@ pub(super) fn hunk(
                     })),
             )
         })
-        .child(div().w(px(1.)).h(px(12.)).mx(px(theme::SPACE_4)).bg(theme::white(0.12)))
+        .child(div().w(px(1.)).h(px(12.)).mx(px(theme::SPACE_4)).bg(theme::border_control()))
         // Up (previous) before down (next), as every other pair of arrows.
         .child(jump(true, cx))
         .child(jump(false, cx));
