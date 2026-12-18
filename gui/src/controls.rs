@@ -117,9 +117,10 @@ pub fn small_icon_button(id: impl Into<ElementId>) -> Stateful<Div> {
     IconSize::SMALL.frame(action(id)).hover(|s| s.bg(theme::wash_control_hover()))
 }
 
-/// A tab's close mark: 20 points to see, 24 to press.
+/// A tab's close mark: 20 points to see, 24 to press. A Tab stop, since stopping an agent
+/// from its tab has no other key.
 pub fn tab_close(id: impl Into<ElementId>) -> Stateful<Div> {
-    remove_button(id, theme::HEIGHT_INLINE).child(icon("x", theme::ICON_XS, theme::muted()))
+    interactive(remove_button(id, theme::HEIGHT_INLINE)).child(icon("x", theme::ICON_XS, theme::muted()))
 }
 
 /// A small remove mark (a chip's ×, a row's ×) for the caller's glyph: `mark` points to see, in a

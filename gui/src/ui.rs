@@ -1386,6 +1386,14 @@ impl Shell {
         // The Add button shows once something is typed, and the draft's card counts it.
         cx.observe(&subtask_input, |_, _, cx| cx.notify()).detach();
         cx.subscribe(&subtask_input, |this: &mut Shell, _, _: &crate::input::Submitted, cx| this.add_subtask(cx)).detach();
+        // Backspace in the empty field takes the last subtask off, as the label field does with labels.
+        cx.subscribe(&subtask_input, |this: &mut Shell, _, nudge: &crate::input::Nudge, cx| {
+            if *nudge == crate::input::Nudge::BackspaceEmpty && this.create_subtasks.pop().is_some() {
+                this.subtask_editing = None;
+                cx.notify();
+            }
+        })
+        .detach();
         for input in &create_inputs {
             cx.subscribe(input, |this: &mut Shell, _, _: &crate::input::Submitted, cx| this.create_task(cx)).detach();
             // The form's card on the board shows what is typed.

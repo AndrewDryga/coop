@@ -395,6 +395,7 @@ fn icon_svg(name: &str) -> Option<&'static str> {
         "play" => icon!(r#"<path d="M7 4.5v15l12-7.5z"/>"#),
         "pause" => icon!(r#"<path d="M8 5v14M16 5v14"/>"#),
         "dot" => icon!(r#"<circle cx="12" cy="12" r="2.4"/>"#),
+        "more" => icon!(r#"<circle cx="5" cy="12" r="1"/> <circle cx="12" cy="12" r="1"/> <circle cx="19" cy="12" r="1"/>"#),
         _ => return None,
     })
 }

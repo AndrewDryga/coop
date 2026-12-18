@@ -515,7 +515,7 @@ fn distribution(d: &Distribution, filters: &[Filter], cx: &mut Context<Shell>) -
                             .flex_col()
                             .justify_end()
                             .when(n > 0, |d| {
-                                d.cursor_pointer()
+                                interactive(d)
                                     .group(format!("bucket-{i}"))
                                     .tooltip(tip(format!("{when} · {} blocked. Click to show only these.", fmt_count(n as u64))))
                                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -621,7 +621,7 @@ fn table_row(i: usize, results: &Results, hosts: bool, cx: &mut Context<Shell>) 
     let filter = if hosts { Filter::Host(e.host.clone()) } else { Filter::Run(run.record.clone()) };
     // A row can change under a stationary pointer when filtering.
     let id = if hosts { format!("blocked-host-{}", e.host) } else { format!("blocked-attempt-{}-{i}-{:?}", run.record, e.at) };
-    let item = line().id(gpui::SharedString::from(id)).cursor_pointer()
+    let item = interactive(line().id(gpui::SharedString::from(id)))
         .h(px(58.))
         .border_t_1()
         .border_color(theme::rule())

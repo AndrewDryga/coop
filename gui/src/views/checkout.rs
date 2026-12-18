@@ -120,6 +120,15 @@ impl Review {
         super::review::project_branch(&self.project, branch, cx).ml(px(12.)).text_color(theme::muted())
     }
 
+    /// The listed files' paths, and the file filter, for the window self-test.
+    pub fn paths(&self) -> Vec<String> {
+        self.snapshot.files.iter().map(|f| f.path.clone()).collect()
+    }
+
+    pub fn filter(&self) -> &Entity<TextInput> {
+        &self.filter
+    }
+
     fn can_return(&self, cx: &gpui::App) -> bool {
         !self.loading
             && self.history.is_none()
@@ -911,6 +920,7 @@ fn file_list(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div {
                         let ticket = r.snapshot.clone();
                         let preview = ticket.clone();
                         let context = ticket.clone();
+                        let more = ticket.clone();
                         let highlighted = r.highlights.files.contains(&i);
                         let active = highlighted || current == Some(i);
                         Some(
@@ -922,6 +932,7 @@ fn file_list(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div {
                                 .pl(px(2.))
                                 .pr(px(10.))
                                 .gap(px(4.))
+                                .group("checkout-row")
                                 .when(active, |d| d.bg(if highlighted { theme::alpha(theme::cyan(), 0.14) } else { theme::white(0.08) }))
                                 .when(enabled, |d| {
                                     d.on_mouse_down(
@@ -982,7 +993,20 @@ fn file_list(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div {
                                             let m = ev.modifiers();
                                             this.checkout_click(&preview, i, m.platform || m.control, m.shift, cx);
                                         })),
-                                ),
+                                )
+                                // The right click's menu, for the keyboard too: shown under the pointer or on focus.
+                                .when(enabled, |d| {
+                                    d.child(
+                                        small_icon_button(("checkout-more", i))
+                                            .opacity(0.)
+                                            .group_hover("checkout-row", |s| s.opacity(1.))
+                                            .child(icon("more", 13., theme::body()))
+                                            .tooltip(tip("Stage or discard this file"))
+                                            .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| {
+                                                this.checkout_menu(&more, i, ev.position(), cx)
+                                            })),
+                                    )
+                                }),
                         )
                     })
                     .collect::<Vec<_>>()

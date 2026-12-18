@@ -728,7 +728,8 @@ Commit messages and chat drafts stay intact.
 Command-click or Control-click filenames to highlight individual files.
 Shift-click highlights a range of visible files. Right-click a highlighted file
 to stage or discard the group. Right-click any other file to act on that file
-alone. Discard asks you to confirm the files in the menu.
+alone. The **More** button at a file row's end, shown under the pointer or when Tab reaches it,
+opens the same menu from the keyboard. Discard asks you to confirm the files in the menu.
 
 Only checked files and hunks go into a commit. Use **Stage file** or its
 checkbox to stage the entire file. In a modified text file, click
@@ -770,7 +771,7 @@ watching for changes.
 Click **Discard** beside a hunk to remove just that block immediately.
 Coop keeps the other staged hunks checked when it can verify their edits.
 
-To discard entire files, right-click them in the sidebar and confirm.
+To discard entire files, right-click them in the sidebar, or use a row's **More** button, and confirm.
 The files disappear immediately while Git restores the version in HEAD
 or removes a new file. If Git refuses the discard, Coop shows the files
 again and explains what happened.

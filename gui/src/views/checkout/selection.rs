@@ -136,9 +136,17 @@ impl Shell {
             self.checkout_click(ticket, i, true, ev.modifiers.shift, cx);
             return;
         }
+        self.checkout_menu(ticket, i, ev.position, cx);
+    }
+
+    /// The file menu of a right click, also opened by a row's More button from the keyboard.
+    pub(super) fn checkout_menu(&mut self, ticket: &Arc<Snapshot>, i: usize, at: gpui::Point<gpui::Pixels>, cx: &mut Context<Self>) {
+        if self.checkout_writing {
+            return;
+        }
         let Some(r) = self.checkout.as_mut().filter(|r| Arc::ptr_eq(&r.snapshot, ticket) && !r.loading) else { return };
         r.highlights.target(i);
-        r.menu = Some((ev.position, false));
+        r.menu = Some((at, false));
         self.run_menu = Some(MENU);
         cx.notify();
     }

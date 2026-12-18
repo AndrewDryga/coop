@@ -969,8 +969,7 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                                     .child(div().mb(px(2.)).text_size(px(12.)).text_color(theme::muted()).child(format!("{} of {} answered", all.answered, all.total)))
                                     .children(all.all.iter().map(|q| {
                                         let (number, on) = (q.number, current == Some(q.number));
-                                        div()
-                                            .id(("question-row", q.number))
+                                        action_if(("question-row", q.number), !q.answered && !on)
                                             .px(px(8.))
                                             .py(px(6.))
                                             .flex()
@@ -979,7 +978,7 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                                             .rounded(px(7.))
                                             .when(on, |d| d.bg(alpha(theme::attention(), 0.08)))
                                             .when(!q.answered && !on, |d| {
-                                                d.cursor_pointer().hover(|s| s.bg(theme::white(0.05))).tooltip(tip("Answer this one next")).on_click(cx.listener(move |this, _, window, cx| this.pick_question(number, window, cx)))
+                                                d.hover(|s| s.bg(theme::white(0.05))).tooltip(tip("Answer this one next")).on_click(cx.listener(move |this, _, window, cx| this.pick_question(number, window, cx)))
                                             })
                                             .child(div().mt(px(2.)).flex_none().child(if q.answered { icon("check", 13., theme::success()) } else { icon("question", 13., if on { theme::attention() } else { theme::muted() }) }))
                                             .child(
@@ -1658,8 +1657,7 @@ struct CardStyle<'a> {
 fn draft_card(d: &DraftCard, labeled: bool, asking: bool, cx: &mut Context<Shell>) -> gpui::Stateful<Div> {
     let at = d.at;
     let (title, faint) = if !d.title.is_empty() { (d.title.clone(), false) } else { (d.summary.clone(), true) };
-    div()
-        .id(("draft", at))
+    action_if(("draft", at), !d.open)
         .group("draft")
         .relative()
         .flex_none()
@@ -1731,17 +1729,10 @@ fn draft_card(d: &DraftCard, labeled: bool, asking: bool, cx: &mut Context<Shell
                 .child(div().flex_none().child("Draft")),
         )
         .child(
-            div()
-                .id(("draft-discard", at))
+            small_icon_button(("draft-discard", at))
                 .absolute()
                 .top(px(8.))
                 .right(px(8.))
-                .size(px(20.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(5.))
-                .hover(|s| s.bg(theme::white(0.08)))
                 .tooltip(tip("Discard this draft"))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     cx.stop_propagation();
@@ -1843,8 +1834,7 @@ fn card_meta(
             .when_some(shipped, |d, c| {
                 let (project, sha) = (p.name.clone(), c.sha.clone());
                 d.child(
-                    div()
-                        .id(SharedString::from(format!("proof-{key}")))
+                    action_if(SharedString::from(format!("proof-{key}")), cx.is_some())
                         .flex()
                         .min_w_0()
                         .items_center()
@@ -2647,7 +2637,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
             .on_click(cx.listener(|this, _, _, cx| this.toggle_run_menu("releases", "", cx)));
         let chip = if picked.is_some() {
             chip.child(
-                remove_button("release-clear", 16.)
+                interactive(remove_button("release-clear", 16.))
                     .tooltip(tip("Shows the tasks of every release"))
                     .child(icon("x", 10., theme::cyan()))
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -3745,7 +3735,7 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
                                         },
                                     )))
                                     .child(
-                                        remove_button_on(("attached-drop", i), 18., Some(alpha(theme::bg(), 0.85)))
+                                        interactive(remove_button_on(("attached-drop", i), 18., Some(alpha(theme::bg(), 0.85))))
                                             .absolute()
                                             .top(px(3.))
                                             .right(px(3.))
@@ -3782,7 +3772,7 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
                                 )
                                 .child(num(size).text_size(px(11.5)).text_color(theme::muted()))
                                 .child(
-                                    remove_button(("file-drop", i), 18.)
+                                    interactive(remove_button(("file-drop", i), 18.))
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             this.create_files.retain(|f| f.to_string_lossy() != drop);
                                             cx.notify();
@@ -5250,8 +5240,9 @@ fn composer_box(shell: &Shell, thread: Option<&std::sync::Arc<crate::acp::Thread
 /// loads it into the composer. Only saving replaces the queued copy.
 pub fn queued(shell: &Shell, to: crate::queue::To, cx: &mut Context<Shell>) -> Option<Div> {
     let line = shell.queues.line(&to)?;
+    // Tab stops: these are the only way to edit or remove a queued message from the keyboard.
     let small = |id: (&'static str, usize)| {
-        remove_button(id, theme::HEIGHT_INLINE)
+        interactive(remove_button(id, theme::HEIGHT_INLINE))
     };
     let sending = shell.queue_sending(&to);
     let mut visible = line.items.iter().filter(|m| Some(m.id) != sending).peekable();

@@ -1872,6 +1872,44 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     check("Discard asks before it deletes the fork", has_fork(cx) && window.update(cx, |s, _, _| s.confirm_discard).unwrap_or(false));
     let _ = window.update(cx, |shell, _, cx| shell.open_fork("dispatch", "leases", cx));
     check("opening a fork again drops the question", window.update(cx, |shell, _, _| !shell.confirm_discard).unwrap_or(false));
+    // A whole file is discarded from the keyboard alone: Tab from the file filter to the first
+    // row's More button, Return opens the right click's menu, and its Discard asks first.
+    let _ = window.update(cx, |shell, _, cx| {
+        let op = {
+            let world = shell.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+            demo::refused_merge(&world, "dispatch", "leases", model::MERGE_CHECKOUT_CHANGED)
+        };
+        shell.check_runs.insert((true, "dispatch".into(), "leases".into()), std::sync::Arc::new(op));
+        shell.open_checkout("dispatch", cx);
+    });
+    let paths = |cx: &mut gpui::AsyncApp| window.update(cx, |s, _, _| s.checkout.as_ref().map(|r| r.paths())).ok().flatten().unwrap_or_default();
+    let listed = draw_until(any, cx, "the simulated uncommitted files", |cx| paths(cx).len() == 3).await;
+    let _ = window.update(cx, |shell, window, cx| {
+        if let Some(r) = &shell.checkout {
+            window.focus(&gpui::Focusable::focus_handle(r.filter().read(cx), cx), cx);
+        }
+    });
+    send(cx, vec![]);
+    // The filter, then the first row's staging box, the row itself and its More button.
+    for stroke in ["tab", "tab", "tab", "enter"] {
+        key(cx, stroke);
+    }
+    let menu = window.update(cx, |s, _, _| s.run_menu == Some("checkout-file-menu")).unwrap_or(false);
+    // Stage File, then Discard Changes…, which asks; then Cancel and Discard.
+    for stroke in ["tab", "tab", "enter", "tab", "tab", "enter"] {
+        key(cx, stroke);
+    }
+    let gone = draw_until(any, cx, "the discarded file leaving the list", |cx| paths(cx).len() == 2).await;
+    check(
+        "a whole file is discarded from the keyboard: More, the file menu, Discard and its confirm",
+        listed && menu && gone && !paths(cx).contains(&"src/quota.rs".to_string()),
+    );
+    let _ = window.update(cx, |shell, _, cx| {
+        shell.leave_checkout(cx);
+        shell.check_runs.remove(&(true, "dispatch".into(), "leases".into()));
+        shell.open_fork("dispatch", "leases", cx);
+    });
+    send(cx, vec![]);
     let _ = window.update(cx, |shell, _, cx| {
         shell.discard_fork("dispatch", "leases", cx);
     });
