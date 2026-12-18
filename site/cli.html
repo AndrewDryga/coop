@@ -1691,7 +1691,7 @@ EXAMPLES
 
 EXAMPLES
   coop fork open myfork</code></pre></div></section><section class="doc-section reference-section" id="coop-up-start-this-projects-services-and-dev-server"><h2>coop up: start this project&#39;s services and dev server</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop up: start this project&#39;s services and dev server code example" tabindex="0"><code>Usage:
-  coop up [--serve [--watch] | --json | --digest &lt;digest&gt; --yes]
+  coop up [--serve [--watch]] [--json | --digest &lt;digest&gt; --yes]
 
   Starts the services in .agent/compose.yml, or the file set as box.compose in
   .agent/project.yaml, and waits until they are ready. Agents reach each
@@ -1722,10 +1722,12 @@ OPTIONS
                         Ctrl-C stops it, with exit status 130.
   --json                print the approvals a start would ask about as JSON,
                         with a digest of everything a yes saves, and start
-                        nothing
+                        nothing. With --serve, the review also covers the
+                        dev server, and only a --serve start takes its digest
   --digest &lt;digest&gt;     with --yes, start with the review --json printed, only
                         while it still has that digest
-  --yes                 with --digest, approve the review&#39;s Docker volumes
+  --yes                 with --digest, approve the review&#39;s Docker volumes and
+                        restart the uses: dependencies it lists
   --allow-secret-files  with --digest, let the services read the review&#39;s secret
                         files; without it they stay hidden
 
@@ -1749,7 +1751,8 @@ APPROVALS
   secret-file approval starts the services with the file hidden.
   Automatic and filtered starts, and a start with neither a terminal nor
   --digest, refuse such volumes even after approval. A program such as the
-  desktop app shows the review from --json and answers it with --digest. An
+  desktop app shows the review from --json and answers it with --digest,
+  for coop up and coop up --serve alike. An
   approval applies to this checkout&#39;s exact Compose file and the service&#39;s
   local image, so any change asks again.
 

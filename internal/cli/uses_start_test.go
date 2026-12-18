@@ -766,7 +766,7 @@ func TestUpComposeReviewAlsoBindsTheProducers(t *testing.T) {
 	refused()
 	// A producer can take minutes to start. The final Compose lock must
 	// also refuse when its environment now comes from a different grant.
-	if _, _, lock, code, _ := a.lockServicesStart(t.Context(), consumer, mustLoad(t, consumer), doc.UsesSHA256); code != 1 || lock != nil {
+	if _, _, lock, code, _ := a.lockServicesStart(t.Context(), consumer, mustLoad(t, consumer), upReviewScope{usesSHA256: doc.UsesSHA256}); code != 1 || lock != nil {
 		if lock != nil {
 			lock.Release()
 		}

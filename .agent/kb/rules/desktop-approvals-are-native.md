@@ -2,7 +2,7 @@
 name: desktop-approvals-are-native
 description: the desktop app answers every approval in its own panel from coop's JSON review and digest, never by running coop in its console for a person to type y
 scope: architecture
-sources: [internal/cli/net_settings.go, gui/src/approve/settings.rs, gui/src/approve.rs, gui/src/start.rs, gui/src/views/network.rs, gui/src/ui.rs, internal/cli/net_approve_json.go, internal/cli/net_approve.go, internal/cli/up_review_json.go]
+sources: [internal/cli/net_settings.go, gui/src/approve/settings.rs, gui/src/approve.rs, gui/src/start.rs, gui/src/views/network.rs, gui/src/ui.rs, internal/cli/net_approve_json.go, internal/cli/net_approve.go, internal/cli/up_review_json.go, internal/cli/services_cmd.go, internal/cli/up_serve.go, internal/cli/uses_start.go]
 check: make desktop-test
 updated: 2026-12-18
 ---
@@ -47,6 +47,13 @@ Leave empty history quiet. Show progress in the selected session while waiting
 for its first snapshot. Report a failed read only after the reader fails.
 
 ## Changelog
+- 2026-12-18 — `coop up --serve [--watch]` gained the program form: `--json` reviews the dev server
+  (`serve`: command, watch, egress, whether coop up starts the services) with the services'
+  questions, and `--digest <digest> --yes [--allow-secret-files]` starts it asking nothing. A `uses:`
+  restart is now in every review (`restart_uses`), so a plain reviewed start no longer asks it at a
+  terminal either. Swept `internal/cli` for questions a reviewed start could still reach: none left
+  (`offerRestart`, `askServiceVolumes`, `askServiceSecrets` all take the reviewed answers). The app's
+  Start dev server still runs the interactive form until its own task switches it.
 - 2026-12-18 — Start services had gone back to an interactive `coop up` in the console. It now asks
   in its panel beside Boxes and hands the console `coop up --digest <digest> --yes`, which shows the
   output and asks nothing. Swept `gui/src`: one remains, Start dev server's `coop up --serve`,

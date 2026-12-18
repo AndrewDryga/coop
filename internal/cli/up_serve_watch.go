@@ -72,15 +72,18 @@ type serveWatch struct {
 	p        *project.Project
 	argv     []string
 	open     bool
+	answers  *upAnswers // a reviewed start's, for every services start; nil asks at a terminal
 	signals  chan os.Signal
 	inputs   serveInputs
 	nextPoll time.Duration
 	capped   bool // the serve.watch limit was reported
 }
 
-// upServeWatch runs the dev server until a signal, restarting it as the comment above says.
-func (a *app) upServeWatch(repo string, p *project.Project, argv []string, open bool) (int, error) {
-	w := &serveWatch{a: a, repo: repo, p: p, argv: argv, open: open, signals: make(chan os.Signal, 1), nextPoll: serveWatchInterval}
+// upServeWatch runs the dev server until a signal, restarting it as the comment above says. A reviewed
+// start's answers cover only the Compose file it reviewed, so after a Compose change its services
+// start refuses until the person reviews again.
+func (a *app) upServeWatch(repo string, p *project.Project, argv []string, open bool, answers *upAnswers) (int, error) {
+	w := &serveWatch{a: a, repo: repo, p: p, argv: argv, open: open, answers: answers, signals: make(chan os.Signal, 1), nextPoll: serveWatchInterval}
 	stops := []os.Signal{os.Interrupt, syscall.SIGTERM}
 	// Listening for a signal takes it back from being ignored, and a person who started coop under
 	// nohup asked for it to outlive its terminal.
@@ -127,7 +130,7 @@ func (w *serveWatch) run() (int, error) {
 	}
 	for {
 		if services {
-			if code, err := w.a.upServices(w.repo, w.p, true, nil); code != 0 || err != nil {
+			if code, err := w.a.upServices(w.repo, w.p, true, w.answers); code != 0 || err != nil {
 				printWatchFailure(err)
 				if status, done := idle("The services did not start; they start again on the next watched change."); done {
 					return status, nil

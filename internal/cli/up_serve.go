@@ -21,35 +21,50 @@ import (
 // rules name on its own private network, which turns the host URLs coop up would print off, and an
 // offline box reaches none, so for those the launch alone decides which services run.
 
-// upServe starts the services, then runs the dev server until it stops, or under watch until Ctrl-C.
-func (a *app) upServe(repo string, p *project.Project, watch bool) (int, error) {
+// serveStart is a dev server's start as coop up checked it before starting anything: the command's
+// words, and the review's serve object, whose Services says whether coop up starts the services.
+type serveStart struct {
+	argv   []string
+	review upServeJSON
+}
+
+// prepareServe checks what the dev server needs before anything starts, and reads the project's
+// networking once, for the review and the start alike.
+func (a *app) prepareServe(repo string, p *project.Project, watch bool) (*serveStart, int, error) {
 	argv, err := serveCommand(p)
 	if err != nil {
-		return 1, err
+		return nil, 1, err
 	}
 	// The checks `coop run` gets in dispatch: a box never starts in the home folder or Coop's own.
 	if _, err := box.ResolveBoxRepo(a.cfg); err != nil {
-		return -1, err
+		return nil, -1, err
 	}
 	access, err := box.ProjectNetworkAccess(context.Background(), a.cfg, repo)
 	if err != nil {
-		return 1, err
+		return nil, 1, err
 	}
-	if watch {
-		// Every start would refuse until a person approves, so say it once rather than at each restart.
-		if access.Pending != nil {
-			return 1, reported("The network rules are waiting for approval", access.Pending.Sentence(),
-				"Run coop approve, then run coop up --serve --watch again.")
-		}
-		return a.upServeWatch(repo, p, argv, access.Mode == egress.Open)
+	// Every start of a watch would refuse until a person approves, so say it once rather than at each restart.
+	if watch && access.Pending != nil {
+		return nil, 1, reported("The network rules are waiting for approval", access.Pending.Sentence(),
+			"Run coop approve, then run coop up --serve --watch again.")
 	}
-	if access.Mode == egress.Open {
-		if code, err := a.upServices(repo, p, true, nil); code != 0 || err != nil {
+	return &serveStart{argv: argv, review: upServeJSON{Command: p.Serve.Command, Watch: watch,
+		Egress: access.Mode.Word(), Services: access.Mode == egress.Open}}, 0, nil
+}
+
+// upServe starts the services, then runs the dev server until it stops, or under watch until Ctrl-C.
+// answers are a reviewed start's, whose review covered this dev server; nil asks at a terminal.
+func (a *app) upServe(repo string, p *project.Project, server *serveStart, answers *upAnswers) (int, error) {
+	if server.review.Watch {
+		return a.upServeWatch(repo, p, server.argv, server.review.Services, answers)
+	}
+	if server.review.Services {
+		if code, err := a.upServices(repo, p, true, answers); code != 0 || err != nil {
 			return code, err
 		}
 	}
 	devServerHeading(p.Serve.Command)
-	return serveLaunch(a, argv)
+	return serveLaunch(a, server.argv)
 }
 
 func devServerHeading(command string) {

@@ -103,14 +103,14 @@ func TestUpDigestStartsTheReviewWithoutATerminal(t *testing.T) {
 		!strings.Contains(out, "start only from a terminal or with coop up --digest, even after approval.") {
 		t.Fatalf("start with neither a terminal nor a digest = %d:\n%s", code, out)
 	}
-	// coop up --serve takes no digest, so its refusal names only a terminal.
+	// coop up --serve's refusal names its own reviewed form.
 	root, p, err := loadProject(repo)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var serveCode int
 	serveOut := captureTerminal(t, func() { serveCode, _ = a.upServices(root, p, true, nil) })
-	if serveCode != 1 || !strings.Contains(serveOut, "start only from a terminal, even after approval.") {
+	if serveCode != 1 || !strings.Contains(serveOut, "start only from a terminal or with coop up --serve --digest, even after approval.") {
 		t.Fatalf("serve start with no terminal = %d:\n%s", serveCode, serveOut)
 	}
 	again := upReview(t, a)
@@ -216,7 +216,9 @@ func TestUpReviewDigestCoversEveryField(t *testing.T) {
 		VolumeKind: "external", AskVolumes: true,
 		Images:      []upImageJSON{{Service: "db", Image: "postgres:18", ID: "sha256:a"}},
 		SecretFiles: []upSecretFileJSON{{Path: "tls.key", Requested: true}},
-		Hidden:      []upHiddenFileJSON{{Path: "dir", Reason: "a directory"}}}
+		Hidden:      []upHiddenFileJSON{{Path: "dir", Reason: "a directory"}},
+		UsesSHA256:  "u1", RestartUses: []string{"api"},
+		Serve: &upServeJSON{Command: "npm run dev", Egress: "open", Services: true}}
 	digest := upReviewDigest(base)
 	for name, change := range map[string]func(d *upReviewJSON){
 		"project":       func(d *upReviewJSON) { d.Project = "/q" },
@@ -233,6 +235,14 @@ func TestUpReviewDigestCoversEveryField(t *testing.T) {
 		"secret file": func(d *upReviewJSON) { d.SecretFiles = []upSecretFileJSON{{Path: "other.key", Requested: true}} },
 		"hidden file": func(d *upReviewJSON) { d.Hidden = nil },
 		"renewal":     func(d *upReviewJSON) { d.Renewal = true },
+		"uses":        func(d *upReviewJSON) { d.UsesSHA256 = "u2" },
+		"restart":     func(d *upReviewJSON) { d.RestartUses = []string{"api", "auth"} },
+		"plain start": func(d *upReviewJSON) { d.Serve = nil },
+		"command":     func(d *upReviewJSON) { d.Serve = &upServeJSON{Command: "npm start", Egress: "open", Services: true} },
+		"watch": func(d *upReviewJSON) {
+			d.Serve = &upServeJSON{Command: "npm run dev", Watch: true, Egress: "open", Services: true}
+		},
+		"networking": func(d *upReviewJSON) { d.Serve = &upServeJSON{Command: "npm run dev", Egress: "filtered"} },
 	} {
 		changed := base
 		change(&changed)
@@ -258,7 +268,11 @@ func TestUpReviewOptionsNeedTheirPair(t *testing.T) {
 		{[]string{"--digest", digest}, "--yes"},
 		{[]string{"--yes"}, "--digest"},
 		{[]string{"--allow-secret-files"}, "--digest"},
-		{[]string{"--serve", "--json"}, `Cannot combine "--serve" and "--json"`},
+		{[]string{"--serve", "--yes"}, "--digest"},
+		{[]string{"--serve", "--watch", "--allow-secret-files"}, "--digest"},
+		{[]string{"--serve", "--digest", digest}, "--yes"},
+		{[]string{"--serve", "--json", "--yes"}, `Cannot combine "--json" and "--yes"`},
+		{[]string{"--serve", "--watch", "--json", "--digest", digest, "--yes"}, `Cannot combine "--json" and "--digest"`},
 		{[]string{"--digest", "ABC", "--yes"}, "64 lowercase hexadecimal characters"},
 		{[]string{"--digest", digest, "--digest", digest, "--yes"}, "--digest"},
 	} {

@@ -1848,7 +1848,7 @@ EXAMPLES
 coop up: start this project's services and dev server
 
 Usage:
-  coop up [--serve [--watch] | --json | --digest <digest> --yes]
+  coop up [--serve [--watch]] [--json | --digest <digest> --yes]
 
   Starts the services in .agent/compose.yml, or the file set as box.compose in
   .agent/project.yaml, and waits until they are ready. Agents reach each
@@ -1879,10 +1879,12 @@ OPTIONS
                         Ctrl-C stops it, with exit status 130.
   --json                print the approvals a start would ask about as JSON,
                         with a digest of everything a yes saves, and start
-                        nothing
+                        nothing. With --serve, the review also covers the
+                        dev server, and only a --serve start takes its digest
   --digest <digest>     with --yes, start with the review --json printed, only
                         while it still has that digest
-  --yes                 with --digest, approve the review's Docker volumes
+  --yes                 with --digest, approve the review's Docker volumes and
+                        restart the uses: dependencies it lists
   --allow-secret-files  with --digest, let the services read the review's secret
                         files; without it they stay hidden
 
@@ -1906,7 +1908,8 @@ APPROVALS
   secret-file approval starts the services with the file hidden.
   Automatic and filtered starts, and a start with neither a terminal nor
   --digest, refuse such volumes even after approval. A program such as the
-  desktop app shows the review from --json and answers it with --digest. An
+  desktop app shows the review from --json and answers it with --digest,
+  for coop up and coop up --serve alike. An
   approval applies to this checkout's exact Compose file and the service's
   local image, so any change asks again.
 

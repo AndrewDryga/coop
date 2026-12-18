@@ -28,7 +28,7 @@ import (
 // the file and the exact violation rather than retrying around it.
 
 // upSyntax is coop up's usage line, and upOptions the options a mistyped one is measured against.
-const upSyntax = "coop up [--serve [--watch] | --json | --digest <digest> --yes]"
+const upSyntax = "coop up [--serve [--watch]] [--json | --digest <digest> --yes]"
 
 var upOptions = []string{"--serve", "--watch", "--json", "--digest", "--yes", "--allow-secret-files"}
 
@@ -79,8 +79,6 @@ func (a *app) cmdUp(args []string) (int, error) {
 	switch {
 	case watch && !serve:
 		return 2, ui.OptionNeedsAnother("--watch", "--serve", "coop up")
-	case serve && reviewed != "":
-		return 2, ui.ConflictingOptions("--serve", reviewed, "coop up")
 	case asJSON && (digest != nil || yes || secretFiles):
 		other := "--yes"
 		if digest != nil {
@@ -98,6 +96,15 @@ func (a *app) cmdUp(args []string) (int, error) {
 	if err != nil {
 		return -1, err
 	}
+	// What the dev server needs is checked before anything starts, and its networking read once: the
+	// review states it and the start follows it.
+	var server *serveStart
+	if serve {
+		var code int
+		if server, code, err = a.prepareServe(repo, p, watch); err != nil {
+			return code, err
+		}
+	}
 	if a.desktop != nil && !asJSON {
 		if err := a.registerDesktopStart(repo); err != nil {
 			return 1, err
@@ -111,8 +118,10 @@ func (a *app) cmdUp(args []string) (int, error) {
 	defer stop()
 	// Check the digest before starting a dependency, even if a Compose file has
 	// appeared or disappeared since the review. Start only the producers we checked.
-	if asJSON || (answers != nil && len(p.Uses) > 0) {
+	if asJSON || (answers != nil && (len(p.Uses) > 0 || serve)) {
 		var uses box.UsesReview
+		var scope upReviewScope
+		var restarts map[string]box.StartedProducer
 		if len(p.Uses) > 0 {
 			uses, err = box.ReviewUses(ctx, repo, p)
 			if err != nil {
@@ -121,8 +130,15 @@ func (a *app) cmdUp(args []string) (int, error) {
 			if uses.Pending() {
 				return 1, box.UsesNotApproved()
 			}
+			scope.usesSHA256 = upUsesDigest(uses.Approved)
+			if scope.restartUses, restarts, err = usesRestarts(repo, uses); err != nil {
+				return 1, err
+			}
 		}
-		doc, code, err := a.reviewUp(repo, p, uses)
+		if server != nil {
+			scope.serve = &server.review
+		}
+		doc, code, err := a.reviewUp(repo, p, len(uses.Uses) > 0, scope)
 		if err != nil {
 			return code, err
 		}
@@ -132,14 +148,16 @@ func (a *app) cmdUp(args []string) (int, error) {
 			}
 			return 0, nil
 		}
+		answers.scope = scope
 		if err := upAnswerable(doc, answers); err != nil {
 			return 1, err
 		}
-		answers.usesSHA256 = doc.UsesSHA256
-		if err := a.startApprovedUses(ctx, repo, p, uses); err != nil {
-			return 1, err
+		if len(p.Uses) > 0 {
+			if err := a.startApprovedUses(ctx, repo, p, uses, restarts); err != nil {
+				return 1, err
+			}
 		}
-		if doc.Compose == "" {
+		if doc.Compose == "" && !serve {
 			return 0, nil
 		}
 	} else if err := a.startUses(ctx, repo, p); err != nil {
@@ -147,30 +165,29 @@ func (a *app) cmdUp(args []string) (int, error) {
 	}
 	stop()
 	if serve {
-		return a.upServe(repo, p, watch)
+		return a.upServe(repo, p, server, answers)
 	}
 	return a.upServices(repo, p, false, answers)
 }
 
-// reviewUp starts nothing. A consumer without a Compose file has just its
-// approved dependencies to start, so it needs no daemon or volume review.
-func (a *app) reviewUp(repo string, p *project.Project, uses box.UsesReview) (upReviewJSON, int, error) {
-	usesSHA256 := upUsesDigest(uses.Approved)
-	if len(uses.Uses) > 0 && box.ComposeFileAt(repo, p.ComposeRel()) == "" {
-		doc := upReviewJSON{Version: upDocumentVersion, Project: repo, UsesSHA256: usesSHA256}
-		doc.Digest = upReviewDigest(doc)
-		return doc, 0, nil
+// reviewUp starts nothing. A start that runs no Compose file of its own, a consumer whose only
+// setup is its dependencies or a dev server whose services the box starts, needs no daemon or volume
+// review.
+func (a *app) reviewUp(repo string, p *project.Project, hasUses bool, scope upReviewScope) (upReviewJSON, int, error) {
+	noCompose := box.ComposeFileAt(repo, p.ComposeRel()) == ""
+	if scope.serve != nil && (!scope.serve.Services || noCompose) || hasUses && noCompose {
+		return upScopeDocument(repo, scope), 0, nil
 	}
-	file, rel, start, code, err := a.lockServicesStart(context.Background(), repo, p, usesSHA256)
+	file, rel, start, code, err := a.lockServicesStart(context.Background(), repo, p, scope)
 	if err != nil {
 		return upReviewJSON{}, code, err
 	}
 	defer start.Release()
 	review, err := start.Review(file, true)
 	if err != nil {
-		return upReviewJSON{}, 1, composeRefusal("Could not review services from "+rel, rel, err, "coop up --json")
+		return upReviewJSON{}, 1, composeRefusal("Could not review services from "+rel, rel, err, scope.command("--json"))
 	}
-	return upReviewDocument(repo, rel, review, usesSHA256), 0, nil
+	return upReviewDocument(repo, rel, review, scope), 0, nil
 }
 
 // upServices starts this project's Compose services and prints their URLs. For coop up --serve, or a
@@ -190,11 +207,11 @@ func (a *app) upServices(repo string, p *project.Project, serving bool, answers 
 		return 1, err
 	}
 	defer release()
-	var usesSHA256 string
+	var scope upReviewScope
 	if answers != nil {
-		usesSHA256 = answers.usesSHA256
+		scope = answers.scope
 	}
-	file, rel, start, code, err := a.lockServicesStart(launch, repo, p, usesSHA256)
+	file, rel, start, code, err := a.lockServicesStart(launch, repo, p, scope)
 	if err != nil {
 		return code, err
 	}
@@ -210,7 +227,7 @@ func (a *app) upServices(repo string, p *project.Project, serving bool, answers 
 		return 1, composeRefusal("Could not start services from "+rel, rel, err, "coop up")
 	}
 	if answers != nil {
-		if err := upAnswerable(upReviewDocument(repo, rel, review, answers.usesSHA256), answers); err != nil {
+		if err := upAnswerable(upReviewDocument(repo, rel, review, answers.scope), answers); err != nil {
 			return 1, err
 		}
 	}
@@ -277,8 +294,8 @@ func (a *app) upServices(repo string, p *project.Project, serving bool, answers 
 }
 
 // lockServicesStart checks what a start of the project's services needs and takes the start's lock.
-// The caller releases it.
-func (a *app) lockServicesStart(ctx context.Context, repo string, p *project.Project, usesSHA256 string) (file, rel string, start *box.ComposeStart, code int, err error) {
+// A reviewed start's scope binds the approved dependencies. The caller releases the lock.
+func (a *app) lockServicesStart(ctx context.Context, repo string, p *project.Project, scope upReviewScope) (file, rel string, start *box.ComposeStart, code int, err error) {
 	if err := a.rt.EnsureDaemon(); err != nil {
 		return "", "", nil, 1, reported("Could not start services",
 			runtimeUnavailableReason(a.rt.Name),
@@ -304,8 +321,8 @@ func (a *app) lockServicesStart(ctx context.Context, repo string, p *project.Pro
 	// A start waits only for another start of this checkout's services, except on a host without
 	// kernel filesystem protection, where it still waits for the boxes working here (LockComposeStart).
 	env := box.ResolveUsesEnvironment(ctx, repo, p, "")
-	if usesSHA256 != "" && upUsesDigest(env.Approved) != usesSHA256 {
-		return "", "", nil, 1, reported("Services were not started", "The project dependencies changed since the review.", "Review them again: coop up --json")
+	if scope.usesSHA256 != "" && upUsesDigest(env.Approved) != scope.usesSHA256 {
+		return "", "", nil, 1, reported("Services were not started", "The project dependencies changed since the review.", "Review them again: "+scope.command("--json"))
 	}
 	usesCtx := box.WithUsesEnvironment(ctx, env)
 	if a.desktop != nil {
@@ -396,10 +413,9 @@ func askServiceVolumes(review *box.ServiceStartReview, rel string, ask *bufio.Sc
 		if review.VolumeApprovalNeeded {
 			action = "Run coop up at a terminal to review the volumes."
 		}
-		// coop up --serve takes no --digest, so only a plain coop up has the second way.
 		from := "from a terminal or with coop up --digest"
 		if serving {
-			from = "from a terminal"
+			from = "from a terminal or with coop up --serve --digest"
 		}
 		return 1, reported("Services were not started",
 			fmt.Sprintf("Services that use %s %s volumes start only %s, even after approval.", kind, volumeRuntime(review), from), action)
