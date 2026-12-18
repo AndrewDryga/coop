@@ -793,7 +793,7 @@ fn tool_check_row(shell: &Shell, s: &Setup, w: &World, cx: &mut Context<Shell>) 
             .into_any_element(),
     };
     if let Some(fix) = &s.fix {
-        return Some(fix_rows(shell, s, fix, check, cx));
+        return Some(fix_rows(shell, s, w, fix, check, cx));
     }
     if let Some(why) = &s.tools_error {
         return Some(row(Mark::Problem, "The tools were not checked", why.clone(), vec![press]));
@@ -803,26 +803,7 @@ fn tool_check_row(shell: &Shell, s: &Setup, w: &World, cx: &mut Context<Shell>) 
     };
     let lines: Vec<String> = check.tools.iter().map(setup::tool_line).collect();
     // What coop names next for the tools the page does not fix by itself, as buttons.
-    let mut next: Vec<setup::NextAction> = Vec::new();
-    for tool in check.tools.iter().filter(|t| t.state != "found" && !(t.state == "missing" && t.option == "--pin-tools")) {
-        for action in setup::next_actions(&tool.next) {
-            // One Run the fix runs every tool's commands, in the order the tools are listed.
-            if let (setup::NextAction::Run(steps), Some(setup::NextAction::Run(all))) =
-                (&action, next.iter_mut().find(|a| matches!(a, setup::NextAction::Run(_))))
-            {
-                for step in steps {
-                    if !all.contains(step) {
-                        all.push(step.clone());
-                    }
-                }
-                continue;
-            }
-            if !next.contains(&action) {
-                next.push(action);
-            }
-        }
-    }
-    let mut actions = next_buttons(0, &next, s, w, cx);
+    let mut actions = next_buttons(0, &setup::next_for(&check.tools), s, w, cx);
     actions.push(press);
     if check.unchecked() {
         return Some(row(Mark::Todo, title, check.tools[0].reason.clone(), actions));
@@ -849,7 +830,7 @@ fn tool_check_row(shell: &Shell, s: &Setup, w: &World, cx: &mut Context<Shell>) 
 
 /// The repair of the box's missing tools, at each of its stages: the changes for a yes, the
 /// writing, the rebuild with its progress, the check after it, and where it stopped.
-fn fix_rows(shell: &Shell, s: &Setup, fix: &ToolFix, check: Option<&setup::ToolCheck>, cx: &mut Context<Shell>) -> Div {
+fn fix_rows(shell: &Shell, s: &Setup, w: &World, fix: &ToolFix, check: Option<&setup::ToolCheck>, cx: &mut Context<Shell>) -> Div {
     let names = setup::list(&fix.tools);
     let close = |label: &'static str, cx: &mut Context<Shell>| {
         button("setup-close-fix", label, false)
@@ -883,7 +864,8 @@ fn fix_rows(shell: &Shell, s: &Setup, fix: &ToolFix, check: Option<&setup::ToolC
         }
         FixStage::Failed => {
             let (title, why) = fix.note.clone().unwrap_or(("The tools were not added", String::new()));
-            let mut actions = Vec::new();
+            // What coop named next for a tool the check after the rebuild did not find.
+            let mut actions = next_buttons(2, &fix.next, s, w, cx);
             if fix.retry_build {
                 actions.push(
                     button("setup-show-prepare", "Show the output", false)

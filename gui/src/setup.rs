@@ -583,6 +583,29 @@ pub fn tool_line(t: &Tool) -> String {
     }
 }
 
+/// The buttons for what coop names next for the tools a check did not find, in the order the
+/// tools are listed. A missing tool coop can pin has Fix missing tools instead. One Run the fix
+/// runs every tool's other commands.
+pub fn next_for(tools: &[Tool]) -> Vec<NextAction> {
+    let mut next: Vec<NextAction> = Vec::new();
+    for tool in tools.iter().filter(|t| t.state != "found" && !(t.state == "missing" && t.option == "--pin-tools")) {
+        for action in next_actions(&tool.next) {
+            if let (NextAction::Run(steps), Some(NextAction::Run(all))) = (&action, next.iter_mut().find(|a| matches!(a, NextAction::Run(_)))) {
+                for step in steps {
+                    if !all.contains(step) {
+                        all.push(step.clone());
+                    }
+                }
+                continue;
+            }
+            if !next.contains(&action) {
+                next.push(action);
+            }
+        }
+    }
+    next
+}
+
 /// What a button on a setup line does for the commands coop names under `next`.
 #[derive(Clone, Debug, PartialEq)]
 pub enum NextAction {

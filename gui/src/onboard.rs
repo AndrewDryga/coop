@@ -194,6 +194,9 @@ pub struct ToolFix {
     pub note: Option<(&'static str, String)>,
     /// It stopped at the build, and Try again builds again.
     pub retry_build: bool,
+    /// What coop named next for the tools the check after the rebuild did not find, as the
+    /// failed stage's buttons (`setup::next_actions`): the note says why, never the command.
+    pub next: Vec<setup::NextAction>,
     /// A build or tool check the fix did not start is running: its result does not count, and the
     /// fix starts its own when it ends.
     pub waits: bool,
@@ -214,11 +217,12 @@ impl ToolFix {
     fn new(tools: Vec<String>, choices: Choices, asked: u64) -> Self {
         let scroll = gpui::UniformListScrollHandle::new();
         let (plan, rows, note) = (None, Arc::default(), None);
-        ToolFix { stage: FixStage::Planning, tools, choices, plan, rows, scroll, note, retry_build: false, waits: false, asked }
+        let next = Vec::new();
+        ToolFix { stage: FixStage::Planning, tools, choices, plan, rows, scroll, note, retry_build: false, next, waits: false, asked }
     }
 
     fn fail(&mut self, title: &'static str, why: impl Into<String>) {
-        (self.stage, self.note) = (FixStage::Failed, Some((title, why.into())));
+        (self.stage, self.note, self.next) = (FixStage::Failed, Some((title, why.into())), Vec::new());
     }
 
     /// The box Dockerfile the plan writes, which the rebuild builds from.
@@ -556,6 +560,7 @@ impl Setup {
             return FixNext::Done(found.join(", "));
         }
         let unchecked = check.tools.iter().find(|t| t.state == "unchecked").map(setup::tool_line);
+        // The note says why in words; coop's next commands become the failed stage's buttons.
         match unchecked {
             Some(why) => fix.fail("The tools were not checked after the rebuild", why),
             None => {
@@ -566,6 +571,7 @@ impl Setup {
                 fix.fail("A tool is still missing after the rebuild", lines.join("\n"));
             }
         }
+        fix.next = setup::next_for(&check.tools);
         FixNext::Nothing
     }
 
@@ -2514,8 +2520,20 @@ mod tests {
         let mut s = built();
         let mut unavailable = tool("Cargo", "unchecked", "");
         unavailable.next = vec!["coop net setup".into()];
+        unavailable.reason = "The network filter is not set up.".into();
         assert!(s.fix_checked(&check(unavailable)) == FixNext::Nothing && stage(&s) == Some(FixStage::Failed));
-        assert!(s.fix.as_ref().unwrap().note.as_ref().unwrap().1.contains("coop net setup"));
+        // The note says why in words, and the command coop named is a button, never text.
+        let fix = s.fix.as_ref().unwrap();
+        let (title, why) = fix.note.clone().unwrap();
+        assert_eq!((title, why.as_str()), ("The tools were not checked after the rebuild", "Cargo: not checked. The network filter is not set up."));
+        let argv = |w: &[&str]| w.iter().map(|w| w.to_string()).collect::<Vec<_>>();
+        assert_eq!(fix.next, [setup::NextAction::Run(vec![argv(&["coop", "net", "setup"])])]);
+        // coop build becomes the page's own Build the sandbox again.
+        let mut s = built();
+        let mut rebuild = tool("Cargo", "unchecked", "");
+        rebuild.next = vec!["coop build".into()];
+        assert!(s.fix_checked(&check(rebuild)) == FixNext::Nothing && !s.fix.as_ref().unwrap().note.as_ref().unwrap().1.contains("coop"));
+        assert_eq!(s.fix.as_ref().unwrap().next, [setup::NextAction::Build]);
         let mut s = built();
         assert!(s.fix_checked(&Err("the runtime stopped".into())) == FixNext::Nothing && stage(&s) == Some(FixStage::Failed));
         let mut s = built();
