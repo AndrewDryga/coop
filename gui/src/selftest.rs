@@ -4316,20 +4316,26 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         s.set_scope(None, None, cx);
         s.go(Page::Review, cx);
     });
+    let (commit_row, fold) = ("review commit atlas-api 0", "review fold atlas-api");
+    let _ = (crate::controls::take_place(commit_row), crate::controls::take_place(fold));
     send(cx, vec![]);
     snap(cx, "review-unpushed");
-    // The list starts under its search field.
-    click(cx, 428., 454.);
+    // Pressed where the list drew them, whatever sits above.
+    let press = |cx: &mut gpui::AsyncApp, key: &str| match crate::controls::take_place(key).map(|b| b.center()) {
+        Some(at) => click(cx, f32::from(at.x), f32::from(at.y)),
+        None => println!("      {key} was not drawn"),
+    };
+    press(cx, commit_row);
     send(cx, vec![]);
     let opened = window
         .update(cx, |s, _, _| {
             matches!(&s.landing, Some(ui::Landing::Commit { project, .. }) if project == "atlas-api") && s.commit_from.as_deref() == Some("atlas-api")
         })
         .unwrap_or(false);
-    click(cx, 290., 406.);
+    press(cx, fold);
     send(cx, vec![]);
     let folded = window.update(cx, |s, _, _| s.branch_rows.get("atlas-api") == Some(&0)).unwrap_or(false);
-    click(cx, 290., 406.);
+    press(cx, fold);
     send(cx, vec![]);
     let shown = window.update(cx, |s, _, _| !s.branch_rows.contains_key("atlas-api")).unwrap_or(false);
     check("an unpushed commit opens from under its branch row, and the row's arrow folds and shows them", opened && folded && shown);

@@ -5240,15 +5240,16 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
                     branch_word(shell, &p.name, b),
                 ))
                 .when(!b.ahead.is_empty() && found.is_none(), |d| {
-                    d.child(
+                    d.child(crate::controls::placed(
                         small_icon_button(("branch-fold", i))
-                            .tooltip(tip(if folded { "Show its commits" } else { "Hide its commits" }))
+                            .tooltip(tip(if folded { "Shows its commits" } else { "Hides its commits" }))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();
                                 this.show_branch_rows(&fold, if folded { None } else { Some(0) }, cx);
                             }))
                             .child(icon(if folded { "right" } else { "chevron-down" }, theme::ICON_SM, theme::muted())),
-                    )
+                        format!("review fold {}", p.name),
+                    ))
                 })
                 .into_any_element(),
         );
@@ -5258,6 +5259,7 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
             let c = &b.ahead[n];
             let lit = open_at == Some(n);
             let (project, sha) = (p.name.clone(), c.sha.clone());
+            let place = format!("review commit {} {n}", p.name);
             list.push(
                 {
                     let (task, size) = commit_known(w, p, &c.sha);
@@ -5274,7 +5276,7 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
                             actions::badge(shell, SharedString::from(format!("branch-actions-{i}-{n}")), summary, true, cx).into_any_element()
                         }),
                     };
-                    action(SharedString::from(format!("branch-{i}-commit-{n}")))
+                    let row = action(SharedString::from(format!("branch-{i}-commit-{n}")))
                         .group("commit-row")
                         .flex_none()
                         // Set in under its branch; the subject starts where the branch's name does.
@@ -5288,8 +5290,8 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
                         .map(|d| selected_row(d, lit))
                         .when(!lit, |d| d.hover(|s| s.bg(theme::white(0.035))))
                         .on_click(cx.listener(move |this, _, _, cx| this.open_commit(&project, &sha, cx)))
-                        .child(commit_line(format!("branch-{i}-commit-{n}"), facts, Density::Nested, lit))
-                        .into_any_element()
+                        .child(commit_line(format!("branch-{i}-commit-{n}"), facts, Density::Nested, lit));
+                    crate::controls::placed(row, place).into_any_element()
                 },
             );
         }
