@@ -2023,7 +2023,7 @@ impl Shell {
     /// Whether the window holds its motion: it is not the active window, or macOS asks to
     /// reduce motion. Every animation drawn from the clock has a still form for it.
     pub fn still(&self, cx: &App) -> bool {
-        !self.focused || cx.reduce_motion()
+        charts::holds_still(self.focused, cx.reduce_motion())
     }
 
     pub fn ease_at(&self, key: impl Hash, target: f32, speed: f32) -> f32 {
@@ -13669,7 +13669,7 @@ impl Shell {
                             let width = room * *n as f32 / total as f32;
                             if page == Page::Tasks && i == 0 {
                                 // The mask has a fixed width. Reserve the minimum for each other segment.
-                                running_segment(width.round().clamp(3., room - 3. * gaps), *color, self.focused).into_any_element()
+                                running_segment(width.round().clamp(3., room - 3. * gaps), *color, !charts::still()).into_any_element()
                             } else {
                                 div().h_full().w(px(width)).min_w(px(3.)).flex_shrink(1.).rounded(px(theme::RADIUS_2)).bg(*color).into_any_element()
                             }
@@ -15970,13 +15970,14 @@ fn session_label(kind: &str, about: &str) -> String {
 }
 
 /// Let GPUI fade the painted segment between frames, even when the rest of the window is idle.
-fn running_segment(width: f32, color: Hsla, focused: bool) -> Svg {
+/// Held still (`charts::still`), it is drawn at full strength with no fade.
+fn running_segment(width: f32, color: Hsla, moves: bool) -> Svg {
     use gpui::{Easing, TimedTransformation, Transformation};
 
     // GPUI scales SVGs by width. Match the aspect ratio to keep the bar four points high.
     let mask =
         format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="4"><rect width="{width}" height="4" rx="2"/></svg>"#);
-    svg().data(mask.as_bytes()).w(px(width)).h(px(4.)).flex_none().text_color(color).when(focused, |bar| {
+    svg().data(mask.as_bytes()).w(px(width)).h(px(4.)).flex_none().text_color(color).when(moves, |bar| {
         bar.with_timed_transformation(
             TimedTransformation::new(Duration::from_millis(2400))
                 .to(Transformation::alpha(0.44))
@@ -16246,11 +16247,12 @@ pub fn account_name_ok(name: &str) -> bool {
 }
 
 impl Shell {
-    /// Let GPUI rotate just the sprite between renders. It keeps the first pose for reduced motion.
+    /// Let GPUI rotate just the sprite between renders. Held still (`charts::still`: an inactive
+    /// window or Reduce Motion), it keeps the first pose.
     pub fn spinner(&self, size: f32) -> Svg {
         use gpui::{TimedTransformation, Transformation};
 
-        icon("spinner", size, theme::working()).when(self.focused, |ring| {
+        icon("spinner", size, theme::working()).when(!charts::still(), |ring| {
             ring.with_timed_transformation(
                 TimedTransformation::rotation(Duration::from_millis(1100), Transformation::default()).with_max_fps(60.),
             )

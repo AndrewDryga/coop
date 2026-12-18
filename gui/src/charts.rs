@@ -18,6 +18,26 @@ use crate::theme::{self, alpha};
 /// the clock reads it and draws its still form.
 static STILL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// The one rule for holding motion still, from whether the window is active and whether macOS
+/// asks to reduce motion. `Shell::still` decides each frame by it.
+pub fn holds_still(active: bool, reduce_motion: bool) -> bool {
+    !active || reduce_motion
+}
+
+#[cfg(test)]
+mod still_tests {
+    /// Reduce Motion holds the active window still too, and an inactive window holds still
+    /// whatever macOS asks: the spinner and the running bar move only in the active window
+    /// with Reduce Motion off.
+    #[test]
+    fn motion_moves_only_in_the_active_window_without_reduce_motion() {
+        assert!(super::holds_still(true, true));
+        assert!(super::holds_still(false, true));
+        assert!(super::holds_still(false, false));
+        assert!(!super::holds_still(true, false));
+    }
+}
+
 pub fn set_still(still: bool) {
     STILL.store(still, std::sync::atomic::Ordering::Relaxed);
 }
