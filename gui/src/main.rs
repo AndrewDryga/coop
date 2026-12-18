@@ -1096,9 +1096,12 @@ fn main() {
                                 shell.lightbox_compare(cx);
                             }
                             // "consoles=<n>": that many finished commands' tabs, the last one open.
-                            ("consoles", n) => {
-                                for k in 1..=n.parse::<usize>().unwrap_or(0) {
-                                    let argv = ["sh".to_string(), "-c".to_string(), format!("echo check {k}")];
+                            // "consoles-failed=<n>": the same, and the one before the last fails (with one, that one).
+                            (how @ ("consoles" | "consoles-failed"), n) => {
+                                let n = n.parse::<usize>().unwrap_or(0);
+                                for k in 1..=n {
+                                    let fails = if how == "consoles-failed" && k == n.saturating_sub(1).max(1) { "; exit 2" } else { "" };
+                                    let argv = ["sh".to_string(), "-c".to_string(), format!("echo check {k}{fails}")];
                                     if let Some(c) = shell.start_console(&format!("Check {k} · atlas-api"), "/tmp", &argv, false, cx) {
                                         shell.show_console(c, cx);
                                     }

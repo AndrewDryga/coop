@@ -76,7 +76,9 @@ A project lists up to six agents. Past that it lists five, the open one, the one
 and the loops and forks first, and a **+N more** row lists the rest in place until **Show fewer**.
 The bar at the foot of the window has a tab for each command and agent conversation. Tabs that do
 not fit, even narrowed, are listed under **+N more** at the end of the bar; the open tab always
-shows.
+shows. Each tab's mark tells its state by shape: a breathing ring while it works, a filled cyan dot
+for an unread reply, a red alert after a failure. **+N more** shows the mark of what it hides,
+a failure first, and counts failed tabs in words, as in "+5 more · 1 failed".
 
 Git history is read for up to 40 projects: every project you added, every one with a box running,
 then the ones coop ran in most recently. The rest show their coop status, and a project's history
@@ -1052,7 +1054,7 @@ list of `runs` (twenty more boxes in one project), `long-name` (a need from a pr
 60-character name), `accounts` (twenty accounts), `providers` (a fifth provider), `needs`
 (thirty more needs of every kind), `hosts` (sixteen more hosts on the network map),
 `net-runs` (forty ended network runs) and `ports` (five ports on one database). `consoles=<n>` in `COOP_GUI_TASKS` opens that many
-command tabs, and `picker=<dir>` opens the screenshot viewer on that folder's pictures, choosing one to compare.
+command tabs (`consoles-failed=<n>`: the one before the last fails), and `picker=<dir>` opens the screenshot viewer on that folder's pictures, choosing one to compare.
 `shots=<a>;<b>` opens the viewer on those files, then `compare`, `change=<n>` (go to change n),
 `note` (a box drawn for a comment on a task's picture; `note=fork` on a fork's) and
 `send-note=<text>` (add the comment).

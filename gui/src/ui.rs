@@ -3620,9 +3620,9 @@ impl Shell {
         let ask = line.as_ref().map(|project| {
             let thread = self.project_threads.get(project);
             let open = self.agent_open.as_ref() == Some(project);
-            // Every tab reads the same way: a dot for its state, an icon for its kind, its name.
-            let color = if thread.is_some_and(|t| t.unread()) { theme::cyan() } else { theme::white(0.3) };
-            let mark = tab_mark(thread.is_some_and(|t| t.busy()), color, 0.);
+            // Every tab reads the same way: a mark for its state, an icon for its kind, its name.
+            let state = thread.map_or(TabState::Idle, |t| TabState::of_thread(t));
+            let mark = tab_mark(state, 0.);
             // The project is named only while every project shows. While the agent works, what it is at follows.
             let name_of = if scoped.is_some() { "Super agent".to_string() } else { format!("Super agent · {project}") };
             let (says, lit) = match thread {
@@ -3658,11 +3658,19 @@ impl Shell {
                 .border_color(theme::rule())
                 .when(open, |d| d.bg(theme::white(0.06)))
                 .hover(|s| s.bg(theme::white(0.06)))
-                .tooltip(tip(if open {
-                    format!("Folds the conversation with {project}'s super agent  ⌘J")
-                } else {
-                    format!("Talk to {project}'s super agent: it sees the queue, the forks and what waits for you  ⌘J")
-                }))
+                .when(!menu, |d| {
+                    let now = match state {
+                        TabState::Running => "Answering. ",
+                        TabState::Unread => "Replied. ",
+                        TabState::Failed => "Stopped on an error. ",
+                        TabState::Idle => "",
+                    };
+                    d.tooltip(tip(if open {
+                        format!("{now}Folds the conversation with {project}'s super agent  ⌘J")
+                    } else {
+                        format!("{now}Talk to {project}'s super agent: it sees the queue, the forks and what waits for you  ⌘J")
+                    }))
+                })
                 .child(mark)
                 .child(icon("sparkles", 12., theme::muted()))
                 .child(
@@ -3686,16 +3694,10 @@ impl Shell {
                             .rounded(px(5.))
                             .bg(theme::white(if menu { 0.12 } else { 0.05 }))
                             .hover(|s| s.bg(theme::white(0.12)))
-                            .tooltip(tip("Another project's super agent"))
+                            .when(!menu, |d| d.tooltip(tip("Another project's super agent")))
                             // Another project's agent that is answering, or has replied, shows here.
                             .children(self.project_threads.iter().filter(|(p, _)| *p != project).find_map(|(_, t)| {
-                                if t.busy() {
-                                    Some(tab_mark(true, theme::success(), 0.3))
-                                } else if t.unread() {
-                                    Some(tab_mark(false, theme::cyan(), 0.3))
-                                } else {
-                                    None
-                                }
+                                Some(TabState::of_thread(t)).filter(|s| *s != TabState::Idle).map(|s| tab_mark(s, 0.3))
                             }))
                             .child(icon("chevron-down", 11., theme::muted()))
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -3767,7 +3769,7 @@ impl Shell {
         let mut tabs: Vec<gpui::Stateful<Div>> = Vec::new();
         // What each tab is, in the same order, for the menu of the tabs that do not fit.
         // Each one's label, project, what it opens, whether it is open, and its dot: at work, or its color.
-        let mut kept: Vec<(String, Option<String>, StripTab, bool, bool, gpui::Hsla)> = Vec::new();
+        let mut kept: Vec<(String, Option<String>, StripTab, bool, TabState)> = Vec::new();
         if scoped.is_some() {
             let mut agents: Vec<&String> =
                 self.project_threads.iter().filter(|(p, t)| line.as_ref() != Some(*p) && !t.is_empty()).map(|(p, _)| p).collect();
@@ -3798,8 +3800,8 @@ impl Shell {
                 continue;
             }
             let unread = thread.unread();
-            let color = if unread { theme::cyan() } else { theme::white(0.3) };
-            kept.push((label.clone(), Some(project.clone()), tab.clone(), open, thread.busy(), color));
+            let state = TabState::of_thread(thread);
+            kept.push((label.clone(), Some(project.clone()), tab.clone(), open, state));
             let (busy, rest, goes) = (thread.busy(), thread.clone(), (project.clone(), tab.clone()));
             tabs.push(
                 action(("talk-tab", i))
@@ -3826,9 +3828,14 @@ impl Shell {
                         (_, _, true) => "This task's agent replied. Opens the task at its conversation.",
                         _ => "This task's agent waits for your next message. Opens the task at its conversation.",
                     }))
-                    .child(tab_mark(thread.busy(), color, i as f32 * 0.29))
+                    .child(tab_mark(state, i as f32 * 0.29))
                     .child(icon(if matches!(tab, StripTab::Fork(_)) { "branch" } else { "tasks" }, 12., theme::muted()))
-                    .child(div().min_w_0().text_size(px(12.)).font_weight(FontWeight::MEDIUM).text_color(if open { theme::text() } else { theme::muted() }).clipped(label))
+                    .child(div().min_w_0().text_size(px(12.)).font_weight(FontWeight::MEDIUM).text_color(if open || unread { theme::text() } else { theme::muted() }).clipped_as(label.clone(), format!("{label} · {}", match state {
+                        TabState::Running => "working",
+                        TabState::Unread => "replied",
+                        TabState::Failed => "stopped on an error",
+                        TabState::Idle => "waits for your next message",
+                    })))
                     .child(tab_close(("talk-tab-close", i)).tooltip(tip("Stops this agent and takes the tab away. The conversation stays, and your next message starts the agent again.")).on_click(cx.listener(move |_, _, _, cx| {
                         cx.stop_propagation();
                         rest.put_away();
@@ -3860,8 +3867,18 @@ impl Shell {
                 (Some(_), Some(p)) => console.label.strip_suffix(&format!(" · {p}")).unwrap_or(&console.label).to_string(),
                 _ => console.label.clone(),
             };
-            let color = if exit.is_some_and(|code| code != 0) { theme::danger() } else { theme::white(0.3) };
-            kept.push((label.clone(), project.clone(), StripTab::Console(console.clone()), open, exit.is_none(), color));
+            let state = match exit {
+                None => TabState::Running,
+                Some(0) => TabState::Idle,
+                Some(_) => TabState::Failed,
+            };
+            let says = match exit {
+                None if console.follows => "Following a log".to_string(),
+                None => "Running".to_string(),
+                Some(0) => "Finished".to_string(),
+                Some(code) => format!("Failed with exit status {code}"),
+            };
+            kept.push((label.clone(), project.clone(), StripTab::Console(console.clone()), open, state));
             let console = console.clone();
             tabs.push(
                 action(("console-tab", i))
@@ -3879,7 +3896,8 @@ impl Shell {
                     .border_color(theme::rule())
                     .when(open, |d| d.bg(theme::white(0.06)))
                     .hover(|s| s.bg(theme::white(0.06)))
-                    .child(tab_mark(exit.is_none(), color, i as f32 * 0.37))
+                    .tooltip(tip(if open { format!("{says}. Folds its output.") } else { format!("{says}. Shows its output.") }))
+                    .child(tab_mark(state, i as f32 * 0.37))
                     .child(icon("terminal", 12., theme::muted()))
                     .child(
                         div()
@@ -3887,7 +3905,8 @@ impl Shell {
                             .text_size(px(12.))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(if open { theme::text() } else { theme::muted() })
-                            .clipped_as(label, console.label.clone()),
+                            // Cut short, its full name shows with its state.
+                            .clipped_as(label, format!("{} · {says}", console.label)),
                     )
                     // A finished command's tab, or one that only follows a log, closes from the tab.
                     .when(exit.is_some() || console.follows, |d| {
@@ -3926,16 +3945,16 @@ impl Shell {
         // The tabs that do not fit, even shrunk, behind a count with a menu of them.
         let open: Vec<usize> = kept.iter().enumerate().filter(|(_, k)| k.3).map(|(i, _)| i).collect();
         let shown = fold_tabs(tabs.len(), &open, self.strip_w.get());
-        let mut folded: Vec<(String, Option<String>, StripTab, bool, gpui::Hsla)> = Vec::new();
+        let mut folded: Vec<(String, Option<String>, StripTab, TabState)> = Vec::new();
         let tabs: Vec<gpui::Stateful<Div>> = tabs
             .into_iter()
             .zip(kept)
             .enumerate()
-            .filter_map(|(i, (tab, (label, project, what, _, busy, color)))| {
+            .filter_map(|(i, (tab, (label, project, what, _, state)))| {
                 if shown.contains(&i) {
                     return Some(tab);
                 }
-                folded.push((label, project, what, busy, color));
+                folded.push((label, project, what, state));
                 None
             })
             .collect();
@@ -3952,16 +3971,10 @@ impl Shell {
                 });
             });
         }
-        let dot = |busy: bool, color: gpui::Hsla, phase: f32| {
-            if busy {
-                crate::charts::pulse(theme::success(), phase).size(px(10.)).flex_none().into_any_element()
-            } else {
-                div().size(px(6.)).flex_none().rounded(px(3.)).bg(color).into_any_element()
-            }
-        };
-        // The count shows when a folded tab is at work, or replied and was not read.
-        let folded_busy = folded.iter().any(|f| f.3);
-        let folded_unread = folded.iter().any(|f| f.4 == theme::cyan());
+        // The count shows when a folded tab failed, is at work, or replied and was not read; a
+        // failure first, in words too.
+        let folded_failed = folded.iter().filter(|f| f.3 == TabState::Failed).count();
+        let folded_mark = [TabState::Failed, TabState::Running, TabState::Unread].into_iter().find(|s| folded.iter().any(|f| f.3 == *s));
         let fold = (!folded.is_empty()).then(|| {
             action("strip-more")
                 .h_full()
@@ -3977,16 +3990,23 @@ impl Shell {
                 .text_size(px(12.))
                 .text_color(theme::muted())
                 .gap(px(7.))
-                .tooltip(tip("The tabs that do not fit here"))
-                .when(folded_busy || folded_unread, |d| d.text_color(theme::body()).child(dot(folded_busy, theme::cyan(), 0.2)))
+                .when(!fold_menu, |d| d.tooltip(tip(fold_tip(&folded.iter().map(|f| f.3).collect::<Vec<_>>()))))
+                .when_some(folded_mark, |d, state| d.text_color(theme::body()).child(tab_mark(state, 0.2)))
                 .child(format!("+{} more", folded.len()))
+                .when(folded_failed > 0, |d| d.child(div().text_color(theme::danger()).child(format!("· {folded_failed} failed"))))
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_run_menu("strip-more", "", cx)))
                 .when(fold_menu, |d| {
                     d.child(gpui::deferred(
                         views::tasks::menu_card("menu-strip-more", 320., cx).bottom(relative(1.)).right(px(8.)).mb(px(6.)).children(
-                            folded.into_iter().enumerate().map(|(i, (label, project, tab, busy, color))| {
-                                let mark = Some(dot(busy, color, i as f32 * 0.31));
-                                menu_row(("strip-more", i), mark, label, None, false).on_click(cx.listener(move |this, _, _, cx| {
+                            folded.into_iter().enumerate().map(|(i, (label, project, tab, state))| {
+                                let mark = Some(tab_mark(state, i as f32 * 0.31).into_any_element());
+                                let note = match state {
+                                    TabState::Failed => Some("failed".to_string()),
+                                    TabState::Running => Some("running".to_string()),
+                                    TabState::Unread => Some("replied".to_string()),
+                                    TabState::Idle => None,
+                                };
+                                menu_row(("strip-more", i), mark, label, note, false).on_click(cx.listener(move |this, _, _, cx| {
                                     cx.stop_propagation();
                                     this.run_menu = None;
                                     match &tab {
@@ -4025,7 +4045,7 @@ impl Shell {
                 .hover(|s| s.bg(theme::white(0.06)))
                 .text_size(px(12.))
                 .text_color(theme::muted())
-                .tooltip(tip("Tabs of the other projects. They keep running."))
+                .when(!menu, |d| d.tooltip(tip("Tabs of the other projects. They keep running.")))
                 .when(at_work, |d| d.child(crate::charts::pulse(theme::success(), 0.2).size(px(10.)).flex_none()))
                 .child(format!("+{} in other projects", others.len()))
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_run_menu("strip-others", "", cx)))
@@ -4187,19 +4207,15 @@ impl Shell {
                 .gap(px(7.))
                 .child(crate::charts::pulse(theme::success(), 0.0).size(px(12.)))
                 .child(div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::success()).child("Running")),
-            Some(0) => div().flex_none().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::muted()).child(
+            Some(0) => status(
                 match console.title.as_str() {
                     "coop up" => "Startup complete",
                     "coop up --serve" => "Dev server stopped",
                     _ => "Finished",
                 },
+                theme::muted(),
             ),
-            Some(code) => div()
-                .flex_none()
-                .text_size(px(12.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(theme::danger())
-                .child(format!("Failed with exit status {code}")),
+            Some(code) => status(format!("Failed with exit status {code}"), theme::danger()),
         };
         let output = div()
             .id("console-output")
@@ -14543,13 +14559,52 @@ pub fn section(id: impl Into<ElementId>, first: bool, tint: Option<Hsla>) -> Sta
 }
 
 // Keep each tab's icon in place as its status changes between a dot and a pulse.
-fn tab_mark(busy: bool, color: Hsla, phase: f32) -> Div {
-    let mark = if busy {
-        crate::charts::pulse(theme::success(), phase).size(px(10.)).into_any_element()
-    } else {
-        div().size(px(6.)).rounded_full().bg(color).into_any_element()
+/// What a tab in the strip at the foot of the window shows about its work.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum TabState {
+    /// Finished, or waiting for the next message.
+    Idle,
+    Running,
+    /// An agent replied and it was not read yet.
+    Unread,
+    Failed,
+}
+
+impl TabState {
+    fn of_thread(thread: &crate::acp::Thread) -> Self {
+        if thread.busy() {
+            TabState::Running
+        } else if matches!(thread.state(), crate::acp::State::Failed(_)) {
+            TabState::Failed
+        } else if thread.unread() {
+            TabState::Unread
+        } else {
+            TabState::Idle
+        }
+    }
+}
+
+/// A tab's state by shape as well as color: a breathing ring at work, a filled cyan dot for an
+/// unread reply, a red alert for a failure, a faint dot otherwise.
+fn tab_mark(state: TabState, phase: f32) -> Div {
+    let mark = match state {
+        TabState::Running => crate::charts::pulse(theme::success(), phase).size(px(10.)).into_any_element(),
+        TabState::Failed => icon("alert", 11., theme::danger()).into_any_element(),
+        TabState::Unread => div().size(px(7.)).rounded_full().bg(theme::cyan()).into_any_element(),
+        TabState::Idle => div().size(px(6.)).rounded_full().bg(theme::white(0.3)).into_any_element(),
     };
-    div().size(px(10.)).flex_none().flex().items_center().justify_center().child(mark)
+    div().size(px(11.)).flex_none().flex().items_center().justify_center().child(mark)
+}
+
+/// The tooltip of the count of tabs that do not fit: what they hold that needs a look.
+fn fold_tip(states: &[TabState]) -> String {
+    let count = |s: TabState| states.iter().filter(|x| **x == s).count();
+    let parts: Vec<String> = [(TabState::Failed, "failed"), (TabState::Running, "running"), (TabState::Unread, "replied")]
+        .into_iter()
+        .filter(|(s, _)| count(*s) > 0)
+        .map(|(s, word)| format!("{} {word}", count(s)))
+        .collect();
+    if parts.is_empty() { "The tabs that do not fit here".to_string() } else { format!("The tabs that do not fit here: {}", parts.join(", ")) }
 }
 
 /// A matte surface with a quiet ring, as the brand guide builds one.
@@ -16058,6 +16113,14 @@ mod tab_tests {
         assert_eq!(fold_tabs(17, &[5, 16], 700.), [0, 5, 16]);
         assert_eq!(fold_tabs(17, &[1, 16], 700.), [0, 1, 16]);
         assert_eq!(fold_tabs(17, &[2, 16], 700.), [0, 2, 16]);
+    }
+
+    /// The count's tooltip names the failed, running and unread tabs it hides, failures first.
+    #[test]
+    fn folded_tabs_name_what_they_hide() {
+        use super::TabState::*;
+        assert_eq!(super::fold_tip(&[Idle, Idle]), "The tabs that do not fit here");
+        assert_eq!(super::fold_tip(&[Unread, Failed, Running, Failed]), "The tabs that do not fit here: 2 failed, 1 running, 1 replied");
     }
 }
 
