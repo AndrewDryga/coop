@@ -1419,7 +1419,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     check("Clear search under a search that matches no task empties the search", typed(cx).is_empty());
     let _ = window.update(cx, |s, _, cx| s.open_task_titled("Store API keys hashed", cx));
     draw(cx);
-    click(cx, 1404.0, 45.0);
+    click(cx, 1404.0, 30.0);
     check("the close button closes the detail", !state(cx).1);
     click(cx, 100.0, 247.0);
     check("a click on Network opens the Network page", state(cx).0 == Page::Network);
