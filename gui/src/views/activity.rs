@@ -268,6 +268,7 @@ impl Results {
         partial: bool,
     ) -> Self {
         let mut attempts = Vec::new();
+        let mut charted = Vec::new();
         let mut hidden_setup = 0;
         let terms: Vec<_> = search.split_whitespace().collect();
         for &(s, stored) in sources {
@@ -294,7 +295,7 @@ impl Results {
             let counter = |n: Option<u64>, lower| recorded(n.unwrap_or_default(), n.is_some(), lower);
             if r.dns.is_some() || r.tls.is_some() || r.packets.is_some() {
                 details.push(format!(
-                    "Run totals   {} DNS requests · {} TLS connections · {} packets",
+                    "Run totals: {} DNS requests · {} TLS connections · {} packets",
                     counter(r.dns, r.guard_lower),
                     counter(r.tls, r.guard_lower),
                     counter(r.packets, r.packets_lower)
@@ -316,13 +317,17 @@ impl Results {
                 details: details.join("\n"),
             });
             for e in &r.events {
+                // The chart draws every bar a time filter could pick, so it ignores that filter.
                 if !filters.iter().all(|filter| match filter {
                     Filter::Host(host) => !e.unnamed && host == &e.host,
-                    Filter::Time(start, end) => e.at.is_some_and(|at| (*start..*end).contains(&unix(at))),
-                    Filter::Run(_) => true,
+                    Filter::Time(..) | Filter::Run(_) => true,
                 }) {
                     continue;
                 }
+                let in_time = filters.iter().all(|filter| match filter {
+                    Filter::Time(start, end) => e.at.is_some_and(|at| (*start..*end).contains(&unix(at))),
+                    _ => true,
+                });
                 let why = reason(&e.reason);
                 if !terms.is_empty() {
                     let text = format!(
@@ -334,7 +339,10 @@ impl Results {
                         continue;
                     }
                 }
-                attempts.push(Row { origin: origin.clone(), event: e.clone(), reason: why });
+                charted.extend(e.at.map(unix));
+                if in_time {
+                    attempts.push(Row { origin: origin.clone(), event: e.clone(), reason: why });
+                }
             }
         }
         attempts.sort_by(|a, b| {
@@ -379,7 +387,7 @@ impl Results {
         }
         let mut hosts: Vec<_> = by_host.into_values().collect();
         hosts.sort_by_key(|h| (std::cmp::Reverse(h.count), h.latest));
-        let distribution = Distribution::new(&attempts);
+        let distribution = Distribution::new(&charted);
         Self { attempts, hosts, partial, hidden_setup, distribution }
     }
 }
@@ -408,8 +416,7 @@ struct Distribution {
 }
 
 impl Distribution {
-    fn new(rows: &[Row]) -> Option<Self> {
-        let times: Vec<i64> = rows.iter().filter_map(|r| r.event.at.map(unix)).collect();
+    fn new(times: &[i64]) -> Option<Self> {
         let (first, last) = (*times.iter().min()?, *times.iter().max()?);
         // The longest whole step that still gives a dozen bars; one bar says nothing.
         let span = last - first;
@@ -425,14 +432,35 @@ impl Distribution {
             step += 86400;
         };
         let mut bins = vec![0usize; ((last - low) / step + 1) as usize];
-        for at in times {
+        for &at in times {
             bins[((at - low) / step) as usize] += 1;
         }
         Some(Self { low, step, bins, last })
     }
 }
 
-fn distribution(d: &Distribution, cx: &mut Context<Shell>) -> Option<Div> {
+/// The peak's label: the count of the busiest bar and the span each bar covers.
+fn per_bar(peak: usize, step: i64) -> String {
+    let span = match step {
+        3600 => "hour".to_string(),
+        86400 => "day".to_string(),
+        s if s % 86400 == 0 => format!("{} days", s / 86400),
+        s if s % 3600 == 0 => format!("{} hours", s / 3600),
+        s => format!("{} minutes", (s / 60).max(1)),
+    };
+    format!("{} per {span}", fmt_count(peak as u64))
+}
+
+/// Where the date labels go under a chart of more than two days: the first bar of each day,
+/// at most five of them, as (bar, day).
+fn day_marks(days: &[i64]) -> Vec<(usize, i64)> {
+    let starts: Vec<(usize, i64)> =
+        days.iter().enumerate().filter(|&(i, day)| i == 0 || days[i - 1] != *day).map(|(i, day)| (i, *day)).collect();
+    let every = starts.len().div_ceil(5).max(1);
+    starts.into_iter().step_by(every).collect()
+}
+
+fn distribution(d: &Distribution, filters: &[Filter], cx: &mut Context<Shell>) -> Option<Div> {
     let Distribution { low, step, ref bins, last: newest } = *d;
     let newest = local_day(SystemTime::UNIX_EPOCH + Duration::from_secs(newest.max(0) as u64));
     let peak = *bins.iter().max()?;
@@ -448,12 +476,21 @@ fn distribution(d: &Distribution, cx: &mut Context<Shell>) -> Option<Div> {
     let last = bins.len() - 1;
     // At most five dates under the bars, at even steps, the last one always.
     let marks: Vec<usize> = if last < 5 { (0..=last).collect() } else { (0..5).map(|i| i * last / 4).collect() };
+    // Over two days, whole days under the first bar of each.
+    let long = step * bins.len() as i64 > 2 * 86400;
+    let day_of: Vec<i64> = (0..bins.len()).map(|ix| local_day(at(ix))).collect();
+    // The bar a click selected stays bright and the others dim.
+    let selected = filters.iter().find_map(|f| match f {
+        Filter::Time(lo, hi) => Some((*lo, *hi)),
+        _ => None,
+    });
     Some(
         div()
             .flex_none()
             .flex()
             .flex_col()
             .gap(px(6.))
+            .child(div().text_color(theme::muted()).text_size(px(11.5)).child(num(per_bar(peak, step))))
             .child(
                 div()
                     .flex()
@@ -490,19 +527,33 @@ fn distribution(d: &Distribution, cx: &mut Context<Shell>) -> Option<Div> {
                                 div()
                                     .h(px(height))
                                     .rounded_t(px(2.))
-                                    .bg(alpha(theme::danger(), 0.6))
+                                    .bg(match selected {
+                                        Some(range) if range == (start, end) => theme::danger(),
+                                        Some(_) => alpha(theme::danger(), 0.35),
+                                        None => alpha(theme::danger(), 0.6),
+                                    })
                                     .when(n > 0, |d| d.group_hover(format!("bucket-{i}"), |s| s.bg(theme::danger()))),
                             )
                     })),
             )
-            .child(
+            .child(if long {
+                let bars = bins.len() as f32;
+                div()
+                    .relative()
+                    .h(px(16.))
+                    .text_color(theme::muted())
+                    .text_size(px(11.5))
+                    .children(day_marks(&day_of).into_iter().filter(|&(ix, _)| (ix as f32) < bars * 0.92).map(|(ix, day)| {
+                        num(day_label(day)).absolute().top_0().left(relative(ix as f32 / bars))
+                    }))
+            } else {
                 div()
                     .flex()
                     .justify_between()
                     .text_color(theme::muted())
                     .text_size(px(11.5))
-                    .children(marks.into_iter().map(|ix| num(name(ix)))),
-            ),
+                    .children(marks.into_iter().map(|ix| num(name(ix))))
+            }),
     )
 }
 
@@ -920,7 +971,7 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
         .when(error && total > 0, |d| {
             d.child(notice(Tone::Warn, "Could not refresh network history", "This shows what was read before."))
         })
-        .when(!loading, |d| d.children(rows.distribution.as_ref().and_then(|d| distribution(d, cx))))
+        .when(!loading, |d| d.children(rows.distribution.as_ref().and_then(|d| distribution(d, &a.filters, cx))))
         .child(summary)
         .child(content)
 }
@@ -928,6 +979,19 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_chart_says_its_peak_and_labels_long_spans_by_day() {
+        assert_eq!(per_bar(20, 3600), "20 per hour");
+        assert_eq!(per_bar(3, 6 * 3600), "3 per 6 hours");
+        assert_eq!(per_bar(1, 86400), "1 per day");
+        // Six-hour bars over four days: one label at the first bar of each day.
+        let days: Vec<i64> = (0..16).map(|i| 100 + (i + 2) / 4).collect();
+        assert_eq!(day_marks(&days), [(0, 100), (2, 101), (6, 102), (10, 103), (14, 104)]);
+        // Over five days, at most five labels.
+        let days: Vec<i64> = (0..40).map(|i| i / 4).collect();
+        assert!(day_marks(&days).len() <= 5 && day_marks(&days)[0] == (0, 0));
+    }
 
     #[test]
     fn rule_targets_are_exact_checkouts_and_preserve_the_run_and_port() {
@@ -1029,5 +1093,8 @@ mod tests {
             assert_eq!(Results::from_sources(&[(&run, None)], "", &[range], true, true, true).attempts.len(), *n, "bar {i}");
         }
         assert_eq!(d.bins.iter().sum::<usize>(), 600);
+        // A bar's filter keeps the chart whole, so the picked bar can stay bright among the others.
+        let picked = Results::from_sources(&[(&run, None)], "", &[Filter::Time(d.low, d.low + d.step)], true, true, true);
+        assert_eq!(picked.distribution.as_ref().map(|p| &p.bins), Some(&d.bins));
     }
 }

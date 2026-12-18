@@ -406,7 +406,9 @@ The blocked figures on Network and Overview, the map's Blocked rows and the bloc
 count what this page lists as it opens: coop's own network checks are left out of all of them.
 
 Search by host, agent, project, session or reason. Click a bar to narrow the
-time range, a host to see its attempts, or an attempt to focus on its run.
+time range, a host to see its attempts, or an attempt to focus on its run. The
+chart names its busiest bar's count above it, keeps the clicked bar bright while
+the others dim, and labels a span of more than two days by whole days.
 Use **Time** to reverse the order. Hover an attempt for the full IDs and
 available run totals. Click **Network** above the chart to return to the map.
 

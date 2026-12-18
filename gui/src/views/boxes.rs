@@ -990,7 +990,7 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
         .flex_col()
         .when(!boxes.is_empty(), |d| {
             d.child(div().flex_none().px(px(TABLE_PAD)).pb(px(12.)).text_size(px(12.)).text_color(theme::muted()).clipped(format!(
-                "Workloads  {}    ·    Coop helpers  {}",
+                "Workloads {} · Coop helpers {}",
                 usage(false),
                 usage(true)
             )))

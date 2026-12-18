@@ -212,6 +212,31 @@ fn allowed_by(w: &World, d: &Dest) -> String {
     }
 }
 
+/// Rows that stand in for a list while it is read: the page's one loading look.
+fn scramble_rows(rows: usize, seed: usize, height: f32) -> Div {
+    div().flex().flex_col().children((0..rows).map(move |i| {
+        div()
+            .h(px(height))
+            .px(px(12.))
+            .flex()
+            .items_center()
+            .when(i > 0, |d| d.border_t_1().border_color(theme::rule()))
+            .child(scramble(18 + (i * 7) % 13, seed + i).text_size(px(12.)))
+    }))
+}
+
+/// A figure with its chart in a fixed slot to its left, so the line never crosses the digits and
+/// the figures' right edges form one column.
+fn figure(chart: Option<Div>, value: Div) -> Div {
+    div()
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .children(chart.map(|c| c.w(px(44.)).h(px(16.)).flex_none()))
+        .child(value.flex().justify_end())
+}
+
 fn endpoint(host: &str, port: u16) -> String {
     match port {
         443 | 0 => host.to_string(),
@@ -309,13 +334,13 @@ fn diagram(shell: &Shell, w: &World, sources: &[usize], hosts: &[Reached], cx: &
     const CARD_W: f32 = 208.0;
     const SRC_H: f32 = 46.0;
     const SRC_PITCH: f32 = 54.0;
-    const DEST_W: f32 = 300.0;
+    const DEST_W: f32 = 316.0;
     const DEST_H: f32 = 30.0;
     const DEST_PITCH: f32 = 36.0;
     const TOP: f32 = 16.0;
 
     let src_y = |i: usize| TOP + 30.0 + i as f32 * SRC_PITCH + SRC_H / 2.0;
-    let frame_h = if sources.is_empty() { 132.0 } else { 30.0 + sources.len() as f32 * SRC_PITCH + 6.0 };
+    let frame_h = if sources.is_empty() { 144.0 } else { 30.0 + sources.len() as f32 * SRC_PITCH + 6.0 };
     let (drawn, hidden) = drawn(hosts);
 
     let mut y = 6.0;
@@ -367,6 +392,11 @@ fn diagram(shell: &Shell, w: &World, sources: &[usize], hosts: &[Reached], cx: &
             Verdict::Unknown => div().text_size(px(12.)).text_color(theme::muted()).child("Not attributed"),
             _ => num(format!("{} conn", r.conns)).text_size(px(12.)).text_color(theme::muted()),
         };
+        // The traffic of the last minute, in its own slot beside the figure.
+        let chart = (!blocked && !r.unused).then(|| {
+            let samples = r.from.iter().map(|&(_, i)| &w.net.links[i]).filter(|link| w.net.sources[link.src].live).map(|link| &link.hist);
+            div().child(charts::backdrop(host_activity(samples, now_t), theme::cyan()).size_full())
+        });
         let card = div()
                 .id(("net-dest", i))
                 .size_full()
@@ -381,18 +411,6 @@ fn diagram(shell: &Shell, w: &World, sources: &[usize], hosts: &[Reached], cx: &
                 .when(r.unused, |n| n.border_dashed().border_color(theme::white(0.16)))
                 .when(!r.unused, |n| {
                     n.bg(theme::raised()).border_color(if blocked { alpha(theme::danger(), 0.18 + 0.6 * hot) } else { theme::ring() })
-                })
-                .when(!blocked && !r.unused, |n| {
-                    let samples =
-                        r.from.iter().map(|&(_, i)| &w.net.links[i]).filter(|link| w.net.sources[link.src].live).map(|link| &link.hist);
-                    n.child(
-                        charts::backdrop(host_activity(samples, now_t), theme::cyan())
-                            .absolute()
-                            .right(px(9.))
-                            .top(px(4.))
-                            .w(px(82.))
-                            .h(px(20.)),
-                    )
                 })
                 .child(if r.unused {
                     div().size(px(6.)).flex_none().rounded(px(3.)).border_1().border_color(if r.pending {
@@ -417,7 +435,7 @@ fn diagram(shell: &Shell, w: &World, sources: &[usize], hosts: &[Reached], cx: &
                         .id(("network-host", i))
                         .clipped(endpoint(&d.host, d.port)),
                 )
-                .child(right);
+                .child(figure(chart, right.when(!r.unused, |d| d.min_w(px(64.)))));
         // A blocked host opens why it was blocked and its rule; a waiting one, its approval; an
         // allowed one says which rule allows it.
         let card = match host_opens(shell, w, r) {
@@ -581,7 +599,28 @@ fn diagram(shell: &Shell, w: &World, sources: &[usize], hosts: &[Reached], cx: &
             let status = div().flex().items_center().gap(px(7.)).text_color(theme::body()).font_weight(FontWeight::MEDIUM);
             let status = match w.unread_in(&shell.scope) {
                 Some(r) if r.failed => status.child(icon("alert", 14., theme::amber())).child("Details unavailable"),
-                Some(_) => status.child(shell.spinner(12.)).child("Loading network details…"),
+                // Two cards where the sessions will be, while their details are read.
+                Some(_) => {
+                    return d.children((0..2).map(|i| {
+                        div()
+                            .absolute()
+                            .left(px(FRAME_X + (FRAME_W - CARD_W) / 2.0))
+                            .top(px(src_y(i) - SRC_H / 2.0))
+                            .w(px(CARD_W))
+                            .h(px(SRC_H))
+                            .px(px(10.))
+                            .flex()
+                            .flex_col()
+                            .justify_center()
+                            .gap(px(2.))
+                            .rounded(px(8.))
+                            .bg(theme::raised())
+                            .border_1()
+                            .border_color(theme::ring())
+                            .child(scramble(9, 90 + i).text_size(px(12.5)))
+                            .child(scramble(6, 95 + i).text_size(px(12.)))
+                    }));
+                }
                 None => status.child("No session is running"),
             };
             d.child(status.absolute().left(px(FRAME_X)).top(px(TOP + 34.)).w(px(FRAME_W)).px(px(16.)))
@@ -728,20 +767,10 @@ fn log(shell: &Shell, w: &World, height: f32, cx: &mut Context<Shell>) -> Div {
                     )
                     .when_some(e.bytes, |d, b| {
                         // The size, in front of a faint graph of the traffic that led up to it.
-                        d.child(
-                            div()
-                                .relative()
-                                .w(px(104.))
-                                .h(px(22.))
-                                .flex_none()
-                                .flex()
-                                .items_center()
-                                .justify_end()
-                                .child(charts::backdrop(before(e), theme::cyan()).absolute().inset_0())
-                                .child(
-                                    num(fmt_bytes(b as f64)).text_size(px(12.)).font_weight(FontWeight::MEDIUM).text_color(theme::text()),
-                                ),
-                        )
+                        d.child(figure(
+                            Some(div().child(charts::backdrop(before(e), theme::cyan()).size_full())),
+                            num(fmt_bytes(b as f64)).min_w(px(64.)).text_size(px(12.)).font_weight(FontWeight::MEDIUM).text_color(theme::text()),
+                        ))
                     }),
             )
             .child(
@@ -779,9 +808,7 @@ fn log(shell: &Shell, w: &World, height: f32, cx: &mut Context<Shell>) -> Div {
                 .child(gap(total - end))
                 .when(total == 0, |d| match w.unread_in(&shell.scope) {
                     Some(r) if r.failed => d.child(empty_state("network", "Connections unavailable", "")),
-                    Some(_) => d.children([0.64, 0.48, 0.56].map(|width| {
-                        div().px(px(16.)).py(px(12.)).child(div().w(relative(width)).h(px(8.)).rounded(px(4.)).bg(theme::ring()))
-                    })),
+                    Some(_) => d.child(scramble_rows(3, 50, ROW)),
                     None => d.child(empty_state("network", "No connections recorded", "")),
                 })
                 .scrolled(&scroll),
@@ -992,7 +1019,9 @@ pub fn render(shell: &mut Shell, w: &World, window: &mut Window, cx: &mut Contex
                     d.child(div().min_w_0().text_size(px(12.5)).text_color(color).clipped(text.clone()))
                 }),
         ))
-        .child(div().px(px(4.)).pb(px(8.)).child(map))
+        // Full width in the narrow layout would stretch the paths across empty space: the map
+        // keeps the width it has beside Connections, centered.
+        .child(div().px(px(4.)).pb(px(8.)).flex().justify_center().child(div().w_full().when(narrow, |d| d.max_w(px(720.))).child(map)))
         .child(legend);
     // The log is as tall as the diagram panel beside it.
     let side_h = map_h + 46.0 + 8.0 + 30.0 + 2.0;
@@ -1290,23 +1319,18 @@ fn settings_preview(settings: &crate::approve::Settings) -> Div {
                 .child(div().min_w(px(62.)).text_color(theme::text()).child(after.to_owned()))
         }))
         .when(removed.len() > 0, |d| {
-            d.child(div().mt(px(8.)).font_family(theme::SANS).text_color(theme::muted()).child("Rules to remove")).children(removed.map(
-                |rule| {
-                    div()
-                        .flex()
-                        .items_start()
-                        .gap(px(7.))
-                        .child(icon("minus", 14., theme::danger()).mt(px(2.)))
-                        .child(div().flex_1().min_w_0().line_height(px(18.)).child(rule))
-                },
-            ))
+            // Drawn as the review draws a removed rule, so one removal looks the same in both.
+            let rows: Vec<crate::approve::Row> = removed.map(|text| crate::approve::Row { mark: '-', depth: 0, text }).collect();
+            d.child(div().mt(px(8.)).font_family(theme::SANS).text_color(theme::muted()).child("Rules to remove"))
+                .child(panel().p(px(6.)).bg(theme::bg()).flex().flex_col().gap(px(2.)).children(rows.iter().map(review_row)))
         })
 }
 
 /// One printed row of coop's review, drawn as a line of a diff.
 fn review_row(row: &crate::approve::Row) -> Div {
     let (sign, color, tint) = match row.mark {
-        '+' => ("+", theme::warning(), Some(alpha(theme::warning(), 0.09))),
+        // Green: what a yes adds to the access boxes have.
+        '+' => ("+", theme::success(), Some(alpha(theme::success(), 0.09))),
         '-' => ("−", theme::danger(), Some(alpha(theme::danger(), 0.08))),
         // A warning about the line itself, such as a host key that differs from known_hosts.
         '!' => ("!", theme::danger(), Some(alpha(theme::danger(), 0.08))),
@@ -1375,7 +1399,7 @@ fn review_part(part: &crate::approve::Part) -> Div {
                         .child(if part.title.is_empty() { "The request".to_string() } else { part.title.clone() }),
                 )
                 .child(div().flex_1())
-                .children(change_count("+", plus, theme::warning()))
+                .children(change_count("+", plus, theme::success()))
                 .children(change_count("−", minus, theme::danger())),
         )
         .child(
@@ -1846,7 +1870,7 @@ pub fn blocked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
     let mut foot =
         div().flex_none().min_h(px(60.)).px(px(20.)).py(px(14.)).flex().items_center().gap(px(8.)).border_t_1().border_color(theme::rule());
     match info.as_deref() {
-        None => body = body.child(div().mt(px(18.)).child(said("Reading the record…".into(), theme::muted()))),
+        None => body = body.child(div().mt(px(18.)).child(scramble_rows(3, 70, 28.))),
         Some(b) if !b.host.is_empty() && !b.host.eq_ignore_ascii_case(&host) => {
             body = body.child(said("The record belongs to another host. Reopen this request.".into(), theme::warning()));
         }
@@ -2149,17 +2173,7 @@ pub fn record_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option
             .child(title.to_string())
             .when(loaded, |d| d.child(num(count.to_string()).font_weight(FontWeight::MEDIUM)))
     };
-    let waiting = |rows: usize, seed: usize| {
-        panel().bg(theme::bg()).flex().flex_col().children((0..rows).map(move |i| {
-            div()
-                .h(px(34.))
-                .px(px(12.))
-                .flex()
-                .items_center()
-                .when(i > 0, |d| d.border_t_1().border_color(theme::rule()))
-                .child(scramble(18 + (i * 7) % 13, seed + i).text_size(px(12.)))
-        }))
-    };
+    let waiting = |rows: usize, seed: usize| panel().bg(theme::bg()).child(scramble_rows(rows, seed, 34.));
     let host_rows = hosts.iter().enumerate().take(hosts_to).skip(hosts_from).map(|(i, r)| {
         let blocked = r.dest.verdict == Verdict::Blocked;
         div()

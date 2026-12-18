@@ -436,9 +436,9 @@ fn log_button(shell: &Shell, event: &Entry, cx: &mut Context<Shell>) -> Option<g
 fn inspector(index: usize, events: &VecDeque<Entry>, shell: &Shell, cx: &mut Context<Shell>) -> Div {
     let event = &events[index];
     let (symbol, tint) = event.look();
-    let mut meta = format!("{}   ·   {}", event.project, event.timestamp());
+    let mut meta = format!("{} · {}", event.project, event.timestamp());
     if event.seconds > 0. {
-        meta.push_str(&format!("   ·   {}", event.duration()));
+        meta.push_str(&format!(" · {}", event.duration()));
     }
     let mut body = div()
         .flex_1()
@@ -465,11 +465,11 @@ fn inspector(index: usize, events: &VecDeque<Entry>, shell: &Shell, cx: &mut Con
             .filter_map(|(label, adjacent)| {
                 let reading = adjacent?;
                 let level = reading.detail.split(" · ").next()?;
-                Some(format!("{label}   {level} at {}", reading.timestamp()))
+                Some(format!("{label}: {level} at {}", reading.timestamp()))
             })
             .collect::<Vec<_>>();
         if !nearby.is_empty() {
-            body = body.child(div().text_size(px(12.)).child(nearby.join("      ")));
+            body = body.child(div().text_size(px(12.)).child(nearby.join(" · ")));
         }
     }
     panel().flex().items_center().gap(px(10.)).px(px(16.)).py(px(12.)).child(body).children(log_button(shell, event, cx)).child(

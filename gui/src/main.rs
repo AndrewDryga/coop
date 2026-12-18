@@ -1759,6 +1759,11 @@ fn main() {
                                     .map(|q| (q, true))
                                     .collect();
                             }),
+                            // "net-loading=<project>": its network details not read yet, as while a record loads.
+                            ("net-loading", project) => shell.demo.update(|w| {
+                                w.net.sources.iter_mut().filter(|s| s.project == project).for_each(|s| s.aside = true);
+                                w.net.unread.push(model::UnreadRecord { project: project.to_string(), run: "loading".into(), failed: false });
+                            }),
                             // "service-rules=<project>": its services have no network rules, so new runs wait.
                             ("service-rules", project) => shell.demo.update(|w| demo::services_need_rules(w, project)),
                             ("approval", project) => shell.open_approval(project, cx),
