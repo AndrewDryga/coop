@@ -100,7 +100,8 @@ pub struct Review {
     checked: Selection,
     discarding: BTreeSet<usize>,
     highlights: selection::Highlights,
-    menu: Option<(gpui::Point<gpui::Pixels>, bool)>,
+    /// The file menu's place, and the files its discard question names while it asks.
+    menu: Option<(gpui::Point<gpui::Pixels>, Option<Selection>)>,
     refresh: Option<Refresh>,
     removed: Option<RemovedHunk>,
     demo_hunks: DemoHunks,
@@ -685,7 +686,7 @@ impl Shell {
             return;
         }
         // A row action owns its one reviewed hunk, never the composer's checks.
-        // A file action must match the exact paths confirmed in the menu.
+        // A file action must match the exact paths its question named, still highlighted.
         let commit = matches!(edit, Edit::Commit);
         let discard_files = matches!(edit, Edit::DiscardFiles(_));
         let restore = match &edit {
@@ -694,11 +695,7 @@ impl Shell {
             _ => None,
         };
         let (selected, success) = match edit {
-            Edit::DiscardFiles(targets)
-                if r.menu.is_some_and(|(_, confirm)| confirm) && !targets.is_empty() && targets == r.highlighted_files() =>
-            {
-                (Some(targets), "Discarded file changes.")
-            }
+            Edit::DiscardFiles(targets) if r.discard_named() == Some(&targets) => (Some(targets), "Discarded file changes."),
             Edit::Discard(targets) if selection::single_hunk(&targets) => (Some(targets), "Discarded hunk."),
             Edit::Commit if !r.checked.is_empty() => (Some(r.checked.clone()), "Committed selected changes."),
             Edit::Restore(_) => (None, "Restored discarded changes."),
@@ -1179,7 +1176,7 @@ pub fn render(shell: &Shell, r: &Review, w: &World, cx: &mut Context<Shell>) -> 
     )
     .when(r.history.is_none(), |d| d.child(actions(shell, r, w, cx)))
     .when(shell.run_menu == Some(selection::MENU), |d| {
-        d.children(selection::menu(r, shell.op_running() || shell.pulling.contains(&r.project) || r.loading, cx))
+        d.children(selection::menu(r, shell.op_running() || shell.pulling.contains(&r.project) || r.loading, &shell.confirm_focus, cx))
     })
 }
 

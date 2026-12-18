@@ -789,9 +789,9 @@ pub struct Shell {
     /// since: the next Escape closes the drawer.
     drawer_escaped: bool,
     /// The confirm card open in the last frame (merge, discard, push, sync, delete tasks, the
-    /// form's discard, a draft card's discard, the picture viewer's typed comment), so each new one
-    /// is focused once.
-    confirm_was_open: (bool, bool, bool, bool, bool, bool, bool, bool),
+    /// form's discard, a draft card's discard, the picture viewer's typed comment, the file menu's
+    /// discard), so each new one is focused once.
+    confirm_was_open: (bool, bool, bool, bool, bool, bool, bool, bool, bool),
     /// The draft card whose × asks in a confirm card under it.
     pub draft_asking: Option<usize>,
     pub create_inputs: Vec<gpui::Entity<crate::input::TextInput>>,
@@ -1758,7 +1758,7 @@ impl Shell {
             confirm_opener: [cx.focus_handle().tab_stop(true), cx.focus_handle().tab_stop(true), cx.focus_handle().tab_stop(true)],
             confirm_return: None,
             drawer_escaped: false,
-            confirm_was_open: (false, false, false, false, false, false, false, false),
+            confirm_was_open: (false, false, false, false, false, false, false, false, false),
             draft_asking: None,
             create_inputs,
             run_target,
@@ -12969,7 +12969,7 @@ impl Shell {
             self.lightbox_change(by, window, cx)
         } else if self.run_menu.is_some() {
             self.tab(by > 0, window, cx)
-        } else if self.sheet.is_none() && self.confirm_was_open == (false, false, false, false, false, false, false, false) {
+        } else if self.sheet.is_none() && self.confirm_was_open == (false, false, false, false, false, false, false, false, false) {
             let rail = self.rail_focus.is_focused(window);
             let steps: Vec<_> = self.steps.borrow().iter().filter(|(s, ..)| matches!(s, ListStep::Scope(..)) == rail).cloned().collect();
             let at = steps.iter().position(|(s, ..)| self.step_on(s));
@@ -14343,8 +14343,9 @@ impl Render for Shell {
             self.discard_asking,
             self.draft_asking.is_some(),
             self.lightbox.as_ref().is_some_and(|v| v.asking.is_some()),
+            self.asking_file_discard(),
         );
-        let closed = (false, false, false, false, false, false, false, false);
+        let closed = (false, false, false, false, false, false, false, false, false);
         if confirming != self.confirm_was_open {
             if confirming != closed {
                 if self.confirm_was_open == closed {

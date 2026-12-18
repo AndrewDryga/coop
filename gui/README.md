@@ -905,6 +905,7 @@ Click **Discard** beside a hunk to remove just that block immediately.
 Coop keeps the other staged hunks checked when it can verify their edits.
 
 To discard entire files, right-click them in the sidebar, or use a row's **More** button, and confirm.
+The question names one file, or counts several; Cancel has the keyboard, and choosing other files closes it.
 The files disappear immediately while Git restores the version in HEAD
 or removes a new file. If Git refuses the discard, Coop shows the files
 again and explains what happened.

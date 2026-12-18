@@ -6117,6 +6117,8 @@ mod shipped_tests {
             ("boxes.rs", include_str!("boxes.rs")),
             ("network.rs", include_str!("network.rs")),
             ("lightbox.rs", include_str!("lightbox.rs")),
+            ("checkout.rs", include_str!("checkout.rs")),
+            ("checkout/selection.rs", include_str!("checkout/selection.rs")),
             ("ui.rs", include_str!("../ui.rs")),
         ];
         for (name, source) in pages {
@@ -6125,6 +6127,9 @@ mod shipped_tests {
                 assert!(!source.contains(&strip), "{name} draws its own confirm strip ({strip}): use confirm_card");
             }
         }
+        // The file menu's discard question is the shared card with Cancel focused, not rows of its own.
+        let files = include_str!("checkout/selection.rs");
+        assert!(files.contains("confirm_card(") && files.contains(".track_focus(confirm_focus)"), "the file discard asks in confirm_card");
     }
 
     #[test]

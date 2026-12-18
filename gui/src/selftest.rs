@@ -2497,14 +2497,33 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         key(cx, stroke);
     }
     let menu = window.update(cx, |s, _, _| s.run_menu == Some("checkout-file-menu")).unwrap_or(false);
-    // Stage File, then Discard Changes…, which asks; then Cancel and Discard.
-    for stroke in ["tab", "tab", "enter", "tab", "tab", "enter"] {
+    // Stage File, then Discard Changes…, which asks in the shared card with Cancel focused.
+    let asking = |cx: &mut gpui::AsyncApp| window.update(cx, |s, _, _| s.asking_file_discard()).unwrap_or(false);
+    let cancel_focused = |cx: &mut gpui::AsyncApp| window.update(cx, |s, window, _| s.confirm_focus.is_focused(window)).unwrap_or(false);
+    for stroke in ["tab", "tab", "enter"] {
+        key(cx, stroke);
+    }
+    send(cx, vec![]);
+    check("the file discard question focuses Cancel", asking(cx) && cancel_focused(cx));
+    // Return on Cancel keeps the file and closes the question.
+    key(cx, "enter");
+    send(cx, vec![]);
+    check("Return in the file discard question keeps the file", !asking(cx) && paths(cx).len() == 3);
+    // Focus is back on the row's More button: Return opens the menu again, it asks again, and
+    // Tab from Cancel reaches Discard, which removes the file.
+    key(cx, "enter");
+    for stroke in ["tab", "tab", "enter"] {
+        key(cx, stroke);
+    }
+    send(cx, vec![]);
+    let asked_again = asking(cx) && cancel_focused(cx);
+    for stroke in ["tab", "enter"] {
         key(cx, stroke);
     }
     let gone = draw_until(any, cx, "the discarded file leaving the list", |cx| paths(cx).len() == 2).await;
     check(
         "a whole file is discarded from the keyboard: More, the file menu, Discard and its confirm",
-        listed && menu && gone && !paths(cx).contains(&"src/quota.rs".to_string()),
+        listed && menu && asked_again && gone && !paths(cx).contains(&"src/quota.rs".to_string()),
     );
     // A hunk's Stage sits on its header row, clear of the code: one press stages it, a second
     // press on the same spot leaves it out again.

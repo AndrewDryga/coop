@@ -36,8 +36,9 @@ and nothing (an 18-point tab × stopped a working agent). The owner's design dec
 
 **How to apply:** `make desktop-test` runs `confirm_questions_use_the_shared_card`, which fails
 when a view tints its own strip (`bg(alpha(theme::danger(), 0.08))` or the amber one); the
-self-test checks that the discard card, the delete task card and a draft's discard card focus Cancel, that Return there
-keeps the task, and that a working agent's tab × needs a second press. Review catches a new action placed in the wrong tier.
+self-test checks that the discard card, the delete task card, a draft's discard card and the file
+discard card focus Cancel, that Return there keeps the task or the files, and that a working agent's
+tab × needs a second press. Review catches a new action placed in the wrong tier.
 
 ## Changelog
 - 2026-12-18 — written with `confirm_card`. Swept `gui/src`: moved merge, discard a fork, delete
@@ -58,3 +59,9 @@ keeps the task, and that a working agent's tab × needs a second press. Review c
 - 2026-12-18 — The picture viewer's "Discard this comment?" moved onto the card (Tone::Fail,
   Cancel focused, its detail names the comment by its first words); Escape closes the question
   before the viewer. Left: the file discard inside its menu.
+- 2026-12-18 — The file discard in Uncommitted changes moved onto the card, inside the file menu's
+  place: it names one file by its name through `path_line` and several by their count, Cancel
+  focused, Escape cancels. The menu keeps the set the question named; Discard runs only while that
+  set is still exactly the highlighted files on the same snapshot, and another selection closes
+  the question. `confirm_questions_use_the_shared_card` now reads `checkout/selection.rs`. Nothing
+  is left on a hand-built question.

@@ -57,9 +57,25 @@ impl Review {
     pub(super) fn highlighted_files(&self) -> Selection {
         self.highlights.files.iter().map(|&i| (i, Pick::File)).collect()
     }
+
+    /// The files the open discard question names, only while they are still exactly the
+    /// highlighted files. Another selection closes the question: Discard never reaches a set
+    /// it did not name.
+    pub(super) fn discard_named(&self) -> Option<&Selection> {
+        still_named(self.menu.as_ref().and_then(|(_, named)| named.as_ref()), &self.highlighted_files())
+    }
+}
+
+fn still_named<'a>(named: Option<&'a Selection>, highlighted: &Selection) -> Option<&'a Selection> {
+    named.filter(|named| !named.is_empty() && *named == highlighted)
 }
 
 impl Shell {
+    /// The file menu asks its discard question (`confirm_was_open` focuses its Cancel).
+    pub(crate) fn asking_file_discard(&self) -> bool {
+        self.run_menu == Some(MENU) && self.checkout.as_ref().is_some_and(|r| r.discard_named().is_some())
+    }
+
     pub(super) fn stage_file(&mut self, ticket: &Arc<Snapshot>, i: usize, cx: &mut Context<Self>) {
         let Some(r) = self.checkout.as_mut().filter(|r| Arc::ptr_eq(&r.snapshot, ticket)) else { return };
         if self.checkout_writing || r.loading || !r.snapshot.files[i].selectable() {
@@ -123,16 +139,18 @@ impl Shell {
         }
         let Some(r) = self.checkout.as_mut().filter(|r| Arc::ptr_eq(&r.snapshot, ticket) && !r.loading) else { return };
         r.highlights.target(i);
-        r.menu = Some((at, false));
+        r.menu = Some((at, None));
         self.run_menu = Some(MENU);
         cx.notify();
     }
 }
 
-fn discard_question(count: usize, new: usize) -> String {
+/// The question names one file by its name, drawn as `path_line` gives it; several by their count.
+fn discard_question(count: usize, new: usize, name: &str) -> String {
+    let name = crate::model::path_line(name);
     match (count, new) {
-        (1, 0) => "Discard changes?".into(),
-        (1, _) => "Delete new file?".into(),
+        (1, 0) => format!("Discard changes to {name}?"),
+        (1, _) => format!("Delete new file {name}?"),
         (_, 0) => format!("Discard changes to {count} files?"),
         _ if new == count => format!("Delete {count} new files?"),
         _ => {
@@ -144,49 +162,51 @@ fn discard_question(count: usize, new: usize) -> String {
     }
 }
 
-pub(super) fn menu(r: &Review, busy: bool, cx: &mut Context<Shell>) -> Option<AnyElement> {
-    let (position, confirm) = r.menu?;
-    let targets = r.highlighted_files();
+pub(super) fn menu(r: &Review, busy: bool, confirm_focus: &gpui::FocusHandle, cx: &mut Context<Shell>) -> Option<AnyElement> {
+    let (position, _) = r.menu.as_ref()?;
+    let position = *position;
+    let named = r.discard_named().cloned();
+    let targets = named.clone().unwrap_or_else(|| r.highlighted_files());
     let (&first, _) = targets.first_key_value()?;
     let count = targets.len();
     let ticket = r.snapshot.clone();
-    let mut card = super::super::tasks::menu_card(MENU, if confirm { theme::MENU_LIST } else { theme::MENU_PICKER }, cx);
-    if confirm {
+    let mut card = super::super::tasks::menu_card(MENU, if named.is_some() { theme::MENU_LIST } else { theme::MENU_PICKER }, cx);
+    if named.is_some() {
+        // The shared question: Cancel takes the keyboard, so Return keeps the files.
         let new = targets.keys().filter(|&&i| ticket.files[i].is_new()).count();
-        let title = discard_question(count, new);
-        let body = div()
-            .p(px(theme::SPACE_12))
-            .flex()
-            .flex_col()
-            .gap(px(theme::SPACE_6))
-            .text_size(px(theme::TEXT_SM))
-            .text_color(theme::muted())
-            .child(div().text_size(px(theme::TEXT_MD)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(title))
-            .when(count == 1, |d| d.child(div().min_w_0().clipped_path(ticket.files[first].path.clone())))
+        let path = &ticket.files[first].path;
+        let title = discard_question(count, new, path.rsplit('/').next().unwrap_or(path));
+        let detail = div()
+            .when(count == 1 && path.contains('/'), |d| d.child(div().min_w_0().clipped_path(crate::model::path_line(path))))
             .child(if count == 1 { "You can restore it from Discarded changes." } else { "You can restore them from Discarded changes." });
-        card = card.child(
-            body.child(
-                div()
-                    .mt(px(theme::SPACE_8))
-                    .flex()
-                    .items_center()
-                    .justify_end()
-                    .gap(px(theme::SPACE_8))
-                    .child(button("cancel-files", "Cancel", false).on_click(cx.listener(|shell, _, _, cx| shell.shut_run_menu(cx))))
-                    .child(if busy {
-                        idle_button("discard-files", "Discard", "Wait for Git to finish.")
-                    } else {
-                        danger_button("discard-files", "Discard").on_click(cx.listener(move |shell, _, _, cx| {
-                            if shell.checkout.as_ref().is_some_and(|r| {
-                                Arc::ptr_eq(&r.snapshot, &ticket) && r.highlighted_files() == targets && r.menu == Some((position, true))
-                            }) {
-                                shell.shut_run_menu(cx);
-                                shell.write_checkout(Edit::DiscardFiles(targets.clone()), cx);
-                            }
-                        }))
-                    }),
-            ),
-        );
+        let cancel = button("cancel-files", "Cancel", false).track_focus(confirm_focus).on_click(cx.listener(|shell, _, _, cx| {
+            if let Some(r) = shell.checkout.as_mut() {
+                r.menu = None;
+            }
+            shell.shut_run_menu(cx)
+        }));
+        let act = if busy {
+            idle_button("discard-files", "Discard", "Wait for Git to finish.")
+        } else {
+            danger_button("discard-files", "Discard").on_click(cx.listener(move |shell, _, _, cx| {
+                // Only the files this card named, still highlighted, on the snapshot it was drawn from.
+                if shell.checkout.as_ref().is_some_and(|r| {
+                    Arc::ptr_eq(&r.snapshot, &ticket)
+                        && r.menu.as_ref().is_some_and(|(at, _)| *at == position)
+                        && r.discard_named() == Some(&targets)
+                }) {
+                    shell.shut_run_menu(cx);
+                    shell.write_checkout(Edit::DiscardFiles(targets.clone()), cx);
+                }
+            }))
+        };
+        card = card.p(px(0.)).border_0().child(confirm_card(
+            Tone::Fail,
+            title,
+            detail,
+            cancel,
+            act,
+        ));
     } else {
         let all = targets.keys().all(|i| r.feed.fully_staged(*i, r.checked.get(i)));
         let verb = if all { "Unstage" } else { "Stage" };
@@ -220,7 +240,7 @@ pub(super) fn menu(r: &Review, busy: bool, cx: &mut Context<Shell>) -> Option<An
                     if let Some(r) =
                         shell.checkout.as_mut().filter(|r| Arc::ptr_eq(&r.snapshot, &ticket) && r.highlighted_files() == targets)
                     {
-                        r.menu = Some((position, true));
+                        r.menu = Some((position, Some(targets.clone())));
                         cx.notify();
                     }
                 },
@@ -353,13 +373,29 @@ mod tests {
 
     #[test]
     fn discard_questions_summarize_the_whole_selection() {
-        assert_eq!(discard_question(1, 0), "Discard changes?");
-        assert_eq!(discard_question(1, 1), "Delete new file?");
-        assert_eq!(discard_question(2, 2), "Delete 2 new files?");
-        assert_eq!(discard_question(2, 1), "Delete 1 new file and restore 1 other?");
-        assert_eq!(discard_question(100, 0), "Discard changes to 100 files?");
-        assert_eq!(discard_question(100, 2), "Delete 2 new files and restore 98 others?");
-        assert_eq!(discard_question(100, 100), "Delete 100 new files?");
+        assert_eq!(discard_question(1, 0, "quota.rs"), "Discard changes to quota.rs?");
+        assert_eq!(discard_question(1, 1, "notes.md"), "Delete new file notes.md?");
+        // A name is drawn as the other diff views draw it: no newline or reordering character.
+        assert_eq!(discard_question(1, 0, "a\nb\u{202e}c"), "Discard changes to a\u{240a}b\u{fffd}c?");
+        assert_eq!(discard_question(2, 2, "x"), "Delete 2 new files?");
+        assert_eq!(discard_question(2, 1, "x"), "Delete 1 new file and restore 1 other?");
+        assert_eq!(discard_question(100, 0, "x"), "Discard changes to 100 files?");
+        assert_eq!(discard_question(100, 2, "x"), "Delete 2 new files and restore 98 others?");
+        assert_eq!(discard_question(100, 100, "x"), "Delete 100 new files?");
+    }
+
+    /// The discard runs only for the set its question named: another selection, or no
+    /// question, names nothing.
+    #[test]
+    fn the_discard_question_names_only_the_files_still_highlighted() {
+        let named: Selection = [(1, Pick::File), (3, Pick::File)].into();
+        assert_eq!(still_named(Some(&named), &named.clone()), Some(&named));
+        let fewer: Selection = [(1, Pick::File)].into();
+        assert_eq!(still_named(Some(&named), &fewer), None);
+        let more: Selection = [(1, Pick::File), (2, Pick::File), (3, Pick::File)].into();
+        assert_eq!(still_named(Some(&named), &more), None);
+        assert_eq!(still_named(None, &named), None);
+        assert_eq!(still_named(Some(&Selection::new()), &Selection::new()), None);
     }
 
     #[test]
