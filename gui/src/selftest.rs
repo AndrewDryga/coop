@@ -2160,7 +2160,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         shell.scroll("needs").handle.set_offset(point(px(0.), px(0.)));
     });
     send(cx, Vec::new());
-    // The second row: "codex@personal needs you to sign in again", below the blocked host.
+    // The second row: "codex@personal is signed out", below the blocked host.
     click(cx, 1360.0, 209.0);
     snap(cx, "needs-sign-in");
     check("Sign in on a Needs-you row opens the app's sign-in tab", sign_in_tab(cx));
@@ -2188,6 +2188,18 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     }
     snap(cx, "accounts-sign-in");
     check("Sign in on a signed-out account's card opens the app's sign-in tab", sign_in_tab(cx));
+    let _ = window.update(cx, |shell, _, cx| {
+        shell.close_consoles(cx);
+        shell.go(Page::Overview, cx);
+        shell.scroll("overview").handle.set_offset(point(px(0.), px(0.)));
+    });
+    send(cx, Vec::new());
+    // Overview's Account limits: codex@personal's row says Signed out, and its Sign in button
+    // opens the same sign-in, not the Accounts page the row itself opens.
+    click(cx, 1364.0, 766.0);
+    snap(cx, "overview-sign-in");
+    let stayed = window.update(cx, |shell, _, _| shell.page == Page::Overview).unwrap_or(false);
+    check("Sign in on Overview's signed-out account row opens the sign-in tab", sign_in_tab(cx) && stayed);
     let _ = window.update(cx, |shell, _, cx| {
         shell.close_consoles(cx);
         shell.scroll("accounts").handle.set_offset(point(px(0.), px(0.)));

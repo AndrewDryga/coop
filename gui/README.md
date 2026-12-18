@@ -143,8 +143,9 @@ seconds, without asking any outside service. While offline, running agents read 
 network** in place of a stall, and the usage, sign-in and connection-error notices stay quiet; when
 the connection returns, everything is read again.
 The Account limits panel lists the four accounts nearest to stopping work: an
-account that needs a sign-in first, then the fullest limits. Each line shows the one limit that
-account will reach first and when it resets. Point at a line to read all of that account's limits,
+account that is signed out first, then the fullest limits. A signed-out account's line says
+**Signed out**, as its card on Accounts, Needs you and the sidebar do, with a **Sign in** button.
+Each other line shows the one limit that account will reach first and when it resets. Point at a line to read all of that account's limits,
 or click it to open Accounts. The scope does not narrow this panel, because accounts belong to
 this Mac and not to a project.
 
@@ -932,7 +933,7 @@ does not name it back is not read, nor is one whose object or ref store links el
 - **Send as a task**, above a commit's diff, runs `coop tasks add` in that project. Each comment
   is passed as an argument. **Request changes** sends the comments to the fork's agent
   in the conversation shared between Tasks and Review.
-- **Sign in**, on a Needs-you item and on a signed-out account's card, opens the same sign-in tab
+- **Sign in**, on a Needs-you item, on a signed-out account's card and on its Overview line, opens the same sign-in tab
   as setup: `coop login <agent>@<account>` runs in the panel below, where its questions and its
   code can be read. A sign-in that worked closes its tab and says so; one that failed keeps the
   tab open with what it printed. On simulated data the tab opens with no command behind it. No

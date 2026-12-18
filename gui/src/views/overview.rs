@@ -726,7 +726,7 @@ fn limit_line(ix: usize, provider: &str, a: &Account, loaded: bool, cx: &mut Con
         None => "Reading limits…".to_string(),
     };
     let hint = if !a.ok {
-        format!("{name} needs a sign-in. A loop skips it until then.")
+        format!("{name} is {}. A loop skips it until you sign in.", SIGNED_OUT.to_lowercase())
     } else if a.limits.is_empty() {
         format!("{name}: {}", about.to_lowercase())
     } else {
@@ -739,6 +739,8 @@ fn limit_line(ix: usize, provider: &str, a: &Account, loaded: bool, cx: &mut Con
             .collect::<Vec<_>>()
             .join("\n")
     };
+    // A signed-out account signs in from its row, as its card on Accounts does.
+    let target = (!a.ok).then(|| a.command.as_deref().and_then(|c| login_target(&words(c))).unwrap_or_else(|| name.clone()));
     action(("limit", ix))
         .h(px(40.))
         .flex_none()
@@ -753,7 +755,18 @@ fn limit_line(ix: usize, provider: &str, a: &Account, loaded: bool, cx: &mut Con
         .child(agent_icon(provider, RunKind::Run, 14., theme::text()))
         .child(div().flex_none().max_w(px(230.)).font_family(MONO).text_size(px(12.5)).text_color(theme::text()).clipped(name))
         .child(div().flex_1().min_w_0().text_size(px(12.)).text_color(theme::muted()).clipped(about))
-        .when(!a.ok, |d| d.child(status("Sign in again", theme::attention())))
+        .when_some(target, |d, target| {
+            d.child(status(SIGNED_OUT, theme::attention())).child(
+                ButtonSize::SMALL
+                    .button(("limit-sign-in", ix), "Sign in", false)
+                    .tooltip(tip(format!("Opens the sign-in for {target} in the panel below.")))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        // The row under it opens Accounts; this press only signs in.
+                        cx.stop_propagation();
+                        this.sign_in(&target, cx);
+                    })),
+            )
+        })
         .when_some(tight.filter(|_| a.ok), |d, l| {
             let used = l.used.unwrap_or(0.0);
             d.child(meter(used / 100.0, color).w(px(56.)).flex_none()).child(

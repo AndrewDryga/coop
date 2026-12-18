@@ -139,7 +139,7 @@ fn account(provider: &str, a: &Account, ix: usize, plan_row: bool, cx: &mut Cont
                 })
                 .when(!a.ok, |d| {
                     d.child(
-                        notice(Tone::Warn, "Signed out", "Its limits show once you sign in. Until then a loop skips this account.")
+                        notice(Tone::Warn, SIGNED_OUT, "Its limits show once you sign in. Until then a loop skips this account.")
                             .when_some(command, |d, c| {
                                 // The card's own command names the account; a plain agent@name is the fallback.
                                 let target = login_target(&words(&c)).unwrap_or_else(|| format!("{}@{}", provider.to_lowercase(), a.name));

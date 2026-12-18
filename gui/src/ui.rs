@@ -12940,7 +12940,7 @@ impl Shell {
                     }
                     // A signed-out account waits for the person: the row says so in words.
                     if q.signed_out > 0 || w.signed_out() {
-                        figure = "Sign in".into();
+                        figure = SIGNED_OUT.into();
                     }
                     (
                         vec![
@@ -12976,7 +12976,8 @@ impl Shell {
                 .when(total > 0, |d| {
                     let gaps = parts.iter().filter(|p| p.0 > 0).count().saturating_sub(1) as f32;
                     let room = 34. - 2. * gaps;
-                    d.child(div().w(px(34.)).h(px(4.)).flex_none().flex().justify_end().gap(px(2.)).children(
+                    // A figure in words, as Signed out, takes its room from the bar, not from the edge.
+                    d.child(div().w(px(34.)).min_w(px(12.)).h(px(4.)).flex_shrink(1.).flex().justify_end().gap(px(2.)).children(
                         parts.iter().enumerate().filter(|(_, p)| p.0 > 0).map(|(i, (n, color))| {
                             let width = room * *n as f32 / total as f32;
                             if page == Page::Tasks && i == 0 {
@@ -12991,7 +12992,9 @@ impl Shell {
                 .when(!figure.is_empty(), |d| {
                     d.child(
                         div()
+                            .flex_none()
                             .min_w(px(16.))
+                            .whitespace_nowrap()
                             .text_align(gpui::TextAlign::Right)
                             .text_size(px(11.5))
                             .font_features(tnum())

@@ -695,7 +695,7 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
         },
         Need {
             kind: NeedKind::SignIn,
-            title: "codex@personal needs you to sign in again".into(),
+            title: format!("codex@personal is {}", SIGNED_OUT.to_lowercase()),
             project: "This Mac".into(),
             detail: "The fork search falls back to codex@work until then".into(),
             since: Some(ago(17 * 60)),
@@ -970,7 +970,7 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
                 Account {
                     name: "personal".into(),
                     ok: false,
-                    status: "Sign in again".into(),
+                    status: SIGNED_OUT.into(),
                     command: Some("coop login codex@personal".into()),
                     estimate: Some("≈$48/30d".into()),
                     ..Default::default()

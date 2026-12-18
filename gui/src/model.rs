@@ -1597,6 +1597,10 @@ pub struct Account {
     pub command: Option<String>,
 }
 
+/// What every page calls an account whose sign-in was lost: Accounts, Overview, Needs you and
+/// the sidebar say this one wording.
+pub const SIGNED_OUT: &str = "Signed out";
+
 #[derive(Clone, Default)]
 pub struct Provider {
     pub name: String,

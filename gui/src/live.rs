@@ -1047,7 +1047,7 @@ fn publish(parts: &mut Parts, w: &mut World, change: Change) {
             let target = format!("{}@{}", provider.name.to_lowercase(), a.name);
             needs.push(Need {
                 kind: NeedKind::SignIn,
-                title: format!("{target} needs you to sign in again"),
+                title: format!("{target} is {}", SIGNED_OUT.to_lowercase()),
                 project: "This Mac".into(),
                 detail: "A loop skips this account until then".into(),
                 since: None,
@@ -3247,7 +3247,7 @@ fn merge_accounts(creds: &[Provider], usage: Vec<Provider>) -> Vec<Provider> {
         for ca in &cp.accounts {
             match p.accounts.iter_mut().find(|a| a.name == ca.name) {
                 Some(a) => {
-                    a.status = if !a.ok && ca.ok { "Sign in again".into() } else { ca.status.clone() };
+                    a.status = if !a.ok && ca.ok { SIGNED_OUT.into() } else { ca.status.clone() };
                     a.default = ca.default;
                     // An installed credential can still be refused by its provider.
                     a.ok &= ca.ok;
@@ -4371,7 +4371,7 @@ fn parse_credentials(out: &str) -> Vec<Provider> {
                 .map(|a| {
                     let sign_in = text(a, "sign_in");
                     let status = match sign_in.as_str() {
-                        "sign_in_again" => "Sign in again".to_string(),
+                        "sign_in_again" => SIGNED_OUT.to_string(),
                         "not_signed_in" => "Not signed in".to_string(),
                         _ if text(a, "source") == "environment" => "environment file".to_string(),
                         _ => time_of(a, "refreshed_at").map(|at| format!("refreshed {}", fmt_ago(at))).unwrap_or_default(),
@@ -7192,6 +7192,22 @@ mod tests {
         assert_eq!(w.service_boxes_in(&scope).count(), 1);
         let owner = w.boxes.iter().find(|b| b.container == "a-owner").unwrap();
         assert!(owner.exec.is_none() && owner.group == "This Mac");
+    }
+
+    #[test]
+    fn a_signed_out_account_is_called_signed_out_and_signs_in_by_its_name() {
+        let account = |name: &str, ok| Account { name: name.into(), ok, ..Default::default() };
+        let mut parts = Parts {
+            usage_loaded: true,
+            providers: vec![Provider { name: "Codex".into(), accounts: vec![account("work", true), account("personal", false)], ..Default::default() }],
+            ..Default::default()
+        };
+        let mut w = World::default();
+        publish(&mut parts, &mut w, Change::Auxiliary);
+        let signs: Vec<_> = w.needs.iter().filter(|n| n.kind == NeedKind::SignIn).collect();
+        assert_eq!(signs.len(), 1, "a signed-in account needs nothing");
+        assert_eq!(signs[0].title, "codex@personal is signed out");
+        assert_eq!(signs[0].argv, ["coop", "login", "codex@personal"]);
     }
 
     #[test]
