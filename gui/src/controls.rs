@@ -206,6 +206,22 @@ pub fn search_field(clear: &'static str, field: &gpui::Entity<crate::input::Text
         })
 }
 
+/// A one-line text field in the same frame as `search_field`: the input fills it, so its
+/// placeholder shows in full and the whole frame lights while it has the keyboard.
+pub fn text_field(field: &gpui::Entity<crate::input::TextInput>) -> Div {
+    div()
+        .h(px(28.))
+        .px(px(8.))
+        .flex()
+        .flex_none()
+        .items_center()
+        .rounded(px(8.))
+        .bg(theme::white(0.04))
+        .border_1()
+        .border_color(crate::input::frame(field, theme::white(0.08)))
+        .child(div().flex_1().min_w_0().child(field.clone()))
+}
+
 pub fn side_panel(id: &'static str) -> Stateful<Div> {
     div().id(id).occlude().absolute().top_0().right_0().bottom_0().w(px(PANEL_WIDTH))
 }

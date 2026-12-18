@@ -1271,7 +1271,7 @@ impl Shell {
         cx.subscribe(&review_ask, |this: &mut Shell, _, _: &crate::input::Submitted, cx| this.first_read(cx)).detach();
         let console_input = cx.new(|cx| crate::input::TextInput::new("Type an answer and press Return", cx));
         cx.subscribe(&console_input, |this: &mut Shell, _, _: &crate::input::Submitted, cx| this.console_send(cx)).detach();
-        let account_name = cx.new(|cx| crate::input::TextInput::new("Account name, such as work", cx));
+        let account_name = cx.new(|cx| crate::input::TextInput::new("Account name, such as work", cx).bare());
         cx.subscribe(&account_name, |this: &mut Shell, _, _: &crate::input::Submitted, cx| this.add_account(cx)).detach();
         let console_text = cx.new(|cx| crate::input::TextInput::new("", cx).reader());
         let answer_input = cx.new(|cx| crate::input::TextInput::new("Your answer", cx).area().sends().low());

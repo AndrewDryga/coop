@@ -315,8 +315,8 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
             )
         } else if adding {
             let agent = agent.clone();
-            head.child(div().w(px(190.)).h(px(28.)).px(px(9.)).flex().items_center().rounded(px(7.)).bg(theme::inset())
-                .border_1().border_color(theme::white(0.12)).text_size(px(12.5)).child(shell.account_name.clone()))
+            head.child(div().flex_none().text_size(px(12.5)).text_color(theme::body()).child(format!("Name this {name} account")))
+                .child(crate::controls::text_field(&shell.account_name).w(px(220.)).text_size(px(12.5)))
                 .child(
                     button(("add-account-go", ix), "Sign in", true)
                         .tooltip(tip(format!("Runs  coop login {agent}@<name>  in a tab below.")))
