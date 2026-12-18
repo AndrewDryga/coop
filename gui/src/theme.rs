@@ -480,7 +480,6 @@ mod tests {
     const NOT_YET: &[&str] = &[
         "diagnostics/view.rs",
         "views/activity.rs",
-        "views/needs.rs",
         "views/network.rs",
         "views/overview.rs",
         "views/setup.rs",

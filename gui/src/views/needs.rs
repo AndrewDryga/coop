@@ -190,9 +190,9 @@ pub fn rows(shell: &Shell, w: &World, needs: &[&Need], limit: usize, cx: &mut Co
                     .py(px(theme::SPACE_8))
                     .flex()
                     .items_center()
-                    .gap(px(10.))
+                    .gap(px(theme::SPACE_8))
                     .hover(|s| s.bg(theme::white(0.05)))
-                    .child(icon(if expanded { "chevron-down" } else { "right" }, 14., theme::muted()))
+                    .child(icon(if expanded { "chevron-down" } else { "right" }, theme::ICON_SM, theme::muted()))
                     .child(div().min_w_0().text_size(px(theme::TEXT_BASE)).font_weight(FontWeight::SEMIBOLD).text_color(theme::body()).clipped(affected_text))
                     .when(!summary.is_empty() && !expanded, |d| {
                         d.child(div().flex_1().min_w_0().text_size(px(theme::TEXT_SM)).text_color(theme::muted()).clipped(summary))
@@ -227,12 +227,13 @@ pub fn rows(shell: &Shell, w: &World, needs: &[&Need], limit: usize, cx: &mut Co
             }
             if many {
                 // Members sit under the group's row, indented past its icon.
-                // The first one is the group's own row.
+                // The first one is the group's own row. The indent is a need row's
+                // 32-point mark and its gap, so a member's mark sits under the title.
                 for (k, (id, n)) in group.items.into_iter().enumerate() {
                     let on = k > 0 && chosen(n);
                     let row = need_row(shell, w, id, n, true, std::mem::take(&mut lead), cx)
                         .when(on, |d| chosen_row(shell, d));
-                    rows.push(div().flex_none().pl(px(44.)).child(row).into_any_element());
+                    rows.push(div().flex_none().pl(px(theme::HEIGHT_LARGE + theme::SPACE_12)).child(row).into_any_element());
                 }
             }
         }
