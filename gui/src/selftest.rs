@@ -1709,8 +1709,8 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     send(cx, Vec::new());
     let all_after = drawn_box(any, cx, "rail all projects").await;
     check(
-        "the project list scrolls under All projects, which stays in place above it",
-        list.offset().y < px(0.) && all_before.is_some() && all_after == all_before && all_before.is_some_and(|b| b.bottom() <= list.bounds().top()),
+        "the project list scrolls under All projects, which stays in place above it with a gap",
+        list.offset().y < px(0.) && all_before.is_some() && all_after == all_before && all_before.is_some_and(|b| list.bounds().top() - b.bottom() >= px(4.)),
     );
     list.set_offset(point(px(0.), px(0.)));
     let _ = window.update(cx, |shell, _, _| shell.shared().update(|w| w.projects.truncate(listed.unwrap_or(usize::MAX))));

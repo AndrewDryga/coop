@@ -14452,7 +14452,9 @@ impl Shell {
                     .drag_over::<gpui::ExternalPaths>(|s, _, _, _| s.bg(theme::wash_drop()))
                     .on_drop(cx.listener(|this, dropped: &gpui::ExternalPaths, _, cx| this.add_projects(dropped.paths().to_vec(), cx)))
                     .on_drop(cx.listener(|this, d: &DragProject, _, cx| this.move_project(&d.name, None, cx)))
-                    .child(div().flex_none().px(px(theme::SPACE_8)).child(all_row))
+                    // A fixed gap under All projects, outside the list, so scrolled rows end at the
+                    // list's own edge and never touch the row.
+                    .child(div().flex_none().px(px(theme::SPACE_8)).pb(px(theme::SPACE_6)).child(all_row))
                     .child(
                         div()
                             .id("projects")
