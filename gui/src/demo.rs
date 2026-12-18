@@ -1293,8 +1293,8 @@ impl Sim {
         for b in &mut w.boxes {
             let busy = w.runs.iter().any(|r| b.name.ends_with(&r.id) && r.step == "gate");
             let (lo, hi) = match (b.role.as_str(), busy) {
-                ("agent box", true) => (180.0, 420.0),
-                ("agent box", false) => (8.0, 85.0),
+                (role, true) if agent_box(role) => (180.0, 420.0),
+                (role, false) if agent_box(role) => (8.0, 85.0),
                 ("service", _) => (0.5, 9.0),
                 _ => (1.0, 7.0),
             };
@@ -2285,11 +2285,11 @@ pub fn op_apply(w: &mut World, kind: OpKind, project: &str, target: &str, projec
 /// (name, project, role, CPU percent, memory in GB)
 const BOXES: &[(&str, &str, &str, f32, f32)] = &[
     ("atlas-api-loop-a41c", "atlas-api", "agent box", 38.0, 1.9),
-    ("atlas-api-search-c2d8", "atlas-api", "agent box", 64.0, 2.6),
+    ("atlas-api-search-c2d8", "atlas-api", "fork search", 64.0, 2.6),
     ("atlas-api-postgres", "atlas-api", "service: postgres", 3.0, 0.31),
     ("ledger-loop-9e07", "ledger", "agent box", 51.0, 2.2),
     ("ledger-postgres", "ledger", "service: postgres", 2.0, 0.28),
-    ("dispatch-leases-51fb", "dispatch", "agent box", 212.0, 3.4),
+    ("dispatch-leases-51fb", "dispatch", "fork leases", 212.0, 3.4),
     ("dispatch-redis", "dispatch", "service: redis", 1.0, 0.04),
     ("orbit-web-editor-e7a0", "orbit-web", "agent box", 17.0, 1.2),
     ("coop-filter", "This Mac", "network filter", 4.0, 0.09),
@@ -2298,6 +2298,11 @@ const BOXES: &[(&str, &str, &str, f32, f32)] = &[
     ("coop-files-dispatch", "This Mac", "files: owner", 0.1, 0.006),
     ("coop-agent-tools", "This Mac", "agent tools", 0.4, 0.18),
 ];
+
+/// A box an agent works in: a fork's carries the role the live app gives it, "fork <name>".
+fn agent_box(role: &str) -> bool {
+    role == "agent box" || role.starts_with("fork ")
+}
 
 fn sim_box(name: &str, group: &str, role: &str, cpu: f32, gb: f32, ix: usize, pids: u32) -> BoxStat {
     BoxStat {
@@ -2308,10 +2313,10 @@ fn sim_box(name: &str, group: &str, role: &str, cpu: f32, gb: f32, ix: usize, pi
         session_fork: String::new(),
         label: role.strip_prefix("service: ").unwrap_or(name).to_string(),
         agent: String::new(),
-        exec: (role == "agent box").then(|| name.to_string()),
+        exec: agent_box(role).then(|| name.to_string()),
         name: name.to_string(),
         group: group.to_string(),
-        run: if role == "agent box" { name.rsplit('-').next().map(String::from) } else { None },
+        run: if agent_box(role) { name.rsplit('-').next().map(String::from) } else { None },
         role: role.to_string(),
         cpu,
         mem: (gb * 1e9) as u64,
@@ -2452,7 +2457,7 @@ pub fn log_lines(container: &str, role: &str) -> Vec<String> {
                 1 => format!("1:M {} * Background saving started by pid {}", t(i), 30 + i),
                 _ => format!("1:M {} * Background saving terminated with success", t(i)),
             }
-        } else if role == "agent box" {
+        } else if agent_box(role) {
             match i % 5 {
                 0 => format!("{} tool: read internal/webhook/deliver.go", t(i)),
                 1 => format!("{} tool: edit internal/webhook/retry.go (+{} -{})", t(i), 4 + i % 9, i % 3),
