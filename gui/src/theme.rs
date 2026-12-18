@@ -502,7 +502,6 @@ mod tests {
         "views/setup.rs",
         "views/switcher.rs",
         "views/tasks.rs",
-        "views/timeline.rs",
     ];
 
     /// The shared drawing functions of ui.rs, checked one by one while the rest of it waits.
