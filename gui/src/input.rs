@@ -1858,13 +1858,13 @@ impl Render for TextInput {
                     crate::theme::TEXT_MD
                 }))
                 .line_height(px(if self.title {
-                    26.
+                    26. // scale: a title field wraps, so it takes more room than LINE_XL
                 } else if self.reader {
-                    19.
+                    crate::theme::LINE_MD // looser: the reader shows a whole file
                 } else if self.bare && !self.area {
-                    18.
+                    crate::theme::LINE_BASE
                 } else {
-                    20.
+                    crate::theme::LINE_LG // a field keeps the height of a text area's reading line
                 }))
                 .text_color(if self.reader { crate::theme::body() } else { crate::theme::text() })
             })

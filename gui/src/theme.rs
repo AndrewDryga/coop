@@ -229,8 +229,18 @@ pub const TEXT_LG: f32 = 13.5; // panel headings, empty-state titles, card title
 pub const TEXT_XL: f32 = 17.; // side-panel and dialog titles, the breadcrumb, in DISPLAY
 pub const TEXT_TITLE: f32 = 22.; // page titles, in DISPLAY
 pub const TEXT_FIGURE: f32 = 30.; // the figure on a tile, in DISPLAY
-pub const LINE_BASE: f32 = 18.;
-pub const LINE_FIGURE: f32 = 36.;
+/// Line heights, one per text size above. A title that wraps in a narrow card may take the next
+/// tighter one, and reading text, code or a log over several lines the next looser one; the line
+/// that does so says why in a comment.
+pub const LINE_XS: f32 = 16.; // TEXT_XS
+pub const LINE_SM: f32 = 17.; // TEXT_SM
+pub const LINE_BASE: f32 = 18.; // TEXT_BASE
+pub const LINE_MD: f32 = 19.; // TEXT_MD
+pub const LINE_LG: f32 = 20.; // TEXT_LG
+pub const LINE_READ: f32 = 21.; // TEXT_LG as reading text: an agent's message, a paragraph
+pub const LINE_XL: f32 = 24.; // TEXT_XL
+pub const LINE_TITLE: f32 = 28.; // TEXT_TITLE
+pub const LINE_FIGURE: f32 = 36.; // TEXT_FIGURE
 
 /// Gaps, padding and margins. 1 is for hairlines only.
 pub const SPACE_1: f32 = 1.;
@@ -537,8 +547,8 @@ mod tests {
         rest[..end].parse().ok().filter(|_| rest[end..].starts_with(')') || rest[end..].starts_with(','))
     }
 
-    /// Each literal text size, gap, padding, margin, radius or icon size off its scale, as
-    /// "line: kind value". A line that says `// scale:` and why is left alone.
+    /// Each literal text size, gap, padding, margin, radius or icon size off its scale, and each
+    /// literal line height, as "line: kind value". A line that says `// scale:` and why is left alone.
     fn off_scale(source: &str, first_line: usize) -> Vec<String> {
         let mut found = Vec::new();
         for (n, line) in source.lines().enumerate() {
@@ -555,6 +565,10 @@ mod tests {
             };
             for (at, _) in line.match_indices(".text_size(px(") {
                 check("text", TEXT, literal(&line[at + 14..]));
+            }
+            // A line height takes a name every time; a number stays only with a `// scale:` reason.
+            for (at, _) in line.match_indices(".line_height(px(") {
+                check("line", &[], literal(&line[at + 16..]));
             }
             for (at, _) in line.match_indices(".rounded") {
                 let rest = &line[at + 8..];
@@ -913,8 +927,8 @@ mod tests {
 
     #[test]
     fn off_scale_literals_are_found_and_named_sizes_pass() {
-        let source = "div().text_size(px(14.)).gap(px(theme::SPACE_8))\n.rounded_l(px(5.)).px(px(12.))\nicon(glyph, 14., c).mt(px(side + 2.))\n.p(px(7.)) // scale: a reason\n.pb(px(90.))";
-        assert_eq!(off_scale(source, 1), ["1: text 14", "2: radius 5", "3: icon 14"]);
+        let source = "div().text_size(px(14.)).gap(px(theme::SPACE_8))\n.rounded_l(px(5.)).px(px(12.))\nicon(glyph, 14., c).mt(px(side + 2.))\n.p(px(7.)) // scale: a reason\n.pb(px(90.))\n.line_height(px(18.)).line_height(px(theme::LINE_MD))\n.line_height(px(34.)) // scale: a reason";
+        assert_eq!(off_scale(source, 1), ["1: text 14", "2: radius 5", "3: icon 14", "6: line 18"]);
         let (body, line) = function("    fn f(self) {}\na\npub fn f() {\n    x\n}\nb", "f").unwrap();
         assert_eq!((body, line), ("pub fn f() {\n    x\n}\n", 3));
     }

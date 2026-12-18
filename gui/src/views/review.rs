@@ -957,7 +957,7 @@ pub(super) fn comment_link(id: impl Into<gpui::ElementId>, label: &'static str) 
 
 /// A comment's own words.
 pub(super) fn comment_text(text: impl Into<SharedString>, closed: bool) -> Div {
-    div().text_size(px(theme::TEXT_MD)).line_height(px(20.)).text_color(if closed { theme::muted() } else { theme::text() }).clipped_when(closed, text)
+    div().text_size(px(theme::TEXT_MD)).line_height(px(theme::LINE_LG)).text_color(if closed { theme::muted() } else { theme::text() }).clipped_when(closed, text) // looser: a comment's text reads as a paragraph
 }
 
 /// The field a comment is typed in, in its band: what is above the field, the field, then the lines
@@ -1162,7 +1162,7 @@ fn note_row(shell: &Shell, ix: usize, c: &Comment, cx: &mut Context<Shell>) -> A
                                         })
                                     }),
                             )
-                            .child(div().text_size(px(theme::TEXT_MD)).line_height(px(20.)).text_color(theme::body()).child(r.text.clone()))
+                            .child(div().text_size(px(theme::TEXT_MD)).line_height(px(theme::LINE_LG)).text_color(theme::body()).child(r.text.clone())) // looser: a reply's text reads as a paragraph
                     }))
                 })
                 .when(replying, |d| {
@@ -2024,7 +2024,7 @@ fn console<'a>(
         .flex_col()
         .font_family(MONO)
         .text_size(px(theme::TEXT_SM))
-        .line_height(px(19.))
+        .line_height(px(theme::LINE_MD)) // looser: log output reads line by line
         .child(shell.output(id, lines.into_iter().skip(skip), total, source, cx))
         .scrolled(scroll);
     div().flex_1().min_h_0().relative().flex().flex_col().child(area).children(scroll.log_arrows(1, total, cx))
@@ -4846,7 +4846,7 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
 }
 
 fn commit_metadata() -> Div {
-    div().flex().items_center().gap(px(theme::SPACE_6)).text_size(px(theme::TEXT_SM)).line_height(px(18.)).text_color(theme::muted())
+    div().flex().items_center().gap(px(theme::SPACE_6)).text_size(px(theme::TEXT_SM)).line_height(px(theme::LINE_BASE)).text_color(theme::muted()) // looser: the row holds the commit's chips
 }
 
 /// Where a commit row is drawn: in the Review list (`List`, or `Nested` under its branch, set in
@@ -5030,7 +5030,7 @@ fn commit_detail(shell: &Shell, w: &World, project: &str, sha: &str, cx: &mut Co
     let title = div()
         .font_family(DISPLAY)
         .text_size(px(theme::TEXT_XL))
-        .line_height(px(24.))
+        .line_height(px(theme::LINE_XL))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(theme::text());
     let title = match pr {
@@ -5069,7 +5069,7 @@ fn commit_detail(shell: &Shell, w: &World, project: &str, sha: &str, cx: &mut Co
                 div()
                     .max_w(px(760.))
                     .text_size(px(theme::TEXT_MD))
-                    .line_height(px(19.))
+                    .line_height(px(theme::LINE_MD))
                     .text_color(theme::body())
                     // GPUI clamps a paragraph's wrapped rows, not the lines after a line break.
                     .map(|d| {

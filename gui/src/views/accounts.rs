@@ -110,7 +110,7 @@ fn account(provider: &str, a: &Account, ix: usize, plan_row: bool, cx: &mut Cont
                 )
                 .when(plan_row, |d| {
                     let plan = if a.plan.is_empty() { String::new() } else { plan_name(provider, &a.plan) };
-                    d.child(div().h(px(18.)).line_height(px(18.)).text_size(px(theme::TEXT_BASE)).text_color(theme::muted()).clipped(plan))
+                    d.child(div().h(px(18.)).line_height(px(theme::LINE_BASE)).text_size(px(theme::TEXT_BASE)).text_color(theme::muted()).clipped(plan))
                 }),
         )
         .child(
@@ -264,7 +264,7 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
                 .child(div().w_full().h(gpui::relative((used / 100.0).clamp(0., 1.))).bg(color.opacity(0.85))) // opacity: a chart fill
     }))
     .when(rest > 0, |d| {
-        d.child(num(format!("+{rest}")).flex_none().text_size(px(theme::TEXT_XS)).line_height(px(11.)).text_color(theme::muted()))
+        d.child(num(format!("+{rest}")).flex_none().text_size(px(theme::TEXT_XS)).line_height(px(11.)).text_color(theme::muted())) // scale: the "+N" sits at the foot of the limit columns, as tight as its text
     });
     let estimate = w.total_estimate.as_deref().map(|e| fmt_money(e).trim_end_matches("/30d").to_string());
     let summary = div()

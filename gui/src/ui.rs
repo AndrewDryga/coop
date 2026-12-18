@@ -7935,7 +7935,7 @@ impl Shell {
                     .rounded(px(theme::RADIUS_6))
                     .hover(|s| s.bg(theme::wash_hover()))
                     .child(div().pt(px(theme::SPACE_2)).child(icon("sparkles", theme::ICON_SM, theme::muted())))
-                    .child(div().flex_1().min_w_0().text_size(px(theme::TEXT_MD)).line_height(px(18.)).text_color(theme::body()).child(ask))
+                    .child(div().flex_1().min_w_0().text_size(px(theme::TEXT_MD)).line_height(px(theme::LINE_BASE)).text_color(theme::body()).child(ask)) // tighter: a suggestion wraps in the narrow side panel
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.agent_input.update(cx, |i, cx| i.set_text(ask, cx));
                         this.agent_focus.set(true);
@@ -17530,7 +17530,7 @@ pub fn need_row_in(
                         )]);
                         div()
                             .text_size(px(theme::TEXT_BASE))
-                            .line_height(px(18.))
+                            .line_height(px(theme::LINE_BASE))
                             .text_color(theme::muted())
                             .clamped_styled(2, text, full)
                             .into_any_element()

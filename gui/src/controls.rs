@@ -716,7 +716,7 @@ pub fn side_panel_head(
                 .mt(px(theme::SPACE_8))
                 .font_family(theme::DISPLAY)
                 .text_size(px(theme::TEXT_XL))
-                .line_height(px(24.))
+                .line_height(px(theme::LINE_XL))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(theme::text())
                 .child(title),
@@ -1456,7 +1456,7 @@ mod tests {
                     .flex()
                     .flex_col()
                     .text_size(px(14.)) // scale: the clipping test measures this size
-                    .line_height(px(24.))
+                    .line_height(px(theme::LINE_XL))
                     .child(div().w(px(64.)).clipped("immersive-server"))
                     .child(div().w(px(240.)).clipped("coop"))
                     .on_click(cx.listener(|this, _, _, _| this.0 += 1))

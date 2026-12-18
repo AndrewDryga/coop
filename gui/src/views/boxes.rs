@@ -695,7 +695,7 @@ fn log_panel(shell: &Shell, tail: &LogTail, cx: &mut Context<Shell>) -> Div {
                 .flex_col()
                 .font_family(MONO)
                 .text_size(px(theme::TEXT_SM))
-                .line_height(px(19.))
+                .line_height(px(theme::LINE_MD)) // looser: log output reads line by line
                 .when(!lines.is_empty(), |d| d.child(crate::controls::probe(shell.output("container-log", lines.iter(), total, 0, cx), || "container log text")))
                 .when(lines.is_empty(), |d| {
                     d.child(div().font_family(theme::SANS).text_color(theme::muted()).child("This container has printed nothing yet."))

@@ -1339,7 +1339,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                                         .child(
                                             num((order + 1).to_string())
                                                 .text_size(px(theme::TEXT_XS))
-                                                .line_height(px(12.))
+                                                .line_height(px(12.)) // scale: the order number fits inside a 14-point bar with its border
                                                 .text_color(alpha(color, 0.9)),
                                         ),
                                 ),

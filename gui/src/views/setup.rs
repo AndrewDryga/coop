@@ -42,7 +42,7 @@ fn welcome(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                 .text_align(gpui::TextAlign::Center)
                 .font_family(DISPLAY)
                 .text_size(px(26.)) // scale: the welcome's one display line, kept on purpose
-                .line_height(px(34.))
+                .line_height(px(34.)) // scale: the welcome's one 26-point display line
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(theme::text())
                 .child("Run coding agents in parallel, each in its own box."),
@@ -52,7 +52,7 @@ fn welcome(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                 .max_w(px(600.))
                 .text_align(gpui::TextAlign::Center)
                 .text_size(px(theme::TEXT_LG))
-                .line_height(px(21.))
+                .line_height(px(theme::LINE_READ))
                 .text_color(theme::body())
                 .child("Open a project folder, or start a new one. You see every file co:op adds before it is written."),
         )
@@ -201,7 +201,7 @@ fn list_line(title: &'static str, parts: Vec<Part>) -> Div {
                                 d.child(
                                     div()
                                         .text_size(px(theme::TEXT_BASE))
-                                        .line_height(px(18.))
+                                        .line_height(px(theme::LINE_BASE))
                                         .text_color(if matches!(p.mark, Mark::Problem | Mark::Failed) { theme::body() } else { theme::muted() })
                                         .child(detail),
                                 )
@@ -1751,7 +1751,7 @@ fn page(shell: &Shell, s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
                             div()
                                 .font_family(DISPLAY)
                                 .text_size(px(theme::TEXT_TITLE))
-                                .line_height(px(28.))
+                                .line_height(px(theme::LINE_TITLE))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(theme::text())
                                 .clipped(format!("Set up {}", s.name)),
@@ -1981,7 +1981,7 @@ fn new_project(shell: &Shell, form: &crate::onboard::NewProject, cx: &mut Contex
                     div()
                         .font_family(DISPLAY)
                         .text_size(px(theme::TEXT_TITLE))
-                        .line_height(px(28.))
+                        .line_height(px(theme::LINE_TITLE))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme::text())
                         .child(if clone { "Clone from a URL" } else { "New project" }),

@@ -342,7 +342,7 @@ pub(super) fn hunk(
         .shadow_sm()
         .font_family(theme::SANS)
         .text_size(px(theme::TEXT_SM))
-        .line_height(px(16.))
+        .line_height(px(theme::LINE_XS)) // tighter: a compact menu under the selection
         .font_weight(FontWeight::MEDIUM)
         .text_color(theme::text())
         .child(select)

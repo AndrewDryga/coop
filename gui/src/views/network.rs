@@ -634,8 +634,8 @@ fn diagram(shell: &Shell, w: &World, sources: &[usize], hosts: &[Reached], cx: &
                         .min_w_0()
                         .flex()
                         .flex_col()
-                        .child(div().font_weight(FontWeight::MEDIUM).text_color(theme::text()).line_height(px(17.)).clipped(s.name.clone()))
-                        .child(div().text_size(px(theme::TEXT_SM)).line_height(px(16.)).text_color(theme::muted()).clipped(s.detail.clone())),
+                        .child(div().font_weight(FontWeight::MEDIUM).text_color(theme::text()).line_height(px(theme::LINE_SM)).clipped(s.name.clone())) // name and detail stack in one row of fixed height
+                        .child(div().text_size(px(theme::TEXT_SM)).line_height(px(theme::LINE_XS)).text_color(theme::muted()).clipped(s.detail.clone())), // tighter: under the name, in one row of fixed height
                 )
                 .when(rate > 50.0, |d| d.child(num(fmt_rate(rate as f64)).flex_none().text_size(px(theme::TEXT_SM)).text_color(theme::body()))),
         )
@@ -1432,7 +1432,7 @@ fn review_row(row: &crate::approve::Row) -> Div {
                 .flex_none()
                 .font_family(MONO)
                 .text_size(px(theme::TEXT_MD))
-                .line_height(px(20.))
+                .line_height(px(theme::LINE_LG)) // shares the line box of the names beside it
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(color)
                 .child(sign),
@@ -1441,7 +1441,7 @@ fn review_row(row: &crate::approve::Row) -> Div {
             div()
                 .flex_1()
                 .min_w_0()
-                .line_height(px(20.))
+                .line_height(px(theme::LINE_LG)) // one line box for the names and the details, so the rows keep one height
                 .when(names, |d| d.text_size(px(theme::TEXT_BASE)).font_weight(FontWeight::MEDIUM).text_color(theme::body()))
                 .when(!names, |d| {
                     d.font_family(MONO).text_size(px(if detail { theme::TEXT_XS } else { theme::TEXT_BASE })).text_color(if detail || row.mark == '-' {
@@ -1681,7 +1681,7 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
 
     let foot =
         div().flex_none().min_h(px(60.)).px(px(theme::SPACE_20)).py(px(theme::SPACE_16)).flex().flex_col().gap(px(theme::SPACE_12)).border_t_1().border_color(theme::rule());
-    let said = |text: String, color: gpui::Hsla| div().text_size(px(theme::TEXT_MD)).line_height(px(19.)).text_color(color).child(text);
+    let said = |text: String, color: gpui::Hsla| div().text_size(px(theme::TEXT_MD)).line_height(px(theme::LINE_MD)).text_color(color).child(text);
     // What this panel already saved, when that left another review to answer: a ⚠ is what the save
     // left out, such as an SSH host with no key.
     let foot = foot.children(review.earlier.iter().map(|line| {
@@ -1925,7 +1925,7 @@ pub fn services_panel(shell: &Shell, cx: &mut Context<Shell>) -> Option<Div> {
         .children(review.parts.iter().filter(|p| !p.rows.is_empty()).map(review_part))
         .children(also_starts(&session.start_uses()))
         .scrolled(&shell.scroll("services-body"));
-    let said = |text: String, color: gpui::Hsla| div().text_size(px(theme::TEXT_MD)).line_height(px(19.)).text_color(color).child(text);
+    let said = |text: String, color: gpui::Hsla| div().text_size(px(theme::TEXT_MD)).line_height(px(theme::LINE_MD)).text_color(color).child(text);
     let buttons = || div().flex().items_center().gap(px(theme::SPACE_8)).child(div().flex_1());
     let foot =
         div().flex_none().min_h(px(60.)).px(px(theme::SPACE_20)).py(px(theme::SPACE_16)).flex().flex_col().gap(px(theme::SPACE_12)).border_t_1().border_color(theme::rule());
@@ -2032,7 +2032,7 @@ pub fn blocked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
             None => Some(p.path.clone()),
         })
         .filter(|dir| !dir.is_empty() && !w.demo);
-    let said = |text: String, color: gpui::Hsla| div().text_size(px(theme::TEXT_MD)).line_height(px(19.)).text_color(color).child(text);
+    let said = |text: String, color: gpui::Hsla| div().text_size(px(theme::TEXT_MD)).line_height(px(theme::LINE_MD)).text_color(color).child(text);
     let mut body = div().id("blocked-body").flex_1().min_h_0().overflow_y_scroll().px(px(theme::SPACE_20)).pb(px(theme::SPACE_20)).flex().flex_col();
     let mut foot =
         div().flex_none().min_h(px(60.)).px(px(theme::SPACE_20)).py(px(theme::SPACE_16)).flex().items_center().gap(px(theme::SPACE_8)).border_t_1().border_color(theme::rule());
@@ -2068,7 +2068,7 @@ pub fn blocked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
                             .flex_1()
                             .min_w_0()
                             .text_size(px(if mono { theme::TEXT_BASE } else { theme::TEXT_MD }))
-                            .line_height(px(19.))
+                            .line_height(px(theme::LINE_MD)) // one line box for both sizes, so a fact row keeps its height
                             .text_color(theme::body())
                             .when(mono, |d| d.font_family(MONO))
                             .child(value),
@@ -2163,7 +2163,7 @@ pub fn blocked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
                             div()
                                 .mt(px(theme::SPACE_4))
                                 .text_size(px(theme::TEXT_BASE))
-                                .line_height(px(18.))
+                                .line_height(px(theme::LINE_BASE))
                                 .text_color(theme::muted())
                                 .child("Check that the program uses TLS on the proposed port."),
                         )
@@ -2224,7 +2224,7 @@ pub fn blocked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
                                 .bg(theme::bg())
                                 .font_family(MONO)
                                 .text_size(px(theme::TEXT_BASE))
-                                .line_height(px(19.))
+                                .line_height(px(theme::LINE_MD)) // looser: code reads line by line
                                 .text_color(theme::text())
                                 .children(yaml.lines().map(|l| div().child(l.to_string()))),
                         )
