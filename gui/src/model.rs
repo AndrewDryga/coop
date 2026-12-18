@@ -3169,12 +3169,6 @@ pub fn words(command: &str) -> Vec<String> {
     command.split_whitespace().map(String::from).collect()
 }
 
-impl Need {
-    pub fn command(&self) -> String {
-        shell_line(&self.argv)
-    }
-}
-
 /// The script a terminal runs for a command: go to the folder, show the
 /// command, run it. Every part is quoted, so nothing in an argument can end
 /// the command and start another.

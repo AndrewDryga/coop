@@ -154,9 +154,12 @@ fn account(provider: &str, a: &Account, ix: usize, plan_row: bool, cx: &mut Cont
                     d.child(num(fmt_money(&e).trim_end_matches("/30d").to_string()).text_size(px(12.5)).text_color(theme::body()))
                 })
                 .when_some(command, |d, c| {
+                    // The card's own command names the account; a plain agent@name is the fallback.
+                    let target = login_target(&words(&c)).unwrap_or_else(|| format!("{}@{}", provider.to_lowercase(), a.name));
                     d.child(
                         button(SharedString::from(format!("login-{provider}-{ix}")), "Sign in", true)
-                            .on_click(cx.listener(move |this, _, _, cx| this.run_in_terminal("This Mac", &words(&c), cx))),
+                            .tooltip(tip(format!("Opens the sign-in for {target} in the panel below.")))
+                            .on_click(cx.listener(move |this, _, _, cx| this.sign_in(&target, cx))),
                     )
                 }),
         )

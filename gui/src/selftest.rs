@@ -1882,6 +1882,43 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     );
     let _ = window.update(cx, |shell, _, cx| shell.close_blocked(cx));
 
+    // Sign in on a Needs-you row and on a signed-out account's card opens the app's own
+    // sign-in tab, never a terminal outside the app.
+    let sign_in_tab = |cx: &mut gpui::AsyncApp| {
+        window
+            .update(cx, |shell, _, _| {
+                let open = shell.consoles.iter().any(|c| c.label == "Sign in · Codex" && c.title == "coop login codex@personal");
+                open && shell.console.as_ref().is_some_and(|c| c.label == "Sign in · Codex")
+            })
+            .unwrap_or(false)
+    };
+    let _ = window.update(cx, |shell, _, cx| {
+        shell.close_consoles(cx);
+        shell.set_scope(None, None, cx);
+        shell.needs_kind = None;
+        shell.go(Page::Needs, cx);
+        shell.scroll("needs").handle.set_offset(point(px(0.), px(0.)));
+    });
+    send(cx, Vec::new());
+    // The second row: "codex@personal needs you to sign in again", below the blocked host.
+    click(cx, 1360.0, 209.0);
+    snap(cx, "needs-sign-in");
+    check("Sign in on a Needs-you row opens the app's sign-in tab", sign_in_tab(cx));
+    let _ = window.update(cx, |shell, _, cx| {
+        shell.close_consoles(cx);
+        shell.go(Page::Accounts, cx);
+        shell.scroll("accounts").handle.set_offset(point(px(0.), px(-300.)));
+    });
+    send(cx, Vec::new());
+    // codex@personal's card, signed out: its Sign in button.
+    click(cx, 976.0, 642.0);
+    snap(cx, "accounts-sign-in");
+    check("Sign in on a signed-out account's card opens the app's sign-in tab", sign_in_tab(cx));
+    let _ = window.update(cx, |shell, _, cx| {
+        shell.close_consoles(cx);
+        shell.scroll("accounts").handle.set_offset(point(px(0.), px(0.)));
+    });
+
     // Comment on a line of a commit that landed, and send it as a task.
     let comments = |cx: &mut gpui::AsyncApp| {
         window.update(cx, |shell, _, _| (shell.composing.is_some(), shell.open_comments().to_vec())).unwrap_or((false, Vec::new()))

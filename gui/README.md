@@ -811,10 +811,13 @@ does not name it back is not read, nor is one whose object or ref store links el
 - **Send as a task**, above a commit's diff, runs `coop tasks add` in that project. Each comment
   is passed as an argument. **Request changes** sends the comments to the fork's agent
   in the conversation shared between Tasks and Review.
-- **Sign in** and **See how to allow** open a terminal in the project and run their command there,
-  because those commands ask questions. The command is written to a `.command` file in
-  `~/.cache/coop-gui/run`, which macOS opens in the terminal app set for such files. An item in
-  Needs you shows no command; its button says what it does when the pointer rests on it.
+- **Sign in**, on a Needs-you item and on a signed-out account's card, opens the same sign-in tab
+  as setup: `coop login <agent>@<account>` runs in the panel below, where its questions and its
+  code can be read. A sign-in that worked closes its tab and says so; one that failed keeps the
+  tab open with what it printed. On simulated data the tab opens with no command behind it. No
+  Needs-you item opens a terminal outside the app: an item that names no task or fork opens the
+  page that lists them. An item shows no command; its button says what it does when the pointer
+  rests on it.
 - On **Boxes**, **Start dev server** runs `coop up --serve` in the selected project when it
   declares `serve.command`. It starts or reuses automatic dependencies before launching the app.
   Projects without a dev server can use **Start services** to run `coop up` for Compose or

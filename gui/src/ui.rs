@@ -2918,12 +2918,6 @@ impl Shell {
         world.project(project).map(|p| p.path.clone()).filter(|p| std::path::Path::new(p).is_dir())
     }
 
-    /// Opens a terminal in the project and runs the command there. Signing
-    /// in, reviewing a fork and signing commits all ask questions, so they
-    /// need a real terminal and not a hidden process.
-    ///
-    /// The command is written to a `.command` file, which macOS opens in the
-    /// terminal app you have chosen for such files.
     /// Signs in to an agent in a panel, where its questions and its code can be read.
     pub fn sign_in(&mut self, agent: &str, cx: &mut Context<Self>) {
         let home = std::env::var("HOME").unwrap_or_default();
@@ -2959,8 +2953,24 @@ impl Shell {
         let name = crate::setup::agent_name(target.split('@').next().unwrap_or(target));
         let argv = ["coop", "login", target].map(String::from);
         if self.mode == Mode::Demo {
-            self.say(format!("Simulated data. On this Mac it would run  {}", shell_line(&argv)), cx);
-            return None;
+            // The same tab opens, with no command behind it: nothing signs in on simulated data.
+            let mut text = live::ConsoleText::default();
+            text.feed(&format!("Simulated data. On this Mac this tab runs  {}\n", shell_line(&argv)));
+            let console = Arc::new(Console {
+                operation: Default::default(),
+                label: format!("Sign in · {name}"),
+                title: shell_line(&argv),
+                text: Arc::new(std::sync::Mutex::new(text)),
+                follows: false,
+                asks_nothing: Default::default(),
+                keys: Default::default(),
+                pid: 0,
+                dir: dir.into(),
+                stops: None,
+            });
+            self.consoles.push(console.clone());
+            self.show_console(console.clone(), cx);
+            return Some(console);
         }
         let console = self.start_console(&format!("Sign in · {name}"), dir, &argv, false, cx)?;
         self.show_console(console.clone(), cx);
@@ -2984,11 +2994,6 @@ impl Shell {
         })
         .detach();
         Some(console)
-    }
-
-    pub fn run_in_terminal(&mut self, project: &str, argv: &[String], cx: &mut Context<Self>) {
-        let dir = self.project_path(project).unwrap_or_else(|| std::env::var("HOME").unwrap_or_default());
-        self.terminal(&dir, argv, cx);
     }
 
     /// Opens a terminal app for a program that draws its own screen, such as a provider's
@@ -14897,11 +14902,6 @@ pub fn need_look(kind: NeedKind) -> (&'static str, Hsla) {
     }
 }
 
-/// One thing waiting for a person: what it is, where, for how long, and the
-/// button that settles it. A decision opens its task, where you answer it. A
-/// fork and a branch open on the Review page. Signing in and approving ask
-/// questions, so their button opens a terminal; the button says so when the
-/// pointer rests on it.
 /// "+131 −13 · updated 34d ago" as (131, 13, "updated 34d ago"): the form a fork's row carries.
 fn diffstat(detail: &str) -> Option<(u64, u64, String)> {
     let rest = detail.strip_prefix('+')?;
@@ -14937,54 +14937,112 @@ fn box_label(project: &str) -> String {
     format!("Box build · {project}")
 }
 
+/// Where a need row's button goes. Every kind of need is settled inside the app: no row
+/// opens a terminal outside it.
+#[derive(Clone, Debug, PartialEq)]
+pub enum NeedRoute {
+    /// A task's conversation, by the task's id, scrolled to its newest message.
+    Conversation(String),
+    /// Why a host was blocked, and the rule that allows it.
+    Blocked,
+    /// A fork's conversation, by the fork's name.
+    ForkConversation(String),
+    Task(String),
+    Fork(String),
+    Branch,
+    /// The project's folder, in Finder.
+    Folder,
+    /// The box build that runs now.
+    ShowBuild,
+    Build,
+    Approval,
+    /// The app's sign-in tab for an agent or `agent@account`.
+    SignIn(String),
+    Page(Page),
+}
+
+/// The account a `coop login <agent>[@<account>]` command signs in to.
+pub fn login_target(argv: &[String]) -> Option<String> {
+    match argv {
+        [coop, login, target] if coop.rsplit('/').next() == Some("coop") && login == "login" && !target.starts_with('-') => {
+            Some(target.clone())
+        }
+        _ => None,
+    }
+}
+
+pub fn need_route(n: &Need, running: bool) -> NeedRoute {
+    match (&n.task, &n.fork, n.kind) {
+        (Some(id), _, NeedKind::Reply) => NeedRoute::Conversation(id.clone()),
+        (_, _, NeedKind::Blocked) => NeedRoute::Blocked,
+        (_, Some(name), NeedKind::Reply) => NeedRoute::ForkConversation(name.clone()),
+        (Some(id), _, _) => NeedRoute::Task(id.clone()),
+        (_, Some(name), _) => NeedRoute::Fork(name.clone()),
+        (_, _, NeedKind::Unsigned) => NeedRoute::Branch,
+        (_, _, NeedKind::Files) => NeedRoute::Folder,
+        (_, _, NeedKind::Build) if running => NeedRoute::ShowBuild,
+        (_, _, NeedKind::Build) if n.argv.is_empty() => NeedRoute::Folder,
+        (_, _, NeedKind::Build) => NeedRoute::Build,
+        (_, _, NeedKind::Approval) => NeedRoute::Approval,
+        (_, _, NeedKind::SignIn) => login_target(&n.argv).map_or(NeedRoute::Page(Page::Accounts), NeedRoute::SignIn),
+        // A row that names no fork or task opens the page that lists them.
+        (_, _, NeedKind::Review) => NeedRoute::Page(Page::Review),
+        (_, _, NeedKind::Decision | NeedKind::Host | NeedKind::Reply) => NeedRoute::Page(Page::Tasks),
+    }
+}
+
+/// One thing waiting for a person: what it is, where, for how long, and the button that
+/// settles it, inside the app. The button says what it does when the pointer rests on it.
 pub fn need_row(shell: &Shell, w: &World, ix: usize, n: &Need, wide: bool, cx: &mut Context<Shell>) -> Stateful<Div> {
     let running = if n.kind == NeedKind::Build { w.project(&n.project).and_then(|p| shell.box_console(p)) } else { None };
     let title = if running.is_some() { "Building project box".to_owned() } else { n.title.clone() };
     let label = if running.is_some() { "View build" } else { n.action };
     let (glyph, color) = need_look(n.kind);
-    let does = match (&n.task, &n.fork, n.kind) {
-        (_, _, NeedKind::Blocked) => "Opens why it was blocked, and the rule that allows it.".to_string(),
-        (_, _, NeedKind::Reply) => "Opens the conversation.".to_string(),
-        (_, _, NeedKind::Host) => "Opens the task and its host handoff reason.".to_string(),
-        (Some(_), _, _) => "Opens the task. You answer it there.".to_string(),
-        (_, Some(_), _) => "Opens the fork on the Review page.".to_string(),
-        (_, _, NeedKind::Unsigned) => "Opens the branch on the Review page, where you sign and push.".to_string(),
-        (_, _, NeedKind::Files) => "Shows the project's folder in Finder. Coop does not create the file.".to_string(),
-        (_, _, NeedKind::Build) if running.is_some() => "Show the running build in the terminal.".into(),
-        (_, _, NeedKind::Build) if n.argv.is_empty() => "Shows the project folder containing the refused build files.".into(),
-        (_, _, NeedKind::Build) if n.argv == ["coop", "build", "--approved-only"] => "Rebuild the previously approved files.".into(),
-        (_, _, NeedKind::Build) => "Approve these build inputs and build with ordinary networking.".into(),
-        (_, _, NeedKind::Approval) if n.action == "Add rules" => "Opens the rules Coop adds for the services, to approve.".to_string(),
-        (_, _, NeedKind::Approval) => "Opens the request, with what it adds and removes.".to_string(),
-        (_, _, NeedKind::SignIn) if n.argv.is_empty() => "Opens the Accounts page, where you choose the agent to sign in to.".to_string(),
-        _ => format!("Opens a terminal and runs {} there, because it asks questions.", n.command()),
+    let route = need_route(n, running.is_some());
+    let does = match &route {
+        NeedRoute::Blocked => "Opens why it was blocked, and the rule that allows it.".to_string(),
+        NeedRoute::Conversation(_) | NeedRoute::ForkConversation(_) => "Opens the conversation.".to_string(),
+        NeedRoute::Task(_) if n.kind == NeedKind::Host => "Opens the task and its host handoff reason.".to_string(),
+        NeedRoute::Task(_) => "Opens the task. You answer it there.".to_string(),
+        NeedRoute::Fork(_) => "Opens the fork on the Review page.".to_string(),
+        NeedRoute::Branch => "Opens the branch on the Review page, where you sign and push.".to_string(),
+        NeedRoute::Folder if n.kind == NeedKind::Files => "Shows the project's folder in Finder. Coop does not create the file.".to_string(),
+        NeedRoute::Folder => "Shows the project folder containing the refused build files.".into(),
+        NeedRoute::ShowBuild => "Show the running build in the terminal.".into(),
+        NeedRoute::Build if n.argv == ["coop", "build", "--approved-only"] => "Rebuild the previously approved files.".into(),
+        NeedRoute::Build => "Approve these build inputs and build with ordinary networking.".into(),
+        NeedRoute::Approval if n.action == "Add rules" => "Opens the rules Coop adds for the services, to approve.".to_string(),
+        NeedRoute::Approval => "Opens the request, with what it adds and removes.".to_string(),
+        NeedRoute::SignIn(target) => format!("Opens the sign-in for {target} in the panel below."),
+        NeedRoute::Page(Page::Accounts) => "Opens the Accounts page, where you choose the agent to sign in to.".to_string(),
+        NeedRoute::Page(page) => format!("Opens the {} page.", page.title()),
     };
     let action = {
-        let (project, task, argv, fork, kind) = (n.project.clone(), n.task.clone(), n.argv.clone(), n.fork.clone(), n.kind);
-        Rc::new(move |this: &mut Shell, cx: &mut Context<Shell>| match (&task, &fork, kind) {
-            (Some(id), _, NeedKind::Reply) => {
+        let (project, argv, fork) = (n.project.clone(), n.argv.clone(), n.fork.clone());
+        Rc::new(move |this: &mut Shell, cx: &mut Context<Shell>| match &route {
+            NeedRoute::Conversation(id) => {
                 this.open_task(&project, id, cx);
                 this.thread_follow.set(true);
             }
-            (_, fork, NeedKind::Blocked) => this.open_blocked(&project, argv.last().map(String::as_str).unwrap_or(""), fork.as_deref(), cx),
-            (_, Some(name), NeedKind::Reply) => {
+            NeedRoute::Blocked => this.open_blocked(&project, argv.last().map(String::as_str).unwrap_or(""), fork.as_deref(), cx),
+            NeedRoute::ForkConversation(name) => {
                 this.open_fork(&project, name, cx);
                 this.tab = Tab::Activity;
             }
-            (Some(id), _, _) => this.open_task(&project, id, cx),
-            (_, Some(name), _) => this.open_fork(&project, name, cx),
-            (_, _, NeedKind::Unsigned) => this.open_branch(&project, cx),
-            (_, _, NeedKind::Files | NeedKind::Build) if argv.is_empty() && running.is_none() => match this.project_path(&project) {
+            NeedRoute::Task(id) => this.open_task(&project, id, cx),
+            NeedRoute::Fork(name) => this.open_fork(&project, name, cx),
+            NeedRoute::Branch => this.open_branch(&project, cx),
+            NeedRoute::Folder => match this.project_path(&project) {
                 Some(path) => this.reveal(&path, cx),
                 None => this.warn("Coop does not know this project's folder", cx),
             },
-            (_, _, NeedKind::Build) => match &running {
+            NeedRoute::ShowBuild | NeedRoute::Build => match &running {
                 Some(console) => this.show_console(console.clone(), cx),
                 None => this.build_box(&project, &argv, cx),
             },
-            (_, _, NeedKind::Approval) => this.open_approval(&project, cx),
-            (_, _, NeedKind::SignIn) if argv.is_empty() => this.go(Page::Accounts, cx),
-            _ => this.run_in_terminal(&project, &argv, cx),
+            NeedRoute::Approval => this.open_approval(&project, cx),
+            NeedRoute::SignIn(target) => this.sign_in(target, cx),
+            NeedRoute::Page(page) => this.go(*page, cx),
         })
     };
     let (a1, a2) = (action.clone(), action);
@@ -15087,6 +15145,47 @@ pub fn need_row(shell: &Shell, w: &World, ix: usize, n: &Need, wide: bool, cx: &
             d.when_some(n.since, |d, at| d.child(num(fmt_ago(at)).flex_none().text_size(px(12.)).text_color(theme::muted())))
                 .child(button(("need-act", ix), label, n.kind == NeedKind::Decision).tooltip(tip(does)).on_click(act))
         })
+}
+
+#[cfg(test)]
+mod need_route_tests {
+    use super::*;
+
+    fn need(kind: NeedKind, argv: &str, task: Option<&str>, fork: Option<&str>) -> Need {
+        Need {
+            kind,
+            title: String::new(),
+            project: "atlas".into(),
+            detail: String::new(),
+            since: None,
+            action: "Go",
+            argv: words(argv),
+            task: task.map(String::from),
+            fork: fork.map(String::from),
+        }
+    }
+
+    /// A sign-in row opens the app's own sign-in tab for its account, and one with no
+    /// account opens Accounts. No kind of row leaves the app, with or without a task or fork.
+    #[test]
+    fn every_need_is_settled_inside_the_app() {
+        let route = |n: Need| need_route(&n, false);
+        assert_eq!(route(need(NeedKind::SignIn, "coop login codex@personal", None, None)), NeedRoute::SignIn("codex@personal".into()));
+        assert_eq!(route(need(NeedKind::SignIn, "/usr/local/bin/coop login claude", None, None)), NeedRoute::SignIn("claude".into()));
+        assert_eq!(route(need(NeedKind::SignIn, "", None, None)), NeedRoute::Page(Page::Accounts));
+        // A command that is not a plain sign-in is never run: the row opens Accounts instead.
+        assert_eq!(route(need(NeedKind::SignIn, "coop login --help", None, None)), NeedRoute::Page(Page::Accounts));
+        assert_eq!(route(need(NeedKind::SignIn, "sh -c login", None, None)), NeedRoute::Page(Page::Accounts));
+        assert_eq!(route(need(NeedKind::Files, "coop up", None, None)), NeedRoute::Folder);
+        assert_eq!(route(need(NeedKind::Review, "", None, None)), NeedRoute::Page(Page::Review));
+        for kind in [NeedKind::Decision, NeedKind::Host, NeedKind::Reply] {
+            assert_eq!(route(need(kind, "coop tasks unblock x", None, None)), NeedRoute::Page(Page::Tasks));
+        }
+        assert_eq!(route(need(NeedKind::Reply, "", Some("t1"), None)), NeedRoute::Conversation("t1".into()));
+        assert_eq!(route(need(NeedKind::Decision, "", Some("t1"), None)), NeedRoute::Task("t1".into()));
+        assert_eq!(route(need(NeedKind::Review, "", None, Some("quota"))), NeedRoute::Fork("quota".into()));
+        assert_eq!(need_route(&need(NeedKind::Build, "coop build", None, None), true), NeedRoute::ShowBuild);
+    }
 }
 
 /// Runs a command with its output going to a file, and copies that file into
