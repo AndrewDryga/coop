@@ -215,8 +215,8 @@ pub fn failed_notice(shell: &Shell, w: &World, p: &Project, fork: Option<&str>, 
     let State::Failed(console, lines) = state(shell, w, p, fork) else { return None };
     let (title, said) = failed_words(&p.name, fork, !lines.is_empty());
     let head = notice(Tone::Fail, title, said).items_center().child(
-        ButtonSize::REGULAR.button("preview-log", "View log", false)
-            .tooltip(tip("Shows the start's output in the console"))
+        ButtonSize::REGULAR.button("preview-log", "Show the log", false)
+            .tooltip(tip("Shows the dev server's output in the console"))
             .on_click(cx.listener(move |this, _, _, cx| this.show_console(console.clone(), cx))),
     );
     Some(div().flex().flex_col().gap(px(theme::SPACE_4)).child(head).when(!lines.is_empty(), |d| d.child(output_rows(lines))))

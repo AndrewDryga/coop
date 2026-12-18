@@ -240,7 +240,7 @@ pub fn guide() -> Vec<(&'static str, Vec<GuideRow>)> {
                 row("New task", vec![Box::new(NewTask)]),
                 row("Close the open task, panel or menu", vec![Box::new(Dismiss)]),
                 row("Move through an open menu or a list", vec![Box::new(StepUp), Box::new(StepDown)]),
-                row("Open the need chosen with the arrows", vec![Box::new(OpenStep)]),
+                row("Open the item chosen with the arrows", vec![Box::new(OpenStep)]),
             ],
         ),
         (
@@ -1808,7 +1808,7 @@ fn main() {
                                 }
                                 if let Some(r) = shell.review.as_mut().and_then(std::sync::Arc::get_mut) {
                                     r.checks = None;
-                                    r.warnings.push(("No project checks are configured".into(), "The project names no checks, so a merge runs none.".into()));
+                                    r.warnings.push(("No project checks are configured".into(), "The project has no checks, so a merge runs none.".into()));
                                 }
                             }
                             // "offline": this Mac has no network connection.

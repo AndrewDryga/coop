@@ -77,8 +77,8 @@ pub fn after_interruption(shared: std::sync::Arc<crate::model::Shared>) {
         let start = Instant::now();
         let result = match recover() {
             b'+' => "Finished",
-            b'~' => "Incomplete · retry on next agent start",
-            _ => "Helper unavailable · retry on next agent start",
+            b'~' => "Incomplete · runs again at the next agent start",
+            _ => "Helper unavailable · runs again at the next agent start",
         };
         crate::diagnostics::note("", "Docker recovery", start.elapsed().as_secs_f64(), result);
         shared.poke.store(true, std::sync::atomic::Ordering::Relaxed);

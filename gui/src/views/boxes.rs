@@ -130,9 +130,9 @@ fn state_badge(key: &str, state: ServiceState) -> gpui::Stateful<Div> {
         Starting => ("Starting", theme::cyan(), "Waiting for the service to finish starting."),
         Unhealthy => ("Unhealthy", theme::danger(), "The container failed its health check or is paused or restarting."),
         Unreachable => ("Unhealthy", theme::danger(), "A published TCP port is unavailable on this Mac."),
-        Running => ("Running", theme::body(), "The container is running. No readiness result is available."),
+        Running => ("Running", theme::body(), "The container is running. Its health is unknown."),
         Stopped => ("Stopped", theme::muted(), "The service is not running."),
-        Unknown => ("Unknown", theme::muted(), "Waiting for a current container listing."),
+        Unknown => ("Unknown", theme::muted(), "Waiting for the container list."),
     };
     chip(name, color).id(SharedString::from(format!("health-{key}"))).tooltip(tip(hint))
 }
@@ -525,7 +525,7 @@ fn row(cols: Columns, shell: &Shell, w: &World, b: &BoxStat, place: Place, cx: &
                                 d.child(choice(
                                     "Kill",
                                     true,
-                                    "Ends its process at once, without waiting, and removes its containers.".to_string(),
+                                    "Ends its process at once and removes its containers.".to_string(),
                                     cx,
                                 ))
                             }),
@@ -879,12 +879,12 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
                 header = header.child(ButtonSize::SMALL.busy(SharedString::from(format!("up-{gi}")), "Reading…"));
             } else if let Some(console) = active {
                 header = header.child(
-                    ButtonSize::SMALL.button(SharedString::from(format!("services-terminal-{gi}")), "View terminal", false)
+                    ButtonSize::SMALL.button(SharedString::from(format!("services-terminal-{gi}")), "Show the output", false)
                         .on_click(cx.listener(move |this, _, _, cx| this.show_console(console.clone(), cx))),
                 );
             } else if let Some(action) = start_action(p, server_running, stop.is_some()) {
                 let (label, hint) = if action == ServiceAction::Serve {
-                    ("Start dev server", "Starts this project's dev server and its dependencies in the terminal.")
+                    ("Start dev server", "Starts this project's dev server and its dependencies in the console.")
                 } else {
                     ("Start services", "Starts this project's services and its automatic dependencies.")
                 };
@@ -996,7 +996,7 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
                     num(if !w.boxes_loaded && !w.demo {
                         format!("{} containers", helpers.len())
                     } else if helpers.iter().any(|b| b.stats_missing) {
-                        format!("{} containers · Some readings unavailable", helpers.len())
+                        format!("{} containers · some readings unavailable", helpers.len())
                     } else {
                         format!("{} containers · {} · {load:.0}% CPU", helpers.len(), fmt_bytes(memory as f64))
                     })

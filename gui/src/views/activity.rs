@@ -508,7 +508,7 @@ fn distribution(d: &Distribution, filters: &[Filter], cx: &mut Context<Shell>) -
                             .when(n > 0, |d| {
                                 interactive(d)
                                     .group(format!("bucket-{i}"))
-                                    .tooltip(tip(format!("{when} · {} blocked. Click to show only these.", fmt_count(n as u64))))
+                                    .tooltip(tip(format!("{when} · {} blocked. Shows only these.", fmt_count(n as u64))))
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.activity.toggle(range.clone());
                                         cx.notify()
@@ -617,7 +617,7 @@ fn table_row(i: usize, results: &Results, hosts: bool, cx: &mut Context<Shell>) 
         .border_t_1()
         .border_color(theme::rule())
         .hover(|s| s.bg(theme::wash_hover()))
-        .tooltip(tip(if hosts { format!("Show every try to reach {}", e.host) } else { format!("Show only this run\n{}", run.details) }))
+        .tooltip(tip(if hosts { format!("Shows every try to reach {}", e.host) } else { format!("Show only this run\n{}", run.details) }))
         .on_click(cx.listener(move |this, _, _, cx| {
             let a = &mut this.activity;
             if !hosts || !a.filters.contains(&filter) {
@@ -831,7 +831,7 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
             // Placed, so the window self-test presses it where the layout put it.
             d.child(crate::controls::probe(
                 toggle_chip("activity-setup", if a.setup { "Hide co:op's network checks" } else { "Show co:op's network checks" }, (!a.setup).then_some(rows.hidden_setup), a.setup, theme::cyan())
-                    .tooltip(tip("co:op checks that filtered networking works, in coop net setup and before filtered boxes run, by trying addresses that must be blocked. Those tries are blocked on purpose, so they are hidden here. No agent made them."))
+                    .tooltip(tip("co:op tries these addresses during network setup and before a filtered box runs, to check that filtering blocks them. No agent made them."))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.activity.setup = !this.activity.setup;
                         this.activity.top();
@@ -862,7 +862,7 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
             crate::controls::probe(search_field("clear-activity", &a.search, cx), || "activity search")
                 .w(px(SUB_PAGE_SEARCH))
                 .id("activity-search")
-                .tooltip(tip("Finds attempts by host, project, agent or reason")),
+                .tooltip(tip("Finds tries by site, project, agent or reason")),
         );
     let total = if view.hosts { hosts } else { count };
     let head = |text: &'static str| div().text_size(px(theme::TEXT_SM)).font_weight(FontWeight::MEDIUM).text_color(theme::muted()).child(text);
@@ -871,7 +871,7 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
         .flex_none()
         .map(|d| {
             if view.hosts {
-                d.child(div().flex_1().min_w(px(180.)).child(head("Destination")))
+                d.child(div().flex_1().min_w(px(180.)).child(head("Site")))
                     .child(div().w(px(220.)).flex_shrink(1.).min_w(px(120.)).child(head("Tried by")))
                     .child(div().w(px(150.)).flex_none().flex().justify_end().child(head("Tries")))
                     .child(div().w(px(92.)).flex_none().child(head("Last seen")))
@@ -885,7 +885,7 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                         .items_center()
                         .gap(px(theme::SPACE_6))
                         .hover(|s| s.text_color(theme::text()))
-                        .tooltip(tip(if a.oldest { "Oldest first. Click for newest first." } else { "Newest first. Click for oldest first." }))
+                        .tooltip(tip(if a.oldest { "Oldest first. Switches to newest first." } else { "Newest first. Switches to oldest first." }))
                         .child(head("Time"))
                         .child(icon(if a.oldest { "up" } else { "down" }, theme::ICON_SM, theme::muted()))
                         .on_click(cx.listener(|this, _, _, cx| {
@@ -894,7 +894,7 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                             cx.notify()
                         })),
                 )
-                .child(div().flex_1().min_w(px(180.)).child(head("Destination")))
+                .child(div().flex_1().min_w(px(180.)).child(head("Site")))
                 .child(div().w(px(220.)).flex_shrink(1.).min_w(px(120.)).child(head("Tried by")))
                 .child(div().w(px(240.)).flex_shrink(1.).min_w(px(120.)).child(head("Reason")))
             }
@@ -904,15 +904,15 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
         shell.loading_state("Reading history…").into_any_element()
     } else if total == 0 {
         let (headline, hint) = if error {
-            ("History unavailable", "It could not be read. It is read again when you open this page.")
+            ("History unavailable", "co:op reads it again when you open this page.")
         } else if filtered {
             ("No matches", "Try another search, or remove a filter.")
         } else if view.hosts && count > 0 {
-            ("No named sites", "Every try has no site name. See Every try.")
+            ("No named sites", "No try has a site name. See Every try.")
         } else if rows.hidden_setup > 0 {
             ("Nothing blocked for your agents", "Only co:op's own setup checks were blocked.")
         } else {
-            ("Nothing blocked", "No agent tried to reach a destination that is not allowed.")
+            ("Nothing blocked", "No agent tried to reach a site that is not allowed.")
         };
         empty_state(if error { "x-circle" } else if filtered { "search" } else { "shield" }, headline, hint).into_any_element()
     } else {
@@ -952,7 +952,7 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
         .child(summary)
         .when(has_filters, |d| d.child(toolbar))
         .when(error && total > 0, |d| {
-            d.child(notice(Tone::Warn, "Could not refresh network history", "This shows what was read before."))
+            d.child(notice(Tone::Warn, "Could not refresh network history", "Shown from the last successful read."))
         })
         .when(!loading, |d| d.children(rows.distribution.as_ref().and_then(|d| distribution(d, &a.filters, cx))))
         .child(content)

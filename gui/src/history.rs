@@ -344,7 +344,7 @@ pub fn selfcheck() -> Vec<(&'static str, bool)> {
         ("the review between tasks belongs to the task before it", a.iter().any(|s| s.stage == "between") && !b.iter().any(|s| s.stage == "between")),
         ("a final review belongs to every task its run finished, and says it sent work back", a.iter().any(|s| s.stage == "signoff" && s.sent_back) && b.iter().any(|s| s.stage == "signoff")),
         ("work that finished nothing yet is what the run is on now", open.len() == 1 && open[0].task.is_none()),
-        ("a stage's length and cost are read", a.iter().find(|s| s.ok && s.phase == Phase::Work).is_some_and(|s| (s.minutes() - 14.0).abs() < 0.01 && s.cost == 0.5 && s.tokens == 120 && s.agent == "claude:fable")),
+        ("a step's length and cost are read", a.iter().find(|s| s.ok && s.phase == Phase::Work).is_some_and(|s| (s.minutes() - 14.0).abs() < 0.01 && s.cost == 0.5 && s.tokens == 120 && s.agent == "claude:fable")),
     ]
 }
 

@@ -100,7 +100,7 @@ fn talk(chat: &Arc<Chat>, dir: &str, argv: &[String], root: &str, prompt: &str) 
         });
     }
     let ask = |stdin: &mut std::process::ChildStdin, v: Value| -> Result<(), String> {
-        writeln!(stdin, "{v}").and_then(|_| stdin.flush()).map_err(|e| format!("The agent stopped listening: {e}"))
+        writeln!(stdin, "{v}").and_then(|_| stdin.flush()).map_err(|e| format!("Could not send to the agent: {e}"))
     };
     ask(
         &mut stdin,
@@ -126,7 +126,7 @@ fn talk(chat: &Arc<Chat>, dir: &str, argv: &[String], root: &str, prompt: &str) 
             (None, Some(2)) => {
                 let session = v.pointer("/result/sessionId").and_then(Value::as_str).unwrap_or_default().to_string();
                 if prompt.is_empty() {
-                    chat.say(format!("session {session} opened"));
+                    chat.say(format!("Session {session} opened"));
                     finished = true;
                     break;
                 }
@@ -1737,7 +1737,7 @@ impl Thread {
                             self.push(if self.works.load(Ordering::Relaxed) {
                                 Item::Coop(format!("Changed in the project folder: {shown}{more}"))
                             } else {
-                                Item::Note(format!("Changed in the checkout during this answer: {shown}{more}"))
+                                Item::Note(format!("Changed in the project folder during this answer: {shown}{more}"))
                             });
                         }
                     }

@@ -157,7 +157,7 @@ fn discard_question(count: usize, new: usize, name: &str) -> String {
             let files = if new == 1 { "file" } else { "files" };
             let rest = count - new;
             let others = if rest == 1 { "other" } else { "others" };
-            format!("Delete {new} new {files} and restore {rest} {others}?")
+            format!("Delete {new} new {files} and discard changes to {rest} {others}?")
         }
     }
 }
@@ -306,7 +306,7 @@ pub(super) fn hunk(
             if enabled {
                 d.tooltip(tip(format!(
                     "{}\n{range}",
-                    if staged { "Unstage this hunk from the co:op commit" } else { "Stage this hunk for the co:op commit" }
+                    if staged { "Removes this hunk from the next commit" } else { "Adds this hunk to the next commit" }
                 )))
             } else {
                 disabled(d, stage_why(true, r.loading))
@@ -352,7 +352,7 @@ pub(super) fn hunk(
                     .px(px(theme::SPACE_8))
                     .hover(|s| s.bg(theme::alpha(theme::danger(), 0.12)).text_color(theme::danger()))
                     .child("Discard")
-                    .tooltip(tip("Discards this hunk. Discarded changes keeps it to bring back."))
+                    .tooltip(tip("You can restore it from Discarded changes."))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if this.checkout.as_ref().is_some_and(|r| r.feed.valid(i, &target)) {
                             this.write_checkout(Edit::Discard(Selection::from([(i, Pick::Hunks { digest, ids: [n].into() })])), cx);
@@ -378,9 +378,9 @@ mod tests {
         // A name is drawn as the other diff views draw it: no newline or reordering character.
         assert_eq!(discard_question(1, 0, "a\nb\u{202e}c"), "Discard changes to a\u{240a}b\u{fffd}c?");
         assert_eq!(discard_question(2, 2, "x"), "Delete 2 new files?");
-        assert_eq!(discard_question(2, 1, "x"), "Delete 1 new file and restore 1 other?");
+        assert_eq!(discard_question(2, 1, "x"), "Delete 1 new file and discard changes to 1 other?");
         assert_eq!(discard_question(100, 0, "x"), "Discard changes to 100 files?");
-        assert_eq!(discard_question(100, 2, "x"), "Delete 2 new files and restore 98 others?");
+        assert_eq!(discard_question(100, 2, "x"), "Delete 2 new files and discard changes to 98 others?");
         assert_eq!(discard_question(100, 100, "x"), "Delete 100 new files?");
     }
 

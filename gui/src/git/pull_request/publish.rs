@@ -114,7 +114,7 @@ impl Draft {
                 }
             }
         }
-        ensure!(commits == reviewed, "The fork's Git history differs from the review. Rebase and review it again.");
+        ensure!(commits == reviewed, "The fork's commits differ from the review. Rebase and review it again.");
         Ok(())
     }
 
@@ -130,7 +130,7 @@ impl Draft {
         let mut hash = self.git(&["hash-object", "-w", "--no-filters", "--"]);
         hash.args(self.gallery.pictures().map(|picture| self.view.dir.join(&picture.name)));
         let blobs = run(hash, "Could not prepare the screenshot files.")?;
-        ensure!(blobs.lines().count() == self.gallery.count, "Missing screenshot objects.");
+        ensure!(blobs.lines().count() == self.gallery.count, "Could not prepare the screenshot files.");
         let mut tree = String::new();
         for (picture, blob) in self.gallery.pictures().zip(blobs.lines()) {
             tree.push_str(&format!("100644 blob {blob}\t{}\n", picture.name));
@@ -139,7 +139,7 @@ impl Draft {
         fs::write(&input, tree)?;
         let mut make = self.git(&["mktree"]);
         make.stdin(File::open(input)?);
-        let tree = run(make, "Could not prepare the screenshot tree.")?;
+        let tree = run(make, "Could not prepare the screenshots.")?;
         let mut commit = self.git(&["commit-tree", &tree, "-m", "Review screenshots [skip ci]"]);
         for role in ["AUTHOR", "COMMITTER"] {
             commit
@@ -147,7 +147,7 @@ impl Draft {
                 .env(format!("GIT_{role}_EMAIL"), "coop@users.noreply.github.com")
                 .env(format!("GIT_{role}_DATE"), "@946684800 +0000");
         }
-        self.evidence = Some(run(commit, "Could not prepare the screenshot commit.")?);
+        self.evidence = Some(run(commit, "Could not prepare the screenshots.")?);
         Ok(())
     }
 
@@ -244,7 +244,7 @@ impl Draft {
         if let Some(file) = input {
             cmd.args(["--method", "POST", "--input"]).arg(file);
         }
-        let text = run(cmd, "GitHub CLI could not access this repository. Check gh auth status and your repository permissions.")?;
+        let text = run(cmd, "GitHub CLI could not access this repository. Check that it is signed in and that you can reach the repository.")?;
         Ok(serde_json::from_str(&text)?)
     }
 
@@ -319,14 +319,14 @@ impl Draft {
         ensure!(current.state != PrState::Merged, PreviewIssue::Existing(current));
         let attachments = if attach { self.gallery.count } else { 0 };
         let saved = |actual: &str| matches_body(&body, actual, attachments);
-        ensure!(current.body == preview.body || saved(&current.body), PreviewIssue::Changed("The PR description changed on GitHub."));
+        ensure!(current.body == preview.body || saved(&current.body), PreviewIssue::Changed("The pull request's description changed on GitHub."));
         let published = self.reopen(number, url)?;
         if self.previous.is_some() {
             // Keep the new tip even if only the description needs a retry.
             let _ = super::sync::remember(self, number);
         }
         if images && self.evidence.is_some() {
-            self.push_refs(url, true, false).context("The PR is open. Could not publish its screenshots.")?;
+            self.push_refs(url, true, false).context("The pull request is open. Could not publish its screenshots.")?;
         }
         // Reopening and pushing can take time. A concurrent edit belongs to
         // its author even if the branch still points at the reviewed commit.
@@ -335,7 +335,7 @@ impl Draft {
         if saved(&current.body) && (!attach || current.body != preview.body) {
             return Ok(published);
         }
-        ensure!(current.body == preview.body, PreviewIssue::Changed("PR opened. The description changed on GitHub."));
+        ensure!(current.body == preview.body, PreviewIssue::Changed("Pull request opened. The description changed on GitHub."));
         fs::write(self.view.dir.join("body.md"), &body)?;
         let mut edit = self.github(&["pr", "edit", &number.to_string(), "--repo", &self.repository, "--body-file", "body.md"]);
         if attach {
@@ -344,11 +344,11 @@ impl Draft {
         // A lost response can follow a successful edit. Verify the stored
         // description without issuing another edit or uploading pictures twice.
         let success = output_within(edit, Duration::from_secs(120)).is_ok_and(|out| out.status.success());
-        let (updated, detail) = self.pull(number).context("The PR is open. Could not verify the updated description.")?;
+        let (updated, detail) = self.pull(number).context("The pull request is open. Could not check the new description.")?;
         ensure!(updated.state == PrState::Open && self.identity(&detail)? == number, PreviewIssue::Changed("The pull request changed."));
         ensure!(
             saved(&updated.body) && (updated.body != preview.body || success),
-            "The PR is open. GitHub did not confirm the updated description. Try again."
+            "The pull request is open. GitHub did not confirm the new description. Try again."
         );
         Ok(published)
     }
@@ -364,7 +364,7 @@ impl Draft {
             &format!("{target}:{head}"),
         ]);
         let message = if old.is_none() {
-            "Could not restore the PR branch. Check your permission to create branches on GitHub."
+            "Could not restore the pull request's branch. Check your permission to create branches on GitHub."
         } else {
             "The pull request is open. GitHub did not confirm the push."
         };
@@ -426,7 +426,7 @@ impl Draft {
             ensure!(updated.state != PrState::Merged, PreviewIssue::Existing(updated));
             if updated.state != PrState::Open {
                 let restored = if tips.contains_key(&head) { "" } else { "Branch restored. No new commits were pushed. " };
-                bail!("{restored}PR #{number} is still closed. Check your permission to reopen it on GitHub.");
+                bail!("{restored}Pull request #{number} is still closed. Check your permission to reopen it on GitHub.");
             }
             pr = detail;
         }
@@ -518,13 +518,13 @@ impl Draft {
             // gh can create a PR even when a subset of the images failed.
             // Resolve the exact head again, including on timeout or nonzero exit.
             let success = output_within(cmd, Duration::from_secs(120)).is_ok_and(|out| out.status.success());
-            let mut pr = existing()?.context("Could not find the new pull request on GitHub. Retry or turn off screenshots.")?;
+            let mut pr = existing()?.context("Could not find the new pull request on GitHub. Try again or turn off screenshots.")?;
             pr.check_images |= !success;
             return Ok(pr);
         }
         let created = self
             .create(title, body)
-            .context("Branch pushed. Could not confirm the pull request. Retry to check GitHub before creating one.")?;
+            .context("Branch pushed. Could not confirm the pull request. Try again to look for it on GitHub.")?;
         self.confirm_open(&created, url, attach)
     }
 
@@ -633,7 +633,7 @@ impl Draft {
             self.push_lfs(url)?;
         }
         push.arg(url).args(specs);
-        run(push, "GitHub did not confirm the push. Check branch permissions and retry.")?;
+        run(push, "GitHub did not confirm the push. Check your branch permissions and try again.")?;
         // The base isn't one of the refs protected by our leases. It can
         // move while Git or LFS uploads the branch.
         let pushed = read_refs()?;

@@ -104,7 +104,7 @@ fn install_with_probe(own: &Path, home: &str, mut probe: impl FnMut() -> Option<
         Installed::Failed { .. } if dirs.iter().any(|dir| dir.join("coop") == Path::new(SYSTEM_LINK)) => {
             let at = PathBuf::from(SYSTEM_LINK);
             if own != Path::new(SYSTEM_TARGET) {
-                return Installed::Failed { at, why: "Move co-op.app to Applications and open it there first.".into() };
+                return Installed::Failed { at, why: "The app runs from a temporary place. Move it to the Applications folder, open it from there, and try again.".into() };
             }
             if let Err(err) = system_link(true) {
                 return Installed::Failed { at, why: err.to_string() };

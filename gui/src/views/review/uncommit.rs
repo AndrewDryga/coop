@@ -78,11 +78,13 @@ impl Tip {
         {
             shell.open_branch(&self.project, cx);
         }
-        shell.say(format!("Uncommitted “{}”. Its changes are in Uncommitted changes.", self.subject), cx);
+        shell.say(format!("Uncommitted \"{}\". Its changes are in Uncommitted changes.", self.subject), cx);
     }
 }
 
-const TIP: &str = "Undo the last commit and keep its changes.";
+/// The one name of this action, in the branch menu, the commit header and the row button.
+const LABEL: &str = "Undo last commit";
+const TIP: &str = "Takes the commit back and keeps its changes as uncommitted edits.";
 
 /// The project's newest commit when it can be taken back now, or why it cannot: the one rule for
 /// the branch row's button, the branch menu's row and the commit's header.
@@ -98,20 +100,19 @@ fn undoable(busy: bool, pulling: bool, p: &Project) -> Result<Tip, &'static str>
     if pulling {
         return Err("An update from the remote is running here. Wait for it to finish.");
     }
-    let Some(b) = p.branch.as_ref().filter(|b| !b.ahead.is_empty()) else { return Err("No local commits to undo") };
+    let Some(b) = p.branch.as_ref().filter(|b| !b.ahead.is_empty()) else { return Err("No local commits to undo.") };
     if b.upstream.is_empty() {
         return Err("This branch is not on the remote yet, so co:op cannot tell which commits are only on this Mac.");
     }
     if p.background_loop == Some(true) {
         return Err("A loop is running in this project. Undo the last commit once it has finished.");
     }
-    Tip::for_commit(p, &b.ahead[0].sha).ok_or("No local commits to undo")
+    Tip::for_commit(p, &b.ahead[0].sha).ok_or("No local commits to undo.")
 }
 
 /// "Undo last commit" in the branch's action menu: listed always, and disabled with the reason
 /// when the newest commit cannot be taken back now.
 pub(super) fn menu_entry(shell: &Shell, p: &Project, cx: &Context<Shell>) -> Stateful<Div> {
-    const LABEL: &str = "Undo last commit";
     match ready(shell, p) {
         Err(why) => disabled_menu_row("branch-uncommit", LABEL, why),
         Ok(target) => menu_row("branch-uncommit", None, LABEL.into(), None, false).tooltip(tip(TIP)).on_click(cx.listener(
@@ -123,10 +124,10 @@ pub(super) fn menu_entry(shell: &Shell, p: &Project, cx: &Context<Shell>) -> Sta
     }
 }
 
-/// "Uncommit" in an opened commit's header, when it is the branch's newest commit.
+/// "Undo last commit" in an opened commit's header, when it is the branch's newest commit.
 pub(super) fn header_button(shell: &Shell, p: &Project, sha: &str, cx: &Context<Shell>) -> Option<Stateful<Div>> {
     let target = ready(shell, p).ok().filter(|t| t.sha == sha)?;
-    Some(button("commit-uncommit", "Uncommit", false).flex_none().tooltip(tip(TIP)).on_click(cx.listener(
+    Some(button("commit-uncommit", LABEL, false).flex_none().tooltip(tip(TIP)).on_click(cx.listener(
         move |shell, _, _, cx| target.clone().apply(shell, cx),
     )))
 }
@@ -142,7 +143,7 @@ pub(super) fn row_button(shell: &Shell, p: &Project, cx: &Context<Shell>) -> Div
     let slot = div().flex_none().size(px(theme::HEIGHT_SMALL));
     let Ok(target) = ready(shell, p) else { return slot };
     let undo = IconSize::SMALL
-        .button(SharedString::from(format!("branch-uncommit-{}", p.name)), "undo", TIP)
+        .button(SharedString::from(format!("branch-uncommit-{}", p.name)), "undo", "Undo last commit. Its changes are kept.")
         // Drawn clear instead of hidden, so Tab can stop on it and show it.
         .opacity(0.)
         .group_hover(BRANCH_ROW, |s| s.opacity(1.))
@@ -193,8 +194,8 @@ mod tests {
         p.branch.as_mut().unwrap().upstream.clear();
         assert!(undoable(false, false, &p).err().unwrap().starts_with("This branch is not on the remote yet"));
         p.branch.as_mut().unwrap().ahead.clear();
-        assert_eq!(undoable(false, false, &p).err(), Some("No local commits to undo"));
+        assert_eq!(undoable(false, false, &p).err(), Some("No local commits to undo."));
         p.branch = None;
-        assert_eq!(undoable(false, false, &p).err(), Some("No local commits to undo"));
+        assert_eq!(undoable(false, false, &p).err(), Some("No local commits to undo."));
     }
 }

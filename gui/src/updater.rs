@@ -94,7 +94,7 @@ impl Status {
     }
 }
 
-pub const NO_CHECKS: &str = "No update checks yet";
+pub const NO_CHECKS: &str = "Not checked yet";
 
 impl Updater {
     fn class() -> Option<&'static AnyClass> {

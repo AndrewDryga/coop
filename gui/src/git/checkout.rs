@@ -550,7 +550,7 @@ pub(super) fn uncommit_tip(dir: &str, branch: &str, upstream: &str, tip: &str) -
     let view = op_view(dir)?;
     let git = &view.repo.git_dir;
     let lock = git.join("index.lock");
-    let _locked = fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&lock).context("The Git index is busy.")?;
+    let _locked = fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&lock).context("The Git index is busy. Try again.")?;
     let result = (|| -> Result<String> {
         ensure_no_operation(git)?;
         let read = |args: &[&str]| -> Result<_> { Ok(String::from_utf8(output(local(&view, args))?)?) };
@@ -581,7 +581,7 @@ pub(super) fn uncommit_tip(dir: &str, branch: &str, upstream: &str, tip: &str) -
 fn rewind(view: &OpView, tip: &str, update: &str) -> Result<()> {
     let git = &view.repo.git_dir;
     let lock = git.join("ORIG_HEAD.lock");
-    let mut backup = fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&lock).context("Git is updating ORIG_HEAD.")?;
+    let mut backup = fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&lock).context("Git is updating ORIG_HEAD. Try again.")?;
     let result = (|| -> Result<()> {
         writeln!(backup, "{tip}")?;
         drop(backup);
@@ -704,7 +704,7 @@ pub(super) fn write(dir: &str, before: &Snapshot, selected: &Selection, message:
     ensure_no_operation(git)?;
     let index = git.join("index");
     let lock = git.join("index.lock");
-    let mut locked = fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&lock).context("The Git index is busy.")?;
+    let mut locked = fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&lock).context("The Git index is busy. Try again.")?;
     let mut published = false;
     let result = (|| -> Result<Option<Discard>> {
         let mut original = fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(&index)?;
@@ -729,7 +729,7 @@ pub(super) fn write(dir: &str, before: &Snapshot, selected: &Selection, message:
             let tree = plan.tree(&view, before)?;
             // Sign just this tree in the sanitized host view, before publishing either the ref or index.
             let args = ["-c", "user.useConfigOnly=true", "commit-tree", "-S", &tree, "-p", &before.head, "-m", message];
-            let signed = output(local(&view, &args)).context("Could not sign the commit. Check your host Git identity and signing key.")?;
+            let signed = output(local(&view, &args)).context("Could not sign the commit. Check this Mac's Git name, email and signing key.")?;
             let commit = String::from_utf8(signed)?;
             let commit = commit.trim_end();
             restore(commit, "D ")?;
@@ -804,7 +804,7 @@ pub(super) fn write(dir: &str, before: &Snapshot, selected: &Selection, message:
                 }
                 undo::finish(&info, &backup, &root)
             })();
-            discard.with_context(|| format!("Discard stopped. Any displaced files are in {}", backup.display()))?;
+            discard.with_context(|| format!("Discard stopped. Files it moved are in {}", backup.display()))?;
             let partial = match info.files.as_slice() {
                 [(f, hash)] if plan.partial.contains_key(&f.path) => Some((f.path.clone(), *hash)),
                 _ => None,

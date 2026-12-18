@@ -908,7 +908,7 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                 )),
                 Some(div().child(project.name.clone())),
                 t.title.clone(),
-                crate::controls::probe(icon_button("close-task", "x", "Closes the task"), || "close task").on_click(cx.listener(|this, _, _, cx| this.close_task(cx))),
+                crate::controls::probe(icon_button("close-task", "x", "Closes this panel"), || "close task").on_click(cx.listener(|this, _, _, cx| this.close_task(cx))),
             )
             // The facts under the title end the head: with none, it ends as the opening panel's does.
             .pb(px(theme::SPACE_4))
@@ -1239,10 +1239,10 @@ fn followup_card(key: (usize, usize, usize), f: &FollowUp, uid: usize, cx: &mut 
         .child(
             div()
                 .id(("followup-why", uid))
-                .tooltip(tip("More than one commit carries its Coop-Task trailer, and a loop finishes a task in one commit."))
+                .tooltip(tip("More than one commit closed this task, so it cannot be reopened."))
                 .child(notice(
                     Tone::Warn,
-                    format!("co:op cannot reopen \u{201c}{}\u{201d}", short(&f.title, 80)),
+                    format!("co:op cannot reopen \"{}\"", short(&f.title, 80)),
                     "This task was finished in more than one step, so it cannot be reopened. \
                      A follow-up task can carry your feedback.",
                 )),
@@ -1671,7 +1671,7 @@ fn draft_card(d: &DraftCard, labeled: bool, cx: &mut Context<Shell>) -> gpui::St
         .when(d.open, |c| c.bg(theme::raised()))
         .when(!d.open, |c| {
             c.hover(|s| s.bg(theme::wash_hover()).border_color(theme::border_hover()))
-                .tooltip(tip("Unsaved draft. Click to keep writing it."))
+                .tooltip(tip("Unsaved draft. Opens it to keep writing."))
                 .on_click(cx.listener(move |this, _, window, cx| this.resume_task(at, window, cx)))
         })
         .child(
@@ -1731,7 +1731,7 @@ fn draft_card(d: &DraftCard, labeled: bool, cx: &mut Context<Shell>) -> gpui::St
                 .absolute()
                 .top(px(8.))
                 .right(px(8.))
-                .tooltip(tip("Throws this draft away. One with text asks first."))
+                .tooltip(tip("Discards this draft. A draft with text asks first."))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     this.ask_discard_draft(at, cx)
@@ -2436,7 +2436,7 @@ fn release_empty(pick: &ReleasePick, projects: &[&Project], narrowed: bool) -> S
 fn no_match(shell: &Shell, cx: &mut Context<Shell>) -> Div {
     let typed = shell.task_search.read(cx).content.trim().to_string();
     let labels = !shell.task_labels.is_empty();
-    let title = if typed.is_empty() { "No task has these labels".to_string() } else { format!("No task matches “{typed}”") };
+    let title = if typed.is_empty() { "No task has these labels".to_string() } else { format!("No task matches \"{typed}\"") };
     let clear = match (typed.is_empty(), labels) {
         (false, true) => "Clear search and labels",
         (false, false) => "Clear search",
@@ -2834,7 +2834,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                                     .child(
                                         toggle_chip("timeline-fit", "Fit", None, zoomed, theme::cyan())
                                             .ml(px(theme::SPACE_2))
-                                            .tooltip(tip(if zoomed { "Back to the range's whole span" } else { "The chart shows the range's whole span" }))
+                                            .tooltip(tip(if zoomed { "Shows the whole range" } else { "The chart already shows the whole range" }))
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 (this.timeline_scale, this.timeline_pan) = (1.0, 0.0);
                                                 cx.notify();
@@ -3208,7 +3208,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                             .children(board)
                             .scrolled_sideways(&shell.scroll("board")),
                     )
-                    .when(cut_left, |d| d.child(edge("board-back", "left", "Show the columns before", false, cx)))
+                    .when(cut_left, |d| d.child(edge("board-back", "left", "Shows the previous columns", false, cx)))
                     .when(cut_right, |d| d.child(edge("board-more", "right", "Show the next columns", true, cx)))
                     .into_any_element()
             },
@@ -3272,7 +3272,7 @@ fn opening_panel(shell: &Shell, project: &str, title: &str, backlog: bool, cx: &
                 Some(if backlog { ("Backlog", theme::cyan()) } else { ("Todo", theme::body()) }),
                 Some(div().child(project.to_string())),
                 title.to_string(),
-                icon_button("close-task", "x", "Closes the task").on_click(cx.listener(move |this, _, _, cx| close(this, cx))),
+                icon_button("close-task", "x", "Closes this panel").on_click(cx.listener(move |this, _, _, cx| close(this, cx))),
             )
             .pb(px(theme::SPACE_4))
             .child(div().mt(px(theme::SPACE_12))),
@@ -3495,7 +3495,7 @@ fn queue_button(shell: &Shell, w: &World, project: &str, todo: bool, roomy: bool
             stop_label,
             "Started outside the app, so the app cannot stop it. It stops when the window that started it closes.",
         ),
-        QueueRun::Unknown if todo => start().idle("queue-run", "Start", format!("Reading whether agents already work {project}.")),
+        QueueRun::Unknown if todo => start().idle("queue-run", "Start", format!("Checking whether agents already work on {project}.")),
         QueueRun::Idle if todo => start()
             .button("queue-run", "Start", false)
             .tooltip(tip(format!("Agents work the Todo tasks of {project} one after another.")))
@@ -3512,7 +3512,7 @@ fn queue_menu(shell: &Shell, w: &World, names: &[&str], cx: &mut Context<Shell>)
     let rows = names.iter().enumerate().map(|(i, name)| {
         let why = match queue_run(shell, w, name) {
             QueueRun::Idle => None,
-            QueueRun::Unknown => Some(("Reading", "Reading whether agents already work it.")),
+            QueueRun::Unknown => Some(("Reading", "Checking whether agents already work on it.")),
             QueueRun::Stoppable | QueueRun::Outside => Some(("Working", "Agents already work its Todo tasks.")),
         };
         let row = match why {
@@ -3750,7 +3750,7 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
                     ))
                 })
                 .when(queue.is_none(), |d| {
-                    d.child(notice(Tone::Warn, "Choose a destination", "Select an available project and subproject to save this draft."))
+                    d.child(notice(Tone::Warn, "Choose a destination", "Choose an available project and subproject to save this draft."))
                 })
                 .child(div().pb(px(theme::SPACE_12)).border_b_1().border_color(crate::input::frame(&shell.create_inputs[0], theme::rule())).child(shell.create_inputs[0].clone()))
                 // One question first: what it says becomes the task's Context. The rest an agent
@@ -3943,7 +3943,7 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
                                 .on_click(cx.listener(|this, _, _, cx| this.choose_files(cx)))
                                 .when(files.is_empty(), |d| d.child(icon("image", theme::ICON_LG, theme::muted())))
                                 .child(div().text_size(px(theme::TEXT_BASE)).text_color(theme::body()).child(if files.is_empty() {
-                                    "Drop screenshots or files here, or click to choose"
+                                    "Drop screenshots or files here, or choose them"
                                 } else {
                                     "Drop or choose more"
                                 })),
@@ -4094,7 +4094,7 @@ fn create_button(shell: &Shell, placed: bool, titled: bool, cx: &mut Context<She
             d.child(
                 gpui::deferred(
                     menu_left("menu-create", theme::MENU_LIST, cx).child(
-                        menu_choice("create-other", other, other_does, partial.then(|| "co:op files Acceptance, Approach and what you want together. Write all three under Details, or let an agent write them.".into()))
+                        menu_choice("create-other", other, other_does, partial.then(|| "Context, Acceptance and Approach go together. Write all three under Details, or let an agent write them.".into()))
                             .when(!partial, |d| d.on_click(cx.listener(move |this, _, _, cx| file(this, !investigate, cx)))),
                     ),
                 )
@@ -4422,7 +4422,7 @@ fn host_steps(shell: &Shell, p: &Project, t: &Task, cx: &mut Context<Shell>) -> 
         let name = p.name.clone();
         let command = b.command.clone();
         let press = match shell.box_console(p) {
-            Some(console) => button("host-build", "View build", false)
+            Some(console) => button("host-build", "Show the build", false)
                 .on_click(cx.listener(move |this, _, _, cx| this.show_console(console.clone(), cx))),
             None if b.refused => idle_button("host-build", "Build the box", "Fix the refused build files first."),
             None => button("host-build", "Build the box", false)
@@ -4437,18 +4437,18 @@ fn host_steps(shell: &Shell, p: &Project, t: &Task, cx: &mut Context<Shell>) -> 
     }
     if let Some(reason) = pending.clone() {
         let name = p.name.clone();
-        let open = button("host-approve", "Approve network access", false)
-            .tooltip(tip("Opens the request, with what it adds and removes. Nothing is approved by this press."))
+        let open = button("host-approve", "Review network access", false)
+            .tooltip(tip("Opens the request with what it adds and removes."))
             .on_click(cx.listener(move |this, _, _, cx| this.open_approval(&name, cx)));
         rows.push(step().child(line(reason)).child(open.flex_none()));
     }
-    let says = "After the host step, let the task run again. A loop takes it on its next pass, or start it with Run.";
+    let says = "When the work outside the box is done, let the task run again. A loop takes it on its next pass, or press Run.";
     let resume = if build.is_some() || pending.is_some() {
         idle_button("host-resume", "Continue the task", "Available once the steps above are done.")
     } else {
         let (name, id) = (p.name.clone(), t.id.clone());
         button("host-resume", "Continue the task", true)
-            .tooltip(tip("Runs  coop tasks resume  for this task: it removes the host wait and changes nothing else."))
+            .tooltip(tip("Lets this task run again. Nothing else changes."))
             .on_click(cx.listener(move |this, _, _, cx| this.continue_host_task(&name, &id, cx)))
     };
     rows.push(step().child(line(says.into())).child(resume.flex_none()));
@@ -5059,7 +5059,7 @@ pub fn run_pickers(shell: &Shell, w: &World, at: u8, dir: String, cx: &mut Conte
                                     .child(marks);
                                     if !usable {
                                         let who = crate::setup::list(&missing);
-                                        let why = format!("Sign in to {who} to use this preset. Press to open Accounts.");
+                                        let why = format!("Sign in to {who} to use this preset. Opens Accounts.");
                                         return row.text_color(theme::muted()).tooltip(tip(why)).on_click(cx.listener(|this, _, _, cx| {
                                             this.run_menu = None;
                                             this.go(Page::Accounts, cx);
@@ -5154,7 +5154,7 @@ pub fn run_pickers(shell: &Shell, w: &World, at: u8, dir: String, cx: &mut Conte
                             // A signed-out account would only fail at start: it leads to Accounts,
                             // as a preset that needs a sign-in does.
                             if !a.ok {
-                                let why = format!("Sign in to {} to use it. Press to open Accounts.", a.name);
+                                let why = format!("Sign in to {} to use it. Opens Accounts.", a.name);
                                 return row.text_color(theme::muted()).tooltip(tip(why)).on_click(cx.listener(|this, _, _, cx| {
                                     this.run_menu = None;
                                     this.go(Page::Accounts, cx);
@@ -5223,7 +5223,7 @@ fn picked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
     } else if tasks.iter().any(|(_, t)| t.more.backlog) {
         Some("An idea in the backlog cannot be run. Move it to Todo first.")
     } else if tasks.iter().any(|(_, t)| t.more.needs_host.is_some()) {
-        Some("A selected task needs a host session before it can run.")
+        Some("A selected task must run outside a box first.")
     } else if tasks.iter().any(|(_, t)| t.state != TaskState::Todo) {
         Some("Only tasks in Todo can be started.")
     } else {
@@ -5721,7 +5721,7 @@ pub fn queued(shell: &Shell, to: crate::queue::To, cx: &mut Context<Shell>) -> O
             )
             .child(
                 small(("queued-drop", key))
-                    .tooltip(tip("Takes the message out of the queue; it is not sent"))
+                    .tooltip(tip("Removes the message from the queue. It is not sent."))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
                         this.remove_queued(&drop, id, cx)
@@ -5736,7 +5736,7 @@ pub fn queued(shell: &Shell, to: crate::queue::To, cx: &mut Context<Shell>) -> O
             line.editing.is_none(),
             |d| {
                 d.child(
-                    button("queued-resume", if project { "Retry send" } else { "Send next" }, false)
+                    button("queued-resume", if project { "Send again" } else { "Send next" }, false)
                         .on_click(cx.listener(move |this, _, _, cx| this.resume_queue(resume.clone(), cx))),
                 )
             },
@@ -5762,7 +5762,7 @@ pub fn message_box(
     stop: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> Div {
     let (id, glyph, hint) = if editing {
-        ("message-save", "check", "Save changes to the queued message  ⏎")
+        ("message-save", "check", "Saves the changes to the queued message  ⏎")
     } else if busy {
         ("message-queue", "clock", "Queue, sent after this answer  ⏎")
     } else {
@@ -6263,7 +6263,7 @@ fn rich_view(
                                                 .gap(px(theme::SPACE_8))
                                                 .text_size(px(theme::TEXT_XS))
                                                 .child(div().font_weight(FontWeight::MEDIUM).text_color(theme::text()).child("You"))
-                                                .child(div().text_color(theme::muted()).child("goes out with your next message"))
+                                                .child(div().text_color(theme::muted()).child("sent with your next message"))
                                                 .child(
                                                     action(("note-reply-edit", uid))
                                                         .text_color(theme::cyan())
@@ -6300,7 +6300,7 @@ fn rich_view(
                                                 .flex_1()
                                                 .text_size(px(theme::TEXT_SM))
                                                 .text_color(theme::muted())
-                                                .child("Goes out with your next message to this agent."),
+                                                .child("Sent with your next message to this agent."),
                                         )
                                         .child(
                                             button(("note-reply-cancel", uid), "Cancel", false)
@@ -7246,7 +7246,7 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
         }
     {
         let agent = thread.clone();
-        out = out.child(div().flex().child(button(("retry-agent-startup", thread.key()), "Retry startup", false).on_click(cx.listener(
+        out = out.child(div().flex().child(button(("retry-agent-startup", thread.key()), "Start again", false).on_click(cx.listener(
             move |_, _, _, cx| {
                 agent.retry_startup();
                 cx.notify();
@@ -7254,7 +7254,7 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
         ))));
     }
     if thread.spec.project_agent && thread.delivery_uncertain() && !busy {
-        out = out.child(notice(Tone::Warn, "Delivery is unconfirmed", "Check the conversation before sending this message again."));
+        out = out.child(notice(Tone::Warn, "The message may not have arrived", "Check the conversation before sending this message again."));
     }
     match state {
         State::Preparing | State::Starting => {
@@ -7280,7 +7280,7 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
                 } else if thread.startup_output.lock().is_ok_and(|log| !log.lines.is_empty()) {
                     let (agent, project) = (thread.clone(), p.name.clone());
                     line =
-                        line.child(startup_log_link("startup-logs", thread.key(), "View logs").on_click(cx.listener(move |this, _, _, cx| {
+                        line.child(startup_log_link("startup-logs", thread.key(), "Show the logs").on_click(cx.listener(move |this, _, _, cx| {
                             this.show_startup_log(&agent, &project, cx);
                         })));
                 }
@@ -7306,12 +7306,11 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
         // check it now, and leaves removing it to a person: here that is one press.
         State::Failed(why) if why.contains("network approval marker") && thread_checkout(w, &thread.spec).is_some() => {
             let (origin, dir) = (thread.spec.dir.clone(), thread_checkout(w, &thread.spec).unwrap_or_default().to_string());
-            let said = "co:op approved this project's network access before, and the record of that approval is gone, \
-                        as after co:op's state folder was removed or the project was copied. Review the access again to start agents here.";
+            let said = "The record of this project's network approval is gone, for example because co:op's state folder was removed or the project was copied. Review the access again to start agents here.";
             out.child(notice(Tone::Warn, "This project's network approval has to be renewed", said)).child(
                 div().flex().child(
-                    button("renew-approval", "Remove the old approval and review again", true)
-                        .tooltip(tip("Removes .coop-network-approval in this checkout, then opens what waits for your approval."))
+                    button("renew-approval", "Review access again", true)
+                        .tooltip(tip("Removes .coop-network-approval in this checkout, then opens the approval request."))
                         .on_click(cx.listener(move |this, _, _, cx| this.renew_network_approval(&origin, &dir, cx))),
                 ),
             )
@@ -8085,7 +8084,7 @@ pub fn fork_ask(shell: &Shell, cx: &mut Context<Shell>) -> Option<gpui::Stateful
     }
     let says = format!("A fork starts from the last commit of {}, so the task would run without these files:", ask.project);
     let waits = "Wait for the commit to finish.";
-    let commits = "One commit named “Set up Coop” with only these files, then the fork starts. No commit hook runs."; // name: the commit subject coop writes
+    let commits = "One commit named \"Set up Coop\" with only these files, then the fork starts. No commit hook runs."; // name: the commit subject coop writes
     let press = |id: &'static str, label: &'static str, primary: bool| match ask.busy {
         true => idle_button(id, label, waits),
         false => button(id, label, primary),

@@ -239,7 +239,7 @@ fn titles(order: Order, cx: &mut Context<Shell>) -> Div {
             (true, Order::Longest) => (Order::Shortest, "Shortest first"),
             (true, _) => (Order::Longest, "Longest first"),
             (false, Order::Recent) => (Order::Oldest, "Oldest first"),
-            (false, _) => (Order::Recent, "Most recent first"),
+            (false, _) => (Order::Recent, "Newest first"),
         };
         let up = matches!(order, Order::Oldest | Order::Shortest);
         action(label)
@@ -298,7 +298,7 @@ fn event_row(row: &Row, events: &VecDeque<Entry>, peak: f64, shell: &Shell, cx: 
     let base = match kept(shell, event) {
         Some(output) => interactive(base)
             .hover(|s| s.bg(theme::wash_hover()))
-            .tooltip(tip("Show output"))
+            .tooltip(tip("Shows the output of this step."))
             .on_click(cx.listener(move |this, _, _, cx| output.open(this, cx))),
         None => base,
     };
@@ -463,7 +463,7 @@ fn recovery(shell: &Shell, cx: &mut Context<Shell>) -> Option<gpui::Stateful<Div
         }
         let command = command.clone();
         actions.push(item(format!("{} · no recent output", command.label)).child(
-            button(("quiet-command", index), "View terminal", false).on_click(cx.listener(move |this, _, _, cx| {
+            button(("quiet-command", index), "Show the output", false).on_click(cx.listener(move |this, _, _, cx| {
                 this.show_console(command.clone(), cx);
             })),
         ));
@@ -509,7 +509,7 @@ pub fn render(shell: &mut Shell, cx: &mut Context<Shell>) -> Div {
     let total = items.len();
     if total == 0 {
         let (glyph, title, hint) = if events.is_empty() {
-            ("terminal", "No events recorded", "Recent events on this device will appear here.")
+            ("terminal", "No events recorded", "Recent events on this Mac appear here.")
         } else if !view.query.is_empty() {
             ("search", "No matching events", "Try another event, project or result.")
         } else {

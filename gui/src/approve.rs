@@ -451,7 +451,7 @@ impl Session {
                         review.by_hand.push(format!("Add these rules to {PROJECT_FILE} yourself."));
                     }
                     if review.settings.is_some() && !paste.is_empty() {
-                        review.by_hand.push(format!("If you don’t need these services, turn off {} above.", crate::model::PROJECT_SERVICES));
+                        review.by_hand.push(format!("If you don't need these services, turn off {} above.", crate::model::PROJECT_SERVICES));
                     } else {
                         review.by_hand.extend(offer.get("turn_off").and_then(Value::as_str).map(str::to_string));
                     }
@@ -652,7 +652,7 @@ fn host_keys_part(keys: &Value) -> Part {
             rows.push(Row { mark, depth: 1, text: line });
         }
     }
-    Part { title: "SSH host keys".into(), legend: "read after your yes".into(), rows }
+    Part { title: "SSH host keys".into(), legend: "read after you approve".into(), rows }
 }
 
 /// The address known_hosts knows a server by, when it is not the host name, as " (as …)".

@@ -56,7 +56,7 @@ impl Tracked {
             view,
             &["for-each-ref", "--format=%(upstream:remotename)%0a%(upstream:remoteref)", &format!("refs/heads/{}", self.local)],
         )?;
-        ensure!(remote == format!("origin\nrefs/heads/{}", self.branch), PreviewIssue::Branch("Check the worktree’s upstream branch."));
+        ensure!(remote == format!("origin\nrefs/heads/{}", self.branch), PreviewIssue::Branch("Check the worktree's upstream branch."));
         Ok(())
     }
 
@@ -113,7 +113,7 @@ impl Tracked {
                 Ok(Commit { id: id.into(), subject: subject.into() })
             })
             .collect::<Result<Vec<_>>>()?;
-        ensure!(!commits.is_empty(), PreviewIssue::Branch("The base already contains these commits."));
+        ensure!(!commits.is_empty(), PreviewIssue::Branch("The target branch already has these commits."));
         let review = Review { fork: String::new(), into: source.base.clone(), isolated: false, commits, tasks: Vec::new() };
         Ok((base, self.branch.clone(), review))
     }

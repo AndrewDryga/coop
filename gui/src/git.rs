@@ -272,7 +272,7 @@ fn check_store_links(repo: &Repo) -> std::io::Result<()> {
     }
     let linked = |path: &Path| std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink());
     if let Some(path) = paths.iter().find(|p| linked(p)) {
-        return Err(other(format!("{} is a link; the app reads no repository whose store links elsewhere", path.display())));
+        return Err(other(format!("{} is a link. co:op reads no repository whose files link elsewhere.", path.display())));
     }
     // HEAD may be the link into refs/ that old git wrote, never one that climbs out of it.
     if let Ok(target) = std::fs::read_link(g.join("HEAD"))
@@ -290,7 +290,7 @@ fn check_store_links(repo: &Repo) -> std::io::Result<()> {
             let entry = entry?;
             let kind = entry.file_type()?;
             if kind.is_symlink() {
-                return Err(other(format!("{} is a link; the app reads no repository whose store links elsewhere", entry.path().display())));
+                return Err(other(format!("{} is a link. co:op reads no repository whose files link elsewhere.", entry.path().display())));
             }
             if kind.is_dir() {
                 walk(&entry.path())?;
@@ -521,7 +521,7 @@ fn project(config: &[u8], scratch: &Path) -> std::io::Result<(Vec<u8>, Vec<Strin
             continue;
         }
         if key.eq_ignore_ascii_case("extensions.refstorage") && !value.as_deref().is_some_and(|v| v.eq_ignore_ascii_case("files")) {
-            return Err(other("the repository keeps its refs in a reftable, which the app cannot read"));
+            return Err(other("This repository keeps its refs in a reftable, which co:op cannot read."));
         }
         projected.extend(entry(&key, value.as_deref()));
     }
@@ -782,14 +782,14 @@ fn stamp(path: &Path) -> Stamp {
 const NETWORK: &str = "https:http:ssh:git";
 
 /// What a failed command says when git refused a transport outside `NETWORK`.
-pub const LOCAL_REMOTE: &str = "The app reaches a remote only over https, ssh or git; use a terminal for a local path";
+pub const LOCAL_REMOTE: &str = "co:op uses only https, ssh or git remotes. Use a terminal for a local path.";
 
 /// The transports a clone may use: an address a person pastes reaches a server, never a program
 /// or a folder on this Mac. Redirects and the address's own scheme are held to it by git.
 const CLONE: &str = "https:ssh";
 
 /// Why the app does not clone an address, for the notice under its field.
-pub const CLONE_ONLY: &str = "co:op copies a repository only from an https or ssh address, such as https://host/team/app.git or git@host:team/app.git.";
+pub const CLONE_ONLY: &str = "co:op clones a repository only from an https or ssh address, such as https://host/team/app.git or git@host:team/app.git.";
 
 /// The address a clone may use, or why not. Only `https://`, `ssh://` and the `user@host:path`
 /// form pass. Nothing that starts with `-` passes, so it is never read as an option, and no
@@ -805,7 +805,7 @@ pub fn clone_url(url: &str) -> Result<String, &'static str> {
     if url.contains("::") {
         return Err(CLONE_ONLY);
     }
-    let secret = "The address holds a password or a token. Paste it without them; Git asks this Mac's sign-in for them.";
+    let secret = "The address holds a password or a token. Paste it without them. Git gets them from this Mac's saved sign-in.";
     let (user, host, path) = match url.split_once("://") {
         Some((scheme, rest)) => {
             let https = scheme.eq_ignore_ascii_case("https");
@@ -979,10 +979,10 @@ pub fn op<S: AsRef<str>>(dir: &str, args: &[S]) -> std::io::Result<Run> {
     match args.get(at).copied() {
         Some("worktree") if rest.first() == Some(&"remove") => return remove_worktree(dir, &rest[1..]),
         Some("push") if rest.iter().any(|a| matches!(*a, "-u" | "--set-upstream")) => {
-            return Err(other("the app does not set an upstream; run git push -u in a terminal"));
+            return Err(other("co:op does not set an upstream. Push the branch once in a terminal first."));
         }
         Some("fetch" | "pull" | "push") => {}
-        _ => return Err(other(format!("the app does not run git {}", args.get(at).unwrap_or(&"")))),
+        _ => return Err(other(format!("co:op does not run git {}", args.get(at).unwrap_or(&"")))),
     }
     let view = op_view(dir)?;
     let command = match args.get(at) {

@@ -256,7 +256,7 @@ impl Lightbox {
             (true, _, _) => ("Add to the review", "Add to the review  ⏎", "the review"),
             // No task or fork named: the project's own conversation, or the Screens view's.
             (false, _, name) if name.is_empty() => {
-                ("Add to the Super Agent's message", "Add to the Super Agent's message  ⏎", "the Super Agent's message")
+                ("Add to the Super Agent's message", "Adds to the Super Agent's message  ⏎", "the Super Agent's message")
             }
             _ => ("Add to the task's message", "Add to the task's message  ⏎", "the task's message"),
         })
@@ -984,7 +984,7 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                         )
                     })
                     .child(
-                        icon_button("lightbox-close", "x", "Closes the viewer  esc").on_click(cx.listener(|this, _, _, cx| this.press_lightbox_close(cx))),
+                        icon_button("lightbox-close", "x", "Closes the viewer  Esc").on_click(cx.listener(|this, _, _, cx| this.press_lightbox_close(cx))),
                     ),
             )
             .children(stages)

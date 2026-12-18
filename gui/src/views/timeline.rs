@@ -338,9 +338,9 @@ impl Shell {
         };
         let Some((other, queued)) = other else { return };
         if !queued {
-            return self.warn(format!("\u{201c}{other}\u{201d} is not queued, so a task cannot be placed next to it."), cx);
+            return self.warn(format!("\"{other}\" is not queued, so a task cannot be placed next to it."), cx);
         }
-        let done = format!("\u{201c}{}\u{201d} is {} \u{201c}{other}\u{201d} in the queue", dragged.title, if after { "after" } else { "before" });
+        let done = format!("\"{}\" is {} \"{other}\" in the queue", dragged.title, if after { "after" } else { "before" });
         if self.mode == Mode::Demo {
             let (project, id, target) = (dragged.project.clone(), dragged.id.clone(), target.to_string());
             self.demo.update(|w| {
@@ -362,7 +362,7 @@ impl Shell {
             return self.warn(format!("Fork {fork}'s loop is running. It can take another task once it stops."), cx);
         }
         if self.mode == Mode::Demo {
-            return self.say(format!("Simulated: fork {fork} took \u{201c}{}\u{201d}", dragged.title), cx);
+            return self.say(format!("Simulated: fork {fork} took \"{}\"", dragged.title), cx);
         }
         let Some(dir) = self.project_path(&dragged.project) else { return };
         let flags = {
@@ -372,7 +372,7 @@ impl Shell {
         let Some(Ok(flags)) = flags else { return self.warn("That task changed. It has to be in this project's Todo column.", cx) };
         let argv: Vec<String> = ["coop", "fork", fork, "-d"].into_iter().map(String::from).chain(flags).collect();
         let (at, name, label) = (dir.clone(), fork.to_string(), format!("Fork loop · {} · {}", dragged.title, dragged.project));
-        self.run_then(dir, argv, format!("Fork {fork} took \u{201c}{}\u{201d}", dragged.title), move |this, cx| this.console(&label, &at, &["coop".into(), "fork".into(), "logs".into(), name, "--follow".into()], true, cx), cx);
+        self.run_then(dir, argv, format!("Fork {fork} took \"{}\"", dragged.title), move |this, cx| this.console(&label, &at, &["coop".into(), "fork".into(), "logs".into(), name, "--follow".into()], true, cx), cx);
     }
 
     /// A sideways scroll moves through time and an up-down one moves through the rows, wherever
@@ -638,7 +638,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
         lines.extend(body);
     }
     if lines.is_empty() {
-        return page_state(empty_state("tasks", "Nothing in this window", "No task ran or is planned in the time shown."));
+        return page_state(empty_state("tasks", "Nothing in this time range", "No task ran or is planned in the time shown."));
     }
 
     // The numbers for what the chart shows, from its left edge to now.
@@ -677,7 +677,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
         theme::text(),
     )];
     if let Some(days) = took.get(took.len() / 2).copied() {
-        shown.push((fmt_dur((days * 86_400.0) as u64), "start to done", "The typical time from an agent's first stage on a task to its last, for the tasks finished in view.", theme::text()));
+        shown.push((fmt_dur((days * 86_400.0) as u64), "start to done", "The typical time from an agent's first step on a task to its last, for the tasks finished in view.", theme::text()));
     }
     if open_time > 0.0 {
         let tint = if waited / open_time > 0.25 { theme::attention() } else { theme::text() };
@@ -687,7 +687,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
         shown.push((format!("{sent_back} of {recorded}"), "sent back by review", "Finished tasks in view whose final review sent the work back at least once.", theme::text()));
     }
     if recorded > 0 && spent > 0.0 {
-        shown.push((format!("${:.2}", spent / recorded as f32), "a task", "What the agents' stages cost per finished task in view.", theme::text()));
+        shown.push((format!("${:.2}", spent / recorded as f32), "a task", "What the agents' steps cost per finished task in view.", theme::text()));
     }
     if let Some(end) = queue_end {
         shown.push((clock(end, now), "queue empties", "When the last queued task is expected to end, from how long finished tasks took. Tasks that wait for you are not counted.", theme::text()));
@@ -1139,7 +1139,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                 .text_size(px(theme::TEXT_BASE))
                 .text_color(theme::muted())
                 .hover(|s| s.bg(theme::wash_hover()).text_color(theme::text()))
-                .child(format!("+{} more finished in this window", fmt_count(more as u64)))
+                .child(format!("+{} more finished in this time range", fmt_count(more as u64)))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if !std::mem::take(&mut this.timeline_moved) {
                         this.timeline_all_done.insert(project.clone());
@@ -1174,7 +1174,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                     _ if t.more.needs_host.is_some() => line
                         .text_color(theme::attention())
                         .child(icon("terminal", theme::ICON_SM, theme::attention()))
-                        .child(div().min_w_0().clipped("Needs a host session")),
+                        .child(div().min_w_0().clipped("Needs to run outside a box")),
                     Kind::Plan { held: true, .. } => line
                         .text_color(theme::muted())
                         .child(icon("clock", theme::ICON_SM, theme::muted()))
@@ -1637,7 +1637,7 @@ fn span_lines(it: &Item, now: f64, stuck: Option<String>, run: Option<&Run>, sta
     let t = it.t;
     let filed = format!("Filed {}", fmt_daynum(it.filed.floor() as i64).0);
     let mut lines = match it.kind {
-        _ if t.more.needs_host.is_some() => vec!["Needs a host session".to_string(), filed],
+        _ if t.more.needs_host.is_some() => vec!["Needs to run outside a box".to_string(), filed],
         Kind::Done => vec!["Done".to_string(), format!("{filed} · closed {}", clock(it.end, now))],
         Kind::Open => {
             let started = current_since(t);

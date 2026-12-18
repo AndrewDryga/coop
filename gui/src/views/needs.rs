@@ -12,10 +12,10 @@ pub const KINDS: [(NeedKind, &str); 11] = [
     (NeedKind::Build, "Box builds"),
     (NeedKind::Files, "Service files"),
     (NeedKind::Approval, "Approvals"),
-    (NeedKind::Blocked, "Blocked hosts"),
+    (NeedKind::Blocked, "Blocked sites"),
     (NeedKind::SignIn, "Sign-ins"),
     (NeedKind::Decision, "Decisions"),
-    (NeedKind::Host, "Host sessions"),
+    (NeedKind::Host, "Outside a box"),
     (NeedKind::Reply, "Replies"),
     (NeedKind::Review, "Reviews"),
     (NeedKind::Unsigned, "Not pushed"),
@@ -37,7 +37,7 @@ fn groups<'a>(w: &'a World, needs: &[&'a Need]) -> Vec<Group<'a>> {
         let family = match n.kind {
             NeedKind::Approval | NeedKind::Blocked => "Network access",
             NeedKind::Build | NeedKind::Files => "Box setup",
-            NeedKind::Host => "Host sessions",
+            NeedKind::Host => "Outside a box",
             NeedKind::Decision if n.task.is_some() => "Decisions",
             _ => "",
         };
@@ -94,10 +94,10 @@ fn kind_words(kind: NeedKind, n: usize) -> &'static str {
     match kind {
         NeedKind::Decision => if one { "question" } else { "questions" },
         NeedKind::Approval => if one { "approval" } else { "approvals" },
-        NeedKind::Blocked => if one { "blocked host" } else { "blocked hosts" },
+        NeedKind::Blocked => if one { "blocked site" } else { "blocked sites" },
         NeedKind::Build => if one { "box build" } else { "box builds" },
         NeedKind::Files => if one { "missing service file" } else { "missing service files" },
-        NeedKind::Host => if one { "host session" } else { "host sessions" },
+        NeedKind::Host => if one { "task outside a box" } else { "tasks outside a box" },
         NeedKind::SignIn => if one { "sign-in" } else { "sign-ins" },
         NeedKind::Reply => if one { "reply" } else { "replies" },
         NeedKind::Review => if one { "review" } else { "reviews" },
@@ -112,7 +112,7 @@ fn group_title(w: &World, scope: &Scope, group: &Group) -> String {
     let first = group.items[0].1;
     let kind = first.kind;
     // Each kind with its own count, in the order the kinds first appear: a mixed group of one
-    // family reads "1 approval and 1 blocked host", never a total that names only the plurals.
+    // family reads "1 approval and 1 blocked site", never a total that names only the plurals.
     let mut counts: Vec<(NeedKind, usize)> = Vec::new();
     for (_, x) in &group.items {
         match counts.iter_mut().find(|(k, _)| *k == x.kind) {
@@ -419,9 +419,9 @@ mod tests {
             assert_eq!(grouped.len(), 1, "one family in one project is one row");
             group_title(&w, &Scope::default(), &grouped[0])
         };
-        assert_eq!(title(&[&approval, &blocked]), "1 approval and 1 blocked host in orbit-web");
-        assert_eq!(title(&[&approval, &blocked, &approval]), "2 approvals and 1 blocked host in orbit-web");
-        assert_eq!(title(&[&blocked, &approval, &approval]), "1 blocked host and 2 approvals in orbit-web");
+        assert_eq!(title(&[&approval, &blocked]), "1 approval and 1 blocked site in orbit-web");
+        assert_eq!(title(&[&approval, &blocked, &approval]), "2 approvals and 1 blocked site in orbit-web");
+        assert_eq!(title(&[&blocked, &approval, &approval]), "1 blocked site and 2 approvals in orbit-web");
         assert_eq!(title(&[&approval, &approval]), "2 approvals in orbit-web");
     }
 

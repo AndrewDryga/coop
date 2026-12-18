@@ -1598,7 +1598,7 @@ impl Shell {
         })
         .detach();
         let create_inputs: Vec<_> =
-            ["Task title", "What should change, and why", "What must be true when it is done", "How to tackle it"]
+            ["Task title", "What should change, and why", "What must be true when it is done", "How to do it"]
                 .into_iter()
                 .enumerate()
                 .map(|(i, hint)| {
@@ -2097,7 +2097,7 @@ impl Shell {
                 text.quiet_reported = true;
                 let kind = if command.title.starts_with("coop build") { "Box build" } else { "Service startup" };
                 let source = crate::diagnostics::Source::Terminal(Arc::downgrade(&command.text));
-                crate::diagnostics::record(&command.dir, kind, 90., "No output · review terminal", Some(source));
+                crate::diagnostics::record(&command.dir, kind, 90., "No output · see the console", Some(source));
             }
         }
     }
@@ -2932,7 +2932,7 @@ impl Shell {
                 for (to, id, dir, _) in recorded {
                     if this.queues.get(&to, id).is_some_and(|m| m.dir == dir) {
                         this.remove_queued(&to, id, cx);
-                        crate::diagnostics::note(&dir, "Recovered conversation", 0., "Already dispatched · held back from retry");
+                        crate::diagnostics::note(&dir, "Recovered conversation", 0., "Already sent · not sent again");
                     }
                 }
             });
@@ -3730,7 +3730,7 @@ impl Shell {
             let name = if agent.spec.project_agent {
                 "Super Agent"
             } else {
-                agent.spec.argv.windows(2).find(|a| a[0] == "--label").map_or("Task", |a| a[1].as_str())
+                agent.spec.argv.windows(2).find(|a| a[0] == "--label").map_or("Open task", |a| a[1].as_str())
             };
             (format!("Startup · {project}"), format!("{name} · {project}"))
         };
@@ -4023,7 +4023,7 @@ impl Shell {
             .text_size(px(theme::TEXT_SM))
             .font_weight(FontWeight::MEDIUM)
             .text_color(theme::muted())
-            .when(!menu, |d| d.tooltip(tip("Background work: what runs now and what ended in the last hour")))
+            .when(!menu, |d| d.tooltip(tip("Shows the background work that runs now and what ended in the last hour.")))
             .map(|d| match (running.len(), unseen) {
                 (0, 0) => d.child(icon("terminal", theme::ICON_SM, theme::muted())).child("Recent work"),
                 (0, _) => d.child(icon("x-circle", theme::ICON_SM, theme::danger())),
@@ -4242,7 +4242,7 @@ impl Shell {
                         TabState::Idle => "",
                     };
                     d.tooltip(tip(if open {
-                        format!("{now}Folds the conversation with {project}'s Super Agent  ⌘J")
+                        format!("{now}Collapses the conversation with {project}'s Super Agent  ⌘J")
                     } else {
                         format!("{now}Talk to {project}'s Super Agent: it sees the queue, the forks and what waits for you  ⌘J")
                     }))
@@ -4418,7 +4418,7 @@ impl Shell {
                     .child(tab_close(("talk-tab-close", i), armed).tooltip(tip(if armed {
                         "Press again to stop"
                     } else {
-                        "Stops this agent and takes the tab away. The conversation stays, and your next message starts the agent again."
+                        "Stops this agent and closes the tab. The conversation stays, and your next message starts the agent again."
                     })).on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
                         this.close_talk_tab(stop_key.clone(), &rest, cx);
@@ -4478,7 +4478,7 @@ impl Shell {
                     .border_color(theme::rule())
                     .when(open, |d| d.bg(theme::wash_selected()))
                     .hover(|s| s.bg(theme::wash_hover()))
-                    .tooltip(tip(if open { format!("{says}. Folds its output.") } else { format!("{says}. Shows its output.") }))
+                    .tooltip(tip(if open { format!("{says}. Collapses its output.") } else { format!("{says}. Shows its output.") }))
                     .child(tab_mark(state, i as f32 * 0.37))
                     .child(icon("terminal", theme::ICON_SM, theme::muted()))
                     .child(
@@ -5445,7 +5445,7 @@ impl Shell {
                 }
                 Some(out) => {
                     let all = format!("{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-                    let said = command_failure(&out.stdout, &out.stderr).map(|l| plain_line(&l)).unwrap_or_else(|| "co:op could not delete the fork.".into());
+                    let said = command_failure(&out.stdout, &out.stderr).map(|l| plain_line(&l)).unwrap_or_else(|| "co:op could not discard the fork.".into());
                     this.say_failed("Discard fork", said, &at, &all, cx);
                 }
                 None => this.warn("Could not run coop.", cx),
@@ -5543,7 +5543,7 @@ impl Shell {
             );
         }
         let spec = self.run_spec();
-        let mut argv = vec!["coop".to_string(), "acp".to_string(), "--label".to_string(), session_label("Task", &title)];
+        let mut argv = vec!["coop".to_string(), "acp".to_string(), "--label".to_string(), session_label("Open task", &title)];
         if !spec.is_empty() {
             argv.push(spec);
         }
@@ -7089,7 +7089,7 @@ impl Shell {
             return Seen::Busy;
         }
         if thread.spec.project_agent && thread.delivery_uncertain() {
-            return Seen::Ended("Delivery of the previous message could not be confirmed.".into());
+            return Seen::Ended("The previous message may not have arrived.".into());
         }
         match thread.state() {
             crate::acp::State::Waiting => thread.cut().map_or(Seen::Answered, Seen::Ended),
@@ -7164,7 +7164,7 @@ impl Shell {
                 return;
             }
             if !self.keep_drafts(cx) {
-                return self.queues.pause(to, "Could not save the message. Free disk space or check file permissions, then retry.");
+                return self.queues.pause(to, "Could not save the message. Free disk space or check file permissions, then try again.");
             }
         }
         let mut text = message.text;
@@ -7346,7 +7346,7 @@ impl Shell {
     /// The button that makes the bottom drawer cover the middle of the window, and back.
     fn dock_toggle(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let full = self.dock_full;
-        icon_button("dock-full", if full { "minimize" } else { "maximize" }, if full { "Back to the drawer's size" } else { "Cover the page with this" })
+        icon_button("dock-full", if full { "minimize" } else { "maximize" }, if full { "Returns to the drawer's size" } else { "Covers the page" })
             .on_click(cx.listener(|this, _, _, cx| {
                 this.dock_full = !this.dock_full;
                 cx.notify();
@@ -7440,7 +7440,7 @@ impl Shell {
                         .children(self.startup_line(thread.key(), &timing))
                         .child(self.dock_toggle(cx))
                         .child(
-                            icon_button("agent-fold", "chevron-down", "Folds the drawer. Its tab stays below.")
+                            icon_button("agent-fold", "chevron-down", "Collapses the drawer. Its tab stays below.")
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.switch_agent(None, cx);
                                     cx.notify();
@@ -7627,12 +7627,12 @@ impl Shell {
                             .gap(px(theme::SPACE_6))
                             .when_some(open, |d, id| {
                                 d.child(
-                                    button(("agent-side-task", ix), "Task", false)
+                                    button(("agent-side-task", ix), "Open task", false)
                                         .on_click(cx.listener(move |this, _, _, cx| this.open_task(&name_t, &id, cx))),
                                 )
                             })
                             .child(
-                                button(("agent-side-out", ix), "Output", false)
+                                button(("agent-side-out", ix), "Show the output", false)
                                     .tooltip(tip("Shows what it prints, in a tab below."))
                                     .on_click(cx.listener(move |this, _, _, cx| this.show_run_output(&name_o, fork_o.as_deref(), cx))),
                             )
@@ -7669,7 +7669,7 @@ impl Shell {
                 .when(todo > 0 && looping.is_none(), |d| {
                     d.child(
                         button("agent-side-start", "Start", true)
-                            .tooltip(tip("One loop takes the todo tasks one by one."))
+                            .tooltip(tip("One loop works the tasks in Todo one at a time."))
                             .on_click(cx.listener(move |this, _, _, cx| this.run_queue(&name_q, cx))),
                     )
                 }),
@@ -7707,7 +7707,7 @@ impl Shell {
         // Questions that fit what is there now. A press writes one into the message box.
         let mut asks: Vec<&'static str> = vec!["What is happening right now?"];
         if blocked > 0 {
-            asks.push("Walk me through the blocked decisions and offer an answer for each.");
+            asks.push("Explain the blocked decisions and offer an answer for each.");
         }
         if p.is_some_and(|p| p.forks.iter().any(|f| !f.running && f.has_changes())) {
             asks.push("Which forks are ready to merge, and what did each change?");
@@ -7715,7 +7715,7 @@ impl Shell {
         if looping.is_some() {
             asks.push("What is the loop doing, and is anything going wrong?");
         }
-        asks.extend(["What shipped today?", "What should I do next?"]);
+        asks.extend(["Which tasks were done today?", "What should I do next?"]);
         col = col.child(title("Ask"));
         for (ix, ask) in asks.into_iter().enumerate() {
             col = col.child(
@@ -8134,7 +8134,7 @@ impl Shell {
                 let task = self.open_thread().is_some_and(|open| open.key() == thread);
                 (
                     about.to_string(),
-                    (!task).then(|| "Only a task's own conversation can answer its decision. Here an answer names its task.".to_string()),
+                    (!task).then(|| "Only the task's own conversation can answer its decision. Open the task to answer it.".to_string()),
                 )
             }
             "task" => (about.to_string(), None),
@@ -8174,12 +8174,12 @@ impl Shell {
                 Some((title, _, at_work)) => {
                     if at_work {
                         now = Some((
-                            wide(format!("\u{201c}{title}\u{201d} is being worked on")),
+                            wide(format!("\"{title}\" is being worked on")),
                             OfferPress::OpenTask(project.clone(), name.clone()),
                             "Opens the task.",
                         ));
                     }
-                    (wide(format!("\u{201c}{title}\u{201d}")), None)
+                    (wide(format!("\"{title}\"")), None)
                 }
                 None => (name.clone(), Some(format!("{project} has no task with this id."))),
             },
@@ -8192,12 +8192,12 @@ impl Shell {
                     named.map(|t| (t.id.clone(), t.title.clone()))
                 };
                 match (known.and_then(|k| find(&k.backlog)), known.and_then(|k| find(&k.tasks))) {
-                    (Some((_, title)), _) => (wide(format!("\u{201c}{title}\u{201d}")), None),
+                    (Some((_, title)), _) => (wide(format!("\"{title}\"")), None),
                     (None, Some((key, title))) => {
                         let open = self.task.as_ref().is_some_and(|(p, id)| *p == project && *id == key);
                         let press = if open { OfferPress::None } else { OfferPress::OpenTask(project.clone(), key) };
-                        now = Some((wide(format!("\u{201c}{title}\u{201d} is in the queue")), press, "Opens the task."));
-                        (wide(format!("\u{201c}{title}\u{201d}")), None)
+                        now = Some((wide(format!("\"{title}\" is in the queue")), press, "Opens the task."));
+                        (wide(format!("\"{title}\"")), None)
                     }
                     (None, None) => (name.clone(), Some(format!("{project} has no task with this id."))),
                 }
@@ -8205,9 +8205,9 @@ impl Shell {
             "decide" => {
                 let (id, answer) = name.split_once(' ').unwrap_or((&name, ""));
                 match known.and_then(|k| k.task(id)) {
-                    Some((title, true, _)) => (format!("{}: {}", wide(format!("\u{201c}{title}\u{201d}")), answer.trim()), None),
+                    Some((title, true, _)) => (format!("{}: {}", wide(format!("\"{title}\"")), answer.trim()), None),
                     Some((title, false, _)) => {
-                        (format!("\u{201c}{title}\u{201d}: {}", answer.trim()), Some("That task is not waiting for an answer.".to_string()))
+                        (format!("\"{title}\": {}", answer.trim()), Some("That task is not waiting for an answer.".to_string()))
                     }
                     None => (format!("{id}: {}", answer.trim()), Some(format!("{project} has no task with this id."))),
                 }
@@ -8223,7 +8223,7 @@ impl Shell {
                     })
                     .collect();
                 let shown = match (named.len(), found.first()) {
-                    (1, Some(t)) => format!("\u{201c}{}\u{201d}", t.title),
+                    (1, Some(t)) => format!("\"{}\"", t.title),
                     (n, _) => format!("{n} tasks"),
                 };
                 let why = if found.is_empty() {
@@ -8241,7 +8241,7 @@ impl Shell {
                 let fork = fork_name(words.next().unwrap_or_default());
                 let ids: Vec<&str> = words.collect();
                 let found: Vec<Option<&Task>> = ids.iter().map(|id| known.and_then(|k| k.tasks.iter().find(|t| t.id == *id || task_target(&t.id).1 == *id))).collect();
-                let titles: Vec<String> = found.iter().zip(&ids).map(|(t, id)| t.map(|t| format!("\u{201c}{}\u{201d}", t.title)).unwrap_or_else(|| id.to_string())).collect();
+                let titles: Vec<String> = found.iter().zip(&ids).map(|(t, id)| t.map(|t| format!("\"{}\"", t.title)).unwrap_or_else(|| id.to_string())).collect();
                 let why = if fork.is_empty() {
                     Some("The fork needs a name of lowercase letters, digits and dashes.".to_string())
                 } else if known.is_some_and(|k| k.forks.contains_key(&fork)) {
@@ -8249,9 +8249,9 @@ impl Shell {
                 } else if let Some(at) = found.iter().position(Option::is_none) {
                     Some(format!("{project} has no task with the id {}.", ids[at]))
                 } else if let Some(t) = found.iter().flatten().find(|t| t.state != TaskState::Todo || t.more.backlog) {
-                    Some(format!("\u{201c}{}\u{201d} is not in Todo.", t.title))
+                    Some(format!("\"{}\" is not in Todo.", t.title))
                 } else {
-                    found.iter().flatten().find(|t| t.worker.is_some() || t.fork.is_some()).map(|t| format!("\u{201c}{}\u{201d} is already being worked on.", t.title))
+                    found.iter().flatten().find(|t| t.worker.is_some() || t.fork.is_some()).map(|t| format!("\"{}\" is already being worked on.", t.title))
                 };
                 (wide(format!("{} tasks in fork {fork}: {}", ids.len(), titles.join(", "))), why.filter(|_| !taken))
             }
@@ -8260,7 +8260,7 @@ impl Shell {
                 let (id, feedback) = name.split_once(' ').unwrap_or((&name, ""));
                 match known.and_then(|k| k.tasks.iter().find(|t| t.id == id || task_target(&t.id).1 == id)) {
                     Some(t) => (
-                        format!("{}: {}", wide(format!("\u{201c}{}\u{201d}", t.title)), feedback.trim()),
+                        format!("{}: {}", wide(format!("\"{}\"", t.title)), feedback.trim()),
                         (t.state != TaskState::Done && !taken).then(|| "That task is not done. A blocked task takes an answer, and an open one can be changed in its conversation.".to_string()),
                     ),
                     None => (format!("{id}: {}", feedback.trim()), (!taken).then(|| format!("{project} has no task with this id among the ones this window lists."))),
@@ -8574,7 +8574,7 @@ impl Shell {
         if !self.checks_asked.insert(project.to_string()) {
             return;
         }
-        let done = format!("Added a task to set up checks to {project}'s queue");
+        let done = format!("Added a task to {project}'s queue to set up checks");
         let argv = checks_task();
         if self.mode == Mode::Demo {
             let mut id = String::new();
@@ -8689,7 +8689,7 @@ impl Shell {
                 let Some((id, answer)) = name.split_once(' ') else { return false };
                 if self.mode == Mode::Demo {
                     self.demo.update(|w| { demo::answer(w, &project, id, None, answer.trim()); });
-                    self.say("Answered. The task is back in todo.", cx);
+                    self.say("Answered. The task is back in Todo.", cx);
                 } else if let Some(dir) = self.project_path(&project) {
                     self.run_quiet(dir, task_answer_command(id, answer.trim()), "Answer recorded.".into(), cx);
                 }
@@ -9081,7 +9081,7 @@ impl Shell {
                 return self.say(format!("Answered. {left} more to answer in this task."), cx);
             }
             self.next_decision(&(project, id), cx);
-            return self.say("Answered. The task is back in todo.", cx);
+            return self.say("Answered. The task is back in Todo.", cx);
         }
         let Some(dir) = self.project_path(&project) else { return self.warn("That project's folder is not here any more.", cx) };
         let active = {
@@ -9727,7 +9727,7 @@ impl Shell {
         let row = self.composing.or_else(|| self.open_comments().get(self.replying?)?.row);
         if row.is_some_and(|row| row > file.row && row < file.end) {
             if self.editing.is_some() || !self.comment_input.read(cx).content.is_empty() {
-                self.warn_as("Fold file", "Finish or cancel your comment before folding this file.", cx);
+                self.warn_as("Collapse file", "Finish or cancel the comment before you collapse this file.", cx);
                 return false;
             }
             self.cancel_comment(cx);
@@ -9916,7 +9916,7 @@ impl Shell {
         let (text, shown) = (review_message(&name, std::slice::from_ref(asked), ""), review_shown(std::slice::from_ref(asked), ""));
         let busy = self.fork_thread(&project, &name).is_some_and(|t| t.busy()) || self.task_fork_running(&project, &name);
         if busy {
-            return self.say("The fork's agent is working. Your question goes out with your next send.", cx);
+            return self.say("The fork's agent is working. Your question is sent with your next message.", cx);
         }
         if self.say_to_fork(&project, &name, text, Some(shown), cx)
             && let Some(c) = self.comments.get_mut(&landing).map(Arc::make_mut).and_then(|c| c.last_mut())
@@ -10071,7 +10071,7 @@ impl Shell {
         self.review_ask.update(cx, |i, cx| i.set_text("", cx));
         self.auto_reviews.remove(&key);
         self.first_reads.insert(key, first);
-        self.say(format!("{project}'s Super Agent is reading {what}. Its findings land on their lines."), cx);
+        self.say(format!("{project}'s Super Agent is reading {what}. Its findings show on their lines."), cx);
     }
 
     /// Stops the open fork's or commit's Auto review: its agent stops answering, and the
@@ -11402,7 +11402,7 @@ impl Shell {
         }
         let path = format!("{dir}/{file}");
         if !std::path::Path::new(&path).is_file() {
-            return self.warn(format!("{name} is not in that folder now. It may have been moved or deleted since."), cx);
+            return self.warn(format!("{name} is not in that folder now. It may have been moved or deleted."), cx);
         }
         let editor = live::editor();
         if editor.is_empty() {
@@ -12279,7 +12279,7 @@ impl Shell {
                 ),
                 cx,
             ),
-            Err(err) => self.warn(format!("Could not copy: {err}"), cx),
+            Err(err) => self.warn(format!("Could not copy the pictures: {err}"), cx),
         }
     }
 
@@ -12622,7 +12622,7 @@ impl Shell {
                             .lines()
                             .map(plain_line)
                             .find(|l| !l.is_empty())
-                            .unwrap_or_else(|| "co:op could not add the task".into()));
+                            .unwrap_or_else(|| "co:op did not add the task.".into()));
                     }
                     let made = serde_json::from_slice::<serde_json::Value>(&out.stdout).ok();
                     let id = made.as_ref().and_then(|v| v["id"].as_str().map(String::from));
@@ -12868,7 +12868,7 @@ impl Shell {
     pub fn promote(&mut self, project: &str, id: &str, cx: &mut Context<Self>) {
         if self.mode == Mode::Demo {
             self.demo.update(|w| demo::promote(w, project, id));
-            return self.say("Promoted. It is in todo now.", cx);
+            return self.say("Moved to Todo.", cx);
         }
         let Some(dir) = self.project_path(project) else { return };
         live::expect(project, |p| {
@@ -12879,7 +12879,7 @@ impl Shell {
             }
         });
         cx.notify();
-        self.run_quiet(dir, task_command("promote", id), "Promoted. It is in todo now.".into(), cx);
+        self.run_quiet(dir, task_command("promote", id), "Moved to Todo.".into(), cx);
     }
 
     /// Moves every picked task that can go that way: ideas to todo, or todo and blocked tasks
@@ -12910,7 +12910,7 @@ impl Shell {
                 })
                 .collect()
         };
-        let (count, said) = (fits.len(), if to_backlog { "in the backlog now" } else { "in todo now" });
+        let (count, said) = (fits.len(), if to_backlog { "in the backlog now" } else { "in Todo now" });
         if count == 0 {
             return cx.notify();
         }
@@ -12971,7 +12971,7 @@ impl Shell {
         }
         if self.mode == Mode::Demo {
             self.demo.update(|w| demo::park(w, project, id));
-            return self.say("Parked. It is in the backlog now.", cx);
+            return self.say("Moved to the backlog.", cx);
         }
         let Some(dir) = self.project_path(project) else { return };
         live::expect(project, |p| {
@@ -12982,7 +12982,7 @@ impl Shell {
             }
         });
         cx.notify();
-        self.run_quiet(dir, task_command("park", id), "Parked. It is in the backlog now.".into(), cx);
+        self.run_quiet(dir, task_command("park", id), "Moved to the backlog.".into(), cx);
     }
 
     /// The × of an agent's tab: an agent at work stops on the second press, an idle one at once.
@@ -13133,7 +13133,7 @@ impl Shell {
     /// Only an explicit click can approve changed inputs. A click on a
     /// running build just reveals its tab, even if status changed meanwhile.
     pub fn build_box(&mut self, project: &str, expected: &[String], cx: &mut Context<Self>) {
-        let Some(dir) = self.project_path(project) else { return self.warn("Project folder unavailable.", cx) };
+        let Some(dir) = self.project_path(project) else { return self.warn("That project's folder is not here any more.", cx) };
         if let Some(active) = self.active_console(&box_label(project), &dir) {
             return self.show_console(active, cx);
         }
@@ -13162,7 +13162,7 @@ impl Shell {
             return self.say(format!("Simulated data. On this Mac it would run  {}", shell_line(&argv)), cx);
         }
         let Some(dir) = self.project_path(project) else { return };
-        self.run_quiet(dir, argv, "The task can run again: a loop takes it on its next pass, or start it with Run.".into(), cx);
+        self.run_quiet(dir, argv, "The task can run again. A loop takes it on its next pass, or press Run.".into(), cx);
     }
 
     pub fn release(&mut self, project: &str, id: &str, cx: &mut Context<Self>) {
@@ -13181,7 +13181,7 @@ impl Shell {
             return self.say("Simulated: released the task to Todo.", cx);
         }
         let Some(dir) = self.project_path(project) else { return };
-        self.run_quiet(dir, task_command("release", id), "Freed. It is in Todo now.".into(), cx);
+        self.run_quiet(dir, task_command("release", id), "Moved to Todo.".into(), cx);
     }
 
     /// Starts an agent on one task, in the background. Here, the project's loop works that task
@@ -13193,7 +13193,7 @@ impl Shell {
         self.use_picks_of(0, project);
         let text = "Work on this task now, here in the project folder. This lifts the limit on changing source files, for this task only. Claim it with your task tools, do the work the way AGENTS.md says, run the checks it names, make one commit that ends with the task's Coop-Task trailer, then complete the task. Capture screenshots only for visible UI changes or if I ask for them. For each affected view, save screenshots/<view>/before.png before editing an existing view and v1.png for the finished result. If a decision is mine to make, stop and ask me.".to_string();
         if !self.say_to_task(project, id, text, Some("The agent works on this task here, in the project folder."), cx) {
-            return self.say("The agent is still working. Tell it when it has answered.", cx);
+            return self.say("The agent is still working. Ask again when it has answered.", cx);
         }
         if let Some(thread) = self.threads.get(&(project.to_string(), id.to_string())) {
             thread.works.store(true, Ordering::Relaxed);
@@ -14297,7 +14297,7 @@ impl Shell {
                 let on = self.scope.run.as_deref() == Some(r.id.as_str());
                 let (project, run) = (p.name.clone(), r.id.clone());
                 let talk = self.run_talk(w, &p.name, &r.name).map(|task| (p.name.clone(), task)).map(|(project, task)| {
-                    IconSize::SMALL.quiet(SharedString::from(format!("agent-talk-{i}-{k}")), "comment", "Open the conversation", RAIL_ROW)
+                    IconSize::SMALL.quiet(SharedString::from(format!("agent-talk-{i}-{k}")), "comment", "Opens the conversation.", RAIL_ROW)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
                             this.open_talk(&project, &task, cx)
@@ -14312,7 +14312,7 @@ impl Shell {
                         let (project, fork) =
                             (p.name.clone(), (r.kind == RunKind::Fork).then(|| r.name.trim_start_matches("fork ").to_string()));
                         Some(
-                            IconSize::SMALL.quiet(SharedString::from(format!("agent-output-{i}-{k}")), "terminal", "Show its output", RAIL_ROW)
+                            IconSize::SMALL.quiet(SharedString::from(format!("agent-output-{i}-{k}")), "terminal", "Shows its output.", RAIL_ROW)
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     cx.stop_propagation();
                                     this.show_run_output(&project, fork.as_deref(), cx)
@@ -14534,7 +14534,7 @@ impl Shell {
     fn header(&self, side: f32, w: &World, cx: &mut Context<Self>) -> impl IntoElement {
         let checkout = self.standalone_checkout().filter(|_| self.page == Page::Review);
         let detail = if self.diagnostics.open {
-            Some("Diagnostics")
+            Some("Show Diagnostics")
         } else if checkout.is_some() {
             Some(views::checkout::TITLE)
         } else {
@@ -14656,7 +14656,7 @@ impl Shell {
                 d.child(button("diagnostic-logs", "Show logs in Finder", false).on_click(cx.listener(|this, _, _, cx| this.show_logs(cx))))
             })
             .when(self.page == Page::Boxes && !self.diagnostics.open && side == 0., |d| {
-                d.child(crate::controls::probe(button("boxes-diagnostics", "Diagnostics", false), || "boxes diagnostics").on_click(cx.listener(|this, _, _, cx| this.show_diagnostics(cx))))
+                d.child(crate::controls::probe(button("boxes-diagnostics", "Show Diagnostics", false), || "boxes diagnostics").on_click(cx.listener(|this, _, _, cx| this.show_diagnostics(cx))))
             })
             // Beside a session's or a host's panel it stays, and pressing it shows the settings in that
             // panel's place; only the settings panel itself hides it.
@@ -15096,7 +15096,7 @@ impl Render for Shell {
                                 toast.fix.clone().filter(|fix| fix.force.is_some() || action_project(w, &fix.origin, &fix.dir).is_some()),
                                 |d, fix| {
                                     let label =
-                                        if fix.force.is_some() && self.toast_confirm { "Confirm: close as it stands" } else { fix.label };
+                                        if fix.force.is_some() && self.toast_confirm { "Press again to close" } else { fix.label };
                                     d.child(
                                         ButtonSize::SMALL.button("toast-fix", label, true)
                                             .flex_none()
@@ -15122,7 +15122,7 @@ impl Render for Shell {
                                 let label = match &made {
                                     Made::Task { .. } => "Open the task",
                                     Made::Fork { .. } => "Open the fork",
-                                    Made::Output(_) => "Show output",
+                                    Made::Output(_) => "Show the output",
                                 };
                                 d.child(ButtonSize::SMALL.button("toast-open", label, false).flex_none().on_click(cx.listener(
                                     move |this, _, _, cx| {
@@ -15137,11 +15137,11 @@ impl Render for Shell {
                             })
                             .when(toast.failed || toast.report.is_some(), |d| {
                                 let what = if toast.report.is_some() {
-                                    "Copy every project's reason and output"
+                                    "Copies every project's reason and output"
                                 } else if toast.output.is_empty() {
-                                    "Copy the message"
+                                    "Copies the message"
                                 } else {
-                                    "Copy the message and all the command printed"
+                                    "Copies the message and the command's output"
                                 };
                                 let copied = self.toast_copied;
                                 d.child(
@@ -16369,7 +16369,7 @@ pub fn status(text: impl Into<SharedString>, color: Hsla) -> Div {
 pub fn limit_look(used: Option<f32>) -> (Hsla, &'static str) {
     match used {
         Some(u) if u >= 99.5 => (theme::danger(), "Used up"),
-        Some(u) if u >= 79.5 => (theme::warning(), "Nearly used"),
+        Some(u) if u >= 79.5 => (theme::warning(), "Nearly used up"),
         Some(_) => (theme::body(), ""),
         None => (theme::muted(), ""),
     }
@@ -16420,7 +16420,7 @@ pub fn stop_commands(how: Option<&BoxStop>, ids: &[String], kill: bool) -> Vec<V
 /// box row costs what the project has open, not its task count.
 fn talk_for_label<'a>(p: &Project, open: impl Iterator<Item = &'a str>, name: &str) -> Option<String> {
     let mut hits: Vec<&str> =
-        open.filter(|id| p.find_task(id).is_some_and(|t| session_label("Task", &t.title) == name)).collect();
+        open.filter(|id| p.find_task(id).is_some_and(|t| session_label("Open task", &t.title) == name)).collect();
     if hits.len() > 1 {
         let order = |id: &str| p.tasks.iter().chain(p.backlog.iter()).position(|t| t.id == id);
         hits.sort_by_key(|id| order(id));
@@ -16980,21 +16980,21 @@ pub fn need_row_in(
     let (read1, read2) = (unread.clone(), unread.clone());
     let running = if n.kind == NeedKind::Build { w.project(&n.project).and_then(|p| shell.box_console(p)) } else { None };
     let title = if running.is_some() { "Building project box".to_owned() } else { n.title.clone() };
-    let label = if running.is_some() { "View build" } else { n.action };
+    let label = if running.is_some() { "Show the build" } else { n.action };
     let (glyph, color) = need_look(n.kind);
     let route = need_route(n, running.is_some());
     let does = match &route {
-        NeedRoute::Blocked => "Opens why it was blocked, and the rule that allows it.".to_string(),
+        NeedRoute::Blocked => "Opens why it was blocked and how to allow it.".to_string(),
         NeedRoute::Conversation(_) | NeedRoute::ForkConversation(_) => "Opens the conversation.".to_string(),
-        NeedRoute::Task(_) if n.kind == NeedKind::Host => "Opens the task and its host handoff reason.".to_string(),
+        NeedRoute::Task(_) if n.kind == NeedKind::Host => "Opens the task and why it must run outside a box.".to_string(),
         NeedRoute::Task(_) => "Opens the task. You answer it there.".to_string(),
         NeedRoute::Fork(_) => "Opens the fork on the Review page.".to_string(),
         NeedRoute::Branch => "Opens the branch on the Review page, where you sign and push.".to_string(),
         NeedRoute::Folder if n.kind == NeedKind::Files => "Shows the project's folder in Finder. co:op does not create the file.".to_string(),
-        NeedRoute::Folder => "Shows the project folder containing the refused build files.".into(),
-        NeedRoute::ShowBuild => "Show the running build in the terminal.".into(),
-        NeedRoute::Build if n.argv == ["coop", "build", "--approved-only"] => "Rebuild the previously approved files.".into(),
-        NeedRoute::Build => "Approve these build inputs and build with ordinary networking.".into(),
+        NeedRoute::Folder => "Shows the project folder with the refused build files.".into(),
+        NeedRoute::ShowBuild => "Shows the running build in the console.".into(),
+        NeedRoute::Build if n.argv == ["coop", "build", "--approved-only"] => "Rebuilds from the files approved before.".into(),
+        NeedRoute::Build => "Approves these build files and builds with ordinary networking.".into(),
         NeedRoute::Approval if n.action == "Add rules" => "Opens the rules co:op adds for the services, to approve.".to_string(),
         NeedRoute::Approval => "Opens the request, with what it adds and removes.".to_string(),
         NeedRoute::SignIn(target) => format!("Opens the sign-in for {target} in the panel below."),
@@ -17622,7 +17622,7 @@ impl Scroll {
                 }))
             })
         };
-        let newest = if fresh > 0 { "New lines below: the newest line" } else { "The newest line" };
+        let newest = if fresh > 0 { "The new lines below" } else { "The newest line" };
         Some(
             div().absolute().bottom(px(12.)).right(px(22.)).child(
                 scroll_steps(("log-steps", key), fresh > 0)
@@ -17985,7 +17985,7 @@ fn pull_report(failures: &[(String, String, String)], skipped: &[String]) -> Opt
     }
     let mut report: Vec<String> = failures.iter().map(|(name, why, all)| format!("{name}: {why}.\n{}", all.trim_end())).collect();
     if !skipped.is_empty() {
-        report.push(format!("Skipped, a loop is running there: {}.", skipped.join(", ")));
+        report.push(format!("Skipped {}: a loop is running there.", skipped.join(", ")));
     }
     Some(report.join("\n\n"))
 }
@@ -18193,7 +18193,7 @@ mod pull_tests {
         let report = super::pull_report(&(1..=5).map(fail).collect::<Vec<_>>(), &names(5)).unwrap();
         assert!(report.starts_with("p1: conflict.\noutput 1\n\np2"));
         assert!(report.contains("p5: conflict.\noutput 5"));
-        assert!(report.ends_with("Skipped, a loop is running there: s1, s2, s3, s4, s5."));
+        assert!(report.ends_with("Skipped s1, s2, s3, s4, s5: a loop is running there."));
         assert!(super::pull_report(&[], &names(4)).unwrap().contains("s4"));
     }
 
@@ -18471,7 +18471,7 @@ mod run_talk_tests {
         p.tasks
             .iter()
             .chain(p.backlog.iter())
-            .find(|t| session_label("Task", &t.title) == name && open.contains(t.id.as_str()))
+            .find(|t| session_label("Open task", &t.title) == name && open.contains(t.id.as_str()))
             .map(|t| t.id.clone())
     }
 
@@ -18488,17 +18488,17 @@ mod run_talk_tests {
         p.tasks[7].title = "Twin".into();
         p.backlog[3].title = "Twin".into();
         let open: HashSet<&str> = ["t3", "t450", "b3", "t7", "b99", "gone"].into();
-        let mut names: Vec<String> = p.tasks.iter().chain(p.backlog.iter()).map(|t| session_label("Task", &t.title)).collect();
+        let mut names: Vec<String> = p.tasks.iter().chain(p.backlog.iter()).map(|t| session_label("Open task", &t.title)).collect();
         names.extend(["Task: nothing".to_string(), String::new()]);
         for name in &names {
             assert_eq!(talk_for_label(&p, open.iter().copied(), name), scan(&p, &open, name), "{name}");
         }
         // Either order of the open conversations gives the twin that comes first on the board.
-        let twin = session_label("Task", "Twin");
+        let twin = session_label("Open task", "Twin");
         assert_eq!(talk_for_label(&p, ["b3", "t7"].into_iter(), &twin).as_deref(), Some("t7"));
         assert_eq!(talk_for_label(&p, ["t7", "b3"].into_iter(), &twin).as_deref(), Some("t7"));
         // A conversation that closes stops matching.
-        assert_eq!(talk_for_label(&p, ["t3"].into_iter(), &session_label("Task", &p.tasks[450].title)), None);
+        assert_eq!(talk_for_label(&p, ["t3"].into_iter(), &session_label("Open task", &p.tasks[450].title)), None);
     }
 }
 

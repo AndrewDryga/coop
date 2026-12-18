@@ -96,7 +96,7 @@ pub fn runtime_notice(issue: RuntimeIssue, cx: &mut Context<Shell>) -> Div {
                     .on_click(cx.listener(|_, _, _, cx| cx.open_url("https://github.com/apple/container/releases"))),
             )
         }
-        Stopped => notice(Tone::Warn, "Apple Container is stopped", "co:op will refresh when it starts.").items_center().child(
+        Stopped => notice(Tone::Warn, "Apple Container is stopped", "This page refreshes when Apple Container starts.").items_center().child(
             button("runtime-start", "Start Apple Container", false).on_click(cx.listener(|this, _, _, cx| {
                 this.sheet = None;
                 this.setup_start_apple(cx)
@@ -386,7 +386,7 @@ impl Shell {
                     } else {
                         heading("Settings").text_size(px(theme::TEXT_XL)).into_any_element()
                     })
-                    .child(icon_button("settings-close", "x", "Closes the sheet").on_click(cx.listener(|this, _, _, cx| this.dismiss(cx)))),
+                    .child(icon_button("settings-close", "x", "Closes this panel").on_click(cx.listener(|this, _, _, cx| this.dismiss(cx)))),
             );
         if about {
             card = card.child(
@@ -401,7 +401,7 @@ impl Shell {
             let label = if s.ready {
                 "Install and restart"
             } else if s.offered {
-                "View update"
+                "Show the update"
             } else {
                 "Check for updates"
             };
@@ -444,7 +444,7 @@ impl Shell {
                             "Download updates and install on quit",
                             s.downloads,
                             s.checks,
-                            "Needs Check at launch and every four hours.",
+                            "Turn on Check at launch and every four hours first.",
                         )
                         .ml(px(theme::SPACE_24))
                         .when(s.checks, |d| {
@@ -460,7 +460,7 @@ impl Shell {
                             "Install and restart when idle",
                             prefs.install_idle,
                             allowed,
-                            if s.checks { "Needs Download updates and install on quit." } else { "Needs Check at launch and every four hours." },
+                            if s.checks { "Turn on Download updates and install on quit first." } else { "Turn on Check at launch and every four hours first." },
                         )
                         .ml(px(theme::SPACE_24))
                         .when(allowed, |d| {
@@ -511,7 +511,7 @@ impl Shell {
                 // COOP_RUNTIME. Default needs a fresh launch from Finder.
                 if changed && prefs.runtime != Runtime::Default && self.mode == Mode::Live && live::bundle_dir().is_some() {
                     let detail = if issue == Some(RuntimeIssue::Stopped) {
-                        format!("{ON_RESTART} Restarting stops services this app started; then start Apple Container in Boxes.")
+                        format!("{ON_RESTART} Restarting stops services this app started. Then start Apple Container in Boxes.")
                     } else {
                         format!("{ON_RESTART} Restarting stops services this app started.")
                     };

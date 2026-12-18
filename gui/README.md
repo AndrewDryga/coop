@@ -19,7 +19,7 @@ conversation's lower right. Drag the small handle on the drawer's top edge to re
 It always leaves the page 240 points: a shorter window draws it shorter, and a taller one
 gives back the height you chose.
 Rest the pointer on **Startup · 8.3s** in a task, the Super Agent drawer or **Review →
-Conversation**, or reach it with Tab, for the time spent on each step. **View logs** opens the startup terminal for that agent.
+Conversation**, or reach it with Tab, for the time spent on each step. **Show the logs** opens the startup terminal for that agent.
 A fork has its own log even while the parent project is building. After 20 seconds on one
 step you can cancel the start. Coop keeps an unsent message with its attachments for editing
 or retry. If delivery was possible but unconfirmed, read the conversation before sending again.
@@ -236,7 +236,7 @@ The page keeps one width at every stage, so nothing moves when the files open.
 | Container runtime | Apple Container with Coop's network filters or a Docker daemon answers | Starts Apple Container or the installed Docker app, or offers each runtime's download page |
 | AI account | One agent is signed in | Runs `coop login <agent>` in the panel at the bottom |
 | Project files | `coop init --plan` has nothing left to write | Shows the proposed files, then writes and commits the reviewed changes |
-| Sandbox | The images agents run in are built and the project's tools were found in them | Builds the base image, then the project's image, then checks the tools: one phase after another on the line, with one progress bar |
+| Sandbox | The images agents run in are built and the project's tools were found in them | Builds the client image, then the project's image, then checks the tools: one phase after another on the line, with one progress bar |
 
 On Apple silicon with macOS 26 or later, install Apple Container 1.7.1 or a newer
 1.x release. You can use the desktop app without Docker or Compose. Choose
@@ -249,7 +249,7 @@ elsewhere moves it on by itself. **Look at the files** shows the setup plan: one
 Coop adds, what each change outside the files does (Coop's own words, with paths, on hover), and the
 files folded under what they are for, such as the agents' instructions, the check before each
 commit and the task folder. No file is open until one is pressed. If the project has
-its own AGENTS.md, **Preview changes** shows exactly what Coop can add or update. Accept the
+its own AGENTS.md, **Preview the change** shows exactly what Coop can add or update. Accept the
 change to include it in the first write, or cancel to keep your file. A different change to
 AGENTS.md needs a new review.
 
@@ -266,8 +266,8 @@ their own approval step. As soon as the sandbox is ready, Coop checks the projec
 without network access. **Check again** retries an unsuccessful check.
 
 When the box Dockerfile copies a `.tool-versions` the last commit lacks, a fork's box cannot be
-built. **Save the tool versions** on that line shows the file as the commit would hold it, and
-**Save this file** runs `coop init --commit <digest> --tool-versions --sign --json`: one commit with
+built. **Commit the tool versions** on that line shows the file as the commit would hold it, and
+**Commit this file** runs `coop init --commit <digest> --tool-versions --sign --json`: one commit with
 only that file and no commit hook. Coop refuses a file that changed since it was shown, a link,
 and another staged version of the file, and the page shows why. It offers only a plain text file
 of at most 64 KiB and 500 lines with no control or invisible character, so the preview shows every
@@ -294,7 +294,7 @@ placeholder such as `<version>`) is never run; the line says in words what to ch
 that is missing, too old or not running offers its download page or its start, and a check of
 the Mac that failed offers **Check again**.
 
-Each long build on the Sandbox line (the base image, the project's image, the rebuild of a tool fix)
+Each long build on the Sandbox line (the client image, the project's image, the rebuild of a tool fix)
 shows its step, how long it has run, and a bar across its line, with **Show the build** and
 **Stop the build**. Stop asks once and stops on a second press within 6 seconds. It ends the
 command this page started, and what that command started, and its tab keeps the output. The line
@@ -632,7 +632,7 @@ The Review page follows work from a fork to the remote:
    cleanup needed come before running and waiting forks. A fork opens on **Summary**, with its tasks, screenshots,
    artifacts and the Agent notes. Under any notice, the Summary starts with **What changes for your users**
    and **How to try it**: the lines the agent starts with those labels in its task log, as coop's loop
-   asks. A fork without them offers **Ask the agent to describe it**, which asks in the fork's
+   asks. A fork without them offers **Ask the agent**, which asks in the fork's
    conversation. While the agent writes, the notice says so and the button waits; its answer's two
    lines then take the notice's place, as plain text, until the window closes (the task log's lines
    win). An answer without them keeps the notice, which says so. Select **Commits** to see the fork’s history. Click a
@@ -680,7 +680,7 @@ The Review page follows work from a fork to the remote:
    Signing shows only for a person who signs commits: the list marks a commit still unsigned, the
    detail pane says Signed or Unsigned.
    To take back the latest local commit, choose **Undo last commit** in the branch's
-   action menu (disabled, with the reason, while it cannot run), **Uncommit** in that
+   action menu (disabled, with the reason, while it cannot run), **Undo last commit** in that
    commit's header, or the undo button at the end of the branch's row in the list,
    which shows under the pointer or when Tab reaches the row. This moves the branch back one
    commit, like `git reset --soft HEAD^`. Your files and Git staging area stay
@@ -726,7 +726,7 @@ The Review page follows work from a fork to the remote:
    names every commit of the change (all the commits of the task it closed) and starts it in a fork,
    as **Run in a fork** does. The agent adds commits that reverse the change; you review and merge them
    like any other work, and nothing changes until you merge. The window never reverts the change
-   itself. For the newest commit that is not pushed, the card offers **Uncommit** instead.
+   itself. For the newest commit that is not pushed, the card offers **Undo last commit** instead.
    The Super Agent can offer the same: its `undo <commit id>` offer opens that card.
 
 ### GitHub Actions in Review
@@ -966,12 +966,12 @@ blocked tasks are included in the total. Discard returns assignments to Todo,
 including those that passed review. Blocked tasks stay blocked. Stop controls
 the fork's background loop. A conversation can keep a box active on its own.
 
-A task that needs a host session appears in Needs you with its handoff reason. It and
+A task that must run outside a box appears in Needs you with its handoff reason. It and
 tasks that depend on it wait in the timeline until that handoff clears.
 
 **Sign**, **Push** and **Sign and push** show progress on the button. If a
 command fails, Coop opens its output in the bottom terminal. For a failed push,
-the affected branch shows the reason when known. **View log** reopens the output without
+the affected branch shows the reason when known. **Show the log** reopens the output without
 retrying the push. When the remote refused the push because it has new commits, the main button
 becomes **Update from the remote** for that project: it fetches and rebases the branch onto the
 remote, as the Shipped section's button does, and undoes an update that stops on a conflict.
@@ -996,7 +996,7 @@ The tab lists what a fork goes through before it lands, and how each stands:
 
 A `gate:` that names its checks (`lint: make lint`) gets one line per name. A one-command `gate:`
 gets one line, "Project checks". A project with no `gate:` shows that line as a caution with
-**Ask the agent to set up checks**, which adds a self-contained task to the project's queue once.
+**Ask for checks**, which adds a self-contained task to the project's queue once.
 
 Click **Fits on the latest <branch>** or a check to read that step's output. **Run checks** runs
 `coop fork review <name> --stat --gate --json`: each check's result and time come from its
@@ -1058,7 +1058,7 @@ one fork go together.
   holds **Stop review**. Afterwards it says **2 findings** (a press goes to the first
   finding; its arrow starts another) or **Nothing found**. The button keeps one short width in
   every state, so the bar stays on one row at the smallest window. A review that failed
-  shows the reason under the bar with **Retry**. Replies and follow-up questions appear under the comment.
+  shows the reason under the bar with **Review again**. Replies and follow-up questions appear under the comment.
 - **Copy** puts the comments on the clipboard as text, for any other agent.
 
 A normal launch keeps fork review threads and message drafts in `drafts.json` beside
@@ -1163,7 +1163,7 @@ does not name it back is not read, nor is one whose object or ref store links el
   elsewhere with `coop stop <id>`. On Boxes, Stop on a dev server's row, a fork's included, runs
   `coop stop <id>` for that box and leaves the fork's loop running; Stop on a detached fork's agent
   row stops its loop with `coop fork stop <name>`. A start that failed shows a notice with its last lines and
-  **View log**. A project with no `serve.command` offers **Set up preview**, which files a task for
+  **Show the log**. A project with no `serve.command` offers **Set up preview**, which files a task for
   its agent. With All projects chosen, Overview lists each project whose preview runs, with **Open**.
   While the checkout's network access waits for approval (the request Needs you offers to review),
   Start preview reads no start review: its panel opens with a notice that the access must be approved
@@ -1219,7 +1219,7 @@ does not name it back is not read, nor is one whose object or ref store links el
   Only the first row's button is filled, here and in the Overview's list; the others are plain.
   Opening a project starts a missing Docker image rebuild in the background when
   the exact inputs are already approved. New or changed build inputs need a click
-  on **Build box** because builds use ordinary networking. **View build** and the
+  on **Build box** because builds use ordinary networking. **Show the build** and the
   **Box build** tab both show progress in the bottom terminal.
 - **Stop**, on a running fork, runs `coop fork stop <name>`. The fork's work and its task stay.
   While the loop runs it is the header's main button, and **Stop loop** sits in the arrow menu.
@@ -1385,7 +1385,7 @@ Uncommitted changes over the open fork; after `merge-dirty=<project>/<fork>` it 
 files that stopped the merge. `actions-jobs=<n>` opens the GitHub Actions jobs panel on Review with
 `n` simulated jobs (12 when no number follows), read from no GitHub; the first commit not yet
 pushed shows the same checks mark, and `key=escape,hover=<x>x<y>` on it shows the card a rest opens. `no-checks` stages a project that names no checks
-on the open fork's Checks tab, where **Ask the agent to set up checks** files a task for it. `merged=<project>/<fork>`
+on the open fork's Checks tab, where **Ask for checks** files a task for it. `merged=<project>/<fork>`
 finishes that fork's merge and opens the branch with the note that offers the push.
 `users=writing`, `users=answered` or `users=missing` asks the open fork's agent what changes for
 the person's users, and shows the Summary while it writes, after it gave the two lines, or after an
@@ -1423,7 +1423,7 @@ request in memory, with no git, gh or network: the panel as `draft` (title and s
 open pull request whose description is updated), `closed` (Reopen PR), `push` and `pushing` (commits
 to send to an open one) or `merged`; the header as `published` (the title links to GitHub),
 `incoming` (Get the latest), `pulling`, `diverged` (Versions differ, Open on GitHub), `ahead` (Push
-commits…), `reopen`, `merged-tip` (Delete locally…), `verifying` or `unchecked` (Not checked, Retry). `publishing`,
+commits…), `reopen`, `merged-tip` (Delete locally…), `verifying` or `unchecked` (Not checked, Check again). `publishing`,
 `pushing` and `pulling` hold until the window closes.
 `COOP_GUI_DO=push` on simulated data pushes every branch that waits; `push:<project>` pushes that one
 branch, signing first when it has unsigned commits (`dispatch`); `push-refused:<project>` ends that

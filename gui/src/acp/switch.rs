@@ -148,7 +148,7 @@ impl Thread {
         w.changing_speed = None;
         crate::diagnostics::note(&self.spec.dir, "Agent switch", self.busy_for(), "Settings confirmation failed");
         self.mark_unsent();
-        *locked(&self.cut) = Some("Agent settings were not confirmed. Retry to open a fresh session.".into());
+        *locked(&self.cut) = Some("Agent settings were not confirmed. Try again to open a new session.".into());
         // The old session may already be on a different provider.
         locked(&self.session).clear();
         let _ = locked(&w.child).kill();

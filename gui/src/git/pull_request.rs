@@ -145,7 +145,7 @@ fn read_review(source: &Source) -> Result<Review> {
 
 fn validate_review(source: &Source, bytes: &[u8]) -> Result<Review> {
     let data: serde_json::Value = serde_json::from_slice(bytes)?;
-    ensure!(data["uncommitted"] == false, "Commit or discard the fork's uncommitted changes first.");
+    ensure!(data["uncommitted"] == false, "Save or discard the fork's edits first.");
     let reviewed = &data["reviewed"];
     ensure!(reviewed["unreviewed_fork_commit"].is_null(), "The fork changed after review. Review it again first.");
     ensure!(reviewed.is_null() || reviewed["commit"] == source.head, PreviewIssue::Changed("The reviewed commit changed."));
@@ -327,7 +327,7 @@ impl Draft {
             if draft.existing.is_none() {
                 draft.existing = Some(draft.pull(number)?.0);
             }
-            ensure!(draft.existing.as_ref().is_some_and(|pr| pr.number == number), "The linked PR changed. Open its preview again.");
+            ensure!(draft.existing.as_ref().is_some_and(|pr| pr.number == number), "The linked pull request changed. Open its preview again.");
         }
         draft.edit_body = match &draft.existing {
             Some(pr) if pr.state == PrState::Merged => false,

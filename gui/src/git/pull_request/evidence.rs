@@ -75,7 +75,7 @@ fn read(root: &File, task: &Path, name: &str, decoded: &mut u64) -> Result<RgbaI
     let (w, h) = reader().into_dimensions()?;
     ensure!(w > 0 && h > 0 && u64::from(w) * u64::from(h) <= MAX_PIXELS, "Screenshot too large");
     *decoded += u64::from(w) * u64::from(h);
-    ensure!(*decoded <= 256_000_000, "Screenshot pixel budget exceeded");
+    ensure!(*decoded <= 256_000_000, "Screenshot has too many pixels");
     let mut pixels = reader().decode()?.into_rgba8();
     // Transparent RGB can contain pixels the person never sees. Composite
     // first so the comparison cannot make those pixels visible again.

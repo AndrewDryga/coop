@@ -813,34 +813,88 @@ mod tests {
         assert!(wrong.is_empty(), "the app's sentences write co:op, never Coop; a command stays `coop up`:\n{}", wrong.join("\n")); // name: the test's message
     }
 
-    /// The setting is "Network access": its rules reach private addresses, subnets and project
-    /// services as well as public sites. Comments are not shown; a line that quotes coop's own
-    /// words says so.
-    #[test]
-    fn the_network_setting_is_never_called_internet_access() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-        let mut files = Vec::new();
-        sources(&root, &root, &mut files);
-        let wrong_name = ["internet", "access"].join(" ");
-        let wrong: Vec<String> = files
-            .iter()
-            .flat_map(|(name, source)| {
-                let wrong_name = wrong_name.clone();
-                source
-                    .lines()
-                    .enumerate()
-                    .filter(move |(_, l)| !l.trim_start().starts_with("//") && l.to_lowercase().contains(&wrong_name) && !l.contains("// coop's words:"))
-                    .map(move |(n, l)| format!("{name}:{}: {}", n + 1, l.trim()))
-            })
-            .collect();
-        assert!(wrong.is_empty(), "the setting is Network access:\n{}", wrong.join("\n"));
-    }
-
     #[test]
     fn capital_names_are_found_and_kept_ones_pass() {
         // name: the sample below writes the name on purpose
         let source = "warn(\"Coop saved nothing.\")\nsay(\"Done.\\nCoop is idle\")\n\"Coop-Task: x\"\nlet c = 'C'; // Coop\nlet s = \"a \\\n  Coop b\";\n\"Set up Coop\" // name: the commit subject\nItem::Coop(x)\n\"co:op is\"";
         assert_eq!(capital_names(source), ["1: warn(\"Coop saved nothing.\")", "2: say(\"Done.\\nCoop is idle\")", "5: let s = \"a \\"]); // name: the sample's expected lines
+    }
+
+    /// Words the app's text does not use, each with the reason shown when one comes back.
+    const SLIPS: &[(&str, &str)] = &[
+        ("curly quote", "write straight quotes"),
+        ("click to", "a tooltip says what the control does"),
+        ("press to", "a tooltip says what the control does"),
+        ("host session", "say outside a box"),
+        ("project image", "say sandbox"),
+        ("sandbox image", "say sandbox"),
+        ("internet access", "say network access"),
+        ("loop stage", "a loop has steps"),
+        ("a stage", "a loop has steps"),
+        ("each stage", "a loop has steps"),
+        ("this stage", "a loop has steps"),
+        ("the stage", "a loop has steps"),
+    ];
+
+    /// Each string literal of `source` that uses a word on SLIPS, or is the label "Retry", as
+    /// "line: text (why)". Left alone: a literal whose last line, or the line above its first, says
+    /// `// words:` and why (an element id, coop's JSON, a test of the characters themselves).
+    fn word_slips(source: &str) -> Vec<String> {
+        let lines: Vec<&str> = source.lines().collect();
+        let said = |n: usize| lines.get(n).is_some_and(|l| l.contains("// words:"));
+        let curly = ['\u{2018}', '\u{2019}', '\u{201c}', '\u{201d}'];
+        literals(source)
+            .into_iter()
+            .filter(|&(first, last, _)| !said(last) && !(first > 0 && said(first - 1)))
+            .filter_map(|(first, _, text)| {
+                let lower = text.to_lowercase();
+                let why = if text.trim_end_matches('…') == "Retry" {
+                    "name the action: Send again, Check again, Try again"
+                } else if text.contains(curly) || ["\\u{2018}", "\\u{2019}", "\\u{201c}", "\\u{201d}"].iter().any(|e| lower.contains(e)) {
+                    SLIPS[0].1
+                } else {
+                    SLIPS[1..].iter().find(|(word, _)| lower.contains(word))?.1
+                };
+                Some(format!("{}: {} ({why})", first + 1, lines[first].trim()))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_apps_text_keeps_to_its_words() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = Vec::new();
+        sources(&root, &root, &mut files);
+        let wrong: Vec<String> = files
+            .iter()
+            .filter(|(name, _)| name != "theme.rs")
+            .flat_map(|(name, source)| word_slips(source).into_iter().map(move |w| format!("{name}:{w}")))
+            .collect();
+        assert!(wrong.is_empty(), "words the app's text does not use; a line that must keep one says `// words:` and why:\n{}", wrong.join("\n"));
+    }
+
+    #[test]
+    fn word_slips_are_found_and_kept_ones_pass() {
+        let source = [
+            "button(\"retry\", \"Retry\")",
+            "say(\"It said \u{201c}no\u{201d}\")",
+            "say(\"It said \\u{2019}no\")",
+            "tip(\"Click to open\")",
+            "tip(\"Double-press to open\")",
+            "\"needs a host session\"",
+            "\"Build the Project image\"",
+            "\"Waits for this stage\"",
+            "\"Internet access\"",
+            "\"Retry webhook deliveries\"",
+            "\"Prepare the sandbox\"",
+            "\"Stage files or hunks\"",
+            "\"project image\" // words: an element id",
+            "// words: a test of the characters",
+            "(\"\u{201d}\", \"x\")",
+        ]
+        .join("\n");
+        let found: Vec<String> = word_slips(&source).iter().map(|w| w.split(':').next().unwrap().to_string()).collect();
+        assert_eq!(found, ["1", "2", "3", "4", "5", "6", "7", "8", "9"]);
     }
 
     #[test]

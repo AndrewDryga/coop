@@ -54,7 +54,7 @@ impl Undo {
             ensure!(digest(&patch)? == info.patch, "The saved patch changed.");
             let mut apply = command(&["apply", "--cached", "--binary", "--whitespace=nowarn"]);
             apply.arg(patch);
-            output(apply).context("Could not reconstruct the saved staging area.")?;
+            output(apply).context("Could not rebuild the saved staging area.")?;
         }
         tracked_preview(file, &info.head, |args| Ok(command(args)))
     }

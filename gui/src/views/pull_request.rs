@@ -684,7 +684,7 @@ impl Shell {
                             watch.incoming = Some(found);
                             if pr.state == PrState::Open && !draft.edit_body {
                                 this.close_pr_preview();
-                                this.say(format!("PR #{} is already open on GitHub.", pr.number), cx);
+                                this.say(format!("Pull request #{} is already open on GitHub.", pr.number), cx);
                                 return;
                             }
                         }
@@ -826,7 +826,7 @@ impl Shell {
                             this.warn(format!("{link} is open. Check GitHub for missing screenshots."), cx);
                         } else if !draft.outgoing.is_empty() {
                             let n = draft.outgoing.len();
-                            this.say(format!("Pushed {n} {} to PR #{}.", if n == 1 { "commit" } else { "commits" }, pr.number), cx);
+                            this.say(format!("Pushed {n} {} to pull request #{}.", if n == 1 { "commit" } else { "commits" }, pr.number), cx);
                         } else {
                             this.say(format!("{link} is open on GitHub."), cx);
                         }
@@ -837,7 +837,7 @@ impl Shell {
                                 Ok(PreviewIssue::Existing(pr)) if draft.source.tracked.is_some() => {
                                     this.close_pr_preview();
                                     this.refresh_linked_pr(Duration::ZERO, cx);
-                                    this.say(format!("Found PR #{} on GitHub.", pr.number), cx);
+                                    this.say(format!("Found pull request #{} on GitHub.", pr.number), cx);
                                 }
                                 Ok(PreviewIssue::Existing(pr)) => {
                                     form.existing = Some(pr.clone());
@@ -1111,7 +1111,7 @@ pub fn render(shell: &Shell, w: &World, form: &Form, source: &Source, held: Opti
                 };
                 let action = match &held {
                     Some(why) => idle_button("reopen-pr", label, why.clone()),
-                    None if form.drafting.is_some() => idle_button("reopen-pr", label, "Review the summary before publishing."),
+                    None if form.drafting.is_some() => idle_button("reopen-pr", label, "Wait for the summary draft."),
                     None => button("reopen-pr", label, true)
                         .when(pr.state == PrState::Closed, |b| {
                             b.tooltip(tip("If the branch was deleted, co:op restores it at the last published commit."))
@@ -1128,7 +1128,7 @@ pub fn render(shell: &Shell, w: &World, form: &Form, source: &Source, held: Opti
         } else if let Some(why) = &held {
             Some(idle_button("publish-pr", "Create pull request", why.clone()))
         } else if form.drafting.is_some() {
-            Some(idle_button("publish-pr", "Create pull request", "Review the summary before publishing."))
+            Some(idle_button("publish-pr", "Create pull request", "Wait for the summary draft."))
         } else if form.title.read(cx).content.trim().is_empty() {
             Some(idle_button("publish-pr", "Create pull request", "Enter a title."))
         } else {
@@ -1213,7 +1213,7 @@ fn compose(
                 (None, Some(target)) => button("retry-draft", "Try again", false)
                     .on_click(cx.listener(move |this, _, _, cx| this.draft_pr_summary(target.clone(), cx))),
             };
-            d.child(notice(Tone::Warn, "Couldn’t draft a summary", e.clone()).items_center().child(again))
+            d.child(notice(Tone::Warn, "Could not draft a summary", e.clone()).items_center().child(again))
         });
     let gallery = &draft.gallery;
     if gallery.count > 0 {
@@ -1235,11 +1235,11 @@ fn compose(
                 ))
                 .child(div().flex_1().min_w_0().text_size(px(theme::TEXT_SM)).text_color(theme::muted()).child(if form.images {
                     match draft.image_branch() {
-                        Some(branch) => format!("Images go to {branch} in this repository, outside the code diff."),
+                        Some(branch) => format!("Screenshots go to {branch} in this repository, outside the code diff."),
                         None => "Attached to the pull request description.".to_string(),
                     }
                 } else {
-                    "No images will be uploaded.".to_string()
+                    "No screenshots will be uploaded.".to_string()
                 })),
         );
     }
@@ -1255,8 +1255,8 @@ fn compose(
     } else if gallery.skipped > 0 {
         body = body.child(notice(
             Tone::Warn,
-            "Some pictures are unavailable",
-            format!("{} skipped. Only the pictures shown here can be published.", gallery.skipped),
+            "Some screenshots are unavailable",
+            format!("{} skipped. Only the screenshots shown here can be published.", gallery.skipped),
         ));
     }
     if draft.tasks().is_empty() {

@@ -54,7 +54,7 @@ pub(in crate::views) fn run_draft(project: &str, payload: serde_json::Value, req
     if !out.status.success() {
         anyhow::bail!(
             "{}",
-            crate::model::command_failure(&out.stdout, &out.stderr).unwrap_or_else(|| "Check the selected agent and try again.".into())
+            crate::model::command_failure(&out.stdout, &out.stderr).unwrap_or_else(|| "The agent could not write the text. Check the selected agent and try again.".into())
         );
     }
     sent?;
@@ -132,8 +132,8 @@ impl Purpose {
         } else {
             let hint = match (&chosen.target, self) {
                 (None, _) => String::new(),
-                (Some(agent), Self::Commit) => format!("Generate a commit message with {agent} using only the selected changes."),
-                (Some(agent), Self::Summary) => format!("Send task titles, completed steps and commit subjects to {agent} for a summary."),
+                (Some(agent), Self::Commit) => format!("Writes a commit message with {agent} from the selected changes only."),
+                (Some(agent), Self::Summary) => format!("Sends task titles, finished steps and commit subjects to {agent} to write a summary."),
             };
             let why = held.unwrap_or("Choose a signed-in provider first.");
             let target = chosen.target.filter(|_| held.is_none());

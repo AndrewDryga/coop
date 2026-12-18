@@ -10,7 +10,7 @@ fn output(dir: &str, args: &[String]) -> Result<String, String> {
         if let Ok(doc) = serde_json::from_slice::<serde_json::Value>(&out.stdout)
             && doc["causes"].as_array().is_some_and(Vec::is_empty)
         {
-            return Err("This attempt is no longer in the run’s history.".into());
+            return Err("This attempt is no longer in the run's history.".into());
         }
         return Err(failure_of(&out.stdout, &out.stderr));
     }
@@ -23,7 +23,6 @@ fn output(dir: &str, args: &[String]) -> Result<String, String> {
 const NO_RECORD_HEADLINE: &str = "no filtered run has been recorded on this host yet";
 /// What the panel says then, in the app's words: coop's headline names a terminal command.
 pub const NOTHING_RECORDED: &str = "Nothing is recorded for this site yet";
-pub const NOTHING_RECORDED_DETAIL: &str = "A record appears here after an agent runs with filtered network access.";
 
 /// Why a coop command failed: `NOTHING_RECORDED` when coop has no record at all, else coop's reason.
 fn failure_of(stdout: &[u8], stderr: &[u8]) -> String {
@@ -70,7 +69,7 @@ fn settings(dir: Option<&str>, draft: &Draft, typed: &str, digest: Option<&str>)
             let json = output(dir, &args)?;
             let doc: serde_json::Value = serde_json::from_str(&json).map_err(|_| "Invalid settings response.")?;
             let path = doc["project"].as_str().ok_or("No checkout in the rule preview.")?;
-            let root = std::fs::canonicalize(dir).map_err(|_| "Checkout unavailable.")?;
+            let root = std::fs::canonicalize(dir).map_err(|_| "That project's folder is not here any more.")?;
             if std::fs::canonicalize(path).ok().as_ref() != Some(&root) {
                 return Err("The recorded checkout and the project folder differ.".into());
             }
@@ -91,7 +90,7 @@ fn diagnose(dir: &str, host: &str, target: Option<&RuleTarget>) -> Result<Blocke
     args.push("--json".into());
     let mut info = parse_blocked_json(&output(dir, &args)?);
     if !info.host.eq_ignore_ascii_case(host) || target.is_some_and(|t| info.run_id != t.record) {
-        return Err("This run no longer matches the selected destination.".into());
+        return Err("This run no longer matches the selected site.".into());
     }
     // A draft for a host tried on several ports has no port to preview until one is typed.
     if let Some((draft, port)) = blocked_draft(&info, host).and_then(|d| d.port().map(|p| (d, p))) {
@@ -119,7 +118,7 @@ fn demo_blocked(host: &str, port: Option<u16>) -> Blocked {
         return unread(failure_of(DEMO_NOT_RECORDED_JSON.as_bytes(), b""));
     }
     let address = host.parse::<std::net::Ipv4Addr>().ok();
-    let causes = vec![(0, "This run had no approved rule for this destination.".into())];
+    let causes = vec![(0, "This run had no approved rule for this site.".into())];
     if address.is_some_and(|a| a.is_private() || a.is_link_local() || a.is_loopback() || (a.octets()[0] == 100 && (64..128).contains(&a.octets()[1]))) {
         let no_fix = "co:op offers rules for public addresses only.".into();
         return Blocked { host: host.into(), causes, how: "TCP".into(), port: port.or(Some(22)), no_fix, ..Default::default() };
@@ -196,7 +195,7 @@ impl Shell {
         }
         let Some(dir) = self.blocked_dir().filter(|dir| target.as_ref().is_none_or(|t| t.path == *dir)) else {
             let gone = Blocked {
-                failed: "The original checkout is unavailable. Its attempts are still in Blocked activity.".into(),
+                failed: "The original checkout is unavailable. Its tries are still in Blocked activity.".into(),
                 ..Blocked::default()
             };
             self.blocked_info = Some((key.0, key.1, Arc::new(gone)));
@@ -321,7 +320,7 @@ impl Shell {
             return self.review_blocked_rule(&project, &edit.dir, cx);
         }
         if self.blocked_dir().as_ref() != Some(&edit.dir) {
-            return self.warn("Checkout changed. Open the destination again.", cx);
+            return self.warn("Checkout changed. Open the site again.", cx);
         }
         self.blocked_saving = true;
         let revision = self.blocked_revision;
@@ -414,7 +413,7 @@ impl Shell {
 
     fn review_blocked_rule(&mut self, project: &str, dir: &str, cx: &mut Context<Self>) {
         if self.mode == Mode::Live && self.blocked_dir().as_deref() != Some(dir) {
-            return self.warn("Checkout changed. Open the destination again.", cx);
+            return self.warn("Checkout changed. Open the site again.", cx);
         }
         let fork = self.blocked_fork.clone();
         self.close_blocked(cx);
@@ -469,7 +468,7 @@ mod tests {
         let info = unread(failure_of(said, stderr));
         assert!(info.unrecorded);
         assert!(info.failed.is_empty() && info.causes.is_empty() && info.fix.is_none());
-        assert!(!NOTHING_RECORDED_DETAIL.contains("coop") && !NOTHING_RECORDED.contains("coop"));
+        assert!(!NOTHING_RECORDED.contains("coop"));
         let other = br#"{"error":{"headline":"No run named \"r9\"","exit_code":1}}"#;
         let info = unread(failure_of(other, b""));
         assert!(!info.unrecorded);

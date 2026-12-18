@@ -525,7 +525,7 @@ fn diagram(shell: &Shell, w: &World, sources: &[usize], hosts: &[Reached], cx: &
                 let host = d.host.clone();
                 interactive(card)
                     .hover(|st| st.bg(theme::wash_control_hover()))
-                    .tooltip(tip("Shows why it was blocked and the rule that allows it"))
+                    .tooltip(tip("Shows why it was blocked and how to allow it"))
                     .on_click(cx.listener(move |this, _, _, cx| this.open_blocked(&project, &host, fork.as_deref(), cx)))
             }
             Some(HostOpens::Approval(project)) => interactive(card)
@@ -830,7 +830,7 @@ fn log(shell: &Shell, w: &World, height: f32, cx: &mut Context<Shell>) -> Div {
                 let host = e.host.clone();
                 interactive(d)
                     .hover(|s| s.bg(theme::wash_hover()))
-                    .tooltip(tip("Shows why it was blocked and the rule that allows it"))
+                    .tooltip(tip("Shows why it was blocked and how to allow it"))
                     .on_click(cx.listener(move |this, _, _, cx| this.open_blocked(&project, &host, fork.as_deref(), cx)))
             })
             .h(px(ROW))
@@ -1312,9 +1312,9 @@ fn network_settings(mode: &str, services: bool, locked: Option<&'static str>, cx
     }));
     let mode = mode.to_string();
     let (symbol, hint) = match mode.as_str() {
-        "open" => ("alert", "Allows all destinations, including private networks."),
-        "offline" => ("ban", "Blocks all connections, including the agent’s provider."),
-        _ => ("shield", "Only the agent’s provider and approved destinations."),
+        "open" => ("alert", "Allows every site, including private networks."),
+        "offline" => ("ban", "Blocks all connections, including the agent's provider."),
+        _ => ("shield", "Only the agent's provider and approved sites."),
     };
     div()
         .mt(px(theme::SPACE_16))
@@ -1590,7 +1590,7 @@ pub fn has_side_panel(shell: &Shell, w: &World) -> bool {
 /// Why the panel's settings cannot be changed now, shown on hover, or None while they can.
 fn settings_lock(review: &crate::approve::Review) -> Option<&'static str> {
     if review.needs_terminal.is_some() {
-        return Some("Only coop approve in the console can answer this review, so the panel cannot save a change");
+        return Some("Only the console can answer this review, so this panel cannot save a change.");
     }
     // Refused: what is shown is the last review read, which nothing here may save or approve.
     if review.done == Some(false) {
@@ -1754,7 +1754,7 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
         // JSON cannot carry): coop's reason, and coop approve in the console.
         (_, None, None) if let Some(why) = &review.needs_terminal => {
             let project = name.clone();
-            foot.child(notice(Tone::Warn, "Only a terminal can answer this review", why.clone())).child(
+            foot.child(notice(Tone::Warn, "Only the console can answer this review", why.clone())).child(
                 div().flex().items_center().gap(px(theme::SPACE_8)).child(div().flex_1()).child(
                     ButtonSize::LARGE.button("approval-console", "Answer in the console", true)
                         .tooltip(tip("Runs coop approve in the console below, where it asks its questions."))
@@ -1948,7 +1948,7 @@ pub fn services_panel(shell: &Shell, cx: &mut Context<Shell>) -> Option<Div> {
         // Only a terminal can answer this review: coop's reason, and coop up in the console.
         (None, None) if let Some(why) = &review.needs_terminal => {
             let project = name.clone();
-            foot.child(notice(Tone::Warn, "Only a terminal can answer this review", why.clone())).child(
+            foot.child(notice(Tone::Warn, "Only the console can answer this review", why.clone())).child(
                 buttons().child(
                     ButtonSize::LARGE.button("services-console", "Answer in the console", true)
                         .tooltip(tip("Runs coop up in the console below, where it asks its questions."))
@@ -2028,7 +2028,7 @@ fn requested_by(w: &World, project: &str, host: &str) -> Option<String> {
         .find(|s| !s.aside && s.project == project && s.refusals.events.iter().any(|e| e.host == host))?;
     let run = w.runs.iter().find(|r| r.id == source.run)?;
     match w.project(project).and_then(|p| p.find_task(&run.task)).filter(|_| !run.task.is_empty()) {
-        Some(task) => Some(format!("Task “{}”", task.title)),
+        Some(task) => Some(format!("Task \"{}\"", task.title)),
         None => Some(run.title.clone()).filter(|t| !t.is_empty()),
     }
 }
@@ -2052,10 +2052,10 @@ pub fn blocked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
     match info.as_deref() {
         None => body = body.child(div().mt(px(theme::SPACE_16)).child(scramble_rows(3, 70, 28.))),
         Some(b) if !b.host.is_empty() && !b.host.eq_ignore_ascii_case(&host) => {
-            body = body.child(div().mt(px(theme::SPACE_16)).flex().flex_col().child(notice(Tone::Warn, "This record belongs to another host", "Reopen this request.")));
+            body = body.child(div().mt(px(theme::SPACE_16)).flex().flex_col().child(notice(Tone::Warn, "This record belongs to another site", "Reopen this request.")));
         }
         Some(b) if b.unrecorded => {
-            body = body.child(empty_state("network", crate::ui::blocked::NOTHING_RECORDED, crate::ui::blocked::NOTHING_RECORDED_DETAIL))
+            body = body.child(empty_state("network", crate::ui::blocked::NOTHING_RECORDED, ""))
         }
         Some(b) if !b.failed.is_empty() => {
             body = body.child(div().mt(px(theme::SPACE_16)).flex().flex_col().child(notice(Tone::Fail, "co:op could not read the record", b.failed.clone())))
@@ -2262,7 +2262,7 @@ pub fn blocked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
                     }
                     if let Some(edit) = &b.edit {
                         let (label, why) = if edit.digest.is_empty() {
-                            ("Review access", "Opens co:op's approval, which lists every rule waiting for approval.")
+                            ("Review access", "Opens the access review with every rule that waits for approval.")
                         } else {
                             ("Allow", "Adds the rule to the project file and opens its approval. Nothing is allowed until you approve it.")
                         };
@@ -2305,7 +2305,7 @@ pub fn blocked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
                 Some(("Blocked", theme::danger())),
                 Some(div().child(project.clone())),
                 div().font_family(MONO).child(host),
-                icon_button("close-blocked", "x", "Closes the blocked host").on_click(cx.listener(|this, _, _, cx| this.close_blocked(cx))),
+                icon_button("close-blocked", "x", "Closes the panel").on_click(cx.listener(|this, _, _, cx| this.close_blocked(cx))),
             ))
             .child(body.scrolled(&shell.scroll("blocked-body")))
             .when(info.as_ref().is_some_and(|b| b.fix.is_some()), |d| d.child(foot)),
@@ -2467,11 +2467,11 @@ pub fn record_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option
                     .pb(px(theme::SPACE_20))
                     .when(failed, |d| d.child(empty_state("x-circle", "Could not read this network record", "co:op is trying again.")))
                     .when(!failed, |d| {
-                        d.child(section("Hosts", hosts.len()))
+                        d.child(section("Sites", hosts.len()))
                             .child(if !loaded {
                                 waiting(4, 10)
                             } else if hosts.is_empty() {
-                                panel().bg(theme::bg()).child(empty_state("network", "No recorded hosts", ""))
+                                panel().bg(theme::bg()).child(empty_state("network", "No sites recorded", ""))
                             } else {
                                 panel()
                                     .bg(theme::bg())
@@ -2544,9 +2544,9 @@ mod tests {
         // A name under a known site is not that site.
         assert_eq!(site_words("evil.registry.npmjs.org"), UNKNOWN_SITE);
         assert_eq!(site_words("registry.npmjs.org.evil.net"), UNKNOWN_SITE);
-        assert_eq!(blocked_detail("files.example.net", 1, true), "Unknown site: allow it only if you expected it · 1 recorded attempt");
-        assert_eq!(blocked_title("pypi.org", None, Some("Add a date picker")), "A box working on “Add a date picker” asked for pypi.org");
-        assert_eq!(blocked_title("pypi.org", Some("calendar"), None), "A box of fork calendar asked for pypi.org");
+        assert_eq!(blocked_detail("files.example.net", 1, true), "Unknown site. Allow it only if you expected it · 1 recorded try");
+        assert_eq!(blocked_title("pypi.org", None, Some("Add a date picker")), "A box working on \"Add a date picker\" asked for pypi.org");
+        assert_eq!(blocked_title("pypi.org", Some("calendar"), None), "A box in fork calendar asked for pypi.org");
 
         let yaml = "  - to: {domain: \"registry.yarnpkg.com\"}\n    protocol: tls\n    ports: [443]\n";
         assert_eq!(rule_words("orbit-web", "registry.yarnpkg.com", yaml), "Allow orbit-web to reach registry.yarnpkg.com (secure web, port 443)");
@@ -2829,11 +2829,11 @@ mod tests {
     fn an_unreadable_destination_is_an_attempt_but_no_host_row() {
         use crate::model::Refused;
         let named = Refused { host: "pypi.org".into(), ..Default::default() };
-        let unread = Refused { host: "Unknown destination".into(), unnamed: true, ..Default::default() };
+        let unread = Refused { host: "Unknown site".into(), unnamed: true, ..Default::default() };
         let source = NetSource { project: "api".into(), refusals: Refusals { events: vec![named, unread.clone(), unread], ..Default::default() }, ..Default::default() };
         let net = Net {
             sources: vec![source],
-            dests: vec![reached_host("pypi.org", Verdict::Blocked, false).dest, reached_host("Unknown destination", Verdict::Blocked, false).dest],
+            dests: vec![reached_host("pypi.org", Verdict::Blocked, false).dest, reached_host("Unknown site", Verdict::Blocked, false).dest],
             links: (0..2).map(|dst| Link { src: 0, dst, conns: 1, ..Default::default() }).collect(),
             ..Default::default()
         };

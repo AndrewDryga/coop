@@ -271,10 +271,10 @@ pub fn toggle_group(plan: &Plan, unfolded: &mut std::collections::BTreeSet<setup
 pub const PROMPT_COPIED: Duration = Duration::from_secs(2);
 
 /// Why a fix stopped at a build the person stopped.
-const BUILD_STOPPED: &str = "You stopped the build. Some files were already changed. Try again builds it again.";
+const BUILD_STOPPED: &str = "You stopped the build after some files were changed.";
 
 /// Why a fix stopped at a build that failed.
-const BUILD_FAILED: &str = "The files were changed. The build's output says why it stopped. Try again builds it again.";
+const BUILD_FAILED: &str = "The files were changed. The build's output says why it stopped.";
 
 /// A fix at the stage a screenshot names: the changes for a yes, a rebuild, or a failed build.
 #[cfg(feature = "shots")]
@@ -468,7 +468,7 @@ impl Setup {
         let change = preview.change().cloned().ok_or("co:op has no change for AGENTS.md now.")?;
         let chosen = Choices { add_instructions: true, ..self.choices.clone() };
         if preview.choices != chosen {
-            return Err("The choices changed since the change was read, so it was read again. Look at it before you accept it.");
+            return Err("The choices changed, so co:op read the change again. Look at it before you accept it.");
         }
         let plan = self.instructions_preview.take().and_then(|p| p.plan);
         // A plan asked for before this one is older than the change accepted here.
@@ -510,7 +510,7 @@ impl Setup {
             // Coop will not write the pins: it names why, as a notice, where it can.
             let why = plan.notices.iter().find(|(title, _)| title.starts_with("Agents cannot build")).map(|(_, why)| why.clone());
             let why = why.unwrap_or_else(|| {
-                "co:op adds no line to .tool-versions for these tools now. Check again, then add them by hand.".into()
+                "Add them to .tool-versions by hand, then check again.".into()
             });
             fix.plan = Some(plan);
             return fix.fail("co:op cannot add these tools by itself", why);
@@ -1175,7 +1175,7 @@ impl Shell {
             }
             if stage == "building" {
                 let lines = ["#5 [stage-1  1/21] FROM docker.io/library/node:26-trixie-slim", "#9 [stage-1  8/21] RUN apt-get install"];
-                s.base = Some(Console::canned("Build the sandbox", &lines));
+                s.base = Some(Console::canned("Build the client image", &lines));
                 s.base_started = true;
                 s.base_at = std::time::Instant::now().checked_sub(Duration::from_secs(190));
             }
@@ -1468,7 +1468,7 @@ impl Shell {
                 s.committing = false;
                 match done {
                     Ok(setup::Committed::Done(n)) => {
-                        this.say(format!("Committed {n} setup file{} as “Set up Coop”.", if n == 1 { "" } else { "s" }), cx); // name: the commit subject coop writes
+                        this.say(format!("Committed {n} setup file{} as \"Set up Coop\".", if n == 1 { "" } else { "s" }), cx); // name: the commit subject coop writes
                         this.setup_replan(cx);
                     }
                     Ok(setup::Committed::Stale) => {
@@ -1563,7 +1563,7 @@ impl Shell {
                         }
                         _ => {
                             if let Some(fix) = s.fix.as_mut() {
-                                fix.fail("The sandbox was not rebuilt", "The files were changed. co:op names no build for this project.");
+                                fix.fail("The sandbox was not rebuilt", "The files were changed, but co:op did not say how to build this project.");
                             }
                         }
                     }
@@ -1589,7 +1589,7 @@ impl Shell {
         let Some(fix) = s.fix.as_mut().filter(builds) else { return };
         (fix.stage, fix.note, fix.retry_build) = (FixStage::Building, None, false);
         if base {
-            fix.fail("The sandbox was not rebuilt", "co:op's own image is being built. Try again when it is done.");
+            fix.fail("The sandbox was not rebuilt", "co:op's client image is being built. Try again when it is done.");
             fix.retry_build = true;
             return cx.notify();
         }
@@ -1658,7 +1658,7 @@ impl Shell {
                 match done {
                     Ok(setup::Committed::Done(_)) => {
                         s.tool_versions_preview = None;
-                        this.say("Committed .tool-versions as “Add .tool-versions”. A fork's box can be built now.", cx);
+                        this.say("Committed .tool-versions as \"Add .tool-versions\". A fork's box can be built now.", cx);
                         this.setup_replan(cx);
                     }
                     Ok(setup::Committed::Stale) => {
@@ -1789,7 +1789,7 @@ impl Shell {
     pub fn setup_apply(&mut self, review: Option<&SetupReview>, cx: &mut Context<Self>) {
         let Some(s) = self.setup.as_mut() else { return };
         if review.is_some() && review != s.review_action().as_ref() {
-            return self.say("Setup changed. Review the current files and build before continuing.", cx);
+            return self.say("The setup changed. Look at the files and the build again.", cx);
         }
         let Some(plan) = s.plan.as_ref().filter(|p| {
             s.reviewing
@@ -2001,7 +2001,7 @@ impl Shell {
         let finished: Vec<Arc<Console>> = self
             .consoles
             .iter()
-            .filter(|c| c.label == "Build the sandbox" && c.text.lock().unwrap_or_else(|e| e.into_inner()).exit == Some(0))
+            .filter(|c| c.label == "Build the client image" && c.text.lock().unwrap_or_else(|e| e.into_inner()).exit == Some(0))
             .cloned()
             .collect();
         for console in &finished {
@@ -2010,7 +2010,7 @@ impl Shell {
         let home = std::env::var("HOME").unwrap_or_default();
         let words: &[&str] = if network { &["coop", "net", "setup"] } else { &["coop", "build", "--egress", "open"] };
         let argv: Vec<String> = words.iter().map(|w| w.to_string()).collect();
-        let started = self.start_console("Build the sandbox", &home, &argv, false, cx);
+        let started = self.start_console("Build the client image", &home, &argv, false, cx);
         if let Some(console) = &started {
             console.asks_nothing.store(true, Ordering::Relaxed);
         }
@@ -2028,7 +2028,7 @@ impl Shell {
     /// Opens the output of the box image's build.
     pub fn setup_show_build(&mut self, cx: &mut Context<Self>) {
         if let Some(console) = self.setup.as_ref().and_then(|s| s.base.clone()).or_else(|| {
-            self.consoles.iter().rev().find(|c| c.label == "Build the sandbox").cloned()
+            self.consoles.iter().rev().find(|c| c.label == "Build the client image").cloned()
         }) {
             self.show_console(console, cx);
         }
@@ -2073,7 +2073,7 @@ impl Shell {
 
     /// The name the Stop of a setup build is armed under.
     pub fn setup_stop_key(image: bool) -> String {
-        format!("setup-stop:{}", if image { "image" } else { "sandbox" })
+        format!("setup-stop:{}", if image { "image" } else { "project" })
     }
 
     /// Stops the long build of a setup line: the box image's (`image`) or the project sandbox's,
@@ -2087,7 +2087,7 @@ impl Shell {
         self.delete_armed = None;
         let Some(console) = self.setup.as_mut().and_then(|s| s.stop_build(image)) else { return };
         console.stop();
-        self.say(if image { "Stopped the sandbox image build" } else { "Stopped the sandbox build" }, cx);
+        self.say(if image { "Stopped the client image build" } else { "Stopped the sandbox build" }, cx);
     }
 
     /// Opens the output of the project's sandbox build.
@@ -2114,7 +2114,7 @@ impl Shell {
         let finished: Vec<Arc<Console>> = self
             .consoles
             .iter()
-            .filter(|c| c.label == "Build the sandbox" || (c.label == "Prepare the sandbox" && c.dir == s.dir))
+            .filter(|c| c.label == "Build the client image" || (c.label == "Prepare the sandbox" && c.dir == s.dir))
             .filter(|c| c.text.lock().unwrap_or_else(|e| e.into_inner()).exit == Some(0))
             .cloned()
             .collect();
@@ -2186,13 +2186,13 @@ impl Shell {
     pub fn install_command(&mut self, cx: &mut Context<Self>) {
         use crate::shelltool::{self, Installed};
         let Some(own) = live::bundle_dir().map(|d| d.join("coop")).filter(|p| p.is_file()) else {
-            self.warn("This build of the app carries no coop of its own, so there is nothing to link.", cx);
+            self.warn("This build of the app has no coop command to install.", cx);
             return;
         };
         // An app run from its disk image, or one macOS runs from a hidden copy because it was
         // never moved, is at a path that is gone after an eject or a restart.
         if own.starts_with("/Volumes") || own.components().any(|c| c.as_os_str() == "AppTranslocation") {
-            self.warn("Move the app to the Applications folder and open it from there first. The command would point at a place that goes away.", cx);
+            self.warn("The app runs from a temporary place. Move it to the Applications folder, open it from there, and try again.", cx);
             return;
         }
         cx.spawn(async move |this, cx| {
@@ -2205,8 +2205,8 @@ impl Shell {
                 .await;
             let _ = this.update(cx, |this, cx| match done {
                 Installed::Linked { at, on_path: true } => this.say(format!("The coop command is installed at {}. A new terminal window has it.", tilde(&at)), cx),
-                Installed::Linked { at, on_path: false } => this.warn(format!("Linked coop at {}, but a new terminal could not find this app's command.", tilde(&at)), cx),
-                Installed::Foreign { at } => this.warn(format!("Another coop is installed at {}. It was left as it is: remove it first to use this app's coop in a terminal.", tilde(&at)), cx),
+                Installed::Linked { at, on_path: false } => this.warn(format!("Installed coop at {}, but a new terminal could not find it.", tilde(&at)), cx),
+                Installed::Foreign { at } => this.warn(format!("Another coop is installed at {}, so it was left as it is. Remove it, then try again.", tilde(&at)), cx),
                 Installed::Failed { at, why } => this.warn(format!("Could not install the coop command at {}: {why}", tilde(&at)), cx),
             });
         })
@@ -2303,7 +2303,7 @@ impl Found {
     pub fn refusal(self) -> Option<&'static str> {
         match self {
             Found::Free | Found::Empty => None,
-            Found::Holds => Some("A folder with this name is there and holds files. Open it instead, or choose another name."),
+            Found::Holds => Some("A folder with this name already exists and has files. Open it instead, or choose another name."),
             Found::Other => Some("Something that is not a folder has this name there. Choose another name."),
         }
     }
@@ -2317,16 +2317,16 @@ pub fn new_folder(parent: Option<&str>, name: &str) -> Result<std::path::PathBuf
         return Err("Type the project's name.");
     }
     if name.contains(['/', '\\', ':']) {
-        return Err("A name cannot hold / or \\ or :. It is one folder's name.");
+        return Err("A name cannot contain / or \\ or :.");
     }
     if name == "." || name.contains("..") {
-        return Err("A name cannot be . or hold two dots in a row.");
+        return Err("A name cannot be . or contain two dots in a row.");
     }
     if name.starts_with('-') {
         return Err("A name cannot start with -.");
     }
     if name.chars().any(char::is_control) {
-        return Err("A name cannot hold a line break or a tab.");
+        return Err("A name cannot contain a line break or a tab.");
     }
     if name.len() > 255 {
         return Err("The name is longer than a folder name can be.");
@@ -2369,9 +2369,9 @@ impl NewProject {
     pub fn refusal(&self, cx: &gpui::App) -> Option<&'static str> {
         match self.target(cx) {
             Err(why) => Some(why),
-            Ok(_) if self.cloning.is_some() => Some("The copy is running."),
+            Ok(_) if self.cloning.is_some() => Some("The clone is running. Stop it, or wait for it to end."),
             // A copy goes into a folder it makes, so it can remove that folder if it stops.
-            Ok((_, Found::Empty)) if self.url.is_some() => Some("An empty folder with this name is there. Choose another name, or open it."),
+            Ok((_, Found::Empty)) if self.url.is_some() => Some("An empty folder with this name already exists. Open it, or choose another name."),
             Ok((_, found)) => found.refusal(),
         }
     }
@@ -2394,7 +2394,7 @@ impl Shell {
             return self.say(format!("Finish setting up {} first.", open.name), cx);
         }
         if self.new_project.as_ref().is_some_and(|f| f.cloning.is_some()) {
-            return self.say("A copy is running. Stop it first.", cx);
+            return self.say("A clone is running. Stop it first.", cx);
         }
         let hint = if clone { "Optional. The repository's own name if left empty" } else { "Name, such as my-app" };
         let name = cx.new(|cx| crate::input::TextInput::new(hint, cx).bare());
@@ -2427,7 +2427,7 @@ impl Shell {
         let Ok((path, _)) = form.target(cx) else { return };
         let shown = path.to_string_lossy().into_owned();
         if self.mode == Mode::Demo {
-            return self.say(format!("Simulated: on this Mac co:op copies the repository into {shown} and opens its setup."), cx);
+            return self.say(format!("Simulated: on this Mac co:op clones the repository into {shown} and opens its setup."), cx);
         }
         let made = match live::Made::folder(&path) {
             Ok(made) => made,
@@ -2863,7 +2863,7 @@ mod tests {
         let mut s = Setup::new(Plan::default(), Choices::default(), 1);
         assert!(s.stop_build(true).is_none() && s.stop_build(false).is_none());
         assert!(!s.base_stopped && !s.prepare_stopped && !s.base_failed && !s.prepare_failed);
-        s.base = Some(Console::canned("Build the sandbox", &[]));
+        s.base = Some(Console::canned("Build the client image", &[]));
         s.base_at = Some(std::time::Instant::now());
         assert!(s.stop_build(true).is_some());
         assert!(s.base.is_none() && s.base_failed && s.base_stopped && s.base_at.is_none());

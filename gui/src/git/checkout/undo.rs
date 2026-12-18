@@ -133,7 +133,7 @@ pub fn assess(dir: &str, snapshot: &Snapshot, items: &mut [Undo]) {
     for item in items {
         let info = &item.info;
         item.blocked = if expired(info.at) {
-            Some("Expired".into())
+            Some("Older than 7 days".into())
         } else if item.folder.join("restoring").exists() {
             Some("Restore interrupted".into())
         } else if info.branch != snapshot.branch {
@@ -148,7 +148,7 @@ pub fn assess(dir: &str, snapshot: &Snapshot, items: &mut [Undo]) {
             info.files.iter().find_map(|(f, after)| {
                 let path = f.path.as_str();
                 if !safe_path(path) || !f.selectable() {
-                    return Some("Unavailable".into());
+                    return Some("Cannot restore this file".into());
                 }
                 let current = hashes.entry((path.to_owned(), *after == [0; 32])).or_insert_with(|| {
                     files
@@ -352,7 +352,7 @@ pub(in crate::git) fn restore_selection(dir: &str, undo: &Undo) -> Result<()> {
     ensure_no_operation(git)?;
     let folder = &undo.folder;
     let lock = git.join("index.lock");
-    let mut locked = fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&lock).context("The Git index is busy.")?;
+    let mut locked = fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&lock).context("The Git index is busy. Try again.")?;
     let mut published = false;
     let result = (|| -> Result<()> {
         let info = receipt(folder).context("This discard is no longer available.")?;

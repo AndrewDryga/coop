@@ -17,6 +17,7 @@ define it where a page first uses it, and use it the same way after that.
 |---|---|
 | co:op (in every sentence, also at the start of one; a quoted CLI message stays as the CLI printed it) | Coop, Co:op, COOP |
 | the box | the sandbox container, the VM |
+| sandbox (what co:op builds for a project: the image its boxes start from); the box (one running copy) | project image, sandbox image, sandbox container |
 | target, written `<agent>[:<model>][/<effort>][+fast][@<account>]` | spec, selector, agent string, `provider[:model]` |
 | account (the sign-in you label `work` or `personal`) | profile |
 | credentials (the keys and tokens co:op keeps for an account) | secrets (those are the project's), auth material |
@@ -69,6 +70,11 @@ client image) and four notations for a target.
   sentence that starts with lower-case "coop <verb>"; a line opts out with `// name:` and why.
 
 ## Changelog
+- 2026-12-18 — the owner's term for what setup builds is "sandbox"; "the box" is one running copy
+  (task 2026-12-18-rewrite-the-desktop-app-s-texts-in-simple-englis). The desktop app's setup
+  pages keep "sandbox" and "co:op's client image"; the gui test
+  `the_apps_text_keeps_to_its_words` fails on "project image", "sandbox image" and "Internet
+  access" (the setting is "Network access"). Swept `gui/src`: none left outside a `// words:` line.
 - 2026-12-18 — the owner's correction: the app writes co:op, never Coop (task
   2026-12-18-write-the-app-s-name-the-same-way-in-every-sente, reopened). Swept the string
   literals in `gui/src`: 228 "Coop" became "co:op" (sentences, tests and self-test checks that pin

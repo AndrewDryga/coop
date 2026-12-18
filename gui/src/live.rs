@@ -232,7 +232,7 @@ fn remote_git_within(dir: &str, args: &[&str], limit: Duration) -> Result<(), (S
         keys => {
             let it = if keys.len() == 1 { "it" } else { "them" };
             let why = why.trim_end_matches('.');
-            format!("{why}. This repository sets {}, which the app does not use; set {it} in your global Git config", keys.join(", "))
+            format!("{why}. co:op does not use {} from this repository's settings. Set {it} in your global Git config.", keys.join(", "))
         }
     };
     Err((why, all))
@@ -296,7 +296,7 @@ pub fn clone_failure(all: &str) -> CloneFailure {
         );
     }
     if has(&["already exists and is not an empty directory"]) {
-        return fail("The folder is there already", "Choose another name.", false);
+        return fail("The folder already exists", "Choose another name.", false);
     }
     if has(&["No space left on device"]) {
         return fail("The disk is full", "Free some space, then try again.", false);
@@ -382,7 +382,7 @@ pub fn clone_repo(url: &str, into: &Path, made: Made, progress: &Mutex<String>, 
     match status {
         Some(status) if status.success() => Ok(()),
         Some(_) => failed(clone_failure(&all)),
-        None => failed(CloneFailure { title: "You stopped the copy", why: "The folder it had started is removed.".into(), access: false }),
+        None => failed(CloneFailure { title: "You stopped the copy", why: "The partly cloned folder was removed.".into(), access: false }),
     }
 }
 
@@ -649,11 +649,11 @@ pub fn push_status_problem(notes: &mut Vec<String>, project: &str, problem: &str
             return;
         }
         let message = if why.contains("permission denied") {
-            "co:op can’t access the container runtime. Check its permissions."
+            "co:op cannot access the container runtime. Check its permissions."
         } else if why.contains("deadline exceeded") {
             "The container runtime is slow to respond. Retrying…"
         } else {
-            "Container status is temporarily unavailable. Retrying…"
+            "Container status is unavailable. Retrying…"
         };
         if !notes.iter().any(|line| line == message) {
             notes.push(message.into());
@@ -681,8 +681,7 @@ pub fn plain_problem(project: &str, problem: &str) -> String {
             let id = execution.trim_start_matches("execution ");
             if let Some(task) = why.strip_prefix("no task in the queue matches ") {
                 format!(
-                    "{project} · A box is working on task {task}, and the queue does not hold that task. It was moved or removed while \
-                     the box ran. No task was changed. See the queue with coop tasks in the project. (execution {id})"
+                    "{project} · A box is working on task {task}, and the queue does not hold that task. It was moved or removed while the box ran. No task was changed. (execution {id})"
                 )
             } else if let Some((n, task)) = why.split_once(" tasks in the queue match ") {
                 format!(
@@ -994,7 +993,7 @@ fn project_needs(parts: &Parts) -> Vec<Need> {
                 project: p.project.name.clone(),
                 detail: build.reason.clone(),
                 since: None,
-                action: if build.refused { "Show folder" } else { "Build box" },
+                action: if build.refused { "Show the folder" } else { "Build box" },
                 argv: if build.refused { Vec::new() } else { build.command.clone() },
                 task: None,
                 fork: None,
@@ -1030,7 +1029,7 @@ fn project_needs(parts: &Parts) -> Vec<Need> {
                 title: "Commits wait for your signature".into(),
                 project: p.project.name.clone(),
                 // Coop does not record where a commit was made, so this claims no origin.
-                detail: "Not signed yet. Commits made in a box arrive unsigned".into(),
+                detail: "Commits made in a box arrive unsigned".into(),
                 since: None,
                 action: "Sign",
                 argv: words("coop sign"),
@@ -3004,7 +3003,7 @@ fn parse_refusal(d: &Value) -> Refused {
         ) {
             "Local gateway".into()
         } else {
-            "Unknown destination".into()
+            "Unknown site".into()
         };
     }
     Refused { name, host, unnamed, kind, reason, port, at: time_of(d, "at") }
@@ -3200,7 +3199,7 @@ fn network_loop(live: Arc<Live>) {
                 });
             } else {
                 live.update_aux(|parts| {
-                    parts.note("coop", Some(damaged().unwrap_or_else(|| "co:op did not answer. Is it installed and on your PATH?".into())))
+                    parts.note("coop", Some(damaged().unwrap_or_else(|| "co:op did not answer. Check that the coop command is installed and on your PATH.".into())))
                 });
             }
             listed_at = Some(Instant::now());
@@ -3537,7 +3536,7 @@ fn accounts_loop(live: Arc<Live>) {
                 parts.providers = merged;
                 parts.note(
                     "credentials",
-                    partial.then(|| "Some sign-in details are unavailable. Keeping the last known accounts for those providers.".into()),
+                    partial.then(|| "Some sign-in details could not be read. Any accounts shown are from the last successful read.".into()),
                 );
             });
         } else {
@@ -4529,7 +4528,7 @@ impl Spend {
             (n, _) if n > 1 => format!("{} requests have no known price", fmt_count(n)),
             (_, 1) => "1 account has no history".to_string(),
             (_, n) if n > 1 => format!("{n} accounts have no history"),
-            _ => "Some history was cut short".to_string(),
+            _ => "Some history is missing".to_string(),
         }
     }
 }
@@ -4615,7 +4614,7 @@ fn parse_usage(out: &str) -> (Vec<Provider>, Option<String>, String) {
                 Some(at) => format!("{n} · {} {}", if n == 1 { "expires" } else { "first expires" }, fmt_when(at)),
                 None => n.to_string(),
             };
-            account.facts.push(("Banked resets".into(), said));
+            account.facts.push(("Saved resets".into(), said));
         }
         for limit in list(row, "limits") {
             let used = limit.get("used_percent").and_then(Value::as_f64).map(|u| u as f32);
@@ -4689,7 +4688,7 @@ fn policy_from(v: &Value) -> Policy {
     let services = text(v, "services_need_rules");
     if policy.attention.is_empty() && !services.is_empty() {
         policy.services_need_rules = true;
-        policy.attention = "Services need network rules. No box starts until each service it uses has a rule you approved".into();
+        policy.attention = "Services need network rules. No box starts until you approve a rule for each service it uses".into();
     }
     policy.missing_files = list(v, "services_missing_files")
         .iter()
@@ -4856,7 +4855,7 @@ fn document(path: &str, v: Value) -> Option<Document> {
         }
         (p.project.queues, p.project.queue_forks) = destination;
         p.project.task_warning = if unavailable {
-            Some("Tasks unavailable. Any cards shown are from the previous read.".into())
+            Some("Tasks unavailable. Any cards shown are from the last successful read.".into())
         } else if missing > 0 {
             Some(format!(
                 "{missing} {} unavailable. Counts only include queues co:op could read.",
@@ -5171,7 +5170,7 @@ fn follow_all(live: Arc<Live>) {
             let _ = child.kill();
             let _ = child.wait();
         }
-        live.update_aux(|parts| parts.note("projects", Some("Project updates interrupted. Retrying coop status…".into())));
+        live.update_aux(|parts| parts.note("projects", Some("Project updates stopped. Retrying…".into())));
         std::thread::sleep(Duration::from_secs(3));
     }
 }
@@ -5182,7 +5181,7 @@ fn status_interrupted(live: &Live, path: &str) {
     live.update(|parts| {
         let Some(p) = parts.projects.iter_mut().find(|p| p.project.path == path) else { return };
         let project = &mut p.project;
-        let warning = "Status unavailable. Retrying automatically. Any cards shown are from the previous read.";
+        let warning = "Status unavailable. Trying again. Any cards shown are from the last successful read.";
         if project.task_warning.as_deref() != Some(warning) {
             project.task_warning = Some(warning.into());
             project.status_problems.push(warning.into());
@@ -6067,7 +6066,7 @@ pub fn commit_show(dir: &str, sha: &str) -> (String, String) {
     let mut body = commit_body(body);
     // The readers download nothing, so a partial clone's missing file ends the diff.
     if failed && crate::git::partial_clone(dir) {
-        let note = "Some of this commit's files are not on this Mac: the project is a partial clone, and the app downloads nothing.";
+        let note = "Some of this commit's files are not on this Mac. The project is a partial clone, and co:op downloads nothing.";
         body = if body.is_empty() { note.to_string() } else { format!("{body}\n\n{note}") };
     }
     if failed && body.is_empty() {
@@ -6282,7 +6281,7 @@ mod tests {
                 false,
             );
         }
-        assert_eq!(notes, ["Container status is temporarily unavailable. Retrying…"]);
+        assert_eq!(notes, ["Container status is unavailable. Retrying…"]);
         push_status_problem(&mut notes, "ignored", "containers: deadline exceeded", true);
         push_status_problem(&mut notes, "coop", "tasks: unreadable", true);
         assert_eq!(notes.len(), 2);
@@ -8015,7 +8014,7 @@ mod tests {
         publish(&mut parts, &mut w, Change::Auxiliary);
         assert_eq!(disk(&w), ["This Mac is low on disk space: 9 GB free"]);
         let need = w.needs.iter().find(|n| n.kind == NeedKind::Disk).unwrap();
-        assert_eq!((need.detail.as_str(), need.action, need.argv.is_empty()), ("Agents stop when it fills", "Open storage settings", true));
+        assert_eq!((need.detail.as_str(), need.action, need.argv.is_empty()), ("Agents stop when the disk is full", "Open storage settings", true));
         // At the mark it is enough; space that was not read yet says nothing.
         for free in [Some(LOW_DISK_BYTES), Some(LOW_DISK_BYTES * 8), None] {
             parts.free_disk = free;
@@ -8124,7 +8123,7 @@ mod tests {
         status["queues"] = json!([]);
         status["problems"] = json!(["tasks: offline"]);
         assert!(apply_status(&live, path, &status.to_string(), false));
-        assert!(snapshot().loaded && snapshot().task_warning.unwrap().contains("previous"));
+        assert!(snapshot().loaded && snapshot().task_warning.unwrap().contains("last successful read"));
         status["problems"] = json!([]);
         status["queues"] = json!([{"counts":{"todo":3,"done":48}}]);
         status["generated_at"] = json!("2026-12-12T18:01:03.9Z");

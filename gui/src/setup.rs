@@ -230,7 +230,7 @@ impl Purpose {
             Purpose::Instructions => "What each agent reads before it works, and the skills it can use.",
             Purpose::Check => "Checks the changes before each commit is made.",
             Purpose::Tasks => "Where the tasks agents work on are kept, one folder each.",
-            Purpose::Sandbox => "The languages and tools the sandbox installs for this project.",
+            Purpose::Sandbox => "The languages and tools the sandbox installs.",
             Purpose::Settings => "How co:op runs agents here, and the files Git leaves out.",
         }
     }
@@ -591,7 +591,7 @@ pub fn apply(dir: &str, digest: &str, choices: &Choices, commit_changes: bool) -
     if v["stale"].as_bool() == Some(true) {
         return parse_plan(&v["plan"])
             .map(|p| Applied::Stale(Box::new(p)))
-            .ok_or_else(|| "The project changed, and co:op printed no new plan.".to_string());
+            .ok_or_else(|| "The project changed, and co:op printed no new plan. Try again.".to_string());
     }
     if v["applied"].as_bool() != Some(true) {
         return Err("co:op did not set the project up and gave no reason.".into());

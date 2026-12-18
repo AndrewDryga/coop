@@ -4217,8 +4217,8 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         alone && card.as_ref().is_some_and(|c| c.shipped.first().is_some_and(|s| s.starts_with("On main since "))),
     );
     check(
-        "a fork's commit that has not landed is a ring whose tooltip names the fork",
-        waits.as_ref().is_some_and(|c| c.shipped.first().is_some_and(|s| s.starts_with("In fork ") && s.ends_with(", not landed"))),
+        "a fork's commit that is not merged is a ring whose tooltip names the fork",
+        waits.as_ref().is_some_and(|c| c.shipped.first().is_some_and(|s| s.starts_with("In fork ") && s.ends_with(", not merged"))),
     );
     if waits.is_none() { println!("      at {ring:?}"); }
     check(
@@ -6583,7 +6583,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         "the sandbox build shows the step it reached, and a sign-in waits for it",
         building.2 == Some(onboard::Step::Connect) && built == Some(Some((8, 21))) && waits == Some(true),
     );
-    // Stop on the sandbox image's line: the first press asks, the second stops the build.
+    // Stop on the sandbox's line: the first press asks, the second stops the build.
     let stop_pressed = window
         .update(cx, |s, _, cx| {
             s.setup_stop_build(true, cx);
@@ -6646,7 +6646,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     let ready = stage(cx, "ready");
     send(cx, vec![]);
     snap(cx, "setup-ready");
-    check("written files leave the sandbox to prepare, and then the project opens", prepare.2 == Some(onboard::Step::Prepare) && ready.2 == Some(onboard::Step::Open));
+    check("written files leave the sandbox to build, and then the project opens", prepare.2 == Some(onboard::Step::Prepare) && ready.2 == Some(onboard::Step::Open));
     // A second project's setup keeps the rail with the other projects, and Back leaves the page.
     let add = stage(cx, "add");
     send(cx, vec![]);

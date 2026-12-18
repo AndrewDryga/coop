@@ -24,7 +24,7 @@ mod selection;
 
 pub(crate) const TITLE: &str = "Uncommitted changes";
 pub(super) const DISCARDED: &str = "Discarded changes";
-pub(super) const RECOVERY_HINT: &str = "View and restore files and hunks discarded in the last 7 days";
+pub(super) const RECOVERY_HINT: &str = "Shows what you discarded in the last 7 days, to restore it";
 
 #[derive(Clone, PartialEq)]
 struct ForkTarget {
@@ -527,7 +527,7 @@ impl Shell {
             Mode::Demo => String::new(),
             Mode::Live => match self.project_path(project) {
                 Some(path) => path,
-                None => return self.warn("Checkout unavailable.", cx),
+                None => return self.warn("That project's folder is not here any more.", cx),
             },
         };
         self.open_checkout_at(project, dir, None, cx);
@@ -758,7 +758,7 @@ impl Shell {
                     } else if let Some(history::Target::Saved(undo)) = restore {
                         checkout::undo::restore(&dir, &undo).map(|_| None)
                     } else {
-                        anyhow::bail!("There is no discard to undo.")
+                        anyhow::bail!("There is nothing to restore.")
                     }
                 })
                 .await;
@@ -1108,7 +1108,7 @@ fn actions(shell: &Shell, r: &Review, w: &World, cx: &mut Context<Shell>) -> Div
     } else if w.project(&r.project).is_some_and(|p| p.background_loop == Some(true))
         || w.runs.iter().any(|run| run.project == r.project && run.kind == RunKind::Loop)
     {
-        return row.child(notice(Tone::Warn, "Loop running", "You can review files while it finishes.").flex_1());
+        return row.child(notice(Tone::Warn, "Loop running", "Wait for the loop to finish before committing.").flex_1());
     }
     let disabled = r.loading || r.checked.is_empty() || shell.op_running() || shell.pulling.contains(&r.project);
     composer::card(shell, r, w, disabled, cx)
@@ -1138,7 +1138,7 @@ pub fn render(shell: &Shell, r: &Review, w: &World, cx: &mut Context<Shell>) -> 
                         shell.loading_state("Reading changes…")
                     } else {
                         let seconds = r.return_in.filter(|_| r.can_return(cx) && shell.run_menu.is_none());
-                        empty_state("file", "No uncommitted changes", "New edits will appear here automatically.").pb(px(theme::SPACE_8)).when(
+                        empty_state("file", "No uncommitted changes", "").pb(px(theme::SPACE_8)).when(
                             r.fork.is_none() && !shell.checkout_writing,
                             |d| {
                                 d.child(

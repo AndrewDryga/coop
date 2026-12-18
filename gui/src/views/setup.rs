@@ -45,7 +45,7 @@ fn welcome(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                 .line_height(px(34.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(theme::text())
-                .child("Run coding agents in parallel, each in its own sandbox."),
+                .child("Run coding agents in parallel, each in its own box."),
         )
         .child(
             div()
@@ -75,7 +75,7 @@ fn welcome(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                 )
                 .child(
                     HERO.button("welcome-clone", "Clone from a URL", false)
-                        .tooltip(tip("Copies a repository from an https or ssh address into a new folder, and sets it up."))
+                        .tooltip(tip("Clones a repository from an https or ssh address into a new folder, and sets it up."))
                         .on_click(cx.listener(|this, _, _, cx| this.clone_open(cx))),
                 )
                 .child(
@@ -271,7 +271,7 @@ fn git_row(s: &Setup, cx: &mut Context<Shell>) -> Part {
     }
     // A fork's .git/config is its agent's, and a fetch there would run what it names.
     if let Some((name, checkout)) = plan.fork.clone() {
-        let says = format!("This folder is fork {name} of {checkout}. Setup and Git fetches belong in the checkout.");
+        let says = format!("This folder is fork {name} of {checkout}. Run setup and Git fetches in the checkout.");
         return part(
             Mark::Problem,
             says,
@@ -286,8 +286,7 @@ fn git_row(s: &Setup, cx: &mut Context<Shell>) -> Part {
     if plan.offers_fetch() {
         return part(
             Mark::Problem,
-            "The history is incomplete: this checkout is a shallow clone. co:op reads the whole history to check an agent's work, so no task can run here yet. \
-             Setup and writing tasks work.",
+            "This checkout is a shallow clone, so its history is incomplete. co:op needs the whole history to check an agent's work, so no task can run here yet. You can still set up and write tasks.",
             vec![
                 button("setup-git-fetch", "Fetch the full history", false)
                     .tooltip(tip("Runs git fetch --unshallow in this folder and shows its output. Nothing else is changed."))
@@ -404,7 +403,7 @@ fn runtime_row(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Part {
         Runtime::Stopped => match app {
             Some((name, _)) => part(
                 Mark::Problem,
-                format!("{name} is not running. Agents run in containers. This page continues by itself once it is up."),
+                format!("{name} is not running. Agents run in containers. This page continues when it starts."),
                 vec![
                     button("setup-runtime-start", format!("Start {name}"), false)
                         .on_click(cx.listener(|this, _, _, cx| this.setup_start_runtime(cx)))
@@ -414,7 +413,7 @@ fn runtime_row(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Part {
             // No app to open: Docker runs some other way here, or not at all.
             None => part(
                 Mark::Problem,
-                "Docker is not running. Start Docker, or get an app that runs it. This page continues by itself once it is up.",
+                "Docker is not running. Start Docker, or get an app that runs it. This page continues when Docker starts.",
                 get_runtimes(cx),
             ),
         },
@@ -430,7 +429,7 @@ fn runtime_row(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Part {
         ),
         Runtime::Missing => part(
             Mark::Todo,
-            "None was found. Install Apple Container on macOS 26 or later, or open OrbStack or Docker Desktop. This page continues by itself.",
+            "No runtime was found. Install Apple Container on macOS 26 or later, or open OrbStack or Docker Desktop. This page continues by itself.",
             get_runtimes(cx),
         ),
     }
@@ -461,7 +460,7 @@ fn account_row(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Part {
             if waits {
                 return ButtonSize::REGULAR
                     .icon(agent_icon(&agent, RunKind::Run, theme::ICON_SM, theme::text_disabled()))
-                    .idle(id, name, "The sign-in runs in the sandbox, which is being built.")
+                    .idle(id, name, "The sign-in runs in a box. The sandbox is still being built.")
                     .into_any_element();
             }
             let why = match &running {
@@ -481,7 +480,7 @@ fn account_row(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Part {
         .collect();
     if let Some(agent) = &running {
         let detail = format!(
-            "Signing in to {}. Follow the steps in the panel below. Pressing another account stops this sign-in and starts that one.",
+            "Signing in to {}. Follow the steps in the panel below.",
             setup::agent_name(agent)
         );
         return part(Mark::Busy, detail, buttons);
@@ -528,7 +527,7 @@ fn files_row(s: &Setup, cx: &mut Context<Shell>) -> Part {
     }
     let count = |n: usize, word: &str| format!("{n} file{} {word}", if n == 1 { "" } else { "s" });
     let detail = match (new, changed) {
-        (n, 0) => format!("{} to add. Your own files stay as they are.", count(n, "")).replace("  ", " "),
+        (n, 0) => format!("{} to add. Your other files stay as they are.", count(n, "")).replace("  ", " "),
         (0, c) => format!("{} to change.", count(c, "")).replace("  ", " "),
         (n, c) => format!("{} to add and {c} to change. Your other files stay as they are.", count(n, "")).replace("  ", " "),
     };
@@ -584,15 +583,15 @@ fn tools_row(s: &Setup, cx: &mut Context<Shell>) -> Option<Part> {
 /// files to write. `None` when the file is coop's own or already has the section.
 fn instructions_row(shell: &Shell, s: &Setup, cx: &mut Context<Shell>) -> Option<Part> {
     let offer = s.plan.as_ref()?.instructions.as_ref()?;
-    let lacks = "Your AGENTS.md lacks co:op’s instructions. Add its task queue and commit rules after your own.";
+    let lacks = "Your AGENTS.md lacks co:op's instructions. Add its task queue and commit rules after your own.";
     let note = |detail: String| match &s.instructions_note {
         Some(why) => (Mark::Problem, format!("{why}\n{detail}")),
         None => (Mark::Todo, detail),
     };
     if s.choices.add_instructions || offer.selected {
         let detail = match offer.update {
-            true => "AGENTS.md is updated: only co:op’s marked section changes.",
-            false => "AGENTS.md is included: co:op’s instructions follow yours.",
+            true => "AGENTS.md is updated: only co:op's marked section changes.",
+            false => "AGENTS.md is included: co:op's instructions follow yours.",
         };
         let undo = button("setup-keep-instructions", "Keep original", false)
             .tooltip(tip("Takes the change out of the files to write."))
@@ -610,14 +609,14 @@ fn instructions_row(shell: &Shell, s: &Setup, cx: &mut Context<Shell>) -> Option
     let actions = match s.instructions_preview {
         Some(_) => Vec::new(),
         None => vec![
-            button("setup-add-instructions", "Preview changes", false)
+            button("setup-add-instructions", "Preview the change", false)
                 .tooltip(tip("Shows the change to AGENTS.md. Nothing is added to the files to write until you accept it."))
                 .on_click(cx.listener(|this, _, _, cx| this.setup_preview_instructions(cx)))
                 .into_any_element(),
         ],
     };
     let detail = match offer.update {
-        true => "AGENTS.md has an older version of co:op’s section. Preview the latest one. Your own instructions stay as they are.".to_string(),
+        true => "AGENTS.md has an older version of co:op's section. Preview the latest one. Your own instructions stay as they are.".to_string(),
         false => lacks.to_string(),
     };
     let (mark, detail) = note(detail);
@@ -637,7 +636,7 @@ fn instructions_preview(shell: &Shell, p: &crate::onboard::Proposal, cx: &mut Co
         (Some(_), None, None) if p.incomplete() => notice(
             Tone::Warn,
             "The full change is too large to preview",
-            "AGENTS.md will stay unchanged. Copy the section and review it in your editor. Replace the existing marked section if there is one.",
+            "AGENTS.md stays as it is. Copy the section into it yourself, in place of the marked section if it has one.",
         )
         .into_any_element(),
         (Some(_), None, None) => notice(Tone::Warn, "co:op has no change for AGENTS.md now", "The file changed since the page read it.")
@@ -670,7 +669,7 @@ fn instructions_preview(shell: &Shell, p: &crate::onboard::Proposal, cx: &mut Co
 }
 
 /// Why a press that writes, commits or builds waits in a fork's folder: its setup is the checkout's.
-const IN_FORK: &str = "This folder is a fork; set up the checkout.";
+const IN_FORK: &str = "This folder is a fork. Set up its checkout instead.";
 
 fn in_fork(s: &Setup) -> bool {
     s.plan.as_ref().is_some_and(|p| p.fork.is_some())
@@ -703,7 +702,7 @@ fn commit_row(s: &Setup, cx: &mut Context<Shell>) -> Option<Part> {
     let commit = match in_fork(s) {
         true => idle_button("setup-commit-files", "Commit the setup files", IN_FORK).into_any_element(),
         false => button("setup-commit-files", "Commit the setup files", false)
-            .tooltip(tip("One commit named “Set up Coop” with only these files. No commit hook runs. Your other changes stay as they are.")) // name: the commit subject coop writes
+            .tooltip(tip("One commit named \"Set up Coop\" with only these files. No commit hook runs. Your other changes stay as they are.")) // name: the commit subject coop writes
             .on_click(cx.listener(|this, _, _, cx| this.setup_commit_files(cx)))
             .into_any_element(),
     };
@@ -763,14 +762,14 @@ fn next_buttons(which: usize, next: &[setup::NextAction], s: &Setup, w: &World, 
             setup::NextAction::Build => {
                 let why = match () {
                     _ if in_fork(s) => Some(IN_FORK),
-                    _ if stopped => Some("Needs the container runtime to be running."),
-                    _ if s.prepare.is_some() || s.base.is_some() => Some("Waits for the sandbox build that is running."),
+                    _ if stopped => Some("Start the container runtime first."),
+                    _ if s.prepare.is_some() || s.base.is_some() => Some("Wait for the sandbox build to finish."),
                     _ => None,
                 };
                 Some(match why {
                     Some(why) => idle_button(("setup-next-build", which), "Build the sandbox again", why).into_any_element(),
                     None => button(("setup-next-build", which), "Build the sandbox again", false)
-                        .tooltip(tip("Builds the project's sandbox with its current files, then checks the tools in it."))
+                        .tooltip(tip("Builds the sandbox with its current files, then checks the tools in it."))
                         .on_click(cx.listener(|this, _, _, cx| this.setup_prepare(cx)))
                         .into_any_element(),
                 })
@@ -818,9 +817,9 @@ fn fork_box_row(shell: &Shell, s: &Setup, w: &World, cx: &mut Context<Shell>) ->
     let detail = format!("{title}. {said}");
     let next = if offered || command.is_empty() { Vec::new() } else { setup::next_actions(&[command.to_string()]) };
     let actions = match (offered, &s.tool_versions_preview) {
-        (true, None) if in_fork(s) => vec![idle_button("setup-commit-tool-versions", "Save the tool versions", IN_FORK).into_any_element()],
+        (true, None) if in_fork(s) => vec![idle_button("setup-commit-tool-versions", "Commit the tool versions", IN_FORK).into_any_element()],
         (true, None) => vec![
-            button("setup-commit-tool-versions", "Save the tool versions", false)
+            button("setup-commit-tool-versions", "Commit the tool versions", false)
                 .tooltip(tip("Shows the file first. Nothing is committed until you confirm."))
                 .on_click(cx.listener(|this, _, _, cx| this.setup_preview_tool_versions(cx)))
                 .into_any_element(),
@@ -848,13 +847,13 @@ fn fork_box_row(shell: &Shell, s: &Setup, w: &World, cx: &mut Context<Shell>) ->
         return Some(line);
     }
     let commit = match (s.committing_tool_versions, s.planning, s.tool_versions_unseen()) {
-        (true, _, _) => idle_button("setup-confirm-tool-versions", "Saving…", "The commit is being made.").into_any_element(),
+        (true, _, _) => idle_button("setup-confirm-tool-versions", "Committing…", "The commit is being made.").into_any_element(),
         (_, true, _) => {
             idle_button("setup-confirm-tool-versions", "Reading the project…", "co:op is reading the project again.").into_any_element()
         }
-        (_, _, Some(why)) => idle_button("setup-confirm-tool-versions", "Save this file", why).into_any_element(),
-        _ => button("setup-confirm-tool-versions", "Save this file", true)
-            .tooltip(tip("One commit named “Add .tool-versions” with only this file. No commit hook runs."))
+        (_, _, Some(why)) => idle_button("setup-confirm-tool-versions", "Commit this file", why).into_any_element(),
+        _ => button("setup-confirm-tool-versions", "Commit this file", true)
+            .tooltip(tip("One commit named \"Add .tool-versions\" with only this file. No commit hook runs."))
             .on_click(cx.listener(|this, _, _, cx| this.setup_commit_tool_versions(cx)))
             .into_any_element(),
     };
@@ -934,7 +933,7 @@ fn tool_check_part(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Option<Part
     let label = "Check again";
     let stopped = matches!(s.step(w), Step::GetRuntime | Step::StartRuntime);
     let press = match stopped {
-        true => idle_button("setup-check-tools", label, "Needs the container runtime to be running.").into_any_element(),
+        true => idle_button("setup-check-tools", label, "Start the container runtime first.").into_any_element(),
         false => button("setup-check-tools", label, false)
             .tooltip(tip("Runs each language's version command in the sandbox, with no network. It builds nothing and changes no file."))
             .on_click(cx.listener(|this, _, _, cx| this.setup_check_tools(cx)))
@@ -966,10 +965,10 @@ fn tool_check_part(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Option<Part
         let fix = match (stopped, s.prepare.is_some() || s.base.is_some()) {
             _ if in_fork(s) => idle_button("setup-fix-tools", "Fix missing tools", IN_FORK).into_any_element(),
             (true, _) => {
-                idle_button("setup-fix-tools", "Fix missing tools", "Needs the container runtime to be running.").into_any_element()
+                idle_button("setup-fix-tools", "Fix missing tools", "Start the container runtime first.").into_any_element()
             }
             (_, true) => {
-                idle_button("setup-fix-tools", "Fix missing tools", "Waits for the sandbox build that is running.").into_any_element()
+                idle_button("setup-fix-tools", "Fix missing tools", "Wait for the sandbox build to finish.").into_any_element()
             }
             _ => button("setup-fix-tools", "Fix missing tools", true)
                 .tooltip(tip("Shows the files that change and the sandbox that is rebuilt. Nothing changes until you confirm."))
@@ -1058,10 +1057,10 @@ fn fix_part(shell: &Shell, s: &Setup, w: &World, fix: &ToolFix, check: Option<&s
             let network = s.check.as_ref().map(|c| c.network.as_str()).filter(|n| !n.is_empty());
             let from = fix.dockerfile().map(|file| format!(" from {file}")).unwrap_or_default();
             let mode = match network {
-                Some(network) => format!("the build co:op names for its {network} networking"),
-                None => "the build co:op names for its network mode, which co:op has not reported yet".into(),
+                Some(network) => format!("the build for its {network} network mode"),
+                None => "the build for its network mode, which co:op has not reported yet".into(),
             };
-            let image = format!("Then the project's sandbox is rebuilt{from} with {mode}, and the tools are checked in it.");
+            let image = format!("Then the sandbox is rebuilt{from} with {mode}, and the tools are checked in it.");
             let says = "These files change. Your other files stay as they are.";
             let panel = div()
                 .px(px(LINE_PAD))
@@ -1099,9 +1098,9 @@ fn image_part(shell: &Shell, s: &Setup, cx: &mut Context<Shell>) -> Option<Part>
         let took = ran(s.base_at);
         let first = "The first build downloads several gigabytes and can take 15 minutes or more.";
         let detail = match step {
-            Some((n, of)) => format!("Base image: step {n} of {of}{took}. {first}"),
-            None if s.base_network => format!("Base image: checking that the network filter works on this Mac{took}."),
-            None => format!("Base image: starting{took}. {first}"),
+            Some((n, of)) => format!("Client image: step {n} of {of}{took}. {first}"),
+            None if s.base_network => format!("Client image: checking that the network filter works on this Mac{took}."),
+            None => format!("Client image: starting{took}. {first}"),
         };
         let show = button("setup-show-build", "Show the build", false).on_click(cx.listener(|this, _, _, cx| this.setup_show_build(cx)));
         let mut actions = vec![show.into_any_element()];
@@ -1116,7 +1115,7 @@ fn image_part(shell: &Shell, s: &Setup, cx: &mut Context<Shell>) -> Option<Part>
     if s.base_failed && s.base_stopped {
         return Some(part(
             Mark::Todo,
-            "You stopped the base image's build. Start it again when you are ready. A sign-in or the first task builds it too.",
+            "You stopped the client image's build. A sign-in or the first task also builds it.",
             vec![
                 output(),
                 button("setup-build-again", "Start again", false)
@@ -1128,7 +1127,7 @@ fn image_part(shell: &Shell, s: &Setup, cx: &mut Context<Shell>) -> Option<Part>
     if s.base_failed {
         return Some(part(
             Mark::Failed,
-            "The base image was not built: the build stopped before it finished. Its output says why. A sign-in or the first task builds it too.",
+            "The client image build failed. Its output says why. A sign-in or the first task builds it too.",
             vec![
                 output(),
                 button("setup-build-again", "Try again", false)
@@ -1166,7 +1165,7 @@ fn sandbox_part(shell: &Shell, s: &Setup, w: &World, cx: &mut Context<Shell>) ->
     if let Some(missing) = missing.filter(|m| !m.is_empty() && s.sandbox_ready()) {
         let mut lines = vec!["Built, but files of the project's services are missing.".to_string()];
         lines.extend(missing.iter().map(|(service, path)| format!("Service {service} needs {path}.")));
-        lines.push("Create them on this Mac. No sandbox that uses the service starts until then.".into());
+        lines.push("Create them on this Mac. No box that uses the service starts until then.".into());
         let show = button("setup-show-folder", "Show the folder", false)
             .tooltip(tip("Shows the project's folder in Finder. co:op does not create the files."))
             .on_click(cx.listener(|this, _, _, cx| {
@@ -1180,10 +1179,10 @@ fn sandbox_part(shell: &Shell, s: &Setup, w: &World, cx: &mut Context<Shell>) ->
         return tool_check_part(s, w, cx).unwrap_or_else(|| part(Mark::Done, ready_says(s), Vec::new()));
     }
     if s.reviewed_build.is_some() && !s.prepare_failed {
-        return part(Mark::Busy, "Project image: co:op builds the reviewed toolchain as soon as the runtime is ready.", Vec::new());
+        return part(Mark::Busy, "Sandbox: co:op builds the reviewed toolchain as soon as the runtime is ready.", Vec::new());
     }
     if s.confirming {
-        return part(Mark::Busy, "Project image: the build ended. co:op checks that a run starts in it.", Vec::new());
+        return part(Mark::Busy, "Sandbox: the build ended. co:op checks that a run starts in it.", Vec::new());
     }
     if s.prepare.is_some() {
         let show = button("setup-show-prepare", "Show the build", false)
@@ -1192,26 +1191,26 @@ fn sandbox_part(shell: &Shell, s: &Setup, w: &World, cx: &mut Context<Shell>) ->
         let took = ran(s.prepare_at);
         let says = "co:op builds the image agents run in and checks its network rules. The first time downloads several gigabytes.";
         let detail = match step {
-            Some((n, of)) => format!("Project image: step {n} of {of}{took}. {says}"),
-            None => format!("Project image: starting{took}. {says}"),
+            Some((n, of)) => format!("Sandbox: step {n} of {of}{took}. {says}"),
+            None => format!("Sandbox: starting{took}. {says}"),
         };
         let actions = vec![show.into_any_element(), stop_build(1, false, shell, cx)];
         return part(Mark::Busy, detail, actions).under(progress_bar(step));
     }
     let stopped = s.prepare_failed && s.prepare_stopped;
     let detail = if stopped {
-        "You stopped the build. Start it again when you are ready."
+        "You stopped the build."
     } else if s.prepare_failed {
-        "The sandbox was not built. Review the current build inputs before trying again."
+        "The sandbox was not built. Review the build inputs, then try again."
     } else if s.needs_build_approval() {
-        "Building approves this project's current Dockerfile and build inputs. Review them before continuing."
+        "Building approves this project's Dockerfile and build inputs. Review them first."
     } else {
         "co:op builds the image agents run in, then checks the project's tools in it. The first time downloads several gigabytes and can take 15 minutes or more."
     };
     // The build needs the runtime and the project's files. It does not need an account.
     let why = match s.step(w) {
         _ if in_fork(s) => Some(IN_FORK),
-        Step::GetRuntime | Step::StartRuntime => Some("Needs the container runtime to be running."),
+        Step::GetRuntime | Step::StartRuntime => Some("Start the container runtime first."),
         _ if s.plan.as_ref().is_some_and(|p| p.set_up()) => None,
         _ => Some("Available once the project files are written."),
     };
@@ -1276,7 +1275,7 @@ fn review(shell: &Shell, s: &Setup, cx: &mut Context<Shell>) -> Option<Div> {
                     ))
                     .child(choice(
                         "Services",
-                        "Databases and helpers your agents can start. Leave off if the project has its own.",
+                        "Databases and helpers your agents can start. Turn off if the project has its own.",
                         services.map(|c| c.into_any_element()).collect(),
                     ))
                     .child(div().text_size(px(theme::TEXT_BASE)).text_color(theme::body())
@@ -1354,7 +1353,7 @@ fn change_viewer(
                 .rounded(px(theme::RADIUS_6))
                 .hover(|s| s.bg(theme::wash_hover()))
                 .text_size(px(theme::TEXT_SM))
-                .tooltip(tip(if unfold { "Fold these files" } else { "Show these files" }))
+                .tooltip(tip(if unfold { "Collapse these files" } else { "Expand these files" }))
                 .on_click(cx.listener(move |this, _, _, cx| fold(this, purpose, cx)))
                 .child(icon(if unfold { "chevron-down" } else { "right" }, theme::ICON_XS, theme::muted()))
                 .child(div().flex_1().min_w_0().font_weight(FontWeight::MEDIUM).text_color(theme::text()).clipped(purpose.title(agents)))
@@ -1558,7 +1557,7 @@ fn footer(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
             None => choose_runtime(cx),
         },
         Step::Connect if s.sign_in_waits() => {
-            HERO.idle("setup-next", "Building the sandbox…", "The sign-in runs in the sandbox. It is ready when the build above ends.")
+            HERO.idle("setup-next", "Building the sandbox…", "The sign-in runs in a box. It is ready when the build above ends.")
                 .into_any_element()
         }
         Step::Connect => match &s.login {
@@ -1634,7 +1633,7 @@ fn footer(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
             {
                 let copied = s.prompt_copied.is_some_and(|at| at.elapsed() < crate::onboard::PROMPT_COPIED);
                 link("setup-prompt")
-                    .tooltip(tip("For a project with an unusual build: copies a message for a coding agent you already use. It works out the setup and shows it to you through the same preview."))
+                    .tooltip(tip("For a project with an unusual build: copies a prompt for a coding agent you already use. The agent works out the setup and shows it to you in the same preview."))
                     .child(icon(if copied { "check" } else { "copy" }, theme::ICON_SM, theme::cyan()))
                     .child(if copied { "Copied" } else { "Copy a setup prompt for your agent" })
                     .on_click(cx.listener(|this, _, _, cx| this.copy_setup_prompt(cx)))
@@ -1808,7 +1807,7 @@ fn page(shell: &Shell, s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
 /// The New project form: a name, the folder it goes in, chosen in the system's folder picker,
 /// and what the person wants to build. The full path shows before anything is made.
 /// Why leaving the form waits while a copy runs: leaving would end it on one press.
-const STOP_FIRST: &str = "A copy is running. Stop it first.";
+const STOP_FIRST: &str = "A clone is running. Stop it first.";
 
 fn new_project(shell: &Shell, form: &crate::onboard::NewProject, cx: &mut Context<Shell>) -> Div {
     use crate::onboard::Found;
@@ -1843,7 +1842,7 @@ fn new_project(shell: &Shell, form: &crate::onboard::NewProject, cx: &mut Contex
     let creates = match &target {
         Ok((path, found)) if found.refusal().is_none() => {
             let says = match found {
-                _ if form.url.is_some() => "Copies into",
+                _ if form.url.is_some() => "Clones into",
                 Found::Empty => "Uses the empty folder",
                 _ => "Creates",
             };
@@ -1866,7 +1865,7 @@ fn new_project(shell: &Shell, form: &crate::onboard::NewProject, cx: &mut Contex
             .flex()
             .flex_col()
             .gap(px(theme::SPACE_8))
-            .child(notice(Tone::Warn, "This folder is there already", "It holds files, so co:op does not write into it. Open it as a project, or choose another name."))
+            .child(notice(Tone::Warn, "This folder already exists", "It holds files, so co:op does not write into it. Open it as a project, or choose another name."))
             .child(
                 div().flex().child(
                     button("new-project-open-existing", "Open it instead", false)
@@ -1892,12 +1891,12 @@ fn new_project(shell: &Shell, form: &crate::onboard::NewProject, cx: &mut Contex
                     .min_w_0()
                     .flex()
                     .flex_col()
-                    .child(div().text_size(px(theme::TEXT_BASE)).text_color(theme::text()).child(format!("Copying the repository{}", ran(Some(c.started)))))
+                    .child(div().text_size(px(theme::TEXT_BASE)).text_color(theme::text()).child(format!("Cloning the repository{}", ran(Some(c.started)))))
                     .child(div().min_w_0().font_family(MONO).text_size(px(theme::TEXT_SM)).text_color(theme::muted()).clipped(if line.is_empty() { "Connecting…".to_string() } else { line })),
             )
             .child(
                 button("clone-stop", if armed { "Press again to stop" } else { "Stop" }, false)
-                    .tooltip(tip(if armed { "Ends the copy now and removes the folder it started." } else { "Ends the copy. The first press asks, a second one stops it." }))
+                    .tooltip(tip(if armed { "Ends the clone now and removes the folder it started." } else { "Ends the clone. The first press asks, a second one stops it." }))
                     .on_click(cx.listener(|this, _, _, cx| this.clone_stop(cx))),
             )
     });
@@ -1925,11 +1924,11 @@ fn new_project(shell: &Shell, form: &crate::onboard::NewProject, cx: &mut Contex
             )
     });
     // The address is checked as it is typed, so a refused one says why before Clone is pressed.
-    let refused = crate::git::clone_url(&address).err().filter(|_| !address.is_empty()).map(|why| notice(Tone::Warn, "co:op does not copy from this address", why));
+    let refused = crate::git::clone_url(&address).err().filter(|_| !address.is_empty()).map(|why| notice(Tone::Warn, "co:op does not clone from this address", why));
     let busy = form.cloning.is_some();
     let why = form.refusal(cx);
     let (verb, doing) = if clone {
-        ("Clone", "Copies the repository into the new folder with Git, then opens its setup. No hook or submodule of the repository runs.")
+        ("Clone", "Clones the repository into the new folder with Git, then opens its setup. No hook or submodule of the repository runs.")
     } else {
         ("Create", "Makes the folder, then opens its setup. co:op makes it a Git repository with the setup files.")
     };

@@ -64,7 +64,7 @@ const REFUSED: &str = "Services were not started";
 /// What the panel says after that refusal, in the app's words. The console that ran the start also
 /// carries the dev server's output, which the project controls, so no line of it is shown here.
 pub const NOT_STARTED: &str = "Not started";
-pub const REFUSED_DETAIL: &str = "What would start changed after you answered, so co:op refused it. Review it again. co:op's own words are in the console.";
+pub const REFUSED_DETAIL: &str = "What would start changed after you answered, so co:op did not start it. Review it again. co:op's message is in the console.";
 /// The heading of coop's refusal of `coop up --serve --watch --json` while the network rules wait
 /// for approval (`prepareServe` in internal/cli/up_serve.go). Its next lines name a terminal command,
 /// so the panel says it in the app's words (`ACCESS_TITLE`, `ACCESS_DETAIL`) and keeps none of them.
@@ -562,7 +562,7 @@ impl Ask {
         match self {
             Ask::Volumes => VOLUMES_QUESTION.into(),
             Ask::Files => FILES_QUESTION.into(),
-            Ask::Restart => format!("Restart {}? They have run since before their approval changed.", and_list(&restarts(doc))),
+            Ask::Restart => format!("Restart {}? They started before their approval changed.", and_list(&restarts(doc))),
         }
     }
 }
@@ -670,9 +670,9 @@ fn parts(doc: &Value) -> Vec<Part> {
             ' ',
             0,
             match text(serve, "egress").as_str() {
-                "open" => "The project's network is open: its boxes reach any host.".into(),
-                "filtered" => "The project's network is filtered: its boxes reach only the hosts its rules allow.".into(),
-                "offline" => "The project is offline: its boxes reach no host.".into(),
+                "open" => "The project's network is open: its boxes reach any site.".into(),
+                "filtered" => "The project's network is filtered: its boxes reach only the sites its rules allow.".into(),
+                "offline" => "The project is offline: its boxes reach no site.".into(),
                 other => format!("The project's network mode is {other}."),
             },
         ));
@@ -707,7 +707,7 @@ fn parts(doc: &Value) -> Vec<Part> {
             let runtime = if endpoint.is_empty() { format!("Apple Container: {id}") } else { format!("Docker daemon: {id} ({endpoint})") };
             rows.push(row(' ', 0, runtime));
         }
-        rows.push(row('!', 0, "These services can read or change data outside this project; read/write access can delete it.".into()));
+        rows.push(row('!', 0, "These services can read or change data outside this project. Read/write access can delete it.".into()));
         parts.push(Part { title: "Volumes outside this project".into(), legend: String::new(), rows });
     }
     let files = list(doc, "secret_files");
@@ -735,7 +735,7 @@ fn parts(doc: &Value) -> Vec<Part> {
                 row(' ', 0, format!("{} ({}): {id}", text(image, "service"), text(image, "image")))
             })
             .collect();
-        rows.push(row(' ', 0, "Approval is for this Compose file and these image IDs; a change asks again.".into()));
+        rows.push(row(' ', 0, "Approval covers this Compose file and these image IDs. A change to either asks again.".into()));
         parts.push(Part { title: "Exact local service images".into(), legend: String::new(), rows });
     }
     let restarting = restarts(doc);
@@ -1120,7 +1120,7 @@ mod tests {
         session.answer(false);
         let review = session.review();
         let question = review.question.expect("the restart is asked");
-        assert_eq!(question, "Restart uses.api and uses.auth? They have run since before their approval changed.");
+        assert_eq!(question, "Restart uses.api and uses.auth? They started before their approval changed.");
         let named = review.parts.iter().find(|p| p.title.starts_with("Dependencies")).map(|p| p.rows.iter().map(|r| r.text.clone()).collect());
         assert_eq!(named, Some(vec!["uses.api".to_string(), "uses.auth".to_string()]));
         session.answer(false);
@@ -1261,7 +1261,7 @@ mod tests {
             said,
             [
                 "Runs once: a change to its files does not restart it.",
-                "The project's network is filtered: its boxes reach only the hosts its rules allow.",
+                "The project's network is filtered: its boxes reach only the sites its rules allow.",
                 "co:op does not start the services: the box starts the ones its approved rules name.",
             ]
         );
@@ -1272,14 +1272,14 @@ mod tests {
             [
                 "make dev",
                 "Runs again when its files change, and after it stops.",
-                "The project's network is open: its boxes reach any host.",
+                "The project's network is open: its boxes reach any site.",
                 "co:op starts the project's services first.",
             ]
         );
         doc["serve"]["egress"] = "offline".into();
         doc["serve"]["services"] = false.into();
         let said: Vec<String> = parts(&doc)[0].rows.iter().map(|r| r.text.clone()).collect();
-        assert_eq!(said[2..], ["The project is offline: its boxes reach no host.", "No services start, because the project is offline."]);
+        assert_eq!(said[2..], ["The project is offline: its boxes reach no site.", "No services start, because the project is offline."]);
     }
 
     /// The dev server's review is read with --serve --watch, and its approved start keeps them.

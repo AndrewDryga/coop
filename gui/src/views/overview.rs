@@ -518,7 +518,7 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
         (0, _) => String::new(),
         (_, Some(at)) if needs.iter().any(|n| n.since.is_none()) => format!("oldest known {}", fmt_ago(at)),
         (_, Some(at)) => format!("oldest {}", fmt_ago(at)),
-        _ => "waiting for a person".to_string(),
+        _ => "waiting for you".to_string(),
     };
     let shipped = w.shipped_in(scope);
     let today = shipped.last().copied().unwrap_or(0);
@@ -574,7 +574,7 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
         Page::Review,
         stat_tile(
             "commit",
-            "Shipped today",
+            "Tasks done today",
             today.to_string(),
             format!("{total} in the last {}", count(shipped.len(), "day")),
             charts::bars(shipped, theme::white(0.16), theme::success()).size_full(), // wash: a chart's bars for past days
@@ -890,7 +890,7 @@ pub(super) fn read_notices(w: &World, notes: &[String], cx: &mut Context<Shell>)
             });
         }
         if crate::live::is_apple(&w.runtime_cli) {
-            return notice(Tone::Warn, "Apple Container is unavailable", "This window refreshes when the runtime answers.")
+            return notice(Tone::Warn, "Apple Container is unavailable", "This page refreshes when Apple Container answers.")
                 .items_center()
                 .child(
                     button("runtime-start", "Start Apple Container", false)
@@ -898,7 +898,7 @@ pub(super) fn read_notices(w: &World, notes: &[String], cx: &mut Context<Shell>)
                 );
         }
         let app = crate::setup::runtime_app();
-        notice(Tone::Warn, "Waiting for Docker", "co:op will refresh when it responds.").items_center().when_some(app, |d, (name, _)| {
+        notice(Tone::Warn, "Waiting for Docker", "This page refreshes when Docker answers.").items_center().when_some(app, |d, (name, _)| {
             let label = if name == "OrbStack" { "Start OrbStack" } else { "Start Docker Desktop" };
             d.child(button("runtime-start", label, false).on_click(cx.listener(|this, _, _, cx| this.setup_start_runtime(cx))))
         })
@@ -912,7 +912,7 @@ pub(super) fn read_notices(w: &World, notes: &[String], cx: &mut Context<Shell>)
         if notes.len() > 3 {
             summary.push_str(&format!("\n{} more", notes.len() - 3));
         }
-        notice(Tone::Warn, format!("{} things could not be read just now", notes.len()), summary).when(notes.len() > 3, |d| {
+        notice(Tone::Warn, format!("co:op could not read {} sources", notes.len()), summary).when(notes.len() > 3, |d| {
             d.child(button("read-details", "Copy details", false).on_click({
                 let all = notes.join("\n");
                 cx.listener(move |this, _, _, cx| this.copy(&all, cx))

@@ -77,7 +77,7 @@ pub fn action_if(id: impl Into<ElementId>, enabled: bool) -> Stateful<Div> {
     div().id(id).when(enabled, interactive)
 }
 
-/// A quiet link inside a passing status line, such as "View logs" beside a startup step: muted
+/// A quiet link inside a passing status line, such as "Show the logs" beside a startup step: muted
 /// text with a dashed underline, no frame or fill, brighter on hover. `size` is the line's text
 /// size. GPUI draws no dashed text underline, so a dashed bottom border stands in for it.
 pub fn quiet_link(id: impl Into<ElementId>, label: impl Into<SharedString>, size: f32) -> Stateful<Div> {

@@ -414,7 +414,7 @@ impl Fork {
             "conflict" if self.isolated => Some("Resolve the conflict with the project branch before merging."),
             "conflict" => Some("This fork conflicts with newer work on the project branch. Update it to the latest first: the updated work is reviewed again."),
             "changed" if !self.drift_line.is_empty() && !self.drift_reviewable() => {
-                Some("The fork changed after review, and another review cannot take it. co:op's next step is under the fork's name.")
+                Some("The fork changed after review, and its loop cannot review it again. The next step is under the fork's name.")
             }
             "changed" => Some("The fork changed after review. Review the changes again before merging."),
             _ if self.detached => Some("This fork is running. Stop it first."),
@@ -1192,7 +1192,7 @@ pub fn low_disk_need(free: Option<u64>) -> Option<Need> {
             gb => format!("This Mac is low on disk space: {} GB free", gb.floor()),
         },
         project: "This Mac".into(),
-        detail: "Agents stop when it fills".into(),
+        detail: "Agents stop when the disk is full".into(),
         since: None,
         action: "Open storage settings",
         argv: Vec::new(),
@@ -1312,10 +1312,10 @@ const KNOWN_SITES: &[(&str, &str, &str)] = &[
     ("registry.npmjs.org", "the npm package registry", "install JavaScript packages"),
     ("registry.yarnpkg.com", "the Yarn package registry, a copy of npm's", "install JavaScript packages"),
     ("pypi.org", "the Python Package Index", "install Python packages"),
-    ("files.pythonhosted.org", "the Python Package Index's file host", "download Python packages"),
+    ("files.pythonhosted.org", "the Python Package Index's file site", "download Python packages"),
     ("crates.io", "the Rust package registry", "install Rust packages"),
     ("index.crates.io", "the Rust package registry's index", "install Rust packages"),
-    ("static.crates.io", "the Rust package registry's file host", "download Rust packages"),
+    ("static.crates.io", "the Rust package registry's file site", "download Rust packages"),
     ("proxy.golang.org", "the Go module proxy", "download Go modules"),
     ("sum.golang.org", "the Go checksum database", "check downloaded Go modules"),
     ("rubygems.org", "the Ruby package registry", "install Ruby gems"),
@@ -1323,12 +1323,12 @@ const KNOWN_SITES: &[(&str, &str, &str)] = &[
     ("repo1.maven.org", "Maven Central, the Java package registry", "download Java libraries"),
     ("github.com", "GitHub", "fetch code and Git repositories"),
     ("api.github.com", "the GitHub API", "read repositories, issues and releases"),
-    ("codeload.github.com", "GitHub's download host", "download source archives"),
-    ("raw.githubusercontent.com", "GitHub's file host", "download single files from repositories"),
-    ("objects.githubusercontent.com", "GitHub's release file host", "download release files"),
+    ("codeload.github.com", "GitHub's download site", "download source archives"),
+    ("raw.githubusercontent.com", "GitHub's file site", "download single files from repositories"),
+    ("objects.githubusercontent.com", "GitHub's release file site", "download release files"),
     ("ghcr.io", "the GitHub container registry", "pull container images"),
     ("registry-1.docker.io", "Docker Hub", "pull container images"),
-    ("auth.docker.io", "Docker Hub's sign-in host", "pull container images"),
+    ("auth.docker.io", "Docker Hub's sign-in site", "pull container images"),
     ("docs.rs", "the Rust documentation site", "read library documentation"),
     ("pkg.go.dev", "the Go documentation site", "read package documentation"),
     ("docs.python.org", "the Python documentation site", "read Python documentation"),
@@ -1362,20 +1362,20 @@ pub fn site_words(host: &str) -> String {
     }
 }
 
-pub const UNKNOWN_SITE: &str = "Unknown site: allow it only if you expected it.";
+pub const UNKNOWN_SITE: &str = "Unknown site. Allow it only if you expected it.";
 
 /// A blocked host's item under Needs you: who asked, when the app knows it, and what the site is.
 pub fn blocked_title(host: &str, fork: Option<&str>, task: Option<&str>) -> String {
     match (fork, task) {
-        (Some(fork), Some(task)) => format!("A box of fork {fork}, working on “{task}”, asked for {host}"),
-        (Some(fork), None) => format!("A box of fork {fork} asked for {host}"),
-        (None, Some(task)) => format!("A box working on “{task}” asked for {host}"),
+        (Some(fork), Some(task)) => format!("A box in fork {fork}, working on \"{task}\", asked for {host}"),
+        (Some(fork), None) => format!("A box in fork {fork} asked for {host}"),
+        (None, Some(task)) => format!("A box working on \"{task}\" asked for {host}"),
         (None, None) => format!("A box asked for {host}"),
     }
 }
 
 pub fn blocked_detail(host: &str, attempts: usize, recorded: bool) -> String {
-    let attempts = format!("{attempts} {}{}", if recorded { "recorded " } else { "" }, if attempts == 1 { "attempt" } else { "attempts" });
+    let attempts = format!("{attempts} {}{}", if recorded { "recorded " } else { "" }, if attempts == 1 { "try" } else { "tries" });
     format!("{} · {attempts}", site_words(host).trim_end_matches('.'))
 }
 
@@ -1667,7 +1667,7 @@ impl Limit {
         let Some(at) = self.resets else { return self.note.clone() };
         let reset = match at.duration_since(SystemTime::now()) {
             Ok(left) => format!("resets in {}", fmt_dur(left.as_secs())),
-            Err(_) => "reset passed · awaiting update".into(),
+            Err(_) => "reset passed · waiting for new usage".into(),
         };
         if self.note.is_empty() { reset } else { format!("{} · {reset}", self.note) }
     }
@@ -1694,7 +1694,7 @@ pub fn limit_pace(name: &str, used: f32, resets_in: f64) -> Option<String> {
         return None;
     }
     let left = (100.0 - used as f64) / (used as f64 / elapsed);
-    (left < resets_in).then(|| format!("Est. limit in {}", fmt_dur(left as u64)))
+    (left < resets_in).then(|| format!("Limit in about {}", fmt_dur(left as u64)))
 }
 
 #[derive(Clone, Default)]
@@ -1725,7 +1725,7 @@ pub const UNSAVED_EDITS: &str = "Unsaved edits";
 
 /// The Checks row that tries a fork's commits on the latest project branch, and its output tab.
 pub fn fits_on(into: &str) -> String {
-    format!("Fits on the latest {into}")
+    format!("No conflict with the latest {into}")
 }
 
 /// The action that brings a fork in conflict up to date: the agent rebases it and reviews it.
@@ -1957,7 +1957,7 @@ impl Shipped {
             Landed::Off(branch) if branch.is_empty() => "Not on main".into(),
             Landed::Off(branch) => format!("On {branch}, not on main"),
             Landed::OffAs(branch, sha) => format!("On {branch}; on main as {sha}"),
-            Landed::Fork(_) => format!("In fork {}, not landed", self.fork.as_deref().unwrap_or_default()),
+            Landed::Fork(_) => format!("In fork {}, not merged", self.fork.as_deref().unwrap_or_default()),
         });
         let place = match (place, &self.landed, &self.fork) {
             (Some(place), Some(Landed::Main(_)), Some(fork)) => Some(format!("{place}, from fork {fork}")),
@@ -2346,7 +2346,7 @@ fn parse_patch(text: &str, max_rows: Option<usize>, local: bool) -> Diff {
             new_note = None;
             rows.push(DiffRow {
                 kind: RowKind::Note,
-                text: if local { "Preview truncated" } else { "The rest of this diff is not shown. git show prints all of it." }.into(),
+                text: if local { "Preview truncated" } else { "The rest of this diff is not shown." }.into(),
                 old: None,
                 new: None,
                 counts: (0, 0),
@@ -4570,7 +4570,7 @@ pub fn github_repo(url: &str) -> Option<String> {
 pub const REMOTE_AHEAD: &str = "Remote has new commits";
 /// Why a push failed when Git needed a password or a passphrase it could not ask for: the one
 /// push failure a terminal can fix, so only it offers one.
-pub const AUTH_FAILED: &str = "Authentication failed";
+pub const AUTH_FAILED: &str = "Sign-in failed";
 
 /// Why a project whose loop is running cannot be updated from the remote: its agent commits on
 /// that branch.
@@ -4750,11 +4750,11 @@ pub fn parse_review_json(text: &str) -> ForkReview {
     match checks.state.as_str() {
         "not_configured" => r.warnings.push((
             "No project checks are configured".into(),
-            "The project names no checks, so a merge runs none.".into(),
+            "The project has no checks, so a merge runs none.".into(),
         )),
         "not_run" if !checks.configured => r.warnings.push((
             "No project checks are configured".into(),
-            "The project names no checks, so a merge runs none.".into(),
+            "The project has no checks, so a merge runs none.".into(),
         )),
         "not_run" => r.notes.push("Project checks will run when you merge.".into()),
         _ => {}
@@ -4859,7 +4859,7 @@ impl Task {
     /// Host handoffs can also hold a task that has returned to Todo.
     pub fn stuck(&self, working: bool) -> Option<String> {
         if let Some(reason) = &self.more.needs_host {
-            return Some(format!("Needs a host session · {reason}"));
+            return Some(format!("Needs to run outside a box · {reason}"));
         }
         if self.state != TaskState::InProgress {
             return None;
@@ -5955,7 +5955,7 @@ mod op_tests {
         for (line, shown) in [
             ("é\u{200d}b", "é<U+200D>b"),
             ("é\u{fe0f}", "é<U+FE0F>"),
-            ("\u{201d}\u{200d}", "\u{201d}<U+200D>"),
+            ("\u{201d}\u{200d}", "\u{201d}<U+200D>"), // words: a test of the characters themselves
             ("a\u{301}\u{200d}", "a\u{301}<U+200D>"),
             ("\u{1f468}\u{200d}x", "\u{1f468}<U+200D>x"),
             ("\u{1f468}\u{200d}", "\u{1f468}<U+200D>"),
@@ -6566,7 +6566,7 @@ mod preset_tests {
         assert_eq!(c.card().shipped[0], "On feature-x; on main as 89abcde");
         // A fork's commit says which fork holds it and what the fork waits for; once on main, where it came from.
         (c.landed, c.release, c.fork) = (Some(Landed::Fork("Ready to merge".into())), None, Some("quota".into()));
-        assert_eq!((c.card().shipped, c.landed_at()), (vec!["In fork quota, not landed".to_string(), "ready to merge".into()], None));
+        assert_eq!((c.card().shipped, c.landed_at()), (vec!["In fork quota, not merged".to_string(), "ready to merge".into()], None));
         c.landed = Some(Landed::Main(noon + hour));
         assert_eq!(c.card().shipped, [format!("On main since {}, from fork quota", super::weekday_time(noon + hour))]);
     }

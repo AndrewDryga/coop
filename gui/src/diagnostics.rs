@@ -188,7 +188,7 @@ pub fn stage_demo_events(checks: &Arc<Mutex<live::ConsoleText>>) {
         (6, "atlas-api", "Pull image", 9.8, "Step finished"),
         (6, "atlas-api", "Start container", 3.1, "Step finished"),
         (9, "ledger", "Project checks", 61.4, "Failed · exit 2"),
-        (14, "orbit-web", "Loop", 90., "No output · review terminal"),
+        (14, "orbit-web", "Loop", 90., "No output · see the console"),
         (22, "dispatch", "Merge", 12.7, "Finished"),
         (31, "atlas-api", "ACP connection", 4.6, "Connection failed"),
         (48, "co:op", "Window reopened", 0., "Checking running containers and messages"),

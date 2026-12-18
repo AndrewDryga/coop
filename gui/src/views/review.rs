@@ -390,7 +390,7 @@ fn file_row(
             div()
                 .id(("file-fold", ix))
                 .flex_none()
-                .tooltip(tip(format!("{} {shown}", if folded { "Expand" } else { "Fold" })))
+                .tooltip(tip(format!("{} {shown}", if folded { "Expand" } else { "Collapse" })))
                 .child(icon(if folded { "right" } else { "chevron-down" }, theme::ICON_SM, theme::muted())),
         )
         // A renamed file: its old path, muted, then an arrow to the new one.
@@ -1055,7 +1055,7 @@ fn note_row(shell: &Shell, ix: usize, c: &Comment, cx: &mut Context<Shell>) -> A
         ThreadState::Suggested => actions
             .child(
                 link(("note-take", ix), "Keep as my comment", theme::cyan())
-                    .tooltip(tip("Makes it your comment. It goes out with your next send."))
+                    .tooltip(tip("Makes it your comment. It is sent with your next message."))
                     .on_click(cx.listener(move |this, _, _, cx| this.take_suggestion(ix, cx))),
             )
             .child(
@@ -1156,7 +1156,7 @@ fn note_row(shell: &Shell, ix: usize, c: &Comment, cx: &mut Context<Shell>) -> A
                                         .when(!working, |d| {
                                             d.child(
                                                 link(("reply-send", ix), "Send now", theme::cyan())
-                                                    .tooltip(tip("Sends this reply, with everything else that waits to go."))
+                                                    .tooltip(tip("Sends this reply and everything else not sent yet."))
                                                     .on_click(cx.listener(|this, _, _, cx| this.send_review(cx))),
                                             )
                                         })
@@ -1171,7 +1171,7 @@ fn note_row(shell: &Shell, ix: usize, c: &Comment, cx: &mut Context<Shell>) -> A
                             .flex()
                             .items_center()
                             .gap(px(theme::SPACE_8))
-                            .child(div().flex_1().text_size(px(theme::TEXT_SM)).text_color(theme::muted()).child("Goes out with your next send."))
+                            .child(div().flex_1().text_size(px(theme::TEXT_SM)).text_color(theme::muted()).child("Sent with your next message."))
                             .child(comment_cancel(("reply-cancel", ix)).on_click(cx.listener(|this, _, _, cx| this.cancel_comment(cx))))
                             .child(if empty {
                                 idle_button(("reply-add", ix), "Add reply", "Type a reply first.")
@@ -1652,7 +1652,7 @@ fn auto_review(shell: &Shell, w: &World, landing: &Landing, project: &str, cx: &
     let open = shell.auto_review_open;
     let running = shell.first_reads.contains_key(landing);
     let outcome = shell.auto_reviews.get(landing).filter(|_| !running);
-    let start_tip = "Has the Super Agent review this before you do. Its findings appear as comments on the lines they are about. You choose which to keep as your comments and which to dismiss. It changes nothing.";
+    let start_tip = "The agent you pick reviews this first and leaves its findings as comments on their lines. You keep or dismiss each one. It changes nothing.";
     let face: AnyElement = if running {
         ButtonSize::REGULAR
             .busy("fork-first-read", "Reviewing…")
@@ -1686,7 +1686,7 @@ fn auto_review(shell: &Shell, w: &World, landing: &Landing, project: &str, cx: &
             .button("fork-first-read", auto_review_label(outcome), false)
             .w(px(AUTO_REVIEW_W))
             .when(open, |d| d.bg(theme::wash_control_hover()))
-            .when(!open, |d| d.tooltip(tip(if outcome == Some(&AutoReview::Nothing) { "The last Auto review found nothing to point at. Opens the card that starts another." } else { start_tip })))
+            .when(!open, |d| d.tooltip(tip(if outcome == Some(&AutoReview::Nothing) { "The last Auto review found nothing. Opens the card to start another." } else { start_tip })))
             .on_click(cx.listener(toggle_auto_review))
             .into_any_element()
     };
@@ -1720,7 +1720,7 @@ fn auto_review(shell: &Shell, w: &World, landing: &Landing, project: &str, cx: &
                     // Who reviews: the same pickers as under a conversation.
                     .child(super::tasks::run_pickers(shell, w, 4, dir, cx))
                     .child(div().flex_1())
-                    .child(button("auto-review-start", "Start review", true).tooltip(tip("The picked agent reads the change and leaves its findings on the lines. It changes nothing.")).on_click(cx.listener(|this, _, _, cx| this.first_read(cx)))),
+                    .child(button("auto-review-start", "Start review", true).tooltip(tip("The agent you pick reads the change and leaves its findings on the lines. It changes nothing.")).on_click(cx.listener(|this, _, _, cx| this.first_read(cx)))),
             )
         };
         gpui::deferred(
@@ -1753,7 +1753,7 @@ fn auto_review_failed(shell: &Shell, cx: &mut Context<Shell>) -> Option<Div> {
         div().flex_none().px(px(theme::SPACE_12)).pt(px(theme::SPACE_8)).child(
             notice(Tone::Fail, "Auto review failed", reason.clone())
                 .items_center()
-                .child(button("auto-review-retry", "Retry", false).flex_none().tooltip(tip("Starts the same review again")).on_click(cx.listener(|this, _, _, cx| this.first_read(cx)))),
+                .child(button("auto-review-retry", "Review again", false).flex_none().tooltip(tip("Starts the same review again")).on_click(cx.listener(|this, _, _, cx| this.first_read(cx)))),
         ),
     )
 }
@@ -1958,7 +1958,7 @@ fn review_bar(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                                 // A commit that closed a task: its comments reopen that task, or make a new one.
                                 .when(draft.is_some() && closed_task && !fork, |d| {
                                     let as_new = shell.review_as_new;
-                                    d.child(button("review-as-new", if as_new { "Reopen instead" } else { "New task instead" }, false).tooltip(tip(if as_new { "Sends the comments to the task this commit closed, which goes back to todo." } else { "Files a new task with the comments, and leaves the task this commit closed as it is." })).on_click(cx.listener(|this, _, _, cx| {
+                                    d.child(button("review-as-new", if as_new { "Reopen instead" } else { "New task instead" }, false).tooltip(tip(if as_new { "Sends the comments to the task this commit closed and moves it back to Todo." } else { "Files a new task with the comments, and leaves the task this commit closed as it is." })).on_click(cx.listener(|this, _, _, cx| {
                                         this.review_as_new = !this.review_as_new;
                                         cx.notify();
                                     })))
@@ -1979,7 +1979,7 @@ fn review_bar(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                                     idle_button("review-send", label, "The fork's loop or its agent is working. Stop it or wait for it first.")
                                 } else if reworks {
                                     button("review-send", label, true)
-                                        .tooltip(tip("co:op adds your comments to the fork's task as its next round and starts the fork's loop on it, with its checks and its own review."))
+                                        .tooltip(tip("Adds your comments to the fork's task and starts its loop again, with its checks and review."))
                                         .on_click(cx.listener(|this, _, _, cx| this.rework_review(cx)))
                                 } else {
                                     button("review-send", label, true).on_click(cx.listener(|this, _, _, cx| this.send_review(cx)))
@@ -2085,7 +2085,7 @@ fn for_users(shell: &Shell, project: &str, f: &Fork, r: &ForkReview, cx: &mut Co
         Some(UsersAnswer::Missing) => "The agent's answer did not say what changes for your users",
         None => "The agent has not said what changes for your users",
     };
-    let (label, id) = ("Ask the agent to describe it", "ask-for-users");
+    let (label, id) = ("Ask the agent", "ask-for-users");
     let ask = match agent_held(shell, f) {
         _ if answer == Some(UsersAnswer::Writing) => ButtonSize::SMALL.idle(id, label, "The agent is writing its answer. Wait for it to finish."),
         Some(why) => ButtonSize::SMALL.idle(id, label, why),
@@ -2489,7 +2489,7 @@ fn fork_unread(project: &Project, f: &Fork, why: &str, cx: &mut Context<Shell>) 
 /// What a header button says while the confirm card under it waits for an answer.
 pub const CONFIRM_BELOW: &str = "Confirm below or press Escape";
 
-const FORK_EDITS: &str = "Save the edits you want to include in this review and merge.";
+const FORK_EDITS: &str = "Save the edits you want to merge.";
 
 /// What stops a merge coop refused for the project folder's uncommitted edits: the title names how
 /// many files, the detail names them and what to do. A loop at work there is its own reason.
@@ -2548,7 +2548,7 @@ fn checks_tab(
                 .gap(px(theme::SPACE_8))
                 .text_size(px(theme::TEXT_BASE))
                 .child(icon("check-circle", theme::ICON_SM, theme::success()))
-                .child("No tracked changes in the project root.");
+                .child("The project folder has no unsaved edits.");
         }
         let (title, detail) = refusal_words(&project.name, files, looping);
         div().mx(px(theme::SPACE_20)).mb(px(theme::SPACE_12)).flex().flex_col().child(
@@ -2576,7 +2576,7 @@ fn checks_tab(
     // How long a check took: coop's own figure, else the time between the lines around it.
     let took = |c: &Check| check_took(c, at, ended);
     let check_says = |c: &Check| match c.state {
-        StepState::NotRun if read.conflict => format!("Did not run, because the fork does not fit on {into}."),
+        StepState::NotRun if read.conflict => format!("Did not run because the fork conflicts with {into}."),
         StepState::NotRun if run.is_some() && exit.is_none() => "Waiting for the checks before it".to_string(),
         StepState::NotRun if run.is_some() => "Did not run.".to_string(),
         StepState::NotRun => "Not run yet. The checks also run when you merge.".to_string(),
@@ -2595,12 +2595,12 @@ fn checks_tab(
         None => read.rebase,
     };
     let rebase_says = match rebase {
-        StepState::Failed if conflict && !read.conflict => format!("The fork no longer fits on {into}. {} to fix it.", update_to(into)),
+        StepState::Failed if conflict && !read.conflict => format!("The fork now conflicts with {into}. {} to fix it.", update_to(into)),
         StepState::NotRun if refused => "Did not run: the merge stopped before it.".to_string(),
-        StepState::Passed if last.is_some() => format!("The fork's work fit on {into} with no conflict when the checks last ran."),
+        StepState::Passed if last.is_some() => format!("The fork had no conflict with {into} when the checks last ran."),
         StepState::NotRun => format!("Not run yet. Run checks tries the fork's work on a temporary copy of {into}."),
         StepState::Running => "Trying the work on a temporary copy".to_string(),
-        StepState::Passed => format!("The fork's work fits on {into} with no conflict."),
+        StepState::Passed => format!("The fork has no conflict with {into}."),
         StepState::Failed if read.conflict => format!("The fork conflicts with {into}."),
         _ => "co:op stopped here. Its output says why.".to_string(),
     };
@@ -2733,7 +2733,7 @@ fn checks_tab(
             steps = steps.child(notice(
                 Tone::Warn,
                 format!("No output for {}", fmt_dur(quiet)),
-                "Open the running step to inspect its output. co:op will keep waiting.",
+                "Open the running step to see its output. co:op keeps waiting.",
             ));
         }
     }
@@ -2745,14 +2745,14 @@ fn checks_tab(
                 StepState::Attention,
                 "Project checks".into(),
                 None,
-                "The project names no checks, so a merge runs none.".into(),
+                "The project has no checks, so a merge runs none.".into(),
                 None,
                 false,
             )
             .child(if shell.checks_asked.contains(&project.name) {
                 idle_button("ask-checks", "Asked for checks", "A task to set up the checks is in this project's queue.").h(px(26.)).flex_none()
             } else {
-                button("ask-checks", "Ask the agent to set up checks", false)
+                button("ask-checks", "Ask for checks", false)
                     .h(px(26.))
                     .flex_none()
                     .tooltip(tip("Adds a task to this project's queue for its agent to set up the checks a merge runs."))
@@ -2958,7 +2958,7 @@ fn fork_activity(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut
             .min_h_0()
             .flex()
             .flex_col()
-            .child(blank("No conversation yet", "Write below to ask this fork's agent something or tell it what to change.")),
+            .child(blank("No conversation yet", "")),
         Some(t) => {
             let rev = t.rev();
             if shell.fork_drawn.replace(rev) != rev && shell.fork_follow.get() {
@@ -3409,7 +3409,7 @@ fn removal_row(id: &'static str, label: &'static str, held: Option<&'static str>
 }
 
 fn checks_button(id: &'static str, primary: bool, cx: &Context<Shell>) -> Stateful<Div> {
-    button(id, "Run checks", primary).tooltip(tip("Tests a temporary copy rebased onto your branch. It changes nothing.")).on_click(
+    button(id, "Run checks", primary).tooltip(tip("Tests the fork on a temporary copy of your branch. It changes nothing.")).on_click(
         cx.listener(|this, _, _, cx| {
             cx.stop_propagation();
             this.run_menu = None;
@@ -3491,12 +3491,12 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
     let recovery = if f.running || f.detached {
         None
     } else if f.state == "conflict" && !f.isolated {
-        Some(("fork-rebase", update_to(&into), format!("The agent rebases the fork onto {into}, runs checks and reviews the result.")))
+        Some(("fork-rebase", update_to(&into), format!("The agent updates the fork to the latest {into}, runs the checks and reviews the result.")))
     } else if f.reviews_again() {
         let hint = if f.drift == "ahead" {
             "The agent reviews commits added since the last review."
         } else {
-            "The agent rebases onto the project branch and reviews the result."
+            "The agent updates the fork to the latest project branch and reviews the result."
         };
         Some(("fork-review-again", "Review again".to_owned(), hint.to_owned()))
     } else if broken || (standing == "Checks failed" && hold.is_some() && fix.is_none()) {
@@ -3531,11 +3531,11 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
         .when(project.dev_server, |d| d.child(second_place(super::preview::control(shell, w, project, Some(&f.name), cx))))
         .when(shell.pr_watches.fork.as_ref().is_some_and(|w| w.failed), |d| {
             // A word for the state and a Retry that runs the same check again.
-            d.child(div().id("pr-unchecked").child(status("Not checked", theme::warning())).tooltip(tip("Couldn’t check the pull request for updates.")))
+            d.child(div().id("pr-unchecked").child(status("Not checked", theme::warning())).tooltip(tip("Could not check the pull request for updates.")))
                 .child(
                     ButtonSize::REGULAR
                         .icon(icon("retry", theme::ICON_SM, theme::body()))
-                        .button("pr-retry", "Retry", false)
+                        .button("pr-retry", "Check again", false)
                         .tooltip(tip("Checks the pull request for updates again."))
                         .on_click(cx.listener(|this, _, _, cx| this.refresh_linked_pr(std::time::Duration::ZERO, cx))),
                 )
@@ -3641,7 +3641,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                         } else if f.running {
                             "The fork's agent is at work. Wait for it to stop."
                         } else {
-                            "The loop restarts after it failed or the checks failed."
+                            "Restart is only for a failed loop or failed checks."
                         };
                         disabled_menu_row("fork-restart", "Restart loop", why)
                     })
@@ -3676,8 +3676,8 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                     } else {
                         match shell.fork_count() {
                             Some(Ok(0)) => None,
-                            Some(Ok(_)) => Some("Save or discard the fork’s edits in Files changed before pulling."),
-                            _ => Some("Waiting for the fork’s working tree."),
+                            Some(Ok(_)) => Some("Save or discard the fork's edits in Files changed first."),
+                            _ => Some("Waiting for the fork's folder."),
                         }
                     };
                     let source = source.clone();
@@ -3686,7 +3686,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                         idle_button("pull-pr", "Get the latest", why)
                     } else {
                         button("pull-pr", "Get the latest", true)
-                            .tooltip(tip(format!("Brings {} up to date with PR #{}", f.name, pr.link.number())))
+                            .tooltip(tip(format!("Brings {} up to date with pull request #{}", f.name, pr.link.number())))
                             .on_click(cx.listener(move |this, _, _, cx| this.pull_pr(source.clone(), pr.clone(), cx)))
                     };
                     (pull.gap(px(theme::SPACE_4)).child(count), why.is_none())
@@ -3814,7 +3814,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
         )
         // A change a new review cannot take: coop's own line says what moved and what to do.
         .when(f.state == "changed" && !f.drift_line.is_empty() && !f.reviews_again(), |d| {
-            d.child(notice(Tone::Warn, "A new review cannot take this change", f.drift_line.clone()))
+            d.child(notice(Tone::Warn, "Its loop cannot review this change", f.drift_line.clone()))
         })
         // coop merges a fork only once its boxes stop, the preview's too: it says so and offers Stop.
         .when(shell.confirm_merge && can_merge && previewing, |d| {
@@ -3844,7 +3844,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                                 )
                             })
                             .child(format!("co:op adds this work to {into}, runs checks, signs it if you sign your commits, and deletes the fork's copy."))
-                            .when_some(destination, |d, link| d.child(format!("This won’t merge PR #{} on the remote.", link.number()))),
+                            .when_some(destination, |d, link| d.child(format!("This does not merge pull request #{} on the remote.", link.number()))),
                 button("merge-cancel", "Cancel", false).on_click(cx.listener(|this, _, _, cx| {
                     this.confirm_merge = false;
                     cx.notify();
@@ -3878,7 +3878,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
             let mut said = match lost.len() {
                 // An unread fork's commits could not be counted, so nothing here says it is empty.
                 _ if unread => format!(
-                    "Deletes the local folder and session. co:op couldn’t count the fork’s commits.{}",
+                    "Deletes the local folder and session. co:op could not count the fork's commits.{}",
                     if dirty { " It has unsaved edits." } else { "" }
                 ),
                 0 => "Deletes the local folder and session.".to_string(),
@@ -3896,7 +3896,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                 said.push_str(&format!(" {} {} blocked.", f.blocked, if f.blocked == 1 { "task stays" } else { "tasks stay" }));
             }
             if let Some(link) = destination {
-                said.push_str(&format!(" PR #{} stays on the remote.", link.number()));
+                said.push_str(&format!(" Pull request #{} stays on the remote.", link.number()));
             } else if shell.pr_watches.fork.as_ref().is_some_and(|watch| watch.failed) {
                 said.push_str(" The remote is unchanged.");
             }
@@ -3927,14 +3927,14 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
     let check_mark = match &ran {
         Some(r) if r.exit.is_none() => Mark::Busy("Checks are running"),
         // coop lists the fork as in conflict: no earlier pass stands.
-        _ if f.state == "conflict" => Mark::Failed("The fork conflicts with main"),
+        _ if f.state == "conflict" => Mark::Failed("The fork has a merge conflict"),
         Some(r) if r.stale || r.refused => Mark::Warn("Checks out of date"),
         Some(r) if r.read.gate == StepState::Failed || r.read.rebase == StepState::Failed => Mark::Failed("Checks failed"),
         // With no run from this window, the fork's last review or merge tells.
         None if checks_changed(f, &head, None) => Mark::Warn("Checks out of date"),
         None if f.last_checks.as_ref().is_some_and(|l| !l.passed) => Mark::Failed("Checks failed"),
         // A check that reads the fork asks for a look even when the run passed or never ran.
-        _ if dirty || review.as_ref().is_some_and(|r| !r.warnings.is_empty()) => Mark::Warn("A check asks for a look"),
+        _ if dirty || review.as_ref().is_some_and(|r| !r.warnings.is_empty()) => Mark::Warn("A check needs a look"),
         Some(r) if r.read.gate == StepState::Passed => Mark::Passed("Checks passed"),
         None if f.last_checks.as_ref().is_some_and(|l| l.passed) => Mark::Passed("Checks passed"),
         _ => Mark::None,
@@ -3993,7 +3993,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                 blank("No commits yet", "")
             } else {
                 div().flex_1().flex().items_center().justify_center().child(
-                    button("view-commits", "View commits", false).on_click(cx.listener(|this, _, _, cx| {
+                    button("view-commits", "Show commits", false).on_click(cx.listener(|this, _, _, cx| {
                         this.tab = Tab::Commits;
                         cx.notify();
                     }))
@@ -4066,7 +4066,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                         notice(
                             Tone::Info,
                             format!("The agent is working on your {} {noun}", a.count),
-                            format!("You asked {since}. This page reads the fork again when it changes."),
+                            format!("You asked {since}. This page updates when the fork changes."),
                         )
                     } else if a.answered && r.commits.len() > a.commits {
                         let new = r.commits.len() - a.commits;
@@ -4210,8 +4210,8 @@ fn worktree_line(w: &Worktree, b: &Branch) -> String {
     let n = w.missing.len();
     let changes = match n {
         0 => format!("All committed changes are in {}.", w.base),
-        1 => format!("1 commit hasn’t been merged into {}.", w.base),
-        _ => format!("{n} commits haven’t been merged into {}.", w.base),
+        1 => format!("1 commit has not been merged into {}.", w.base),
+        _ => format!("{n} commits have not been merged into {}.", w.base),
     };
     if b.name == "HEAD" || b.upstream.is_empty() {
         format!("{changes} {}.", worktree_push(b).0)
@@ -4549,7 +4549,7 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
     } else if w.runs.iter().any(|r| r.project == project.name) {
         Some("Stop the agent in this worktree first")
     } else if project.worktree.as_ref().is_none_or(|w| w.unknown) {
-        Some("Git hasn’t verified this worktree yet")
+        Some("Git has not verified this worktree yet")
     } else {
         None
     };
@@ -4568,7 +4568,7 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
             pull_request::visit(pr.link.url(), true, cx)
         } else if let Some((source, watch)) = offer {
             if watch.failed {
-                button("worktree-retry", "Retry PR lookup", false).on_click(cx.listener(|this, _, _, cx| {
+                button("worktree-retry", "Check PR again", false).on_click(cx.listener(|this, _, _, cx| {
                     this.refresh_linked_pr(std::time::Duration::ZERO, cx);
                 }))
             } else if watch.checking() {
@@ -4586,7 +4586,7 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
             let pull = project.name.clone();
             crate::controls::probe(button("branch-update", "Update from the remote", !offers_push), || "branch update")
                 .tooltip(tip(
-                    "Fetches the remote and rebases this branch onto it. An update that stops on a conflict is undone, so the checkout is left as it was. Push is in the menu beside this button.",
+                    "Fetches the remote and rebases this branch onto it. On a conflict the update is undone. Push is in the menu beside this button.",
                 ))
                 .on_click(cx.listener(move |this, _, _, cx| this.update_project(&pull, cx)))
         } else if unsigned > 0 {
@@ -4686,7 +4686,7 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
         let face = if confirming { idle_button("branch-confirming", if cleanup.is_some() { "Delete locally" } else { "Remove the worktree" }, CONFIRM_BELOW) } else { face };
         split_action(face.track_focus(&shell.confirm_opener[0]), "push", choices, primary && !confirming, "More branch actions", cx)
     });
-    let log = ButtonSize::SMALL.button("push-log", "View log", false).flex_none().on_click(cx.listener(|this, _, _, cx| {
+    let log = ButtonSize::SMALL.button("push-log", "Show the log", false).flex_none().on_click(cx.listener(|this, _, _, cx| {
         if let Some(op) = this.op.clone().filter(|op| op.kind == OpKind::Push) {
             this.op_console(&op, cx);
         }
@@ -4774,7 +4774,7 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
             // The second press. It says, fact by fact, what exists only in this folder.
             let Some(state) = project.worktree.as_ref().filter(|_| remove_hold.is_none()) else {
                 return d.child(
-                    div().flex().items_center().gap(px(theme::SPACE_8)).child(remove_hold.unwrap_or("Git hasn’t verified this worktree yet")).child(
+                    div().flex().items_center().gap(px(theme::SPACE_8)).child(remove_hold.unwrap_or("Git has not verified this worktree yet")).child(
                         button("worktree-back", "Cancel", false).on_click(cx.listener(|this, _, _, cx| {
                             this.confirm_discard = false;
                             cx.notify();
@@ -4793,14 +4793,14 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
             let mut facts: Vec<(bool, String)> = Vec::new();
             let detached = b.name == "HEAD";
             let line =
-                merged.map_or_else(|| worktree_line(state, b), |pr| format!("PR #{} was merged into {}.", pr.link.number(), state.base));
+                merged.map_or_else(|| worktree_line(state, b), |pr| format!("Pull request #{} was merged into {}.", pr.link.number(), state.base));
             facts.push((!detached || n == 0, line));
             facts.push(if dirty { (false, "Uncommitted changes here are deleted.".into()) } else { (true, "No uncommitted changes.".into()) });
             if open > 0 {
                 facts.push((false, format!("{} in this folder's own queue {} deleted.", if open == 1 { "1 open task".to_string() } else { format!("{open} open tasks") }, if open == 1 { "is" } else { "are" })));
             }
             let retention = if detached {
-                "No branch protects this checkout. Save any commits you need on a branch first.".to_string()
+                "This checkout is not on a branch, so its commits can be lost. Create a branch for those you need first.".to_string()
             } else {
                 format!("The branch {} stays.", b.name)
             };
@@ -4830,9 +4830,9 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
         } else if worktree {
             ("merge", "No commits to merge", "")
         } else if b.upstream.is_empty() {
-            ("branch", "Not published yet", "This branch is not on the remote yet.")
+            ("branch", "Not published yet", "")
         } else {
-            ("arrow-up-from-line", "Nothing to push", "New local commits will appear here.")
+            ("arrow-up-from-line", "Nothing to push", "")
         };
         div().flex_1().min_h_0().flex().items_center().child(empty_state(icon, title, hint))
     } else {
@@ -5092,7 +5092,7 @@ fn commit_detail(shell: &Shell, w: &World, project: &str, sha: &str, cx: &mut Co
             action("commit-hash")
                 .flex_none()
                 .hover(|s| s.text_color(theme::text()))
-                .tooltip(tip(format!("{sha} · click to copy")))
+                .tooltip(tip(format!("Copies {sha}")))
                 .on_click(cx.listener(move |this, _, _, cx| this.copy(&full, cx)))
                 .child(mono(sha.chars().take(8).collect::<String>()).text_size(px(theme::TEXT_XS)))
         })
@@ -5453,7 +5453,7 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
             }
             return shell.loading_state("Reading the history…").into_any_element();
         }
-        return blank("Nothing to land here yet", "")
+        return blank("Nothing to review yet", "")
             .flex_col()
             .gap(px(theme::SPACE_12))
             .children(shell.scope.project.as_deref().and_then(|p| checkout_action(shell, p, None, cx)))
@@ -5822,7 +5822,7 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
             ButtonSize::SMALL
                 .button("shipped-sync", "Update from the remote", false)
                 .tooltip(tip(
-                    "Fetches each project shown here that follows a remote and rebases its branch onto the remote, all at once. A project whose loop is running is skipped.",
+                    "Fetches and rebases each branch here that follows a remote. Projects with a running loop are skipped.",
                 ))
                 .on_click(cx.listener(|this, _, _, cx| this.ask_sync(cx)))
         }
@@ -5971,7 +5971,7 @@ fn no_match(shell: &Shell, typed: &str, w: &World, older: &[&str], cx: &mut Cont
             cx.notify();
         }))
     });
-    empty_state("search", &format!("No fork, branch or commit matches “{typed}”"), "").child(
+    empty_state("search", &format!("No fork, branch or commit matches \"{typed}\""), "").child(
         div().mt(px(theme::SPACE_12)).flex().gap(px(theme::SPACE_8)).child(clear).children(search_older),
     )
 }
@@ -5990,7 +5990,7 @@ fn outside_search(typed: &str) -> Div {
         .text_size(px(theme::TEXT_SM))
         .text_color(theme::muted())
         .child(icon("search", theme::ICON_SM, theme::muted()))
-        .child(div().min_w_0().child(format!("Not in the list: it does not match the search “{typed}”")))
+        .child(div().min_w_0().child(format!("Not in the list: it does not match the search \"{typed}\"")))
 }
 
 #[cfg(test)]
@@ -6229,7 +6229,7 @@ mod shipped_tests {
         };
         assert_eq!(worktree_push(&branch).0, "Pushed");
         assert_eq!(worktree_commits(Some(&tree), &branch), "Not merged into trunk");
-        assert_eq!(worktree_line(&tree, &branch), "1 commit hasn’t been merged into trunk. Pushed to origin/patch.");
+        assert_eq!(worktree_line(&tree, &branch), "1 commit has not been merged into trunk. Pushed to origin/patch.");
 
         tree.missing.clear();
         tree.dirty = true;

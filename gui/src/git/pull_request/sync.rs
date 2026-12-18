@@ -116,7 +116,7 @@ impl Link {
     // parallel with it, keeping the origin-checked view for both API calls.
     pub fn fetch(&self, source: &Source, gh: &Path) -> Result<Option<Remote>> {
         let view = op_view(&source.dir)?;
-        ensure!(repository(&view)? == self.repo && self.base == source.base, "The project or base branch changed.");
+        ensure!(repository(&view)? == self.repo && self.base == source.base, "The project or target branch changed.");
         let pr = api(gh, &view.dir, &self.repo, &format!("pulls/{}", self.number))?;
         if pr["state"] == "closed" && (!self.matches(source) || pr["head"]["ref"] != self.branch) {
             return Ok(None);
@@ -384,16 +384,16 @@ impl Incoming {
 
         let range = format!("{}...{}", source.head, self.remote);
         let counts = local(&view, &["rev-list", "--left-right", "--count", &range])?;
-        ensure!(counts == format!("0\t{}", self.count), "The branches diverged. No changes were applied.");
+        ensure!(counts == format!("0\t{}", self.count), "The fork and the pull request both have new commits. Nothing was pulled.");
         let new = format!("{}..{}", source.head, self.remote);
         ensure!(
             local(&view, &["rev-list", "--merges", "--max-count=1", &new])?.is_empty(),
-            "The PR includes a merge commit. Rebase the PR branch before pulling."
+            "The pull request has a merge commit. Rebase its branch before pulling."
         );
         let raw = local(&view, &["diff", "--raw", "--ignore-submodules=none", "--no-renames", &source.head, &self.remote, "--"])?;
         ensure!(
             !raw.lines().any(|line| line.starts_with(":160000 ") || line.split_whitespace().nth(1) == Some("160000")),
-            "This update changes a submodule. Pull it manually."
+            "This update changes a submodule. Pull it in a terminal."
         );
         let lfs = local(
             &view,
@@ -419,12 +419,12 @@ impl Incoming {
         let mut merge =
             view.command(&["-c", "merge.autoStash=false", "merge", "--ff-only", "--no-overwrite-ignore", "--no-edit", &self.remote]);
         merge.env("GIT_ALLOW_PROTOCOL", "none");
-        ensure!(merge.output()?.status.success(), "Git could not fast-forward the fork. Check for local files in the way.");
+        ensure!(merge.output()?.status.success(), "Git could not update the fork. Check for local files in the way.");
         view.finish();
         ensure!(local(&view, &["rev-parse", "HEAD"])? == self.remote, stale);
         let mut updated = self.link.clone();
         updated.synced = self.remote.clone();
-        updated.save(source).context("Pulled the commits, but could not save the new PR tip.")
+        updated.save(source).context("Pulled the commits. Could not save the pull request's latest commit.")
     }
 }
 

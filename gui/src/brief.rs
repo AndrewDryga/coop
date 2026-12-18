@@ -16,7 +16,7 @@ pub const FOLDER: &str = ".agent/tmp/app";
 fn need_word(kind: NeedKind) -> &'static str {
     match kind {
         NeedKind::Decision => "decision",
-        NeedKind::Host => "host session",
+        NeedKind::Host => "host session", // words: the agent's prompt uses coop's own term
         NeedKind::Review => "review",
         NeedKind::SignIn => "sign-in",
         NeedKind::Blocked => "blocked host",

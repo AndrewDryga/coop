@@ -193,7 +193,7 @@ fn open_review(shell: &mut Shell, window: &mut Window, cx: &mut Context<Shell>) 
     if r.comments.composing() && !r.comments.save(cx) {
         if r.comments.editing.is_some() {
             focus(r, window, cx);
-            return shell.warn("Write a comment or cancel the edit first.", cx);
+            return shell.warn("Finish or cancel the comment first.", cx);
         }
         r.comments.cancel(cx);
     }
@@ -272,7 +272,7 @@ pub(super) fn line(
                     let shift = c.active.as_ref().filter(|q| ev.modifiers.shift && q.matches(&r.snapshot.files[i].path, &start));
                     if shift.is_none() && c.active.is_some() && (c.editing.is_some() || !c.input.read(cx).content.trim().is_empty()) {
                         focus(r, window, cx);
-                        return shell.warn("Add or cancel your current comment first.", cx);
+                        return shell.warn("Finish or cancel the comment first.", cx);
                     }
                     let anchor = shift.map_or(n, |q| if n >= q.last { q.first } else { q.last });
                     c.drag = Some((i, anchor, n));

@@ -333,7 +333,7 @@ fn no_app_git_runs_a_program_the_repository_names() {
     for url in ["ssh://127.0.0.1:1/x.git".to_string(), "git://127.0.0.1:1/x.git".into(), format!("http://127.0.0.1:{port}/x.git")] {
         s.ok(&work, &["remote", "set-url", "origin", &url]);
         let (why, _) = crate::live::fetch_or_pull(&path, "work", false).unwrap_err();
-        assert!(why.contains("This repository sets core.sshcommand, "), "{url}: {why}");
+        assert!(why.contains("co:op does not use core.sshcommand, "), "{url}: {why}");
     }
     s.ok(&work, &["remote", "set-url", "origin", &origin.to_string_lossy()]);
     assert_eq!(s.take(), BTreeSet::new(), "a Fetch, Pull or Push ran a program the repository names");
@@ -450,7 +450,7 @@ fn a_reader_never_fetches_a_missing_object() {
     let path = client.to_string_lossy().into_owned();
     assert!(read(&path, &["show", "HEAD:a.txt"]).is_none());
     let (body, _) = crate::live::commit_show(&path, "HEAD");
-    assert!(body.contains("the project is a partial clone"), "{body}");
+    assert!(body.contains("The project is a partial clone"), "{body}");
     assert_eq!(s.take(), BTreeSet::new(), "a reader fetched through the repository's upload-pack");
     assert!(s.plain(&client, &["show", "HEAD:a.txt"]).status.success());
     assert_eq!(s.take(), BTreeSet::from(["uploadpack".to_string()]), "plain git fetches the missing object");
