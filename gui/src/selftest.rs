@@ -2,31 +2,38 @@
 
 use super::*;
 
-/// Draws the window until `ready` holds, for at most ten seconds, so a check acts on what the
-/// window shows rather than on what a fixed wait hoped it would show. False, naming `what`, when
-/// it never did.
+/// The fewest draws a wait makes before it gives up. A quiet machine makes them in about 7 s, so
+/// the ten-second limit ends a wait there. A process the machine starves of CPU draws, and runs the
+/// app's own timers, seconds apart: there the draws end the wait, so it gets wall time in proportion.
+const FEWEST_POLLS: u32 = 100;
+
+/// Draws the window until `ready` holds, for at least ten seconds and `FEWEST_POLLS` draws, so a
+/// check acts on what the window shows rather than on what a fixed wait hoped it would show.
+/// False, naming `what`, when it never did.
 async fn draw_until(
     window: gpui::AnyWindowHandle,
     cx: &mut gpui::AsyncApp,
     what: &str,
     mut ready: impl FnMut(&mut gpui::AsyncApp) -> bool,
 ) -> bool {
-    let until = std::time::Instant::now() + Duration::from_secs(10);
+    let begun = std::time::Instant::now();
+    let mut polls = 0;
     loop {
+        polls += 1;
         let _ = cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx));
         if ready(cx) {
             return true;
         }
-        if std::time::Instant::now() > until {
-            println!("     not ready after 10 s: {what}");
+        if begun.elapsed() > Duration::from_secs(10) && polls >= FEWEST_POLLS {
+            println!("     not ready after {:.0} s and {polls} draws: {what}", begun.elapsed().as_secs_f32());
             return false;
         }
         cx.background_executor().timer(Duration::from_millis(50)).await;
     }
 }
 
-/// Where a frame draws the element `placed` under `key`, drawing the window until one does, for
-/// at most ten seconds: a control whose data arrives a frame or more later is waited for, not
+/// Where a frame draws the element `placed` under `key`, drawing the window until one does, as
+/// long as `draw_until` waits: a control whose data arrives a frame or more later is waited for, not
 /// missed. A place noted before the call does not count.
 async fn drawn_box(window: gpui::AnyWindowHandle, cx: &mut gpui::AsyncApp, key: &str) -> Option<gpui::Bounds<gpui::Pixels>> {
     let _ = crate::controls::take_place(key);
@@ -46,8 +53,8 @@ async fn drawn_at(window: gpui::AnyWindowHandle, cx: &mut gpui::AsyncApp, key: &
 
 /// Points at something that moves while the window runs (a chart that scrolls with the clock, a
 /// row the simulation moves): from blank space, then in each frame to where `find` says it is now,
-/// until `shown` holds, for at most ten seconds. Each move is drawn at once, so the place is never
-/// more than one frame old. The last place pointed at, if any.
+/// until `shown` holds, as long as `draw_until` waits. Each move is drawn at once, so the place is
+/// never more than one frame old. The last place pointed at, if any.
 async fn point_until(
     window: WindowHandle<Shell>,
     cx: &mut gpui::AsyncApp,
