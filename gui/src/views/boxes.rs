@@ -136,6 +136,32 @@ fn state_badge(key: &str, state: ServiceState) -> gpui::Stateful<Div> {
     chip(name, color).id(SharedString::from(format!("health-{key}"))).tooltip(tip(hint))
 }
 
+/// A container's state by shape as well as color, with its word on hover: a dot while it runs, a
+/// check once its health check passes, a clock while it starts, an x when it fails, and a hollow
+/// ring when it is stopped or unknown. One meaning for boxes and services; high CPU stays on the
+/// CPU figure.
+fn box_mark(key: &str, state: ServiceState) -> gpui::Stateful<Div> {
+    use ServiceState::*;
+    let dot = || div().size(px(theme::SPACE_6)).flex_none().rounded_full();
+    let (mark, word) = match state {
+        Running => (dot().bg(theme::success()).into_any_element(), "Running"),
+        Healthy | Reachable => (icon("check-circle", theme::ICON_XS, theme::success()).into_any_element(), "Ready"),
+        Starting => (icon("clock", theme::ICON_XS, theme::cyan()).into_any_element(), "Starting"),
+        Unhealthy | Unreachable => (icon("x-circle", theme::ICON_XS, theme::danger()).into_any_element(), "Unhealthy"),
+        Stopped => (dot().border_1().border_color(theme::muted()).into_any_element(), "Stopped"),
+        Unknown => (dot().border_1().border_color(theme::muted()).into_any_element(), "Unknown"),
+    };
+    div()
+        .id(SharedString::from(format!("box-mark-{key}")))
+        .size(px(theme::ICON_XS))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(mark)
+        .tooltip(tip(word))
+}
+
 fn consumers(w: &World, owner: &str) -> Vec<String> {
     let Some(p) = w.project(owner).filter(|p| !p.path.is_empty()) else { return Vec::new() };
     let mut names: Vec<_> =
@@ -227,16 +253,8 @@ fn row(cols: Columns, shell: &Shell, w: &World, b: &BoxStat, place: Place, cx: &
         b.role.as_str()
     };
     let state = if w.runtime_down { ServiceState::Unknown } else { b.service_state };
-    let dot = if service {
-        match state {
-            ServiceState::Unhealthy | ServiceState::Unreachable => theme::danger(),
-            ServiceState::Starting => theme::cyan(),
-            ServiceState::Stopped | ServiceState::Unknown | ServiceState::Running => theme::muted(),
-            ServiceState::Healthy | ServiceState::Reachable => theme::success(),
-        }
-    } else {
-        hue
-    };
+    // A box that is not a service is listed because it runs.
+    let mark = box_mark(&format!("{total}-{}", b.container), if service || w.runtime_down { state } else { ServiceState::Running });
     // A refresh can reorder rows between a press and its release. Keep focus and
     // the pending click with their container, distinguishing its total from its log.
     action(SharedString::from(format!("box-{total}-{container}")))
@@ -277,7 +295,7 @@ fn row(cols: Columns, shell: &Shell, w: &World, b: &BoxStat, place: Place, cx: &
                     Some(place).and_then(|p| if let Place::Total(open) | Place::SubTotal(open) = p { Some(open) } else { None }),
                     |d, open| d.child(icon(if open { "chevron-down" } else { "right" }, 13., theme::muted())),
                 )
-                .child(div().size(px(6.)).flex_none().rounded(px(3.)).bg(dot))
+                .child(mark)
                 .when(!b.agent.is_empty() && !part, |d| d.child(agent_icon(&b.agent, RunKind::Run, 14., theme::text())))
                 .child(
                     div()

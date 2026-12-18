@@ -914,7 +914,7 @@ fn file_list(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div {
                             .filter(|_| f.selectable());
                         let enabled = f.selectable() && !r.loading && !this.checkout_writing;
                         let (name, parent) = f.path.rsplit_once('/').map_or((f.path.as_str(), ""), |(dir, file)| (file, dir));
-                        let (status, color) = match f.status.trim() {
+                        let (state, color) = match f.status.trim() {
                             _ if !f.selectable() => ("Read only", theme::muted()),
                             "??" => ("New", theme::success()),
                             "A" | "AM" => ("Added", theme::success()),
@@ -991,7 +991,8 @@ fn file_list(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div {
                                         )
                                         .child(match stats {
                                             Some(&(added, removed)) => super::review::row_counts(added, removed),
-                                            None => div().flex_none().text_size(px(11.5)).text_color(color).child(status),
+                                            // A dot and the word, never a colored word alone.
+                                            None => status(state, color),
                                         })
                                         .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| {
                                             let m = ev.modifiers();

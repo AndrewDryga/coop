@@ -15,6 +15,9 @@ const GROUPS: [(&str, &str); 5] =
     [("Model provider", "chip"), ("Project rules", "lock"), ("Other", "network"), ("Not attributed", "question"), ("Blocked", "ban")];
 const MAX_DESTS: usize = 18;
 
+/// The column of a status (a dot and a word such as Allowed, Blocked or Ended), so the words line up.
+const STATUS_W: f32 = 72.;
+
 /// One destination as the scope sees it: the sum of what the boxes in scope
 /// did with it, or a host the policy allows that nothing has used yet.
 struct Reached {
@@ -764,7 +767,8 @@ fn log(shell: &Shell, w: &World, height: f32, cx: &mut Context<Shell>) -> Div {
                     .flex()
                     .items_center()
                     .gap(px(10.))
-                    .child(div().w(px(54.)).flex_none().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(color).child(word))
+                    // A dot and the word, in one column wide enough for the longest word.
+                    .child(div().w(px(STATUS_W)).flex_none().child(status(word, color)))
                     .child(
                         div()
                             .flex_1()
@@ -898,28 +902,16 @@ fn runs(shell: &mut Shell, w: &World, cx: &mut Context<Shell>) -> Div {
             .when(!on, |d| d.hover(|s| s.bg(theme::white(0.04))))
             .on_click(cx.listener(move |this, _, _, cx| this.open_record(&project, &id, cx)))
             .when(i > 0, |d| d.border_t_1().border_color(theme::rule()))
-            .child(div().size(px(14.)).flex_none().flex().items_center().justify_center().child(if r.live {
-                charts::pulse(theme::working(), i as f32 * 0.21).size(px(14.)).into_any_element()
-            } else {
-                div().size(px(6.)).rounded(px(3.)).bg(theme::white(0.22)).into_any_element()
-            }))
             .child(div().flex_1().min_w_0().text_color(theme::text()).clipped(r.project.clone()))
             .child(short_id(&r.id, 8).text_color(theme::muted()))
-            .child(
-                div()
-                    .w(px(42.))
-                    .flex_none()
-                    .text_size(px(12.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(if r.live { theme::working() } else { theme::muted() })
-                    .child(if r.live {
-                        "Live"
-                    } else if r.ssh_only.is_some() {
-                        "SSH"
-                    } else {
-                        "Ended"
-                    }),
-            )
+            // One cell says whether it runs: a dot and the word.
+            .child(div().w(px(STATUS_W)).flex_none().child(if r.live {
+                status("Live", theme::working())
+            } else if r.ssh_only.is_some() {
+                status("SSH", theme::muted())
+            } else {
+                status("Ended", theme::muted())
+            }))
             .child(
                 ago(("net-run-started", i), r.started)
                     .w(px(58.))
@@ -2168,7 +2160,7 @@ pub fn record_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option
             .gap(px(10.))
             .when(i > 0, |d| d.border_t_1().border_color(theme::rule()))
             .child(num(clock(e.at)).w(px(58.)).flex_none().text_size(px(12.)).text_color(theme::muted()))
-            .child(div().w(px(52.)).flex_none().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(color).child(word))
+            .child(div().w(px(STATUS_W)).flex_none().child(status(word, color)))
             .child(
                 div().flex_1().min_w_0().font_family(MONO).text_size(px(12.)).text_color(theme::text()).clipped(endpoint(&e.host, e.port)),
             )
