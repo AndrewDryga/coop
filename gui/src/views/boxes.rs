@@ -206,7 +206,7 @@ fn ownership(shell: &Shell, w: &World, b: &BoxStat, place: Place) -> Option<Stri
         return Some(if parked > 0 { format!("Editor session · {parked} on standby") } else { "Editor session".into() });
     }
     if b.role == "standby" {
-        return Some("Warmed for provider switching".into());
+        return Some("Ready to switch agents".into());
     }
     if top
         && let Some(run) = w.runs.iter().find(|r| b.run.as_ref() == Some(&r.id) && r.project == b.group)

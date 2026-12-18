@@ -244,21 +244,21 @@ its own AGENTS.md, **Preview changes** shows exactly what Coop can add or update
 change to include it in the first write, or cancel to keep your file. A different change to
 AGENTS.md needs a new review.
 
-**Write and commit** applies the plan by digest. If the project changed, Coop shows the new
+**Save the setup** applies the plan by digest. If the project changed, Coop shows the new
 plan first. The local commit includes only the reviewed files Coop wrote. Files with earlier
 edits, including untracked files that already existed, stay out of it. Other staged changes
 stay staged. Coop signs the commit with your host Git key. If Git cannot sign, the files
 stay on disk. Check your global signing settings and retry the commit from setup.
 
-When Coop generates a toolchain Dockerfile, **Write, commit and build** also approves the
+When Coop generates a toolchain Dockerfile, **Save the setup and build** also approves the
 displayed build inputs. The build runs with ordinary network access. A changed recipe,
 tool version, build context or runtime requires a new review. Existing custom builds keep
 their own approval step. As soon as the sandbox is ready, Coop checks the project's tools
 without network access. **Check again** retries an unsuccessful check.
 
 When the box Dockerfile copies a `.tool-versions` the last commit lacks, a fork's box cannot be
-built. **Commit .tool-versions** on that line shows the file as the commit would hold it, and
-**Commit this file** runs `coop init --commit <digest> --tool-versions --sign --json`: one commit with
+built. **Save the tool versions** on that line shows the file as the commit would hold it, and
+**Save this file** runs `coop init --commit <digest> --tool-versions --sign --json`: one commit with
 only that file and no commit hook. Coop refuses a file that changed since it was shown, a link,
 and another staged version of the file, and the page shows why. It offers only a plain text file
 of at most 64 KiB and 500 lines with no control or invisible character, so the preview shows every
@@ -469,7 +469,7 @@ and overall totals. A partial figure covers only the requests Coop could price.
 
 ## Blocked activity
 
-On Network, click **Attempts blocked** for the timeline or **Hosts blocked** for
+On Network, click **Blocked tries** for the timeline or **Blocked sites** for
 the host ranking. **Map sessions** follows the map selection. Clicking **Blocked**
 inside a run starts with that run. **All history** includes the retained network
 records and SSH refusals for your selection. Select **All projects** to see everything.
@@ -511,7 +511,7 @@ is available. The ≥ sign marks a lower bound.
 Select a project and open **Network settings** at the top right of Network.
 When a checkout needs approval, the button shows the pending count.
 Choose the checkout to review its settings. Choose **Filtered**, **Open** or **Offline**.
-Turn off **Use project services** if the box doesn't need the project's Compose
+Turn off **Let agents use this project's databases and services** if the box doesn't need the project's Compose
 services. Offline boxes can't reach services or the agent's provider.
 
 Filtered mode keeps unrelated rules when you turn off services. Open and
@@ -1144,10 +1144,10 @@ notification. Items already waiting when the window opens do not.
   copy of the traffic.
 - Boxes and Network open with the same row of stat tiles as Overview and Accounts. On Boxes the CPU
   and Memory captions split each figure between your containers and coop's helpers. On Network the
-  Attempts blocked and Hosts blocked tiles open Blocked activity.
+  Blocked tries and Blocked sites tiles open Blocked activity.
 - On Boxes, a container's first published port is a link that opens in the browser. With more
   ports, **+N** beside it opens a menu of every port as a link.
-- **Recorded runs** lists all available runs in the selected scope, newest first.
+- **Past runs** lists all available runs in the selected scope, newest first.
   Scroll, drag the scrollbar or use the arrows to move five runs at a time.
   Select a row to open its network details. Runs with only an SSH log
   show sign-ins and refusals.

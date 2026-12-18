@@ -739,9 +739,9 @@ fn fork_box_row(shell: &Shell, s: &Setup, w: &World, cx: &mut Context<Shell>) ->
         detail = format!("{detail}\n{why}");
     }
     let actions = match (offered, &s.tool_versions_preview) {
-        (true, None) if in_fork(s) => vec![idle_button("setup-commit-tool-versions", "Commit .tool-versions", IN_FORK).into_any_element()],
+        (true, None) if in_fork(s) => vec![idle_button("setup-commit-tool-versions", "Save the tool versions", IN_FORK).into_any_element()],
         (true, None) => vec![
-            button("setup-commit-tool-versions", "Commit .tool-versions", false)
+            button("setup-commit-tool-versions", "Save the tool versions", false)
                 .tooltip(tip("Shows the file first. Nothing is committed until you confirm."))
                 .on_click(cx.listener(|this, _, _, cx| this.setup_preview_tool_versions(cx)))
                 .into_any_element(),
@@ -765,12 +765,12 @@ fn fork_box_row(shell: &Shell, s: &Setup, w: &World, cx: &mut Context<Shell>) ->
         return Some(line);
     }
     let commit = match (s.committing_tool_versions, s.planning, s.tool_versions_unseen()) {
-        (true, _, _) => idle_button("setup-confirm-tool-versions", "Committing…", "The commit is being made.").into_any_element(),
+        (true, _, _) => idle_button("setup-confirm-tool-versions", "Saving…", "The commit is being made.").into_any_element(),
         (_, true, _) => {
             idle_button("setup-confirm-tool-versions", "Reading the project…", "Coop is reading the project again.").into_any_element()
         }
-        (_, _, Some(why)) => idle_button("setup-confirm-tool-versions", "Commit this file", why).into_any_element(),
-        _ => button("setup-confirm-tool-versions", "Commit this file", true)
+        (_, _, Some(why)) => idle_button("setup-confirm-tool-versions", "Save this file", why).into_any_element(),
+        _ => button("setup-confirm-tool-versions", "Save this file", true)
             .tooltip(tip("One commit named “Add .tool-versions” with only this file. No commit hook runs."))
             .on_click(cx.listener(|this, _, _, cx| this.setup_commit_tool_versions(cx)))
             .into_any_element(),
@@ -1183,11 +1183,11 @@ fn review(shell: &Shell, s: &Setup, cx: &mut Context<Shell>) -> Option<Div> {
                     ))
                     .child(choice(
                         "Services",
-                        "A starter Compose file agents can start. Leave off if the project has its own.",
+                        "Databases and helpers your agents can start. Leave off if the project has its own.",
                         services.map(|c| c.into_any_element()).collect(),
                     ))
                     .child(div().text_size(px(12.5)).text_color(theme::body())
-                        .child("Coop commits the files it writes. Files with earlier edits stay uncommitted."))
+                        .child("Coop saves the files it writes to the project's history. Files you already edited stay as they are."))
                     .when_some(s.build_offer(), |d, (_, pins)| {
                         d.child(div().text_size(px(12.5)).text_color(theme::body())
                             .child("This also approves the generated Dockerfile and these .tool-versions for a build with ordinary network access."))
@@ -1491,7 +1491,7 @@ fn footer(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
         // A fork's folder is set up through its checkout, which the Git line opens.
         Step::Write | Step::Prepare | Step::Open if in_fork(s) => {
             let label = match step {
-                Step::Write => "Write and commit",
+                Step::Write => "Save the setup",
                 Step::Prepare => prepare_label(s),
                 _ => "Open the project",
             };
@@ -1508,11 +1508,11 @@ fn footer(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
             HERO.button("setup-next", "Look at the files", true).on_click(cx.listener(|this, _, _, cx| this.setup_review(cx))).into_any_element()
         }
         Step::Write if s.instructions_preview.is_some() => {
-            HERO.idle("setup-next", "Review AGENTS.md", "Accept or cancel the preview first.").into_any_element()
+            HERO.idle("setup-next", "Review the agent instructions", "Accept or cancel the preview first.").into_any_element()
         }
         Step::Write => {
             let review = s.review_action();
-            let label = if review.as_ref().is_some_and(|r| r.build.is_some()) { "Write, commit and build" } else { "Write and commit" };
+            let label = if review.as_ref().is_some_and(|r| r.build.is_some()) { "Save the setup and build" } else { "Save the setup" };
             HERO.button("setup-next", label, true)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if let Some(review) = &review {

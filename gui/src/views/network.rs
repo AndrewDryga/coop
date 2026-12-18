@@ -585,7 +585,7 @@ fn diagram(shell: &Shell, w: &World, sources: &[usize], hosts: &[Reached], cx: &
                 .text_size(px(12.))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(theme::cyan())
-                .child(if sources.len() == 1 { "Session" } else { "Sessions" }),
+                .child(if sources.len() == 1 { "Agent" } else { "Agents" }),
         )
         .children(source_nodes)
         .children(dest_nodes)
@@ -615,7 +615,7 @@ fn diagram(shell: &Shell, w: &World, sources: &[usize], hosts: &[Reached], cx: &
                             .child(scramble(6, 95 + i).text_size(px(12.)))
                     }));
                 }
-                None => status.child("No session is running"),
+                None => status.child("No agent is running"),
             };
             d.child(status.absolute().left(px(FRAME_X)).top(px(TOP + 34.)).w(px(FRAME_W)).px(px(16.)))
         });
@@ -777,7 +777,10 @@ fn log(shell: &Shell, w: &World, height: f32, cx: &mut Context<Shell>) -> Div {
                     .text_color(theme::muted())
                     .child(num(clock(e.at)).w(px(54.)).flex_none())
                     .child(div().flex_none().max_w(px(150.)).clipped(e.source.clone()))
-                    .when(!e.proto.is_empty(), |d| d.child(dot_sep()).child(div().flex_none().child(e.proto.to_uppercase())))
+                    .when(!e.proto.is_empty(), |d| {
+                        let word = crate::model::protocol_word(&e.proto);
+                        d.child(dot_sep()).child(div().id(("network-proto", i)).flex_none().tooltip(tip(e.proto.to_uppercase())).child(word))
+                    })
                     .when(!e.note.is_empty(), |d| d.child(dot_sep()).child(div().min_w_0().clipped(e.note.clone()))),
             )
     });
@@ -908,7 +911,7 @@ fn runs(shell: &mut Shell, w: &World, cx: &mut Context<Shell>) -> Div {
         .flex_none()
         .flex()
         .flex_col()
-        .child(panel_head("Recorded runs", pager))
+        .child(panel_head("Past runs", pager))
         .child(
             div()
                 .id("net-runs")
@@ -949,25 +952,25 @@ pub fn render(shell: &mut Shell, w: &World, window: &mut Window, cx: &mut Contex
     let narrow = width < 1060.;
     // The shared stat tiles, as on Overview and Boxes. Blocked is said in the label and caption, not
     // by coloring the figure; the two blocked tiles open Blocked activity.
-    let shown = if sources.len() == 1 { "1 session on the map".to_string() } else { format!("{} sessions on the map", sources.len()) };
+    let shown = if sources.len() == 1 { "1 agent on the map".to_string() } else { format!("{} agents on the map", sources.len()) };
     let strip = div()
         .flex()
         .flex_none()
         .gap(px(theme::SPACE_16))
-        .child(stat_tile("bot", "Live sessions shown", recorded(live as u64, true, counts.missing), shown, div()))
-        .child(stat_tile("network", "Connections allowed", counts.allowed, "by the network policy".into(), div()))
+        .child(stat_tile("bot", "Running agents", recorded(live as u64, true, counts.missing), shown, div()))
+        .child(stat_tile("network", "Connections allowed", counts.allowed, "by the network rules".into(), div()))
         .child(inspect(
             ActivityLink::Attempts,
             stat_tile(
                 "ban",
-                "Attempts blocked",
+                "Blocked tries",
                 counts.attempts,
-                if counts.has_blocks { "refused by the network policy" } else { "none refused" }.into(),
+                if counts.has_blocks { "refused by the network rules" } else { "none refused" }.into(),
                 div(),
             ),
             cx,
         ))
-        .child(inspect(ActivityLink::Hosts, stat_tile("shield", "Hosts blocked", counts.hosts, "named hosts refused".into(), div()), cx));
+        .child(inspect(ActivityLink::Hosts, stat_tile("shield", "Blocked sites", counts.hosts, "named sites refused".into(), div()), cx));
 
     let (map, map_h) = diagram(shell, w, &sources, &hosts, cx);
     let policy = shell.scope.project.as_ref().and_then(|name| w.project(name)).and_then(|p| p.policy.as_ref());
@@ -989,7 +992,7 @@ pub fn render(shell: &mut Shell, w: &World, window: &mut Window, cx: &mut Contex
         .child(key(div().size(px(6.)).rounded(px(3.)).bg(theme::success()), "Reached"))
         .child(key(
             div().size(px(6.)).rounded(px(3.)).border_1().border_color(alpha(theme::success(), 0.7)),
-            "Allowed by the policy, not used",
+            "Allowed, not used yet",
         ))
         .child(key(div().size(px(6.)).rounded(px(3.)).bg(theme::danger()), "Blocked"));
     let map_panel = panel()
@@ -999,7 +1002,7 @@ pub fn render(shell: &mut Shell, w: &World, window: &mut Window, cx: &mut Contex
         .flex()
         .flex_col()
         .child(panel_head(
-            "What each session reaches",
+            "What each agent reaches",
             div()
                 .min_w_0()
                 .flex()
@@ -1225,7 +1228,7 @@ fn network_settings(mode: &str, services: bool, locked: Option<&'static str>, cx
         .flex_col()
         .text_size(px(13.))
         .text_color(theme::text())
-        .child(div().flex().items_center().justify_between().child("Outbound access").child(modes))
+        .child(div().flex().items_center().justify_between().child("Internet access").child(modes))
         .child(
             div()
                 .mt(px(8.))
@@ -1240,7 +1243,7 @@ fn network_settings(mode: &str, services: bool, locked: Option<&'static str>, cx
         .child(
             checkbox_if(
                 "project-services",
-                "Use project services",
+                crate::model::PROJECT_SERVICES,
                 services && !offline,
                 enabled && !offline,
                 locked.unwrap_or("Offline blocks every connection, so the box cannot reach project services."),
@@ -1847,11 +1850,7 @@ fn rule_words(who: &str, host: &str, yaml: &str) -> String {
     let value = |key: &str| {
         yaml.lines().find_map(|l| l.trim().trim_start_matches("- ").strip_prefix(key)).map(|v| v.trim().trim_matches(['[', ']']).trim().to_string())
     };
-    let how = match value("protocol:").as_deref() {
-        Some("tls") => "secure web".to_string(),
-        Some(other) if !other.is_empty() => other.to_uppercase(),
-        _ => String::new(),
-    };
+    let how = value("protocol:").map(|p| crate::model::protocol_word(&p)).unwrap_or_default();
     let ports = value("ports:").filter(|p| !p.is_empty()).map(|p| if p.contains(',') { format!("ports {p}") } else { format!("port {p}") });
     let detail: Vec<String> = [Some(how).filter(|h| !h.is_empty()), ports].into_iter().flatten().collect();
     if detail.is_empty() { format!("Allow {who} to reach {host}") } else { format!("Allow {who} to reach {host} ({})", detail.join(", ")) }
@@ -1925,8 +1924,8 @@ pub fn blocked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
             let asked = match (b.how.as_str(), b.port) {
                 ("", Some(port)) => format!("port {port}"),
                 ("", None) => "not recorded".to_string(),
-                (how, Some(port)) => format!("{how} on port {port}"),
-                (how, None) => format!("{how}, no connection recorded"),
+                (how, Some(port)) => format!("{} on port {port}", crate::model::protocol_word(how)),
+                (how, None) => format!("{}, no connection recorded", crate::model::protocol_word(how)),
             };
             let checkout = match &fork {
                 Some(fork) => format!("fork {fork} of {project}"),
@@ -1951,7 +1950,7 @@ pub fn blocked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
                     .child(fact("Request", asked, false))
                     // The number the map's row and the strip show, over all of the project's runs on
                     // the page; coop's own counts cover only the one run it read.
-                    .child(fact("Attempts", blocked_attempts(w, &shell.scope, &project, &host).to_string(), false)),
+                    .child(fact("Tries", blocked_attempts(w, &shell.scope, &project, &host).to_string(), false)),
             );
             // Several causes keep coop's split of the run it read, said to be that run's.
             let split = b.causes.len() > 1;
@@ -2409,7 +2408,7 @@ mod tests {
 
         let yaml = "  - to: {domain: \"registry.yarnpkg.com\"}\n    protocol: tls\n    ports: [443]\n";
         assert_eq!(rule_words("orbit-web", "registry.yarnpkg.com", yaml), "Allow orbit-web to reach registry.yarnpkg.com (secure web, port 443)");
-        assert_eq!(rule_words("orbit-web", "db", "  - to: {service: db}\n    protocol: tcp\n    ports: [5432, 5433]\n"), "Allow orbit-web to reach db (TCP, ports 5432, 5433)");
+        assert_eq!(rule_words("orbit-web", "db", "  - to: {service: db}\n    protocol: tcp\n    ports: [5432, 5433]\n"), "Allow orbit-web to reach db (other, ports 5432, 5433)");
         assert_eq!(rule_words("orbit-web", "x.example", ""), "Allow orbit-web to reach x.example");
     }
 

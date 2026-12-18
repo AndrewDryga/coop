@@ -246,7 +246,7 @@ struct Results {
 
 fn reason(code: &str) -> String {
     match code {
-        "unapproved_name" => "Host not approved".into(),
+        "unapproved_name" => "Site not approved".into(),
         "wrong_port" => "Port not approved".into(),
         "tls_direct_dial_refused" => "Direct connection refused".into(),
         "tls_proxy_request_invalid" => "Invalid TLS request".into(),
@@ -626,7 +626,7 @@ fn table_row(i: usize, results: &Results, hosts: bool, cx: &mut Context<Shell>) 
         .border_t_1()
         .border_color(theme::rule())
         .hover(|s| s.bg(theme::white(0.04)))
-        .tooltip(tip(if hosts { format!("Show every attempt to {}", e.host) } else { format!("Show only this run\n{}", run.details) }))
+        .tooltip(tip(if hosts { format!("Show every try to reach {}", e.host) } else { format!("Show only this run\n{}", run.details) }))
         .on_click(cx.listener(move |this, _, _, cx| {
             let a = &mut this.activity;
             if !hosts || !a.filters.contains(&filter) {
@@ -861,8 +861,8 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
             }))
     };
     let summary = tab_bar()
-        .child(tab("activity-hosts", "By host", hosts, true, cx))
-        .child(tab("activity-attempts", "Every attempt", count, false, cx))
+        .child(tab("activity-hosts", "By site", hosts, true, cx))
+        .child(tab("activity-attempts", "Every try", count, false, cx))
         .child(div().flex_1())
         .when(a.loading && view.history && !loading, |d| d.child(caption("Reading history…".into())))
         // Some records were cut short or could not be read: the counts are what was kept.
@@ -897,7 +897,7 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
             if view.hosts {
                 d.child(div().flex_1().min_w(px(180.)).child(head("Destination")))
                     .child(div().w(px(220.)).flex_shrink(1.).min_w(px(120.)).child(head("Tried by")))
-                    .child(div().w(px(150.)).flex_none().flex().justify_end().child(head("Attempts")))
+                    .child(div().w(px(150.)).flex_none().flex().justify_end().child(head("Tries")))
                     .child(div().w(px(92.)).flex_none().child(head("Last seen")))
                     .child(div().w(px(14.)).flex_none())
             } else {
@@ -932,7 +932,7 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
         } else if filtered {
             ("No matches", "Try another search, or remove a filter.")
         } else if view.hosts && count > 0 {
-            ("No named hosts", "Every attempt has no destination name. See Every attempt.")
+            ("No named sites", "Every try has no site name. See Every try.")
         } else if rows.hidden_setup > 0 {
             ("Nothing blocked for your agents", "Only coop's own setup checks were blocked.")
         } else {

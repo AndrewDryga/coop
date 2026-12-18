@@ -86,7 +86,7 @@ To allow a site for a single run, see [access for one run](#access-for-one-run).
 ## Network modes
 
 In the desktop app, select the project and open **Network → Network settings**.
-Choose the mode and whether to **Use project services**. The preview lists any
+Choose the mode and whether to **Let agents use this project's databases and services**. The preview lists any
 rules the change removes. When the mode change is the only permission to review,
 **Save and approve** updates `.agent/project.yaml` and approves the change for
 new runs and running editor sessions. **Save only** and **Save settings** just
@@ -963,7 +963,7 @@ What the report shows depends on what co:op could record:
 
 ### Why a connection was blocked
 
-In the desktop app, open **Network → Hosts blocked** and select a destination.
+In the desktop app, open **Network → Blocked sites** and select a destination.
 The list shows the attempts, which project made each one and why it failed.
 Choose **Create rule…** to see the suggested rule for a checkout and port.
 **Add rule** saves it to that checkout and opens the access review.

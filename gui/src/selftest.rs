@@ -1566,7 +1566,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     check("editing activity search and clearing it keeps the page open", edited && query(cx).is_empty() && activity(cx).is_some());
     click(cx, 373., 35.);
     click(cx, 1280., 110.);
-    check("Hosts blocked opens the host ranking", activity(cx) == Some(true));
+    check("Blocked sites opens the site ranking", activity(cx) == Some(true));
     click(cx, 550., 330.);
     key(cx, "escape");
     check("host drill-down opens Attempts and Escape clears its filter", activity(cx) == Some(false));

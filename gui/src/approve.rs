@@ -439,7 +439,7 @@ impl Session {
                         review.by_hand.push(format!("Add these rules to {PROJECT_FILE} yourself."));
                     }
                     if review.settings.is_some() && !paste.is_empty() {
-                        review.by_hand.push("If you don’t need these services, turn off Use project services above.".into());
+                        review.by_hand.push(format!("If you don’t need these services, turn off {} above.", crate::model::PROJECT_SERVICES));
                     } else {
                         review.by_hand.extend(offer.get("turn_off").and_then(Value::as_str).map(str::to_string));
                     }
@@ -698,7 +698,7 @@ impl Session {
     }
 }
 
-/// A rule as one line: its destination, ports and protocol, "api.stripe.com:443 · tcp".
+/// A rule as one line: its destination, ports and protocol, "api.stripe.com:8443 (other)".
 fn rule_line(rule: &Value) -> String {
     let to = rule.get("to").cloned().unwrap_or(Value::Null);
     let s = |k: &str| to.get(k).and_then(Value::as_str).unwrap_or("").to_string();
@@ -750,13 +750,15 @@ fn port_services(doc: &Value) -> Vec<String> {
 }
 
 pub fn destination_line(place: &str, ports: &[impl ToString], proto: &str) -> String {
+    let ports: Vec<String> = ports.iter().map(ToString::to_string).collect();
     let mut line = place.to_string();
-    if !ports.is_empty() {
+    // Secure web on its usual port needs no port: "github.com (secure web)".
+    if !ports.is_empty() && !(proto.eq_ignore_ascii_case("tls") && ports == ["443"]) {
         line.push(':');
-        line.push_str(&ports.iter().map(ToString::to_string).collect::<Vec<_>>().join(","));
+        line.push_str(&ports.join(","));
     }
     if !proto.is_empty() {
-        line.push_str(&format!(" · {proto}"));
+        line.push_str(&format!(" ({})", crate::model::protocol_word(proto)));
     }
     line
 }
@@ -929,7 +931,7 @@ fn parts(doc: &Value, settings: Option<&Settings>) -> Vec<Part> {
             .map(|r| Row {
                 mark: '+',
                 depth: 0,
-                text: format!("service {}:{} · tcp", r.get("service").and_then(Value::as_str).unwrap_or(""), ports(r).join(",")),
+                text: destination_line(&format!("service {}", r.get("service").and_then(Value::as_str).unwrap_or("")), &ports(r), "tcp"),
             })
             .collect();
         parts.push(Part { title: format!("Rules to add to {PROJECT_FILE}"), legend: "+ new".into(), rows });
@@ -1031,7 +1033,7 @@ mod tests {
         assert_eq!(review.yes, "Add and approve");
         assert!(review.needs_terminal.is_none() && review.by_hand.is_empty());
         let added = review.parts.iter().find(|p| p.title == format!("Rules to add to {PROJECT_FILE}")).unwrap();
-        assert_eq!(added.rows.iter().map(|r| (r.mark, r.text.as_str())).collect::<Vec<_>>(), [('+', "service db:5432 · tcp")]);
+        assert_eq!(added.rows.iter().map(|r| (r.mark, r.text.as_str())).collect::<Vec<_>>(), [('+', "service db:5432 (other)")]);
         // The service with no known port gets a port field in place of the lines to paste.
         let paste = review.parts.iter().find(|p| p.title.starts_with("Rules to add yourself")).unwrap();
         assert!(paste.rows.is_empty());
@@ -1092,7 +1094,7 @@ mod tests {
         let review = Session::simulated("p", Some(offer(json!([]), false))).review();
         assert!(review.question.is_none() && review.needs_terminal.is_none() && review.done.is_none());
         assert_eq!(review.by_hand.len(), 2);
-        assert!(review.by_hand[1].contains("Use project services"));
+        assert!(review.by_hand[1].contains(crate::model::PROJECT_SERVICES));
         let review = Session::simulated("p", Some(json!({"version": 2, "project": "/p", "pending": false}))).review();
         assert!(review.settled && review.question.is_none() && review.done.is_none());
         assert!(review.settings.is_some(), "a clean project can change its settings");

@@ -1308,6 +1308,16 @@ const KNOWN_SITES: &[(&str, &str, &str)] = &[
     ("dl-cdn.alpinelinux.org", "the Alpine package mirror", "install system packages"),
 ];
 
+/// A connection's protocol in the words every page uses: "secure web" for TLS and "other" for a
+/// plain TCP connection. The protocol's own name stays in tooltips.
+pub fn protocol_word(proto: &str) -> String {
+    match proto.to_ascii_lowercase().as_str() {
+        "tls" => "secure web".into(),
+        "tcp" => "other".into(),
+        _ => proto.to_string(),
+    }
+}
+
 /// What a host is and what it is used for, in one sentence, for a person deciding whether to allow it.
 pub fn site_words(host: &str) -> String {
     let host = host.trim_end_matches('.').to_ascii_lowercase();
@@ -1669,6 +1679,10 @@ pub struct Account {
 /// What every page calls an account whose sign-in was lost: Accounts, Overview, Needs you and
 /// the sidebar say this one wording.
 pub const SIGNED_OUT: &str = "Signed out";
+
+/// The project setting that lets a box reach the project's own services: the Network panel's
+/// checkbox and the sentence that points to it say these words.
+pub const PROJECT_SERVICES: &str = "Let agents use this project's databases and services";
 
 #[derive(Clone, Default)]
 pub struct Provider {
