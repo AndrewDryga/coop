@@ -259,6 +259,27 @@ impl Console {
             stops: None,
         })
     }
+
+    /// A dev server's start in `dir` that printed these lines and ended with `exit`, or still runs
+    /// with None, for a staged page.
+    #[cfg(feature = "shots")]
+    pub fn staged(label: &str, dir: &str, lines: &[&str], exit: Option<i32>) -> Arc<Console> {
+        let mut text = live::ConsoleText::default();
+        text.lines = lines.iter().map(|l| l.to_string()).collect();
+        text.exit = exit;
+        Arc::new(Console {
+            operation: Default::default(),
+            label: label.to_string(),
+            title: "coop up --serve".into(),
+            text: Arc::new(std::sync::Mutex::new(text)),
+            follows: false,
+            asks_nothing: Default::default(),
+            keys: std::sync::Mutex::new(None),
+            pid: 0,
+            dir: dir.to_string(),
+            stops: None,
+        })
+    }
 }
 
 fn stop_argv(argv: &[String]) -> Option<Vec<String>> {
@@ -514,6 +535,8 @@ pub fn investigation_report(items: &[crate::acp::Item], id: &str) -> Report {
 
 /// How many investigations run at once. Each one starts a box.
 const INVESTIGATIONS_AT_ONCE: usize = 2;
+/// The task Set up preview files for a project with no dev server command.
+const SET_UP_PREVIEW: &str = "Set up a preview of this project: add serve.command and serve.ports to .agent/project.yaml, so coop up --serve starts its dev server in a box and publishes its address";
 
 /// What an investigation tells the agent of the task's conversation.
 const INVESTIGATE: &str = "Investigate this task now. It waits in the backlog until its task.md says all a worker needs. Read the code it concerns and find what the work is: the cause or the place to change, and what must be true when it is finished. Then rewrite its task.md so that an agent who reads only that file can do the work: fill in Context, Acceptance criteria, Approach and Subtasks, and keep what the person wrote there. Keep the lines between the two `---` marks as they are. When a comment stands above them, delete it: it only asks for this description. Change nothing outside the task's folder and do not start the work. End your reply with a few sentences on what you found. If a decision is the person's to make, ask it in an `ask` block and stop there. Otherwise end with an `actions` block that offers `promote` with this task's id.";
@@ -607,6 +630,9 @@ pub struct Shell {
     pub start_review: Option<Arc<crate::start::Session>>,
     /// An approved start running in the console: a refusal from coop reopens its review.
     start_handed: Option<(Arc<crate::start::Session>, Arc<Console>)>,
+    /// The page the start review was opened on, which shows it beside its content: Boxes, Overview
+    /// or Review.
+    start_page: Page,
     pub live: Arc<Shared>,
     pub demo: Arc<Shared>,
     pub mode: Mode,
@@ -1610,6 +1636,7 @@ impl Shell {
             approve: None,
             start_review: None,
             start_handed: None,
+            start_page: Page::Boxes,
             subtask_input,
             create_subtasks: Vec::new(),
             subtask_editing: None,
@@ -4614,36 +4641,113 @@ impl Shell {
             }
             return self.run_quiet(dir.to_string(), words("coop down"), format!("Stopped {project}'s services. Their data is kept."), cx);
         }
-        let label = format!("Services · {project}");
-        if let Some(console) = self.active_console(&label, dir) {
+        if action == ServiceAction::Serve {
+            return self.start_preview(project, None, cx);
+        }
+        if let Some(console) = self.active_console(&crate::start::console_label(project, None), dir) {
             return self.show_console(console, cx);
         }
-        self.review_start(project, dir, (action == ServiceAction::Serve).then_some(false), cx);
+        self.review_start(project, None, dir, None, cx);
     }
 
-    /// Reads a start's review, `coop up [--serve [--watch]] --json`, for the panel beside Boxes.
-    fn review_start(&mut self, project: &str, dir: &str, serve: Option<bool>, cx: &mut Context<Self>) {
-        // A second press while this project's review is open keeps that review.
-        if self.start_review.as_ref().is_some_and(|s| s.project == project && s.done().is_none()) {
+    /// Start preview: the dev server of the project's checkout, or of one of its forks from the
+    /// fork's own folder, through the same start review as Start services. A fork is matched by
+    /// its exact name among the forks the app knows; an unknown one starts nothing. A preview
+    /// already starting or running shows its console.
+    pub fn start_preview(&mut self, project: &str, fork: Option<&str>, cx: &mut Context<Self>) {
+        let dir = {
+            let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(p) = world.project(project) else { return };
+            match fork {
+                Some(name) => match p.forks.iter().find(|f| f.name == name) {
+                    Some(f) => f.path.clone(),
+                    None => return,
+                },
+                None => p.path.clone(),
+            }
+        };
+        if let Some(console) = self.active_console(&crate::start::console_label(project, fork), &dir) {
+            return self.show_console(console, cx);
+        }
+        self.review_start(project, fork, &dir, Some(false), cx);
+    }
+
+    /// Reads a start's review, `coop up [--serve [--watch]] --json` in `dir`, for the panel beside
+    /// the page. A fork's review is read in the fork's folder, so it has its own digest.
+    fn review_start(&mut self, project: &str, fork: Option<&str>, dir: &str, serve: Option<bool>, cx: &mut Context<Self>) {
+        // A second press while this review is open keeps that review.
+        if self.start_review.as_ref().is_some_and(|s| s.project == project && s.fork.as_deref() == fork && s.done().is_none()) {
             return cx.notify();
         }
         if let Some(old) = self.start_review.take() {
             old.cancel();
         }
-        self.start_review = Some(match self.mode {
-            Mode::Demo if serve.is_some() => crate::start::Session::simulated(project, demo::serve_review_json(project), serve),
-            Mode::Demo => crate::start::Session::simulated(project, demo::services_review_json(project), None),
-            Mode::Live => crate::start::Session::for_console(project, dir, serve),
+        self.start_review = Some(match (self.mode, fork) {
+            (Mode::Demo, Some(fork)) => crate::start::Session::simulated_fork(project, fork, demo::serve_review_json(project), false),
+            (Mode::Demo, None) if serve.is_some() => crate::start::Session::simulated(project, demo::serve_review_json(project), serve),
+            (Mode::Demo, None) => crate::start::Session::simulated(project, demo::services_review_json(project), None),
+            (Mode::Live, Some(fork)) => crate::start::Session::for_fork(project, fork, dir, serve.unwrap_or(false)),
+            (Mode::Live, None) => crate::start::Session::for_console(project, dir, serve),
         });
+        self.start_page = self.page;
         self.watch_services(cx); // a review that asks nothing starts at once
         cx.notify();
+    }
+
+    /// Stop preview, on its second press within six seconds, as a running preview is work it
+    /// interrupts. A preview this window started stops as closing its console tab stops it; one
+    /// started elsewhere stops with `coop stop <id>`, run in the project's folder.
+    pub fn stop_preview(&mut self, project: &str, fork: Option<&str>, cx: &mut Context<Self>) {
+        let key = views::preview::stop_key(project, fork);
+        if !self.delete_waits(&key) {
+            self.delete_armed = Some((key, std::time::Instant::now()));
+            return cx.notify();
+        }
+        self.delete_armed = None;
+        let (dir, ids) = {
+            let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+            (views::preview::folder(&world, project, fork), views::preview::server_ids(&world, project, fork))
+        };
+        let console = dir.and_then(|dir| self.active_console(&crate::start::console_label(project, fork), &dir));
+        if let Some(console) = &console {
+            self.remove_console(console);
+        }
+        if self.mode == Mode::Demo {
+            self.demo.update(|w| demo::serve(w, project, fork, false));
+            return self.say("Simulated: the preview is stopped", cx);
+        }
+        if console.is_some() {
+            return self.say("Stopped the preview.", cx);
+        }
+        self.stop_box(project, None, ids, false, cx);
+    }
+
+    /// Set up preview, for a project with no dev server command: a task for its agent, filed as the
+    /// Super Agent's task offer files one.
+    pub fn set_up_preview(&mut self, project: &str, cx: &mut Context<Self>) {
+        let Some(dir) = self.project_path(project) else { return };
+        self.add_task(&dir, SET_UP_PREVIEW, cx);
+    }
+
+    /// Files a task in the project at `dir`: `coop tasks add <text>`.
+    pub fn add_task(&mut self, dir: &str, text: &str, cx: &mut Context<Self>) {
+        if self.mode == Mode::Demo {
+            return self.say(format!("Simulated: filed \"{text}\""), cx);
+        }
+        let argv = vec!["coop".into(), "tasks".into(), "add".into(), task_text_arg(text)];
+        self.run_quiet(dir.to_string(), argv, "Filed. It is in Todo.".into(), cx);
+    }
+
+    /// The start review is open beside this page.
+    pub fn start_review_here(&self) -> bool {
+        self.start_review.is_some() && self.page == self.start_page
     }
 
     /// Reads the start's review again, after a start that was refused or declined: a fresh review
     /// with a fresh digest, which the person answers again.
     pub fn review_services(&mut self, cx: &mut Context<Self>) {
         let Some(session) = self.start_review.take() else { return };
-        self.review_start(&session.project, session.dir(), session.serve(), cx);
+        self.review_start(&session.project, session.fork.as_deref(), session.dir(), session.serve(), cx);
     }
 
     pub fn close_services(&mut self, cx: &mut Context<Self>) {
@@ -4655,11 +4759,11 @@ impl Shell {
 
     /// Runs `coop up [--serve [--watch]]` in the console, for the one review only a terminal can
     /// answer (`needs_terminal`: a path JSON cannot carry).
-    pub fn services_in_console(&mut self, project: &str, cx: &mut Context<Self>) {
+    pub fn services_in_console(&mut self, _project: &str, cx: &mut Context<Self>) {
         let Some(session) = self.start_review.take() else { return };
         session.cancel();
         let argv: Vec<String> = std::iter::once("coop".to_string()).chain(session.base()).collect();
-        self.console(&format!("Services · {project}"), session.dir(), &argv, false, cx);
+        self.console(&session.label(), session.dir(), &argv, false, cx);
     }
 
     /// A press of Approve or Decline. The next question appears where the buttons were, so the
@@ -4678,11 +4782,11 @@ impl Shell {
         cx.notify();
     }
 
-    /// Once a frame: closes the review when the person left the Boxes page, and hands an approved
-    /// start to the console, where its output shows. When coop refuses that start, such as for a
-    /// review that changed, the panel opens again with coop's reason; it never retries by itself.
+    /// Once a frame: closes the review when the person left the page it opened on, and hands an
+    /// approved start to the console, where its output shows. When coop refuses that start, such as
+    /// for a review that changed, the panel opens again with coop's reason; it never retries by itself.
     fn watch_services(&mut self, cx: &mut Context<Self>) {
-        if self.page == Page::Boxes
+        if self.page == self.start_page
             && let Some((session, console)) = self.start_handed.clone()
         {
             // Only the output of a start that ended in failure is read, once.
@@ -4699,13 +4803,13 @@ impl Shell {
             }
         }
         let Some(session) = self.start_review.clone() else { return };
-        if self.page != Page::Boxes {
+        if self.page != self.start_page {
             return self.close_services(cx);
         }
         let Some(args) = session.take_start() else { return };
         self.start_review = None;
         let (project, dir) = (session.project.clone(), session.dir().to_string());
-        let label = format!("Services · {project}");
+        let label = session.label();
         let argv: Vec<String> = std::iter::once("coop".to_string()).chain(args).collect();
         let console = match self.mode {
             Mode::Live => self.start_console(&label, &dir, &argv, false, cx),
@@ -4720,9 +4824,10 @@ impl Shell {
                 if review.done == Some(true) {
                     self.demo.update(|w| demo::services(w, &project, true));
                 }
-                // A dev server keeps running after it starts.
+                // A dev server keeps running after it starts, and its box publishes the preview.
                 if session.serve().is_some() && review.done == Some(true) {
                     text.exit = None;
+                    self.demo.update(|w| demo::serve(w, &project, session.fork.as_deref(), true));
                 }
                 let console = Arc::new(Console {
                     operation: Default::default(),
@@ -4733,8 +4838,8 @@ impl Shell {
                     asks_nothing: Default::default(),
                     keys: Default::default(),
                     pid: 0,
-                    // The project's folder, as a real start's, so its group row follows the console.
-                    dir: self.shared().world.lock().ok().and_then(|w| w.project(&project).map(|p| p.path.clone())).unwrap_or(dir),
+                    // The project's or the fork's folder, as a real start's, so its group row follows the console.
+                    dir: self.shared().world.lock().ok().and_then(|w| crate::views::preview::folder(&w, &project, session.fork.as_deref())).unwrap_or(dir),
                     stops: None,
                 });
                 self.consoles.push(console.clone());
@@ -7804,13 +7909,7 @@ impl Shell {
                     self.offers_taken.remove(&key);
                 }
             }
-            "task" if self.mode == Mode::Demo => self.say(format!("Simulated: filed \"{about}\""), cx),
-            "task" => self.run_quiet(
-                dir.to_string(),
-                vec!["coop".into(), "tasks".into(), "add".into(), task_text_arg(about)],
-                "Filed. It is in Todo.".into(),
-                cx,
-            ),
+            "task" => self.add_task(dir, about, cx),
             _ => {}
         }
         cx.notify();
@@ -12596,7 +12695,7 @@ impl Shell {
             self.close_blocked(cx)
         } else if self.page == Page::Network && self.approval.is_some() {
             self.close_approval(cx)
-        } else if self.page == Page::Boxes && self.start_review.is_some() {
+        } else if self.start_review_here() {
             self.close_services(cx)
         } else if self.page == Page::Boxes && self.tail.is_some() {
             self.close_log();
@@ -13710,6 +13809,10 @@ impl Shell {
             .when(self.page == Page::Network && !self.activity.open && !self.diagnostics.open && side == 0., |d| {
                 d.children(views::network::header_action(self, w, cx))
             })
+            // One project's preview, on its Overview.
+            .when(self.page == Page::Overview && side == 0., |d| {
+                d.children(self.scope.project.as_deref().and_then(|name| w.project(name)).map(|p| views::preview::control(self, w, p, None, cx)))
+            })
     }
 }
 
@@ -13881,7 +13984,7 @@ impl Render for Shell {
             .child({
                 let task_panel = self.page == Page::Tasks && views::tasks::has_detail(self, w);
                 let network_panel = self.page == Page::Network && views::network::has_side_panel(self, w);
-                let net_panel = network_panel || (self.page == Page::Boxes && views::network::services_panel_open(self));
+                let net_panel = network_panel || (self.start_review_here() && views::network::services_panel_open(self));
                 // Boxes keeps its table beside the services panel at any width; it scrolls sideways.
                 self.net_modal.set(network_panel && !views::network::panel_fits(window));
                 let side = if task_panel || net_panel { PANEL_WIDTH } else { 0. };
@@ -13986,7 +14089,7 @@ impl Render for Shell {
                 let framed = side_panel("blocked-panel").when_some(trap_focus(Trap::Panel).filter(|_| self.net_modal.get()), |d, focus| d.track_focus(&focus));
                 d.children(views::network::blocked_panel(self, w, cx).map(|panel| framed.child(panel)))
             })
-            .when(self.page == Page::Boxes && !onboarding, |d| {
+            .when(self.start_review_here() && !onboarding, |d| {
                 let framed = |id: &'static str| side_panel(id).when_some(trap_focus(Trap::Panel).filter(|_| self.net_modal.get()), |d, focus| d.track_focus(&focus));
                 d.children(views::network::services_panel(self, cx).map(|panel| framed("services-panel").child(panel)))
             })

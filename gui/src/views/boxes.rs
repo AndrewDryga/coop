@@ -527,15 +527,18 @@ fn row(cols: Columns, shell: &Shell, w: &World, b: &BoxStat, place: Place, cx: &
         .into_any_element()
 }
 
-struct PortLink {
-    label: String,
-    name: Option<String>,
-    url: String,
+/// An address a box publishes on this Mac, as the container runtime reports it, named after the
+/// project's serve port when it is one. The Boxes rows and every Open preview open these alone.
+#[derive(Clone)]
+pub(crate) struct PortLink {
+    pub(crate) label: String,
+    pub(crate) name: Option<String>,
+    pub(crate) url: String,
     websocket: bool,
 }
 
 impl PortLink {
-    fn new(address: &str, project: Option<&Project>) -> Self {
+    pub(crate) fn new(address: &str, project: Option<&Project>) -> Self {
         let Some(port) = project.and_then(|p| p.serve_ports.iter().find(|p| p.address == address)) else {
             return Self { label: address.into(), name: None, url: port_url(address), websocket: false };
         };
@@ -546,12 +549,12 @@ impl PortLink {
         Self { label, name: Some(name), url, websocket }
     }
 
-    fn hint(&self) -> String {
+    pub(crate) fn hint(&self) -> String {
         let action = if self.websocket { "Copy" } else { "Open" };
         format!("{action} {}", self.url)
     }
 
-    fn open(&self, shell: &mut Shell, cx: &mut Context<Shell>) {
+    pub(crate) fn open(&self, shell: &mut Shell, cx: &mut Context<Shell>) {
         if self.websocket {
             shell.copy(&self.url, cx);
         } else {
@@ -818,7 +821,8 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
         let stop = members.iter().find(|b| b.is_service() && !b.dir.is_empty()).map(|b| b.dir.clone());
         let related = !shell.scope.has_project(g);
         let project = w.project(g).filter(|_| !related);
-        let server_running = w.dev_server_runs(g).next().is_some() || members.iter().any(|b| b.is_dev_server());
+        // The project's preview, as Overview reads it.
+        let server_running = super::preview::running(w, g, None);
         let with: Vec<&BoxStat> = attached.iter().filter(|h| members.iter().any(|b| b.exec == h.exec)).copied().collect();
         let group = members.iter().chain(with.iter());
         let memory = if group.clone().any(|b| b.stats_missing) {
@@ -842,9 +846,9 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
         }
         header = header.child(div().flex_1());
         if let Some(p) = project {
-            let active = shell.active_console(&format!("Services · {name}"), &p.path);
+            let active = shell.active_console(&crate::start::console_label(&name, None), &p.path);
             // Start services' review, while coop reads it or the panel beside the page asks.
-            let reviewing = shell.start_review.as_ref().filter(|s| s.project == name && s.done().is_none());
+            let reviewing = shell.start_review.as_ref().filter(|s| s.project == name && s.fork.is_none() && s.done().is_none());
             // A terminal may be preparing the launch before the runtime has its first row.
             let missing = (p.dev_server && !server_running) || (!p.dev_server && p.compose && stop.is_none());
             if missing {

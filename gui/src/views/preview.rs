@@ -1,0 +1,285 @@
+//! A preview: the dev server of a project's checkout, or of one of its forks run from the fork's
+//! own folder, as every page that offers it reads it (Overview, Boxes, Review). Starting goes
+//! through the start review beside the page (`Shell::start_preview`); this file reads what runs and
+//! draws the controls. Open preview opens only the addresses the container runtime reports for
+//! the preview's box, the ones the Boxes rows open.
+
+use std::sync::Arc;
+
+use gpui::{Context, Div, IntoElement, SharedString, div, prelude::*, px, relative};
+
+use super::boxes::PortLink;
+use crate::controls::{ButtonSize, menu_row, split_button};
+use crate::model::*;
+use crate::start::console_label;
+use crate::theme::{self, MONO};
+use crate::ui::*;
+
+pub enum State {
+    /// The project has no dev server command.
+    NotSetUp,
+    Stopped,
+    /// coop reads the start's review, the panel asks, or the approved start runs and no box
+    /// serves yet.
+    Starting,
+    /// Its box runs, with the addresses it publishes.
+    Running(Vec<PortLink>),
+    /// The last start ended in failure: its console, and its last lines.
+    Failed(Arc<Console>, Vec<String>),
+}
+
+/// The folder a preview starts in: the project's, or the fork's of that exact name.
+pub fn folder(w: &World, project: &str, fork: Option<&str>) -> Option<String> {
+    let p = w.project(project)?;
+    match fork {
+        Some(name) => p.forks.iter().find(|f| f.name == name).map(|f| f.path.clone()),
+        None => Some(p.path.clone()),
+    }
+}
+
+/// The boxes that serve a preview. A fork's dev server runs as the fork's interactive box, labelled
+/// as a dev server.
+fn servers<'w>(w: &'w World, project: &'w str, fork: Option<&'w str>) -> impl Iterator<Item = &'w BoxStat> {
+    w.boxes.iter().filter(move |b| {
+        !b.internal
+            && b.group == project
+            && match fork {
+                None => b.is_dev_server(),
+                Some(name) => b.label == "Dev server" && b.role.strip_prefix("fork ") == Some(name),
+            }
+    })
+}
+
+pub fn running(w: &World, project: &str, fork: Option<&str>) -> bool {
+    servers(w, project, fork).next().is_some()
+}
+
+/// What `coop stop` calls the preview's boxes.
+pub fn server_ids(w: &World, project: &str, fork: Option<&str>) -> Vec<String> {
+    let mut ids: Vec<String> = servers(w, project, fork).filter_map(|b| b.exec.clone()).collect();
+    ids.dedup();
+    ids
+}
+
+/// The name Stop preview's first press is armed under.
+pub fn stop_key(project: &str, fork: Option<&str>) -> String {
+    format!("preview:{project}:{}", fork.unwrap_or(""))
+}
+
+pub fn state(shell: &Shell, w: &World, p: &Project, fork: Option<&str>) -> State {
+    if !p.dev_server {
+        return State::NotSetUp;
+    }
+    if running(w, &p.name, fork) {
+        // A fork's addresses are its own, so the project's port names do not fit them.
+        let named = fork.is_none().then_some(p);
+        return State::Running(servers(w, &p.name, fork).flat_map(|b| b.ports.iter()).map(|a| PortLink::new(a, named)).collect());
+    }
+    let review = shell.start_review.as_ref().filter(|s| s.project == p.name && s.fork.as_deref() == fork);
+    let reviewing = review.is_some_and(|s| s.done().is_none());
+    let Some(dir) = folder(w, &p.name, fork) else { return State::Stopped };
+    let label = console_label(&p.name, fork);
+    // The newest start of this preview in the console.
+    let last = shell.consoles.iter().rev().find(|c| c.label == label && c.dir == dir);
+    let ended = last.map(|c| {
+        let text = c.text.lock().unwrap_or_else(|e| e.into_inner());
+        (text.exit, last_lines(&text.lines))
+    });
+    match (last, ended) {
+        (Some(_), Some((None, _))) => State::Starting,
+        _ if reviewing => State::Starting,
+        // A start coop refused reopens its review, which says so in the app's words.
+        (Some(console), Some((Some(code), lines))) if code != 0 && review.is_none() => State::Failed(console.clone(), lines),
+        _ => State::Stopped,
+    }
+}
+
+/// The last few lines a failed start printed, for its notice.
+fn last_lines(lines: &[String]) -> Vec<String> {
+    let mut said: Vec<String> = lines.iter().rev().map(|l| l.trim()).filter(|l| !l.is_empty()).take(3).map(String::from).collect();
+    said.reverse();
+    said
+}
+
+/// What a control names: "fork quota", or the project.
+fn what(project: &str, fork: Option<&str>) -> String {
+    fork.map_or_else(|| project.to_string(), |f| format!("fork {f}"))
+}
+
+/// The preview's buttons, for a page's title row or a fork's header: Start preview, a busy state
+/// while it starts, then Open preview (with a menu when it has several addresses) and Stop preview.
+/// A project with no dev server command offers Set up preview instead.
+pub fn control(shell: &Shell, w: &World, p: &Project, fork: Option<&str>, cx: &mut Context<Shell>) -> Div {
+    let row = div().flex().flex_none().items_center().gap(px(theme::SPACE_8));
+    let (project, owned) = (p.name.clone(), fork.map(String::from));
+    let named = what(&p.name, fork);
+    match state(shell, w, p, fork) {
+        State::NotSetUp if fork.is_some() => row.child(ButtonSize::REGULAR.idle(
+            "preview-start",
+            "Start preview",
+            format!("{} has no dev server command, so there is nothing to preview", p.name),
+        )),
+        State::NotSetUp => row.child(
+            ButtonSize::REGULAR.button("preview-set-up", "Set up preview", false)
+                .tooltip(tip("Files a task for the project's agent: add the command that starts its dev server."))
+                .on_click(cx.listener(move |this, _, _, cx| this.set_up_preview(&project, cx))),
+        ),
+        State::Starting => row.child(ButtonSize::REGULAR.busy("preview-start", "Starting…")),
+        State::Stopped | State::Failed(..) => row.child(
+            ButtonSize::REGULAR.button("preview-start", "Start preview", false)
+                .track_scroll(&shell.scroll("preview-start").handle)
+                .tooltip(tip(format!("Starts {named}'s dev server. Its questions are asked beside the page.")))
+                .on_click(cx.listener(move |this, _, _, cx| this.start_preview(&project, owned.as_deref(), cx))),
+        ),
+        State::Running(links) => {
+            let armed = shell.delete_waits(&stop_key(&p.name, fork));
+            let stop = {
+                let (project, owned) = (project.clone(), owned.clone());
+                ButtonSize::REGULAR.button("preview-stop", if armed { "Press again to stop" } else { "Stop preview" }, false)
+                    .track_scroll(&shell.scroll("preview-stop").handle)
+                    .tooltip(tip(format!("Stops {named}'s dev server. Press twice.")))
+                    .on_click(cx.listener(move |this, _, _, cx| this.stop_preview(&project, owned.as_deref(), cx)))
+            };
+            row.child(open_button(shell, &links, &named, cx)).child(stop)
+        }
+    }
+}
+
+/// Open preview: the first address, and a menu of all of them when there are several.
+fn open_button(shell: &Shell, links: &[PortLink], named: &str, cx: &mut Context<Shell>) -> Div {
+    let Some(first) = links.first().cloned() else {
+        return div().child(ButtonSize::REGULAR.idle("preview-open", "Open preview", "coop has not reported this preview's address yet"));
+    };
+    let face = ButtonSize::REGULAR.button("preview-open", "Open preview", false)
+        .tooltip(tip(first.hint()))
+        .on_click(cx.listener(move |this, _, _, cx| first.open(this, cx)));
+    if links.len() == 1 {
+        return div().child(face);
+    }
+    let menu = format!("preview:{named}");
+    let open = shell.run_menu == Some("preview") && shell.ports_of.as_deref() == Some(menu.as_str());
+    let rows: Vec<_> = links
+        .iter()
+        .enumerate()
+        .map(|(i, link)| {
+            let (link, label) = (link.clone(), link.name.clone().unwrap_or_else(|| link.label.clone()));
+            menu_row(SharedString::from(format!("preview-port-{i}")), None, label, Some(link.url.clone()), false)
+                .font_family(MONO)
+                .tooltip(tip(link.hint()))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.shut_run_menu(cx);
+                    link.open(this, cx)
+                }))
+        })
+        .collect();
+    split_button(
+        face,
+        ButtonSize::REGULAR.arrow("preview-more", false, open).on_click(cx.listener(move |this, _, _, cx| {
+            this.ports_of = Some(menu.clone());
+            this.toggle_run_menu("preview", "", cx)
+        })),
+    )
+    .when(open, |d| {
+        let card = super::tasks::menu_card("menu-preview", 300., cx).top(relative(1.)).right_0().mt(px(theme::SPACE_4));
+        d.child(gpui::deferred(card.children(rows)).with_priority(2))
+    })
+}
+
+/// A start that failed: the shared notice with its last lines, and its log in the console.
+pub fn failed_notice(shell: &Shell, w: &World, p: &Project, fork: Option<&str>, cx: &mut Context<Shell>) -> Option<Div> {
+    let State::Failed(console, lines) = state(shell, w, p, fork) else { return None };
+    let title = format!("{}'s preview did not start", what(&p.name, fork));
+    Some(notice(Tone::Fail, title, lines.join(" ")).items_center().child(
+        ButtonSize::REGULAR.button("preview-log", "View log", false)
+            .tooltip(tip("Shows the start's output in the console"))
+            .on_click(cx.listener(move |this, _, _, cx| this.show_console(console.clone(), cx))),
+    ))
+}
+
+/// With every project in view: each project whose preview runs, and its Open button.
+pub fn running_list(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<Div> {
+    let live: Vec<(&Project, Vec<PortLink>)> = w
+        .projects
+        .iter()
+        .filter(|p| shell.scope.has_project(&p.name))
+        .filter_map(|p| match state(shell, w, p, None) {
+            State::Running(links) => Some((p, links)),
+            _ => None,
+        })
+        .collect();
+    if live.is_empty() {
+        return None;
+    }
+    Some(panel().flex().flex_col().child(panel_head("Previews", div())).children(live.into_iter().enumerate().map(|(i, (p, links))| {
+        let first = links.first().cloned();
+        let address = first.as_ref().map(|l| l.label.clone()).unwrap_or_default();
+        div()
+            .px(px(theme::SPACE_16))
+            .py(px(theme::SPACE_8))
+            .flex()
+            .items_center()
+            .gap(px(theme::SPACE_12))
+            .border_t_1()
+            .border_color(theme::rule())
+            .child(div().flex_none().text_size(px(theme::TEXT_MD)).text_color(theme::text()).child(p.name.clone()))
+            .child(div().flex_1().min_w_0().font_family(MONO).text_size(px(theme::TEXT_SM)).text_color(theme::muted()).clipped(address))
+            .child(match first {
+                Some(link) => ButtonSize::SMALL.button(("preview-open-row", i), "Open", false)
+                    .tooltip(tip(link.hint()))
+                    .on_click(cx.listener(move |this, _, _, cx| link.open(this, cx))),
+                None => ButtonSize::SMALL.idle(("preview-open-row", i), "Open", "coop has not reported this preview's address yet"),
+            })
+            .into_any_element()
+    })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn world() -> World {
+        let fork = |name: &str| Fork { name: name.into(), path: format!("/forks/{name}"), ..Default::default() };
+        let web = Project { name: "web".into(), path: "/web".into(), dev_server: true, forks: vec![fork("quota")], ..Default::default() };
+        let server = |role: &str, exec: &str, port: &str| BoxStat {
+            group: "web".into(),
+            label: "Dev server".into(),
+            role: role.into(),
+            exec: Some(exec.into()),
+            ports: vec![port.into()],
+            ..Default::default()
+        };
+        World { projects: vec![web], boxes: vec![server("session", "main", "localhost:41730"), server("fork quota", "fq", "localhost:41835")], ..Default::default() }
+    }
+
+    #[test]
+    fn a_fork_s_preview_and_the_project_s_are_told_apart() {
+        let mut w = world();
+        assert!(running(&w, "web", None) && running(&w, "web", Some("quota")));
+        assert_eq!(server_ids(&w, "web", None), ["main"]);
+        assert_eq!(server_ids(&w, "web", Some("quota")), ["fq"]);
+        // Another fork's name, or a name that only starts like one, is not this fork's preview.
+        assert!(!running(&w, "web", Some("quot")) && !running(&w, "web", Some("other")));
+        // The project's preview stopping leaves the fork's running, and the other way around.
+        w.boxes.retain(|b| b.role != "session");
+        assert!(!running(&w, "web", None) && running(&w, "web", Some("quota")));
+        assert_ne!(stop_key("web", None), stop_key("web", Some("quota")));
+    }
+
+    #[test]
+    fn a_preview_starts_only_in_a_folder_the_app_knows() {
+        let w = world();
+        assert_eq!(folder(&w, "web", None).as_deref(), Some("/web"));
+        assert_eq!(folder(&w, "web", Some("quota")).as_deref(), Some("/forks/quota"));
+        // A name the app does not know, even one that names a folder, starts nothing.
+        assert_eq!(folder(&w, "web", Some("../quota")), None);
+        assert_eq!(folder(&w, "web", Some("Quota")), None);
+        assert_eq!(folder(&w, "api", None), None);
+    }
+
+    #[test]
+    fn a_failed_start_shows_its_last_said_lines() {
+        let lines: Vec<String> = ["Dev server", "", "> vite", "error when starting", "Cannot find module 'vite'", "  "].map(String::from).to_vec();
+        assert_eq!(last_lines(&lines), ["> vite", "error when starting", "Cannot find module 'vite'"]);
+        assert!(last_lines(&[]).is_empty());
+    }
+}

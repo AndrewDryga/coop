@@ -788,6 +788,8 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
         .flex_1()
         .min_h_0()
         .overflow_y_scroll()
+        // Start preview's review stands beside the page.
+        .when(shell.start_review_here() && super::network::services_panel_open(shell), |d| d.mr(px(crate::controls::PANEL_WIDTH)))
         .px(px(28.))
         .pb(px(28.))
         .flex()
@@ -799,8 +801,10 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
         // Problems first: they are never below the fold.
         .children(disk_notice(w, cx))
         .children(notes(w, cx))
+        .children(projects.iter().filter_map(|p| super::preview::failed_notice(shell, w, p, None, cx)))
         // What happened while the window was not in use comes first among the panels.
         .children(shell.away.and_then(|since| away_panel(w, scope, since, cx)))
+        .children(scope.project.is_none().then(|| super::preview::running_list(shell, w, cx)).flatten())
         .child(div().flex().flex_none().items_stretch().gap(px(16.)).child(needs_panel).child(running))
         .child(div().flex().flex_none().items_stretch().gap(px(16.)).child(network).child(limits))
         .scrolled(&shell.scroll("overview"))

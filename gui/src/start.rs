@@ -17,6 +17,8 @@ use crate::live;
 
 pub struct Session {
     pub project: String,
+    /// The fork whose folder `dir` is, for a fork's preview; None for the project's own checkout.
+    pub fork: Option<String>,
     /// The project's folder; empty for the simulated data, which runs no command.
     dir: String,
     program: PathBuf,
@@ -65,6 +67,14 @@ pub const OUTPUT: &str = "coop up";
 /// How many of the start's last output lines the panel keeps.
 const OUTPUT_LINES: usize = 200;
 
+/// The console tab of a project's start, or of a fork's preview.
+pub fn console_label(project: &str, fork: Option<&str>) -> String {
+    match fork {
+        Some(fork) => format!("Preview · {project} · fork {fork}"),
+        None => format!("Services · {project}"),
+    }
+}
+
 impl Session {
     /// Reads the project's start review with `coop up --json` in `dir`, in the background.
     pub fn start(project: &str, dir: &str) -> Arc<Session> {
@@ -77,16 +87,32 @@ impl Session {
         Session::start_with(project, dir, live::find("coop"), true, serve)
     }
 
-    fn start_with(project: &str, dir: &str, program: PathBuf, to_console: bool, serve: Option<bool>) -> Arc<Session> {
-        let session = Arc::new(Session {
+    /// A fork's dev server, for the window. The review is read in the fork's own folder, so its
+    /// digest and answers are the fork's, never the project's.
+    pub fn for_fork(project: &str, fork: &str, dir: &str, watch: bool) -> Arc<Session> {
+        Session::read(Session { fork: Some(fork.to_string()), ..Session::new(project, dir, live::find("coop"), true, Some(watch)) })
+    }
+
+    fn new(project: &str, dir: &str, program: PathBuf, to_console: bool, serve: Option<bool>) -> Session {
+        Session {
             project: project.to_string(),
+            fork: None,
             dir: dir.to_string(),
             program,
             state: Mutex::new(State::default()),
             cancelled: AtomicBool::new(false),
             to_console,
             serve,
-        });
+        }
+    }
+
+    fn start_with(project: &str, dir: &str, program: PathBuf, to_console: bool, serve: Option<bool>) -> Arc<Session> {
+        Session::read(Session::new(project, dir, program, to_console, serve))
+    }
+
+    /// Reads the review in the session's folder, in the background.
+    fn read(session: Session) -> Arc<Session> {
+        let session = Arc::new(session);
         let shared = session.clone();
         std::thread::spawn(move || {
             let mut review = shared.base();
@@ -119,14 +145,19 @@ impl Session {
 
     /// A session that runs no command, on a review the simulated data made.
     pub fn simulated(project: &str, doc: Value, serve: Option<bool>) -> Arc<Session> {
+        Session::simulated_in(project, None, doc, serve)
+    }
+
+    /// The same, for a fork's simulated dev server.
+    pub fn simulated_fork(project: &str, fork: &str, doc: Value, watch: bool) -> Arc<Session> {
+        Session::simulated_in(project, Some(fork), doc, Some(watch))
+    }
+
+    fn simulated_in(project: &str, fork: Option<&str>, doc: Value, serve: Option<bool>) -> Arc<Session> {
         let session = Arc::new(Session {
-            project: project.to_string(),
-            dir: String::new(),
-            program: PathBuf::new(),
+            fork: fork.map(String::from),
             state: Mutex::new(State { doc: Some(doc), ..Default::default() }),
-            cancelled: AtomicBool::new(false),
-            to_console: true,
-            serve,
+            ..Session::new(project, "", PathBuf::new(), true, serve)
         });
         session.start_when_answered();
         session
@@ -139,6 +170,12 @@ impl Session {
     /// Some(watch) for a dev-server start.
     pub fn serve(&self) -> Option<bool> {
         self.serve
+    }
+
+    /// The name of the console tab the approved start runs in: one per project, and one per fork,
+    /// so a fork's preview and the project's own run side by side.
+    pub fn label(&self) -> String {
+        console_label(&self.project, self.fork.as_deref())
     }
 
     /// `coop` arguments up to the review's own: `up`, and `--serve [--watch]` for the dev server.
@@ -1020,6 +1057,40 @@ mod tests {
         session.answer(true);
         session.answer(false);
         assert_eq!(session.take_start().unwrap(), strings(&["up", "--serve", "--watch", "--digest", "d1", "--yes"]));
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(!args.exists(), "the session ran the start itself");
+    }
+
+    /// A fork's preview reads its review in the fork's folder, never the project's, carries the
+    /// answers given on screen alone, and runs in a console tab of its own.
+    #[test]
+    fn a_fork_s_preview_is_reviewed_and_started_in_the_fork_s_folder() {
+        let fork = scratch("fork-preview");
+        let mut doc = review_doc();
+        doc["serve"] = serve_json(false);
+        let (program, args) = fake_coop(fork.as_path(), &doc, 0, "ok");
+        // Records the folder each call runs in, then runs the stand-in.
+        let wrapper = fork.join("coop-in");
+        let script = format!("#!/bin/sh
+/bin/pwd -P >> {}
+exec {} \"$@\"\n", fork.join("where").display(), program.display());
+        std::fs::write(&wrapper, script).unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let session =
+            Session::read(Session { fork: Some("quota".into()), ..Session::new("p", fork.to_str().unwrap(), wrapper, true, Some(false)) });
+        let review = wait(&session, |r| r.question.is_some());
+        assert_eq!(review.parts[0].title, "Dev server");
+        let ran = std::fs::read_to_string(fork.join("where")).unwrap();
+        assert_eq!(ran.trim(), fork.canonicalize().unwrap().to_str().unwrap());
+        // Yes to the volumes, no to the secret files.
+        session.answer(true);
+        session.answer(false);
+        let start = session.take_start().unwrap();
+        assert_eq!(start, strings(&["up", "--serve", "--digest", "d1", "--yes"]));
+        assert!(!start.iter().any(|a| a == "--allow-secret-files" || a == "--restart-uses"), "{start:?}");
+        assert_eq!(session.label(), "Preview · p · fork quota");
+        assert_ne!(session.label(), console_label("p", None));
         std::thread::sleep(Duration::from_millis(100));
         assert!(!args.exists(), "the session ran the start itself");
     }

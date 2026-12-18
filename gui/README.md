@@ -1050,6 +1050,14 @@ does not name it back is not read, nor is one whose object or ref store links el
   including automatic dependencies. Coop keeps volumes, services it reused and servers
   still needed by another running Coop box or an approved consumer's Compose stack.
   A `coop up` launched from your own terminal keeps its usual lifetime.
+- **Overview** with one project chosen offers the same start as **Start preview** in its title row,
+  and Boxes and Overview read one state. While it starts the button is busy; then **Open preview**
+  opens the address the container runtime reports for the dev server's box (its arrow lists every
+  address when there are several) and **Stop preview** stops it on a second press within six
+  seconds: a preview this window started stops as closing its console tab does, one started
+  elsewhere with `coop stop <id>`. A start that failed shows a notice with its last lines and
+  **View log**. A project with no `serve.command` offers **Set up preview**, which files a task for
+  its agent. With All projects chosen, Overview lists each project whose preview runs, with **Open**.
 - Each dev server shows its own published ports. Click an HTTP address to open it or a WebSocket
   address to copy it. Boxes names each server after its project and marks dependencies.
   Click the terminal icon beside a server or its **Dev server** entry in the sidebar to follow
@@ -1264,6 +1272,9 @@ the Overview lists that run first with its reason.
 Overview shows **While you were away**.
 `disk=<GB>` gives this Mac that much free disk space, 4 GB when no number follows, so the
 low-disk warning shows.
+`preview=<project>[:<fork>]` presses Start preview on the page shown, its review beside it;
+`preview-starting=…` stages an approved start before its box serves, `preview-running=…` gives the
+preview's box two addresses, and `preview-failed=…` a start that failed. The simulated atlas-api has a dev server.
 `COOP_GUI_DIFF=<file>` shows that file's diff, for example `git show` output, in place of every
 simulated one.
 `COOP_GUI_GROW` gives the simulation more than it has, for a picture of a crowded page: a comma

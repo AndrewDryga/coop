@@ -314,6 +314,12 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
             loaded: true,
             ..Default::default()
         };
+        // One project has a dev server, with two addresses, for Start preview.
+        if *name == "atlas-api" {
+            p.dev_server = true;
+            let port = |name: &str, host: u16, port: u16| ServePort { address: format!("localhost:{host}"), name: name.into(), port, scheme: "http".into() };
+            p.serve_ports = vec![port("web", 41730, 3000), port("docs", 41736, 6006)];
+        }
         for (i, (title, state, done, total)) in tasks.iter().enumerate() {
             let mut t = task(&day_ago(i % 5), title, *state, *done, *total);
             if *state == TaskState::Blocked {
@@ -2297,6 +2303,30 @@ pub fn services(w: &mut World, project: &str, up: bool) {
             w.boxes.insert(at, fresh);
         }
     }
+}
+
+/// Starts or stops a simulated preview: the box `coop up --serve` runs for the project's checkout,
+/// or for one of its forks from the fork's folder, with the addresses it publishes. A fork's
+/// addresses are its own, as its host ports come from its folder.
+pub fn serve(w: &mut World, project: &str, fork: Option<&str>, up: bool) {
+    let role = fork.map_or_else(|| "session".to_string(), |f| format!("fork {f}"));
+    w.boxes.retain(|b| !(b.group == project && b.label == "Dev server" && b.role == role));
+    let Some(p) = w.project(project).filter(|_| up) else { return };
+    let shift = fork.map_or(0, |f| 100 + f.len() as u16);
+    let ports = p
+        .serve_ports
+        .iter()
+        .filter_map(|s| s.address.strip_prefix("localhost:")?.parse::<u16>().ok())
+        .map(|host| format!("localhost:{}", host + shift))
+        .collect();
+    let name = format!("{project}-serve-{}", fork.unwrap_or("main"));
+    let at = w.boxes.iter().rposition(|b| b.group == project).map(|i| i + 1).unwrap_or(0);
+    let mut server = sim_box(&name, project, &role, 6.0, 0.4, 3, 8);
+    server.label = "Dev server".into();
+    server.exec = Some(name.clone());
+    server.uptime = "just now".into();
+    server.ports = ports;
+    w.boxes.insert(at, server);
 }
 
 /// What `coop up --json` prints for a project's simulated services: a Docker volume shared with

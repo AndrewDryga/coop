@@ -1773,6 +1773,51 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         .unwrap_or(false);
     check("a refused dev server start reopens the panel in the app's words, with no console text", reopened);
     let _ = window.update(cx, |shell, _, cx| shell.close_services(cx));
+    // Start preview on Overview, pressed where it was drawn: the same review beside Overview, then
+    // Stop preview, which stops on its second press only. A fork the app does not know starts nothing.
+    let press = |cx: &mut gpui::AsyncApp, name: &str| {
+        send(cx, vec![]);
+        let at = window.update(cx, |s, _, _| s.scroll(name).handle.bounds()).ok().filter(|b| b.size.width > px(0.));
+        if let Some(b) = at {
+            click(cx, f32::from(b.center().x), f32::from(b.center().y));
+        }
+        send(cx, vec![]);
+        at.is_some()
+    };
+    let previewing = |cx: &mut gpui::AsyncApp| {
+        window
+            .update(cx, |shell, _, _| views::preview::running(&shell.shared().world.lock().unwrap(), "atlas-api", None))
+            .unwrap_or(false)
+    };
+    let scope = window.update(cx, |shell, _, _| (shell.scope.project.clone(), shell.scope.run.clone())).unwrap_or_default();
+    let _ = window.update(cx, |shell, _, cx| {
+        shell.close_consoles(cx);
+        shell.demo.update(|w| demo::serve(w, "atlas-api", None, false));
+        shell.set_scope(Some("atlas-api".into()), None, cx);
+        shell.go(Page::Overview, cx);
+    });
+    let started = press(cx, "preview-start");
+    let beside = window
+        .update(cx, |shell, _, _| shell.page == Page::Overview && shell.start_review_here() && views::network::services_panel_open(shell))
+        .unwrap_or(false);
+    let _ = window.update(cx, |shell, _, cx| {
+        shell.answer_services(true, cx);
+        shell.answer_services(true, cx);
+    });
+    send(cx, vec![]);
+    let serving = previewing(cx);
+    let console = window.update(cx, |shell, _, _| shell.console.as_ref().map(|c| c.label.clone())).ok().flatten();
+    let first = press(cx, "preview-stop");
+    let armed = previewing(cx);
+    let second = press(cx, "preview-stop");
+    let stopped = !previewing(cx);
+    let _ = window.update(cx, |shell, _, cx| shell.start_preview("atlas-api", Some("no-such-fork"), cx));
+    let unknown = window.update(cx, |shell, _, _| shell.start_review.is_none()).unwrap_or(false);
+    check(
+        "Start preview on Overview asks beside the page and runs in its console; Stop preview needs a second press",
+        started && beside && serving && console.as_deref() == Some("Services · atlas-api") && first && armed && second && stopped && unknown,
+    );
+    let _ = window.update(cx, |shell, _, cx| shell.set_scope(scope.0, scope.1, cx));
     let _ = window.update(cx, |shell, _, cx| shell.close_consoles(cx));
     key(cx, "cmd-4");
     let review = window

@@ -1954,6 +1954,29 @@ fn main() {
                                     shell.answer_services(true, cx);
                                 }
                             }
+                            // "preview=<project>[:<fork>]": Start preview pressed on the page shown, its
+                            // review beside it; "preview-starting" approved, before its box serves;
+                            // "preview-running" with its box serving two addresses; "preview-failed"
+                            // after a start that failed, its last lines in the console.
+                            (hook @ ("preview" | "preview-starting" | "preview-running" | "preview-failed"), at) => {
+                                let (project, fork) = match at.split_once(':') {
+                                    Some((project, fork)) => (project, Some(fork)),
+                                    None => (at, None),
+                                };
+                                match hook {
+                                    "preview" => shell.start_preview(project, fork, cx),
+                                    "preview-running" => shell.demo.update(|w| demo::serve(w, project, fork, true)),
+                                    _ => {
+                                        let dir = shell.shared().world.lock().ok().and_then(|w| views::preview::folder(&w, project, fork)).unwrap_or_default();
+                                        let (said, exit) = if hook == "preview-starting" {
+                                            (&["Dev server", "  npm run dev -- --host 0.0.0.0", ""][..], None)
+                                        } else {
+                                            (&["Dev server", "  npm run dev -- --host 0.0.0.0", "", "> vite --host 0.0.0.0", "error when starting dev server:", "Error: Cannot find module 'vite'"][..], Some(1))
+                                        };
+                                        shell.consoles.push(ui::Console::staged(&start::console_label(project, fork), &dir, said, exit));
+                                    }
+                                }
+                            }
                             // "services-refused=<project>": coop refused the approved start because the
                             // review changed: the panel says so in the app's words, with Review again.
                             ("services-refused", project) => {
