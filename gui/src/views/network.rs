@@ -492,7 +492,7 @@ fn diagram(shell: &Shell, w: &World, sources: &[usize], hosts: &[Reached], cx: &
                 .border_1()
                 // A host nothing has used is outlined, not filled: it is part
                 // of the policy, not of the traffic.
-                .when(r.unused, |n| n.border_dashed().border_color(theme::white(0.16)))
+                .when(r.unused, |n| n.border_dashed().border_color(theme::border_outline()))
                 .when(!r.unused, |n| {
                     n.bg(theme::raised()).border_color(if blocked { alpha(theme::danger(), 0.18 + 0.6 * hot) } else { theme::ring() })
                 })
@@ -524,12 +524,12 @@ fn diagram(shell: &Shell, w: &World, sources: &[usize], hosts: &[Reached], cx: &
             Some(HostOpens::Blocked(project, fork)) => {
                 let host = d.host.clone();
                 interactive(card)
-                    .hover(|st| st.bg(theme::white(0.09)))
+                    .hover(|st| st.bg(theme::wash_control_hover()))
                     .tooltip(tip("Shows why it was blocked and the rule that allows it"))
                     .on_click(cx.listener(move |this, _, _, cx| this.open_blocked(&project, &host, fork.as_deref(), cx)))
             }
             Some(HostOpens::Approval(project)) => interactive(card)
-                .hover(|st| st.bg(theme::white(0.09)))
+                .hover(|st| st.bg(theme::wash_control_hover()))
                 .tooltip(tip("Opens the request that adds this rule"))
                 .on_click(cx.listener(move |this, _, _, cx| this.open_approval(&project, cx))),
             None if d.verdict == Verdict::Allowed => card.tooltip(tip(allowed_by(w, d))),
@@ -623,7 +623,7 @@ fn diagram(shell: &Shell, w: &World, sources: &[usize], hosts: &[Reached], cx: &
                 .rounded(px(theme::RADIUS_8))
                 .map(|d| selected_row(d, on))
                 .when(!on, |d| d.bg(theme::raised()).border_color(theme::ring()))
-                .hover(|st| st.bg(theme::white(0.09)))
+                .hover(|st| st.bg(theme::wash_control_hover()))
                 // A click narrows every page to this one box.
                 .on_click(cx.listener(move |this, _, _, cx| this.set_scope(Some(project.clone()), Some(run.clone()), cx)))
                 .child(agent_icon(&s.agent, RunKind::Run, 15., theme::text()))
@@ -829,7 +829,7 @@ fn log(shell: &Shell, w: &World, height: f32, cx: &mut Context<Shell>) -> Div {
             .when_some(opens, |d, (project, fork)| {
                 let host = e.host.clone();
                 interactive(d)
-                    .hover(|s| s.bg(theme::white(0.04)))
+                    .hover(|s| s.bg(theme::wash_hover()))
                     .tooltip(tip("Shows why it was blocked and the rule that allows it"))
                     .on_click(cx.listener(move |this, _, _, cx| this.open_blocked(&project, &host, fork.as_deref(), cx)))
             })
@@ -982,8 +982,8 @@ fn runs(shell: &mut Shell, w: &World, cx: &mut Context<Shell>) -> Div {
             .flex()
             .items_center()
             .gap(px(theme::SPACE_8))
-            .when(on, |d| d.bg(theme::white(0.06)))
-            .when(!on, |d| d.hover(|s| s.bg(theme::white(0.04))))
+            .when(on, |d| d.bg(theme::wash_selected()))
+            .when(!on, |d| d.hover(|s| s.bg(theme::wash_hover())))
             .on_click(cx.listener(move |this, _, _, cx| this.open_record(&project, &id, cx)))
             .when(i > 0, |d| d.border_t_1().border_color(theme::rule()))
             .child(div().flex_1().min_w_0().text_color(theme::text()).clipped(r.project.clone()))
@@ -1264,7 +1264,7 @@ pub fn header_action(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
                     .gap(px(theme::SPACE_2))
                     .px(px(theme::SPACE_12))
                     .rounded(px(theme::RADIUS_6))
-                    .hover(|s| s.bg(theme::white(0.07)))
+                    .hover(|s| s.bg(theme::wash_hover()))
                     .tooltip(tip(format!("{name}\n{detail}")))
                     .child(
                         div()
