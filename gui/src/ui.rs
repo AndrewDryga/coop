@@ -14251,7 +14251,10 @@ impl Shell {
                     .when(self.page == Page::Review && self.standalone_checkout().is_none(), |d| {
                         d.child(
                             icon_button("nav-list", "sidebar", if self.wide_diff { "Shows the list  ⌘\\" } else { "Hides the list  ⌘\\" })
-                                .ml(px(theme::SPACE_8))
+                                // The arrows' narrow glyphs leave 11.5 points clear in their boxes and
+                                // this one's wide glyph 7.5: 4 more here gives the same clear space on
+                                // each side of the title.
+                                .ml(px(theme::SPACE_12))
                                 // Pressed in while the list is hidden, so the button shows which way it is.
                                 .when(self.wide_diff, |d| d.bg(theme::wash_selected()).border_1().border_color(theme::border_selected()))
                                 .on_click(cx.listener(|this, _, _, cx| this.toggle_list(cx))),
