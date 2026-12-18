@@ -602,6 +602,7 @@ pub struct Shell {
     pub picked: Vec<(String, String)>,
     /// The open task's files, read when it was opened.
     pub docs: Option<TaskDocs>,
+    docs_load: Option<gpui::Task<()>>,
     /// Also the seen keys of its screenshots, which change when a picture is drawn again.
     docs_version: Option<(String, Option<std::time::SystemTime>, TaskState, u64)>,
     /// The pictures shown whole, by path, with the change time they had then: see `forget_redrawn`.
@@ -1587,6 +1588,7 @@ impl Shell {
             task: None,
             picked: Vec::new(),
             docs: None,
+            docs_load: None,
             docs_version: None,
             picture_times: HashMap::new(),
             toast: None,
@@ -1715,12 +1717,17 @@ impl Shell {
     fn motion(&self) -> (u64, bool) {
         let (revision, charts) = {
             let w = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
-            let charts = match self.page {
-                Page::Network => !self.activity.open && !w.net.links.is_empty(),
-                Page::Boxes => !self.diagnostics_open && !w.boxes.is_empty(),
-                Page::Overview => !w.runs.is_empty() || !w.net.links.is_empty(),
-                _ => false,
-            };
+            let full = self.dock_full && (self.console.is_some() || self.agent_open.is_some());
+            let charts = !full
+                && self.setup.is_none()
+                && !self.diagnostics_open
+                && self.lightbox.is_none()
+                && match self.page {
+                    Page::Network => !self.activity.open && w.traffic_moving(&self.scope, 120.),
+                    Page::Boxes => self.tail.is_some(),
+                    Page::Overview => w.runs_in(&self.scope).next().is_some() || w.traffic_moving(&self.scope, 90.),
+                    _ => false,
+                };
             (w.revision, charts)
         };
         let busy = self.focused
@@ -2222,8 +2229,8 @@ impl Shell {
             self.page = Page::Overview;
         }
         live::open_project(project.clone());
-        // A project past the ones read in the background gets its reader now, not on the next pass.
-        self.live.poke.store(true, Ordering::Relaxed);
+        // Bring the selected reader forward without polling every pending approval and runtime.
+        self.live.relist.store(true, Ordering::Relaxed);
         let also = project.as_deref().map(|p| self.worktrees_of(p)).unwrap_or_default();
         self.scope = Scope { project, run, also };
         let activity = self.showing_activity();
@@ -5303,10 +5310,7 @@ impl Shell {
             world.project(&project).and_then(|p| p.find_task(&id)).map(|t| t.path.clone())
         };
         if let Some(path) = path {
-            let docs = read_docs(&path);
-            self.forget_redrawn(&docs.shots, cx);
-            self.docs = Some(docs);
-            self.forget_redrawn_files(cx);
+            self.load_task_docs(path, cx);
         }
         if !thread.busy() {
             self.live.poke.store(true, Ordering::Relaxed);
@@ -8290,30 +8294,18 @@ impl Shell {
         if new.is_empty() {
             return;
         }
-        // Only a file in a project's or a fork's folder, links followed: a list can name any file.
-        // The simulated world has no folders.
-        let roots: Option<Vec<std::path::PathBuf>> = (self.mode != Mode::Demo).then(|| {
-            let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
-            let dirs = world.projects.iter().flat_map(|p| std::iter::once(&p.path).chain(p.forks.iter().map(|f| &f.path)));
-            dirs.filter_map(|dir| std::fs::canonicalize(dir).ok()).collect()
-        });
-        let mut queued = Vec::new();
-        for f in new {
-            let inside = roots.as_ref().is_none_or(|roots| in_folders(roots, &f.path));
-            let thumb = if inside { Thumb::Waiting } else { Thumb::Failed };
+        for f in &new {
             // The one made before the file changed is not drawn again.
-            if let Some((_, Thumb::Made(old))) = self.thumbs.insert(f.path.clone(), (f.modified, thumb)) {
+            if let Some((_, Thumb::Made(old))) = self.thumbs.insert(f.path.clone(), (f.modified, Thumb::Waiting)) {
                 gpui::ImageSource::from(old).remove_asset(cx);
             }
-            if inside {
-                queued.push(f);
-            }
         }
-        enqueue(&mut self.thumb_queue, &list, queued);
+        enqueue(&mut self.thumb_queue, &list, new);
         if self.thumbing || self.thumb_queue.is_empty() {
             return;
         }
         self.thumbing = true;
+        let live = (self.mode == Mode::Live).then(|| self.shared().clone());
         cx.spawn(async move |this, cx| {
             // One Quick Look at a time for the whole window.
             let next = |this: &mut Self, cx: &mut Context<Self>| {
@@ -8326,7 +8318,29 @@ impl Shell {
             };
             while let Ok(Some(file)) = this.update(cx, next) {
                 let path = file.path.clone();
-                let made = cx.background_executor().spawn(async move { thumbnail(&path) }).await;
+                let shared = live.clone();
+                let made = cx
+                    .background_executor()
+                    .spawn(async move {
+                        // Follow links just before Quick Look, never during layout or under the world lock.
+                        if let Some(shared) = shared {
+                            let dirs: Vec<_> = {
+                                let world = shared.world.lock().unwrap_or_else(|e| e.into_inner());
+                                world
+                                    .projects
+                                    .iter()
+                                    .flat_map(|p| std::iter::once(&p.path).chain(p.forks.iter().map(|f| &f.path)))
+                                    .cloned()
+                                    .collect()
+                            };
+                            let roots: Vec<_> = dirs.iter().filter_map(|dir| std::fs::canonicalize(dir).ok()).collect();
+                            if !in_folders(&roots, &path) {
+                                return None;
+                            }
+                        }
+                        thumbnail(&path)
+                    })
+                    .await;
                 let _ = this.update(cx, |this, cx| {
                     // A later change asked for a newer one.
                     if let Some(entry) = this.thumbs.get_mut(&file.path).filter(|t| t.0 == file.modified) {
@@ -8337,6 +8351,11 @@ impl Shell {
             }
         })
         .detach();
+    }
+
+    /// The timestamp the task or review reader collected, without touching the disk on redraw.
+    pub fn picture_time(&self, path: &str) -> Option<std::time::SystemTime> {
+        self.picture_times.get(path).copied().flatten()
     }
 
     /// `thumb_or_picture` for a tile drawn in this frame, which keeps its thumbnail decoded.
@@ -8351,9 +8370,13 @@ impl Shell {
     /// image cache, which keeps a decoded picture by its path alone, so the next frame loads the
     /// new one. The open viewer reads its size and compares it again.
     pub fn forget_redrawn(&mut self, pictures: &[String], cx: &mut Context<Self>) {
+        self.forget_changed(picture_times(pictures, &[]), cx);
+    }
+
+    fn forget_changed(&mut self, pictures: Vec<Artifact>, cx: &mut Context<Self>) {
         let mut compared = false;
-        for path in pictures {
-            let now = std::fs::metadata(path).and_then(|m| m.modified()).ok();
+        for picture in pictures {
+            let (path, now) = (&picture.path, picture.modified);
             if redrawn(&mut self.picture_times, path, now) {
                 gpui::ImageSource::from(std::path::PathBuf::from(path)).remove_asset(cx);
                 compared |= self.lightbox.as_mut().is_some_and(|view| view.forget(path));
@@ -8362,14 +8385,6 @@ impl Shell {
         if compared {
             self.lightbox_compared(cx);
         }
-    }
-
-    /// `forget_redrawn` for the open task's files that are pictures, which its file list draws
-    /// whole.
-    fn forget_redrawn_files(&mut self, cx: &mut Context<Self>) {
-        let files = self.docs.iter().flat_map(|d| &d.files);
-        let pictures: Vec<String> = files.map(|f| f.path.clone()).filter(|p| is_image(p)).collect();
-        self.forget_redrawn(&pictures, cx);
     }
 
     /// Shows a file in a Quick Look window: a page, a document, a table, a film. The file is
@@ -9523,7 +9538,7 @@ impl Shell {
         let Some(dir) = self.project_path(project) else { return cx.notify() };
         let name = name.to_string();
         cx.spawn(async move |this, cx| {
-            let review = cx
+            let (review, files, pictures) = cx
                 .background_executor()
                 .spawn(async move {
                     let text = std::process::Command::new(live::find("coop"))
@@ -9533,7 +9548,7 @@ impl Shell {
                         .env("NO_COLOR", "1")
                         .stdin(std::process::Stdio::null())
                         .output();
-                    Arc::new(match text {
+                    let review = match text {
                         Ok(out) if out.status.success() => parse_review_json(&String::from_utf8_lossy(&out.stdout)),
                         Ok(out) if let Some(review) = conflict_review_json(&String::from_utf8_lossy(&out.stdout)) => review,
                         // coop says why on stderr, after its ✗ mark.
@@ -9545,21 +9560,21 @@ impl Shell {
                             ..Default::default()
                         },
                         Err(err) => ForkReview { failed: format!("Could not run coop: {err}"), ..Default::default() },
-                    })
+                    };
+                    let files: Vec<_> = review.artifacts.iter().map(Artifact::read).collect();
+                    let pictures = picture_times(&review.shots, &files);
+                    (Arc::new(review), files, pictures)
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 if this.review_request == request && this.landing.as_ref() == Some(&want) {
                     if review.failed.is_empty() {
                         this.fork_shots = review.shots.clone();
-                        this.fork_files = review.artifacts.iter().map(Artifact::read).collect();
+                        this.fork_files = files;
+                        this.forget_changed(pictures, cx);
                     }
                     this.review = Some(review);
                     this.settle_comments();
-                    // The fork's tiles draw its pictures by their paths.
-                    let files = this.fork_files.iter().map(|f| f.path.clone()).filter(|p| is_image(p));
-                    let pictures: Vec<String> = this.fork_shots.iter().cloned().chain(files).collect();
-                    this.forget_redrawn(&pictures, cx);
                     this.load_round(cx);
                     cx.notify();
                 }
@@ -10885,7 +10900,7 @@ impl Shell {
         let copied =
             crate::files::folder(&root, &dir).and_then(|dir| pictures.iter().try_for_each(|f| crate::files::copy(&dir, f).map(|_| ())));
         if self.task.as_ref() == Some(&(project, id)) {
-            self.docs = Some(read_docs(&path));
+            self.load_task_docs(path, cx);
         }
         match copied {
             Ok(()) => self.say(
@@ -12346,11 +12361,40 @@ impl Shell {
             self.answer_key = key;
         }
         // Directory moves change the path even when the file timestamp is unchanged.
-        let docs = snapshot.unwrap_or_else(|| read_docs(&version.0));
-        self.forget_redrawn(&docs.shots, cx);
-        self.docs = Some(docs);
-        self.docs_version = Some(version);
-        self.forget_redrawn_files(cx);
+        if self.docs_version.as_ref() == Some(&version) && self.mode == Mode::Live {
+            return; // switching between questions only changes the draft
+        }
+        self.docs_version = Some(version.clone());
+        self.docs_load = None;
+        if let Some(docs) = snapshot {
+            self.forget_changed(picture_times(&docs.shots, &docs.files), cx);
+            self.docs = Some(docs);
+        } else {
+            self.load_task_docs(version.0, cx);
+        }
+    }
+
+    /// Replacing the task cancels the previous delivery, including a slower
+    /// refresh of the same card. Keep the current text visible during a refresh.
+    fn load_task_docs(&mut self, path: String, cx: &mut Context<Self>) {
+        let task = self.task.clone();
+        self.docs_load = Some(cx.spawn(async move |this, cx| {
+            let (docs, pictures) = cx
+                .background_executor()
+                .spawn(async move {
+                    let docs = read_docs(&path);
+                    let pictures = picture_times(&docs.shots, &docs.files);
+                    (docs, pictures)
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.task == task {
+                    this.forget_changed(pictures, cx);
+                    this.docs = Some(docs);
+                    cx.notify();
+                }
+            });
+        }));
     }
 
     pub fn open_task(&mut self, project: &str, id: &str, cx: &mut Context<Self>) {
@@ -12360,6 +12404,7 @@ impl Shell {
             self.load_presets(&dir, cx); // ready before the run bar's agent menu opens
         }
         self.docs_version = None;
+        self.docs_load = None;
         self.docs = None;
         self.stash_drafts(cx);
         self.delete_armed = None;
@@ -12403,6 +12448,7 @@ impl Shell {
         };
         if let Some((project, id)) = found {
             self.open_task(&project, &id, cx);
+            self.docs_load = None;
             // One file alone, such as a state.md, reads as the task's text.
             self.docs = Some(if folder.ends_with(".md") {
                 TaskDocs { task: std::fs::read_to_string(folder).unwrap_or_default(), ..read_docs("") }
@@ -13096,7 +13142,13 @@ impl Render for Shell {
         // usual kind; on a first launch there is no rail either.
         let bare = self.bare(w);
         let onboarding = (bare || self.setup.is_some()) && !self.diagnostics_open;
+        let full = self.dock_full && (self.console.is_some() || self.agent_open.is_some());
+        let show_network = self.page == Page::Network && !onboarding && !self.activity.open;
+        if show_network && (!full || self.record.is_some()) {
+            views::network::sync_lists(self, w);
+        }
         let page = match self.page {
+            _ if full => div().into_any_element(),
             _ if self.diagnostics_open => crate::diagnostics::render(self, cx).into_any_element(),
             _ if onboarding => views::setup::render(self, w, cx).into_any_element(),
             Page::Overview => views::overview::render(self, w, window, cx).into_any_element(),
@@ -13151,8 +13203,6 @@ impl Render for Shell {
                 let net_panel = self.page == Page::Network && views::network::has_side_panel(self, w);
                 self.net_modal.set(net_panel && !views::network::panel_fits(window));
                 let side = if task_panel || net_panel { PANEL_WIDTH } else { 0. };
-                // A drawer made to cover the page takes the page's place, title included.
-                let full = self.dock_full && (self.console.is_some() || self.agent_open.is_some());
                 div()
                     .flex_1()
                     .min_w_0()
@@ -13227,7 +13277,7 @@ impl Render for Shell {
                         })),
                 )
             })
-            .when(self.page == Page::Network && !onboarding && !self.activity.open, |d| {
+            .when(show_network, |d| {
                 let framed = |id: &'static str| side_panel(id).when_some(trap_focus(Trap::Panel).filter(|_| self.net_modal.get()), |d, focus| d.track_focus(&focus));
                 d.children(views::network::approval_panel(self, w, cx).map(|panel| framed("approval-panel").child(panel)))
                     .children(views::network::blocked_panel(self, w, cx).map(|panel| framed("blocked-panel").child(panel)))
@@ -13875,6 +13925,10 @@ fn docs_due(busy: bool, read_at: Option<std::time::Instant>) -> bool {
 }
 
 /// Reads a real task's files. The window only displays them.
+fn picture_times(shots: &[String], files: &[Artifact]) -> Vec<Artifact> {
+    shots.iter().map(Artifact::read).chain(files.iter().filter(|f| is_image(&f.path)).cloned()).collect()
+}
+
 fn read_docs(path: &str) -> TaskDocs {
     let read = |name: &str| std::fs::read_to_string(std::path::Path::new(path).join(name)).unwrap_or_default();
     let shots = read_shots(&std::path::Path::new(path).join("screenshots"));
@@ -14547,6 +14601,11 @@ fn by_repository(checkouts: Vec<(String, String, String)>) -> Vec<Vec<(String, S
         }
     }
     groups.into_iter().map(|(_, group)| group).collect()
+}
+
+/// A viewport plus the same 400 points of overscan that trigger the next page.
+pub fn page_size(window: &Window, row_height: f32) -> usize {
+    ((f32::from(window.viewport_size().height) + 400.) / row_height).ceil() as usize
 }
 
 /// One frame of `rows_shown`: the rows to draw, and whether the list is scrolled away from its

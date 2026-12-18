@@ -19,6 +19,10 @@ use crate::model::*;
 /// opens gets a reader while it is open.
 const MAX_PROJECTS: usize = 40;
 
+// A development build can run beside an older CLI. Only a packaged app
+// always has the matching private reader.
+const STATUS: &str = if RELEASE { "__desktop-status" } else { "status" };
+
 // ---- running commands ----
 
 /// Finds a program the way a shell would, plus the places a window started
@@ -263,7 +267,7 @@ struct Commit {
     authored: SystemTime,
     author: String,
     coauthors: Vec<String>,
-    changes: Vec<FileChange>,
+    top: Vec<FileChange>,
     release: Option<Release>,
     landed: Option<Landed>,
     /// The fork it was written in: the one that holds it, or for a commit on main, the one its change came from.
@@ -480,7 +484,7 @@ impl Live {
 
     /// Like `update`, for a change that leaves the projects and their commits alone: network
     /// records, containers, notes. What the world builds from the projects is kept.
-    fn update_net(&self, f: impl FnOnce(&mut Parts)) {
+    fn update_aux(&self, f: impl FnOnce(&mut Parts)) {
         self.update_parts(false, f);
     }
 
@@ -601,7 +605,7 @@ fn build_projects(parts: &mut Parts, w: &mut World, now: SystemTime) -> Built {
         authored: c.authored,
         author: c.author.clone(),
         coauthors: c.coauthors.clone(),
-        top: busiest(&c.changes),
+        top: c.top.clone(),
         release: c.release.clone(),
         landed: c.landed.clone(),
         fork: c.fork.clone(),
@@ -1661,7 +1665,7 @@ fn task_headers(path: &str, head: &str) -> Option<Vec<Commit>> {
     read_log(path, &["--since=15 days ago", "--regexp-ignore-case", "--grep=^Coop-Task:"], head, true)
 }
 
-/// What a commit changed: its files and their line counts. Its sha fixes them, so a reader keeps
+/// A commit's totals and the three paths shown on its card. Its sha fixes them, so a reader keeps
 /// them across passes instead of diffing the same commits again.
 #[derive(Default)]
 struct Changes {
@@ -1703,12 +1707,12 @@ fn count_changes(path: &str, commits: &mut [Commit], known: &mut Changed) -> boo
             c.files += 1;
             c.added += a;
             c.removed += r;
-            c.list.push(FileChange { path: renamed_to(file), counts });
+            keep_busiest(&mut c.list, counts, || renamed_to(file));
         }
     }
     for c in commits.iter_mut() {
         let Some(k) = known.get(&c.sha) else { return false };
-        (c.files, c.added, c.removed, c.changes) = (k.files, k.added, k.removed, k.list.clone());
+        (c.files, c.added, c.removed, c.top) = (k.files, k.added, k.removed, k.list.clone());
     }
     true
 }
@@ -1726,7 +1730,7 @@ fn load_log(path: &str, head: &str, skip: usize, count: usize, known: &mut Chang
     }
     // The list shows each commit's totals only, and the world copies this list on every change.
     for c in &mut commits {
-        c.changes = Vec::new();
+        c.top = Vec::new();
     }
     Some(commits)
 }
@@ -1768,7 +1772,7 @@ fn read_log(path: &str, filter: &[&str], head: &str, tasks_only: bool) -> Option
             authored: SystemTime::UNIX_EPOCH + Duration::from_secs(written),
             author: f[5].to_string(),
             coauthors: f[6].split('\x1d').map(name).filter(|n| !n.is_empty()).collect(),
-            changes: Vec::new(),
+            top: Vec::new(),
             release: None,
             landed: None,
             fork: None,
@@ -2388,6 +2392,7 @@ fn projects_loop(live: Arc<Live>) {
             std::thread::sleep(Duration::from_millis(300));
             continue;
         }
+        live.shared.relist.store(false, Ordering::Relaxed);
         // A change the window makes shows through each project's watcher.
         if live.shared.poke.swap(false, std::sync::atomic::Ordering::Relaxed) {
             // coop's watch sees what moves a file in the project. An approval moves none,
@@ -2418,15 +2423,16 @@ fn projects_loop(live: Arc<Live>) {
         let (wanted, read): (Vec<String>, HashSet<String>) = {
             let parts = live.parts.lock().unwrap_or_else(|e| e.into_inner());
             if parts.fixed_paths.is_empty() {
-                let (added, hidden) = chosen();
-                let order = order();
                 // A folder that is gone, such as a worktree that was removed, is not listed.
                 // A project with a box running is followed, so its box and what waits in it show.
                 let mut running: Vec<String> = parts.runs.live().filter_map(|r| parts.run_paths.get(&r.id)).cloned().collect();
                 running.extend(parts.projects.iter().filter(|p| !p.running.is_empty()).map(|p| p.project.path.clone()));
                 let opened = opened_paths(&parts.projects, &recent);
-                let (wanted, read) =
-                    pick_projects(&parts.known_paths, &added, &running, &hidden, &order, &opened, |p| Path::new(p).is_dir());
+                let known = parts.known_paths.clone();
+                drop(parts);
+                let (added, hidden) = chosen();
+                let order = order();
+                let (wanted, read) = pick_projects(&known, &added, &running, &hidden, &order, &opened, |p| Path::new(p).is_dir());
                 let named: HashSet<&String> = order.iter().collect();
                 if wanted.iter().any(|w| !named.contains(w)) {
                     let listed: HashSet<&String> = wanted.iter().collect();
@@ -2440,34 +2446,34 @@ fn projects_loop(live: Arc<Live>) {
             }
         };
         // Nearly always the list shown already, which is then not rebuilt.
-        let same = live.parts.lock().unwrap_or_else(|e| e.into_inner()).projects.iter().map(|p| &p.project.path).eq(wanted.iter());
-        if !same {
-            let mut fresh = Vec::new();
+        let current: Vec<_> =
+            live.parts.lock().unwrap_or_else(|e| e.into_inner()).projects.iter().map(|p| p.project.path.clone()).collect();
+        if current != wanted {
+            // Reading a linked checkout's .git file must not hold up every other reader.
+            let current: HashSet<_> = current.into_iter().collect();
+            let mut fresh: Vec<_> = wanted.iter().filter(|p| !current.contains(*p)).cloned().collect();
+            let worktrees: Vec<_> = fresh.iter().map(|path| worktree_of(path)).collect();
             live.update(|parts| {
                 let listed: HashSet<&String> = wanted.iter().collect();
                 parts.projects.retain(|p| listed.contains(&p.project.path));
-                let had: HashSet<String> = parts.projects.iter().map(|p| p.project.path.clone()).collect();
-                for path in &wanted {
-                    if !had.contains(path) {
-                        fresh.push(path.clone());
-                        parts.projects.push(ProjectPart {
-                            project: Project {
-                                name: project_name(path),
-                                path: path.clone(),
-                                worktree_of: worktree_of(path),
-                                history_unread: true,
-                                ..Default::default()
-                            },
-                            running: Vec::new(),
-                            unsigned: false,
-                            commits: Vec::new(),
-                            unlanded: Vec::new(),
-                            history_stale: false,
-                            log: Vec::new(),
-                            log_head: String::new(),
-                            log_more: false,
-                        });
-                    }
+                for (path, worktree_of) in fresh.iter().zip(worktrees) {
+                    parts.projects.push(ProjectPart {
+                        project: Project {
+                            name: project_name(path),
+                            path: path.clone(),
+                            worktree_of,
+                            history_unread: true,
+                            ..Default::default()
+                        },
+                        running: Vec::new(),
+                        unsigned: false,
+                        commits: Vec::new(),
+                        unlanded: Vec::new(),
+                        history_stale: false,
+                        log: Vec::new(),
+                        log_head: String::new(),
+                        log_more: false,
+                    });
                 }
                 let at: HashMap<&String, usize> = wanted.iter().enumerate().map(|(i, w)| (w, i)).collect();
                 parts.projects.sort_by_key(|p| at.get(&p.project.path).copied());
@@ -2515,28 +2521,31 @@ fn projects_loop(live: Arc<Live>) {
             && let Some(path) = wanted.first()
         {
             provider_asked = Some(Instant::now());
-            let mut rules = Vec::new();
-            for (agent, host) in PROVIDER_HOSTS {
-                let Some(v) =
-                    live.coop(&["net", "check", host, "--json"], Some(path)).and_then(|out| serde_json::from_str::<Value>(&out).ok())
-                else {
-                    continue;
-                };
-                if flag(&v, "allowed_by_policy") && !list(&v, "agents").is_empty() {
-                    rules.push(Rule {
-                        host: host.to_string(),
-                        ports: vec![number(&v, "port") as u16],
-                        proto: text(&v, "protocol").to_uppercase(),
-                        agent: agent.to_string(),
-                        pending: false,
-                    });
+            let (live, path) = (live.clone(), path.clone());
+            std::thread::spawn(move || {
+                let mut rules = Vec::new();
+                for (agent, host) in PROVIDER_HOSTS {
+                    let Some(v) =
+                        live.coop(&["net", "check", host, "--json"], Some(&path)).and_then(|out| serde_json::from_str::<Value>(&out).ok())
+                    else {
+                        continue;
+                    };
+                    if flag(&v, "allowed_by_policy") && !list(&v, "agents").is_empty() {
+                        rules.push(Rule {
+                            host: host.to_string(),
+                            ports: vec![number(&v, "port") as u16],
+                            proto: text(&v, "protocol").to_uppercase(),
+                            agent: agent.to_string(),
+                            pending: false,
+                        });
+                    }
                 }
-            }
-            if !rules.is_empty() {
-                live.update(|parts| parts.provider_rules = rules);
-            }
+                if !rules.is_empty() {
+                    live.update_aux(|parts| parts.provider_rules = rules);
+                }
+            });
         }
-        live.shared.pause(Duration::from_secs(3));
+        live.shared.pause_until(Duration::from_secs(3), || live.shared.relist.load(Ordering::Relaxed));
     }
 }
 
@@ -2759,7 +2768,7 @@ fn watch(live: Arc<Live>, id: String, project: String, path: String) {
             for line in BufReader::new(out).lines().map_while(Result::ok) {
                 let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
                 let Some(mut record) = parse_record(&v, &project).filter(|r| r.id == id) else { continue };
-                live.update_net(|parts| {
+                live.update_aux(|parts| {
                     parts.failed_watches.remove(&id);
                     measure(&mut record, parts.records.remove(&id));
                     if !record.live && parts.runs.find(&id).is_some_and(|r| r.live) {
@@ -2775,7 +2784,7 @@ fn watch(live: Arc<Live>, id: String, project: String, path: String) {
         let _ = child.kill();
         let _ = child.wait();
     }
-    live.update_net(|parts| {
+    live.update_aux(|parts| {
         if let Some(r) = parts.records.get_mut(&id) {
             r.live = false;
             r.rate = (0.0, 0.0);
@@ -2856,14 +2865,14 @@ fn network_loop(live: Arc<Live>) {
                 live.coop(&["net", "runs", "--all-projects", "--json"], None).and_then(|out| serde_json::from_str::<Value>(&out).ok())
             {
                 let (runs, paths) = network_runs(&v);
-                live.update_net(|parts| {
+                live.update_aux(|parts| {
                     parts.note("history", flag(&v, "incomplete").then(|| "Network history is incomplete.".into()));
                     parts.runs = Arc::new(runs);
                     parts.run_paths = paths;
                     parts.note("coop", None);
                 });
             } else {
-                live.update_net(|parts| {
+                live.update_aux(|parts| {
                     parts.note("coop", Some(damaged().unwrap_or_else(|| "coop did not answer. Is it installed and on your PATH?".into())))
                 });
             }
@@ -2919,7 +2928,7 @@ fn network_loop(live: Arc<Live>) {
                     None => {
                         let Some(record) = inspect_record(&live, id, project) else { continue };
                         let v = (!record.conns.is_empty(), !record.refusals.events.is_empty());
-                        live.update_net(|parts| {
+                        live.update_aux(|parts| {
                             parts.records.insert(id.clone(), record);
                         });
                         v
@@ -2944,7 +2953,7 @@ fn network_loop(live: Arc<Live>) {
             parts.focus != focus || !ended_records(&parts, &focus).is_empty()
         };
         if refresh {
-            live.update_net(|parts| {
+            live.update_aux(|parts| {
                 for id in ended_records(parts, &focus) {
                     parts.records.remove(&id);
                 }
@@ -2993,7 +3002,7 @@ pub fn want_record_rows(rows: usize) {
     if RECORD_ROWS.fetch_max(rows, Ordering::Relaxed) < rows
         && let Some(live) = LIVE.get()
     {
-        std::thread::spawn(move || live.update_net(|_| {}));
+        std::thread::spawn(move || live.update_aux(|_| {}));
     }
 }
 
@@ -3032,13 +3041,17 @@ fn read_pinned(live: &Live, id: &str) {
             return;
         }
         if let Some(record) = record {
-            live.update_net(|parts| {
+            live.update_aux(|parts| {
                 if pinned().as_deref() == Some(id) {
                     parts.records.entry(id.to_string()).or_insert(record);
                 }
             });
         } else {
-            *PIN_ERROR.lock().unwrap_or_else(|e| e.into_inner()) = Some(id.into());
+            let mut failed = PIN_ERROR.lock().unwrap_or_else(|e| e.into_inner());
+            if pinned().as_deref() == Some(id) {
+                *failed = Some(id.into());
+                crate::changes::wake();
+            }
         }
     }
 }
@@ -3051,11 +3064,21 @@ pub fn pin_record(id: Option<String>) {
     if was != id {
         *PIN_ERROR.lock().unwrap_or_else(|e| e.into_inner()) = None;
         RECORD_ROWS.store(RECORD_PAGE, Ordering::Relaxed);
-        live.update_net(|_| {});
+    } else if id.is_none() {
+        return;
     }
-    if let Some(id) = id {
-        std::thread::spawn(move || read_pinned(live, &id));
-    }
+    // Publishing rebuilds the event list. Keep that work off the click handler.
+    std::thread::spawn(move || {
+        if pinned() != id {
+            return;
+        }
+        if was != id {
+            live.update_aux(|_| {});
+        }
+        if let Some(id) = id {
+            read_pinned(live, &id);
+        }
+    });
 }
 
 // ---- accounts ----
@@ -3134,7 +3157,7 @@ fn accounts_loop(live: Arc<Live>) {
         .coop(&["version"], None)
         .and_then(|s| s.lines().next().map(|l| l.trim_start_matches("coop ").trim().to_string()))
         .unwrap_or_default();
-    live.update(|parts| parts.version = version);
+    live.update_aux(|parts| parts.version = version);
     let mut usage: Vec<Provider> = Vec::new();
     let mut creds = Vec::new();
     let mut usage_at: Option<Instant> = None;
@@ -3155,7 +3178,7 @@ fn accounts_loop(live: Arc<Live>) {
         creds = parse_credentials(&c);
         last_credentials = c;
         let merged = merge_accounts(&creds, usage.clone());
-        live.update(|parts| {
+        live.update_aux(|parts| {
             parts.providers = merged;
             parts.total = total;
             parts.total_why = why;
@@ -3182,7 +3205,7 @@ fn accounts_loop(live: Arc<Live>) {
             }
             creds = parse_credentials(&out);
             let merged = merge_accounts(&creds, usage.clone());
-            live.update(|parts| {
+            live.update_aux(|parts| {
                 parts.providers = merged;
                 parts.note(
                     "credentials",
@@ -3190,7 +3213,7 @@ fn accounts_loop(live: Arc<Live>) {
                 );
             });
         } else {
-            live.update(|parts| {
+            live.update_aux(|parts| {
                 parts.note("credentials", Some("Account sign-in status unavailable. Showing the last successful read.".into()))
             });
         }
@@ -3201,7 +3224,7 @@ fn accounts_loop(live: Arc<Live>) {
                 let (providers, total, why) = parse_usage(&out);
                 usage = providers;
                 let merged = merge_accounts(&creds, usage.clone());
-                live.update(|parts| {
+                live.update_aux(|parts| {
                     parts.providers = merged;
                     parts.total = total;
                     parts.total_why = why;
@@ -3209,7 +3232,7 @@ fn accounts_loop(live: Arc<Live>) {
                     parts.note("usage", None);
                 });
             } else {
-                live.update(|parts| {
+                live.update_aux(|parts| {
                     parts.usage_loaded = true;
                     parts.providers = merge_accounts(&creds, usage.clone());
                     parts.note("usage", Some("Usage unavailable. Any figures shown are from the last successful read.".into()));
@@ -3534,7 +3557,7 @@ fn container_loop(live: Arc<Live>) {
                 hist.clear();
                 last.clear();
                 known.clear();
-                live.update_net(|parts| {
+                live.update_aux(|parts| {
                     // A service on the previous engine can outlive both its tab
                     // and its visibility here. Require a manual restart in that case.
                     if !cli.is_empty() {
@@ -3659,13 +3682,13 @@ fn container_loop(live: Arc<Live>) {
                             seen.exec = seen.fs.as_ref().map(|f| format!("fs:{f}"));
                         }
                     }
-                    live.update_net(|parts| {
+                    live.update_aux(|parts| {
                         parts.runtime_issue = selected.issue;
                         keep_boxes(parts, net_box);
                     });
                 }
                 None => {
-                    live.update_net(|parts| {
+                    live.update_aux(|parts| {
                         parts.runtime_issue = selected.issue;
                         parts.note("docker", Some("The container runtime did not answer. Container figures may be stale.".into()))
                     });
@@ -3791,7 +3814,7 @@ fn sample_loop(live: Arc<Live>) {
             continue;
         }
         let t = now();
-        live.update_net(|parts| {
+        live.update_aux(|parts| {
             for r in parts.records.values_mut().filter(|r| r.live) {
                 if r.totals.bytes.is_none() {
                     r.window.clear();
@@ -3893,23 +3916,31 @@ pub fn spawn(shared: Arc<Shared>, fixed: Vec<String>) {
         // counts as none too: the welcome page is where its problem is said.
         let first = live.clone();
         std::thread::spawn(move || {
-            let listed: Option<Vec<String>> = run(&first.coop, &["status", "--json",
-                "--all-projects"], std::env::var("HOME").ok().as_deref())
-                .and_then(|out| serde_json::from_str::<Value>(&out).ok())
-                .map(|v| list(&v, "projects").iter().map(|p| text(p, "project")).filter(|p| is_project(p)).collect());
+            let home = std::env::var("HOME").ok();
+            let listed = run(&first.coop, &["__desktop-status", "--projects"], home.as_deref())
+                .and_then(|out| serde_json::from_str::<Vec<String>>(&out).ok())
+                .or_else(|| {
+                    if RELEASE {
+                        return None;
+                    }
+                    let out = run(&first.coop, &["status", "--json", "--all-projects"], home.as_deref())?;
+                    let v: Value = serde_json::from_str(&out).ok()?;
+                    Some(list(&v, "projects").iter().map(|p| text(p, "project")).collect())
+                })
+                .map(|paths| paths.into_iter().filter(|p| is_project(p)).collect::<Vec<_>>());
             let (added, hidden) = chosen();
             let fresh = nothing_to_show(listed.as_deref().unwrap_or_default(), &added, &hidden);
-            first.update(|parts| {
-                // A project remembered from the last start that coop no longer lists is gone:
-                // coop's state was cleared, and the window must not keep showing it.
-                if let Some(listed) = &listed {
-                    parts.known_paths.retain(|p| listed.contains(p));
+            first.update_aux(|parts| {
+                // Seed every row immediately, even if the first watch line takes seconds.
+                if let Some(listed) = listed {
+                    parts.known_paths = listed;
                 }
                 (parts.fresh, parts.listed) = (fresh, true);
             });
+            first.shared.relist.store(true, Ordering::Relaxed);
         });
     } else {
-        live.update(|parts| parts.listed = true);
+        live.update_aux(|parts| parts.listed = true);
     }
     for work in [accounts_loop as fn(Arc<Live>), network_loop, projects_loop, container_loop, sample_loop] {
         let live = live.clone();
@@ -4376,8 +4407,13 @@ fn document(path: &str, line: &str, v: Value) -> Option<Document> {
     let tasks = (!unavailable).then(|| {
         let (mut tasks, counts) = tasks_from(&v);
         // Each picture's size and time, read here so the window never reads them to draw a card.
-        for shot in tasks.iter_mut().flat_map(|t| t.more.shots.iter_mut()) {
-            shot.key = shot_key(&shot.path);
+        for t in tasks.iter_mut().filter(|t| !t.more.shots.is_empty()) {
+            for shot in &mut t.more.shots {
+                shot.key = shot_key(&shot.path);
+            }
+            if t.state == TaskState::Done {
+                t.more.panel = Some(t.more.panel_shots());
+            }
         }
         let mut backlog = backlog_from(&v);
         qualify_cards(&mut tasks, &mut backlog, &v, &mut running);
@@ -4642,8 +4678,14 @@ pub fn hide_project(path: &str) {
 /// The project the window is narrowed to.
 static OPEN: Mutex<Option<String>> = Mutex::new(None);
 
+static SELECTION: AtomicUsize = AtomicUsize::new(0);
+
 pub fn open_project(name: Option<String>) {
-    *OPEN.lock().unwrap_or_else(|e| e.into_inner()) = name;
+    let mut open = OPEN.lock().unwrap_or_else(|e| e.into_inner());
+    if *open != name {
+        *open = name;
+        SELECTION.fetch_add(1, Ordering::Release);
+    }
 }
 
 /// A project with something going on: one of the few worked in last, the one the window is
@@ -4672,7 +4714,7 @@ pub fn refresh_now(path: &str) {
 }
 
 fn read_once(live: &Live, path: &str) {
-    if let Some(line) = live.coop(&["status", "--json"], Some(path)) {
+    if let Some(line) = live.coop(&[STATUS, "--json"], Some(path)) {
         let line = line.trim();
         apply_status(live, path, line, true);
     }
@@ -4696,7 +4738,7 @@ fn follow_all(live: Arc<Live>) {
     let list = PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".cache/coop-gui/status/projects.txt");
     loop {
         let child = Command::new(find("coop"))
-            .args(["status", "--json", "--watch", "--all-projects"])
+            .args([STATUS, "--json", "--watch", "--all-projects"])
             .current_dir(std::env::var("HOME").unwrap_or_else(|_| "/".into()))
             .env("PATH", child_path())
             .env("NO_COLOR", "1")
@@ -4719,20 +4761,21 @@ fn follow_all(live: Arc<Live>) {
                         joined(&mut seen, path.clone(), started.elapsed() > Duration::from_secs(10));
                         let known = seen.clone();
                         let _ = std::fs::write(&list, known.join("\n"));
-                        live.update(|parts| {
+                        live.update_aux(|parts| {
                             // In coop's order; one from the last start that coop has not
                             // named yet keeps its place after them.
                             let rest: Vec<String> = parts.known_paths.iter().filter(|p| !known.contains(p)).cloned().collect();
                             parts.known_paths = known.into_iter().chain(rest).collect();
                             parts.note("projects", None);
                         });
+                        live.shared.relist.store(true, Ordering::Relaxed);
                     }
                 }
             }
             let _ = child.kill();
             let _ = child.wait();
         }
-        live.update(|parts| parts.note("projects", Some("Project updates interrupted. Retrying coop status…".into())));
+        live.update_aux(|parts| parts.note("projects", Some("Project updates interrupted. Retrying coop status…".into())));
         std::thread::sleep(Duration::from_secs(3));
     }
 }
@@ -5022,12 +5065,18 @@ fn watch_project(live: Arc<Live>, path: String, active: Arc<AtomicBool>) {
         let (live, path) = (live.clone(), path.clone());
         std::thread::spawn(move || {
             let mut history = HistoryReader::new(&path);
+            let name = project_name(&path);
             while active.load(Ordering::Acquire) {
+                let selection = SELECTION.load(Ordering::Acquire);
                 history.pass(&live, &path, &active);
                 if !active.load(Ordering::Acquire) {
                     break;
                 }
-                live.shared.pause(Duration::from_secs(if busy(&live, &path) { 30 } else { 300 }));
+                live.shared.pause_until(Duration::from_secs(if busy(&live, &path) { 30 } else { 300 }), || {
+                    !active.load(Ordering::Acquire)
+                        || (SELECTION.load(Ordering::Acquire) != selection
+                            && OPEN.lock().unwrap_or_else(|e| e.into_inner()).as_ref() == Some(&name))
+                });
             }
         });
     }
@@ -5038,7 +5087,7 @@ fn watch_project(live: Arc<Live>, path: String, active: Arc<AtomicBool>) {
     }
     loop {
         let child = Command::new(find("coop"))
-            .args(["status", "--json", "--watch"])
+            .args([STATUS, "--json", "--watch"])
             .current_dir(&path)
             .env("PATH", child_path())
             .env("NO_COLOR", "1")
@@ -6259,11 +6308,11 @@ mod tests {
         assert_eq!(commits.iter().map(|c| c.task.as_str()).collect::<Vec<_>>(), ["t2", "t1"]);
         let (renamed, first) = (&commits[0], &commits[1]);
         assert_eq!((renamed.author.as_str(), renamed.coauthors.len()), ("Pat Doe", 0));
-        assert_eq!(renamed.changes.iter().find(|f| f.counts.is_some()).map(|f| f.path.as_str()), Some("src/c.txt"));
+        assert_eq!(renamed.top.iter().find(|f| f.counts.is_some()).map(|f| f.path.as_str()), Some("src/c.txt"));
         assert_eq!((renamed.files, renamed.added, renamed.removed), (2, 1, 0));
         assert_eq!(first.coauthors, ["Claude Fable 5.2", "Codex"]);
-        assert_eq!(first.changes.iter().find(|f| f.path == "logo.bin").map(|f| f.counts), Some(None));
-        assert_eq!(first.changes.iter().find(|f| f.path == "src/a.txt").map(|f| f.counts), Some(Some((20, 0))));
+        assert_eq!(first.top.iter().find(|f| f.path == "logo.bin").map(|f| f.counts), Some(None));
+        assert_eq!(first.top.iter().find(|f| f.path == "src/a.txt").map(|f| f.counts), Some(Some((20, 0))));
         assert!(first.authored <= SystemTime::now() && first.authored > SystemTime::now() - Duration::from_secs(600));
         assert_eq!(renamed_to("src/{a.txt => c.txt}"), "src/c.txt");
         assert_eq!(renamed_to("src/{old => }/x.rs"), "src/x.rs");
@@ -6469,7 +6518,7 @@ mod tests {
         let rest = load_log(&path, &head, 3, 3, &mut Changed::new()).unwrap();
         assert_eq!(rest.iter().map(|c| c.subject.as_str()).collect::<Vec<_>>(), ["Change 2", "Add a"]);
         assert_eq!((rest[1].task.as_str(), rest[1].files, rest[1].added), ("2026-12-01-add-a", 1, 1));
-        assert!(rest[1].changes.is_empty(), "the list keeps totals only");
+        assert!(rest[1].top.is_empty(), "the list keeps totals only");
         // The task list still reads only commits that close a task.
         let tasks = load_commits(&path, &head).unwrap();
         assert_eq!(tasks.iter().map(|c| c.subject.as_str()).collect::<Vec<_>>(), ["Add a"]);
@@ -6940,7 +6989,7 @@ mod tests {
             authored: now,
             author: "A".into(),
             coauthors: Vec::new(),
-            changes: Vec::new(),
+            top: Vec::new(),
             release: None,
             landed: None,
             fork: None,
@@ -7422,7 +7471,12 @@ mod tests {
             {"state":"done","id":"2026-12-14-a-task","path":task,"screenshots":["login/v1.png","login/before.png"]}
         ]});
         assert!(apply_status(&live, &path, &status.to_string(), false));
-        let shots = live.parts.lock().unwrap().projects[0].project.tasks[0].more.shots.clone();
+        let shots = {
+            let parts = live.parts.lock().unwrap();
+            let more = &parts.projects[0].project.tasks[0].more;
+            assert_eq!(more.panel.as_deref(), Some(more.shots.as_slice()));
+            more.shots.clone()
+        };
         let at = |name: &str| task.join("screenshots/login").join(name).to_string_lossy().into_owned();
         assert_eq!(
             shots,

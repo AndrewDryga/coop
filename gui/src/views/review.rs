@@ -1028,12 +1028,13 @@ fn diff_list(shell: &Shell, rows: Arc<Vec<DiffRow>>, project: &str, editor: Opti
     }
     let folds = hasher.finish();
     let state = shell.diff_rows.clone();
+    let folds_changed = shell.diff_folds.replace(folds) != folds;
     if shell.diff_shape.replace(shape) != shape {
         shell.line_at.set(None);
         reset_diff(&state, items.len(), headers.len());
         shell.diff_anchor.set(None);
         shell.thread_at.set(0);
-    } else if shell.diff_folds.replace(folds) != folds {
+    } else if folds_changed {
         // Keep the same row at the top when it is still there.
         let top = state.logical_scroll_top();
         let was = shell.diff_top.get();
@@ -4111,22 +4112,27 @@ pub(crate) fn shipped_list<'a>(w: &'a World, scope: &Scope) -> (Vec<&'a Shipped>
         .flat_map(|b| b.ahead.iter().map(|c| c.sha.as_str()))
         .collect();
     // A commit the repository lists too is listed under the repository, not one of its worktrees.
-    let worktree = |c: &Shipped| w.project(&c.project).is_some_and(|p| !p.worktree_of.is_empty());
-    let in_repository: std::collections::HashSet<&str> =
-        w.history.iter().filter(|c| scope.has_project(&c.project) && !worktree(c)).map(|c| c.sha.as_str()).collect();
+    let worktrees: std::collections::HashSet<_> =
+        w.projects.iter().filter(|p| !p.worktree_of.is_empty() && scope.has_project(&p.name)).map(|p| p.name.as_str()).collect();
+    let scoped = || w.history.iter().filter(|c| scope.has_project(&c.project));
+    let mut in_repository = std::collections::HashSet::new();
+    if !worktrees.is_empty() {
+        in_repository.extend(scoped().filter(|c| !worktrees.contains(c.project.as_str())).map(|c| c.sha.as_str()));
+    }
+    let mut oldest = std::collections::HashMap::new();
     let mut seen = std::collections::HashSet::new();
-    let mut commits: Vec<&Shipped> = w
-        .history
-        .iter()
-        .filter(|c| scope.has_project(&c.project) && !waiting.contains(c.sha.as_str()))
-        .filter(|c| !(worktree(c) && in_repository.contains(c.sha.as_str())) && seen.insert(c.sha.as_str()))
-        .collect();
-    let unread: Vec<(&str, SystemTime)> = w
-        .history_more
-        .iter()
-        .filter(|p| scope.has_project(p))
-        .filter_map(|p| Some((p.as_str(), w.history.iter().filter(|c| c.project == *p).map(|c| c.at).min()?)))
-        .collect();
+    let mut commits = Vec::new();
+    for c in scoped() {
+        // Page boundaries include the commits hidden by deduplication or waiting for a push.
+        if !w.history_more.is_empty() {
+            oldest.entry(c.project.as_str()).and_modify(|t: &mut SystemTime| *t = (*t).min(c.at)).or_insert(c.at);
+        }
+        let duplicate = worktrees.contains(c.project.as_str()) && in_repository.contains(c.sha.as_str());
+        if !duplicate && !waiting.contains(c.sha.as_str()) && seen.insert(c.sha.as_str()) {
+            commits.push(c);
+        }
+    }
+    let unread: Vec<(&str, SystemTime)> = w.history_more.iter().filter_map(|p| Some((p.as_str(), *oldest.get(p.as_str())?))).collect();
     let edge = unread.iter().map(|p| p.1).max();
     let next: Vec<&str> = unread.into_iter().filter(|p| Some(p.1) == edge).map(|p| p.0).collect();
     if let Some(edge) = edge {
@@ -4243,7 +4249,28 @@ pub fn has_list(w: &World, scope: &Scope) -> bool {
         .iter()
         .filter(|p| scope.has_project(&p.name))
         .any(|p| !p.forks.is_empty() || unpushed(p).is_some() || listed_worktree(w, p) || branch_home(p, scope))
-        || !shipped_list(w, scope).0.is_empty()
+        // If a commit is waiting for a push its branch already passed the test above.
+        || w.history.iter().any(|c| scope.has_project(&c.project))
+}
+
+fn landing_detail(shell: &Shell, w: &World, detail_width: f32, cx: &mut Context<Shell>) -> Div {
+    match &shell.landing {
+        Some(Landing::Fork { project, name }) => {
+            match w.project(project).and_then(|p| p.forks.iter().find(|f| f.name == *name).map(|f| (p, f))) {
+                Some((p, f)) => fork_detail(shell, w, p, f, detail_width, cx),
+                None => blank("That fork is gone", ""),
+            }
+        }
+        Some(Landing::Branch { project }) => match w.project(project).and_then(|p| p.branch.as_ref().map(|b| (p, b))) {
+            Some((p, b)) => branch_detail(shell, w, p, b, cx),
+            None => blank("That project has no branch checked out", ""),
+        },
+        Some(Landing::Commit { project, sha }) => commit_detail(shell, w, project, sha, cx),
+        None => blank("Pick a fork, a branch or a commit", "")
+            .flex_col()
+            .gap(px(12.))
+            .children(shell.scope.project.as_deref().and_then(|p| checkout_action(shell, p, cx))),
+    }
 }
 
 pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Context<Shell>) -> impl IntoElement {
@@ -4251,10 +4278,28 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
         return super::checkout::render(shell, review, w, cx).into_any_element();
     }
     let projects: Vec<&Project> = w.projects.iter().filter(|p| shell.scope.has_project(&p.name)).collect();
+    if !has_list(w, &shell.scope) {
+        if projects.iter().any(|p| p.history_unread) {
+            return blank("Reading the history…", "").into_any_element();
+        }
+        return blank("Nothing to land here yet", "")
+            .flex_col()
+            .gap(px(12.))
+            .children(shell.scope.project.as_deref().and_then(|p| checkout_action(shell, p, cx)))
+            .into_any_element();
+    }
+
+    let width = f32::from(window.viewport_size().width) - RAIL;
+    let poll = shell.mode == Mode::Live && window.is_window_active() && !shell.dock_full;
+    if wide(shell, w) {
+        if poll {
+            shell.sync_actions(w, &[], 0, cx);
+        }
+        return div().flex_1().min_h_0().flex().flex_col().child(landing_detail(shell, w, width, cx)).into_any_element();
+    }
+    let detail_width = width - list_width(window);
     let (mut commits, older) = shipped_list(w, &shell.scope);
     // The search narrows every section by name, subject, project and sha.
-    let list = if wide(shell, w) { 0. } else { list_width(window) };
-    let detail_width = f32::from(window.viewport_size().width) - RAIL - list;
     let typed = shell.review_search.read(cx).content.trim().to_lowercase();
     let q = typed.as_str();
 
@@ -4287,17 +4332,6 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
     }
     // Older commits read for a search: until they arrive, an empty list is not "Nothing matches".
     let reading = !q.is_empty() && live::reading_history();
-    if !has_list(w, &shell.scope) {
-        if projects.iter().any(|p| p.history_unread) {
-            return blank("Reading the history…", "").into_any_element();
-        }
-        return blank("Nothing to land here yet", "")
-            .flex_col()
-            .gap(px(12.))
-            .children(shell.scope.project.as_deref().and_then(|p| checkout_action(shell, p, cx)))
-            .into_any_element();
-    }
-
     let mut list: Vec<AnyElement> = Vec::new();
     if forks.is_empty() && branches.is_empty() && entries.is_empty() && commits.is_empty() && !reading {
         list.push(div().px(px(16.)).py(px(10.)).text_color(theme::muted()).child("Nothing matches").into_any_element());
@@ -4673,13 +4707,13 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
             section(&shipped_title(w, &shell.scope, &commits), count).child(div().flex_1()).child(sync.flex_none()).into_any_element(),
         );
     }
-    let shown = shell.rows_shown("landing", 60, commits.len());
-    if shell.mode == Mode::Live && window.is_window_active() && !shell.dock_full {
+    let shown = shell.rows_shown("landing", page_size(window, 44.), commits.len());
+    if poll {
         shell.sync_actions(w, &commits[..shown.min(commits.len())], list.len(), cx);
     }
     // A list the wide diff hides keeps its last place, which may be its end.
     // Under a search the end of the list is always in view, so older commits are read on a press.
-    if q.is_empty() && !wide(shell, w) && shown >= commits.len() && shell.near_end("landing") {
+    if q.is_empty() && shown >= commits.len() && shell.near_end("landing") {
         for name in &older {
             if let Some(p) = w.project(name) {
                 live::more_history(&p.path);
@@ -4827,55 +4861,37 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
         );
     }
 
-    let detail = match &shell.landing {
-        Some(Landing::Fork { project, name }) => {
-            match w.project(project).and_then(|p| p.forks.iter().find(|f| f.name == *name).map(|f| (p, f))) {
-                Some((p, f)) => fork_detail(shell, w, p, f, detail_width, cx),
-                None => blank("That fork is gone", ""),
-            }
-        }
-        Some(Landing::Branch { project }) => match w.project(project).and_then(|p| p.branch.as_ref().map(|b| (p, b))) {
-            Some((p, b)) => branch_detail(shell, w, p, b, cx),
-            None => blank("That project has no branch checked out", ""),
-        },
-        Some(Landing::Commit { project, sha }) => commit_detail(shell, w, project, sha, cx),
-        None => blank("Pick a fork, a branch or a commit", "")
-            .flex_col()
-            .gap(px(12.))
-            .children(shell.scope.project.as_deref().and_then(|p| checkout_action(shell, p, cx))),
-    };
+    let detail = landing_detail(shell, w, detail_width, cx);
 
     div()
         .flex_1()
         .min_h_0()
         .flex()
-        .when(!wide(shell, w), |d| {
-            d.child(
-                div()
-                    .w(px(list_width(window)))
-                    .flex_none()
-                    .h_full()
-                    .flex()
-                    .flex_col()
-                    .border_r_1()
-                    .border_color(theme::rule())
-                    .child(div().flex_none().px(px(12.)).pb(px(4.)).child(search_field("review-search-clear", &shell.review_search, cx)))
-                    .child(
-                        div()
-                            .id("landing")
-                            .flex_1()
-                            .min_h_0()
-                            .overflow_y_scroll()
-                            .px(px(12.))
-                            .pb(px(20.))
-                            .flex()
-                            .flex_col()
-                            .gap(px(2.))
-                            .children(list)
-                            .scrolled(&shell.scroll("landing")),
-                    ),
-            )
-        })
+        .child(
+            div()
+                .w(px(list_width(window)))
+                .flex_none()
+                .h_full()
+                .flex()
+                .flex_col()
+                .border_r_1()
+                .border_color(theme::rule())
+                .child(div().flex_none().px(px(12.)).pb(px(4.)).child(search_field("review-search-clear", &shell.review_search, cx)))
+                .child(
+                    div()
+                        .id("landing")
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .px(px(12.))
+                        .pb(px(20.))
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .children(list)
+                        .scrolled(&shell.scroll("landing")),
+                ),
+        )
         .child(div().flex_1().min_w_0().h_full().flex().flex_col().child(detail))
         .into_any_element()
 }

@@ -246,6 +246,10 @@ fn inspect_paths(dir: &str, wanted: Option<&HashSet<&str>>) -> Result<Snapshot> 
     // One batched read per layer, so the counts match the two preview sections.
     let mut stats = HashMap::new();
     for staged_only in [false, true] {
+        let changed = if staged_only { !staged.is_empty() } else { files.iter().any(|f| f.status != "??" && !f.status.ends_with(' ')) };
+        if !changed {
+            continue;
+        }
         let mut args = vec!["diff", "--numstat", "-z", "--no-ext-diff", "--no-textconv", "--no-renames"];
         if staged_only {
             args.extend(["--cached", &head]);

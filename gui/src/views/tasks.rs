@@ -1,4 +1,5 @@
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui::Focusable;
 use gpui::{Context, Div, FontWeight, IntoElement, SharedString, Window, div, prelude::*, px, relative};
@@ -10,9 +11,6 @@ use crate::model::*;
 use crate::theme::{self, MONO, alpha};
 use crate::ui::*;
 
-/// The done column shows its newest cards; the count above it is the whole archive.
-/// The cards a column draws at first, and how many more each time its end comes near.
-const CARDS_PAGE: usize = 40;
 /// The labels a card shows before a "+N" chip stands for the rest.
 const CARD_LABELS: usize = 3;
 /// The projects the New task form offers as chips. With more it offers a filtered menu.
@@ -858,15 +856,14 @@ fn option_row(ix: usize, option: &str, recommended: bool, on: bool) -> gpui::Sta
 }
 
 fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Window, cx: &mut Context<Shell>) -> Div {
-    let mut docs = shell.docs.clone().unwrap_or_default();
+    let empty = TaskDocs::default();
+    let docs = shell.docs.as_ref().unwrap_or(&empty);
     let decision = t.more.decision.as_deref();
     // In a task that asks several things, the question being answered is the picked one.
     let asking = decision.and_then(|d| d.current(shell.picked_question(&project.name, &t.id)));
-    match (asking, decision.filter(|d| !d.body.is_empty())) {
-        (Some(q), _) => docs.decision = q.body(),
-        (None, Some(open)) => docs.decision.clone_from(&open.body),
-        _ => {}
-    }
+    let question = asking.map(|q| q.body());
+    let decision_text =
+        question.as_deref().or_else(|| decision.filter(|d| !d.body.is_empty()).map(|d| d.body.as_str())).unwrap_or(&docs.decision);
     let id = t.id.clone();
     let color = state_color(t.state);
     let typed = shell.answer_input.read(cx).text().trim().to_string();
@@ -885,7 +882,9 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
             handle.scroll_to_bottom();
         }
     }
-    if shell.want_focus.take() && !docs.decision.trim().is_empty() && t.state == TaskState::Blocked {
+    let question_ready = !decision_text.trim().is_empty();
+    let waiting = t.state == TaskState::Blocked && shell.docs.is_none() && !question_ready;
+    if !waiting && shell.want_focus.take() && t.state == TaskState::Blocked && question_ready {
         window.focus(&answer_focus, cx);
     }
     div()
@@ -945,7 +944,7 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                 .child(detail_extras(shell, w, project, t, cx)),
         )
         .child({
-            let blocked = !docs.decision.trim().is_empty() && t.state == TaskState::Blocked;
+            let blocked = !decision_text.trim().is_empty() && t.state == TaskState::Blocked;
             let mut parts: Vec<(&'static str, &'static str, gpui::AnyElement)> = Vec::new();
             // Parsed once for each version of a file, not on every frame.
             let task_doc = Doc::of_task(shell, &project.name, &t.id, "task");
@@ -997,7 +996,7 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                                     })),
                             )
                         })
-                        .when(!docs.decision.trim().is_empty() && t.state == TaskState::Blocked, |d| {
+                        .when(!decision_text.trim().is_empty() && t.state == TaskState::Blocked, |d| {
                             let offered = offered.clone();
                             let has_choices = !offered.options.is_empty() || !offered.recommendation.is_empty();
                             let recommendation = offered.recommendation.trim().to_string();
@@ -1028,7 +1027,7 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                                         // text with them is another version of the decision.
                                         let part = if has_choices { "decision-choices" } else { "decision" };
                                         let doc = Doc::of_task(shell, &project.name, &t.id, part);
-                                        let blocks = kept_prose(&doc, &docs.decision, false, |decision| {
+                                        let blocks = kept_prose(&doc, decision_text, false, |decision| {
                                             // The answer goes under "Resolution": while it is empty the field below stands for it.
                                             let text = readable(decision);
                                             let kept: Vec<&str> = text.trim_end().lines().collect();
@@ -1129,9 +1128,9 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
             if !docs.files.is_empty() {
                 parts.push(("Artifacts", "paperclip", artifacts(shell, &docs.files, cx).into_any_element()));
             }
-            if !docs.decision.trim().is_empty() && t.state != TaskState::Blocked {
+            if !decision_text.trim().is_empty() && t.state != TaskState::Blocked {
                 let doc = Doc::of_task(shell, &project.name, &t.id, "answered");
-                let blocks = kept_prose(&doc, &docs.decision, false, str::to_string);
+                let blocks = kept_prose(&doc, decision_text, false, str::to_string);
                 parts.push(("Decision, answered", "question", draw_prose(&blocks, &doc, cx).into_any_element()));
             }
             let state_doc = Doc::of_task(shell, &project.name, &t.id, "state");
@@ -1259,7 +1258,7 @@ fn opened_paths(shell: &Shell, t: &Task) -> std::collections::HashSet<String> {
 
 /// A finished task's screenshots as its panel shows them, and how many of those the person has not
 /// opened yet. None for a task without screenshots.
-fn screens_of(shell: &Shell, t: &Task) -> Option<(Rc<[Shot]>, usize)> {
+fn screens_of(shell: &Shell, t: &Task) -> Option<(Arc<[Shot]>, usize)> {
     // A picture that could not be read has no mark to compare: a task with only those says nothing.
     if t.state != TaskState::Done || t.more.shots.iter().all(|s| s.key.is_none()) {
         return None;
@@ -1269,18 +1268,15 @@ fn screens_of(shell: &Shell, t: &Task) -> Option<(Rc<[Shot]>, usize)> {
 
 /// Resolve version pairs once per board snapshot. Opening a picture changes
 /// the seen set, so the unread count must stay live.
-fn panel_shots(t: &Task) -> Rc<[Shot]> {
-    let shots = &t.more.shots;
-    let paths: Vec<_> = shots.iter().map(|s| s.path.clone()).collect();
-    let by_path: std::collections::HashMap<_, _> = shots.iter().map(|s| (&s.path, s)).collect();
-    shown_shots(&paths).into_iter().map(|p| by_path[&p].clone()).collect()
+fn panel_shots(t: &Task) -> Arc<[Shot]> {
+    t.more.panel.clone().unwrap_or_else(|| t.more.panel_shots())
 }
 
 fn unread<'a>(shots: &'a [Shot], seen: &'a std::collections::HashSet<String>) -> impl Iterator<Item = &'a Shot> {
     shots.iter().filter(|s| s.key.as_ref().is_some_and(|k| !seen.contains(k)))
 }
 
-fn task_screens(shell: &Shell, t: &Task) -> (Rc<[Shot]>, usize) {
+fn task_screens(shell: &Shell, t: &Task) -> (Arc<[Shot]>, usize) {
     let shown = panel_shots(t);
     let new = unread(&shown, &shell.seen).count();
     (shown, new)
@@ -1317,7 +1313,7 @@ pub fn listed_in_screens(shell: &Shell, project: &str, id: &str, new: usize) -> 
 struct Screen<'a> {
     project: &'a Project,
     task: &'a Task,
-    shots: Rc<[Shot]>,
+    shots: Arc<[Shot]>,
     new: usize,
     number: Option<usize>,
 }
@@ -1392,12 +1388,7 @@ fn screens_feed(
     // Small copies for the tiles, made off the window's thread; a tile shows a mark until its
     // copy is made, and its picture only when Quick Look has none.
     let files: Vec<Artifact> = list.iter().take(shown).flat_map(|screen| screen.shots.iter().map(shot_file)).collect();
-    if files.iter().any(|f| wants_thumb(&shell.thumbs, f)) {
-        cx.spawn(async move |this, cx| {
-            let _ = this.update(cx, |this, cx| this.want_thumbs(files, cx));
-        })
-        .detach();
-    }
+    request_tiles(shell, files, cx);
     // The line naming unknown ids comes before the rows.
     let (feed, first) = (shell.scroll("screens-feed").handle, usize::from(unknown.is_some()));
     let entries = list.into_iter().take(shown).enumerate().map(|(i, Screen { project: p, task: t, shots, new, number })| {
@@ -2232,11 +2223,12 @@ pub struct Board {
     columns: Vec<Vec<At>>,
     /// The finished tasks with screenshots, newest first: every one, and the ones that pass.
     pictured: Vec<Pictures>,
+    unread: std::cell::Cell<Option<(usize, usize)>>,
 }
 
 struct Pictures {
     at: At,
-    shots: Rc<[Shot]>,
+    shots: Arc<[Shot]>,
     matches: bool,
 }
 
@@ -2300,17 +2292,19 @@ fn board(key: BoardKey, projects: &[&Project]) -> Board {
                 tasks
             })
             .collect(),
-        TaskGroup::Project => projects
-            .iter()
-            .map(|p| {
-                let mut tasks: Vec<At> = open(&shown).into_iter().filter(|a| a.of(projects).0.name == p.name).collect();
+        TaskGroup::Project => {
+            let mut columns = vec![Vec::new(); projects.len()];
+            for a in open(&shown) {
+                columns[a.project as usize].push(a);
+            }
+            for tasks in &mut columns {
                 tasks.sort_by_key(|a| {
                     let t = task(a);
-                    (t.state != TaskState::InProgress, t.state != TaskState::Blocked, t.id.clone())
+                    (t.state != TaskState::InProgress, t.state != TaskState::Blocked, &t.id)
                 });
-                tasks
-            })
-            .collect(),
+            }
+            columns
+        }
         TaskGroup::Label => {
             let open = open(&shown);
             let mut columns: Vec<Vec<At>> =
@@ -2324,7 +2318,7 @@ fn board(key: BoardKey, projects: &[&Project]) -> Board {
         all.iter().copied().filter(|a| task(a).state == TaskState::Done && !task(a).more.shots.is_empty()).collect();
     pictured.sort_by(|a, b| task_target(&task(b).id).1.cmp(task_target(&task(a).id).1));
     let pictured = pictured.into_iter().map(|at| Pictures { at, shots: panel_shots(task(&at)), matches: pass(&at) }).collect();
-    Board { key, shown, ideas, labels, counts, columns, pictured }
+    Board { key, shown, ideas, labels, counts, columns, pictured, unread: Default::default() }
 }
 
 /// Whether column `ci` of `count`, on a board scrolled `left` pixels across and at most `view`
@@ -2496,7 +2490,15 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
     // Todo, where it goes once it is described.
     let lists = board_for(shell, &projects, search, release);
     // The finished tasks with screenshots the person has not opened: the Screens segment's count.
-    let with_new = lists.pictured.iter().filter(|p| unread(&p.shots, &shell.seen).next().is_some()).count();
+    // Marks are append-only. A changed picture or scope replaces the board.
+    let with_new = match lists.unread.get() {
+        Some((marks, count)) if marks == shell.seen.len() => count,
+        _ => {
+            let count = lists.pictured.iter().filter(|p| unread(&p.shots, &shell.seen).next().is_some()).count();
+            lists.unread.set(Some((shell.seen.len(), count)));
+            count
+        }
+    };
     let backlog_total: usize = projects.iter().map(|p| p.backlog.len()).sum();
 
     // The toolbar: search, quick filters with what each would show, labels, grouping, backlog, new.
@@ -2551,11 +2553,6 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
         (false, true, false) => ("No finished task has screenshots", "A task's screenshots show here once it is done."),
         (false, false, _) => ("You opened every screenshot", "Show seen lists them again."),
     };
-    let new_keys: Vec<String> = screens
-        .iter()
-        .flat_map(|screen| screen.shots.iter().filter_map(|s| s.key.clone()))
-        .filter(|k| !shell.seen.contains(k))
-        .collect();
     // Search and New task share a line. The label chips join them when they fit, and
     // take a line of their own when they do not. Widths are those drawn last.
     let measure = |slot: usize| {
@@ -2716,14 +2713,16 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                                 }),
                             ))
                         })
-                        .when(shell.task_group == TaskGroup::Screens && !new_keys.is_empty(), |d| {
-                            let keys = new_keys.clone();
+                        .when(screens.iter().any(|screen| screen.new > 0), |d| {
+                            let sets: Vec<_> = screens.iter().filter(|s| s.new > 0).map(|s| s.shots.clone()).collect();
                             d.child(
                                 button("screens-all-seen", "Mark all seen", false)
                                     .tooltip(tip("Marks every screenshot listed here as opened."))
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.screens_visit.borrow_mut().clear();
-                                        this.mark_seen(keys.clone(), cx)
+                                        let keys: Vec<_> =
+                                            sets.iter().flat_map(|shots| unread(shots, &this.seen)).filter_map(|s| s.key.clone()).collect();
+                                        this.mark_seen(keys, cx)
                                     })),
                             )
                         })
@@ -2906,6 +2905,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
     let (left, view) = (-f32::from(board_scroll.offset().x), f32::from(window.viewport_size().width));
     let count = columns.len();
     let in_view = |ci: usize| !scroll_board || column_in_view(ci, count, column_w, left, view);
+    let cards_page = page_size(window, 84.);
     let board = columns.into_iter().enumerate().map(|(ci, col)| {
         let zone = match col.key.as_str() {
             "backlog" => Some(true),
@@ -2988,7 +2988,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                     .flex_col()
                     .gap(px(8.))
                     .children(col_drafts.iter().map(|d| draft_card(d, !one_project && shell.task_group != TaskGroup::Project, cx)))
-                    .children(col.tasks.iter().take(shell.rows_shown(&format!("column-{}", col.key), CARDS_PAGE, col.tasks.len()))
+                    .children(col.tasks.iter().take(shell.rows_shown(&format!("column-{}", col.key), cards_page, col.tasks.len()))
                         .enumerate().map(|(i, a)| {
                         let (p, t) = a.of(&projects);
                         let picked = shell.picked.iter().any(|(project, id)| *project == p.name && *id == t.id);
@@ -3811,21 +3811,30 @@ fn create_button(shell: &Shell, placed: bool, titled: bool, cx: &mut Context<She
         })
 }
 
+// Keep small pairs instant. Larger galleries share Screens' bounded thumbnail cache
+// instead of retaining every full-resolution image in GPUI after the panel closes.
+const INLINE_PICTURES: usize = 8;
+
+fn request_tiles(shell: &Shell, files: Vec<Artifact>, cx: &mut Context<Shell>) {
+    if files.iter().any(|f| wants_thumb(&shell.thumbs, f)) {
+        cx.spawn(async move |this, cx| {
+            let _ = this.update(cx, |this, cx| this.want_thumbs(files, cx));
+        })
+        .detach();
+    }
+}
+
 /// A task's other files, two to a row: each as Quick Look draws it, or as its kind when Quick Look
 /// has no picture of it. A click opens a picture in the viewer and any other file in a Quick
 /// Look window; the small button shows the file in the Finder. Nothing here runs a file.
 pub fn artifacts(shell: &Shell, files: &[Artifact], cx: &mut Context<Shell>) -> Div {
-    // Thumbnails for the files drawn, and a new one for a file changed since its own was made.
-    let documents = || files.iter().filter(|f| !is_image(&f.path));
-    if documents().any(|f| wants_thumb(&shell.thumbs, f)) {
-        let list: Vec<Artifact> = documents().cloned().collect();
-        cx.spawn(async move |this, cx| {
-            let _ = this.update(cx, |this, cx| this.want_thumbs(list, cx));
-        })
-        .detach();
-    }
     // One list for every picture's click, not a copy each.
     let pictures: Rc<Vec<String>> = Rc::new(files.iter().map(|f| &f.path).filter(|f| is_image(f)).cloned().collect());
+    let small = pictures.len() <= INLINE_PICTURES;
+    let documents = || files.iter().filter(|f| !small || !is_image(&f.path));
+    if documents().any(|f| wants_thumb(&shell.thumbs, f)) {
+        request_tiles(shell, documents().cloned().collect(), cx);
+    }
     // What the files have in common is left out of their names: the folder they are all in.
     let root = files
         .iter()
@@ -3846,7 +3855,7 @@ pub fn artifacts(shell: &Shell, files: &[Artifact], cx: &mut Context<Shell>) -> 
                         path.rsplit('/').next().and_then(|n| n.rsplit_once('.')).map(|(_, ext)| ext.to_uppercase()).unwrap_or_default();
                     let size = file.size.map(fmt_size).unwrap_or_default();
                     let thumb = if is_image(path) {
-                        Some(std::path::PathBuf::from(path))
+                        if small { Some(std::path::PathBuf::from(path)) } else { shell.tile_picture(path, file.modified) }
                     } else {
                         // One made for the file as it was read, not before it changed.
                         let made = shell.thumbs.get(path).filter(|t| t.0 == file.modified).and_then(|t| t.1.made().cloned());
@@ -4020,9 +4029,15 @@ pub fn screenshots(
     cx: &mut Context<Shell>,
 ) -> Div {
     let (views, alone) = shot_views(shots);
-    let picture = |cx: &mut Context<Shell>, id: String, path: &str, set: Rc<Vec<String>>, at: usize| {
+    let mut tiles = Vec::new();
+    let mut picture = |cx: &mut Context<Shell>, id: String, path: &str, set: Rc<Vec<String>>, at: usize| {
         let source = match &feed {
             Some((_, _, shots, near)) => feed_thumb(shell, path, shots, *near),
+            None if shots.len() > INLINE_PICTURES => {
+                let modified = shell.picture_time(path);
+                tiles.push(Artifact { path: path.into(), modified, size: None });
+                shell.tile_picture(path, modified)
+            }
             None => Some(std::path::PathBuf::from(path)),
         };
         let of = feed.as_ref().map(|(project, id, ..)| (project.clone(), id.clone()));
@@ -4076,6 +4091,7 @@ pub fn screenshots(
                 .when(row.len() == 1, |d| d.child(div().flex_1())),
         );
     }
+    request_tiles(shell, tiles, cx);
     out
 }
 

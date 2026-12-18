@@ -61,6 +61,7 @@ type app struct {
 	cfg                 *config.Config
 	rt                  runtime.Runtime
 	statusProbe         statusRuntimeProbe
+	desktopStatus       bool                                         // the window reads Git history, worktrees and accounts separately
 	rtSet               bool                                         // whether rt has been detected yet (ensureRuntime is lazy — see below)
 	argv                []string                                     // the invocation, so a remedy can name the command to repeat
 	loginProvider       string                                       // presentation context for the shared sign-in flow, including provider-first aliases
@@ -634,6 +635,12 @@ func (a *app) dispatch(argv []string) (int, error) {
 			return 1, err
 		}
 		return 0, nil
+	case "__desktop-status":
+		if len(rest) == 1 && rest[0] == "--projects" {
+			return 0, json.NewEncoder(os.Stdout).Encode(box.KnownProjectPaths())
+		}
+		desktop := &app{cfg: a.cfg, argv: a.argv, rt: a.rt, rtSet: a.rtSet, desktopStatus: true}
+		return desktop.cmdStatus(rest)
 	case "__desktop-checkout-status":
 		repo, err := box.ResolveRepo(a.cfg.RepoOverride)
 		if err != nil {

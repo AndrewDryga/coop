@@ -824,7 +824,8 @@ fn runs(shell: &mut Shell, w: &World, cx: &mut Context<Shell>) -> Div {
             .child(empty_state("network", "No runs recorded here", "A run with filtered networking is listed here.")))
 }
 
-pub fn render(shell: &mut Shell, w: &World, window: &mut Window, cx: &mut Context<Shell>) -> impl IntoElement {
+/// A run panel beside a maximized console still indexes the latest log.
+pub fn sync_lists(shell: &mut Shell, w: &World) {
     let changed = shell.recorded_runs.sync(&w.net.runs, &shell.scope);
     shell.recorded_runs.sync_connections(&w.net.log, shell.record.as_ref().map(|r| r.1.as_str()), changed);
     if changed {
@@ -832,6 +833,9 @@ pub fn render(shell: &mut Shell, w: &World, window: &mut Window, cx: &mut Contex
             shell.scroll(id).handle.set_offset(Default::default());
         }
     }
+}
+
+pub fn render(shell: &mut Shell, w: &World, window: &mut Window, cx: &mut Context<Shell>) -> impl IntoElement {
     let sources = w.sources_in(&shell.scope);
     let hosts = reached(w, &shell.scope, &sources);
     let counts = w.network_counts(&shell.scope, &sources);
@@ -1789,7 +1793,7 @@ pub fn record_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option
     let (events_from, events_to) = window(82. + ROW * hosts.len() as f32, events.len());
     let gap = |rows: usize| div().flex_none().h(px(ROW * rows as f32));
     let allowed: u64 = hosts.iter().filter(|r| r.dest.verdict == Verdict::Allowed).map(|r| r.conns as u64).sum();
-    let (blocked, _) = Refusals::counts(sources.iter().map(|&i| &w.net.sources[i]));
+    let blocked: usize = sources.iter().map(|&i| w.net.sources[i].refusals.events.len()).sum();
     let bytes: u64 = hosts.iter().map(|r| r.bytes).sum();
     let live = run.is_some_and(|r| r.live);
     let figure = |label: &str, value: String, color: gpui::Hsla, seed: usize| {

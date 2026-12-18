@@ -183,3 +183,36 @@ func resolved(t *testing.T, path string) string {
 	}
 	return filepath.Join(parent, filepath.Base(path))
 }
+
+func TestDesktopProjectDiscovery(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	a := &app{cfg: freshConfig(t), rt: runtime.Runtime{Name: fakeRuntimeScript(t, "", "")}, rtSet: true}
+	var code int
+	var err error
+	for _, count := range []int{0, 1} {
+		if count == 1 {
+			a.cfg.RepoOverride = initRepo(t)
+			captureStdout(t, func() { code, err = a.dispatch([]string{"__desktop-status", "--json"}) })
+			if code != 0 || err != nil {
+				t.Fatalf("adding a project: %d, %v", code, err)
+			}
+		}
+		out := captureStdout(t, func() { code, err = a.dispatch([]string{"__desktop-status", "--projects"}) })
+		var paths []string
+		if code != 0 || err != nil || json.Unmarshal([]byte(out), &paths) != nil || paths == nil || len(paths) != count {
+			t.Fatalf("desktop project paths (%d) = %q, %d, %v", count, out, code, err)
+		}
+		if count == 0 {
+			continue
+		}
+		out = captureStdout(t, func() { code, err = a.dispatch([]string{"__desktop-status", "--json", "--all-projects"}) })
+		var got statusAllJSON
+		if code != 0 || err != nil || json.Unmarshal([]byte(out), &got) != nil || len(got.Projects) != 1 {
+			t.Fatalf("desktop status = %q, %d, %v", out, code, err)
+		}
+		p := got.Projects[0]
+		if p.Project != paths[0] || p.Branch == nil || p.Branch.Name != "main" || len(p.Accounts.Agents) != 0 {
+			t.Fatalf("wrong desktop projection for %q", paths[0])
+		}
+	}
+}

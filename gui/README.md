@@ -247,9 +247,12 @@ link.
 
 ## What each page reads
 
-The window follows known projects with `coop status --json --watch --all-projects`.
-Passing paths starts a separate `coop status --json --watch` for each one. A normal launch
-saves window state and drafts in the local configuration directory.
+The window lists known projects immediately and fills in saved snapshots while a
+single watcher reads live updates. The packaged app uses its bundled Coop reader
+and fetches Git history, worktrees and accounts separately. Development builds can
+use `coop status --json --watch --all-projects`. Passing paths starts a separate
+watch for each one. The window saves its state and drafts in the local configuration
+directory.
 
 If every queue fails to load, Tasks keeps the last readable board with a warning. On a
 first read it shows that tasks are unavailable. If only some queues are readable, the

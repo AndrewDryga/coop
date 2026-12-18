@@ -228,11 +228,16 @@ func (a *app) cmdStatus(args []string) (int, error) {
 	if all {
 		cfg := *a.cfg
 		cfg.TasksFiles = nil
-		a = &app{cfg: &cfg, rt: a.rt, rtSet: a.rtSet, argv: a.argv}
+		a = &app{cfg: &cfg, rt: a.rt, rtSet: a.rtSet, argv: a.argv, desktopStatus: a.desktopStatus}
 	} else {
 		repo, err := box.ResolveRepo(a.cfg.RepoOverride)
 		if err != nil {
 			return -1, err
+		}
+		if a.desktopStatus {
+			// Adding an existing checkout in the window starts with a single read.
+			// Register it for the shared watcher, just as dispatch does for status.
+			box.RememberProject(repo)
 		}
 		projects = func() []string { return []string{repo} }
 	}
@@ -538,6 +543,7 @@ func (a *app) statusDocument(repo string) statusJSON {
 	}
 	// Freeze the selection for this document. Other projects may refresh
 	// the watch while its fork and build readers are still running.
+	desktop := a.desktopStatus
 	rt, rtErr := a.statusRuntime()
 	a = &app{cfg: a.cfg, argv: a.argv, rt: rt, rtSet: rtErr == nil}
 	// Resource use is read only while a box of the project runs, which its execution records say
@@ -559,9 +565,18 @@ func (a *app) statusDocument(repo string) statusJSON {
 		problems, _ := forks["problems"].([]string)
 		return statusForksPart{forks["workspaces"], problems, nil}
 	})
-	branchPart := statusInBackground(func() statusBranchPart { return statusBranchPart{statusBranchOf(repo), statusWorktreeOf(repo)} })
+	branchPart := statusInBackground(func() statusBranchPart {
+		part := statusBranchPart{branch: statusBranchOf(repo)}
+		if !desktop {
+			part.worktree = statusWorktreeOf(repo)
+		}
+		return part
+	})
 	// Reads the log and counts its newest commits' lines ahead, for the statusClosingLog below.
-	closing := statusInBackground(func() closingAt { return statusClosingLog(repo) })
+	var closing func() closingAt
+	if !desktop {
+		closing = statusInBackground(func() closingAt { return statusClosingLog(repo) })
+	}
 	network := statusInBackground(func() statusNetworkPart {
 		access, err := box.ProjectNetworkAccess(context.Background(), a.cfg, repo)
 		if err != nil {
@@ -635,8 +650,10 @@ func (a *app) statusDocument(repo string) statusJSON {
 	// HEAD again, after the task states: a task committed and marked done during this read has its
 	// commit in the log at the later HEAD. statusClosingLog keeps the log by HEAD, so an unchanged
 	// HEAD costs one rev-parse.
-	closing()
-	statusClosingCommits(repo, statusClosingLog(repo), doc.Tasks)
+	if closing != nil {
+		closing()
+		statusClosingCommits(repo, statusClosingLog(repo), doc.Tasks)
+	}
 	if read := network(); read.err != nil {
 		problem("network", read.err)
 	} else {
@@ -669,11 +686,13 @@ func (a *app) statusDocument(repo string) statusJSON {
 			doc.Checks.List = append(doc.Checks.List, statusCheckItem{Name: check.Name, Command: check.Command})
 		}
 	}
-	var blocks []accountBlock
-	for _, agent := range agents.Names() {
-		blocks = append(blocks, a.accountBlock(agent))
+	if !desktop {
+		var blocks []accountBlock
+		for _, agent := range agents.Names() {
+			blocks = append(blocks, a.accountBlock(agent))
+		}
+		doc.Accounts = credentialsDocument(blocks)
 	}
-	doc.Accounts = credentialsDocument(blocks)
 	if read := containers(); read.err != nil {
 		problem("containers", read.err)
 	} else {

@@ -189,6 +189,20 @@ pub struct TaskMore {
     pub state_periods: Vec<StatePeriod>,
     /// The pictures in its screenshots/ folder, as `coop status --json` lists them, in name order.
     pub shots: Vec<Shot>,
+    /// Live readers resolve versions before publication. The board, cards and Screens share them.
+    pub panel: Option<Arc<[Shot]>>,
+}
+
+impl TaskMore {
+    pub fn panel_shots(&self) -> Arc<[Shot]> {
+        let shots = &self.shots;
+        if shots.len() <= 1 {
+            return Arc::from(shots.as_slice());
+        }
+        let paths: Vec<_> = shots.iter().map(|s| s.path.clone()).collect();
+        let by_path: std::collections::HashMap<_, _> = shots.iter().map(|s| (&s.path, s)).collect();
+        shown_shots(&paths).into_iter().map(|p| by_path[&p].clone()).collect()
+    }
 }
 
 /// A picture in a task's screenshots/ folder, and its `shot_key` when the file could be read.
@@ -1625,9 +1639,23 @@ impl ReleasePick {
 
 /// The three files with the most changed lines, in that order.
 pub fn busiest(files: &[FileChange]) -> Vec<FileChange> {
-    let mut by_size: Vec<&FileChange> = files.iter().collect();
-    by_size.sort_by_key(|f| std::cmp::Reverse(f.counts.map_or(0, |(a, r)| a + r)));
-    by_size.into_iter().take(3).cloned().collect()
+    let mut top = Vec::new();
+    for f in files {
+        keep_busiest(&mut top, f.counts, || f.path.clone());
+    }
+    top
+}
+
+/// Git can report thousands of paths per commit. Only allocate names that make
+/// the card, keeping Git's order for ties and counting binary files as zero.
+pub fn keep_busiest(top: &mut Vec<FileChange>, counts: Option<(u32, u32)>, path: impl FnOnce() -> String) {
+    let size = |n: Option<(u32, u32)>| n.map_or(0, |(a, r)| a.saturating_add(r));
+    let lines = size(counts);
+    let at = top.partition_point(|f| size(f.counts) >= lines);
+    if at < 3 {
+        top.insert(at, FileChange { path: path(), counts });
+        top.truncate(3);
+    }
 }
 
 impl Shipped {
@@ -2796,6 +2824,15 @@ impl World {
         days
     }
 
+    /// Retained runs have static links. Only live traffic or a blocked marker
+    /// still crossing the chart needs animation frames.
+    pub fn traffic_moving(&self, scope: &Scope, seconds: f64) -> bool {
+        let start = now() - seconds - self.net.lag.max(4.6);
+        self.net.sources.iter().any(|s| s.live && !s.aside && scope.has_run(&s.project, &s.run))
+            || self.boxes_in(scope).next().is_some()
+            || self.net.blocks.iter().any(|e| !e.aside && e.t >= start && scope.has_run(&e.project, &e.run))
+    }
+
     /// Traffic for the scope. Live boxes are measured at the filter. With
     /// none, the only figure there is comes from the containers themselves.
     pub fn throughput(&self, scope: &Scope) -> Throughput {
@@ -2830,6 +2867,8 @@ pub struct Shared {
     pub active: AtomicBool,
     /// Set by the window after it changed something, to ask for a fresh read now.
     pub poke: AtomicBool,
+    /// Discovery and navigation only change which projects need readers.
+    pub relist: AtomicBool,
 }
 
 impl Shared {
@@ -2850,6 +2889,10 @@ impl Shared {
 
     /// Sleeps for `d`, waking early when the window switches to this world.
     pub fn pause(&self, d: Duration) {
+        self.pause_until(d, || false);
+    }
+
+    pub fn pause_until(&self, d: Duration, wake: impl Fn() -> bool) {
         let step = Duration::from_millis(200);
         let mut left = d;
         let was = self.is_active();
@@ -2857,7 +2900,7 @@ impl Shared {
             let nap = left.min(step);
             std::thread::sleep(nap);
             left = left.saturating_sub(nap);
-            if (!was && self.is_active()) || self.poke.load(Ordering::Relaxed) {
+            if (!was && self.is_active()) || self.poke.load(Ordering::Relaxed) || wake() {
                 return;
             }
         }
@@ -4176,12 +4219,10 @@ impl ShotView {
 pub fn shown_shots(shots: &[String]) -> Vec<String> {
     let (views, alone) = shot_views(shots);
     let mut out = Vec::new();
-    for view in &views {
-        let set = view.all();
-        let last = set.len() - 1;
-        let from = if view.before.is_some() { Some(0) } else { last.checked_sub(1) }.filter(|f| *f != last);
-        out.extend(from.map(|f| set[f].clone()));
-        out.push(set[last].clone());
+    for mut view in views {
+        let last = view.versions.pop();
+        out.extend(view.before.or_else(|| view.versions.pop()));
+        out.extend(last);
     }
     out.extend(alone);
     out
@@ -5104,6 +5145,21 @@ mod preset_tests {
     }
 
     #[test]
+    fn only_visible_traffic_moves_the_chart() {
+        use super::{NetSource, Scope, World};
+        let mut w = World::default();
+        let scope = Scope { project: Some("app".into()), ..Default::default() };
+        w.net.sources.push(NetSource { project: "app".into(), ..Default::default() });
+        assert!(!w.traffic_moving(&scope, 120.));
+        w.net.sources[0].live = true;
+        assert!(w.traffic_moving(&scope, 120.));
+        w.net.sources[0].aside = true;
+        assert!(!w.traffic_moving(&scope, 120.));
+        w.net.sources.push(NetSource { project: "elsewhere".into(), live: true, ..Default::default() });
+        assert!(!w.traffic_moving(&scope, 120.));
+    }
+
+    #[test]
     fn a_commit_card_names_its_three_busiest_files_and_how_many_more() {
         use super::{FileChange, Release, Shipped};
         let file = |path: &str, counts: Option<(u32, u32)>| FileChange { path: path.into(), counts };
@@ -5114,7 +5170,9 @@ mod preset_tests {
             file("c.rs", Some((3, 9))),
             file("d.rs", Some((5, 0))),
         ];
-        let top = super::busiest(&files);
+        let mut top = super::busiest(&files);
+        super::keep_busiest(&mut top, Some((4, 1)), || panic!("a later tie cannot displace an earlier file"));
+        super::keep_busiest(&mut top, None, || panic!("offscreen path was allocated"));
         assert_eq!(top.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["b.rs", "c.rs", "d.rs"]);
         let at = std::time::SystemTime::now();
         let mut c = Shipped {
