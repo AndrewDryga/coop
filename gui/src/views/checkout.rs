@@ -26,8 +26,6 @@ pub(crate) const TITLE: &str = "Uncommitted changes";
 pub(super) const DISCARDED: &str = "Discarded changes";
 pub(super) const RECOVERY_HINT: &str = "View and restore files and hunks discarded in the last 7 days";
 
-// Dropping the foreground task also drops the native subscription. There is
-// one checkout to inspect and, on a fork, a separate parent badge.
 #[derive(Clone, PartialEq)]
 struct ForkTarget {
     parent: String,
@@ -43,6 +41,7 @@ impl ForkTarget {
     }
 }
 
+// Dropping the foreground task also drops the native subscription.
 pub struct Watch {
     fork: Option<ForkTarget>,
     project: String,
@@ -56,8 +55,13 @@ pub struct Watch {
 }
 
 impl Watch {
-    pub(super) fn for_project(&self, name: &str) -> bool {
-        self.fork.is_none() && self.project == name
+    pub(super) fn for_checkout(&self, project: &str, fork: Option<&str>) -> bool {
+        self.project == project && self.fork.as_ref().map(|f| f.name.as_str()) == fork
+    }
+
+    pub(super) fn offers_edits(&self) -> bool {
+        // Keep the review reachable on a read error so the user can retry.
+        !matches!(self.count, None | Some(Ok(0)))
     }
 }
 
@@ -201,6 +205,9 @@ impl Shell {
         self.selecting = None;
         if let Some(r) = self.checkout.as_mut().filter(|r| r.fork.is_some()) {
             r.showing_edits = show;
+            if show {
+                r.history = None;
+            }
         } else if show
             && self.mode == Mode::Live
             && let Some(Landing::Fork { project, name }) = self.landing.clone()
@@ -228,7 +235,15 @@ impl Shell {
             return;
         };
         let fork = match &self.landing {
-            Some(Landing::Fork { name, .. }) if self.standalone_checkout().is_none() => ForkTarget::resolve(p, name),
+            Some(Landing::Fork { name, .. }) if self.standalone_checkout().is_none() => {
+                let Some(resolved) = ForkTarget::resolve(p, name) else {
+                    self.stash_checkout_notes(cx);
+                    self.checkout_watch = None;
+                    self.parent_watch = None;
+                    return;
+                };
+                Some(resolved)
+            }
             _ => None,
         };
         let (target, dir) = fork.unzip();
@@ -236,7 +251,12 @@ impl Shell {
         if self.checkout.as_ref().is_some_and(|r| r.fork != target || &r.dir != dir || r.project != p.name) {
             self.stash_checkout_notes(cx);
         }
-        if target.is_some() {
+        // Only a merge refused for tracked edits needs a second subscription to the parent.
+        if let Some(fork) = &target
+            && let Some(op) = self.check_run(&p.name, &fork.name)
+            && op.kind == OpKind::Merge
+            && op.state.lock().is_ok_and(|s| s.exit == Some(MERGE_CHECKOUT_CHANGED))
+        {
             self.watch_tree(&p.name, &p.path, None, true, cx);
         } else {
             self.parent_watch = None;
@@ -340,7 +360,9 @@ impl Shell {
     fn update_checkout(&mut self, parent: bool, result: anyhow::Result<Arc<Snapshot>>, slots: Vec<feed::Slot>, cx: &mut Context<Self>) {
         let slot = if parent { &mut self.parent_watch } else { &mut self.checkout_watch };
         let Some(watch) = slot else { return };
+        let offered_edits = watch.offers_edits();
         watch.count = Some(result.as_ref().map(|data| data.files.len()).map_err(|_| ()));
+        let moved_options = watch.fork.is_some() && offered_edits != watch.offers_edits();
         if watch.fork.is_none()
             && let Ok(data) = &result
         {
@@ -353,8 +375,13 @@ impl Shell {
                 }
             }
         }
-        cx.notify();
-        if !watch.open {
+        let open = watch.open;
+        if moved_options && matches!(self.run_menu, Some("merge-more" | "checkout-more")) {
+            self.shut_run_menu(cx);
+        } else {
+            cx.notify();
+        }
+        if !open {
             return;
         }
         let Some(r) = self.checkout.as_mut() else { return };
@@ -1089,6 +1116,33 @@ pub fn render(shell: &Shell, r: &Review, w: &World, cx: &mut Context<Shell>) -> 
 mod tests {
     use super::*;
     use crate::model::RowKind;
+
+    #[test]
+    fn a_fork_never_uses_the_project_or_another_forks_changes() {
+        let mut watch = Watch {
+            project: "app".into(),
+            dir: "/app".into(),
+            fork: None,
+            count: Some(Ok(41)),
+            history: Vec::new(),
+            history_loaded: true,
+            open: false,
+            full_history: false,
+            _task: gpui::Task::ready(()),
+        };
+        assert!(watch.for_checkout("app", None));
+        assert!(!watch.for_checkout("app", Some("quota")));
+        watch.dir = "/fork".into();
+        watch.fork = Some(ForkTarget { parent: "/app".into(), name: "quota".into(), branch: "work".into(), isolated: true });
+        watch.count = Some(Ok(0));
+        assert!(watch.for_checkout("app", Some("quota")));
+        assert!(!watch.offers_edits());
+        watch.count = Some(Ok(3));
+        assert!(watch.offers_edits());
+        assert!(!watch.for_checkout("app", None));
+        assert!(!watch.for_checkout("app", Some("other")));
+        assert!(!watch.for_checkout("other", Some("quota")));
+    }
 
     #[test]
     fn selection_follows_reviewed_paths_and_drops_changed_files() {

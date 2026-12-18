@@ -1959,9 +1959,9 @@ fn checks_tab(
         let count = guard.as_ref().map_or(0, |s| s.checkout.len());
         let clean = count == 0 && guard.as_ref().is_some_and(|s| s.checkout_reviewed);
         let title = match count {
-            0 => "Commit or stash your changes before merging".to_string(),
-            1 => "1 tracked file changed".to_string(),
-            n => format!("{n} tracked files changed"),
+            0 => "Commit or stash changes in the project checkout before merging".to_string(),
+            1 => "1 tracked file changed in the project checkout".to_string(),
+            n => format!("{n} tracked files changed in the project checkout"),
         };
         let row = if clean {
             div()
@@ -1973,7 +1973,7 @@ fn checks_tab(
         } else {
             notice(Tone::Warn, title, if looping { "Loop running · read only" } else { "" }).items_center()
         };
-        let row = row.when(!clean && shell.mode != Mode::Live, |d| d.child(checkout_button("merge-checkout", &project.name, cx)));
+        let row = row.when(!clean, |d| d.child(checkout_button("merge-checkout", &project.name, None, cx)));
         return div().mx(px(20.)).flex_1().min_h_0().flex().flex_col().gap(px(10.)).child(row).when(
             !clean && count == 0 && !lines.is_empty(),
             |d| {
@@ -2627,63 +2627,74 @@ fn split_action(
         .when_some(choices, |d, choices| d.child(gpui::deferred(choices.top(relative(1.)).right_0().mt(px(6.))).with_priority(2)))
 }
 
-fn checkout_button(id: &'static str, project: &str, cx: &mut Context<Shell>) -> Stateful<Div> {
-    let name = project.to_owned();
-    button(id, super::checkout::TITLE, false)
-        .tooltip(tip(format!("Open the {name} project checkout")))
-        .on_click(cx.listener(move |this, _, _, cx| this.open_checkout(&name, cx)))
+fn checkout_button(id: &'static str, project: &str, fork: Option<&str>, cx: &mut Context<Shell>) -> Stateful<Div> {
+    let changes = button(id, super::checkout::TITLE, false);
+    if let Some(name) = fork {
+        changes.tooltip(tip(format!("Review edits in {name}"))).on_click(cx.listener(|this, _, _, cx| this.show_fork_edits(true, cx)))
+    } else {
+        let name = project.to_owned();
+        changes
+            .tooltip(tip(format!("Open the {name} project checkout")))
+            .on_click(cx.listener(move |this, _, _, cx| this.open_checkout(&name, cx)))
+    }
 }
 
-fn checkout_action(shell: &Shell, project: &str, cx: &mut Context<Shell>) -> Option<Div> {
+fn checkout_options(shell: &Shell, project: &str, fork: Option<&str>, cx: &Context<Shell>) -> [Stateful<Div>; 2] {
+    let watch = shell.checkout_watch.as_ref().filter(|w| w.for_checkout(project, fork));
+    let history = if watch.is_some_and(|w| !w.history.is_empty()) {
+        let name = project.to_owned();
+        let in_fork = fork.is_some();
+        menu_row("open-undo", None, super::checkout::DISCARDED.into(), None, false).tooltip(tip(super::checkout::RECOVERY_HINT)).on_click(
+            cx.listener(move |this, _, _, cx| {
+                this.shut_run_menu(cx);
+                if in_fork {
+                    this.open_fork_history(cx);
+                } else {
+                    this.open_discard_history(&name, cx);
+                }
+            }),
+        )
+    } else {
+        let why = if watch.is_some_and(|w| w.history_loaded) {
+            "No discarded changes in the last 7 days"
+        } else {
+            "Checking for discarded changes…"
+        };
+        disabled_menu_row("open-undo", super::checkout::DISCARDED, why)
+    };
+    let name = project.to_owned();
+    let fork = fork.map(str::to_owned);
+    let editor = menu_row("checkout-open", None, "Open in editor".into(), None, false)
+        .tooltip(tip(format!("Open {}", fork.as_ref().unwrap_or(&name))))
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.shut_run_menu(cx);
+            if let Some(fork) = &fork {
+                this.open_fork_in_editor(&name, fork, cx);
+            } else {
+                this.open_folder_in_editor(&name, cx);
+            }
+        }));
+    [history, editor]
+}
+
+fn checkout_action(shell: &Shell, project: &str, fork: Option<&str>, cx: &mut Context<Shell>) -> Option<Div> {
     if shell.mode != Mode::Live {
         return None;
     }
-    let watch = shell.parent_watch.as_ref().or(shell.checkout_watch.as_ref()).filter(|watch| watch.for_project(project));
-    let count = watch.and_then(|watch| watch.count);
+    let watch = shell.checkout_watch.as_ref().filter(|w| w.for_checkout(project, fork));
+    if fork.is_some() && !watch.is_some_and(|w| w.offers_edits()) {
+        return None;
+    }
     let id = "local-changes";
-    let changes = match count {
+    let changes = match watch.and_then(|w| w.count) {
         None => idle_button(id, super::checkout::TITLE, "Checking for changes…"),
         Some(Ok(0)) => idle_button(id, super::checkout::TITLE, "No uncommitted changes"),
-        Some(result) => checkout_button(id, project, cx)
+        Some(result) => checkout_button(id, project, fork, cx)
             .gap(px(8.))
             .when_some(result.ok(), |d, n| d.child(num(n.to_string()).text_color(theme::muted()))),
     };
-    let choices = (shell.run_menu == Some("checkout-more")).then(|| {
-        let name = project.to_owned();
-        let editor = name.clone();
-        let fork = match &shell.landing {
-            Some(Landing::Fork { name, .. }) => Some(name.clone()),
-            _ => None,
-        };
-        super::tasks::menu_card("menu-checkout", 218., cx)
-            .child(if watch.is_some_and(|watch| !watch.history.is_empty()) {
-                menu_row("open-undo", None, super::checkout::DISCARDED.into(), None, false)
-                    .tooltip(tip(super::checkout::RECOVERY_HINT))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.run_menu = None;
-                        this.open_discard_history(&name, cx);
-                    }))
-            } else {
-                let why = if watch.is_some_and(|w| w.history_loaded) {
-                    "No discarded changes in the last 7 days"
-                } else {
-                    "Checking for discarded changes…"
-                };
-                disabled_menu_row("open-undo", super::checkout::DISCARDED, why)
-            })
-            .child(
-                menu_row("checkout-open", None, "Open in editor".into(), None, false)
-                    .tooltip(tip(format!("Open {}", fork.as_ref().unwrap_or(&editor))))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.shut_run_menu(cx);
-                        if let Some(fork) = &fork {
-                            this.open_fork_in_editor(&editor, fork, cx);
-                        } else {
-                            this.open_folder_in_editor(&editor, cx);
-                        }
-                    })),
-            )
-    });
+    let choices = (shell.run_menu == Some("checkout-more"))
+        .then(|| super::tasks::menu_card("menu-checkout", 218., cx).children(checkout_options(shell, project, fork, cx)));
     Some(split_action(changes, "checkout-more", choices, false, "More checkout actions", cx))
 }
 
@@ -2834,7 +2845,8 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
         }
     };
     let reopen = published.is_some_and(|pr| pr.state == PrState::Closed && !pr.diverged) && held("publish").is_none();
-    let checkout = checkout_action(shell, &project.name, cx);
+    let checkout = checkout_action(shell, &project.name, Some(&f.name), cx);
+    let in_fork_menu = shell.mode == Mode::Live && checkout.is_none();
     let below = destination.is_some() && width < if checkout.is_some() { 990. } else { 780. };
     let actions = div()
         .flex()
@@ -2899,7 +2911,10 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                     .when(retry, |d| {
                         d.child(menu_row("fork-restart", None, "Restart loop".into(), None, false).on_click(cx.listener(restart.clone())))
                     })
-                    .when(checks || publish || merge || retry, |d| d.child(div().my(px(4.)).h(px(1.)).flex_none().bg(theme::rule())))
+                    .when(in_fork_menu, |d| d.children(checkout_options(shell, &project.name, Some(&f.name), cx)))
+                    .when(checks || publish || merge || retry || in_fork_menu, |d| {
+                        d.child(div().my(px(4.)).h(px(1.)).flex_none().bg(theme::rule()))
+                    })
                     .child(discard)
             });
             let (face, primary) = if pulling {
@@ -3002,7 +3017,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                 .when(f.isolated && destination.is_none(), |d| d.child(tag("isolated").self_center()))
                 .child(icon("arrow", 15., theme::muted()).self_center())
                 .child(match destination {
-                    Some(pr) => pull_request::destination(shell, project, pr, compact, cx),
+                    Some(pr) => pull_request::destination(shell, project, pr, cx),
                     None => branch_label(&into, cx).text_color(theme::body()),
                 });
             review_heading(agent_icon(&agent_of(&f.agent), RunKind::Fork, 18., theme::text()), title, beside)
@@ -3648,7 +3663,7 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, cx: &m
                 }))
             })
         })
-        .children(checkout_action(shell, &project.name, cx))
+        .children(checkout_action(shell, &project.name, None, cx))
         .child({
             let face = if shell.running_on(OpKind::Sign, &project.name) {
                 busy_button("branch-sign", "Signing")
@@ -4270,7 +4285,7 @@ fn landing_detail(shell: &Shell, w: &World, detail_width: f32, cx: &mut Context<
         None => blank("Pick a fork, a branch or a commit", "")
             .flex_col()
             .gap(px(12.))
-            .children(shell.scope.project.as_deref().and_then(|p| checkout_action(shell, p, cx))),
+            .children(shell.scope.project.as_deref().and_then(|p| checkout_action(shell, p, None, cx))),
     }
 }
 
@@ -4286,7 +4301,7 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
         return blank("Nothing to land here yet", "")
             .flex_col()
             .gap(px(12.))
-            .children(shell.scope.project.as_deref().and_then(|p| checkout_action(shell, p, cx)))
+            .children(shell.scope.project.as_deref().and_then(|p| checkout_action(shell, p, None, cx)))
             .into_any_element();
     }
 

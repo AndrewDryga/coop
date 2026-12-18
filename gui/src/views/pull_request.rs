@@ -443,14 +443,14 @@ impl PrState {
     fn look(self) -> (&'static str, &'static str, gpui::Hsla) {
         match self {
             Self::Open => ("Open", "pull-request", theme::success()),
-            Self::Closed => ("Closed", "pull-request", theme::danger()),
+            Self::Closed => ("Closed", "pull-request-closed", theme::danger()),
             Self::Merged => ("Merged", "merge", theme::cyan()),
         }
     }
 
-    fn glyph(self) -> gpui::Svg {
+    fn glyph(self, size: f32) -> gpui::Svg {
         let (_, symbol, color) = self.look();
-        icon(symbol, 19., color)
+        icon(symbol, size, color)
     }
 
     pub(super) fn badge(self, number: Option<u64>) -> Div {
@@ -489,36 +489,40 @@ pub(super) fn publish_button(source: &Source, label: &'static str, cx: &Context<
     button("update-pr", label, true).on_click(cx.listener(move |this, _, _, cx| this.preview_pr(source.clone(), cx)))
 }
 
-fn branches(repo: Option<&str>, head: &str, base: &str, cx: &gpui::App) -> Div {
+fn branches(repo: &str, head: &str, base: &str, cx: &gpui::App) -> Div {
     div()
         .flex()
         .items_center()
         .min_w_0()
         .gap(px(6.))
-        .text_color(theme::body())
-        .when_some(repo, |d, repo| d.child(div().max_w(px(180.)).clipped(repo.to_owned())))
-        .child(super::review::branch_label(base, cx).flex_none().max_w(px(118.)))
+        .text_color(theme::muted())
+        .child(div().flex_none().max_w(gpui::relative(0.38)).clipped(repo.to_owned()))
+        .child(super::review::branch_label(base, cx).flex_none().max_w(gpui::relative(0.24)))
         .child(icon("arrow-left", 13., theme::muted()))
         .child(
             header_text(div().id("pr-head"), theme::MONO, 12., FontWeight::NORMAL, cx)
                 .min_w_0()
                 .text_color(theme::muted())
                 .clipped(head.to_owned())
-                .tooltip(tip(format!("{base} ← {head}"))),
+                .tooltip(tip(format!("{repo}  {base} ← {head}"))),
         )
 }
 
-pub(super) fn destination(shell: &Shell, project: &Project, pr: &Incoming, compact: bool, cx: &Context<Shell>) -> Div {
+pub(super) fn destination(shell: &Shell, project: &Project, pr: &Incoming, cx: &Context<Shell>) -> Div {
     let checks = shell.actions.pr(pr, &project.name, &project.path);
     let identity = div()
         .flex()
         .max_w_full()
         .items_center()
-        .gap(px(11.))
-        .child(linked_title(&pr.title, pr.number(), pr.url(), 14., cx))
-        .child(pr.state.badge(None))
-        .when_some(checks, |d, summary| d.child(super::review::actions::badge(shell, "pr-actions", summary, compact, cx)));
-    div().flex_1().min_w_0().flex().flex_col().gap(px(1.)).child(identity).child(branches(None, pr.branch(), pr.base(), cx))
+        .gap(px(6.))
+        .child(div().id("pr-state").flex_none().flex().items_center().h(px(18.)).child(pr.state.glyph(15.)).tooltip(tip(format!(
+            "Pull request #{} · {}",
+            pr.number(),
+            pr.state.look().0
+        ))))
+        .child(linked_title(&pr.title, pr.number(), pr.url(), 13.5, cx).text_color(theme::body()))
+        .when_some(checks, |d, summary| d.child(super::review::actions::badge(shell, "pr-actions", summary, true, cx)));
+    div().flex_1().min_w_0().flex().flex_col().gap(px(1.)).child(identity).child(branches(pr.repository(), pr.branch(), pr.base(), cx))
 }
 
 fn preview_heading(shell: &Shell, draft: &Draft, existing: Option<&ExistingPr>, cx: &Context<Shell>) -> Div {
@@ -534,13 +538,13 @@ fn preview_heading(shell: &Shell, draft: &Draft, existing: Option<&ExistingPr>, 
         {
             details = details.child(super::review::actions::badge(shell, "preview-actions", summary, false, cx));
         }
-        pr.state.glyph()
+        pr.state.glyph(19.)
     } else {
         title = title.child(name.child("New pull request"));
         icon("pull-request", 19., theme::body())
     };
     div().flex_none().flex().flex_col().gap(px(6.)).child(super::review::review_heading(glyph, title, None)).child(details.child(branches(
-        Some(&draft.repository),
+        &draft.repository,
         &draft.branch,
         &draft.source.base,
         cx,
