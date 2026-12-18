@@ -387,6 +387,12 @@ frontmatter:</p>
 decision that says why. If a commit lands after the agent returned the task, the loop refuses the
 wait and stops, unless the commit carries another task&#39;s <code>Coop-Task</code> trailer. The task goes back
 to <code>10_in_progress/</code> with the commit kept.</p>
+<p>To order the queue, an agent in a loop or an interactive session sets or removes another todo
+task&#39;s line with <code>tasks_set_waits_on</code>, and needs no one&#39;s permission for it. A person does the same
+with <code>coop tasks edit &lt;id&gt; --waits-on &lt;id&gt;</code> or <code>--no-waits-on</code>. Both refuse a wait on the task
+itself, on a task that is missing or done, or on a task that waits for this one in turn, and note in
+the task&#39;s <code>log.md</code> who set or removed the wait. A task filed with <code>tasks_propose</code> can carry a
+<code>waits_on</code> from the start.</p>
 <p><strong>A time,</strong> such as the end of a dependency&#39;s cooldown. <code>coop tasks add --not-before &lt;time&gt;</code> writes
 the line for you, and so does an agent that files a task with <code>tasks_propose</code> and a <code>not_before</code>
 time. Until that time, <code>coop tasks claim</code> and the in-box <code>tasks_claim</code> refuse the task.

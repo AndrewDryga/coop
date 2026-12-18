@@ -1,6 +1,7 @@
 package tasks
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/AndrewDryga/coop/internal/ui"
 )
@@ -325,6 +327,103 @@ func WaitForTask(hosts []string, task QueuedTask, on, reason string) error {
 		return errors.Join(err, restoreTaskMetadata(dir, metadata), renameTaskDir(task.Root, moved, StateInProgress))
 	}
 	return nil
+}
+
+// setToWaitFor and setToStartWithout open the log.md notes SetWaitsOn writes (coopLogNotes).
+const (
+	setToWaitFor      = "Set to wait for "
+	setToStartWithout = "Set to start without waiting for "
+)
+
+// errWaitsOnID refuses a waits_on value that is not a task id.
+var errWaitsOnID = errors.New("waits_on must be a task id: letters, digits and - _ . only")
+
+// validWaitsOnID reports whether on can be a waits_on value. It is written into task.md's
+// frontmatter as it is, so it is held to what a task folder made by coop is named: no separator,
+// space or control character can leave the line or name a path.
+func validWaitsOnID(on string) bool {
+	if on == "" || on == "." || on == ".." || len(on) > TaskLineLimit {
+		return false
+	}
+	for _, r := range on {
+		if !unicode.IsLetter(r) && !unicode.IsDigit(r) && !strings.ContainsRune("-_.", r) {
+			return false
+		}
+	}
+	return true
+}
+
+// checkWaitsOn says why item must not wait for on in the queues q holds, or nil. It is the loop's
+// own reading of a wait (waitOnTask), so a wait it accepts is one the loop can meet: on is one
+// task, not done, and does not wait for item in turn. A wait for a blocked task is accepted, as
+// tasks_wait accepts one: the loop then hands the waiting task to the person too.
+func (q queueIndex) checkWaitsOn(item Item, on string) error {
+	if !validWaitsOnID(on) {
+		return errWaitsOnID
+	}
+	if on == item.ID {
+		return errors.New("a task cannot wait for itself")
+	}
+	found := q[on]
+	switch {
+	case len(found) == 0:
+		return fmt.Errorf("no task %s is in the queue", on)
+	case len(found) == 1 && found[0].State == StateDone:
+		return fmt.Errorf("%s is already done, so there is nothing to wait for", on)
+	}
+	waiting := item
+	waiting.WaitsOn = on
+	if status, why := q.waitOnTask(waiting); status == waitBroken && (len(found) != 1 || found[0].State != StateBlocked) {
+		return fmt.Errorf("%s cannot wait for %s: %s", cmp.Or(item.ID, "the task"), on, why)
+	}
+	return nil
+}
+
+// CheckNewWaitsOn checks a new task's waits_on value against hosts, the queues it is filed into, as
+// tasks_propose takes it. No task can wait for a task that does not exist yet, so it closes no circle.
+func CheckNewWaitsOn(hosts []string, on string) error {
+	index, _, err := readQueueIndex(hosts)
+	if err != nil {
+		return err
+	}
+	return index.checkWaitsOn(Item{}, on)
+}
+
+// SetWaitsOn orders the queue: it makes item, a todo task in one of hosts, wait for the task on
+// names, or with on == "" start without waiting (a blocked task too, whose wait could not be met).
+// by names who did it in the log.md note. It reports whether task.md changed. A refusal changes
+// nothing. The caller keeps other writers off the task: a box's tool leases it, as for any write.
+func SetWaitsOn(hosts []string, item Item, on, by string) (bool, error) {
+	note, err := waitsOnChange(hosts, item, on, by)
+	if note == "" || err != nil {
+		return false, err
+	}
+	if err := setTaskWaitsOn(item.Dir, on); err != nil {
+		return false, err
+	}
+	return true, AppendTaskLogStrict(item.Dir, note)
+}
+
+// waitsOnChange checks SetWaitsOn's change and returns its log.md note, or "" when the task already
+// waits as asked. It writes nothing, so coop tasks edit can fold the line into its one write.
+func waitsOnChange(hosts []string, item Item, on, by string) (string, error) {
+	if item.State != StateTodo && (on != "" || item.State != StateBlocked) {
+		return "", fmt.Errorf("%s is %s: only a todo task can be set to wait", item.ID, StateLabel(item.State))
+	}
+	if on == item.WaitsOn {
+		return "", nil
+	}
+	if on == "" {
+		return setToStartWithout + item.WaitsOn + ", by " + by, nil
+	}
+	index, _, err := readQueueIndex(hosts)
+	if err != nil {
+		return "", err
+	}
+	if err := index.checkWaitsOn(item, on); err != nil {
+		return "", err
+	}
+	return setToWaitFor + on + " by " + by, nil
 }
 
 // SettledWait is one wait SettleTaskWaits ended. Reason is empty when the named task finished and

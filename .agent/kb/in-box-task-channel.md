@@ -3,11 +3,11 @@ name: in-box-task-channel
 description: a loop work box or an interactive agent box reaches its task queue through a coop-owned MCP server over a helper-container unix socket, never a host-created one and never HTTP
 subsystem: box
 sources: [internal/box/ssh_channel.go, internal/box/ssh_access.go, internal/box/authority_mounts.go, internal/box/composecheck.go, internal/networkgateway/ssh_agent_relay.go, .github/workflows/task-channel.yml, internal/taskmcp/taskmcp.go, internal/taskmcp/tools.go, internal/taskchannel/mux.go, internal/taskchannel/mux.js, internal/runtime/runtime.go, internal/runtime/docker.go, internal/box/taskchannel.go, internal/box/open_broker.go, internal/box/run.go, internal/box/filtered_mounts.go, internal/mcp/mcp.go, internal/loop/prompts.go, internal/cli/doctor.go, internal/tasks/channel.go, internal/tasks/decisions.go, internal/tasks/completion_record.go, internal/tasks/pin.go, internal/tasks/dir.go, internal/tasks/clutter.go, internal/tasks/cmd.go, internal/tasks/template.go, internal/tasks/proposal.go, internal/tasks/projection.go, internal/loop/loop.go, internal/loop/review.go, internal/box/taskchannel_live_test.go, Makefile, internal/tasks/audit.go, internal/tasks/wait.go, internal/tasks/session_claim.go, internal/cli/session_tasks.go, internal/cli/commands.go, internal/cli/acp_cmd.go, internal/cli/boxsweep.go, internal/box/sweep.go, internal/loop/iteration.go, internal/box/supervisor/main.go]
-updated: 2026-12-15
+updated: 2026-12-18
 ---
 
-A loop work box is told to change task state through the `coop-tasks` MCP server (nine tools:
-`tasks_list/get/update_state/append_log/set_subtasks/complete/block/wait/propose`), not by moving folders
+A loop work box is told to change task state through the `coop-tasks` MCP server (ten tools:
+`tasks_list/get/update_state/append_log/set_subtasks/complete/block/wait/set_waits_on/propose`), not by moving folders
 or writing outbox JSON — its prompt says so (internal/loop/prompts.go). Nothing physically stops a
 move: a work box mounts the repository writable, `.agent/tasks` included, and only review stages
 remount the task queues read-only (`RepoReadOnlyPaths`, from `reviewReadOnlyPaths` in
@@ -15,7 +15,7 @@ internal/loop/review.go). The host catches a hand move after the run instead: a 
 moved to done without holding its lease goes back to `10_in_progress/`
 (`rejectUnownedCompletions` in internal/tasks/audit.go). The coop binary is still absent from the
 box (doctor still asserts it) — the server is the ONLY host control surface a box gets, and it
-exposes nine verbs (eleven in an interactive session, below), nothing shell/exec/file.
+exposes ten verbs (twelve in an interactive session, below), nothing shell/exec/file.
 
 **Interactive sessions get the same server, with nothing assigned.** An editor's `coop acp` inner
 child and a `coop <agent>` box in a plain checkout whose project has a task queue set `TaskTools`
@@ -24,7 +24,7 @@ the session's claims bind to: the ACP supervisor (the inner child's parent under
 `COOP_ACP_SUPERVISOR`; its start token survives the exec a reload does, so claims outlive provider
 switches, refreshes and child restarts) or the `coop <agent>` process. Fork sessions, controller
 jobs, sign-in, `coop run -- <cmd>` and `coop shell` get nothing. A session server adds `tasks_claim`,
-`tasks_unblock` and `tasks_release` and drops the loop-only `tasks_wait` — a loop box lists exactly the nine,
+`tasks_unblock` and `tasks_release` and drops the loop-only `tasks_wait` — a loop box lists exactly the ten,
 doctor's contract — and its initialize instructions say the coop CLI is absent and these tools are
 how task state changes; the box briefing gains a `# Tasks` note whenever a box serves task tools.
 
@@ -276,6 +276,12 @@ an empty folder so the repository's own Dockerfile is not picked, then runs the 
 chose daily over every push, since the image takes minutes and many downloads to build.
 
 ## Changelog
+- 2026-12-18 — `tasks_set_waits_on` (loop boxes and sessions) sets or removes another todo task's
+  `waits_on` through `tasks.SetWaitsOn`, under the write lease; it judges the wait with the loop's own
+  `queueIndex.waitOnTask` and writes with `setTaskWaitsOn`, and log.md names the actor
+  (`tasks.JournalActor` for a session, "the loop agent working <id>" in a loop). `tasks_propose` takes a
+  `waits_on` for kind task, checked by `tasks.CheckNewWaitsOn`; a fork refuses both. The host's form is
+  `coop tasks edit --waits-on/--no-waits-on`.
 - 2026-12-15 — overlap the stock ACP task socket with protection setup. Preserve the
   execution label, task admission point and cleanup order on setup failure.
 - 2026-12-14 — `tasks_propose` takes an optional `not_before` for kind task: `tasks.CheckNotBefore`

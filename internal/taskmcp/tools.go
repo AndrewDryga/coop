@@ -128,6 +128,15 @@ var toolTable = []tool{
 		loop: true,
 	},
 	{
+		name:        "tasks_set_waits_on",
+		description: "Order the queue without asking the person: make a todo task wait until another task is done, or let it start without waiting. The loop and forks skip a waiting task and take it once the task it waits for is in 99_done/. It changes no work, and Coop notes the change and who made it in the task's log.md. Refused for a task that is not todo (removing a wait also takes a blocked task), for a wait on the task itself, on a task that is not in the queue, already done or in more than one queue, or on a task that waits for this one in turn, and for a task another live process holds or claims. The task you are working waits with tasks_wait instead.",
+		schema: object(map[string]any{
+			"id":       idProp(),
+			"waits_on": prop("string", "The exact id of the task it must not start before, as tasks_list reports it, or an empty string to remove the wait."),
+		}, "id", "waits_on"),
+		run: (*Server).setWaitsOn,
+	},
+	{
 		name:        "tasks_unblock",
 		description: "Apply the user's answer to a question of an ordinary blocked task, and return the task to Todo once every question in its decision.md is answered. Give the answer the user supplied for this task, never an agent's proposed answer. The host keeps decisions involving fork assignments, review reopenings or work committed before blocking.",
 		schema: object(map[string]any{
@@ -181,6 +190,7 @@ var toolTable = []tool{
 			"subtasks":   array(textProp("One small, end-to-end, testable step.", false, lineLimit), "1 to 64 steps."),
 			"queue":      prop("string", "Plain loops: optional queue root from tasks_list; defaults to the assigned task's queue. Forks always use the host-bound canonical queue; this field cannot redirect it."),
 			"not_before": prop("string", "Optional, kind task only: an RFC 3339 time still ahead, with seconds and a zone (2026-12-01T14:08:00Z); no loop or claim starts the task before it."),
+			"waits_on":   prop("string", "Optional, kind task only: the exact id of a task in the queue, as tasks_list reports it, that the new task must not start before. Not in a fork."),
 		}, "kind", "title", "context", "acceptance", "approach", "subtasks"), map[string]any{
 			"kind": "task", "title": "Investigate the crash-test timeout", "context": "test/application_test.exs timed out under full load; three isolated reruns passed; cause unknown.",
 			"acceptance": "Preserve the abnormal-crash reason and supervisor-survival assertions. A missing or wrong crash reason still fails; required gates pass.",
@@ -237,7 +247,7 @@ func withMinProperties(schema map[string]any, count int) map[string]any {
 // ToolNames lists a loop box's tool set in presentation order — the fixed contract doctor asserts.
 func ToolNames() []string { return names(offeredTools(false)) }
 
-// offeredTools is the tool set a server offers, in presentation order: the loop's nine, or for an
+// offeredTools is the tool set a server offers, in presentation order: the loop's ten, or for an
 // interactive session the shared tools plus claim, unblock and release.
 func offeredTools(session bool) []tool {
 	out := make([]tool, 0, len(toolTable))
@@ -1103,6 +1113,63 @@ func (s *Server) wait(_ context.Context, args json.RawMessage) *toolResult {
 	return textResult(fmt.Sprintf("%s moved to %s/ and waits for %s — stop working it; the loop works it again once %s is done", loc.item.ID, tasks.StateTodo, in.On, in.On))
 }
 
+// setWaitsOn is tasks_set_waits_on: it orders the queue (tasks.SetWaitsOn) under the lease every
+// write takes, so a task another live process holds or claims is refused. It reaches only the
+// queues of this box's project (Authority.QueueRoots), so another project's task reads as missing.
+func (s *Server) setWaitsOn(_ context.Context, args json.RawMessage) *toolResult {
+	var in struct {
+		ID      string        `json:"id"`
+		WaitsOn nonNullString `json:"waits_on"`
+	}
+	if r := decodeArgs(args, &in); r != nil {
+		return r
+	}
+	on := string(in.WaitsOn)
+	if s.authority.ProposalOutbox != "" {
+		return refusal("a fork works one task and cannot see the queue: leave the order of the queue to the project's own session")
+	}
+	loc, r := s.locate(in.ID)
+	if r != nil {
+		return r
+	}
+	changed := false
+	if r := s.underLease(loc, "set the wait of", func() error {
+		// Read again under the lease: the task may have moved or changed its wait since locate.
+		current, ok, err := tasks.FindTaskByID(s.authority.Workspace, loc.root, loc.item.ID)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return errors.New("it is no longer in the queue")
+		}
+		changed, err = tasks.SetWaitsOn(s.authority.QueueRoots, current, on, s.actorName())
+		return err
+	}); r != nil {
+		return r
+	}
+	switch {
+	case !changed && on == "":
+		return textResult(fmt.Sprintf("%s waits for no task", loc.item.ID))
+	case !changed:
+		return textResult(fmt.Sprintf("%s already waits for %s", loc.item.ID, on))
+	case on == "":
+		return textResult(fmt.Sprintf("%s no longer waits for another task — the loop can take it now", loc.item.ID))
+	}
+	return textResult(fmt.Sprintf("%s waits for %s — the loop takes it once %s is done", loc.item.ID, on, on))
+}
+
+// actorName is who a log.md note names for this box's agent: the interactive session's actor, or
+// the loop agent and the task it works.
+func (s *Server) actorName() string {
+	if s.authority.Session != nil {
+		return tasks.JournalActor(*s.authority.Session)
+	}
+	if s.authority.Assigned != "" {
+		return "the loop agent working " + s.authority.Assigned
+	}
+	return "an agent in a box"
+}
+
 // claim and release are an interactive session's own lifecycle: it has no task assigned, so it
 // claims the one it works and hands back one it will not finish. Both run on the host's task
 // authority (tasks.ClaimSessionTask, tasks.ReleaseSessionTask), bound to the session's process.
@@ -1253,6 +1320,7 @@ func (s *Server) propose(_ context.Context, args json.RawMessage) *toolResult {
 		Subtasks   []string      `json:"subtasks"`
 		Queue      nonNullString `json:"queue"`
 		NotBefore  nonNullString `json:"not_before"`
+		WaitsOn    nonNullString `json:"waits_on"`
 	}
 	if r := decodeArgs(args, &in); r != nil {
 		return r
@@ -1261,8 +1329,11 @@ func (s *Server) propose(_ context.Context, args json.RawMessage) *toolResult {
 	if kind != tasks.ForkProposalTask && kind != tasks.ForkProposalBacklog {
 		return refusal(`kind must be "task" or "backlog"`)
 	}
-	draft := tasks.TaskDraft{Kind: kind, Title: in.Title, Context: in.Context, Acceptance: in.Acceptance, Approach: in.Approach, Subtasks: in.Subtasks, NotBefore: string(in.NotBefore)}
+	draft := tasks.TaskDraft{Kind: kind, Title: in.Title, Context: in.Context, Acceptance: in.Acceptance, Approach: in.Approach, Subtasks: in.Subtasks, NotBefore: string(in.NotBefore), WaitsOn: string(in.WaitsOn)}
 	if s.authority.ProposalOutbox != "" {
+		if draft.WaitsOn != "" {
+			return refusal("propose: a fork cannot see the queue, so its proposal cannot wait for a task: leave out waits_on")
+		}
 		// A fork's projection has no canonical queue: the host imports the outbox when it lands.
 		path, err := tasks.WriteForkProposal(s.authority.Workspace, s.authority.ProposalOutbox, draft)
 		if err != nil {
@@ -1274,6 +1345,11 @@ func (s *Server) propose(_ context.Context, args json.RawMessage) *toolResult {
 	if r != nil {
 		return r
 	}
+	if draft.WaitsOn != "" && kind == tasks.ForkProposalTask {
+		if err := tasks.CheckNewWaitsOn(s.authority.QueueRoots, draft.WaitsOn); err != nil {
+			return refusal("propose: " + err.Error())
+		}
+	}
 	item, err := tasks.CreateDraftTask(s.authority.Workspace, root, draft)
 	if err != nil {
 		return refusal("propose: " + err.Error())
@@ -1281,6 +1357,9 @@ func (s *Server) propose(_ context.Context, args json.RawMessage) *toolResult {
 	where := tasks.StateTodo
 	if kind == tasks.ForkProposalBacklog {
 		where = tasks.StateBacklog
+	}
+	if draft.WaitsOn != "" {
+		return textResult(fmt.Sprintf("filed %s under %s/ of %s, waiting for %s — a loop works it once that task is done; stay on your own task", item.ID, where, root, draft.WaitsOn))
 	}
 	if draft.NotBefore != "" {
 		return textResult(fmt.Sprintf("filed %s under %s/ of %s, waiting until %s — a loop works it after that; stay on your own task", item.ID, where, root, draft.NotBefore))

@@ -31,6 +31,7 @@ const (
 // loop can take the task before its priority is set.
 type taskHeader struct {
 	notBefore string   // not_before as typed, or ""
+	waitsOn   string   // waits_on, a task id CheckNewWaitsOn accepted, or ""
 	priority  string   // high or low; "" or normal writes no line
 	labels    []string // written as `labels: [a, b]`; nil keeps the template's line
 }
@@ -38,6 +39,9 @@ type taskHeader struct {
 func (h taskHeader) apply(content string) string {
 	if h.notBefore != "" {
 		content = withFrontmatterField(content, notBeforeField, h.notBefore)
+	}
+	if h.waitsOn != "" {
+		content = withFrontmatterField(content, waitsOnField, h.waitsOn)
 	}
 	if h.priority != "" && h.priority != "normal" {
 		content = withFrontmatterField(content, priorityField, h.priority)
@@ -117,12 +121,14 @@ type editArgs struct {
 	add, remove []string
 	next        string // --before or --after: the todo task this one moves next to
 	after       bool   // next names the task it moves after
+	waitsOn     string // --waits-on: the task this one must not start before
+	noWaitsOn   bool   // --no-waits-on
 	json        bool
 }
 
-const editUsage = "coop tasks edit <task-id> [--priority high|low|normal] [--before|--after <task-id>] [--label <name>]... [--no-label <name>]... [--json]"
+const editUsage = "coop tasks edit <task-id> [--priority high|low|normal] [--before|--after <task-id>] [--label <name>]... [--no-label <name>]... [--waits-on <task-id>|--no-waits-on] [--json]"
 
-var editOptions = []string{"--priority", "--before", "--after", "--label", "--no-label", "--json"}
+var editOptions = []string{"--priority", "--before", "--after", "--label", "--no-label", "--waits-on", "--no-waits-on", "--json"}
 
 func parseEditArgs(args []string) (editArgs, error) {
 	const cmd = "coop tasks edit"
@@ -133,6 +139,13 @@ func parseEditArgs(args []string) (editArgs, error) {
 			e.json = true
 			continue
 		}
+		if a == "--no-waits-on" {
+			if e.waitsOn != "" {
+				return e, ui.ConflictingOptions("--waits-on", "--no-waits-on", cmd)
+			}
+			e.noWaitsOn = true
+			continue
+		}
 		if !strings.HasPrefix(a, "-") || a == "-" {
 			if e.id != "" {
 				return e, ui.UnexpectedArgument(a, cmd, editUsage)
@@ -141,10 +154,10 @@ func parseEditArgs(args []string) (editArgs, error) {
 			continue
 		}
 		flag, val, hasEq := strings.Cut(a, "=")
-		if !slices.Contains(editOptions, flag) || flag == "--json" {
+		if !slices.Contains(editOptions, flag) || flag == "--json" || flag == "--no-waits-on" {
 			return e, unknownOptionErr(a, cmd, editOptions)
 		}
-		example := "coop tasks edit login-retries " + flag + " " + map[string]string{"--priority": "high", "--before": "cache-warmup", "--after": "cache-warmup", "--label": "ui", "--no-label": "ui"}[flag]
+		example := "coop tasks edit login-retries " + flag + " " + map[string]string{"--priority": "high", "--before": "cache-warmup", "--after": "cache-warmup", "--label": "ui", "--no-label": "ui", "--waits-on": "cache-warmup"}[flag]
 		if !hasEq {
 			if i+1 >= len(args) {
 				return e, ui.MissingOptionValue(flag, cmd, example)
@@ -169,6 +182,17 @@ func parseEditArgs(args []string) (editArgs, error) {
 				return e, ui.MissingOptionValue(flag, cmd, example)
 			}
 			e.next, e.after = val, flag == "--after"
+		case "--waits-on":
+			if e.noWaitsOn {
+				return e, ui.ConflictingOptions("--waits-on", "--no-waits-on", cmd)
+			}
+			if e.waitsOn != "" {
+				return e, ui.RepeatedOption(flag, cmd)
+			}
+			if strings.TrimSpace(val) == "" {
+				return e, ui.MissingOptionValue(flag, cmd, example)
+			}
+			e.waitsOn = val
 		case "--label", "--no-label":
 			if !validLabel(val) {
 				return e, invalidLabel(val, flag, cmd, example)
@@ -186,9 +210,9 @@ func parseEditArgs(args []string) (editArgs, error) {
 	if e.priority != "" && e.next != "" {
 		return e, ui.ConflictingOptions("--priority", map[bool]string{false: "--before", true: "--after"}[e.after], cmd)
 	}
-	if e.priority == "" && e.next == "" && len(e.add) == 0 && len(e.remove) == 0 {
+	if e.priority == "" && e.next == "" && len(e.add) == 0 && len(e.remove) == 0 && e.waitsOn == "" && !e.noWaitsOn {
 		return e, &ui.UsageError{
-			Headline: fmt.Sprintf("Missing --priority, --before, --after, --label or --no-label for %q", cmd),
+			Headline: fmt.Sprintf("Missing --priority, --before, --after, --label, --no-label, --waits-on or --no-waits-on for %q", cmd),
 			Rows:     [][2]string{{"Usage:", editUsage}, {"Help:", ui.HelpCommand(cmd)}},
 		}
 	}
@@ -246,6 +270,10 @@ func tasksFolderEdit(root string, args []string) (int, error) {
 	if t.State == StateDone {
 		return 1, ui.CommandFailed("Could not edit "+ui.SafeInline(t.ID), "Its state is done.")
 	}
+	on, waitNote, code, err := editWaitsOn(root, t, e)
+	if err != nil {
+		return code, err
+	}
 	dir, err := OpenTaskMetadataRoot(t.Dir)
 	if err != nil {
 		return -1, err
@@ -295,9 +323,17 @@ func tasksFolderEdit(root string, args []string) (int, error) {
 		}
 		labels = next
 	}
+	if waitNote != "" {
+		edited = withFrontmatterField(edited, waitsOnField, on)
+	}
 	if edited != content {
 		edited = withFrontmatterField(edited, "updated", clock().Format(time.RFC3339))
 		if err := AtomicWriteTaskFile(dir, "task.md", []byte(edited)); err != nil {
+			return -1, err
+		}
+	}
+	if waitNote != "" {
+		if err := AppendTaskLogStrict(t.Dir, waitNote); err != nil {
 			return -1, err
 		}
 	}
@@ -317,6 +353,38 @@ func tasksFolderEdit(root string, args []string) (int, error) {
 		ui.OK("Updated task: %s", t.Title)
 	}
 	return 0, nil
+}
+
+// editWaitsOn checks --waits-on and --no-waits-on as SetWaitsOn does, in t's queue, for the person
+// at the terminal or the program that runs the command. The other task is matched as --before
+// matches one, and task.md keeps its exact id. It returns the waits_on value and log.md note to
+// write ("" when nothing changes), or the exit code and error of a refusal. It writes nothing.
+func editWaitsOn(root string, t Item, e editArgs) (string, string, int, error) {
+	if e.waitsOn == "" && !e.noWaitsOn {
+		return "", "", 0, nil
+	}
+	on := ""
+	if e.waitsOn != "" {
+		items, err := ReadTaskTree(root)
+		if err != nil {
+			return "", "", -1, err
+		}
+		target, err := MatchTask(items, e.waitsOn, "coop tasks")
+		if err != nil {
+			return "", "", lookupExit(err), err
+		}
+		on = target.ID
+	}
+	by := JournalActor(captureClaimActor(realClaimActorProbe, os.Getppid(), ui.IsTerminal(os.Stdin), ClaimActor{}))
+	note, err := waitsOnChange([]string{root}, t, on, by)
+	if err != nil {
+		cause := err.Error()
+		if !strings.HasPrefix(cause, t.ID) && (on == "" || !strings.HasPrefix(cause, on)) { // an id keeps its letters
+			cause = strings.ToUpper(cause[:1]) + cause[1:]
+		}
+		return "", "", 1, ui.CommandFailed("Could not edit "+ui.SafeInline(t.ID), ui.SafeInline(cause)+".")
+	}
+	return on, note, 0, nil
 }
 
 // rankMove is a rank: line one task's task.md needs.
@@ -408,7 +476,8 @@ func printEditedTask(t Item, content string, labels []string) error {
 		Priority string   `json:"priority"`
 		Labels   []string `json:"labels"`
 		Rank     int      `json:"rank,omitempty"`
-	}{1, t.ID, filepath.Join(t.Dir, "task.md"), state, priority, labels, parseRank(fields[rankField])}, "", "  ")
+		WaitsOn  string   `json:"waits_on,omitempty"`
+	}{1, t.ID, filepath.Join(t.Dir, "task.md"), state, priority, labels, parseRank(fields[rankField]), fields[waitsOnField]}, "", "  ")
 	if err != nil {
 		return err
 	}

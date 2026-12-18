@@ -974,7 +974,7 @@ EXAMPLES
 
 ==============================================================================
 
-coop tasks edit: set a task's priority, place in the queue and labels
+coop tasks edit: set a task's priority, place in the queue, labels and wait
 
 Usage: coop tasks edit <id> [--tasks <path>]... [<options>]
 
@@ -984,23 +984,31 @@ OPTIONS
   --after <id>        move a todo task just after another todo task
   --label <name>      add a label; repeat for more labels
   --no-label <name>   remove a label; repeat for more labels
-  --json              print the task's id, path, state, priority, labels and
-                      rank as JSON
+  --waits-on <id>     make a todo task wait until another task is done
+  --no-waits-on       let a todo or blocked task start without waiting
+  --json              print the task's id, path, state, priority, labels,
+                      rank and wait as JSON
 
-  Edit rewrites the priority, rank, labels and updated lines of task.md and
-  keeps the rest of the file. It also edits an idea in the backlog. A
-  completed task cannot be edited. A label uses letters, digits, and - _ . /
-  only.
+  Edit rewrites the priority, rank, labels, waits_on and updated lines of
+  task.md and keeps the rest of the file. It also edits an idea in the
+  backlog. A completed task cannot be edited. A label uses letters, digits,
+  and - _ . / only.
 
   --before and --after work in one queue. The task takes the other task's
   priority, and each todo task of that priority gets a rank line, so the
   loop takes them in the new order. A task with no rank comes after the
   ranked ones. --priority clears a task's rank.
 
+  --waits-on names a task in the same queue. The loop and forks skip the
+  task until the other one is done. Edit refuses a wait on the task itself,
+  on a done task, or on a task that waits for this one in turn. log.md
+  records who set or removed the wait.
+
 EXAMPLES
   coop tasks edit login-retries --priority high
   coop tasks edit login-retries --before cache-warmup
   coop tasks edit login-retries --label ui --no-label backend
+  coop tasks edit login-retries --waits-on cache-warmup
 
 ==============================================================================
 

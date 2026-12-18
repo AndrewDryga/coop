@@ -76,7 +76,7 @@ func TestInteractiveSessionToolSet(t *testing.T) {
 	for _, tool := range sess.request("tools/list", nil)["result"].(map[string]any)["tools"].([]any) {
 		listed = append(listed, tool.(map[string]any)["name"].(string))
 	}
-	want := []string{"tasks_list", "tasks_get", "tasks_claim", "tasks_update_state", "tasks_append_log", "tasks_complete", "tasks_block", "tasks_unblock", "tasks_release", "tasks_set_subtasks", "tasks_propose"}
+	want := []string{"tasks_list", "tasks_get", "tasks_claim", "tasks_update_state", "tasks_append_log", "tasks_complete", "tasks_block", "tasks_set_waits_on", "tasks_unblock", "tasks_release", "tasks_set_subtasks", "tasks_propose"}
 	if !slices.Equal(listed, want) {
 		t.Fatalf("session tools/list = %v, want %v", listed, want)
 	}

@@ -65,6 +65,10 @@ type TaskDraft struct {
 	Approach   string
 	Subtasks   []string
 	NotBefore  string
+	// WaitsOn is the task the new one must not start before. Only CreateDraftTask writes it: a
+	// fork's proposal cannot see the queue it would be checked against. The caller checks it first
+	// (CheckNewWaitsOn) against the queues it reaches.
+	WaitsOn string
 }
 
 func (d TaskDraft) proposal() (ForkTaskProposal, error) {
@@ -94,6 +98,12 @@ func CreateDraftTask(top, root string, draft TaskDraft) (Item, error) {
 	if err != nil {
 		return Item{}, err
 	}
+	if draft.WaitsOn != "" && proposal.Kind != ForkProposalTask {
+		return Item{}, errors.New("waits_on is for kind task only: an idea in the backlog is not scheduled")
+	}
+	if draft.WaitsOn != "" && !validWaitsOnID(draft.WaitsOn) {
+		return Item{}, errWaitsOnID
+	}
 	rel, err := filepath.Rel(top, root)
 	if err != nil {
 		return Item{}, err
@@ -116,7 +126,7 @@ func CreateDraftTask(top, root string, draft TaskDraft) (Item, error) {
 		"Context": proposal.Context, "Acceptance criteria": proposal.Acceptance, "Approach": proposal.Approach,
 	}
 	id := newTaskID(slugify(proposal.Title))
-	if err := createTaskFolderIn(queue, state, id, proposal.Title, values, proposal.Subtasks, taskHeader{notBefore: proposal.NotBefore}); err != nil {
+	if err := createTaskFolderIn(queue, state, id, proposal.Title, values, proposal.Subtasks, taskHeader{notBefore: proposal.NotBefore, waitsOn: draft.WaitsOn}); err != nil {
 		return Item{}, err
 	}
 	var items []Item

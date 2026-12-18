@@ -53,7 +53,7 @@ if grep -rqs hunter2 . 2>/dev/null; then echo "RESULT FAIL sandbox.secret_value"
 # No host control plane: the agent must not be able to drive the host. The box ships only coop-entry
 # (the entrypoint), never the orchestration CLI, and coop never mounts the docker socket. The ONE
 # host control surface a loop box gets is the task socket (/coop/tasks/mcp.sock), asserted in its
-# own section below: the nine task tools, nothing shell-, exec-, or file-shaped, and a lease it
+# own section below: the ten task tools, nothing shell-, exec-, or file-shaped, and a lease it
 # cannot override.
 if command -v coop >/dev/null 2>&1; then echo "RESULT FAIL host.coop_cli"; else echo "RESULT PASS host.coop_cli"; fi
 if [ -S /var/run/docker.sock ]; then echo "RESULT FAIL host.docker_socket"; else echo "RESULT PASS host.docker_socket"; fi

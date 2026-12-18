@@ -74,7 +74,7 @@ func TestLoopWorkPromptSpeaksTaskToolsNotFoldersOrOutboxJSON(t *testing.T) {
 		LoopWorkPrompt("/repo", ".agent/tasks", "task-42", "claude", nil, nil, true),
 	} {
 		for _, want := range []string{
-			"`coop-tasks` MCP server", "tasks_list, tasks_get, tasks_update_state, tasks_append_log, tasks_set_subtasks, tasks_complete, tasks_block, tasks_wait, and tasks_propose",
+			"`coop-tasks` MCP server", "tasks_list, tasks_get, tasks_update_state, tasks_append_log, tasks_set_subtasks, tasks_complete, tasks_block, tasks_wait, tasks_set_waits_on, and tasks_propose",
 			"call tasks_wait on it with that task's id and why, before you commit anything for it",
 			"set needs_host to a short reason with tasks_update_state", "exact pending checks", "stop working this task",
 			"Change task state ONLY through those tools", "never by moving a task folder yourself",

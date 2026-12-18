@@ -1480,7 +1480,7 @@ func openDecisionRefusal(t Item, retry string) error {
 // and whose claim that replaced. Best-effort: the claim already holds, and a journal line is no
 // reason to undo it.
 func logClaim(dir string, actor ClaimActor, takeover claimTakeover) {
-	line := "Claimed by " + journalActor(actor)
+	line := "Claimed by " + JournalActor(actor)
 	switch {
 	case takeover.earlier:
 		line += ", replacing the claim " + claimHolder(*takeover.from, true) + " made on an earlier folder of this task"
@@ -1490,9 +1490,9 @@ func logClaim(dir string, actor ClaimActor, takeover claimTakeover) {
 	appendTaskLog(dir, line)
 }
 
-// journalActor is who a log.md note names for actor: an agent with its PID, or the person at a
+// JournalActor is who a log.md note names for actor: an agent with its PID, or the person at a
 // terminal, whose claim binds to no process, as user@host.
-func journalActor(actor ClaimActor) string {
+func JournalActor(actor ClaimActor) string {
 	if who := claimedBy(actor); who != "" {
 		return who
 	}
@@ -1924,7 +1924,7 @@ func parkTask(root string, t Item, reason string, actor ClaimActor) error {
 	} else if claimed {
 		return refuse("It is claimed.", [2]string{"Release it first:", "coop tasks release " + id}, [2]string{"Then park it:", "coop tasks park " + id})
 	}
-	note := parkedBy + journalActor(actor)
+	note := parkedBy + JournalActor(actor)
 	switch {
 	case reason != "":
 		note += ": " + reason

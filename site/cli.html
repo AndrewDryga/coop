@@ -134,7 +134,7 @@
 <li><a href="#coop-tasks-done-move-completed-work-to-the-archive">coop tasks done</a></li>
 <li><a href="#coop-tasks-reopen-return-a-done-task-to-todo-with-your-feedback">coop tasks reopen</a></li>
 <li><a href="#coop-tasks-resume-end-a-tasks-wait-for-a-host-session">coop tasks resume</a></li>
-<li><a href="#coop-tasks-edit-set-a-tasks-priority-place-in-the-queue-and-labels">coop tasks edit</a></li>
+<li><a href="#coop-tasks-edit-set-a-tasks-priority-place-in-the-queue-labels-and-wait">coop tasks edit</a></li>
 <li><a href="#coop-tasks-path-print-a-tasks-folder-path">coop tasks path</a></li>
 <li><a href="#coop-tasks-queues-print-task-queue-paths">coop tasks queues</a></li>
 <li><a href="#coop-tasks-decisions-show-questions-waiting-for-your-answer">coop tasks decisions</a></li>
@@ -1010,7 +1010,7 @@ OPTIONS
 
 EXAMPLES
   coop tasks resume describe-the-build
-  coop tasks resume describe-the-build --json</code></pre></div></section><section class="doc-section reference-section" id="coop-tasks-edit-set-a-tasks-priority-place-in-the-queue-and-labels"><h2>coop tasks edit: set a task&#39;s priority, place in the queue and labels</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop tasks edit: set a task&#39;s priority, place in the queue and labels code example" tabindex="0"><code>Usage: coop tasks edit &lt;id&gt; [--tasks &lt;path&gt;]... [&lt;options&gt;]
+  coop tasks resume describe-the-build --json</code></pre></div></section><section class="doc-section reference-section" id="coop-tasks-edit-set-a-tasks-priority-place-in-the-queue-labels-and-wait"><h2>coop tasks edit: set a task&#39;s priority, place in the queue, labels and wait</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop tasks edit: set a task&#39;s priority, place in the queue, labels and wait code example" tabindex="0"><code>Usage: coop tasks edit &lt;id&gt; [--tasks &lt;path&gt;]... [&lt;options&gt;]
 
 OPTIONS
   --priority &lt;level&gt;  high, normal or low; normal removes the priority line
@@ -1018,23 +1018,31 @@ OPTIONS
   --after &lt;id&gt;        move a todo task just after another todo task
   --label &lt;name&gt;      add a label; repeat for more labels
   --no-label &lt;name&gt;   remove a label; repeat for more labels
-  --json              print the task&#39;s id, path, state, priority, labels and
-                      rank as JSON
+  --waits-on &lt;id&gt;     make a todo task wait until another task is done
+  --no-waits-on       let a todo or blocked task start without waiting
+  --json              print the task&#39;s id, path, state, priority, labels,
+                      rank and wait as JSON
 
-  Edit rewrites the priority, rank, labels and updated lines of task.md and
-  keeps the rest of the file. It also edits an idea in the backlog. A
-  completed task cannot be edited. A label uses letters, digits, and - _ . /
-  only.
+  Edit rewrites the priority, rank, labels, waits_on and updated lines of
+  task.md and keeps the rest of the file. It also edits an idea in the
+  backlog. A completed task cannot be edited. A label uses letters, digits,
+  and - _ . / only.
 
   --before and --after work in one queue. The task takes the other task&#39;s
   priority, and each todo task of that priority gets a rank line, so the
   loop takes them in the new order. A task with no rank comes after the
   ranked ones. --priority clears a task&#39;s rank.
 
+  --waits-on names a task in the same queue. The loop and forks skip the
+  task until the other one is done. Edit refuses a wait on the task itself,
+  on a done task, or on a task that waits for this one in turn. log.md
+  records who set or removed the wait.
+
 EXAMPLES
   coop tasks edit login-retries --priority high
   coop tasks edit login-retries --before cache-warmup
-  coop tasks edit login-retries --label ui --no-label backend</code></pre></div></section><section class="doc-section reference-section" id="coop-tasks-path-print-a-tasks-folder-path"><h2>coop tasks path: print a task&#39;s folder path</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop tasks path: print a task&#39;s folder path code example" tabindex="0"><code>Usage: coop tasks path &lt;id&gt; [--tasks &lt;path&gt;]...
+  coop tasks edit login-retries --label ui --no-label backend
+  coop tasks edit login-retries --waits-on cache-warmup</code></pre></div></section><section class="doc-section reference-section" id="coop-tasks-path-print-a-tasks-folder-path"><h2>coop tasks path: print a task&#39;s folder path</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop tasks path: print a task&#39;s folder path code example" tabindex="0"><code>Usage: coop tasks path &lt;id&gt; [--tasks &lt;path&gt;]...
 
 EXAMPLES
   coop tasks path login-retries</code></pre></div></section><section class="doc-section reference-section" id="coop-tasks-queues-print-task-queue-paths"><h2>coop tasks queues: print task queue paths</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop tasks queues: print task queue paths code example" tabindex="0"><code>Usage: coop tasks queues [--held | --waiting] [--tasks &lt;path&gt;]...

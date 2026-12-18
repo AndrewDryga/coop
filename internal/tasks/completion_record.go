@@ -76,6 +76,7 @@ var (
 		"completion rejected because ", "implementation completion rejected because ",
 		"completion restored: ", "final review could not resume: ", "candidate review: fail", reopenedBy,
 		"blocked: it waits for ", discardedWith, stateRewriteNote, claimFollowedRestart,
+		setToWaitFor, setToStartWithout,
 	}
 	// coopLogNotesAbout carry a task id, or a count, between or before their fixed words.
 	coopLogNotesAbout = [][2]string{

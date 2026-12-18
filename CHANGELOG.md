@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **Agents can plan the order of the queue.** The new task tool `tasks_set_waits_on` makes a todo task wait until another task is done, or start without waiting, in a loop and in an interactive session such as the Super Agent, with no question to you. `tasks_propose` takes a `waits_on` too, and `coop tasks edit` takes `--waits-on <id>` and `--no-waits-on`. A wait on the task itself, on a missing or done task, or on a task that waits for it in turn is refused, and the task's `log.md` notes who set or removed the wait.
 - `coop status --watch --all-projects` no longer prints a line for a project whose folder was removed while it was being read.
 - `coop up --serve` takes `--json` and `--digest <digest> --yes`, so a program can review and start the dev server without a terminal. Every review lists the `uses:` dependencies a start would restart in `restart_uses`. A reviewed start, with or without `--serve`, restarts them only with the new `--restart-uses`. Without it, it asks nothing and prints the command that restarts each.
 - Workers expire unused task sources after 30 days and stop copying unmerged PR objects into later jobs.
