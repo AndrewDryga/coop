@@ -323,7 +323,7 @@ The commit header's short SHA copies the full one on a click (`Shell::copy`, wit
 `commit_metadata` gives the header and Shipped list a common 18 px line.
 The header groups the author, SHA and age separately from checks, counts
 and the task link so the latter can move to a second line together.
-Fetch and rebase runs `live::pull_rebase` in one job for every project in view
+Update from the remote (Shipped's button) runs `live::pull_rebase` in one job for every project in view
 that follows a remote and runs no loop, listed in `Shell::pulling` until it
 reports once. A repository and its worktrees share remote branches, so their
 pulls run one after another: at once, one fails with "cannot lock ref". Push and

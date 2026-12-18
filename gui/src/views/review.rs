@@ -2375,7 +2375,7 @@ fn fork_unread(project: &Project, f: &Fork, why: &str, cx: &mut Context<Shell>) 
                     div().child("None reported")
                 },
             ))
-            .child(fact("Uncommitted work", div().child(if f.uncommitted { "Yes" } else { "No" })))
+            .child(fact(UNSAVED_EDITS, div().child(if f.uncommitted { "Yes" } else { "No" })))
             .when_some(f.updated_at, |d, at| d.child(fact("Last change", div().child(ago("fork-last-change", at)))))
             .child(fact("Folder", div().font_family(MONO).text_size(px(12.)).clipped_path(f.path.clone())))
             .child(
@@ -2387,24 +2387,24 @@ fn fork_unread(project: &Project, f: &Fork, why: &str, cx: &mut Context<Shell>) 
 /// What a header button says while the confirm card under it waits for an answer.
 pub const CONFIRM_BELOW: &str = "Confirm below or press Escape";
 
-const FORK_EDITS: &str = "Commit the edits you want to include in this review and merge.";
+const FORK_EDITS: &str = "Save the edits you want to include in this review and merge.";
 
 /// What stops a merge coop refused for the project folder's uncommitted edits: the title names how
 /// many files, the detail names them and what to do. A loop at work there is its own reason.
 fn refusal_words(project: &str, files: &[String], looping: bool) -> (String, String) {
     let title = match files.len() {
-        0 => format!("Merge paused: {project} has uncommitted edits"),
+        0 => format!("Merge paused: {project} has {}", UNSAVED_EDITS.to_lowercase()),
         1 => format!("Merge paused: 1 file changed in {project}"),
         n => format!("Merge paused: {n} files changed in {project}"),
     };
     let named = match files {
-        [] => "The project folder has edits that are not committed.".to_string(),
-        [a] => format!("{a} has edits that are not committed."),
-        [a, b] => format!("{a} and {b} have edits that are not committed."),
-        [a, b, rest @ ..] => format!("{a}, {b} and {} more have edits that are not committed.", rest.len()),
+        [] => "The project folder has edits that are not saved.".to_string(),
+        [a] => format!("{a} has edits that are not saved."),
+        [a, b] => format!("{a} and {b} have edits that are not saved."),
+        [a, b, rest @ ..] => format!("{a}, {b} and {} more have edits that are not saved.", rest.len()),
     };
     let loop_edits = if looping { " A loop works in this folder, so some edits can be its own." } else { "" };
-    (title, format!("{named} Commit or discard them, then merge again.{loop_edits}"))
+    (title, format!("{named} Save or discard them, then merge again.{loop_edits}"))
 }
 
 fn checks_tab(
@@ -2474,7 +2474,7 @@ fn checks_tab(
     // How long a check took: coop's own figure, else the time between the lines around it.
     let took = |c: &Check| check_took(c, at, ended);
     let check_says = |c: &Check| match c.state {
-        StepState::NotRun if read.conflict => "Did not run, because the rebase stopped.".to_string(),
+        StepState::NotRun if read.conflict => format!("Did not run, because the fork does not fit on {into}."),
         StepState::NotRun if run.is_some() && exit.is_none() => "Waiting for the checks before it".to_string(),
         StepState::NotRun if run.is_some() => "Did not run.".to_string(),
         StepState::NotRun => "Not run yet. The checks also run when you merge.".to_string(),
@@ -2493,12 +2493,12 @@ fn checks_tab(
         None => read.rebase,
     };
     let rebase_says = match rebase {
-        StepState::Failed if conflict && !read.conflict => format!("The fork no longer applies on {into}. Rebase the fork to fix it."),
+        StepState::Failed if conflict && !read.conflict => format!("The fork no longer fits on {into}. {} to fix it.", update_to(into)),
         StepState::NotRun if refused => "Did not run: the merge stopped before it.".to_string(),
-        StepState::Passed if last.is_some() => format!("The fork's commits applied on {into} with no conflict when the checks last ran."),
-        StepState::NotRun => format!("Not run yet. Run checks rebases a temporary copy of the fork onto {into}."),
-        StepState::Running => "Rebasing a temporary copy".to_string(),
-        StepState::Passed => format!("The fork's commits apply on {into} with no conflict."),
+        StepState::Passed if last.is_some() => format!("The fork's work fit on {into} with no conflict when the checks last ran."),
+        StepState::NotRun => format!("Not run yet. Run checks tries the fork's work on a temporary copy of {into}."),
+        StepState::Running => "Trying the work on a temporary copy".to_string(),
+        StepState::Passed => format!("The fork's work fits on {into} with no conflict."),
         StepState::Failed if read.conflict => format!("The fork conflicts with {into}."),
         _ => "coop stopped here. Its output says why.".to_string(),
     };
@@ -2506,14 +2506,14 @@ fn checks_tab(
         review.map(|r| r.warnings.iter().filter(|w| !w.0.contains("No project checks")).collect()).unwrap_or_default();
     let (flag_state, flag_says) = match (review, flagged.len()) {
         (None, _) => (StepState::NotRun, "Reading the fork…".to_string()),
-        (_, 0) => (StepState::Passed, "coop flagged nothing in this change.".to_string()),
+        (_, 0) => (StepState::Passed, "Nothing risky found.".to_string()),
         (_, 1) => (StepState::Attention, flagged[0].0.clone()),
         (_, n) => (StepState::Attention, format!("{n} notes: {}", flagged[0].0)),
     };
     let uncommitted =
         shell.fork_count().and_then(Result::ok).map_or_else(|| f.uncommitted || review.is_some_and(|r| r.uncommitted), |n| n > 0);
     let (left_state, left_says) =
-        if uncommitted { (StepState::Attention, FORK_EDITS) } else { (StepState::Passed, "Everything in the fork is committed.") };
+        if uncommitted { (StepState::Attention, FORK_EDITS) } else { (StepState::Passed, "Every edit in the fork is saved.") };
 
     // The step whose output shows: the one clicked, else the first failed check, else the last
     // check that has printed.
@@ -2617,7 +2617,7 @@ fn checks_tab(
     let mut steps = panel().mx(px(20.)).flex_none().flex().flex_col().overflow_hidden().child(row(
         "rebase".into(),
         rebase,
-        format!("Rebase onto {into}"),
+        fits_on(into),
         None,
         rebase_says,
         None,
@@ -2676,7 +2676,7 @@ fn checks_tab(
     }
     let steps =
         steps.child(row("flags".into(), flag_state, "Changes that need your review".into(), None, flag_says, None, false)).child(
-            row("left".into(), left_state, "Uncommitted changes in this fork".into(), None, left_says.to_string(), None, false)
+            row("left".into(), left_state, format!("{UNSAVED_EDITS} in this fork"), None, left_says.to_string(), None, false)
                 .when(uncommitted, |d| d.child(look_buttons("left", project, f, cx))),
         );
 
@@ -2745,7 +2745,7 @@ fn checks_tab(
                 // Everything coop itself printed, around the checks' own output.
                 let marker = read.gate_lines.start.min(lines.len());
                 (
-                    if merge { "Merge".into() } else { format!("Rebase onto {into}") },
+                    if merge { "Merge".into() } else { fits_on(into) },
                     read.rebase,
                     lines[..marker].iter().chain(lines[read.gate_lines.end.min(lines.len())..].iter()).collect(),
                 )
@@ -3281,7 +3281,7 @@ fn delete_locally(held: Option<&'static str>, cx: &Context<Shell>) -> Stateful<D
     }
     button("delete-local", label, false)
         .text_color(theme::danger())
-        .tooltip(tip("Shows what will be deleted on this Mac first. GitHub stays unchanged."))
+        .tooltip(tip("Shows what will be deleted on this Mac first. The remote stays unchanged."))
         .on_click(cx.listener(confirm_removal))
 }
 
@@ -3386,16 +3386,16 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
     let recovery = if f.running || f.detached {
         None
     } else if f.state == "conflict" && !f.isolated {
-        Some(("fork-rebase", "Rebase the fork", format!("The agent rebases onto {into}, runs checks and reviews the result.")))
+        Some(("fork-rebase", update_to(&into), format!("The agent rebases the fork onto {into}, runs checks and reviews the result.")))
     } else if f.reviews_again() {
         let hint = if f.drift == "ahead" {
             "The agent reviews commits added since the last review."
         } else {
             "The agent rebases onto the project branch and reviews the result."
         };
-        Some(("fork-review-again", "Review again", hint.to_owned()))
+        Some(("fork-review-again", "Review again".to_owned(), hint.to_owned()))
     } else if broken || (standing == "Checks failed" && hold.is_some() && fix.is_none()) {
-        Some(("fork-restart", "Restart loop", "The agent works through the fork's tasks again in the background.".to_owned()))
+        Some(("fork-restart", "Restart loop".to_owned(), "The agent works through the fork's tasks again in the background.".to_owned()))
     } else {
         None
     };
@@ -3484,7 +3484,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                         this.open_fork_in_editor(&editor_project, &editor_name, cx)
                     })))
                     .when(merge, |d| {
-                        let label = if destination.is_some() { "Merge locally…" } else { "Merge…" };
+                        let label = if destination.is_some() { "Merge on this Mac…" } else { "Merge…" };
                         d.child(
                             menu_row("merge-anyway", None, label.into(), None, false)
                                 .tooltip(tip("Asks before it runs checks and merges into your local branch."))
@@ -3520,13 +3520,13 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                 let label = if shell.confirm_merge { merge_label.to_string() } else if cleanup.is_some() { "Delete locally".into() } else { "Discard the fork".into() };
                 (idle_button("fork-confirming", label, CONFIRM_BELOW), false)
             } else if pulling {
-                (busy_button("pulling-pr", "Pulling…"), false)
+                (busy_button("pulling-pr", "Getting the latest…"), false)
             } else if let Some(pr) = incoming {
                 if pr.diverged {
                     (
                         idle_button(
                             "pr-diverged",
-                            "Branches differ",
+                            "Versions differ",
                             "Open the pull request to compare the branches. Coop will keep your local commits.",
                         ),
                         false,
@@ -3542,16 +3542,16 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                     } else {
                         match shell.fork_count() {
                             Some(Ok(0)) => None,
-                            Some(Ok(_)) => Some("Commit or discard the fork’s edits in Files changed before pulling."),
+                            Some(Ok(_)) => Some("Save or discard the fork’s edits in Files changed before pulling."),
                             _ => Some("Waiting for the fork’s working tree."),
                         }
                     };
                     let source = source.clone();
                     let pr = pr.clone();
                     let pull = if let Some(why) = why {
-                        idle_button("pull-pr", "Pull", why)
+                        idle_button("pull-pr", "Get the latest", why)
                     } else {
-                        button("pull-pr", "Pull", true)
+                        button("pull-pr", "Get the latest", true)
                             .tooltip(tip(format!("Brings {} up to date with PR #{}", f.name, pr.link.number())))
                             .on_click(cx.listener(move |this, _, _, cx| this.pull_pr(source.clone(), pr.clone(), cx)))
                     };
@@ -3586,7 +3586,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                 (idle_button("fork-merge", merge_label, hold.unwrap_or_else(|| "Restart the failed loop first.".into())), false)
             } else if refused_files > 0 {
                 let files = if refused_files == 1 { "changed file".to_string() } else { format!("{refused_files} changed files") };
-                (idle_button("fork-merge", merge_label, format!("Commit or discard the {files} in {} first.", project.name)), false)
+                (idle_button("fork-merge", merge_label, format!("Save or discard the {files} in {} first.", project.name)), false)
             } else if direct {
                 (
                     button("fork-merge", merge_label, true)
@@ -3708,8 +3708,8 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                                         .child("Your review has not been answered yet."),
                                 )
                             })
-                            .child("Coop rebases the commits, runs checks, signs if configured, and deletes the local fork.")
-                            .when_some(destination, |d, link| d.child(format!("This won’t merge PR #{} on GitHub.", link.number()))),
+                            .child(format!("Coop adds this work to {into}, runs checks, signs it if you sign your commits, and deletes the fork's copy."))
+                            .when_some(destination, |d, link| d.child(format!("This won’t merge PR #{} on the remote.", link.number()))),
                 button("merge-cancel", "Cancel", false).track_focus(&shell.confirm_focus).on_click(cx.listener(|this, _, _, cx| {
                     this.confirm_merge = false;
                     cx.notify();
@@ -3726,21 +3726,21 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
             let returning = tasks_total.saturating_sub(f.blocked);
             let mut lost = Vec::new();
             if commits > 0 && cleanup.is_none() {
-                lost.push(format!("{commits} unmerged {}", if commits == 1 { "commit" } else { "commits" }));
+                lost.push(format!("{commits} {} not in {into}", if commits == 1 { "commit" } else { "commits" }));
             }
             let dirty = shell
                 .fork_count()
                 .and_then(Result::ok)
                 .map_or_else(|| f.uncommitted || review.as_ref().is_some_and(|r| r.uncommitted), |n| n > 0);
             if dirty {
-                lost.push("uncommitted changes".to_string());
+                lost.push(UNSAVED_EDITS.to_lowercase());
             }
             let unread = review.as_ref().is_some_and(|r| !r.failed.is_empty());
             let mut said = match lost.len() {
                 // An unread fork's commits could not be counted, so nothing here says it is empty.
                 _ if unread => format!(
                     "Deletes the local folder and session. Coop couldn’t count the fork’s commits.{}",
-                    if dirty { " It has uncommitted changes." } else { "" }
+                    if dirty { " It has unsaved edits." } else { "" }
                 ),
                 0 => "Deletes the local folder and session.".to_string(),
                 _ => format!("Deletes the local folder and session, including {}.", lost.join(" and ")),
@@ -3757,9 +3757,9 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                 said.push_str(&format!(" {} {} blocked.", f.blocked, if f.blocked == 1 { "task stays" } else { "tasks stay" }));
             }
             if let Some(link) = destination {
-                said.push_str(&format!(" PR #{} stays on GitHub.", link.number()));
+                said.push_str(&format!(" PR #{} stays on the remote.", link.number()));
             } else if shell.pr_watches.fork.as_ref().is_some_and(|watch| watch.failed) {
-                said.push_str(" GitHub is unchanged.");
+                said.push_str(" The remote is unchanged.");
             }
             let (question, confirm) = if cleanup.is_some() {
                 (format!("Delete fork {} locally?", f.name), "Delete locally")
@@ -3808,7 +3808,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
             (Tab::Summary, "Summary", None, Mark::None),
             (Tab::Commits, "Commits", Some(commits), Mark::None),
             (Tab::Checks, "Checks", None, check_mark),
-            (Tab::Files, "Files changed", Some(files as usize), if show_local { Mark::Dot(theme::warning(), "Uncommitted edits in the fork") } else { Mark::None }),
+            (Tab::Files, "Files changed", Some(files as usize), if show_local { Mark::Dot(theme::warning(), "Unsaved edits in the fork") } else { Mark::None }),
             (Tab::Activity, "Conversation", None, if thread.as_ref().is_some_and(|t| t.busy()) { Mark::Busy("The agent is working") } else { Mark::None }),
             (Tab::Output, "Loop output", None, if shell.fork_loop_runs(&project.name, f) { Mark::Busy("The loop is running") } else { Mark::None }),
         ],
@@ -3947,7 +3947,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                     })
                 })
                 .when(dirty, |d| {
-                    d.child(notice(Tone::Warn, "This fork has uncommitted changes", FORK_EDITS).items_center().when(
+                    d.child(notice(Tone::Warn, "This fork has unsaved edits", FORK_EDITS).items_center().when(
                         show_local,
                         |d| {
                             d.child(
@@ -4295,9 +4295,9 @@ fn commit_known(w: &World, project: &Project, sha: &str) -> (Option<String>, Opt
 
 fn branch_summary(w: &World, project: &Project, b: &Branch) -> String {
     if b.upstream.is_empty() {
-        "Local branch".to_string()
+        "Not published yet".to_string()
     } else if b.ahead.is_empty() {
-        format!("Tracking {}", b.upstream)
+        "Everything is on the remote".to_string()
     } else {
         // Everything the push decision needs, on one line.
         let tasks: std::collections::HashSet<&str> = b
@@ -4308,7 +4308,7 @@ fn branch_summary(w: &World, project: &Project, b: &Branch) -> String {
             .map(|c| c.task.as_str())
             .collect();
         let mut said =
-            format!("{} {} not on {} yet", b.ahead.len(), if b.ahead.len() == 1 { "commit is" } else { "commits are" }, b.upstream);
+            format!("{} {} not on the remote yet", b.ahead.len(), if b.ahead.len() == 1 { "commit is" } else { "commits are" });
         if !tasks.is_empty() {
             said.push_str(&format!(" · {} {}", tasks.len(), if tasks.len() == 1 { "task" } else { "tasks" }));
         }
@@ -4382,7 +4382,7 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
     let held = if busy {
         Some("Another command is running. Wait for it to finish.")
     } else if shell.pulling.contains(&project.name) {
-        Some("Fetch and rebase is running here. Wait for it to finish.")
+        Some("An update from the remote is running here. Wait for it to finish.")
     } else if b.upstream.is_empty() {
         Some("This branch is not on the remote yet. Choose Push in a terminal from the menu beside this button to publish it.")
     } else if b.ahead.is_empty() {
@@ -4472,11 +4472,11 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
                 })
                 .children(uncommit::menu_entry(shell, project, cx))
                 .child(
-                    menu_row("push-fetch", None, "Fetch".into(), None, false)
+                    menu_row("push-fetch", None, "Check the remote".into(), None, false)
                         .on_click(cx.listener(move |this, _, _, cx| this.sync_branch(&fetch, false, cx))),
                 )
                 .child(
-                    menu_row("push-pull", None, "Pull".into(), Some("fast-forward only".into()), false)
+                    menu_row("push-pull", None, "Get the latest".into(), Some("if nothing conflicts".into()), false)
                         .on_click(cx.listener(move |this, _, _, cx| this.sync_branch(&pull, true, cx))),
                 )
                 .child(div().my(px(4.)).h(px(1.)).flex_none().bg(theme::rule()))
@@ -4635,7 +4635,7 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
         } else if worktree {
             ("check-circle", "No commits to merge", "")
         } else if b.upstream.is_empty() {
-            ("branch", "No upstream branch", "Set an upstream in Git to compare commits.")
+            ("branch", "Not published yet", "This branch is not on the remote yet.")
         } else {
             ("check-circle", "Nothing to push", "New local commits will appear here.")
         };
@@ -5370,7 +5370,7 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
                                 .gap(px(8.))
                                 .child(if let Some(pr) = published.filter(|_| standing == "Ready to merge") {
                                     match pr.state {
-                                        PrState::Open if pr.diverged => status("Branches differ", theme::warning()),
+                                        PrState::Open if pr.diverged => status("Versions differ", theme::warning()),
                                         PrState::Open if pr.count > 0 => status("PR updated", theme::attention()),
                                         _ => pr.state.badge(Some(pr.link.number())),
                                     }
@@ -5454,7 +5454,7 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
                     d.child(if pushable.iter().any(|p| shell.running_on(OpKind::Push, p)) {
                         ButtonSize::SMALL.busy("push-all", push_busy(shell))
                     } else if pushable.iter().any(|p| shell.pulling.contains(p)) {
-                        ButtonSize::SMALL.idle("push-all", label, "Fetch and rebase is running. Wait for it to finish.")
+                        ButtonSize::SMALL.idle("push-all", label, "An update from the remote is running. Wait for it to finish.")
                     } else if shell.op_running() {
                         ButtonSize::SMALL.idle("push-all", label, "Another command is running. Wait for it to finish.")
                     } else if shell.confirm_push.as_ref().is_some_and(|(p, _)| p.len() > 1) {
@@ -5606,14 +5606,14 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
     if !commits.is_empty() {
         // The same Small button as "Sign and push all" above, with the same busy and waiting forms.
         let sync = if shell.pulling.iter().any(|n| shell.scope.has_project(n)) {
-            ButtonSize::SMALL.busy("shipped-sync", "Fetching and rebasing…")
+            ButtonSize::SMALL.busy("shipped-sync", "Updating from the remote…")
         } else if shell.op.as_ref().is_some_and(|op| matches!(op.kind, OpKind::Push | OpKind::Sign)) && shell.op_running() {
-            ButtonSize::SMALL.idle("shipped-sync", "Fetch and rebase", "A push is running. Wait for it to finish.")
+            ButtonSize::SMALL.idle("shipped-sync", "Update from the remote", "A push is running. Wait for it to finish.")
         } else if shell.confirm_sync {
-            ButtonSize::SMALL.idle("shipped-sync", "Fetch and rebase", CONFIRM_BELOW)
+            ButtonSize::SMALL.idle("shipped-sync", "Update from the remote", CONFIRM_BELOW)
         } else {
             ButtonSize::SMALL
-                .button("shipped-sync", "Fetch and rebase", false)
+                .button("shipped-sync", "Update from the remote", false)
                 .tooltip(tip(
                     "Fetches each project shown here that follows a remote and rebases its branch onto the remote, all at once. A project whose loop is running is skipped.",
                 ))
@@ -5635,13 +5635,13 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
                     .child(
                         confirm_card(
                             Tone::Info,
-                            format!("Fetch and rebase {} projects?", named.len()),
-                            div().child(format!("Each branch moves onto its remote: {}.", crate::setup::list(&named))),
+                            format!("Update {} projects from the remote?", named.len()),
+                            div().child(format!("Each branch gets the latest from its remote: {}.", crate::setup::list(&named))),
                             ButtonSize::SMALL.button("sync-cancel", "Cancel", false).track_focus(&shell.confirm_focus).on_click(cx.listener(|this, _, _, cx| {
                                 this.confirm_sync = false;
                                 cx.notify();
                             })),
-                            ButtonSize::SMALL.button("sync-go", "Fetch and rebase", true).on_click(cx.listener(|this, _, _, cx| this.fetch_and_rebase(cx))),
+                            ButtonSize::SMALL.button("sync-go", "Update from the remote", true).on_click(cx.listener(|this, _, _, cx| this.fetch_and_rebase(cx))),
                         ),
                     )
                     .into_any_element(),
@@ -6278,10 +6278,10 @@ mod layout_tests {
         let files = ["a.rs", "b.rs", "c.rs"].map(String::from);
         let (title, detail) = refusal_words("atlas-api", &files, false);
         assert_eq!(title, "Merge paused: 3 files changed in atlas-api");
-        assert_eq!(detail, "a.rs, b.rs and 1 more have edits that are not committed. Commit or discard them, then merge again.");
+        assert_eq!(detail, "a.rs, b.rs and 1 more have edits that are not saved. Save or discard them, then merge again.");
         let (title, detail) = refusal_words("atlas-api", &[], true);
-        assert_eq!(title, "Merge paused: atlas-api has uncommitted edits");
-        assert!(detail.starts_with("The project folder has edits that are not committed.") && detail.contains("A loop works"));
+        assert_eq!(title, "Merge paused: atlas-api has unsaved edits");
+        assert!(detail.starts_with("The project folder has edits that are not saved.") && detail.contains("A loop works"));
         assert_eq!(refusal_words("p", &files[..1], false).0, "Merge paused: 1 file changed in p");
         assert!(!format!("{:?}", refusal_words("p", &files, true)).contains("stash"));
         let failed = Check { exit: Some(2), ms: Some(14_000), ..Default::default() };

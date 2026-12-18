@@ -5201,9 +5201,9 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     let conflict = model::Fork { state: "conflict".into(), ..model::Fork::default() };
     let isolated = model::Fork { isolated: true, ..conflict.clone() };
     check(
-        "a conflicting fork's hold names the rebase, and an isolated fork's does not",
-        conflict.merge_hold().is_some_and(|why| why.contains("Rebase the fork"))
-            && isolated.merge_hold().is_some_and(|why| !why.contains("Rebase")),
+        "a conflicting fork's hold names the update, and an isolated fork's does not",
+        conflict.merge_hold().is_some_and(|why| why.contains("Update it to the latest"))
+            && isolated.merge_hold().is_some_and(|why| !why.contains("Update")),
     );
     // Fix with the agent hands a failed check to the fork's loop, which starts on it. Ask why puts a
     // stopped loop's last words in the fork's conversation and opens it. Forks of their own: the

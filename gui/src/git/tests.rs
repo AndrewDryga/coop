@@ -299,7 +299,7 @@ fn no_app_git_runs_a_program_the_repository_names() {
     assert!(s.dir.join("wt").exists());
 
     // Fetch, Pull and Push, as the push menu runs them, and a rebase that replays a commit.
-    assert_eq!(crate::live::fetch_or_pull(&path, "work", false), Ok("Fetched.".to_string()));
+    assert_eq!(crate::live::fetch_or_pull(&path, "work", false), Ok("Checked the remote.".to_string()));
     s.ok(&work, &["checkout", "-q", "--", "a.txt"]);
     assert_eq!(crate::live::pull_rebase(&path), Ok(()));
     assert_eq!(s.ok(&work, &["log", "-2", "--format=%s"]), "Mine\nSecond");
@@ -312,7 +312,7 @@ fn no_app_git_runs_a_program_the_repository_names() {
     s.ok(&other, &["add", "d.txt"]);
     s.ok(&other, &["commit", "-q", "-m", "Later"]);
     s.ok(&other, &["push", "-q", "origin", "HEAD:main"]);
-    assert_eq!(crate::live::fetch_or_pull(&path, "work", true), Ok("Pulled.".to_string()));
+    assert_eq!(crate::live::fetch_or_pull(&path, "work", true), Ok("Got the latest.".to_string()));
 
     // A rebase that stops on a conflict, under a merge driver, is undone.
     std::fs::write(other.join("a.txt"), "theirs\n").unwrap();
@@ -649,7 +649,7 @@ fn a_command_reaches_no_remote_on_this_mac() {
     s.ok(&other, &["push", "-q", "origin", "HEAD:main"]);
     s.ok(&work, &["reset", "-q", "--hard", "origin/main~1"]);
     let logs = snapshot(&work.join(".git/logs"));
-    assert_eq!(crate::live::fetch_or_pull(&path, "work", true), Ok("Pulled.".to_string()));
+    assert_eq!(crate::live::fetch_or_pull(&path, "work", true), Ok("Got the latest.".to_string()));
     assert_eq!(s.ok(&work, &["rev-parse", "HEAD"]), s.ok(&other, &["rev-parse", "HEAD"]));
     assert_eq!(snapshot(&work.join(".git/logs")), logs, "a command wrote the real reflogs");
 }
@@ -752,7 +752,7 @@ fn the_checkout_s_own_layout_and_remotes_hold() {
     std::fs::remove_dir_all(work.join(".git/logs")).unwrap();
     let _ = std::fs::remove_file(work.join(".git/FETCH_HEAD"));
     let path = work.to_string_lossy().into_owned();
-    assert_eq!(crate::live::fetch_or_pull(&path, "work", true), Ok("Pulled.".to_string()));
+    assert_eq!(crate::live::fetch_or_pull(&path, "work", true), Ok("Got the latest.".to_string()));
     assert!(work.join("a/w").exists() && !work.join("b").exists(), "the pull filled in the sparse checkout");
     assert_eq!(s.ok(&work, &["rev-parse", "HEAD"]), s.ok(&other, &["rev-parse", "HEAD"]));
     assert!(work.join(".git/FETCH_HEAD").is_file() && work.join(".git/ORIG_HEAD").is_file());
@@ -769,7 +769,7 @@ fn the_checkout_s_own_layout_and_remotes_hold() {
 
     s.ok(&work, &["remote", "set-url", "origin", "nowhere:origin.git"]);
     s.ok(&work, &["config", &format!("url.ssh://localhost{}/.insteadOf", s.dir.display()), "nowhere:"]);
-    assert_eq!(crate::live::fetch_or_pull(&path, "work", false), Ok("Fetched.".to_string()));
+    assert_eq!(crate::live::fetch_or_pull(&path, "work", false), Ok("Checked the remote.".to_string()));
 
     // What would write the repository's config in a view, where it is lost, is refused.
     for argv in [&["git", "push", "-u", "origin", "HEAD"][..], &["git", "worktree", "add", "../wt"], &["git", "config", "a.b", "c"]] {

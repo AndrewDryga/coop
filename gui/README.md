@@ -740,7 +740,7 @@ local fork on the left. Click the PR title or number on the right to open
 it on GitHub. The icons beside the link show PR status and GitHub Actions.
 The repository and base branch appear below. Hover there to see the source
 branch too. The Actions result follows the remote commit even when
-your fork has newer changes. The actions menu offers **Merge locally…**.
+your fork has newer changes. The actions menu offers **Merge on this Mac…**.
 Discarding the local fork leaves the PR and its branch on GitHub.
 
 If you closed a PR without merging it, choose **Reopen PR…** in the fork header.
@@ -764,10 +764,10 @@ Coop reads the fork and checks GitHub. Returning to the same fork within
 30 seconds can reuse the result if the commit is unchanged.
 Coop checks GitHub about every 30 seconds and when you return to the
 window after a few seconds away. When the PR branch is ahead,
-**Pull 2 commits** becomes the primary action and shows the incoming count.
-Commit or discard any fork edits first.
+**Get the latest 2 commits** becomes the primary action and shows the incoming count.
+Save or discard any fork edits first.
 
-Pull updates only the idle fork. Review the new commits before merging.
+Get the latest updates only the idle fork. Review the new commits before merging.
 Coop can fast-forward a linear history. Diverged branches, merge commits,
 submodule updates and Git LFS changes need manual handling.
 
@@ -915,10 +915,10 @@ The tab lists what a fork goes through before it lands, and how each stands:
 
 | Check | Where it comes from |
 | --- | --- |
-| Rebase onto your branch | The last **Run checks** or merge from this window, else the fork's last check run |
+| Fits on the latest <branch> | The last **Run checks** or merge from this window, else the fork's last check run |
 | Each project check | The same run, one line per check with its name, command and result. Before any run, the fork's `last_checks` from `coop status --json`, else the project's `checks.list` |
 | Changes that need your review | What `coop fork review` flags in the change |
-| Uncommitted work | `coop fork ls` |
+| Unsaved edits in this fork | `coop fork ls` |
 
 A `gate:` that names its checks (`lint: make lint`) gets one line per name. A one-command `gate:`
 gets one line, "Project checks". A project with no `gate:` shows that line as a caution with
@@ -990,14 +990,15 @@ keeps the newest 1 MB, so after a restart an older step shows its title alone.
 - **Merge**, **Sign** and **Sign and push**, on the Review page, as described above. A push runs
   with `GIT_TERMINAL_PROMPT=0`, so Git fails and says why where it would have asked for a
   password. For an interactive retry, choose **Push in a terminal** from the push menu.
-- **Fetch** and **Pull**, in the push menu, run `git fetch` and `git pull --ff-only`. Pull only
-  moves the branch forward: it never merges or rebases. Like **Fetch and rebase**, neither asks
+- **Check the remote** and **Get the latest**, in the push menu, run `git fetch` and `git pull --ff-only`.
+  Get the latest only moves the branch forward: it never merges or rebases. Like **Update from the
+  remote**, neither asks
   for a password or a passphrase: no terminal, no password program, and ssh in batch mode, so Git
   fails instead. Your own ssh command (`GIT_SSH_COMMAND`, or `core.sshCommand` in your global Git
   config) and your credential helper still run; one set in the repository's own config does not
   (see below). A transfer that stalls gives up, and any run is stopped after five
   minutes. A failure reads as one line with Git's reason, and the toast's copy button adds the
-  last 64 KB that Git printed. A **Fetch and rebase** that stops on a conflict is undone, so the
+  last 64 KB that Git printed. An **Update from the remote** that stops on a conflict is undone, so the
   checkout is left as it was; rebase in a terminal to resolve it.
 - **Reopen**, offered by a project's agent, runs `coop tasks reopen` with your feedback. When more
   than one commit carries the task's `Coop-Task` trailer, coop refuses with exit code 3, and the

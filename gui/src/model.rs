@@ -403,7 +403,7 @@ impl Fork {
     pub fn merge_hold(&self) -> Option<&'static str> {
         match self.state.as_str() {
             "conflict" if self.isolated => Some("Resolve the conflict with the project branch before merging."),
-            "conflict" => Some("This fork conflicts with the project branch. Rebase the fork first: the rebased work is reviewed again."),
+            "conflict" => Some("This fork conflicts with newer work on the project branch. Update it to the latest first: the updated work is reviewed again."),
             "changed" if !self.drift_line.is_empty() && !self.drift_reviewable() => {
                 Some("The fork changed after review, and another review cannot take it. coop's next step is under the fork's name.")
             }
@@ -1679,6 +1679,20 @@ pub struct Account {
 /// What every page calls an account whose sign-in was lost: Accounts, Overview, Needs you and
 /// the sidebar say this one wording.
 pub const SIGNED_OUT: &str = "Signed out";
+
+/// Edits in a folder that no commit holds yet, on the pages used every day: the Review page's
+/// fork checks, notices and merge refusals say these words. The diff tools keep "Uncommitted".
+pub const UNSAVED_EDITS: &str = "Unsaved edits";
+
+/// The Checks row that tries a fork's commits on the latest project branch, and its output tab.
+pub fn fits_on(into: &str) -> String {
+    format!("Fits on the latest {into}")
+}
+
+/// The action that brings a fork in conflict up to date: the agent rebases it and reviews it.
+pub fn update_to(into: &str) -> String {
+    format!("Update to the latest {into}")
+}
 
 /// The project setting that lets a box reach the project's own services: the Network panel's
 /// checkbox and the sentence that points to it say these words.

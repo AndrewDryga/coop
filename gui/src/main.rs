@@ -1024,7 +1024,7 @@ fn main() {
                     // The open fork's pull request panel while its preview is prepared.
                     ("pr-preview", _) => shell.stage_pr_preview(cx),
                     ("fork-edits", _) => shell.show_fork_edits(true, cx),
-                    // Fetch and rebase, as Shipped's header presses it. It pulls for real in every
+                    // Update from the remote, as Shipped's header presses it. It pulls for real in every
                     // project in view, so give it scratch projects.
                     ("pull", _) => shell.fetch_and_rebase(cx),
                     // The Review list scrolled to its end, where older commits are read next.

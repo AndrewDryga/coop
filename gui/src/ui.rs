@@ -1151,12 +1151,12 @@ pub struct Shell {
     /// The projects a push was asked for and waits for its second press,
     /// and whether it was asked for every branch on the page.
     pub confirm_push: Option<(Vec<String>, bool)>,
-    /// Fetch and rebase waits for its second press: it would rebase more than one project.
+    /// Update from the remote waits for its second press: it would rebase more than one project.
     pub confirm_sync: bool,
     /// The project and fork of the merge that just finished here. Its branch says so and offers
     /// the push until the person pushes, presses Later or opens something else.
     pub just_merged: Option<(String, String)>,
-    /// The projects Fetch and rebase is pulling now. Its button says so until their pulls end.
+    /// The projects Update from the remote is pulling now. Its button says so until their pulls end.
     pub pulling: Vec<String>,
     /// The last check or merge run on each fork, by (simulated, project, fork).
     pub check_runs: HashMap<(bool, String, String), Arc<Op>>,
@@ -10575,7 +10575,7 @@ impl Shell {
         self.start_op(OpKind::Push, cx);
     }
 
-    /// The projects Fetch and rebase runs in: shown here, not pulling already, and following a
+    /// The projects Update from the remote runs in: shown here, not pulling already, and following a
     /// remote. A project whose loop runs is skipped.
     pub fn rebases(&self, p: &Project) -> bool {
         self.scope.has_project(&p.name)
@@ -10584,7 +10584,7 @@ impl Shell {
             && (self.mode == Mode::Demo || std::path::Path::new(&p.path).is_dir())
     }
 
-    /// Fetch and rebase: at once for one project, after the card that lists them for more.
+    /// Update from the remote: at once for one project, after the card that lists them for more.
     pub fn ask_sync(&mut self, cx: &mut Context<Self>) {
         let several = {
             let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
@@ -10613,7 +10613,7 @@ impl Shell {
 
     /// `sync_branch` in a folder. The `pull=` and `fetch=` shot hooks run it on a scratch clone.
     pub fn sync_branch_in(&mut self, dir: String, project: String, pull: bool, cx: &mut Context<Self>) {
-        self.say(if pull { "Pulling…" } else { "Fetching…" }, cx);
+        self.say(if pull { "Getting the latest…" } else { "Checking the remote…" }, cx);
         let shared = self.live.clone();
         cx.spawn(async move |this, cx| {
             let at = dir.clone();
@@ -10634,7 +10634,7 @@ impl Shell {
     pub fn fetch_and_rebase(&mut self, cx: &mut Context<Self>) {
         // A push signs and moves the branch a rebase moves, so one waits for the other.
         if self.op.as_ref().is_some_and(|op| matches!(op.kind, OpKind::Push | OpKind::Sign)) && self.op_running() {
-            return self.say("A push is running. Fetch and rebase once it has finished.", cx);
+            return self.say("A push is running. Update from the remote once it has finished.", cx);
         }
         self.confirm_sync = false;
         let demo = self.mode == Mode::Demo;
@@ -10674,7 +10674,7 @@ impl Shell {
                 cx.background_executor().timer(Duration::from_millis(2500)).await;
                 let _ = this.update(cx, |this, cx| {
                     this.pulling.retain(|n| !names.contains(n));
-                    this.say("Simulated: fetched and rebased", cx)
+                    this.say("Simulated: updated from the remote", cx)
                 });
             })
             .detach();
@@ -10706,7 +10706,7 @@ impl Shell {
                 let done: Vec<String> = pulled.iter().filter(|(_, r)| r.is_ok()).map(|((_, name), _)| name.clone()).collect();
                 let mut said: Vec<String> = Vec::new();
                 if !done.is_empty() {
-                    said.push(format!("Fetched and rebased {}.", crate::setup::list_few(&done)));
+                    said.push(format!("Updated {} from the remote.", crate::setup::list_few(&done)));
                 }
                 let failures: Vec<(String, String, String)> = pulled
                     .iter()
@@ -10717,10 +10717,10 @@ impl Shell {
                 // Up to three failures each say why; past that the line counts them, and the copy
                 // button holds every reason and output.
                 if failures.len() <= 3 {
-                    said.extend(failures.iter().map(|(name, why, _)| format!("Could not rebase {name}: {why}.")));
+                    said.extend(failures.iter().map(|(name, why, _)| format!("Could not update {name}: {why}.")));
                 } else {
                     let names: Vec<String> = failures.iter().map(|(name, _, _)| name.clone()).collect();
-                    said.push(format!("Could not rebase {}.", crate::setup::list_few(&names)));
+                    said.push(format!("Could not update {}.", crate::setup::list_few(&names)));
                 }
                 let failed = pulled.iter().find_map(|((dir, _), r)| r.as_ref().err().map(|(_, all)| (dir.clone(), all.clone())));
                 said.extend(skipped);
@@ -16989,7 +16989,7 @@ fn worktree_tree(projects: &[Project]) -> (Vec<Option<usize>>, Vec<Vec<usize>>) 
     (main_of, under)
 }
 
-/// What Fetch and rebase's toast leaves out when it counts projects instead of naming them: each
+/// What Update from the remote's toast leaves out when it counts projects instead of naming them: each
 /// failure's reason and output, and every skipped project. None when the line names them all.
 fn pull_report(failures: &[(String, String, String)], skipped: &[String]) -> Option<String> {
     if failures.len() <= 3 && skipped.len() <= 3 {

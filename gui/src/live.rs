@@ -130,7 +130,7 @@ pub fn pull_rebase(dir: &str) -> Result<(), (String, String)> {
 /// worked, else the toast's one line and all that git printed.
 pub fn fetch_or_pull(dir: &str, project: &str, pull: bool) -> Result<String, (String, String)> {
     let (args, verb, done): (&[&str], _, _) =
-        if pull { (&["pull", "--ff-only"], "pull", "Pulled.") } else { (&["fetch"], "fetch", "Fetched.") };
+        if pull { (&["pull", "--ff-only"], "get the latest for", "Got the latest.") } else { (&["fetch"], "check the remote for", "Checked the remote.") };
     remote_git(dir, args)
         .map(|()| done.to_string())
         .map_err(|(why, all)| (format!("Could not {verb} {project}: {}.", why.trim_end_matches('.')), all))
@@ -6925,7 +6925,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Fetch and rebase moves a branch to its remote, and a branch whose remote branch was
+    /// Update from the remote moves a branch to its remote, and a branch whose remote branch was
     /// deleted says so.
     #[test]
     fn a_pull_rebases_onto_the_remote_and_names_a_deleted_remote_branch() {
@@ -6967,7 +6967,7 @@ mod tests {
         git(&["-C", "other", "commit", "-q", "--allow-empty", "-m", "Second"]);
         git(&["-C", "other", "push", "-q", "origin", "HEAD:main"]);
         let work = dir.join("work").to_string_lossy().into_owned();
-        assert_eq!(fetch_or_pull(&work, "infra", true), Ok("Pulled.".to_string()));
+        assert_eq!(fetch_or_pull(&work, "infra", true), Ok("Got the latest.".to_string()));
         assert_eq!(git(&["-C", "work", "log", "-1", "--format=%s"]), "Second");
 
         // A branch that has gone its own way is not merged or rebased.
@@ -6975,19 +6975,19 @@ mod tests {
         git(&["-C", "other", "commit", "-q", "--allow-empty", "-m", "Theirs"]);
         git(&["-C", "other", "push", "-q", "origin", "HEAD:main"]);
         let (said, _) = fetch_or_pull(&work, "infra", true).unwrap_err();
-        assert!(said.starts_with("Could not pull infra: ") && !said.contains('\n'), "{said}");
+        assert!(said.starts_with("Could not get the latest for infra: ") && !said.contains('\n'), "{said}");
         assert_eq!(git(&["-C", "work", "log", "-1", "--format=%s"]), "Mine");
 
         git(&["-C", "work", "checkout", "-q", "-b", "deploy/x"]);
         git(&["-C", "work", "push", "-q", "-u", "origin", "deploy/x"]);
         git(&["-C", "other", "push", "-q", "origin", "--delete", "deploy/x"]);
         let (said, all) = fetch_or_pull(&work, "infra", true).unwrap_err();
-        assert_eq!(said, "Could not pull infra: the remote no longer has deploy/x.");
+        assert_eq!(said, "Could not get the latest for infra: the remote no longer has deploy/x.");
         assert!(all.contains("no such ref was fetched"), "{all}");
 
         git(&["-C", "work", "remote", "set-url", "origin", &dir.join("gone.git").to_string_lossy()]);
         let (said, all) = fetch_or_pull(&work, "infra", false).unwrap_err();
-        assert!(said.starts_with("Could not fetch infra: ") && said.contains("gone.git") && !said.contains('\n'), "{said}");
+        assert!(said.starts_with("Could not check the remote for infra: ") && said.contains("gone.git") && !said.contains('\n'), "{said}");
         assert!(all.contains("Could not read from remote repository"), "{all}");
 
         // A remote that never answers is stopped at the time limit, with what it started: its
@@ -7010,7 +7010,7 @@ mod tests {
         git(&["-C", "work", "remote", "set-url", "origin", &dir.join("origin.git").to_string_lossy()]);
         git(&["-C", "work", "checkout", "-q", "-B", "behind", "origin/main~1"]);
         git(&["-C", "work", "branch", "-q", "--set-upstream-to=origin/main"]);
-        assert_eq!(fetch_or_pull(&work, "infra", true), Ok("Pulled.".to_string()));
+        assert_eq!(fetch_or_pull(&work, "infra", true), Ok("Got the latest.".to_string()));
         assert!(!dir.join("hooked").exists(), "the checkout's post-merge hook ran");
         let _ = std::fs::remove_dir_all(&dir);
     }
