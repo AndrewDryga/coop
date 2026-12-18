@@ -4442,7 +4442,8 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     let finished = |text: &str| text.lines().rev().skip(1).map(str::to_string).collect::<Vec<_>>();
     let steps_shown = expected.as_ref().is_some_and(|e| e.lines().count() >= 4)
         && card.as_ref().zip(expected.as_ref()).is_some_and(|(c, e)| c.0.lines().count() == e.lines().count() && finished(&c.0) == finished(e))
-        && card.as_ref().zip(line).is_some_and(|(c, l)| c.1 == l);
+        // The line narrows or widens as the running step's seconds change: the card sits on it.
+        && card.as_ref().zip(line).is_some_and(|(c, l)| c.1.contains(&l.center()));
     check("Tab on a conversation's Startup line shows every startup step with its time beside it", reached && steps_shown);
     if !(reached && steps_shown) {
         println!("      reached {reached}, card {card:?}, expected {expected:?}, line {line:?}");
