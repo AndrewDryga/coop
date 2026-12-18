@@ -149,6 +149,13 @@ fn reached(w: &World, scope: &Scope, sources: &[usize]) -> Vec<Reached> {
     out
 }
 
+/// The blocked panel's count: one project's attempts at `host` among the runs the page shows,
+/// counted as the map's row and the strip count them, however many runs the project has.
+pub(crate) fn blocked_attempts(w: &World, scope: &Scope, project: &str, host: &str) -> usize {
+    let sources = w.sources_in(scope);
+    Refusals::attempts_at(sources.iter().filter_map(|&i| w.net.sources.get(i)).filter(|s| s.project == project), host)
+}
+
 /// The map's Blocked group: each host and the attempts its row shows.
 #[cfg(test)]
 pub(crate) fn blocked_rows(w: &World, scope: &Scope) -> Vec<(String, u32)> {
@@ -1904,16 +1911,17 @@ pub fn blocked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
                     .child(fact("Checkout", checkout, false))
                     .when_some(dir.clone(), |d, dir| d.child(fact("Folder", crate::onboard::tilde(std::path::Path::new(&dir)), true)))
                     .when(!b.run_id.is_empty(), |d| d.child(fact("Run", b.run_id.clone(), true)))
-                    .child(fact("Request", asked, false)),
+                    .child(fact("Request", asked, false))
+                    // The number the map's row and the strip show, over all of the project's runs on
+                    // the page; coop's own counts cover only the one run it read.
+                    .child(fact("Attempts", blocked_attempts(w, &shell.scope, &project, &host).to_string(), false)),
             );
+            // Several causes keep coop's split of the run it read, said to be that run's.
+            let split = b.causes.len() > 1;
             body = body.child(div().mt(px(16.)).flex().flex_col().gap(px(8.)).children(b.causes.iter().map(|&(count, ref why)| {
-                let count = if w.demo { crate::demo::attempts(&w.net, &project, &host) } else { count };
-                div().flex().items_start().gap(px(8.)).child(div().flex_1().child(said(why.clone(), theme::body()))).child(
-                    num(if count == 1 { "1 attempt".to_string() } else { format!("{count} attempts") })
-                        .flex_none()
-                        .text_size(px(12.))
-                        .text_color(theme::muted()),
-                )
+                div().flex().items_start().gap(px(8.)).child(div().flex_1().child(said(why.clone(), theme::body()))).when(split, |d| {
+                    d.child(num(format!("{count} in this run")).flex_none().text_size(px(12.)).text_color(theme::muted()))
+                })
             })));
             let head = |text: String| {
                 div().mt(px(22.)).text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::muted()).child(text)
@@ -2490,6 +2498,32 @@ mod tests {
         let ports: Vec<_> = rows.iter().map(|r| (r.dest.port, r.unused, r.pending)).collect();
         assert_eq!(ports, [(443, false, false), (8443, true, true)]);
         assert_eq!(endpoint("::1", 8443), "[::1]:8443");
+    }
+
+    /// A project with two runs that were both refused one host: the map's row, the strip and the
+    /// panel that row opens show the same total, not one run's.
+    #[test]
+    fn the_blocked_panel_counts_every_run_the_map_counts() {
+        use crate::model::Refused;
+        let refused = |n: usize| Refusals { events: (0..n).map(|_| Refused { host: "pypi.org".into(), ..Default::default() }).collect(), ..Default::default() };
+        let run = |id: &str, n: usize| NetSource { project: "api".into(), run: id.into(), record: id.into(), refusals: refused(n), ..Default::default() };
+        let net = Net {
+            sources: vec![run("r1", 3), run("r2", 4), NetSource { project: "web".into(), run: "r3".into(), refusals: refused(5), ..Default::default() }],
+            dests: vec![reached_host("pypi.org", Verdict::Blocked, false).dest],
+            links: (0..3).map(|src| Link { src, dst: 0, conns: 1, ..Default::default() }).collect(),
+            ..Default::default()
+        };
+        let w = World { projects: vec![project("api", "", &[], &[]), project("web", "", &[], &[])], net, ..Default::default() };
+        let scope = Scope { project: Some("api".into()), ..Default::default() };
+        let map = blocked_rows(&w, &scope);
+        let strip = w.network_counts(&scope, &w.sources_in(&scope)).attempts;
+        let panel = blocked_attempts(&w, &scope, "api", "pypi.org");
+        assert_eq!(map, [("pypi.org".to_string(), 7)]);
+        assert_eq!(strip, crate::model::fmt_count(7));
+        assert_eq!(panel, 7, "both runs, not the one coop read");
+        // One run picked on the page: all three count that run alone.
+        let one = Scope { run: Some("r2".into()), ..scope };
+        assert_eq!((blocked_rows(&w, &one)[0].1, blocked_attempts(&w, &one, "api", "pypi.org")), (4, 4));
     }
 
     fn rule(host: &str, pending: bool) -> Rule {

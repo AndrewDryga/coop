@@ -3177,7 +3177,8 @@ fn blocked_counts_agree_on_the_strip_the_map_blocked_activity_and_the_panel() {
         for (host, n) in &by_host {
             assert_eq!(map.iter().find(|(h, _)| h == host).map(|r| r.1 as usize), Some(*n), "{host}");
             if let Some(project) = &scope.project {
-                // The blocked panel's count in the demo.
+                // The blocked panel's count, and the Needs you item's.
+                assert_eq!(network::blocked_attempts(&w, &scope, project, host), *n, "{host}");
                 assert_eq!(attempts(&w.net, project, host), *n as u64, "{host}");
             }
         }
