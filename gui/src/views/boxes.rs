@@ -147,7 +147,7 @@ fn box_mark(key: &str, state: ServiceState) -> gpui::Stateful<Div> {
     let (mark, word) = match state {
         Running => (dot().bg(theme::success()).into_any_element(), "Running"),
         Healthy | Reachable => (icon("check-circle", theme::ICON_XS, theme::success()).into_any_element(), "Ready"),
-        Starting => (icon("clock", theme::ICON_XS, theme::cyan()).into_any_element(), "Starting"),
+        Starting => (charts::pulse(theme::working(), 0.0).size(px(theme::ICON_XS)).into_any_element(), "Starting"),
         Unhealthy | Unreachable => (icon("x-circle", theme::ICON_XS, theme::danger()).into_any_element(), "Unhealthy"),
         Stopped => (dot().border_1().border_color(theme::muted()).into_any_element(), "Stopped"),
         Unknown => (dot().border_1().border_color(theme::muted()).into_any_element(), "Unknown"),
@@ -774,7 +774,7 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
         .id("boxes-cpu")
         .tooltip(tip("100% is one core"))
         .into_any_element(),
-        stat_tile("layers", "Memory", total(fmt_bytes(mem as f64)), split(&|b| b.mem as f64, &|v| fmt_bytes(v)), div())
+        stat_tile("chip", "Memory", total(fmt_bytes(mem as f64)), split(&|b| b.mem as f64, &|v| fmt_bytes(v)), div())
             .into_any_element(),
         stat_tile(
             "network",
@@ -1004,7 +1004,7 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
                         .text_color(theme::muted()),
                 )
                 .child(div().flex_1())
-                .child(icon(if open { "chevron-up" } else { "chevron-down" }, theme::ICON_MD, theme::muted()))
+                .child(icon(if open { "chevron-down" } else { "right" }, theme::ICON_MD, theme::muted()))
                 .into_any_element(),
         );
         if open {

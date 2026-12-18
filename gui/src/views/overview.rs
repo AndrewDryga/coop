@@ -29,7 +29,7 @@ pub fn facts(ix: usize, r: &Run) -> Div {
     let (at, color, meaning) = step_of(&r.step);
     let kind_icon = match r.kind {
         RunKind::Loop => "loop",
-        RunKind::Fork => "branch",
+        RunKind::Fork => "git-fork",
         RunKind::Editor => "editor",
         RunKind::Run | RunKind::Task => "boxes",
     };
@@ -427,8 +427,8 @@ pub fn legend(t: &Throughput) -> Div {
         .min_w_0()
         .overflow_hidden()
         .child(item(div().flex_none().size(px(theme::SPACE_6)).rounded_full().bg(theme::danger()).into_any_element(), "Blocked try".into()))
-        .child(item(icon("down", theme::ICON_SM, theme::cyan()).into_any_element(), format!("{} received", fmt_rate(rx as f64))))
-        .child(item(icon("up", theme::ICON_SM, theme::amber()).into_any_element(), format!("{} sent", fmt_rate(tx as f64))))
+        .child(item(icon("arrow-down-to-line", theme::ICON_SM, theme::cyan()).into_any_element(), format!("{} received", fmt_rate(rx as f64))))
+        .child(item(icon("arrow-up-from-line", theme::ICON_SM, theme::amber()).into_any_element(), format!("{} sent", fmt_rate(tx as f64))))
 }
 
 /// How long the window goes without input before Overview sums up what happened meanwhile.
@@ -555,8 +555,8 @@ fn away_panel(w: &World, scope: &Scope, since: std::time::SystemTime, cx: &mut C
         return None;
     }
     let lines = [
-        (away.done, "check-circle", "Tasks done", theme::success(), Page::Tasks),
-        (away.forks, "branch", "Forks ready to review", theme::attention(), Page::Review),
+        (away.done, "box-check", "Tasks done", theme::success(), Page::Tasks),
+        (away.forks, "git-fork", "Forks ready to review", theme::attention(), Page::Review),
         (away.failed, "x-circle", "Tasks that failed or stopped", theme::danger(), Page::Tasks),
         (away.needs, "inbox", "New items that need you", theme::attention(), Page::Needs),
     ];
@@ -707,7 +707,7 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
         .flex_col()
         .child(panel_head("Needs you", page_link("all-needs", all_of(need_rows, "Needs you"), Page::Needs, cx)))
         .children(if needs.is_empty() {
-            vec![empty_state("check-circle", "Nothing waits for you", "").into_any_element()]
+            vec![empty_state("inbox", "Nothing waits for you", "").into_any_element()]
         } else {
             // The first five of the list Needs you shows, in its order and grouping.
             super::needs::rows(shell, w, &super::needs::in_order(w, scope), 5, cx)

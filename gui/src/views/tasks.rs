@@ -743,8 +743,8 @@ fn sections(
             let mut steps: Vec<gpui::Stateful<Div>> = Vec::new();
             if inside && !said_at.is_empty() {
                 steps.push(step("talk-start", "chevrons-up", "The start of the conversation", before, cx));
-                steps.push(step("talk-prev", "chevron-up", "Your previous message, or an open question", before, cx));
-                steps.push(step("talk-next", "chevron-down", "Your next message, or an open question", !at_end, cx));
+                steps.push(step("talk-prev", "up", "Your previous message, or an open question", before, cx));
+                steps.push(step("talk-next", "down", "Your next message, or an open question", !at_end, cx));
                 steps.push(step("talk-end", "chevrons-down", "The newest message", !at_end, cx));
             }
             (!steps.is_empty())
@@ -1481,7 +1481,7 @@ fn screens_feed(
                             .text_size(px(theme::TEXT_SM))
                             .text_color(if new > 0 { theme::cyan() } else { theme::muted() })
                             .when(!shots.is_empty(), |d| {
-                                d.child(if new > 0 { icon("image", theme::ICON_SM, theme::cyan()) } else { icon("eye", theme::ICON_SM, opened_color()) })
+                                d.child(if new > 0 { icon("image", theme::ICON_SM, theme::cyan()) } else { icon("check", theme::ICON_SM, opened_color()) })
                             })
                             .child(seen_line),
                     )
@@ -1677,7 +1677,7 @@ fn draft_card(d: &DraftCard, labeled: bool, cx: &mut Context<Shell>) -> gpui::St
                 .items_start()
                 .gap(px(theme::SPACE_6))
                 .pr(px(theme::SPACE_16))
-                .when(d.priority == "high", |d| d.child(div().mt(px((19. - theme::ICON_SM) / 2.)).flex_none().child(icon("up", theme::ICON_SM, theme::text()))))
+                .when(d.priority == "high", |d| d.child(div().mt(px((19. - theme::ICON_SM) / 2.)).flex_none().child(icon("flame", theme::ICON_SM, theme::text()))))
                 .when(d.priority == "low", |d| d.child(div().mt(px((19. - theme::ICON_SM) / 2.)).flex_none().child(icon("down", theme::ICON_SM, theme::muted()))))
                 .child(
                     div()
@@ -1733,7 +1733,7 @@ fn draft_card(d: &DraftCard, labeled: bool, cx: &mut Context<Shell>) -> gpui::St
                     cx.stop_propagation();
                     this.ask_discard_draft(at, cx)
                 }))
-                .child(icon("x", theme::ICON_XS, theme::muted())),
+                .child(icon("trash", theme::ICON_XS, theme::muted())),
         )
 }
 
@@ -1908,7 +1908,7 @@ fn card(
                         .flex()
                         .items_start()
                         .gap(px(theme::SPACE_6))
-                        .when(t.more.priority == "high", |d| d.child(div().mt(px((19. - theme::ICON_SM) / 2.)).flex_none().child(icon("up", theme::ICON_SM, theme::text()))))
+                        .when(t.more.priority == "high", |d| d.child(div().mt(px((19. - theme::ICON_SM) / 2.)).flex_none().child(icon("flame", theme::ICON_SM, theme::text()))))
                         .when(t.more.priority == "low", |d| d.child(div().mt(px((19. - theme::ICON_SM) / 2.)).flex_none().child(icon("down", theme::ICON_SM, theme::muted()))))
                         .child(
                             div()
@@ -1942,7 +1942,7 @@ fn card(
                                 .gap(px(theme::SPACE_6))
                                 .min_w_0()
                                 .text_color(theme::muted())
-                                .child(icon(if t.more.waits_on.is_some() { "branch" } else { "clock" }, theme::ICON_SM, theme::muted()))
+                                .child(icon("clock", theme::ICON_SM, theme::muted()))
                                 .child(div().min_w_0().clipped(what)),
                         ),
                     )
@@ -4151,7 +4151,7 @@ pub fn artifacts(shell: &Shell, files: &[Artifact], cx: &mut Context<Shell>) -> 
                                             cx.stop_propagation();
                                             this.reveal(&show, cx);
                                         }))
-                                        .child(icon("folder", theme::ICON_SM, theme::body())),
+                                        .child(icon("external", theme::ICON_SM, theme::body())),
                                 ),
                         )
                         .child(
@@ -4293,7 +4293,7 @@ pub fn screenshots(
                         .items_center()
                         .justify_center()
                         .bg(opened_color())
-                        .child(icon("eye", theme::ICON_SM, theme::on_accent())),
+                        .child(icon("check", theme::ICON_SM, theme::on_accent())),
                 )
             })
     };
@@ -4433,7 +4433,7 @@ fn detail_extras(shell: &Shell, w: &World, p: &Project, t: &Task, cx: &mut Conte
                     .gap(px(theme::SPACE_8))
                     .text_size(px(theme::TEXT_BASE))
                     .on_click(cx.listener(move |this, _, _, cx| this.open_task(&name, &on, cx)))
-                    .child(icon("branch", theme::ICON_SM, theme::cyan()))
+                    .child(icon("clock", theme::ICON_SM, theme::cyan()))
                     .child(div().flex_none().text_color(theme::muted()).child("Waits for"))
                     .child(div().min_w_0().text_color(theme::cyan()).clipped(title)),
             )
@@ -4543,7 +4543,7 @@ fn delivery(shell: &Shell, w: &World, p: &Project, t: &Task, cx: &mut Context<Sh
             .when(!f.agent.is_empty(), |d| d.child(dot_sep()).child(div().clipped(f.agent.clone())))
             .when_some(f.updated_at, |d, at| d.child(dot_sep()).child(ago("change-fork-updated", at).flex_none()));
         rows.push(
-            change_row("change-fork".into(), "branch", color, format!("Fork {}", f.name), facts, f.added, f.removed)
+            change_row("change-fork".into(), "git-fork", color, format!("Fork {}", f.name), facts, f.added, f.removed)
                 .on_click(cx.listener(move |this, _, _, cx| this.open_fork(&project, &name, cx))),
         );
     }
@@ -4559,7 +4559,7 @@ fn delivery(shell: &Shell, w: &World, p: &Project, t: &Task, cx: &mut Context<Sh
             change_row(
                 SharedString::from(format!("change-commit-{i}")),
                 "commit",
-                theme::success(),
+                theme::muted(),
                 c.subject.clone(),
                 facts,
                 c.added,
@@ -6378,13 +6378,13 @@ fn rich_view(
                     let live = !taken && !closed && missing.is_none();
                     let glyph = match kind.as_str() {
                         "run" | "queue" | "group" => "play",
-                        "reopen" | "rework" => "loop",
-                        "answer" | "decide" => "check",
+                        "reopen" | "rework" => "retry",
+                        "answer" | "decide" => "question",
                         "stop" | "stop-queue" | "stop-box" => "power",
                         "task" => "plus",
                         "merge" => "merge",
-                        "approve" => "shield",
-                        "push" => "up",
+                        "approve" => "lock",
+                        "push" => "arrow-up-from-line",
                         "review" => "diff",
                         "screens" => "image",
                         "preview" => "eye",
@@ -6421,11 +6421,7 @@ fn rich_view(
                                 .child(icon(glyph, theme::ICON_SM, theme::danger()))
                         })
                         .when(live && !armed && opens, |d| {
-                            d.border_color(theme::border_control()).text_color(theme::text()).hover(|s| s.bg(theme::wash_hover())).child(icon(
-                                glyph,
-                                12.,
-                                theme::muted(),
-                            ))
+                            d.border_color(theme::border_control()).text_color(theme::text()).hover(|s| s.bg(theme::wash_hover())).child(icon(glyph, theme::ICON_SM, theme::muted()))
                         })
                         .when(live && !armed && !opens, |d| {
                             d.border_color(theme::tint_border(theme::attention()))
@@ -6986,7 +6982,7 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
                             .text_color(theme::muted())
                             .hover(|s| s.text_color(theme::body()))
                             .child(label)
-                            .child(icon(if opened { "chevron-up" } else { "chevron-down" }, theme::ICON_XS, theme::muted()))
+                            .child(icon(if opened { "chevron-down" } else { "right" }, theme::ICON_XS, theme::muted()))
                             .on_click(cx.listener(move |this, _, _, cx| this.toggle_steps(run_key, cx))),
                     );
                 }
@@ -7014,8 +7010,8 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
                                 .when(more, |d| {
                                     d.hover(|s| s.text_color(theme::body()))
                                         .child(div().pt(px(theme::SPACE_4)).flex_none().child(icon(
-                                            if shown { "chevron-up" } else { "chevron-down" },
-                                            11.,
+                                            if shown { "chevron-down" } else { "right" },
+                                            theme::ICON_XS,
                                             theme::faint(),
                                         )))
                                         .on_click(cx.listener(move |this, _, _, cx| this.toggle_steps(dkey, cx)))
@@ -7319,7 +7315,7 @@ fn activity(w: &World, p: &Project, t: &Task, log: &[String], talking: bool, cx:
         rows.push(("dot", theme::body(), clean(line), When::Never, None));
     }
     if let Some(c) = proof(w, &p.name, t) {
-        rows.push(("commit", theme::success(), format!("Committed {}", c.subject), When::At(c.at), Some(Opens::Commit(c.sha.clone()))));
+        rows.push(("commit", theme::muted(), format!("Committed {}", c.subject), When::At(c.at), Some(Opens::Commit(c.sha.clone()))));
     }
     let run = t.run(&p.name, &w.runs);
     let now = match t.state {
@@ -7337,9 +7333,9 @@ fn activity(w: &World, p: &Project, t: &Task, log: &[String], talking: bool, cx:
                 ),
             ),
             None if talking => ("bot", theme::working(), "The conversation's agent is working on it".to_string()),
-            None => ("clock", theme::muted(), "In progress, with no agent on it now".to_string()),
+            None => ("ring", theme::glyph_idle(), "In progress, with no agent on it now".to_string()),
         }),
-        TaskState::Done => Some(("check-circle", theme::success(), "Done".to_string())),
+        TaskState::Done => Some(("box-check", theme::success(), "Done".to_string())),
         TaskState::Todo => None,
     };
     if let Some((glyph, color, text)) = now {

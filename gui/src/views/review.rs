@@ -250,7 +250,7 @@ fn merged_note(shell: &Shell, project: &Project, b: &Branch, push: bool, held: O
         .bg(theme::raised())
         .border_1()
         .border_color(theme::rule())
-        .child(icon("check-circle", theme::ICON_MD, theme::success()))
+        .child(icon("merge", theme::ICON_MD, theme::success()))
         .child(div().flex_1().min_w_0().text_size(px(theme::TEXT_BASE)).text_color(theme::text()).child(merged_line(&b.name, push)))
         .when(push, |d| {
             d.child(
@@ -2169,7 +2169,7 @@ fn tasks_block(project: &Project, f: &Fork, cx: &mut Context<Shell>) -> Option<D
             _ => theme::cyan(),
         };
         let mark = match word {
-            "Reviewed" | "Done" => icon("check-circle", theme::ICON_MD, color).into_any_element(),
+            "Reviewed" | "Done" => icon("box-check", theme::ICON_MD, color).into_any_element(),
             "Blocked" => icon("ban", theme::ICON_MD, color).into_any_element(),
             "In review" => icon("eye", theme::ICON_MD, color).into_any_element(),
             "In progress" if f.running => charts::pulse(color, i as f32 * 0.4).size(px(theme::ICON_MD)).into_any_element(),
@@ -2208,11 +2208,7 @@ fn tasks_block(project: &Project, f: &Fork, cx: &mut Context<Shell>) -> Option<D
                             .flex()
                             .items_start()
                             .gap(px(theme::SPACE_8))
-                            .child(div().mt(px(theme::SPACE_2)).flex_none().child(icon(
-                                if *done { "box-check" } else { "box" },
-                                theme::ICON_SM,
-                                if *done { theme::success() } else { theme::glyph_idle() },
-                            )))
+                            .child(done_mark(*done).mt(px(theme::SPACE_2)))
                             .child(
                                 div().flex_1().min_w_0().text_color(if *done { theme::muted() } else { theme::body() }).child(text.clone()),
                             )
@@ -2911,16 +2907,16 @@ fn checks_tab(
 /// What happened to a fork: what this window did to it, newest first, and
 /// under that the fork's own loop output.
 fn fork_activity(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut Context<Shell>) -> Div {
-    type Activity = (SystemTime, &'static str, Hsla, String, String, Option<Tab>);
+    type Activity = (SystemTime, Option<&'static str>, Hsla, String, String, Option<Tab>);
     let mut events: Vec<Activity> = Vec::new();
     if let Some(op) = shell.check_run(&project.name, &f.name) {
         let mut state = op.state.lock().unwrap_or_else(|e| e.into_inner());
         let read = state.read();
         let what = if op.kind == OpKind::Merge { "The merge" } else { "The checks" };
         let (glyph, color, word) = match state.exit {
-            None => ("loop", theme::cyan(), "are running"),
-            Some(0) => ("check-circle", theme::success(), "passed"),
-            Some(_) => ("x-circle", theme::danger(), "failed"),
+            None => (None, theme::working(), "are running"),
+            Some(0) => (Some("check-circle"), theme::success(), "passed"),
+            Some(_) => (Some("x-circle"), theme::danger(), "failed"),
         };
         let word = if op.kind == OpKind::Merge { word.replace("are running", "is running") } else { word.to_string() };
         let ran: Vec<&str> = read.checks.iter().map(|c| if c.name.is_empty() { c.command.as_str() } else { c.name.as_str() }).collect();
@@ -3058,7 +3054,11 @@ fn fork_activity(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut
                         .items_center()
                         .gap(px(theme::SPACE_12))
                         .when(i > 0, |d| d.border_t_1().border_color(theme::rule()))
-                        .child(icon(glyph, theme::ICON_MD, color))
+                        // No glyph: the work is still running, drawn as the pulse.
+                        .child(match glyph {
+                            Some(glyph) => icon(glyph, theme::ICON_MD, color).into_any_element(),
+                            None => charts::pulse(color, 0.0).size(px(theme::ICON_MD)).into_any_element(),
+                        })
                         .child(div().flex_none().font_weight(FontWeight::MEDIUM).text_color(theme::text()).child(title))
                         .when(!detail.is_empty(), |d| {
                             d.child(div().min_w_0().text_size(px(theme::TEXT_BASE)).text_color(theme::muted()).clipped(detail))
@@ -4469,9 +4469,10 @@ fn worktree_title(shell: &Shell, p: &Project, repo: &str, b: &Branch, pr: Option
         .text_color(theme::body())
         .clipped_as(branch.to_owned(), b.upstream.clone());
     let checks = p.worktree_tip().and_then(|sha| shell.actions.commit(p, sha));
-    let symbol = if b.ahead.is_empty() { "branch" } else { "up" };
+    // Pushed shows the branch itself; commits to push show the push mark in the state color.
+    let symbol = if b.ahead.is_empty() { icon("branch", theme::ICON_MD, theme::muted()) } else { icon("arrow-up-from-line", theme::ICON_MD, color) };
     let hint = format!("{state} · {}", b.upstream);
-    let destination = destination_title(shell, icon(symbol, theme::ICON_MD, color), hint, title, checks, cx);
+    let destination = destination_title(shell, symbol, hint, title, checks, cx);
     let local = if b.name == branch { "" } else { b.name.as_str() };
     review_route(name, project_branch(repo, local, cx), (destination, project_branch(repository, "", cx)))
 }
@@ -4788,11 +4789,11 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
         let (icon, title, hint) = if worktree && project.worktree.as_ref().is_none_or(|w| w.unknown) {
             ("branch", "No comparison available", "")
         } else if worktree {
-            ("check-circle", "No commits to merge", "")
+            ("merge", "No commits to merge", "")
         } else if b.upstream.is_empty() {
             ("branch", "Not published yet", "This branch is not on the remote yet.")
         } else {
-            ("check-circle", "Nothing to push", "New local commits will appear here.")
+            ("arrow-up-from-line", "Nothing to push", "New local commits will appear here.")
         };
         div().flex_1().min_h_0().flex().items_center().child(empty_state(icon, title, hint))
     } else {
@@ -4909,7 +4910,8 @@ pub(super) fn commit_line(id: impl Into<SharedString>, f: CommitFacts, density: 
             .id(SharedString::from(format!("{id}-task")))
             .flex_none()
             .tooltip(tip(format!("Closed task: {title}")))
-            .child(icon("check-circle", theme::ICON_SM, theme::success()))
+            // The task it closed, as a thing: a green mark here would read as the checks mark at the end.
+            .child(icon("tasks", theme::ICON_SM, theme::muted()))
             .into_any_element(),
         None => icon("commit", theme::ICON_SM, theme::muted()).into_any_element(),
     };

@@ -250,7 +250,7 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
             let mark = match &e.pick {
                 Pick::Project(_) => icon("folder", theme::ICON_SM, theme::muted()),
                 Pick::Fork { .. } => agent_icon(&e.agent, RunKind::Fork, theme::ICON_SM, theme::muted()),
-                Pick::Task { .. } => icon(if e.note.starts_with("Done") { "check-circle" } else { "tasks" }, theme::ICON_SM, theme::muted()),
+                Pick::Task { .. } => icon(if e.note.starts_with("Done") { "box-check" } else { "tasks" }, theme::ICON_SM, theme::muted()),
                 Pick::Console(_) => icon("terminal", theme::ICON_SM, theme::muted()),
             };
             let pick = e.pick.clone();

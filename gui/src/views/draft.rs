@@ -137,7 +137,7 @@ impl Purpose {
             };
             let why = held.unwrap_or("Choose a signed-in provider first.");
             let target = chosen.target.filter(|_| held.is_none());
-            icon_button_if("generate-draft", "wand", hint, target.is_some(), why).when_some(target, |d, target| {
+            icon_button_if("generate-draft", "sparkles", hint, target.is_some(), why).when_some(target, |d, target| {
                 d.on_click(cx.listener(move |this, _, _, cx| match self {
                     Self::Commit => this.draft_checkout_message(target.clone(), cx),
                     Self::Summary => this.draft_pr_summary(target.clone(), cx),

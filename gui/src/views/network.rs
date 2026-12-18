@@ -13,7 +13,7 @@ use crate::ui::*;
 /// Destination groups in the order the diagram lists them, each with its
 /// icon. A group is the reason the policy allows a host, or that it does not.
 const GROUPS: [(&str, &str); 5] =
-    [("Model provider", "chip"), ("Project rules", "lock"), ("Other", "network"), ("Not attributed", "question"), ("Blocked", "ban")];
+    [("Model provider", "bot"), ("Project rules", "shield"), ("Other", "network"), ("Not attributed", "network"), ("Blocked", "ban")];
 const MAX_DESTS: usize = 18;
 
 /// The column of a status (a dot and a word such as Allowed, Blocked or Ended), so the words line up.
@@ -626,7 +626,7 @@ fn diagram(shell: &Shell, w: &World, sources: &[usize], hosts: &[Reached], cx: &
                 .hover(|st| st.bg(theme::wash_control_hover()))
                 // A click narrows every page to this one box.
                 .on_click(cx.listener(move |this, _, _, cx| this.set_scope(Some(project.clone()), Some(run.clone()), cx)))
-                .child(agent_icon(&s.agent, RunKind::Run, 15., theme::text()))
+                .child(agent_icon(&s.agent, RunKind::Run, theme::ICON_MD, theme::text()))
                 .child(
                     div()
                         .flex_1()
@@ -1069,7 +1069,7 @@ pub fn render(shell: &mut Shell, w: &World, window: &mut Window, cx: &mut Contex
             ),
             cx,
         ))
-        .child(inspect(ActivityLink::Hosts, stat_tile("shield", "Blocked sites", counts.hosts, "named sites refused".into(), div()), cx));
+        .child(inspect(ActivityLink::Hosts, stat_tile("ban", "Blocked sites", counts.hosts, "named sites refused".into(), div()), cx));
 
     let (map, map_h) = diagram(shell, w, &sources, &hosts, cx);
     let policy = shell.scope.project.as_ref().and_then(|name| w.project(name)).and_then(|p| p.policy.as_ref());
@@ -2455,7 +2455,7 @@ pub fn record_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option
                         ),
                         cx,
                     ))
-                    .child(tile("layers", "Data", if w.demo { fmt_bytes(bytes as f64) } else { totals.bytes_label() }, theme::text(), 3)),
+                    .child(tile("network", "Data", if w.demo { fmt_bytes(bytes as f64) } else { totals.bytes_label() }, theme::text(), 3)),
             )
             .child(
                 div()

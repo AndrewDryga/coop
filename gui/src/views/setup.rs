@@ -111,11 +111,7 @@ fn mark(m: Mark) -> AnyElement {
         Mark::Todo => icon("ring", theme::ICON_LG, theme::glyph_idle()).into_any_element(),
         Mark::Problem => icon("alert", theme::ICON_LG, theme::warning()).into_any_element(),
         Mark::Failed => icon("x-circle", theme::ICON_LG, theme::danger()).into_any_element(),
-        // A ring that breathes: the app's clock draws it, as it draws every pulse.
-        Mark::Busy => {
-            let phase = if crate::charts::still() { 0.64 } else { ((now() * 2.4).sin() as f32 + 1.0) / 2.0 };
-            icon("ring", theme::ICON_LG, alpha(theme::cyan(), 0.45 + 0.55 * phase)).into_any_element()
-        }
+        Mark::Busy => crate::charts::pulse(theme::working(), 0.0).size(px(theme::ICON_LG)).into_any_element(),
     }
 }
 

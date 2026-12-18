@@ -532,7 +532,7 @@ pub(super) fn toolbar(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div
                 // Keep both arrows in place when the first jump reveals the position.
                 .child(div().min_w(px(14. + 16. * order.len().to_string().len() as f32)).child(counter)),
         );
-        for (back, icon, label) in [(true, "chevron-up", "Previous comment"), (false, "chevron-down", "Next comment")] {
+        for (back, icon, label) in [(true, "up", "Previous comment"), (false, "down", "Next comment")] {
             let ix = adjacent(&order, at, back).filter(|_| !c.composing());
             bar = bar.child(
                 icon_button_if(("comment-jump", back as usize), icon, label, ix.is_some(), FINISH_COMMENT)

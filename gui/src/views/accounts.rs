@@ -55,7 +55,7 @@ fn limit_row(l: &Limit) -> Div {
                         )
                     })
                     .when_some(pace.filter(|_| word.is_empty()), |d, pace| {
-                        d.child(div().flex().flex_none().items_center().gap(px(theme::SPACE_4)).child(icon("flame", theme::ICON_SM, theme::danger())).child(pace))
+                        d.child(div().flex().flex_none().items_center().gap(px(theme::SPACE_4)).child(icon("gauge", theme::ICON_SM, theme::danger())).child(pace))
                     }),
             )
         })
@@ -328,7 +328,7 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
                     .justify_center()
                     .rounded(px(theme::RADIUS_6))
                     .bg(theme::fill_control())
-                    .child(agent_icon(&name, RunKind::Run, 15., lit)),
+                    .child(agent_icon(&name, RunKind::Run, theme::ICON_MD, lit)),
             )
             .child(div().text_size(px(theme::TEXT_LG)).font_weight(FontWeight::SEMIBOLD).text_color(lit).child(name.clone()))
             .when_some(p.and_then(|p| p.subtotal.clone()), |d, s| {

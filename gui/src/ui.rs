@@ -3818,7 +3818,7 @@ impl Shell {
                     .child(step(
                         if fork { "fork-step-prev" } else { "agent-step-prev" },
                         "prev",
-                        "chevron-up",
+                        "up",
                         "Your previous message, or an open question",
                         before,
                         cx,
@@ -3826,7 +3826,7 @@ impl Shell {
                     .child(step(
                         if fork { "fork-step-next" } else { "agent-step-next" },
                         "next",
-                        "chevron-down",
+                        "down",
                         "Your next message, or an open question",
                         !at_end,
                         cx,
@@ -14826,7 +14826,7 @@ impl Render for Shell {
                                     small_icon_button("toast-copy")
                                         .child(icon(
                                             if copied { "check" } else { "copy" },
-                                            13.,
+                                            theme::ICON_SM,
                                             if copied { theme::success() } else { theme::muted() },
                                         ))
                                         .tooltip(tip(what))
@@ -15417,7 +15417,7 @@ pub fn agent_icon(agent: &str, kind: RunKind, size: f32, color: Hsla) -> Svg {
         None => icon(
             match kind {
                 RunKind::Loop => "loop",
-                RunKind::Fork => "branch",
+                RunKind::Fork => "git-fork",
                 RunKind::Editor => "editor",
                 RunKind::Run | RunKind::Task => "boxes",
             },
@@ -16499,9 +16499,9 @@ pub fn need_look(kind: NeedKind) -> (&'static str, Hsla) {
     match kind {
         NeedKind::Decision => ("question", theme::attention()),
         NeedKind::Host => ("terminal", theme::attention()),
-        NeedKind::Review => ("branch", theme::attention()),
+        NeedKind::Review => ("git-fork", theme::attention()),
         NeedKind::SignIn => ("key", theme::attention()),
-        NeedKind::Blocked => ("ban", theme::danger()),
+        NeedKind::Blocked => ("ban", theme::attention()),
         NeedKind::Build => ("boxes", theme::attention()),
         NeedKind::Approval => ("lock", theme::attention()),
         NeedKind::Unsigned => ("commit", theme::attention()),
@@ -17260,8 +17260,8 @@ impl Scroll {
             div().absolute().bottom(px(12.)).right(px(22.)).child(
                 scroll_steps(("log-steps", key), fresh > 0)
                     .child(step("log-start", "chevrons-up", "The first line", !at_top, -2, cx))
-                    .child(step("log-prev", "chevron-up", "A page up", !at_top, -1, cx))
-                    .child(step("log-next", "chevron-down", "A page down", !at_end, 1, cx))
+                    .child(step("log-prev", "up", "A page up", !at_top, -1, cx))
+                    .child(step("log-next", "down", "A page down", !at_end, 1, cx))
                     .child(step("log-end", "chevrons-down", newest, !at_end || fresh > 0, 2, cx).when(fresh > 0, |d| {
                         d.child(div().absolute().top(px(3.)).right(px(3.)).size(px(6.)).rounded_full().bg(theme::working()))
                     })),
@@ -17673,8 +17673,8 @@ mod page_tests {
 mod need_look_tests {
     use crate::model::NeedKind;
 
-    /// Each kind of need has its own icon, and every one that waits for the person is in the
-    /// attention color; a blocked host stays red.
+    /// Each kind of need has its own icon, and every one is in the attention color: each row on
+    /// Needs you waits for the person, a blocked host for an approval too.
     #[test]
     fn every_need_kind_has_its_own_icon_and_one_color() {
         use NeedKind::*;
@@ -17684,8 +17684,7 @@ mod need_look_tests {
         glyphs.dedup();
         assert_eq!(glyphs.len(), kinds.len(), "two kinds share an icon");
         for kind in kinds {
-            let want = if kind == Blocked { crate::theme::danger() } else { crate::theme::attention() };
-            assert_eq!(super::need_look(kind).1, want);
+            assert_eq!(super::need_look(kind).1, crate::theme::attention());
         }
     }
 }

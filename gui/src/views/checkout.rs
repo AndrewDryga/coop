@@ -1138,7 +1138,7 @@ pub fn render(shell: &Shell, r: &Review, w: &World, cx: &mut Context<Shell>) -> 
                         shell.loading_state("Reading changes…")
                     } else {
                         let seconds = r.return_in.filter(|_| r.can_return(cx) && shell.run_menu.is_none());
-                        empty_state("check-circle", "No uncommitted changes", "New edits will appear here automatically.").pb(px(theme::SPACE_8)).when(
+                        empty_state("file", "No uncommitted changes", "New edits will appear here automatically.").pb(px(theme::SPACE_8)).when(
                             r.fork.is_none() && !shell.checkout_writing,
                             |d| {
                                 d.child(

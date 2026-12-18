@@ -1276,7 +1276,7 @@ fn compose(
                 .text_size(px(theme::TEXT_MD))
                 .text_color(theme::body())
                 .child(
-                    div().flex().items_center().gap(px(theme::SPACE_8)).child(icon("check-circle", theme::ICON_MD, theme::success())).child(
+                    div().flex().items_center().gap(px(theme::SPACE_8)).child(icon("box-check", theme::ICON_MD, theme::success())).child(
                         div().flex_1().min_w_0().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(task.title.clone()),
                     ),
                 )
