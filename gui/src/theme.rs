@@ -850,6 +850,8 @@ mod tests {
                 let lower = text.to_lowercase();
                 let why = if text.trim_end_matches('…') == "Retry" {
                     "name the action: Send again, Check again, Try again"
+                } else if text.starts_with("View ") {
+                    "a button says Show the …"
                 } else if text.contains(curly) || ["\\u{2018}", "\\u{2019}", "\\u{201c}", "\\u{201d}"].iter().any(|e| lower.contains(e)) {
                     SLIPS[0].1
                 } else {
@@ -886,6 +888,7 @@ mod tests {
             "\"Waits for this stage\"",
             "\"Internet access\"",
             "\"Retry webhook deliveries\"",
+            "button(\"logs\", \"View logs\")",
             "\"Prepare the sandbox\"",
             "\"Stage files or hunks\"",
             "\"project image\" // words: an element id",
@@ -894,7 +897,7 @@ mod tests {
         ]
         .join("\n");
         let found: Vec<String> = word_slips(&source).iter().map(|w| w.split(':').next().unwrap().to_string()).collect();
-        assert_eq!(found, ["1", "2", "3", "4", "5", "6", "7", "8", "9"]);
+        assert_eq!(found, ["1", "2", "3", "4", "5", "6", "7", "8", "9", "11"]);
     }
 
     #[test]

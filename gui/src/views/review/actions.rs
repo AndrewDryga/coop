@@ -699,7 +699,9 @@ fn job_placeholder(width: f32) -> Div {
 
 fn job_row(check: &actions::Check, repo: &str, cx: &Context<Shell>) -> Stateful<Div> {
     let url = check.url(repo);
-    action(gpui::SharedString::from(format!("github-job-{}-{}", check.run, check.job.unwrap_or_default())))
+    let opened = url.clone();
+    let key = format!("{}-{}", check.run, check.job.unwrap_or_default());
+    action(gpui::SharedString::from(format!("github-job-{key}")))
         .flex()
         .items_center()
         .gap(px(theme::SPACE_8))
@@ -725,11 +727,17 @@ fn job_row(check: &actions::Check, repo: &str, cx: &Context<Shell>) -> Stateful<
                 .child(div().text_size(px(theme::TEXT_MD)).text_color(theme::text()).font_weight(FontWeight::MEDIUM).clipped(check.name.clone()))
                 .child(div().text_color(theme::muted()).clipped(check.detail())),
         )
-        .child(div().flex_none().flex().items_center().gap(px(theme::SPACE_4)).text_color(theme::cyan()).child("View run").child(icon(
-            "external",
-            12.,
-            theme::cyan(),
-        )))
+        .child(
+            ButtonSize::SMALL
+                .icon(icon("external", theme::ICON_SM, theme::body()))
+                .button(gpui::SharedString::from(format!("github-job-show-{key}")), "Show the run", false)
+                .tooltip(tip("Opens this job's run on GitHub"))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.shut_run_menu(cx);
+                    cx.open_url(&opened)
+                })),
+        )
 }
 
 #[cfg(test)]

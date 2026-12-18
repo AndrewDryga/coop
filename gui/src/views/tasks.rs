@@ -5711,9 +5711,9 @@ pub fn queued(shell: &Shell, to: crate::queue::To, cx: &mut Context<Shell>) -> O
             format!("{} waiting", visible.len())
         };
         let button = match why_not {
-            Some(why) => ButtonSize::SMALL.ghost_idle("queued-all", "Send all now", why),
+            Some(why) => ButtonSize::SMALL.idle("queued-all", "Send all now", why),
             None => ButtonSize::SMALL
-                .ghost("queued-all", "Send all now", false)
+                .button("queued-all", "Send all now", false)
                 .tooltip(tip(if busy {
                     "Stops the current answer and sends every waiting message now, together in one message"
                 } else {

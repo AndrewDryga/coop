@@ -1019,7 +1019,7 @@ fn fix_part(shell: &Shell, s: &Setup, w: &World, fix: &ToolFix, check: Option<&s
                 Some((n, of)) => format!("Adding {names}: step {n} of {of}{took}. Then co:op checks the tools in the sandbox."),
                 None => format!("Adding {names}: starting{took}. Then co:op checks the tools in the sandbox."),
             };
-            let show = button("setup-show-prepare", "Show the build", false)
+            let show = crate::controls::quiet_link("setup-show-prepare", "Show the build", theme::TEXT_BASE)
                 .on_click(cx.listener(|this, _, _, cx| this.setup_show_prepare(cx)))
                 .into_any_element();
             let mut actions = vec![show];
@@ -1102,7 +1102,8 @@ fn image_part(shell: &Shell, s: &Setup, cx: &mut Context<Shell>) -> Option<Part>
             None if s.base_network => format!("Client image: checking that the network filter works on this Mac{took}."),
             None => format!("Client image: starting{took}. {first}"),
         };
-        let show = button("setup-show-build", "Show the build", false).on_click(cx.listener(|this, _, _, cx| this.setup_show_build(cx)));
+        let show = crate::controls::quiet_link("setup-show-build", "Show the build", theme::TEXT_BASE)
+            .on_click(cx.listener(|this, _, _, cx| this.setup_show_build(cx)));
         let mut actions = vec![show.into_any_element()];
         if s.base.is_some() {
             actions.push(stop_build(0, true, shell, cx));
@@ -1185,7 +1186,7 @@ fn sandbox_part(shell: &Shell, s: &Setup, w: &World, cx: &mut Context<Shell>) ->
         return part(Mark::Busy, "Sandbox: the build ended. co:op checks that a run starts in it.", Vec::new());
     }
     if s.prepare.is_some() {
-        let show = button("setup-show-prepare", "Show the build", false)
+        let show = crate::controls::quiet_link("setup-show-prepare", "Show the build", theme::TEXT_BASE)
             .on_click(cx.listener(|this, _, _, cx| this.setup_show_prepare(cx)));
         let step = s.prepare_progress();
         let took = ran(s.prepare_at);
