@@ -12,12 +12,12 @@ fn limit_row(l: &Limit) -> Div {
     div()
         .flex()
         .flex_col()
-        .gap(px(6.))
+        .gap(px(theme::SPACE_6))
         .child(
             div()
                 .flex()
                 .items_center()
-                .gap(px(8.))
+                .gap(px(theme::SPACE_8))
                 .child(div().flex_1().min_w_0().text_color(theme::body()).clipped(l.label.clone()))
                 .child(
                     num(match used {
@@ -36,8 +36,8 @@ fn limit_row(l: &Limit) -> Div {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(8.))
-                    .text_size(px(12.))
+                    .gap(px(theme::SPACE_8))
+                    .text_size(px(theme::TEXT_SM))
                     .text_color(theme::muted())
                     .child(div().flex_1().min_w_0().child(detail))
                     // A limit that is used up says so here, where one still running says when it ends.
@@ -47,15 +47,15 @@ fn limit_row(l: &Limit) -> Div {
                                 .flex()
                                 .flex_none()
                                 .items_center()
-                                .gap(px(4.))
+                                .gap(px(theme::SPACE_4))
                                 .text_color(color)
                                 // Used up is a failure; nearly used, a warning.
-                                .child(icon(if used.is_some_and(|u| u >= 99.5) { "x-circle" } else { "alert" }, 12., color))
+                                .child(icon(if used.is_some_and(|u| u >= 99.5) { "x-circle" } else { "alert" }, theme::ICON_SM, color))
                                 .child(word),
                         )
                     })
                     .when_some(pace.filter(|_| word.is_empty()), |d, pace| {
-                        d.child(div().flex().flex_none().items_center().gap(px(4.)).child(icon("flame", 12., theme::danger())).child(pace))
+                        d.child(div().flex().flex_none().items_center().gap(px(theme::SPACE_4)).child(icon("flame", theme::ICON_SM, theme::danger())).child(pace))
                     }),
             )
         })
@@ -89,7 +89,7 @@ fn account(provider: &str, a: &Account, ix: usize, plan_row: bool, cx: &mut Cont
         .flex_col()
         .child(
             div()
-                .p(px(16.))
+                .p(px(theme::SPACE_16))
                 .flex()
                 .flex_col()
                 .gap(px(5.))
@@ -97,8 +97,8 @@ fn account(provider: &str, a: &Account, ix: usize, plan_row: bool, cx: &mut Cont
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(8.))
-                        .child(div().min_w_0().font_family(MONO).text_size(px(13.)).text_color(theme::text()).clipped(format!(
+                        .gap(px(theme::SPACE_8))
+                        .child(div().min_w_0().font_family(MONO).text_size(px(theme::TEXT_MD)).text_color(theme::text()).clipped(format!(
                             "{}@{}",
                             provider.to_lowercase(),
                             a.name
@@ -110,13 +110,13 @@ fn account(provider: &str, a: &Account, ix: usize, plan_row: bool, cx: &mut Cont
                 )
                 .when(plan_row, |d| {
                     let plan = if a.plan.is_empty() { String::new() } else { plan_name(provider, &a.plan) };
-                    d.child(div().h(px(18.)).line_height(px(18.)).text_size(px(12.5)).text_color(theme::muted()).clipped(plan))
+                    d.child(div().h(px(18.)).line_height(px(18.)).text_size(px(theme::TEXT_BASE)).text_color(theme::muted()).clipped(plan))
                 }),
         )
         .child(
             div()
                 .flex_1()
-                .p(px(16.))
+                .p(px(theme::SPACE_16))
                 .border_t_1()
                 .border_color(theme::rule())
                 .flex()
@@ -124,18 +124,18 @@ fn account(provider: &str, a: &Account, ix: usize, plan_row: bool, cx: &mut Cont
                 .gap(px(14.))
                 .children(a.limits.iter().enumerate().map(|(i, l)| limit_row(l).id(("limit", i))))
                 .when(!a.facts.is_empty(), |d| {
-                    d.child(div().flex().flex_col().gap(px(4.)).children(a.facts.iter().map(|(k, v)| {
+                    d.child(div().flex().flex_col().gap(px(theme::SPACE_4)).children(a.facts.iter().map(|(k, v)| {
                         div()
                             .flex()
                             .items_center()
                             .justify_between()
-                            .gap(px(12.))
+                            .gap(px(theme::SPACE_12))
                             .child(div().text_color(theme::muted()).child(k.clone()))
                             .child(num(v.clone()).text_color(theme::body()))
                     })))
                 })
                 .when(a.limits.is_empty() && a.ok && a.facts.is_empty(), |d| {
-                    d.child(div().text_size(px(12.5)).text_color(theme::muted()).child("No limits reported for this account."))
+                    d.child(div().text_size(px(theme::TEXT_BASE)).text_color(theme::muted()).child("No limits reported for this account."))
                 })
                 .when(!a.ok, |d| {
                     d.child(
@@ -156,21 +156,21 @@ fn account(provider: &str, a: &Account, ix: usize, plan_row: bool, cx: &mut Cont
         )
         .child(
             div()
-                .px(px(16.))
+                .px(px(theme::SPACE_16))
                 .min_h(px(46.))
-                .py(px(8.))
+                .py(px(theme::SPACE_8))
                 .border_t_1()
                 .border_color(theme::rule())
                 .flex()
                 .items_center()
                 .gap(px(10.))
                 // When it was read; a signed-out account's state is in its notice above.
-                .child(div().flex_1().min_w_0().text_size(px(12.)).text_color(theme::muted()).when(a.ok, |d| d.clipped(a.status.clone())))
+                .child(div().flex_1().min_w_0().text_size(px(theme::TEXT_SM)).text_color(theme::muted()).when(a.ok, |d| d.clipped(a.status.clone())))
                 .when_some(a.estimate.clone(), |d, e| {
                     d.child(
                         num(fmt_money(&e).trim_end_matches("/30d").to_string())
                             .id(SharedString::from(format!("estimate-{provider}-{ix}")))
-                            .text_size(px(12.5))
+                            .text_size(px(theme::TEXT_BASE))
                             .text_color(theme::body())
                             .tooltip(tip(estimate_tip(&a.plan))),
                     )
@@ -218,14 +218,14 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
     let need_login = w.providers.iter().flat_map(|p| &p.accounts).filter(|a| !a.ok).count();
     // The same tiles as the Overview: a figure, what is behind it, and a small picture.
     let (drawn, more) = tile_marks(w.providers.len());
-    let marks = div().size_full().flex().items_end().justify_end().gap(px(6.)).children(w.providers.iter().take(drawn).map(|p| {
+    let marks = div().size_full().flex().items_end().justify_end().gap(px(theme::SPACE_6)).children(w.providers.iter().take(drawn).map(|p| {
         let out = p.accounts.iter().any(|a| !a.ok);
         div()
             .size(px(26.))
             .flex()
             .items_center()
             .justify_center()
-            .rounded(px(7.))
+            .rounded(px(theme::RADIUS_6))
             .bg(if out { theme::alpha(theme::attention(), 0.12) } else { theme::white(0.06) })
             .child(agent_icon(&p.name, RunKind::Run, 14., if out { theme::attention() } else { theme::text() }))
     }))
@@ -234,9 +234,9 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
     let quota = w.quota();
     let all: Vec<&Account> = w.providers.iter().flat_map(|p| &p.accounts).collect();
     let (shown, rest) = tile_columns(&all);
-    let columns = div().size_full().flex().items_end().justify_end().gap(px(4.)).children(shown.into_iter().map(|i| all[i]).map(|a| {
+    let columns = div().size_full().flex().items_end().justify_end().gap(px(theme::SPACE_4)).children(shown.into_iter().map(|i| all[i]).map(|a| {
             let Some(used) = a.tightest().and_then(|l| l.used) else {
-                return div().w(px(7.)).h_full().rounded(px(2.)).bg(if a.ok {
+                return div().w(px(7.)).h_full().rounded(px(theme::RADIUS_2)).bg(if a.ok {
                     theme::white(0.08)
                 } else {
                     theme::alpha(theme::attention(), 0.35)
@@ -255,19 +255,19 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
                 .flex()
                 .flex_col()
                 .justify_end()
-                .rounded(px(2.))
+                .rounded(px(theme::RADIUS_2))
                 .bg(theme::white(0.08))
                 .overflow_hidden()
                 .child(div().w_full().h(gpui::relative((used / 100.0).clamp(0., 1.))).bg(color.opacity(0.85))) // opacity: a chart fill
     }))
     .when(rest > 0, |d| {
-        d.child(num(format!("+{rest}")).flex_none().text_size(px(11.)).line_height(px(11.)).text_color(theme::muted()))
+        d.child(num(format!("+{rest}")).flex_none().text_size(px(theme::TEXT_XS)).line_height(px(11.)).text_color(theme::muted()))
     });
     let estimate = w.total_estimate.as_deref().map(|e| fmt_money(e).trim_end_matches("/30d").to_string());
     let summary = div()
         .flex()
         .flex_none()
-        .gap(px(16.))
+        .gap(px(theme::SPACE_16))
         .child(stat_tile(
             "accounts",
             "Accounts",
@@ -323,15 +323,15 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded(px(7.))
+                    .rounded(px(theme::RADIUS_6))
                     .bg(theme::white(0.06))
                     .child(agent_icon(&name, RunKind::Run, 15., lit)),
             )
-            .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).text_color(lit).child(name.clone()))
+            .child(div().text_size(px(theme::TEXT_LG)).font_weight(FontWeight::SEMIBOLD).text_color(lit).child(name.clone()))
             .when_some(p.and_then(|p| p.subtotal.clone()), |d, s| {
-                d.child(num(fmt_money(&s).trim_end_matches("/30d").to_string()).text_size(px(12.5)).text_color(theme::muted()))
+                d.child(num(fmt_money(&s).trim_end_matches("/30d").to_string()).text_size(px(theme::TEXT_BASE)).text_color(theme::muted()))
             })
-            .when(accounts.is_empty() && w.usage_loaded, |d| d.child(div().text_size(px(12.5)).text_color(theme::muted())
+            .when(accounts.is_empty() && w.usage_loaded, |d| d.child(div().text_size(px(theme::TEXT_BASE)).text_color(theme::muted())
                 .child("Not signed in")))
             .child(div().flex_1());
         let head = if !w.usage_loaded {
@@ -345,8 +345,8 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
             )
         } else if adding {
             let agent = agent.clone();
-            head.child(div().flex_none().text_size(px(12.5)).text_color(theme::body()).child(format!("Name this {name} account")))
-                .child(crate::controls::text_field(&shell.account_name).w(px(220.)).text_size(px(12.5)))
+            head.child(div().flex_none().text_size(px(theme::TEXT_BASE)).text_color(theme::body()).child(format!("Name this {name} account")))
+                .child(crate::controls::text_field(&shell.account_name).w(px(220.)).text_size(px(theme::TEXT_BASE)))
                 .child(
                     button(("add-account-go", ix), "Sign in", true)
                         .tooltip(tip(format!("Runs  coop login {agent}@<name>  in a tab below.")))
@@ -370,7 +370,7 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
                 div()
                     .flex()
                     .items_stretch()
-                    .gap(px(16.))
+                    .gap(px(theme::SPACE_16))
                     .children(cards.iter().enumerate().map(|(i, a)| account(&name, a, row * columns + i, plan_row, cx)))
                     .children((cards.len()..columns).map(|_| div().flex_1()))
             }))
@@ -382,11 +382,11 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
         .flex_1()
         .min_h_0()
         .overflow_y_scroll()
-        .px(px(28.))
-        .pb(px(28.))
+        .px(px(theme::SPACE_28))
+        .pb(px(theme::SPACE_28))
         .flex()
         .flex_col()
-        .gap(px(22.))
+        .gap(px(theme::SPACE_24))
         .child(summary)
         .children(sections)
         .children(super::overview::notes(w, cx))
@@ -402,7 +402,7 @@ pub fn sign_in_offer(cx: &mut Context<Shell>) -> Div {
             .on_click(cx.listener(move |this, _, _, cx| this.sign_in(agent, cx)))
     });
     empty_state("key", "No account is signed in", "Agents run on a subscription you already have. Coop keeps the sign-in on this Mac.")
-        .child(div().mt(px(10.)).flex().flex_wrap().justify_center().gap(px(8.)).children(buttons))
+        .child(div().mt(px(10.)).flex().flex_wrap().justify_center().gap(px(theme::SPACE_8)).children(buttons))
 }
 
 #[cfg(test)]

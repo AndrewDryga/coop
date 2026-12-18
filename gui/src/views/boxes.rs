@@ -10,7 +10,7 @@ fn head(label: &str, w: f32, right: bool) -> Div {
     div()
         .w(px(w))
         .flex_none()
-        .text_size(px(12.))
+        .text_size(px(theme::TEXT_SM))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(theme::muted())
         .when(right, |d| d.text_align(gpui::TextAlign::Right))
@@ -291,12 +291,12 @@ fn row(cols: Columns, shell: &Shell, w: &World, b: &BoxStat, place: Place, cx: &
                 .min_w_0()
                 .flex()
                 .items_center()
-                .gap(px(8.))
+                .gap(px(theme::SPACE_8))
                 .when(matches!(place, Place::SubTotal(_) | Place::Part), |d| d.pl(px(21.)))
                 .when(place == Place::SubPart, |d| d.pl(px(42.)))
                 .when_some(
                     Some(place).and_then(|p| if let Place::Total(open) | Place::SubTotal(open) = p { Some(open) } else { None }),
-                    |d, open| d.child(icon(if open { "chevron-down" } else { "right" }, 13., theme::muted())),
+                    |d, open| d.child(icon(if open { "chevron-down" } else { "right" }, theme::ICON_SM, theme::muted())),
                 )
                 .child(mark)
                 .when(!b.agent.is_empty() && !part, |d| d.child(agent_icon(&b.agent, RunKind::Run, 14., theme::text())))
@@ -313,20 +313,20 @@ fn row(cols: Columns, shell: &Shell, w: &World, b: &BoxStat, place: Place, cx: &
                                 .flex()
                                 .flex_wrap()
                                 .items_center()
-                                .gap_x(px(8.))
+                                .gap_x(px(theme::SPACE_8))
                                 .child(
                                     div()
                                         .min_w_0()
-                                        .text_size(px(13.))
+                                        .text_size(px(theme::TEXT_MD))
                                         .font_weight(FontWeight::MEDIUM)
                                         .text_color(if part { theme::body() } else { theme::text() })
                                         .clipped(b.display_label().to_string()),
                                 )
                                 .when(!server && !cols.compact() && b.label != b.container, |d| {
-                                    d.child(div().min_w_0().font_family(MONO).text_size(px(11.5)).text_color(theme::muted()).clipped(b.name.clone()))
+                                    d.child(div().min_w_0().font_family(MONO).text_size(px(theme::TEXT_XS)).text_color(theme::muted()).clipped(b.name.clone()))
                                 }),
                         )
-                        .when_some(why, |d, why| d.child(div().text_size(px(11.5)).text_color(theme::muted()).clipped(why))),
+                        .when_some(why, |d, why| d.child(div().text_size(px(theme::TEXT_XS)).text_color(theme::muted()).clipped(why))),
                 )
                 .when(server && !b.runtime_cli.is_empty(), |d| d.child(shell.main_log_button("boxes", b, cx))),
         )
@@ -337,11 +337,11 @@ fn row(cols: Columns, shell: &Shell, w: &World, b: &BoxStat, place: Place, cx: &
                 .flex()
                 .flex_col()
                 .justify_center()
-                .text_size(px(12.5))
+                .text_size(px(theme::TEXT_BASE))
                 .text_color(theme::body())
                 .when(service || !role.is_empty(), |d| {
                     d.child(
-                        div().flex().items_center().gap(px(6.))
+                        div().flex().items_center().gap(px(theme::SPACE_6))
                             .when(!role.is_empty(), |d| d.child(div().min_w_0().clipped(role.to_owned())))
                             .when(service, |d| d.child(state_badge(&b.container, state))),
                     )
@@ -352,7 +352,7 @@ fn row(cols: Columns, shell: &Shell, w: &World, b: &BoxStat, place: Place, cx: &
                     let link = action(SharedString::from(format!("port-{}-0", b.container)))
                         .min_w_0()
                         .font_family(MONO)
-                        .text_size(px(11.5))
+                        .text_size(px(theme::TEXT_XS))
                         .text_color(theme::cyan())
                         .hover(|s| s.underline())
                         .tooltip(tip(first.hint()))
@@ -387,12 +387,12 @@ fn row(cols: Columns, shell: &Shell, w: &World, b: &BoxStat, place: Place, cx: &
                         };
                         div().relative().flex_none().child(
                             action(SharedString::from(format!("ports-{}", b.container)))
-                                .px(px(6.))
+                                .px(px(theme::SPACE_6))
                                 .rounded(px(5.))
                                 .bg(theme::white(if open { 0.14 } else { 0.08 }))
                                 .hover(|s| s.bg(theme::white(0.14)))
                                 .font_family(MONO)
-                                .text_size(px(11.5))
+                                .text_size(px(theme::TEXT_XS))
                                 .text_color(theme::body())
                                 .child(format!("+{}", b.ports.len() - 1))
                                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -409,10 +409,10 @@ fn row(cols: Columns, shell: &Shell, w: &World, b: &BoxStat, place: Place, cx: &
                                 }),
                         )
                     });
-                    d.child(div().min_w_0().flex().items_center().gap(px(6.)).child(link).children(more))
+                    d.child(div().min_w_0().flex().items_center().gap(px(theme::SPACE_6)).child(link).children(more))
                 })
         }))
-        .child(div().w(px(cols.uptime)).flex_none().text_size(px(12.5)).text_color(theme::muted()).clipped(b.uptime.clone()))
+        .child(div().w(px(cols.uptime)).flex_none().text_size(px(theme::TEXT_BASE)).text_color(theme::muted()).clipped(b.uptime.clone()))
         .child(
             div()
                 .w(px(cols.cpu()))
@@ -517,7 +517,7 @@ fn row(cols: Columns, shell: &Shell, w: &World, b: &BoxStat, place: Place, cx: &
                             .on_click(|_, _, cx| cx.stop_propagation())
                             .flex()
                             .items_center()
-                            .gap(px(6.))
+                            .gap(px(theme::SPACE_6))
                             .p(px(3.))
                             .child(choice("Stop", false, gentle, cx))
                             .when(!ids.is_empty(), |d| {
@@ -612,7 +612,7 @@ fn group_row() -> Div {
     div()
         .h(px(40.))
         .flex_none()
-        .px(px(16.))
+        .px(px(theme::SPACE_16))
         .flex()
         .items_center()
         .gap(px(10.))
@@ -639,8 +639,8 @@ fn log_panel(shell: &Shell, tail: &LogTail, cx: &mut Context<Shell>) -> Div {
         .child(
             div()
                 .flex_none()
-                .px(px(28.))
-                .pt(px(12.))
+                .px(px(theme::SPACE_28))
+                .pt(px(theme::SPACE_12))
                 .pb(px(10.))
                 .flex()
                 .items_center()
@@ -653,9 +653,9 @@ fn log_panel(shell: &Shell, tail: &LogTail, cx: &mut Context<Shell>) -> Div {
                         .min_w_0()
                         .flex()
                         .flex_col()
-                        .gap(px(2.))
-                        .child(div().font_family(MONO).text_size(px(13.)).text_color(theme::text()).clipped(tail.container.clone()))
-                        .child(div().text_size(px(12.5)).text_color(theme::muted()).child(format!(
+                        .gap(px(theme::SPACE_2))
+                        .child(div().font_family(MONO).text_size(px(theme::TEXT_MD)).text_color(theme::text()).clipped(tail.container.clone()))
+                        .child(div().text_size(px(theme::TEXT_BASE)).text_color(theme::muted()).child(format!(
                             "{} · the last {} lines of its log",
                             tail.role,
                             lines.len()
@@ -672,7 +672,7 @@ fn log_panel(shell: &Shell, tail: &LogTail, cx: &mut Context<Shell>) -> Div {
                         .items_center()
                         .gap(px(7.))
                         .child(charts::pulse(theme::working(), 0.0).size(px(12.)))
-                        .child(div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::working()).child("Following"))
+                        .child(div().text_size(px(theme::TEXT_SM)).font_weight(FontWeight::SEMIBOLD).text_color(theme::working()).child("Following"))
                         .into_any_element()
                 })
                 .child(icon_button("close-log", "x", "Closes the log").on_click(cx.listener(|this, _, _, cx| {
@@ -688,12 +688,12 @@ fn log_panel(shell: &Shell, tail: &LogTail, cx: &mut Context<Shell>) -> Div {
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
-                .px(px(28.))
+                .px(px(theme::SPACE_28))
                 .py(px(10.))
                 .flex()
                 .flex_col()
                 .font_family(MONO)
-                .text_size(px(12.))
+                .text_size(px(theme::TEXT_SM))
                 .line_height(px(19.))
                 .when(!lines.is_empty(), |d| d.child(shell.output("container-log", lines.iter(), total, 0, cx)))
                 .when(lines.is_empty(), |d| {
@@ -792,9 +792,9 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
     ];
     // Beside the services panel at the smallest window a row of four cuts the figures off, so the
     // tiles stand two by two.
-    let tile_row = || div().flex().flex_none().gap(px(16.));
+    let tile_row = || div().flex().flex_none().gap(px(theme::SPACE_16));
     let tiles = if room < TILES_IN_A_ROW {
-        div().flex().flex_col().flex_none().gap(px(16.)).child(tile_row().child(containers).child(cpu_tile)).child(tile_row().child(memory).child(traffic))
+        div().flex().flex_col().flex_none().gap(px(theme::SPACE_16)).child(tile_row().child(containers).child(cpu_tile)).child(tile_row().child(memory).child(traffic))
     } else {
         tile_row().child(containers).child(cpu_tile).child(memory).child(traffic)
     };
@@ -808,7 +808,7 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
         .gap(px(cols.gap))
         .border_b_1()
         .border_color(theme::rule())
-        .child(div().flex_1().min_w_0().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::muted()).child("Container"))
+        .child(div().flex_1().min_w_0().text_size(px(theme::TEXT_SM)).font_weight(FontWeight::SEMIBOLD).text_color(theme::muted()).child("Container"))
         .child(head("Role", cols.role, false))
         .child(head("Up", cols.uptime, false))
         .child(head("CPU", cols.cpu(), true))
@@ -850,7 +850,7 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
                 fmt_bytes(with.iter().map(|h| h.mem).sum::<u64>() as f64)
             };
             let ownership = format!("{} project containers · {} coop's helpers using {helper_memory}", members.len(), with.len());
-            header = header.child(num(summary).text_size(px(12.5)).text_color(theme::muted()).id(("usage", gi)).tooltip(tip(ownership)));
+            header = header.child(num(summary).text_size(px(theme::TEXT_BASE)).text_color(theme::muted()).id(("usage", gi)).tooltip(tip(ownership)));
         }
         header = header.child(div().flex_1());
         if let Some(p) = project {
@@ -999,11 +999,11 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
                     } else {
                         format!("{} containers · {} · {load:.0}% CPU", helpers.len(), fmt_bytes(memory as f64))
                     })
-                        .text_size(px(12.5))
+                        .text_size(px(theme::TEXT_BASE))
                         .text_color(theme::muted()),
                 )
                 .child(div().flex_1())
-                .child(icon(if open { "chevron-up" } else { "chevron-down" }, 15., theme::muted()))
+                .child(icon(if open { "chevron-up" } else { "chevron-down" }, theme::ICON_MD, theme::muted()))
                 .into_any_element(),
         );
         if open {
@@ -1028,10 +1028,10 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
         .w_full()
         .overflow_y_scroll()
         .px(px(TABLE_PAD))
-        .pb(px(28.))
+        .pb(px(theme::SPACE_28))
         .flex()
         .flex_col()
-        .gap(px(16.))
+        .gap(px(theme::SPACE_16))
         .child(tiles)
         .child({
             let columns = shell.scroll("box-columns");

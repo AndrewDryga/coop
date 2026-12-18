@@ -44,10 +44,10 @@ pub fn facts(ix: usize, r: &Run) -> Div {
         .child(
             section(("step", ix), true, if at > 1 { Some(color) } else { None })
                 .tooltip(tip(about_step))
-                .child(icon(kind_icon, 12., if at > 1 { color } else { theme::muted() }))
+                .child(icon(kind_icon, theme::ICON_SM, if at > 1 { color } else { theme::muted() }))
                 // Three pips: working, checking, reviewing. The lit ones are done or under way.
                 .when(at > 0, |d| {
-                    d.child(div().flex().items_center().gap(px(2.)).children(
+                    d.child(div().flex().items_center().gap(px(theme::SPACE_2)).children(
                         (1..=3).map(|i| div().w(px(4.)).h(px(4.)).rounded(px(1.)).bg(if i <= at { color } else { theme::white(0.18) })),
                     ))
                 })
@@ -62,14 +62,14 @@ pub fn facts(ix: usize, r: &Run) -> Div {
                 }),
         )
         .when(!r.peers.is_empty(), |d| {
-            d.child(section(("advisers", ix), false, if busy > 0 { Some(theme::cyan()) } else { None }).gap(px(6.)).children(
+            d.child(section(("advisers", ix), false, if busy > 0 { Some(theme::cyan()) } else { None }).gap(px(theme::SPACE_6)).children(
                 r.peers.iter().enumerate().map(|(k, p)| {
                     div()
                         .id(SharedString::from(format!("adviser-{ix}-{k}")))
                         .flex()
                         .flex_none()
                         .items_center()
-                        .gap(px(4.))
+                        .gap(px(theme::SPACE_4))
                         .tooltip(tip(format!(
                             "{} · {} · {} · {}",
                             p.role,
@@ -77,7 +77,7 @@ pub fn facts(ix: usize, r: &Run) -> Div {
                             p.mode.means(),
                             p.target
                         )))
-                        .child(icon(p.mode.icon(), 13., if p.busy { theme::cyan() } else { theme::white(0.32) }))
+                        .child(icon(p.mode.icon(), theme::ICON_SM, if p.busy { theme::cyan() } else { theme::white(0.32) }))
                         .when(p.busy, |d| {
                             d.child(
                                 div().font_weight(FontWeight::MEDIUM).text_color(theme::cyan()).whitespace_nowrap().child(p.role.clone()),
@@ -163,11 +163,11 @@ pub fn run_row(ix: usize, r: &Run, trouble: Option<String>, (doing, action): (St
     div()
         .flex_none()
         .min_h(px(76.))
-        .px(px(16.))
-        .py(px(9.))
+        .px(px(theme::SPACE_16))
+        .py(px(theme::SPACE_8))
         .flex()
         .items_center()
-        .gap(px(12.))
+        .gap(px(theme::SPACE_12))
         .when(ix > 0, |d| d.border_t_1().border_color(theme::rule()))
         .child(
             div()
@@ -177,7 +177,7 @@ pub fn run_row(ix: usize, r: &Run, trouble: Option<String>, (doing, action): (St
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(px(8.))
+                .rounded(px(theme::RADIUS_8))
                 .bg(theme::white(0.06))
                 .child(agent_icon(&r.agent, r.kind, 16., theme::text()))
                 .child(
@@ -195,18 +195,18 @@ pub fn run_row(ix: usize, r: &Run, trouble: Option<String>, (doing, action): (St
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .gap(px(1.))
+                .gap(px(theme::SPACE_1))
                 .child(
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(12.))
+                        .gap(px(theme::SPACE_12))
                         .child(
                             div()
                                 .id(("run-title", ix))
                                 .min_w_0()
                                 .flex_1()
-                                .text_size(px(13.5))
+                                .text_size(px(theme::TEXT_LG))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(theme::text())
                                 .clipped(r.title.clone()),
@@ -224,8 +224,8 @@ pub fn run_row(ix: usize, r: &Run, trouble: Option<String>, (doing, action): (St
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(8.))
-                        .text_size(px(12.5))
+                        .gap(px(theme::SPACE_8))
+                        .text_size(px(theme::TEXT_BASE))
                         .child(div().flex_none().max_w(gpui::relative(0.36)).text_color(theme::body()).clipped(r.project.clone()))
                         .child(facts(ix, r)),
                 )
@@ -233,13 +233,13 @@ pub fn run_row(ix: usize, r: &Run, trouble: Option<String>, (doing, action): (St
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(12.))
+                        .gap(px(theme::SPACE_12))
                         .child(
                             div()
                                 .id(("run-last", ix))
                                 .min_w_0()
                                 .flex_1()
-                                .text_size(px(12.))
+                                .text_size(px(theme::TEXT_SM))
                                 .text_color(theme::muted())
                                 // A file action is code; the subtask the agent is on is plain words, with the action behind it.
                                 .when(action.is_empty(), |d| d.font_family(MONO))
@@ -248,7 +248,7 @@ pub fn run_row(ix: usize, r: &Run, trouble: Option<String>, (doing, action): (St
                                 .when(doing.is_empty() && r.loading, |d| d.child(scramble(40, ix))),
                         )
                         .when(r.loading && r.egress.is_empty() && r.tokens.is_none() && r.progress.is_none(), |d| {
-                            d.child(scramble(6, ix + 40).text_size(px(12.)))
+                            d.child(scramble(6, ix + 40).text_size(px(theme::TEXT_SM)))
                         })
                         .child(
                             num(match (r.tokens, r.cost) {
@@ -260,7 +260,7 @@ pub fn run_row(ix: usize, r: &Run, trouble: Option<String>, (doing, action): (St
                                     None => r.egress.clone(),
                                 },
                             })
-                            .text_size(px(12.))
+                            .text_size(px(theme::TEXT_SM))
                             .max_w(gpui::relative(0.5))
                             .text_color(theme::muted()),
                         ),
@@ -274,7 +274,7 @@ pub fn run_row(ix: usize, r: &Run, trouble: Option<String>, (doing, action): (St
 pub fn throughput(shell: &Shell, w: &World, window: &Window, t: &Throughput, height: f32, window_s: f64) -> Div {
     let peak = t.rx.iter().chain(t.tx.iter()).filter(|p| p.0 > now() - window_s - t.lag).map(|p| p.1).fold(0.0f32, f32::max);
     let max = charts::nice_max(peak.max(1000.0) * 1.15);
-    let axis = |v: f32| div().text_size(px(12.)).text_color(theme::muted()).font_features(theme::tnum()).child(fmt_rate(v as f64));
+    let axis = |v: f32| div().text_size(px(theme::TEXT_SM)).text_color(theme::muted()).font_features(theme::tnum()).child(fmt_rate(v as f64));
 
     let end = now() - t.lag;
     let start = end - window_s;
@@ -320,49 +320,49 @@ pub fn throughput(shell: &Shell, w: &World, window: &Window, t: &Throughput, hei
         float_card()
             .occlude()
             .w(px(300.))
-            .p(px(12.))
+            .p(px(theme::SPACE_12))
             .flex()
             .flex_col()
-            .gap(px(8.))
+            .gap(px(theme::SPACE_8))
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(8.))
+                    .gap(px(theme::SPACE_8))
                     .child(status("Blocked", theme::danger()))
-                    .child(num(crate::model::clock(events[0].at)).text_size(px(12.)).text_color(theme::muted()))
+                    .child(num(crate::model::clock(events[0].at)).text_size(px(theme::TEXT_SM)).text_color(theme::muted()))
                     .when(events.len() > 1, |d| {
-                        d.child(num(format!("{} tries", events.len())).text_size(px(12.)).text_color(theme::muted()))
+                        d.child(num(format!("{} tries", events.len())).text_size(px(theme::TEXT_SM)).text_color(theme::muted()))
                     }),
             )
             .children(hosts.iter().take(4).map(|(e, n)| {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(1.))
+                    .gap(px(theme::SPACE_1))
                     .child(
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(8.))
+                            .gap(px(theme::SPACE_8))
                             .child(
                                 div()
                                     .flex_1()
                                     .min_w_0()
                                     .font_family(MONO)
-                                    .text_size(px(12.5))
+                                    .text_size(px(theme::TEXT_BASE))
                                     .text_color(theme::text())
                                     .clipped(e.host.clone()),
                             )
-                            .when(*n > 1, |d| d.child(num(format!("{n}×")).flex_none().text_size(px(12.)).text_color(theme::muted()))),
+                            .when(*n > 1, |d| d.child(num(format!("{n}×")).flex_none().text_size(px(theme::TEXT_SM)).text_color(theme::muted()))),
                     )
-                    .child(div().text_size(px(12.)).text_color(theme::muted()).clipped(if e.note.is_empty() {
+                    .child(div().text_size(px(theme::TEXT_SM)).text_color(theme::muted()).clipped(if e.note.is_empty() {
                         e.source.clone()
                     } else {
                         format!("{} · {}", e.source, e.note)
                     }))
             }))
-            .when(more > 0, |d| d.child(div().text_size(px(12.)).text_color(theme::muted()).child(format!("and {more} more"))))
+            .when(more > 0, |d| d.child(div().text_size(px(theme::TEXT_SM)).text_color(theme::muted()).child(format!("and {more} more"))))
     });
 
     div()
@@ -382,7 +382,7 @@ pub fn throughput(shell: &Shell, w: &World, window: &Window, t: &Throughput, hei
                 .child(axis(0.0)),
         )
         .child(
-            div().id("throughput-plot").on_hover(move |over, _, _| hover.set(*over)).flex_1().min_w_0().py(px(9.)).child(
+            div().id("throughput-plot").on_hover(move |over, _, _| hover.set(*over)).flex_1().min_w_0().py(px(theme::SPACE_8)).child(
                 charts::time_chart(
                     vec![
                         Line { pts: t.rx.clone(), color: theme::cyan(), fill: 0.16 },
@@ -414,8 +414,8 @@ pub fn legend(t: &Throughput) -> Div {
             .flex()
             .items_center()
             .gap(px(5.))
-            .child(icon(glyph, 13., color))
-            .child(num(text).text_size(px(12.5)).text_color(theme::body()))
+            .child(icon(glyph, theme::ICON_SM, color))
+            .child(num(text).text_size(px(theme::TEXT_BASE)).text_color(theme::body()))
     };
     div()
         .flex()
@@ -425,9 +425,9 @@ pub fn legend(t: &Throughput) -> Div {
             div()
                 .flex()
                 .items_center()
-                .gap(px(6.))
-                .child(div().size(px(6.)).rounded(px(3.)).bg(theme::danger()))
-                .child(div().text_size(px(12.5)).text_color(theme::body()).child("Blocked try")),
+                .gap(px(theme::SPACE_6))
+                .child(div().size(px(6.)).rounded_full().bg(theme::danger()))
+                .child(div().text_size(px(theme::TEXT_BASE)).text_color(theme::body()).child("Blocked try")),
         )
         .child(item("down", theme::cyan(), format!("{} received", fmt_rate(rx as f64))))
         .child(item("up", theme::amber(), format!("{} sent", fmt_rate(tx as f64))))
@@ -527,10 +527,10 @@ fn away_panel(w: &World, scope: &Scope, since: std::time::SystemTime, cx: &mut C
     let head = div()
         .flex()
         .items_center()
-        .gap(px(12.))
-        .child(num(format!("Since {}", weekday_time(since))).text_size(px(12.5)).text_color(theme::muted()))
+        .gap(px(theme::SPACE_12))
+        .child(num(format!("Since {}", weekday_time(since))).text_size(px(theme::TEXT_BASE)).text_color(theme::muted()))
         .when_some(away.cost, |d, c| {
-            d.child(num(format!("${c:.2} spent")).id("away-cost").text_size(px(12.5)).text_color(theme::text()).tooltip(tip("What the finished tasks cost, as coop reports it.")))
+            d.child(num(format!("${c:.2} spent")).id("away-cost").text_size(px(theme::TEXT_BASE)).text_color(theme::text()).tooltip(tip("What the finished tasks cost, as coop reports it.")))
         })
         // The self-test presses the panel's controls where they were drawn, by these names.
         .child(crate::controls::placed(
@@ -595,14 +595,14 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
         }
     }
     let (drawn, more) = tile_marks(kinds.len());
-    let need_marks = div().size_full().flex().items_end().justify_end().gap(px(6.)).children(kinds.into_iter().take(drawn).map(|kind| {
+    let need_marks = div().size_full().flex().items_end().justify_end().gap(px(theme::SPACE_6)).children(kinds.into_iter().take(drawn).map(|kind| {
         let (glyph, color) = need_look(kind);
         div()
             .size(px(26.))
             .flex()
             .items_center()
             .justify_center()
-            .rounded(px(7.))
+            .rounded(px(theme::RADIUS_6))
             .bg(theme::alpha(color, 0.10))
             .child(icon(glyph, 14., color))
     }))
@@ -617,7 +617,7 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
     let tiles = div()
         .flex()
         .flex_none()
-        .gap(px(16.))
+        .gap(px(theme::SPACE_16))
         .child(tile(
             "tile-running",
             Page::Boxes,
@@ -680,8 +680,8 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
     let projects: Vec<&Project> = w.projects.iter().filter(|p| scope.has_project(&p.name)).collect();
     // The estimate comes from how long finished tasks took: while that is read the first time it is not known.
     let reading = shell.histories.is_empty() && shell.history_loading;
-    let empties = super::timeline::queue_empties(shell, w, &projects).map(|at| num(at).text_size(px(12.5)).text_color(theme::text()));
-    let empties = if reading { Some(scramble(5, 7).text_size(px(12.5))) } else { empties };
+    let empties = super::timeline::queue_empties(shell, w, &projects).map(|at| num(at).text_size(px(theme::TEXT_BASE)).text_color(theme::text()));
+    let empties = if reading { Some(scramble(5, 7).text_size(px(theme::TEXT_BASE))) } else { empties };
     let running = panel()
         .flex_1()
         .min_w_0()
@@ -692,22 +692,22 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
             div()
                 .flex()
                 .items_center()
-                .gap(px(12.))
+                .gap(px(theme::SPACE_12))
                 .when_some(empties, |d, at| {
                     d.child(
                         div()
                             .id("queue-empties")
                             .flex()
                             .items_baseline()
-                            .gap(px(6.))
+                            .gap(px(theme::SPACE_6))
                             .tooltip(tip("When the last queued task is expected to end, from how long finished tasks took. Tasks that wait for you are not counted."))
-                            .child(div().text_size(px(12.5)).text_color(theme::muted()).child("Queue empties"))
+                            .child(div().text_size(px(theme::TEXT_BASE)).text_color(theme::muted()).child("Queue empties"))
                             .child(at),
                     )
                 })
                 .child(page_link("all-running", all_of(runs.len(), "Boxes"), Page::Boxes, cx)),
         ))
-        .when(calm, |d| d.child(div().flex_none().px(px(16.)).pb(px(8.)).child(status("All running normally", theme::success()))))
+        .when(calm, |d| d.child(div().flex_none().px(px(theme::SPACE_16)).pb(px(theme::SPACE_8)).child(status("All running normally", theme::success()))))
         .children(if runs.is_empty() {
             vec![
                 empty_state("play", "Nothing is running", "Start a task and an agent works on it in a box.")
@@ -754,8 +754,8 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
             Page::Network,
             cx,
         ))
-        .child(div().px(px(16.)).pt(px(12.)).border_t_1().border_color(theme::rule()).child(throughput(shell, w, window, &traffic, 84., 90.0)))
-        .child(div().px(px(16.)).py(px(10.)).flex().items_center().justify_end().child(legend(&traffic)));
+        .child(div().px(px(theme::SPACE_16)).pt(px(theme::SPACE_12)).border_t_1().border_color(theme::rule()).child(throughput(shell, w, window, &traffic, 84., 90.0)))
+        .child(div().px(px(theme::SPACE_16)).py(px(10.)).flex().items_center().justify_end().child(legend(&traffic)));
 
     // Accounts are this Mac's, not a project's, so the scope does not narrow
     // them. The ones that stop work come first: a lost sign-in, then the
@@ -771,7 +771,7 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
         .flex_col()
         .child(panel_head("Account limits", page_link("all-accounts", format!("All {}", accounts.len()), Page::Accounts, cx)))
         .children(if accounts.is_empty() && !w.usage_loaded {
-            vec![shell.loading_state("Reading accounts…").py(px(24.)).into_any_element()]
+            vec![shell.loading_state("Reading accounts…").py(px(theme::SPACE_24)).into_any_element()]
         } else if accounts.is_empty() {
             vec![super::accounts::sign_in_offer(cx).into_any_element()]
         } else {
@@ -790,11 +790,11 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
         .overflow_y_scroll()
         // Start preview's review stands beside the page.
         .when(shell.start_review_here() && super::network::services_panel_open(shell), |d| d.mr(px(crate::controls::PANEL_WIDTH)))
-        .px(px(28.))
-        .pb(px(28.))
+        .px(px(theme::SPACE_28))
+        .pb(px(theme::SPACE_28))
         .flex()
         .flex_col()
-        .gap(px(16.))
+        .gap(px(theme::SPACE_16))
         // A project with nothing running, waiting or shipped yet is new: four zero
         // figures would only fill the space above the panels that say what to do.
         .when(!fresh, |d| d.child(tiles))
@@ -805,8 +805,8 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
         // What happened while the window was not in use comes first among the panels.
         .children(shell.away.and_then(|since| away_panel(w, scope, since, cx)))
         .children(scope.project.is_none().then(|| super::preview::running_list(shell, w, cx)).flatten())
-        .child(div().flex().flex_none().items_stretch().gap(px(16.)).child(needs_panel).child(running))
-        .child(div().flex().flex_none().items_stretch().gap(px(16.)).child(network).child(limits))
+        .child(div().flex().flex_none().items_stretch().gap(px(theme::SPACE_16)).child(needs_panel).child(running))
+        .child(div().flex().flex_none().items_stretch().gap(px(theme::SPACE_16)).child(network).child(limits))
         .scrolled(&shell.scroll("overview"))
 }
 
@@ -828,7 +828,7 @@ fn figure_line(
     action(id)
         .h(px(40.))
         .flex_none()
-        .px(px(16.))
+        .px(px(theme::SPACE_16))
         .flex()
         .items_center()
         .gap(px(10.))
@@ -837,8 +837,8 @@ fn figure_line(
         .border_color(theme::rule())
         .on_click(cx.listener(move |this, _, _, cx| this.go(page, cx)))
         .child(icon(glyph, 14., color))
-        .child(div().flex_1().min_w_0().text_size(px(12.5)).text_color(theme::text()).clipped(label.into()))
-        .child(num(value).flex_none().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).text_color(color))
+        .child(div().flex_1().min_w_0().text_size(px(theme::TEXT_BASE)).text_color(theme::text()).clipped(label.into()))
+        .child(num(value).flex_none().text_size(px(theme::TEXT_BASE)).font_weight(FontWeight::MEDIUM).text_color(color))
 }
 
 /// One account: the limit that will stop it first, and when that limit
@@ -876,7 +876,7 @@ fn limit_line(ix: usize, provider: &str, a: &Account, loaded: bool, cx: &mut Con
     action(("limit", ix))
         .h(px(40.))
         .flex_none()
-        .px(px(16.))
+        .px(px(theme::SPACE_16))
         .flex()
         .items_center()
         .gap(px(10.))
@@ -885,8 +885,8 @@ fn limit_line(ix: usize, provider: &str, a: &Account, loaded: bool, cx: &mut Con
         .on_click(cx.listener(|this, _, _, cx| this.go(Page::Accounts, cx)))
         .tooltip(tip(hint))
         .child(agent_icon(provider, RunKind::Run, 14., theme::text()))
-        .child(div().flex_none().max_w(px(230.)).font_family(MONO).text_size(px(12.5)).text_color(theme::text()).clipped(name))
-        .child(div().flex_1().min_w_0().text_size(px(12.)).text_color(theme::muted()).clipped(about))
+        .child(div().flex_none().max_w(px(230.)).font_family(MONO).text_size(px(theme::TEXT_BASE)).text_color(theme::text()).clipped(name))
+        .child(div().flex_1().min_w_0().text_size(px(theme::TEXT_SM)).text_color(theme::muted()).clipped(about))
         .when_some(target, |d, target| {
             let place = format!("overview sign-in {target}");
             d.child(status(SIGNED_OUT, theme::attention())).child(crate::controls::placed(
@@ -908,7 +908,7 @@ fn limit_line(ix: usize, provider: &str, a: &Account, loaded: bool, cx: &mut Con
                     .w(px(58.))
                     .flex_none()
                     .text_align(gpui::TextAlign::Right)
-                    .text_size(px(12.5))
+                    .text_size(px(theme::TEXT_BASE))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(if word.is_empty() { theme::text() } else { color })
                     .map(|d| if used >= 99.5 { d.child(word) } else { d.child(num(format!("{used:.0}%"))) }),
@@ -991,7 +991,7 @@ pub(super) fn read_notices(w: &World, notes: &[String], cx: &mut Context<Shell>)
             }))
         })
     });
-    Some(div().flex_none().flex().flex_col().gap(px(8.)).children(runtime).children(rest))
+    Some(div().flex_none().flex().flex_col().gap(px(theme::SPACE_8)).children(runtime).children(rest))
 }
 
 #[cfg(test)]
