@@ -4550,12 +4550,17 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     send(cx, vec![]);
     snap(cx, "setup-ready");
     check("written files leave the sandbox to prepare, and then the project opens", prepare.2 == Some(onboard::Step::Prepare) && ready.2 == Some(onboard::Step::Open));
-    // A second project's setup has the window to itself too, and Back leaves the page.
+    // A second project's setup keeps the rail with the other projects, and Back leaves the page.
     let add = stage(cx, "add");
+    send(cx, vec![]);
+    snap(cx, "setup-add");
     let _ = window.update(cx, |s, _, cx| s.setup_close(cx));
     send(cx, vec![]);
     let closed = window.update(cx, |s, _, _| s.setup.is_none()).unwrap_or(false);
-    check("another project's setup hides the rail, and Back closes it", add == (false, true, Some(onboard::Step::Write)) && closed);
+    check(
+        "another project's setup keeps the rail, a first one has none, and Back closes it",
+        add == (false, false, Some(onboard::Step::Write)) && first.1 && ready.1 && closed,
+    );
     // A stopped runtime is one line with a way to start it, beside whatever else was not read.
     let _ = window.update(cx, |s, _, cx| {
         {

@@ -778,10 +778,11 @@ impl Shell {
         self.setup.is_none() && (self.staged_bare || (self.mode == Mode::Live && w.projects.is_empty() && w.fresh && !self.opened_project))
     }
 
-    /// The window shows a page of its own with no rail: the welcome, or a project's setup. The
-    /// rail's pages have nothing of a project that is not set up yet, and Back leaves the page.
+    /// The window shows a page of its own with no rail: the welcome, or the setup of a first
+    /// project. While another project is set up the rail stays, so a question or an approval in
+    /// the projects already there shows during a long build; leaving through it leaves the setup.
     pub fn bare(&self, w: &World) -> bool {
-        self.welcome(w) || self.setup.is_some()
+        self.welcome(w) || self.setup.as_ref().is_some_and(|s| self.staged_bare || !w.projects.iter().any(|p| p.path != s.dir))
     }
 
     /// `bare`, for a caller that does not hold the world.
