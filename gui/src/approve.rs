@@ -392,6 +392,11 @@ impl Session {
         self.lock().done
     }
 
+    /// The person pressed Decline: nothing was approved, by their choice.
+    pub fn declined(&self) -> bool {
+        self.lock().declined
+    }
+
     pub fn review(&self) -> Review {
         let state = self.lock();
         let mut review =

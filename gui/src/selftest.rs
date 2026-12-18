@@ -2486,6 +2486,109 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         "Start preview on Overview asks beside the page and runs in its console; Stop preview needs a second press",
         started && beside && serving && console.as_deref() == Some("Services · atlas-api") && first && armed && second && stopped && unknown,
     );
+    // A preview whose network access waits opens that approval at once and keeps the start: a
+    // Decline starts nothing, even after a later yes; an Approve goes back to the page Start was
+    // pressed on and reads the start's own review there. The demo's ledger waits.
+    let kept = window
+        .update(cx, |shell, _, _| shell.shared().world.lock().ok().and_then(|w| w.project("ledger").map(|p| (p.policy.clone(), p.unapproved.clone()))))
+        .ok()
+        .flatten();
+    let restore = |cx: &mut gpui::AsyncApp| {
+        let kept = kept.clone();
+        let _ = window.update(cx, |shell, _, _| {
+            shell.demo.update(|w| {
+                if let (Some(p), Some((policy, unapproved))) = (w.projects.iter_mut().find(|p| p.name == "ledger"), kept) {
+                    (p.policy, p.unapproved) = (policy, unapproved);
+                }
+            })
+        });
+    };
+    // ledger's request was approved earlier in this run: a new rule waits again.
+    let stage_waiting = |cx: &mut gpui::AsyncApp| {
+        let _ = window.update(cx, |shell, _, _| {
+            shell.demo.update(|w| {
+                if let Some(policy) = w.projects.iter_mut().find(|p| p.name == "ledger").and_then(|p| p.policy.as_mut()) {
+                    let rule = model::Rule { host: "api.stripe.com".into(), ports: vec![443], proto: "TCP".into(), agent: String::new(), pending: true };
+                    policy.pending = Some(model::Pending {
+                        headline: "New runs need your approval".into(),
+                        reason: "Network rules changed since your last approval.".into(),
+                        add: vec![rule],
+                        ..Default::default()
+                    });
+                }
+            })
+        });
+    };
+    let press_preview = |cx: &mut gpui::AsyncApp| {
+        stage_waiting(cx);
+        let _ = window.update(cx, |shell, _, cx| {
+            shell.set_scope(Some("ledger".into()), None, cx);
+            shell.go(Page::Overview, cx);
+            shell.start_preview("ledger", None, cx);
+        });
+        send(cx, vec![]);
+        window
+            .update(cx, |shell, _, _| {
+                shell.page == Page::Network && shell.approval.as_deref() == Some("ledger") && shell.approval_fork.is_none() && shell.start_review.is_none()
+            })
+            .unwrap_or(false)
+    };
+    let opened = press_preview(cx);
+    let _ = window.update(cx, |shell, _, cx| shell.answer_approval(false, cx));
+    send(cx, vec![]);
+    let _ = window.update(cx, |shell, _, cx| {
+        shell.review_approval(cx);
+        shell.answer_approval(true, cx);
+    });
+    send(cx, vec![]);
+    let declined = window.update(cx, |shell, _, _| shell.page == Page::Network && shell.start_review.is_none()).unwrap_or(false);
+    restore(cx);
+    let _ = window.update(cx, |shell, _, cx| shell.close_approval(cx));
+    let reopened = press_preview(cx);
+    let _ = window.update(cx, |shell, _, cx| shell.answer_approval(true, cx));
+    send(cx, vec![]);
+    let went_on = window
+        .update(cx, |shell, _, _| {
+            shell.page == Page::Overview
+                && shell.approval.is_none()
+                && shell.start_review.as_ref().is_some_and(|s| s.project == "ledger" && s.fork.is_none())
+                && shell.start_review_here()
+        })
+        .unwrap_or(false);
+    let _ = window.update(cx, |shell, _, cx| shell.close_services(cx));
+    // The skip of the window's own check was for that one start: the next press checks again.
+    let checks_again = press_preview(cx);
+    // Closing the panel the way a scope change does drops the start: a later yes starts nothing.
+    let _ = window.update(cx, |shell, _, cx| {
+        shell.clear_network_panel();
+        shell.open_approval("ledger", cx);
+    });
+    send(cx, vec![]);
+    let _ = window.update(cx, |shell, _, cx| shell.answer_approval(true, cx));
+    send(cx, vec![]);
+    let cleared = window.update(cx, |shell, _, _| shell.page == Page::Network && shell.start_review.is_none()).unwrap_or(false);
+    // Another project's approval drops it too: the waiting project's later yes starts nothing.
+    let other = press_preview(cx);
+    let _ = window.update(cx, |shell, _, cx| shell.open_approval("atlas-api", cx));
+    send(cx, vec![]);
+    let _ = window.update(cx, |shell, _, cx| {
+        shell.answer_approval(true, cx);
+        shell.open_approval("ledger", cx);
+    });
+    send(cx, vec![]);
+    let _ = window.update(cx, |shell, _, cx| shell.answer_approval(true, cx));
+    send(cx, vec![]);
+    let elsewhere = window.update(cx, |shell, _, _| shell.page == Page::Network && shell.start_review.is_none()).unwrap_or(false);
+    let _ = window.update(cx, |shell, _, cx| shell.close_approval(cx));
+    restore(cx);
+    let all = [opened, declined, reopened, went_on, checks_again, cleared, other, elsewhere];
+    check(
+        "Start preview with network access waiting opens the approval; Decline, a cleared panel or another project's yes starts nothing; Approve goes on once",
+        all.iter().all(|ok| *ok),
+    );
+    if !all.iter().all(|ok| *ok) {
+        println!("      opened, declined, reopened, went on, checks again, cleared, other, elsewhere: {all:?}");
+    }
     let _ = window.update(cx, |shell, _, cx| shell.set_scope(scope.0, scope.1, cx));
     let _ = window.update(cx, |shell, _, cx| shell.close_consoles(cx));
     key(cx, "cmd-4");

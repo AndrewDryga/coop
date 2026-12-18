@@ -1924,19 +1924,6 @@ pub fn services_panel(shell: &Shell, cx: &mut Context<Shell>) -> Option<Div> {
         .pb(px(theme::SPACE_20))
         .children(review.parts.iter().filter(|p| !p.rows.is_empty()).map(review_part))
         .children(also_starts(&session.start_uses()))
-        // The box waits for its network access: the app's words lead the body, and the access
-        // review Needs you opens sits right under them.
-        .when(access, |body| {
-            body.child(
-                div().mt(px(theme::SPACE_16)).flex().flex_col().gap(px(theme::SPACE_12)).child(notice(Tone::Warn, crate::start::ACCESS_TITLE, crate::start::ACCESS_DETAIL)).child(
-                    div().flex().child(
-                        ButtonSize::LARGE.button("services-access", "Review access", true)
-                            .tooltip(tip("Opens the network access review for this checkout."))
-                            .on_click(cx.listener(|this, _, _, cx| this.review_start_access(cx))),
-                    ),
-                ),
-            )
-        })
         .scrolled(&shell.scroll("services-body"));
     let said = |text: String, color: gpui::Hsla| div().text_size(px(theme::TEXT_MD)).line_height(px(19.)).text_color(color).child(text);
     let buttons = || div().flex().items_center().gap(px(theme::SPACE_8)).child(div().flex_1());

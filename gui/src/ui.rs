@@ -725,10 +725,16 @@ pub struct Shell {
     /// questions, then the approved start, which runs in the console.
     pub start_review: Option<Arc<crate::start::Session>>,
     /// An approved start running in the console: a refusal from coop reopens its review.
-    start_handed: Option<(Arc<crate::start::Session>, Arc<Console>)>,
+    /// The bool is whether its preview has served since: a server that came up and ends later
+    /// never opens the approval (`start::console_refused_for_access`).
+    start_handed: Option<(Arc<crate::start::Session>, Arc<Console>, bool)>,
     /// The page the start review was opened on, which shows it beside its content: Boxes, Overview
     /// or Review.
     start_page: Page,
+    /// A dev server's start that waits for its checkout's network access, with the page and scope
+    /// it was pressed on. The approval panel is open for that checkout; a yes there goes on with the
+    /// start, and a decline or a closed panel drops it, so it starts nothing.
+    start_after_access: Option<(crate::start::AfterAccess, Page, (Option<String>, Option<String>))>,
     pub live: Arc<Shared>,
     pub demo: Arc<Shared>,
     pub mode: Mode,
@@ -1804,6 +1810,7 @@ impl Shell {
             start_review: None,
             start_handed: None,
             start_page: Page::Boxes,
+            start_after_access: None,
             subtask_input,
             create_subtasks: Vec::new(),
             subtask_editing: None,
@@ -5123,6 +5130,13 @@ impl Shell {
     /// Reads a start's review, `coop up [--serve [--watch]] --json` in `dir`, for the panel beside
     /// the page. A fork's review is read in the fork's folder, so it has its own digest.
     fn review_start(&mut self, project: &str, fork: Option<&str>, dir: &str, serve: Option<bool>, cx: &mut Context<Self>) {
+        self.review_start_after(project, fork, dir, serve, false, cx);
+    }
+
+    /// The same; `after_approval` for the one start that goes on from the person's Approve of its
+    /// network access. Only that start skips the window's own check, whose data may lag until
+    /// coop's next read; coop checks the approval again when it starts.
+    fn review_start_after(&mut self, project: &str, fork: Option<&str>, dir: &str, serve: Option<bool>, after_approval: bool, cx: &mut Context<Self>) {
         // A second press while this review is open keeps that review.
         if self.start_review.as_ref().is_some_and(|s| s.project == project && s.fork.as_deref() == fork && s.done().is_none()) {
             return cx.notify();
@@ -5130,12 +5144,11 @@ impl Shell {
         if let Some(old) = self.start_review.take() {
             old.cancel();
         }
-        // A dev server's box is refused while its network access waits for approval: offer that
-        // review instead of a start review that ends refused. Services alone start without it.
-        if serve.is_some() && self.start_waits_for_access(project, fork) {
-            self.start_review = Some(crate::start::Session::needs_access(project, fork, dir, serve));
-            self.start_page = self.page;
-            return cx.notify();
+        // A dev server's box is refused while its network access waits for approval: the approval
+        // panel opens at once, and a yes there goes on with this start. Services alone start without it.
+        if serve.is_some() && !after_approval && self.start_waits_for_access(project, fork) {
+            let page = self.page;
+            return self.approve_then_start(project, fork, dir, serve, page, cx);
         }
         let serve_review = || demo::serve_review_json(&self.shared().world.lock().unwrap_or_else(|e| e.into_inner()), project);
         self.start_review = Some(match (self.mode, fork) {
@@ -5145,6 +5158,9 @@ impl Shell {
             (Mode::Live, Some(fork)) => crate::start::Session::for_fork(project, fork, dir, serve.unwrap_or(false)),
             (Mode::Live, None) => crate::start::Session::for_console(project, dir, serve),
         });
+        if after_approval && let Some(session) = &self.start_review {
+            session.mark_after_approval();
+        }
         self.start_page = self.page;
         self.watch_services(cx); // a review that asks nothing starts at once
         cx.notify();
@@ -5160,6 +5176,10 @@ impl Shell {
             return cx.notify();
         }
         self.delete_armed = None;
+        // The person stopped it: its exit is never read as a refused start.
+        if self.start_handed.as_ref().is_some_and(|(s, _, _)| s.project == project && s.fork.as_deref() == fork) {
+            self.start_handed = None;
+        }
         let (dir, ids) = {
             let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
             (views::preview::folder(&world, project, fork), views::preview::server_ids(&world, project, fork))
@@ -5201,15 +5221,28 @@ impl Shell {
         world.project(project).is_some_and(|p| p.start_waits_for_access(fork))
     }
 
-    /// Review access on the start panel: the same access review Needs you opens, for the project or
-    /// for the fork whose preview waits. The person starts again after approving.
-    pub fn review_start_access(&mut self, cx: &mut Context<Self>) {
-        let Some(session) = self.start_review.take() else { return };
-        session.cancel();
-        match &session.fork {
-            Some(fork) => self.open_fork_approval(&session.project, fork, session.dir(), cx),
-            None => self.open_approval(&session.project, cx),
+    /// Opens the access review Needs you opens, for the project or for the fork whose start waits,
+    /// and keeps the start: `watch_approval` goes on with it after a yes. No start review is read.
+    fn approve_then_start(&mut self, project: &str, fork: Option<&str>, dir: &str, serve: Option<bool>, page: Page, cx: &mut Context<Self>) {
+        let scope = (self.scope.project.clone(), self.scope.run.clone());
+        match fork {
+            Some(fork) => self.open_fork_approval(project, fork, dir, cx),
+            None => self.open_approval(project, cx),
         }
+        let after = crate::start::AfterAccess { project: project.into(), fork: fork.map(String::from), dir: dir.into(), serve };
+        self.start_after_access = Some((after, page, scope));
+        cx.notify();
+    }
+
+    /// The access a start waited for was approved: back on the page Start was pressed on, the
+    /// start's own review is read; it starts at once or asks what it still needs.
+    fn start_after_approval(&mut self, after: crate::start::AfterAccess, page: Page, scope: (Option<String>, Option<String>), cx: &mut Context<Self>) {
+        self.close_approval(cx);
+        if (self.scope.project.clone(), self.scope.run.clone()) != scope {
+            self.set_scope(scope.0, scope.1, cx);
+        }
+        self.go(page, cx);
+        self.review_start_after(&after.project, after.fork.as_deref(), &after.dir, after.serve, true, cx);
     }
 
     /// The start review is open beside this page.
@@ -5260,8 +5293,16 @@ impl Shell {
     /// approved start to the console, where its output shows. When coop refuses that start, such as
     /// for a review that changed, the panel opens again with coop's reason; it never retries by itself.
     fn watch_services(&mut self, cx: &mut Context<Self>) {
+        // A dev server whose preview came up has served: its later exit is its own, not a refusal.
+        if let Some((session, _, served)) = self.start_handed.as_mut()
+            && !*served
+            && session.serve().is_some()
+        {
+            let shared = if self.mode == Mode::Demo { &self.demo } else { &self.live };
+            *served = views::preview::running(&shared.world.lock().unwrap_or_else(|e| e.into_inner()), &session.project, session.fork.as_deref());
+        }
         if self.page == self.start_page
-            && let Some((session, console)) = self.start_handed.clone()
+            && let Some((session, console, served)) = self.start_handed.clone()
         {
             // Only the output of a start that ended in failure is read, once.
             let (exit, lines) = {
@@ -5277,18 +5318,35 @@ impl Shell {
             } else if !lines.is_empty()
                 && self.start_review.is_none()
                 && session.serve().is_some()
-                && self.start_waits_for_access(&session.project, session.fork.as_deref())
+                && crate::start::console_refused_for_access(exit, served, self.start_waits_for_access(&session.project, session.fork.as_deref()))
             {
-                // The access waits now, so the box was refused for it: the window's data had not
-                // caught up when Start was pressed. Decided by that data, not by the console's lines.
-                session.refuse_for_access();
-                self.start_review = Some(session);
-                cx.notify();
+                // The access waits now, so the box was refused for it before it served: the window's
+                // data had not caught up when Start was pressed. Decided by that data and the exit,
+                // never by the console's lines, which carry the dev server's output too.
+                if session.after_approval() {
+                    session.refuse_after_approval(&[crate::start::NOT_STARTED, crate::start::ACCESS_STILL_WAITS]);
+                    self.start_review = Some(session);
+                    return cx.notify();
+                }
+                let page = self.start_page;
+                return self.approve_then_start(&session.project, session.fork.as_deref(), session.dir(), session.serve(), page, cx);
             }
         }
         let Some(session) = self.start_review.clone() else { return };
         if self.page != self.start_page {
             return self.close_services(cx);
+        }
+        // coop refused the review until the access is approved: that approval opens instead, once.
+        // A start that already went on from an Approve shows co:op's reason, and Review again goes
+        // through the usual check.
+        if session.waits_for_access() && session.after_approval() {
+            session.refuse_after_approval(&[crate::start::NOT_STARTED, crate::start::ACCESS_STILL_WAITS]);
+            return cx.notify();
+        }
+        if session.waits_for_access() {
+            self.start_review = None;
+            let page = self.start_page;
+            return self.approve_then_start(&session.project, session.fork.as_deref(), session.dir(), session.serve(), page, cx);
         }
         let Some(args) = session.take_start() else { return };
         self.start_review = None;
@@ -5335,7 +5393,7 @@ impl Shell {
             // The review was answered in the panel: the start reads no input.
             console.asks_nothing.store(true, Ordering::Relaxed);
             // It asks nothing: it runs in the background, in the list in the bottom bar.
-            self.start_handed = Some((session, console));
+            self.start_handed = Some((session, console, false));
             cx.notify();
         }
     }
@@ -9453,6 +9511,8 @@ impl Shell {
         self.approval = None;
         self.approval_fork = None;
         self.approve = None;
+        // A start that waited for that approval starts nothing.
+        self.start_after_access = None;
     }
 
     pub fn showing_activity(&self) -> bool {
@@ -11889,21 +11949,32 @@ impl Shell {
     }
 
     pub fn close_approval(&mut self, cx: &mut Context<Self>) {
+        // A start that waited for this approval starts nothing.
+        self.start_after_access = None;
         self.approval = None;
         self.approval_fork = None;
         self.approve = None;
         cx.notify();
     }
 
-    /// Once a frame: ends a review the person walked away from, and reports one that finished.
+    /// Once a frame: ends a review the person walked away from, and reports one that finished. A
+    /// start that waited for this approval goes on after a yes, and is dropped on a decline.
     fn watch_approval(&mut self, cx: &mut Context<Self>) {
-        let Some(project) = self.approval.clone() else { return };
+        let Some(project) = self.approval.clone() else {
+            self.start_after_access = None;
+            return;
+        };
         if self.page != Page::Network || self.scope.project.as_ref() != Some(&project) {
             return self.close_approval(cx);
         }
         let Some(session) = self.approve.clone() else { return };
         if session.take_settings_saved() && self.mode == Mode::Live {
             self.live.poke.store(true, Ordering::Relaxed);
+        }
+        let fork = self.approval_fork.as_ref().map(|(name, _)| name.clone());
+        let answer = self.start_after_access.as_ref().map(|(after, _, _)| after.on_answer(&project, fork.as_deref(), session.done(), session.declined()));
+        if answer == Some(crate::start::AccessAnswer::Drop) {
+            self.start_after_access = None;
         }
         if session.done().is_none() || session.told.swap(true, Ordering::Relaxed) {
             return;
@@ -11928,6 +11999,11 @@ impl Shell {
                     }
                     self.live.poke.store(true, Ordering::Relaxed)
                 }
+            }
+            if answer == Some(crate::start::AccessAnswer::Continue)
+                && let Some((after, page, scope)) = self.start_after_access.take()
+            {
+                self.start_after_approval(after, page, scope, cx);
             }
         }
     }

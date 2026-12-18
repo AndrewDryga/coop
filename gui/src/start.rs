@@ -25,6 +25,9 @@ pub struct Session {
     state: Mutex<State>,
     /// The person closed the panel: a start that has not begun never runs.
     cancelled: AtomicBool,
+    /// This start goes on from the person's Approve of its network access: a refusal for that
+    /// access now shows co:op's reason here instead of opening the approval again.
+    after_approval: AtomicBool,
     /// The window runs the approved start in its console (`take_start`) instead of here.
     to_console: bool,
     /// `coop up --serve`, with `--watch` when true; None for the services alone.
@@ -51,9 +54,11 @@ struct State {
     /// What coop said after the start, and whether the services started.
     after: Vec<String>,
     done: Option<bool>,
-    /// The dev server's box would be refused: the project's or fork's network access waits for
-    /// approval. The panel offers that access review instead of a start.
+    /// coop refused the review because the network access waits for approval. The window opens
+    /// that approval instead, and the start goes on after a yes there.
     needs_access: bool,
+    /// coop's lines of that refusal, shown only for a start that went on from an Approve.
+    access_refusal: Vec<String>,
 }
 
 /// coop up's questions at a terminal, in its words.
@@ -64,13 +69,13 @@ const REFUSED: &str = "Services were not started";
 /// What the panel says after that refusal, in the app's words. The console that ran the start also
 /// carries the dev server's output, which the project controls, so no line of it is shown here.
 pub const NOT_STARTED: &str = "Not started";
+/// A dev server that went on from an Approve and still ended refused, said from the console.
+pub const ACCESS_STILL_WAITS: &str = "co:op did not start it because its network access is still waiting for approval. co:op's message is in the console.";
 pub const REFUSED_DETAIL: &str = "What would start changed after you answered, so co:op did not start it. Review it again. co:op's message is in the console.";
 /// The heading of coop's refusal of `coop up --serve --watch --json` while the network rules wait
-/// for approval (`prepareServe` in internal/cli/up_serve.go). Its next lines name a terminal command,
-/// so the panel says it in the app's words (`ACCESS_TITLE`, `ACCESS_DETAIL`) and keeps none of them.
+/// for approval (`prepareServe` in internal/cli/up_serve.go). Its next lines name a terminal command:
+/// none of them is shown; the window opens the approval panel instead.
 const ACCESS_REFUSED: &str = "The network rules are waiting for approval";
-pub const ACCESS_TITLE: &str = "Network access is not approved";
-pub const ACCESS_DETAIL: &str = "The dev server's box starts only after its network access is approved. Review the access, then start again.";
 pub const READING: &str = "Reading what the services need…";
 const STARTING: &str = "Starting services…";
 /// How coop begins the stderr line it prints while a review downloads a service's image:
@@ -84,6 +89,50 @@ const VALUE_CHARS: usize = 200;
 pub const OUTPUT: &str = "coop up";
 /// How many of the start's last output lines the panel keeps.
 const OUTPUT_LINES: usize = 200;
+
+/// A dev server's start that waits for its checkout's network access, kept while the approval
+/// panel is open for that checkout. A yes there starts it again from its review; see `on_answer`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AfterAccess {
+    pub project: String,
+    pub fork: Option<String>,
+    /// The project's or fork's folder, where the start review is read.
+    pub dir: String,
+    pub serve: Option<bool>,
+}
+
+/// What a start that waits for access does with the approval panel's state.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum AccessAnswer {
+    /// Nothing is settled yet, or co:op refused the approval and Review again may still approve it.
+    Wait,
+    /// The checkout's access was approved: read the start's review, which asks its own questions.
+    Continue,
+    /// Declined, or the panel shows another checkout: the start is dropped and starts nothing.
+    Drop,
+}
+
+impl AfterAccess {
+    /// The answer of the approval panel open for `project` (and `fork`), as `done` and `declined`.
+    pub fn on_answer(&self, project: &str, fork: Option<&str>, done: Option<bool>, declined: bool) -> AccessAnswer {
+        if project != self.project || fork != self.fork.as_deref() {
+            return AccessAnswer::Drop;
+        }
+        match done {
+            Some(true) => AccessAnswer::Continue,
+            Some(false) if declined => AccessAnswer::Drop,
+            _ => AccessAnswer::Wait,
+        }
+    }
+}
+
+/// A dev server's start the console ran ended, and the window's data says its network access waits:
+/// the approval opens only for a start that failed on its own (`exit` above zero, so not a stop,
+/// which ends it by a signal) before its preview ever served. A server that came up and exits
+/// later, whenever its code chooses, opens nothing.
+pub fn console_refused_for_access(exit: Option<i32>, served: bool, waits: bool) -> bool {
+    exit.is_some_and(|code| code > 0) && !served && waits
+}
 
 /// The console tab of a project's start, or of a fork's preview.
 pub fn console_label(project: &str, fork: Option<&str>) -> String {
@@ -119,6 +168,7 @@ impl Session {
             program,
             state: Mutex::new(State::default()),
             cancelled: AtomicBool::new(false),
+            after_approval: AtomicBool::new(false),
             to_console,
             serve,
         }
@@ -143,7 +193,7 @@ impl Session {
                 Ok((false, stdout, stderr)) => {
                     let lines = failure(&stdout, &stderr);
                     if lines.first().map(String::as_str) == Some(ACCESS_REFUSED) {
-                        shared.refuse_for_access();
+                        shared.refuse_for_access(lines);
                         return;
                     }
                     Err(if lines.is_empty() { vec!["co:op could not review the services.".into()] } else { lines })
@@ -165,25 +215,42 @@ impl Session {
         session
     }
 
-    /// A dev server whose box would be refused because its network access waits for approval: no
-    /// review is read, and the panel offers the access review. `dir` is the project's or fork's folder.
-    pub fn needs_access(project: &str, fork: Option<&str>, dir: &str, serve: Option<bool>) -> Arc<Session> {
-        let session = Session { fork: fork.map(String::from), ..Session::new(project, dir, PathBuf::new(), true, serve) };
-        session.refuse_for_access();
-        Arc::new(session)
-    }
-
-    /// The start was refused, or would be, until the network access is approved.
-    pub fn refuse_for_access(&self) {
+    /// The start was refused until the network access is approved: nothing starts from this session.
+    /// coop's lines are kept, unshown, for a start that already went on from an Approve.
+    fn refuse_for_access(&self, said: Vec<String>) {
         let mut state = self.lock();
         state.needs_access = true;
         state.ready = None;
         state.failed = None;
-        state.after = vec![ACCESS_TITLE.into(), ACCESS_DETAIL.into()];
+        state.after = Vec::new();
+        state.access_refusal = said;
         state.done = Some(false);
     }
 
-    /// The panel offers the network access review, not a start.
+    /// Marks the start that goes on from the person's Approve of its network access.
+    pub fn mark_after_approval(&self) {
+        self.after_approval.store(true, Ordering::Relaxed);
+    }
+
+    pub fn after_approval(&self) -> bool {
+        self.after_approval.load(Ordering::Relaxed)
+    }
+
+    /// A start that went on from an Approve and was refused for its access all the same: the panel
+    /// says so with co:op's reason, from its review (no dev server ran yet), or `why` in the app's
+    /// words when the refusal came from the console, which also carries the dev server's output.
+    /// Review again reads a new review through the window's usual check.
+    pub fn refuse_after_approval(&self, why: &[&str]) {
+        let mut state = self.lock();
+        // A line that names a command is the way forward at a terminal, never the panel's.
+        let said: Vec<String> = std::mem::take(&mut state.access_refusal).into_iter().filter(|l| !l.contains("coop ")).collect();
+        state.needs_access = false;
+        state.ready = None;
+        state.failed = Some(if said.is_empty() { why.iter().map(|l| l.to_string()).collect() } else { said });
+        state.done = Some(false);
+    }
+
+    /// coop refused the review until the network access is approved: the window opens that approval.
     pub fn waits_for_access(&self) -> bool {
         self.lock().needs_access
     }
@@ -1356,8 +1423,8 @@ exec {} \"$@\"\n", fork.join("where").display(), program.display());
     }
 
     /// coop's refusal of `coop up --serve --watch --json` while the network rules wait (check B2 of
-    /// the 2026-12-18 live run: exit 1, nothing on stdout): the access review is offered in the
-    /// app's words, not a parse failure and not coop's terminal command.
+    /// the 2026-12-18 live run: exit 1, nothing on stdout): the session waits for access, so the
+    /// window opens the approval; not a parse failure, and none of coop's terminal command.
     #[test]
     fn the_watch_form_s_access_refusal_offers_the_access_review() {
         let dir = scratch("watch-access");
@@ -1374,7 +1441,14 @@ exec {} \"$@\"\n", fork.join("where").display(), program.display());
         let review = wait(&session, |r| r.done.is_some());
         assert!(session.waits_for_access());
         assert_eq!(review.done, Some(false));
-        assert_eq!(review.after, [ACCESS_TITLE, ACCESS_DETAIL]);
+        assert!(review.after.is_empty(), "none of coop's lines, which name a terminal command");
+        // The same refusal of a start that went on from an Approve: co:op's reason, from its review.
+        session.refuse_after_approval(&[NOT_STARTED, ACCESS_STILL_WAITS]);
+        let review = session.review();
+        assert!(!session.waits_for_access(), "the approval does not open again");
+        assert_eq!(review.done, Some(false));
+        assert_eq!(review.after, ["The network rules are waiting for approval", "Network rules are not approved yet."]);
+        assert_eq!(session.take_start(), None);
         assert!(review.parts.is_empty() && review.question.is_none());
         assert_eq!(session.take_start(), None);
         // Any other refusal of the review keeps its reason and offers no access review.
@@ -1385,18 +1459,33 @@ exec {} \"$@\"\n", fork.join("where").display(), program.display());
         assert_eq!(review.after, ["No serve.command in .agent/project.yaml"]);
     }
 
-    /// The window knew the access waits, so no review is read and nothing can start.
+    /// Only a start that failed before it served opens the approval: Stop preview (a signal) and a
+    /// server that came up and exits later open nothing and save no start.
     #[test]
-    fn a_preview_whose_access_waits_reads_no_review_and_starts_nothing() {
-        let session = Session::needs_access("p", Some("calendar"), "/fork", Some(false));
-        let review = session.review();
-        assert!(session.waits_for_access());
-        assert_eq!((review.done, review.working), (Some(false), None));
-        assert_eq!(review.after, [ACCESS_TITLE, ACCESS_DETAIL]);
-        assert_eq!((session.fork.as_deref(), session.dir()), (Some("calendar"), "/fork"));
-        session.answer(true);
-        assert_eq!(session.take_start(), None);
-        // An approved project's review is unchanged.
+    fn only_a_start_refused_before_it_served_opens_the_approval() {
+        assert!(console_refused_for_access(Some(1), false, true), "refused at the start");
+        assert!(!console_refused_for_access(Some(-1), false, true), "Stop preview ends it by a signal");
+        assert!(!console_refused_for_access(Some(1), true, true), "a late exit of a server that served");
+        assert!(!console_refused_for_access(Some(0), false, true), "a clean end");
+        assert!(!console_refused_for_access(Some(1), false, false), "access approved: another failure");
+        assert!(!console_refused_for_access(None, false, true), "still running");
+    }
+
+    /// A start waiting for access goes on only after a yes for its own checkout; a decline or
+    /// another checkout drops it, and a refused approval keeps it for Review again.
+    #[test]
+    fn a_start_waiting_for_access_goes_on_only_after_its_own_approval() {
+        let after = AfterAccess { project: "p".into(), fork: Some("calendar".into()), dir: "/fork".into(), serve: Some(false) };
+        assert_eq!(after.on_answer("p", Some("calendar"), None, false), AccessAnswer::Wait, "not answered yet");
+        assert_eq!(after.on_answer("p", Some("calendar"), Some(true), false), AccessAnswer::Continue);
+        assert_eq!(after.on_answer("p", Some("calendar"), Some(false), true), AccessAnswer::Drop, "declined");
+        assert_eq!(after.on_answer("p", Some("calendar"), Some(false), false), AccessAnswer::Wait, "refused: Review again may approve");
+        assert_eq!(after.on_answer("p", None, Some(true), false), AccessAnswer::Drop, "the project's approval is not the fork's");
+        assert_eq!(after.on_answer("q", Some("calendar"), Some(true), false), AccessAnswer::Drop, "another project");
+        let project = AfterAccess { fork: None, dir: "/p".into(), ..after };
+        assert_eq!(project.on_answer("p", None, Some(true), false), AccessAnswer::Continue);
+        assert_eq!(project.on_answer("p", Some("calendar"), Some(true), false), AccessAnswer::Drop, "a fork's approval is not the project's");
+        // An approved project's review is unchanged: it never waits for access.
         let approved = Session::simulated("p", json!({"serve": serve_json(false), "digest": "d1"}), Some(false));
         assert!(!approved.waits_for_access());
     }
