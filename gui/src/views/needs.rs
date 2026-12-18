@@ -108,27 +108,24 @@ fn kind_words(kind: NeedKind, n: usize) -> &'static str {
 
 /// A group's title: how many of what, and the task or project they are from.
 fn group_title(w: &World, group: &Group) -> String {
-    let n = group.items.len();
     let first = group.items[0].1;
     let kind = first.kind;
-    let words = if group.items.iter().all(|(_, x)| x.kind == kind) {
-        kind_words(kind, n).to_string()
-    } else {
-        // Mixed kinds of one family, as "approvals and blocked hosts".
-        let mut kinds: Vec<NeedKind> = Vec::new();
-        for (_, x) in &group.items {
-            if !kinds.contains(&x.kind) {
-                kinds.push(x.kind);
-            }
+    // Each kind with its own count, in the order the kinds first appear: a mixed group of one
+    // family reads "1 approval and 1 blocked host", never a total that names only the plurals.
+    let mut counts: Vec<(NeedKind, usize)> = Vec::new();
+    for (_, x) in &group.items {
+        match counts.iter_mut().find(|(k, _)| *k == x.kind) {
+            Some((_, c)) => *c += 1,
+            None => counts.push((x.kind, 1)),
         }
-        kinds.iter().map(|k| kind_words(*k, 2)).collect::<Vec<_>>().join(" and ")
-    };
+    }
+    let words = counts.iter().map(|(k, c)| format!("{c} {}", kind_words(*k, *c))).collect::<Vec<_>>().join(" and ");
     let task = first.task.as_deref().filter(|_| kind == NeedKind::Decision).and_then(|id| {
         w.project(&first.project).and_then(|p| p.tasks.iter().find(|t| t.id == id)).map(|t| t.title.clone())
     });
     match task {
-        Some(title) => format!("{n} {words} from {title}"),
-        None => format!("{n} {words} in {}", first.project),
+        Some(title) => format!("{words} from {title}"),
+        None => format!("{words} in {}", first.project),
     }
 }
 
@@ -395,5 +392,31 @@ mod tests {
         let grouped = groups(&w, &all);
         assert_eq!(grouped.len(), 3, "the two questions of one task are one row");
         assert_eq!(group_title(&w, &grouped[1]), "2 questions from Pick the date library");
+    }
+
+    #[test]
+    fn a_mixed_groups_title_counts_each_kind() {
+        let w = World::default();
+        let need = |kind| Need {
+            kind,
+            title: String::new(),
+            project: "orbit-web".into(),
+            detail: String::new(),
+            since: None,
+            action: "Review",
+            argv: Vec::new(),
+            task: None,
+            fork: None,
+        };
+        let (approval, blocked) = (need(NeedKind::Approval), need(NeedKind::Blocked));
+        let title = |items: &[&Need]| {
+            let grouped = groups(&w, items);
+            assert_eq!(grouped.len(), 1, "one family in one project is one row");
+            group_title(&w, &grouped[0])
+        };
+        assert_eq!(title(&[&approval, &blocked]), "1 approval and 1 blocked host in orbit-web");
+        assert_eq!(title(&[&approval, &blocked, &approval]), "2 approvals and 1 blocked host in orbit-web");
+        assert_eq!(title(&[&blocked, &approval, &approval]), "1 blocked host and 2 approvals in orbit-web");
+        assert_eq!(title(&[&approval, &approval]), "2 approvals in orbit-web");
     }
 }
