@@ -973,14 +973,14 @@ fn file_list(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div {
                                 .pr(px(theme::SPACE_12))
                                 .gap(px(theme::SPACE_4))
                                 .group("checkout-row")
-                                .when(active, |d| d.bg(if highlighted { theme::alpha(theme::cyan(), 0.14) } else { theme::white(0.08) }))
+                                .when(active, |d| d.bg(if highlighted { theme::alpha(theme::cyan(), 0.14) } else { theme::wash_selected() }))
                                 .when(enabled, |d| {
                                     d.on_mouse_down(
                                         gpui::MouseButton::Right,
                                         cx.listener(move |this, ev, _, cx| this.checkout_context(&context, i, ev, cx)),
                                     )
                                 })
-                                .when(!active, |d| d.hover(|s| s.bg(theme::white(0.04))))
+                                .when(!active, |d| d.hover(|s| s.bg(theme::wash_hover())))
                                 .child(
                                     action_if(("checkout-check", i), enabled)
                                         .size(px(26.))
