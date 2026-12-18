@@ -161,14 +161,7 @@ fn menus_and_keys(cx: &mut App, checks_available: bool) {
     cx.on_action(|_: &AboutCoop, cx| with_window(cx, |shell, window, cx| shell.open_sheet(ui::Sheet::About, window, cx)));
     cx.on_action(|_: &Settings, cx| with_window(cx, |shell, window, cx| shell.open_sheet(ui::Sheet::Settings, window, cx)));
     cx.on_action(|_: &CheckForUpdates, cx| with_window(cx, Shell::check_updates));
-    cx.on_action(|_: &Diagnostics, cx| with_shell(cx, |shell, cx| {
-        shell.sheet = None;
-        if shell.lightbox.is_some() { shell.close_lightbox(cx); }
-        if !shell.is_bare() {
-            shell.go(Page::Boxes, cx);
-        }
-        shell.show_diagnostics(cx);
-    }));
+    cx.on_action(|_: &Diagnostics, cx| with_shell(cx, Shell::open_diagnostics));
     cx.on_action(|_: &ShowLogs, cx| with_shell(cx, Shell::show_logs));
     cx.on_action(|_: &Documentation, cx| cx.open_url("https://coop.dryga.com/docs.html"));
     cx.on_action(|_: &ReportIssue, cx| cx.open_url("https://github.com/AndrewDryga/coop/issues/new"));
@@ -817,10 +810,10 @@ fn main() {
             // against a real project: "rework:<note>" requests changes with that note, "discard"
             // confirms and discards the fork, "autoreview" starts the automatic review, "pull"
             // fetches and rebases, "push" pushes every branch on simulated data, "end" scrolls the
-            // list to its end.
+            // list to its end, "settings" opens the Settings sheet.
             if let Ok(what) = std::env::var("COOP_GUI_DO") {
                 cx.background_executor().timer(Duration::from_millis(if mode == Mode::Demo { 600 } else { 6000 })).await;
-                let _ = window.update(cx, |shell, _, cx| match what.split_once(':').unwrap_or((what.as_str(), "")) {
+                let _ = window.update(cx, |shell, window, cx| match what.split_once(':').unwrap_or((what.as_str(), "")) {
                     ("rework", note) => {
                         shell.review_note.update(cx, |input, cx| input.set_text(note, cx));
                         shell.rework_review(cx);
@@ -856,6 +849,9 @@ fn main() {
                     }
                     // A setup the last window was closed on, as the next window opens it again.
                     ("resume", dir) => shell.resume_setup(dir.to_string(), cx),
+                    // The Settings sheet; "settings:configuration" or "settings:reader" with that runtime
+                    // problem, "settings:changed" with another runtime chosen than the one running.
+                    ("settings", how) => shell.stage_settings(how, window, cx),
                     // The sample project as the welcome page opens it, with its way back.
                     ("visit", _) => {
                         shell.visiting_demo = true;

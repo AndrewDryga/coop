@@ -1025,6 +1025,8 @@ The pointer and key steps in `COOP_GUI_TASKS` run in their order, in window poin
 `wheel=<x>x<y>x<dy>`, `type=<text>` and `key=<name>`. `key=` presses and releases one key:
 `tab`, `shift-tab`, `escape`, `enter`, `up` or `down`. A `key=tab` after a click shows that
 control's focus ring in the shot.
+`COOP_GUI_DO=settings` opens the Settings sheet; `settings:configuration` or `settings:reader`
+shows that runtime problem and `settings:changed` another runtime chosen than the one running.
 `COOP_GUI_DIFF=<file>` shows that file's diff, for example `git show` output, in place of every
 simulated one.
 `COOP_GUI_GROW` gives the simulation more than it has, for a picture of a crowded page: a comma

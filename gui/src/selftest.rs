@@ -217,6 +217,17 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     check("a build without Sparkle shows About", window.update(cx, |s, _, _| s.sheet == Some(ui::Sheet::About)).unwrap_or(false));
     snap(cx, "mac-about");
     key(cx, "escape");
+    // A runtime problem Settings cannot name more closely offers Diagnostics as its next step.
+    let _ = window.update(cx, |s, window, cx| s.stage_settings("configuration", window, cx));
+    snap(cx, "settings-runtime-problem");
+    click(cx, 866., 506.);
+    let shown = window.update(cx, |s, _, _| s.sheet.is_none() && s.diagnostics.open).unwrap_or(false);
+    check("Show Diagnostics in Settings closes the sheet and opens Diagnostics", shown);
+    let _ = window.update(cx, |s, _, cx| {
+        s.runtime_warning = None;
+        s.diagnostics.open = false;
+        s.go(Page::Overview, cx);
+    });
     let wrong = markdown::selftest();
     if !wrong.is_empty() {
         println!("     markdown: {}", wrong.join(", "));

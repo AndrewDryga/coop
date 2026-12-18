@@ -557,7 +557,7 @@ pub struct Shell {
     pub preferences: Preferences,
     pub sheet: Option<Sheet>,
     runtime_check: Option<gpui::Task<()>>,
-    runtime_warning: Option<RuntimeIssue>,
+    pub runtime_warning: Option<RuntimeIssue>,
     pub(crate) update_status: Option<crate::updater::Status>,
     idle_update: settings::Idle,
     startup_details: Option<usize>,

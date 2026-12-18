@@ -109,12 +109,20 @@ pub fn runtime_notice(issue: RuntimeIssue, cx: &mut Context<Shell>) -> Div {
                 )
         }
         Missing => notice(Tone::Warn, "No container runtime found", "Choose a runtime in Settings to check its installation."),
-        Configuration => {
-            notice(Tone::Warn, "Check your Coop configuration", "Coop could not resolve the runtime. Check coop.conf and COOP_RUNTIME.")
-        }
-        Reader => notice(Tone::Warn, "Could not check the runtime", "The desktop runtime reader did not respond. Check Diagnostics."),
+        Configuration => notice(Tone::Warn, "Coop could not find the container runtime set for this Mac", "")
+            .items_center()
+            .child(diagnostics_button(cx)),
+        Reader => notice(Tone::Warn, "Coop could not check the container runtime", "").items_center().child(diagnostics_button(cx)),
     }
 }
+
+/// The next step for a runtime problem Settings cannot name more closely: what Coop found, on Boxes.
+fn diagnostics_button(cx: &mut Context<Shell>) -> Stateful<Div> {
+    button("runtime-diagnostics", "Show Diagnostics", false).on_click(cx.listener(|this, _, _, cx| this.open_diagnostics(cx)))
+}
+
+/// What a setting that waits for a restart says, in one wording everywhere.
+const ON_RESTART: &str = "Applies after co:op restarts.";
 
 fn inventory_idle(w: &World) -> bool {
     w.listed
@@ -253,6 +261,30 @@ impl Shell {
             });
         }));
         cx.notify();
+    }
+
+    /// Diagnostics, from the Help menu or a runtime problem in Settings: on Boxes, over everything else.
+    pub fn open_diagnostics(&mut self, cx: &mut Context<Self>) {
+        self.sheet = None;
+        if self.lightbox.is_some() {
+            self.close_lightbox(cx);
+        }
+        if !self.is_bare() {
+            self.go(Page::Boxes, cx);
+        }
+        self.show_diagnostics(cx);
+    }
+
+    /// The Settings sheet for a screenshot: "configuration" or "reader" shows that runtime
+    /// problem, "changed" another runtime chosen than the one running.
+    pub fn stage_settings(&mut self, how: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_sheet(Sheet::Settings, window, cx);
+        match how {
+            "configuration" => self.runtime_warning = Some(RuntimeIssue::Configuration),
+            "reader" => self.runtime_warning = Some(RuntimeIssue::Reader),
+            "changed" => self.preferences.runtime = Runtime::Docker,
+            _ => {}
+        }
     }
 
     pub fn open_sheet(&mut self, sheet: Sheet, window: &mut Window, cx: &mut Context<Self>) {
@@ -398,7 +430,9 @@ impl Shell {
                             this.set_preferences(Preferences { install_idle: !prefs.install_idle, ..prefs }, cx);
                         }))
                     }))
-                    .child(hint("Requires a minute in the background with no agents, services or queued work across all projects."));
+                    .child(hint(
+                        "These apply at once. Installing when idle waits for a minute in the background with no agents, services or queued work in any project.",
+                    ));
             }
         } else {
             updates = updates
@@ -437,11 +471,11 @@ impl Shell {
                 // COOP_RUNTIME. Default needs a fresh launch from Finder.
                 if changed && prefs.runtime != Runtime::Default && self.mode == Mode::Live && live::bundle_dir().is_some() {
                     let detail = if issue == Some(RuntimeIssue::Stopped) {
-                        "Restarting stops app services. Then start Apple Container in Boxes."
+                        format!("{ON_RESTART} Restarting stops services this app started; then start Apple Container in Boxes.")
                     } else {
-                        "Restarting stops services started by this app."
+                        format!("{ON_RESTART} Restarting stops services this app started.")
                     };
-                    engines = engines.child(row().child(hint(detail)).child(button("apply-runtime", "Restart to apply", false).on_click(
+                    engines = engines.child(row().child(hint(&detail)).child(button("apply-runtime", "Restart to apply", false).on_click(
                         cx.listener(|this, _, _, cx| {
                             if this.keep_drafts(cx) {
                                 cx.restart();
@@ -451,17 +485,29 @@ impl Shell {
                             }
                         }),
                     )));
+                } else if changed && self.mode == Mode::Live {
+                    // A restart from here would keep this launch's runtime: Default takes a new launch.
+                    engines = engines.child(row().child(hint(&format!("{ON_RESTART} Open it again after it quits."))).child(
+                        button("quit-for-runtime", "Quit co:op", false).on_click(cx.listener(|this, _, _, cx| {
+                            if this.keep_drafts(cx) {
+                                cx.quit();
+                            } else {
+                                this.sheet = None;
+                                this.warn("Could not save drafts. Quit postponed.", cx);
+                            }
+                        })),
+                    ));
                 } else if changed {
-                    engines = engines.child(hint("Quit and reopen co:op from Finder to use this runtime."));
+                    engines = engines.child(hint(ON_RESTART));
                 } else if issue.is_none() {
-                    engines = engines.child(hint("Default follows your Coop configuration. Changes apply next launch."));
+                    engines = engines.child(hint(&format!("Default uses Coop's setting for this Mac. {ON_RESTART}")));
                 }
             }
             card = card.child(engines).child(
                 group()
                     .child(heading("Stop idle Super Agent boxes after"))
                     .child(row().child(minutes))
-                    .child(hint("Active work continues. Task and fork agents keep their own timeout.")),
+                    .child(hint("Applies at once. Active work continues. Task and fork agents keep their own timeout.")),
             );
         }
         div()
