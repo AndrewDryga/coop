@@ -162,7 +162,8 @@ pub(super) fn menu(r: &Review, busy: bool, cx: &mut Context<Shell>) -> Option<An
             .text_size(px(12.))
             .text_color(theme::muted())
             .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(title))
-            .when(count == 1, |d| d.child(div().min_w_0().clipped_path(ticket.files[first].path.clone())));
+            .when(count == 1, |d| d.child(div().min_w_0().clipped_path(ticket.files[first].path.clone())))
+            .child(if count == 1 { "You can restore it from Discarded changes." } else { "You can restore them from Discarded changes." });
         card = card.child(
             body.child(
                 div()

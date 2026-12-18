@@ -1951,6 +1951,10 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     click(cx, 1320., 166.);
     send(cx, Vec::new());
     snap(cx, "discard-confirm");
+    check(
+        "the discard question focuses Cancel, so Return keeps the fork",
+        window.update(cx, |s, window, _| s.confirm_focus.is_focused(window)).unwrap_or(false),
+    );
     let contrast = ring_contrast(cx, 1288., 176., 118., 28.);
     check(&format!("the focus ring on a danger button stands apart from its fill ({contrast:.1}:1)"), contrast >= 3.);
     check("Discard asks before it deletes the fork", has_fork(cx) && window.update(cx, |s, _, _| s.confirm_discard).unwrap_or(false));

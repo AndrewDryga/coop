@@ -2207,6 +2207,9 @@ fn fork_unread(project: &Project, f: &Fork, why: &str, cx: &mut Context<Shell>) 
     )
 }
 
+/// What a header button says while the confirm card under it waits for an answer.
+pub const CONFIRM_BELOW: &str = "Confirm below or press Escape";
+
 const FORK_EDITS: &str = "Commit the edits you want to include in this review and merge.";
 
 /// What stops a merge coop refused for the project folder's uncommitted edits: the title names how
@@ -3270,7 +3273,11 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                             .child(removal_row("fork-discard", "Discard fork…", discard_hold, cx))
                     })
             });
-            let (face, primary) = if pulling {
+            // While a confirm card asks below, the header's button waits, so one button decides.
+            let (face, primary) = if (shell.confirm_merge && can_merge) || (shell.confirm_discard && review.is_some() && !busy) {
+                let label = if shell.confirm_merge { merge_label.to_string() } else if cleanup.is_some() { "Delete locally".into() } else { "Discard the fork".into() };
+                (idle_button("fork-confirming", label, CONFIRM_BELOW), false)
+            } else if pulling {
                 (busy_button("pulling-pr", "Pulling…"), false)
             } else if let Some(pr) = incoming {
                 if pr.diverged {
@@ -3423,29 +3430,10 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
         })
         .when(shell.confirm_merge && can_merge, |d| {
             // The second press. It says everything the merge will do.
-            d.child(
+            d.child(confirm_card(
+                Tone::Warn,
+                format!("Merge {commits} {} into {into}?", if commits == 1 { "commit" } else { "commits" }),
                 div()
-                    .p(px(12.))
-                    .flex()
-                    .items_center()
-                    .gap(px(12.))
-                    .rounded(px(10.))
-                    .bg(theme::tint_bg(theme::attention()))
-                    .border_1()
-                    .border_color(theme::tint_border(theme::attention()))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .gap(px(2.))
-                            .child(
-                                div()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(theme::text())
-                                    .child(format!("Merge {commits} {} into {into}?", if commits == 1 { "commit" } else { "commits" })),
-                            )
                             .when(asked.is_some_and(|a| !a.answered), |d| {
                                 d.child(
                                     div()
@@ -3459,27 +3447,14 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                                         .child("Your review has not been answered yet."),
                                 )
                             })
-                            .child(
-                                div()
-                                    .text_size(px(12.5))
-                                    .text_color(theme::body())
-                                    .child("Coop rebases the commits, runs checks, signs if configured, and deletes the local fork."),
-                            )
-                            .when_some(destination, |d, link| {
-                                d.child(
-                                    div()
-                                        .text_size(px(12.5))
-                                        .text_color(theme::body())
-                                        .child(format!("This won’t merge PR #{} on GitHub.", link.number())),
-                                )
-                            }),
-                    )
-                    .child(button("merge-cancel", "Cancel", false).on_click(cx.listener(|this, _, _, cx| {
-                        this.confirm_merge = false;
-                        cx.notify();
-                    })))
-                    .child(button("merge-go", "Merge and delete the fork", true).on_click(cx.listener(|this, _, _, cx| this.start_op(OpKind::Merge, cx)))),
-            )
+                            .child("Coop rebases the commits, runs checks, signs if configured, and deletes the local fork.")
+                            .when_some(destination, |d, link| d.child(format!("This won’t merge PR #{} on GitHub.", link.number()))),
+                button("merge-cancel", "Cancel", false).track_focus(&shell.confirm_focus).on_click(cx.listener(|this, _, _, cx| {
+                    this.confirm_merge = false;
+                    cx.notify();
+                })),
+                button("merge-go", "Merge and delete the fork", true).on_click(cx.listener(|this, _, _, cx| this.start_op(OpKind::Merge, cx))),
+            ))
         })
         .when(shell.confirm_discard && review.is_some() && !busy, |d| {
             // The second press. It says everything the fork holds that goes with it.
@@ -3527,35 +3502,16 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                 (format!("Discard fork {}? This cannot be undone.", f.name), "Discard the fork")
             };
             let (project_d, name_d) = (project.name.clone(), f.name.clone());
-            d.child(
-                div()
-                    .p(px(12.))
-                    .flex()
-                    .items_center()
-                    .gap(px(12.))
-                    .rounded(px(10.))
-                    .bg(alpha(theme::danger(), 0.08))
-                    .border_1()
-                    .border_color(alpha(theme::danger(), 0.4))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .gap(px(2.))
-                            .child(div().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(question))
-                            .child(div().text_size(px(12.5)).text_color(theme::body()).child(said)),
-                    )
-                    .child(button("discard-cancel", "Cancel", false).on_click(cx.listener(|this, _, _, cx| {
-                        this.confirm_discard = false;
-                        cx.notify();
-                    })))
-                    .child(
-                        danger_button("discard-go", confirm)
-                            .on_click(cx.listener(move |this, _, _, cx| this.discard_fork(&project_d, &name_d, cx))),
-                    ),
-            )
+            d.child(confirm_card(
+                Tone::Fail,
+                question,
+                div().child(said),
+                button("discard-cancel", "Cancel", false).track_focus(&shell.confirm_focus).on_click(cx.listener(|this, _, _, cx| {
+                    this.confirm_discard = false;
+                    cx.notify();
+                })),
+                danger_button("discard-go", confirm).on_click(cx.listener(move |this, _, _, cx| this.discard_fork(&project_d, &name_d, cx))),
+            ))
         });
 
     let files = review.as_ref().map(|r| r.diff.files).unwrap_or(0);
@@ -4289,7 +4245,10 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
                 })
         });
         let primary = !offers_push && (held.is_none() || (linked.is_some() && cleanup.is_none()) || offer.is_some_and(|(_, w)| !w.failed && !w.checking()));
-        split_action(face, "push", choices, primary, "More branch actions", cx)
+        // While the removal card asks below, the header's button waits, so one button decides.
+        let confirming = worktree && shell.confirm_discard;
+        let face = if confirming { idle_button("branch-confirming", if cleanup.is_some() { "Delete locally" } else { "Remove the worktree" }, CONFIRM_BELOW) } else { face };
+        split_action(face, "push", choices, primary && !confirming, "More branch actions", cx)
     });
     let failure = push_error(shell, &project.name, b);
     let log = ButtonSize::SMALL.button("push-log", "View log", false).flex_none().on_click(cx.listener(|this, _, _, cx| {
@@ -4404,36 +4363,18 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
             };
             let said = format!("Git deletes {} and its local files, including ignored tasks and artifacts. {retention}", project.path);
             let name = project.name.clone();
-            d.child(
+            d.child(confirm_card(
+                Tone::Fail,
+                question,
                 div()
-                    .p(px(12.))
-                    .flex()
-                    .items_center()
-                    .gap(px(12.))
-                    .rounded(px(10.))
-                    .bg(alpha(theme::danger(), 0.08))
-                    .border_1()
-                    .border_color(alpha(theme::danger(), 0.4))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .gap(px(4.))
-                            .child(div().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(question))
-                            .child(div().text_size(px(12.5)).text_color(theme::body()).child(said))
+                            .child(said)
                             .children(facts.into_iter().map(|(fine, text)| div().flex().items_center().gap(px(8.)).text_size(px(12.5)).child(icon(if fine { "check-circle" } else { "alert" }, 13., if fine { theme::success() } else { theme::warning() })).child(div().min_w_0().text_color(if fine { theme::body() } else { theme::text() }).child(text)))),
-                    )
-                    .child(button("worktree-cancel", "Cancel", false).on_click(cx.listener(|this, _, _, cx| {
-                        this.confirm_discard = false;
-                        cx.notify();
-                    })))
-                    .child(
-                        danger_button("worktree-go", confirm)
-                            .on_click(cx.listener(move |this, _, _, cx| this.remove_worktree(&name, dirty, cx))),
-                    ),
-            )
+                button("worktree-cancel", "Cancel", false).track_focus(&shell.confirm_focus).on_click(cx.listener(|this, _, _, cx| {
+                    this.confirm_discard = false;
+                    cx.notify();
+                })),
+                danger_button("worktree-go", confirm).on_click(cx.listener(move |this, _, _, cx| this.remove_worktree(&name, dirty, cx))),
+            ))
         });
 
     let shown = shell.rows_shown("branch-commits", ROWS_PAGE, total);

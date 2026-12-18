@@ -705,6 +705,10 @@ pub struct Shell {
     /// The open form asks "Discard this draft?" in its footer, with Keep editing focused.
     pub discard_asking: bool,
     pub keep_editing: gpui::FocusHandle,
+    /// The button a confirm card focuses when it opens: Cancel on a card that destroys work.
+    pub confirm_focus: gpui::FocusHandle,
+    /// The confirm card open in the last frame (merge, discard, push), so each new one is focused once.
+    confirm_was_open: (bool, bool, bool),
     /// The draft card whose × asks "Discard this draft?" in a menu under it.
     pub draft_asking: Option<usize>,
     pub create_inputs: Vec<gpui::Entity<crate::input::TextInput>>,
@@ -1627,6 +1631,8 @@ impl Shell {
             draft_opened: std::time::Instant::now(),
             discard_asking: false,
             keep_editing: cx.focus_handle(),
+            confirm_focus: cx.focus_handle(),
+            confirm_was_open: (false, false, false),
             draft_asking: None,
             create_inputs,
             run_target,
@@ -13607,6 +13613,12 @@ impl Render for Shell {
         self.window_at.set((f32::from(at.origin.x), f32::from(at.origin.y), f32::from(at.size.width), f32::from(at.size.height)));
         self.focused = window.is_window_active();
         charts::set_still(self.still(cx));
+        // A confirm card takes the keyboard when it opens, so Tab is not needed to reach it.
+        let confirming = (self.confirm_merge, self.confirm_discard, self.confirm_push.is_some());
+        if confirming != self.confirm_was_open && confirming != (false, false, false) {
+            window.focus(&self.confirm_focus, cx);
+        }
+        self.confirm_was_open = confirming;
         if std::mem::take(&mut self.focus_subtask) {
             window.focus(&self.subtask_input.read(cx).focus_handle(cx), cx);
         }
@@ -14650,6 +14662,48 @@ pub fn notice(tone: Tone, title: impl Into<SharedString>, detail: impl Into<Shar
                     d.child(div().text_size(px(theme::TEXT_BASE)).line_height(px(theme::LINE_BASE)).text_color(theme::body()).child(detail))
                 }),
         )
+}
+
+/// The one way a page asks before an action: the question, what the action does or loses, then
+/// Cancel and the button that acts, last. `Tone::Fail` tints it red for an action that destroys
+/// work, `Tone::Warn` in the waits-for-you color, as a merge's; `Tone::Info` draws it neutral. The caller focuses Cancel on a red card
+/// (`Shell::confirm_focus`), so Return there never destroys anything.
+pub fn confirm_card(tone: Tone, question: impl Into<SharedString>, detail: Div, cancel: Stateful<Div>, act: Stateful<Div>) -> Div {
+    let (bg, border) = match tone {
+        Tone::Fail => (theme::tint_bg(theme::danger()), theme::tint_border(theme::danger())),
+        Tone::Warn => (theme::tint_bg(theme::attention()), theme::tint_border(theme::attention())),
+        Tone::Info => (theme::raised(), theme::ring()),
+    };
+    div()
+        .flex_none()
+        .p(px(theme::SPACE_12))
+        .flex()
+        .items_center()
+        .gap(px(theme::SPACE_12))
+        .rounded(px(theme::RADIUS_10))
+        .bg(bg)
+        .border_1()
+        .border_color(border)
+        .font_family(SANS)
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(theme::SPACE_2))
+                .child(
+                    div()
+                        .text_size(px(theme::TEXT_BASE))
+                        .line_height(px(theme::LINE_BASE))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme::text())
+                        .child(question.into()),
+                )
+                .child(detail.flex().flex_col().gap(px(theme::SPACE_4)).text_size(px(theme::TEXT_BASE)).line_height(px(theme::LINE_BASE)).text_color(theme::body())),
+        )
+        .child(cancel.flex_none())
+        .child(act.flex_none())
 }
 
 struct Tip(SharedString, Option<&'static str>);
