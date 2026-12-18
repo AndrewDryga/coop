@@ -485,10 +485,11 @@ and overall totals. A partial figure covers only the requests Coop could price.
 
 ## Blocked activity
 
-On Network, click **Blocked tries** for the timeline or **Blocked sites** for
-the host ranking. **Map sessions** follows the map selection. Clicking **Blocked**
-inside a run starts with that run. **All history** includes the retained network
-records and SSH refusals for your selection. Select **All projects** to see everything.
+On Network, click **Blocked tries** for the timeline of every try or **Blocked sites**
+for the host ranking; the **By site** and **Every try** tabs switch between the two.
+Clicking **Blocked** inside a run starts with that run as a filter; removing it shows
+all the retained network records and SSH refusals for your selection. Select
+**All projects** to see everything.
 The blocked figures on Network and Overview, the map's Blocked rows and the blocked panel
 count what this page lists as it opens: coop's own network checks are left out of all of them.
 

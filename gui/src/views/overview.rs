@@ -1,6 +1,7 @@
-use gpui::{Context, Div, FontWeight, IntoElement, SharedString, Stateful, Window, div, prelude::*, px};
+use gpui::{AnyElement, Context, Div, FontWeight, IntoElement, SharedString, Stateful, Window, div, prelude::*, px};
 
 use crate::charts::{self, Line};
+use crate::controls::ClippedLabel;
 use crate::model::*;
 use crate::theme::{self, MONO};
 use crate::ui::*;
@@ -409,28 +410,23 @@ pub fn throughput(shell: &Shell, w: &World, window: &Window, t: &Throughput, hei
 
 pub fn legend(t: &Throughput) -> Div {
     let (rx, tx) = t.now();
-    let item = |glyph: &str, color, text: String| {
-        div()
-            .flex()
-            .items_center()
-            .gap(px(5.))
-            .child(icon(glyph, theme::ICON_SM, color))
-            .child(num(text).text_size(px(theme::TEXT_BASE)).text_color(theme::body()))
+    // On a narrow card each part gives way: its words end in an ellipsis inside the card, and
+    // hovering shows them whole.
+    let item = |mark: AnyElement, text: String| {
+        div().flex().items_center().gap(px(theme::SPACE_6)).min_w_0().child(mark).child(
+            div().min_w_0().font_features(theme::tnum()).text_size(px(theme::TEXT_BASE)).text_color(theme::body()).clipped(text),
+        )
     };
     div()
         .flex()
         .items_center()
-        .gap(px(14.))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(theme::SPACE_6))
-                .child(div().size(px(6.)).rounded_full().bg(theme::danger()))
-                .child(div().text_size(px(theme::TEXT_BASE)).text_color(theme::body()).child("Blocked try")),
-        )
-        .child(item("down", theme::cyan(), format!("{} received", fmt_rate(rx as f64))))
-        .child(item("up", theme::amber(), format!("{} sent", fmt_rate(tx as f64))))
+        .justify_end()
+        .gap(px(theme::SPACE_12))
+        .min_w_0()
+        .overflow_hidden()
+        .child(item(div().flex_none().size(px(theme::SPACE_6)).rounded_full().bg(theme::danger()).into_any_element(), "Blocked try".into()))
+        .child(item(icon("down", theme::ICON_SM, theme::cyan()).into_any_element(), format!("{} received", fmt_rate(rx as f64))))
+        .child(item(icon("up", theme::ICON_SM, theme::amber()).into_any_element(), format!("{} sent", fmt_rate(tx as f64))))
 }
 
 /// How long the window goes without use before Overview sums up what happened meanwhile.
@@ -755,7 +751,7 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
             cx,
         ))
         .child(div().px(px(theme::SPACE_16)).pt(px(theme::SPACE_12)).border_t_1().border_color(theme::rule()).child(throughput(shell, w, window, &traffic, 84., 90.0)))
-        .child(div().px(px(theme::SPACE_16)).py(px(10.)).flex().items_center().justify_end().child(legend(&traffic)));
+        .child(div().px(px(theme::SPACE_16)).py(px(10.)).flex().items_center().justify_end().min_w_0().child(legend(&traffic)));
 
     // Accounts are this Mac's, not a project's, so the scope does not narrow
     // them. The ones that stop work come first: a lost sign-in, then the
