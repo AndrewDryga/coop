@@ -326,14 +326,5 @@ func TestUpUsageNamesEveryOption(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "Usage: "+upSyntax) {
 		t.Fatalf("coop up extra = %v; want the usage line %q", err, upSyntax)
 	}
-	page := manualPage("up")
-	synopsis, _, _ := strings.Cut(page[strings.Index(page, "Usage:"):], "\n\n")
-	for _, option := range upOptions {
-		if !strings.Contains(upSyntax, option) {
-			t.Errorf("the usage line %q leaves out %s", upSyntax, option)
-		}
-		if !strings.Contains(synopsis, option) {
-			t.Errorf("coop help up's synopsis leaves out %s:\n%s", option, synopsis)
-		}
-	}
+	checkUsageNamesEveryOption(t, "up", upSyntax, upOptions)
 }

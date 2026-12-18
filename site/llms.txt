@@ -2062,10 +2062,12 @@ OPTIONS
 SSH ANSWERS
   --host-keys-digest <digest>      with --yes, save only if the host keys
                                    still have the digest --host-keys printed
-  --trust-host-keys                trust the keys that match your
-                                   ~/.ssh/known_hosts or are new to it
-  --trust-changed-key <host:port>  also trust that server's keys that
-                                   differ from your ~/.ssh/known_hosts
+  --trust-host-keys                with --host-keys-digest, trust the keys
+                                   that match your ~/.ssh/known_hosts or are
+                                   new to it
+  --trust-changed-key <host:port>  with --host-keys-digest, also trust that
+                                   server's keys that differ from your
+                                   ~/.ssh/known_hosts
   --use-agent-key <host:port>      with --yes, use the one key your SSH
                                    agent holds now
 
