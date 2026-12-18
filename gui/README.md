@@ -1375,12 +1375,12 @@ several ports.
 the empty state "Nothing is recorded for this site yet", from coop's real answer.
 `problem` in `COOP_GUI_TASKS` stages a status read that timed out, as an Overview notice, and
 `problem=<text>` one with that text. `fresh` leaves one project as first setup leaves it: no
-runs, forks, needs, commits, network sessions or recorded runs, and only the setup task; `fresh=open` also opens that task, as
+runs, boxes, forks, needs, commits, backlog, network sessions or recorded runs, and only the setup task; `fresh=open` also opens that task, as
 setup does. `no-needs` leaves nothing waiting for the person, for the empty Needs you page.
 `diagnostics` opens Diagnostics, and `diagnostics=events` fills it first with simulated events
 (repeated readings, failures, warnings, startup steps), held in memory only; a `click=` on a row
 then opens its details. `stalled` makes one running agent's task show no change for three hours, so
-the Overview lists that run first with its reason. `quiet` stops every run and makes the first
+the Overview lists that run first with its reason. `quiet` stops every run, so their boxes and all traffic stop too, and makes the first
 project's first Todo task wait an hour, as coop's `not_before` does; `quiet=<label>` also gives that
 task the label.
 `offline` shows the window as it is while this Mac has no network.
@@ -1420,7 +1420,8 @@ command tabs (`consoles-failed=<n>`: the one before the last fails), and `picker
 `bare=<project>` in `COOP_GUI_TASKS` takes every label off that project's tasks and drops its
 releases, for the Tasks toolbar with no label row.
 `warn=<text>` and `say=<text>` in `COOP_GUI_TASKS` raise a failure or a success toast, and
-`update=offered` or `update=ready` shows the sidebar's update row.
+`update=offered` or `update=ready` shows the sidebar's update row; it stays while a sheet opens and closes,
+as the simulated data has no updater to read again.
 `details` in `COOP_GUI_TASKS` opens the New task form's Details fold.
 `release=<tag>` or `release=unreleased` picks that release on the Tasks page, and `releases` opens
 the Release menu.

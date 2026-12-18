@@ -273,6 +273,10 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     let _ = window.update(cx, |s, _, _| s.preferences = before);
     key(cx, "escape");
     check("Escape dismisses Settings", window.update(cx, |s, _, _| s.sheet.is_none()).unwrap_or(false));
+    // A sheet opened over a staged offer reads no updater on simulated data, so the offer stays.
+    key(cx, "cmd-,");
+    key(cx, "escape");
+    check("the sidebar offers the update after a sheet opened and closed", drawn_at(any, cx, "rail update").await.is_some());
     snap(cx, "mac-update");
     let _ = window.update(cx, |s, window, cx| {
         s.update_status = None;
@@ -2634,10 +2638,15 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     let before = cx.update(|cx| cx.read_from_clipboard());
     let row = window
         .update(cx, |shell, _, _| {
-            shell.shared().world.lock().ok().and_then(|w| w.needs.iter().find(|n| n.kind == model::NeedKind::Blocked).map(|n| n.title.clone()))
+            let found = shell.shared().world.lock().ok().and_then(|w| {
+                w.needs.iter().find(|n| n.kind == model::NeedKind::Blocked).map(|n| (n.title.clone(), n.project.clone()))
+            });
+            // The host's project also waits for an approval, so both are one row: open it, as a
+            // person does, so the host's own row is drawn.
+            let (title, project) = found.unwrap_or_default();
+            shell.open_needs.insert(format!("Network access-{:?}", (&project, None::<&str>)));
+            title
         })
-        .ok()
-        .flatten()
         .unwrap_or_default();
     snap(cx, "needs");
     press_drawn(cx, &format!("need {row}")).await;
@@ -2666,6 +2675,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     let _ = window.update(cx, |shell, _, cx| {
         shell.close_blocked(cx);
         shell.close_approval(cx);
+        shell.open_needs.clear();
     });
     // An attempt to an address: coop's TCP rule on the recorded port, in coop's words. The typed
     // port is the only thing a person changes, and Allow waits for a port coop has previewed.

@@ -1686,11 +1686,12 @@ fn main() {
                                     }
                                 }
                             }),
-                            // "quiet": nothing runs, and the first project's first Todo task waits until an
+                            // "quiet": nothing runs or sends, and the first project's first Todo task waits until an
                             // hour from now, as a task coop holds back with not_before; "quiet=<label>"
                             // also gives that task the label.
                             ("quiet", label) => shell.shared().update(|w| {
                                 w.runs.clear();
+                                demo::no_sessions(w);
                                 let Some(p) = w.projects.first_mut() else { return };
                                 let at = std::time::SystemTime::now() + Duration::from_secs(3600);
                                 if let Some(t) = p.tasks.iter_mut().find(|t| t.state == model::TaskState::Todo) {
@@ -1784,8 +1785,8 @@ fn main() {
                                     b.ahead.iter_mut().for_each(|c| c.signed = true);
                                 }
                             }),
-                            // "fresh": only the first project, just set up: no runs, forks, needs or commits, and one
-                            // task, the setup task setup files. "fresh=open" also opens that task, as setup does.
+                            // "fresh": only the first project, just set up: no runs, boxes, forks, needs, commits or
+                            // backlog, and one task, the setup task setup files. "fresh=open" also opens that task, as setup does.
                             ("fresh", how) => {
                                 let title = model::setup_task()[3].clone();
                                 let mut name = String::new();
@@ -1795,17 +1796,15 @@ fn main() {
                                     let (tasks, counts) = live::tasks_from(&serde_json::json!({"tasks": [
                                         {"id": "2026-12-18-verify-this-project-in-the-coop-box", "title": title, "state": "todo"}
                                     ]}));
-                                    (p.tasks, p.counts, p.forks) = (tasks.into(), counts, Vec::new());
+                                    (p.tasks, p.counts, p.forks, p.backlog) = (tasks.into(), counts, Vec::new(), Default::default());
                                     name = p.name.clone();
                                     w.runs.clear();
                                     w.needs.clear();
                                     w.shipped.clear();
                                     w.unlanded.clear();
-                                    // No run, so no session on the network map and no recorded run either. The
-                                    // sessions stay, set aside and quiet, because the simulation's wiring indexes them.
-                                    for s in &mut w.net.sources {
-                                        (s.aside, s.live) = (true, false);
-                                    }
+                                    // No run, so no session on the network map, no box and no recorded run either.
+                                    demo::no_sessions(w);
+                                    w.boxes.clear();
                                     w.net.runs = Default::default();
                                     for e in Arc::make_mut(&mut w.net.log).iter_mut().chain(w.net.blocks.iter_mut()) {
                                         e.aside = true;
@@ -2363,9 +2362,10 @@ fn main() {
                 // or "on" (both).
                 if mode == Mode::Demo && kind == "updates" {
                     let (checks, downloads) = (at != "off", at == "on");
-                    let status = updater::Status { checks, downloads, offered: false, ready: false, last_check: None };
                     let _ = window.update(cx, |shell, _, cx| {
-                        shell.update_status = Some(status);
+                        // An offer that `update=` staged stays offered.
+                        let (offered, ready) = shell.update_status.map_or((false, false), |s| (s.offered, s.ready));
+                        shell.update_status = Some(updater::Status { checks, downloads, offered, ready, last_check: None });
                         cx.notify();
                     });
                     let _ = cx.update_window(any, |_, window, cx| window.draw(cx).clear(cx));

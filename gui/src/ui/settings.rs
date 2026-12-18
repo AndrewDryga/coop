@@ -299,7 +299,10 @@ impl Shell {
         if self.sheet.is_none() {
             self.menu_return = window.focused(cx);
         }
-        self.update_status = cx.try_global::<Updater>().map(Updater::status);
+        // Simulated data has no updater to read again: the status its stage set stays.
+        if self.mode == Mode::Live || cx.has_global::<Updater>() {
+            self.update_status = cx.try_global::<Updater>().map(Updater::status);
+        }
         self.sheet = Some(sheet);
         if let Some(focus) = trap_focus(Trap::Card) {
             window.focus(&focus, cx);
@@ -332,7 +335,7 @@ impl Shell {
     pub(super) fn update_link(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let s = self.update_status.filter(|s| s.offered || s.ready)?;
         // A row like the pages above it, with its state in their figure column.
-        Some(
+        Some(crate::controls::placed(
             action("update-available")
                 .mx(px(theme::SPACE_8))
                 .mt(px(theme::SPACE_2))
@@ -358,7 +361,8 @@ impl Shell {
                 )
                 .child(super::rail_slot())
                 .on_click(cx.listener(move |this, _, window, cx| this.update_now(s.ready, window, cx))),
-        )
+            "rail update",
+        ))
     }
 
     pub(super) fn settings_sheet(&self, sheet: Sheet, w: &World, cx: &mut Context<Self>) -> Stateful<Div> {

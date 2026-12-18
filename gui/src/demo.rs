@@ -816,6 +816,7 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
             });
         }
     }
+    approval_needs(&mut w);
     // (box, destination, steady bytes/s, burst bytes/s). Boxes are in the
     // order of `w.runs`: atlas-api loop, ledger loop, fork search, fork leases, editor.
     let wiring: &[(usize, usize, f32, f32)] = &[
@@ -1290,6 +1291,8 @@ impl Sim {
 
         // Boxes follow their run's step: a gate is the busy part.
         let mut total_cpu = 0.0;
+        // With no session sending, a box outside any session sends nothing either.
+        let sending = w.net.sources.iter().any(|s| s.live);
         for b in &mut w.boxes {
             let busy = w.runs.iter().any(|r| b.name.ends_with(&r.id) && r.step == "gate");
             let (lo, hi) = match (b.role.as_str(), busy) {
@@ -1304,7 +1307,8 @@ impl Sim {
             let source = b.run.as_ref().and_then(|run| w.net.sources.iter().position(|s| &s.run == run));
             let src_rate = match source {
                 Some(i) => self.src_rate.get(i).copied().unwrap_or(0.0),
-                None => rng.range(0.0, 1800.0),
+                None if sending => rng.range(0.0, 1800.0),
+                None => 0.0,
             };
             b.rx_rate = if b.role == "network filter" { rx } else { src_rate * 0.86 };
             b.tx_rate = if b.role == "network filter" { tx } else { src_rate * 0.14 };
@@ -2284,14 +2288,14 @@ pub fn op_apply(w: &mut World, kind: OpKind, project: &str, target: &str, projec
 
 /// (name, project, role, CPU percent, memory in GB)
 const BOXES: &[(&str, &str, &str, f32, f32)] = &[
-    ("atlas-api-loop-a41c", "atlas-api", "agent box", 38.0, 1.9),
+    ("atlas-api-loop-a41c", "atlas-api", "loop", 38.0, 1.9),
     ("atlas-api-search-c2d8", "atlas-api", "fork search", 64.0, 2.6),
     ("atlas-api-postgres", "atlas-api", "service: postgres", 3.0, 0.31),
-    ("ledger-loop-9e07", "ledger", "agent box", 51.0, 2.2),
+    ("ledger-loop-9e07", "ledger", "loop", 51.0, 2.2),
     ("ledger-postgres", "ledger", "service: postgres", 2.0, 0.28),
     ("dispatch-leases-51fb", "dispatch", "fork leases", 212.0, 3.4),
     ("dispatch-redis", "dispatch", "service: redis", 1.0, 0.04),
-    ("orbit-web-editor-e7a0", "orbit-web", "agent box", 17.0, 1.2),
+    ("orbit-web-editor-e7a0", "orbit-web", "in use", 17.0, 1.2),
     ("coop-filter", "This Mac", "network filter", 4.0, 0.09),
     ("coop-files-atlas-api", "This Mac", "files: owner", 0.2, 0.005),
     ("coop-files-ledger", "This Mac", "files: owner", 0.2, 0.005),
@@ -2299,9 +2303,10 @@ const BOXES: &[(&str, &str, &str, f32, f32)] = &[
     ("coop-agent-tools", "This Mac", "agent tools", 0.4, 0.18),
 ];
 
-/// A box an agent works in: a fork's carries the role the live app gives it, "fork <name>".
+/// A box an agent works in, with the role the live app gives it: "loop", "fork <name>", or "in use"
+/// for an editor session's.
 fn agent_box(role: &str) -> bool {
-    role == "agent box" || role.starts_with("fork ")
+    matches!(role, "loop" | "in use") || role.starts_with("fork ")
 }
 
 fn sim_box(name: &str, group: &str, role: &str, cpu: f32, gb: f32, ix: usize, pids: u32) -> BoxStat {
@@ -3209,6 +3214,36 @@ pub fn approve(w: &mut World, project: &str) {
 pub fn unapproved(w: &mut World, project: &str) {
     let Some(p) = w.projects.iter_mut().find(|p| p.name == project) else { return };
     p.unapproved = vec!["uses".into(), "mcp".into()];
+    approval_needs(w);
+}
+
+/// Needs you's approval rows, one for each project whose request waits (`network_ask`), with the
+/// title, detail and action live.rs gives them.
+fn approval_needs(w: &mut World) {
+    let names: Vec<&str> = w.projects.iter().map(|p| p.name.as_str()).collect();
+    let mut needs: Vec<Need> = w.needs.drain(..).filter(|n| !(n.kind == NeedKind::Approval && names.contains(&n.project.as_str()))).collect();
+    for p in &w.projects {
+        let Some((ask, network)) = p.network_ask() else { continue };
+        let attention = p.policy.as_ref().filter(|_| network).map(|pol| pol.attention.as_str()).unwrap_or_default();
+        let (title, detail) = if !attention.is_empty() {
+            attention.split_once(". ").unwrap_or((attention, &ask.reason))
+        } else {
+            (&*ask.headline, ask.reason.strip_prefix(&format!("{}. ", ask.headline)).unwrap_or(&ask.reason))
+        };
+        let offer = network && p.policy.as_ref().is_some_and(|pol| pol.pending.is_none() && pol.services_need_rules);
+        needs.push(Need {
+            kind: NeedKind::Approval,
+            title: title.to_string(),
+            project: p.name.clone(),
+            detail: detail.to_string(),
+            since: None,
+            action: if offer { "Add rules" } else { "Review" },
+            argv: words("coop approve"),
+            task: None,
+            fork: None,
+        });
+    }
+    w.needs = needs;
 }
 
 /// A project's run is refused a destination coop could not read: no name and no address, as
@@ -3228,6 +3263,19 @@ pub fn unread_destination(w: &mut World, project: &str) {
     w.net.links.push(Link { src, dst: w.net.dests.len() - 1, conns: 1, seen: f64::MIN, ..Default::default() });
 }
 
+/// Nothing runs, so nothing is sent: each session is set aside and quiet (they stay, because the
+/// simulation's wiring indexes them), the boxes of the runs are gone, and no box keeps the traffic
+/// it drew before.
+pub fn no_sessions(w: &mut World) {
+    for s in &mut w.net.sources {
+        (s.aside, s.live) = (true, false);
+    }
+    w.boxes.retain(|b| b.run.is_none());
+    for b in &mut w.boxes {
+        (b.rx_hist, b.tx_hist, b.rx_rate, b.tx_rate) = (Series::default(), Series::default(), 0.0, 0.0);
+    }
+}
+
 /// The project's services lose their rules, so new runs wait for coop's offer to add them.
 pub fn services_need_rules(w: &mut World, project: &str) {
     let Some(policy) = w.projects.iter_mut().find(|p| p.name == project).and_then(|p| p.policy.as_mut()) else { return };
@@ -3235,6 +3283,7 @@ pub fn services_need_rules(w: &mut World, project: &str) {
     policy.rules.retain(|r| !r.pending);
     policy.services_need_rules = true;
     policy.attention = "Services need network rules. No box starts until each service it uses has a rule you approved".into();
+    approval_needs(w);
 }
 
 /// A todo or blocked task set aside: it leaves the queue for the backlog.
@@ -3267,6 +3316,30 @@ fn filing_and_moving_same_title_keeps_each_tasks_content() {
     let text = &project.find_task(&first).unwrap().docs.as_ref().unwrap().task;
     assert!(text.contains("Unique") && text.contains("[x] First"));
     assert_eq!(project.counts, [1, 1, 0, 0]);
+}
+
+#[test]
+fn approval_needs_follow_each_projects_waiting_request() {
+    let approvals = |w: &World| {
+        let mut v: Vec<String> = w.needs.iter().filter(|n| n.kind == NeedKind::Approval).map(|n| n.project.clone()).collect();
+        v.sort();
+        v
+    };
+    let waiting = |w: &World| {
+        let mut v: Vec<String> = w.projects.iter().filter(|p| p.network_ask().is_some()).map(|p| p.name.clone()).collect();
+        v.sort();
+        v
+    };
+    let (mut w, _) = seed(&mut Rng(17));
+    assert!(!approvals(&w).is_empty());
+    assert_eq!(approvals(&w), waiting(&w));
+    let ledger = w.needs.iter().find(|n| n.kind == NeedKind::Approval && n.project == "ledger").unwrap();
+    assert_eq!((ledger.title.as_str(), ledger.detail.as_str()), ("New runs need your approval", "Network rules changed since your last approval."));
+    // A project with nothing waiting gets its row once its MCP servers and dependencies wait.
+    let calm = w.projects.iter().find(|p| p.network_ask().is_none()).unwrap().name.clone();
+    unapproved(&mut w, &calm);
+    assert!(approvals(&w).contains(&calm));
+    assert_eq!(approvals(&w), waiting(&w));
 }
 
 #[test]
