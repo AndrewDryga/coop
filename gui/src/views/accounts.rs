@@ -229,7 +229,7 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
             .items_center()
             .justify_center()
             .rounded(px(theme::RADIUS_6))
-            .bg(if out { theme::alpha(theme::attention(), 0.12) } else { theme::white(0.06) })
+            .bg(if out { theme::alpha(theme::attention(), 0.12) } else { theme::fill_control() })
             .child(agent_icon(&p.name, RunKind::Run, 14., if out { theme::attention() } else { theme::text() }))
     }))
     .when(more > 0, |d| d.child(more_mark(more)));
@@ -240,7 +240,7 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
     let columns = div().size_full().flex().items_end().justify_end().gap(px(theme::SPACE_4)).children(shown.into_iter().map(|i| all[i]).map(|a| {
             let Some(used) = a.tightest().and_then(|l| l.used) else {
                 return div().w(px(7.)).h_full().rounded(px(theme::RADIUS_2)).bg(if a.ok {
-                    theme::white(0.08)
+                    theme::white(0.08) // wash: the empty track of an account's limit column
                 } else {
                     theme::alpha(theme::attention(), 0.35)
                 });
@@ -259,7 +259,7 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
                 .flex_col()
                 .justify_end()
                 .rounded(px(theme::RADIUS_2))
-                .bg(theme::white(0.08))
+                .bg(theme::white(0.08)) // wash: the empty track of an account's limit column
                 .overflow_hidden()
                 .child(div().w_full().h(gpui::relative((used / 100.0).clamp(0., 1.))).bg(color.opacity(0.85))) // opacity: a chart fill
     }))
@@ -327,7 +327,7 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
                     .items_center()
                     .justify_center()
                     .rounded(px(theme::RADIUS_6))
-                    .bg(theme::white(0.06))
+                    .bg(theme::fill_control())
                     .child(agent_icon(&name, RunKind::Run, 15., lit)),
             )
             .child(div().text_size(px(theme::TEXT_LG)).font_weight(FontWeight::SEMIBOLD).text_color(lit).child(name.clone()))
