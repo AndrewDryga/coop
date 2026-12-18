@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -250,11 +251,13 @@ func (a *app) cmdStatus(args []string) (int, error) {
 		} else {
 			doc = a.statusDocument(projects()[0])
 		}
-		body, err := json.MarshalIndent(doc, "", "  ")
-		if err != nil {
+		encoder := json.NewEncoder(os.Stdout)
+		if !a.desktopStatus {
+			encoder.SetIndent("", "  ")
+		}
+		if err := encoder.Encode(doc); err != nil {
 			return 1, err
 		}
-		fmt.Println(string(body))
 		return 0, nil
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -296,7 +299,7 @@ func (a *app) statusDocuments(repos []string) []statusJSON {
 
 // statusWatched is what --watch keeps for one project between ticks.
 type statusWatched struct {
-	last    []byte    // the last document printed, without its time
+	last    []byte    // digest of the last document printed, without its time
 	stamp   string    // statusStamp when its last read began
 	readAt  time.Time // when its last read began
 	gitDir  string    // resolved once a read, so a tick starts no git
@@ -309,9 +312,22 @@ type statusRead struct {
 	repo   string
 	watch  *statusWatched
 	doc    statusJSON
+	digest []byte
+	err    error
 	gitDir string
 	stamp  string
 	readAt time.Time
+}
+
+// Hash in the project worker so large queues neither stall the other
+// projects nor leave a whole JSON document resident for each idle watch.
+func statusDigest(doc statusJSON) ([]byte, error) {
+	doc.GeneratedAt = time.Time{}
+	h := sha256.New()
+	if err := json.NewEncoder(h).Encode(&doc); err != nil {
+		return nil, err
+	}
+	return h.Sum(nil), nil
 }
 
 // statusRelist is how many ticks pass between two readings of the project list.
@@ -348,23 +364,14 @@ func (a *app) watchStatus(ctx context.Context, projects func() []string, every t
 				return strings.HasPrefix(s, "containers:")
 			})
 			w.stamp, w.readAt = read.stamp, read.readAt
-			// The time it was made changes every time, so it is left out of the comparison.
-			made := read.doc.GeneratedAt
-			read.doc.GeneratedAt = time.Time{}
-			key, err := json.Marshal(read.doc)
-			if err != nil {
-				return 1, err
+			if read.err != nil {
+				return 1, read.err
 			}
-			if bytes.Equal(key, w.last) {
+			if bytes.Equal(read.digest, w.last) {
 				continue
 			}
-			w.last = key
-			read.doc.GeneratedAt = made
-			line, err := json.Marshal(read.doc)
-			if err != nil {
-				return 1, err
-			}
-			if _, err := os.Stdout.Write(append(line, '\n')); err != nil {
+			w.last = read.digest
+			if err := json.NewEncoder(os.Stdout).Encode(&read.doc); err != nil {
 				if errors.Is(err, syscall.EPIPE) {
 					return 0, nil // the reader stopped reading
 				}
@@ -398,9 +405,13 @@ func (a *app) watchStatus(ctx context.Context, projects func() []string, every t
 				if w.busy || w.gitDir == "" {
 					reread = statusRefresh
 				}
-				if time.Since(w.readAt) >= reread || statusStamp(repo, a.statusQueues(repo), w.gitDir, a.desktopStatus) != w.stamp {
-					due = append(due, repo)
+				if time.Since(w.readAt) < reread {
+					queues, _ := a.statusQueues(repo)
+					if statusStamp(repo, queues, w.gitDir, a.desktopStatus) == w.stamp {
+						continue
+					}
 				}
+				due = append(due, repo)
 			}
 			// A folder that was removed moves its stamps too: the list is read again before
 			// anything is, so a project that is gone leaves without a line.
@@ -426,8 +437,10 @@ func (a *app) watchStatus(ctx context.Context, projects func() []string, every t
 					if read.gitDir == "" {
 						read.gitDir = w.gitDir // keep watching refs across a transient Git failure
 					}
-					read.stamp = statusStamp(repo, a.statusQueues(repo), read.gitDir, a.desktopStatus)
-					read.doc = a.statusDocument(repo)
+					queues, err := a.statusQueues(repo)
+					read.stamp = statusStamp(repo, queues, read.gitDir, a.desktopStatus)
+					read.doc = a.readStatus(repo, queues, err)
+					read.digest, read.err = statusDigest(read.doc)
 					<-slots
 					select {
 					case done <- read:
@@ -503,10 +516,10 @@ func statusStamp(repo string, roots []string, gitDir string, desktop bool) strin
 
 // statusQueues is the queue folders coop tasks watch reads: COOP_TASKS, else the project's own
 // and its subprojects'.
-func (a *app) statusQueues(repo string) []string {
+func (a *app) statusQueues(repo string) ([]string, error) {
 	rels, err := tasks.TaskQueues(a.cfg, repo, nil)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	roots := make([]string, 0, len(rels))
 	for _, rel := range rels {
@@ -516,7 +529,7 @@ func (a *app) statusQueues(repo string) []string {
 			roots = append(roots, filepath.Join(repo, rel))
 		}
 	}
-	return roots
+	return roots, nil
 }
 
 // Checkout writes need a fresh loop check, without waiting for task history,
@@ -547,6 +560,11 @@ func checkoutStatus(repo string) (statusJSON, error) {
 // a few hundred milliseconds, so the parts that need nothing from the task read are read beside it,
 // each in a goroutine of its own, and joined in the order the document lists them.
 func (a *app) statusDocument(repo string) statusJSON {
+	queues, err := a.statusQueues(repo)
+	return a.readStatus(repo, queues, err)
+}
+
+func (a *app) readStatus(repo string, queues []string, queueErr error) statusJSON {
 	doc := statusJSON{Version: 2, Project: repo, GeneratedAt: time.Now().UTC(), Runs: []statusRun{}}
 	problem := func(part string, err error) {
 		doc.Problems = append(doc.Problems, part+": "+err.Error())
@@ -556,15 +574,18 @@ func (a *app) statusDocument(repo string) statusJSON {
 	desktop := a.desktopStatus
 	rt, rtErr := a.statusRuntime()
 	a = &app{cfg: a.cfg, argv: a.argv, rt: rt, rtSet: rtErr == nil}
-	// Resource use is read only while a box of the project runs, which its execution records say
-	// before the task read does.
-	executions, _ := forkspace.Executions(repo)
-	busy := slices.ContainsFunc(executions, func(o forkspace.ExecutionObservation) bool { return o.Running })
 	containers := statusInBackground(func() statusContainersPart {
 		if rtErr != nil {
 			return statusContainersPart{err: rtErr}
 		}
-		listed, use, err := statusContainersRead(rt, busy)
+		// Desktop samples resource use independently. Do not hold up the
+		// shared inventory (and every other project) waiting for stats.
+		wantUse := false
+		if !desktop {
+			executions, _ := forkspace.Executions(repo)
+			wantUse = slices.ContainsFunc(executions, func(o forkspace.ExecutionObservation) bool { return o.Running })
+		}
+		listed, use, err := statusContainersRead(rt, wantUse)
 		return statusContainersPart{listed, use, err}
 	})
 	var forkApprovals func() map[string]statusForkApproval
@@ -614,18 +635,17 @@ func (a *app) statusDocument(repo string) statusJSON {
 		return a.statusBoxBuildOf(repo, rt)
 	})
 
-	if _, err := tasks.TaskQueues(a.cfg, repo, nil); err != nil {
-		problem("tasks", err)
+	if queueErr != nil {
+		problem("tasks", queueErr)
 	}
-	queues := a.statusQueues(repo)
 	snapshot := tasks.ReadProjectSnapshot(repo, queues)
 	snapshot.FillStandings(queues)
 	doc.Queues, doc.Tasks = snapshot.Queues, snapshot.Tasks
 	doc.Problems = append(doc.Problems, snapshot.Problems...)
-	backlog, unread := tasks.ReadProjectBacklog(a.statusQueues(repo))
+	backlog, unread := tasks.ReadProjectBacklog(queues)
 	doc.Backlog = backlog
 	doc.Problems = append(doc.Problems, unread...)
-	facts := forkspace.ReadExecutionFacts(repo)
+	var facts map[string]forkspace.ExecutionFacts
 	for _, observation := range snapshot.Executions {
 		if !observation.Running {
 			continue
@@ -640,6 +660,9 @@ func (a *app) statusDocument(repo string) statusJSON {
 		}
 		if record.Task != nil {
 			run.Task = record.Task.ID
+		}
+		if len(doc.Runs) == 0 {
+			facts = forkspace.ReadExecutionFacts(repo)
 		}
 		if f, ok := facts[record.ID]; ok {
 			run.Agent, run.Target, run.Stage, run.Roles = f.Agent, f.Target, f.Stage, f.Roles

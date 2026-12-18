@@ -152,7 +152,7 @@ fn checkout_root(dir: &str) -> Result<super::Repo> {
 
 // Linked worktrees keep their index and refs outside the working directory.
 // Ignore Git's object store and transient locks, including those from readers.
-pub fn watch(dir: &str, changes: async_channel::Sender<()>) -> Result<RecommendedWatcher> {
+pub fn watch(dir: &str, changes: async_channel::Sender<std::time::Instant>) -> Result<RecommendedWatcher> {
     let repo = checkout_root(dir)?;
     let work = repo.work.clone();
     let common = repo.common.clone();
@@ -174,7 +174,7 @@ pub fn watch(dir: &str, changes: async_channel::Sender<()>) -> Result<Recommende
             Ok(e) if e.kind.is_access() => {}
             Ok(e) if !e.need_rescan() && !e.paths.contains(&repo.work) => {
                 if e.paths.iter().any(|p| relevant(p)) {
-                    let _ = changes.try_send(());
+                    let _ = changes.try_send(std::time::Instant::now());
                 }
             }
             _ => {
@@ -214,11 +214,14 @@ pub fn inspect(dir: &str) -> Result<Snapshot> {
 fn inspect_paths(dir: &str, wanted: Option<&HashSet<&str>>) -> Result<Snapshot> {
     let repo = checkout_root(dir)?;
     let read = |args: &[&str]| -> Result<_> { output(reader(dir, args)?) };
-    let head = String::from_utf8(read(&["rev-parse", "--verify", "HEAD"])?)?.trim().to_string();
-    let branch = String::from_utf8(read(&["symbolic-ref", "--quiet", "HEAD"]).context("Switch to a branch to review local changes.")?)?
-        .trim()
-        .to_string();
-    ensure!(branch.starts_with("refs/heads/"), "Expected a local branch.");
+    let refs = String::from_utf8(read(&["rev-parse", "--revs-only", "HEAD", "--symbolic-full-name", "HEAD", "--"])?)?;
+    let mut lines = refs.lines();
+    let (Some(head), Some(branch), None) = (lines.next(), lines.next(), lines.next()) else {
+        bail!("Switch to a branch to review local changes.");
+    };
+    ensure!(matches!(head.len(), 40 | 64) && head.bytes().all(|b| b.is_ascii_hexdigit()), "Invalid HEAD.");
+    ensure!(branch.starts_with("refs/heads/"), "Switch to a branch to review local changes.");
+    let (head, branch) = (head.to_owned(), branch.to_owned());
     let staged = read(&staged_args(&head))?;
     let mut files = paths(&status(dir)?, Some(&File::open(&repo.work)?), wanted)?;
     // Even a literal Git pathspec includes a directory's descendants. A file

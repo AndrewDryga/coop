@@ -96,6 +96,27 @@ func TestStatusJSON(t *testing.T) {
 	}
 }
 
+func TestStatusDigestIgnoresOnlyTheReadTime(t *testing.T) {
+	doc := statusJSON{Project: "repo", GeneratedAt: time.Now()}
+	digest := func() string {
+		t.Helper()
+		key, err := statusDigest(doc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(key)
+	}
+	first := digest()
+	doc.GeneratedAt = doc.GeneratedAt.Add(time.Minute)
+	if first != digest() || doc.GeneratedAt.IsZero() {
+		t.Fatal("read time affected the digest or was lost from the document")
+	}
+	doc.Problems = []string{"listing failed"}
+	if first == digest() {
+		t.Fatal("a new problem must trigger another line")
+	}
+}
+
 // --watch prints the document once, then only when it changes.
 func TestStatusWatchPrintsOnChange(t *testing.T) {
 	repo := initRepo(t)
@@ -226,6 +247,22 @@ func TestStatusRunsReportUsage(t *testing.T) {
 	statusContainerCache.Lock()
 	statusContainerCache.at = time.Time{} // another test's listing must not serve this one
 	statusContainerCache.Unlock()
+	// Desktop obtains resources from its dedicated metrics reader. A status
+	// refresh only needs the names to associate containers with executions.
+	a.desktopStatus = true
+	desktop := a.statusDocument(repo)
+	found := false
+	for _, run := range desktop.Runs {
+		if run.ID == used.ID {
+			found = len(run.Containers) == 1 && run.Containers[0].Name == "name-boxid" && run.Containers[0].CPUPercent == nil
+		}
+	}
+	calls, err := os.ReadFile(filepath.Join(filepath.Dir(a.rt.Name), "calls"))
+	commands := strings.Fields(string(calls))
+	if !found || err != nil || !slices.Contains(commands, "ps") || slices.Contains(commands, "stats") {
+		t.Errorf("desktop needs container names without stats, matched %t, calls %q, err %v", found, calls, err)
+	}
+	a.desktopStatus = false
 	doc := a.statusDocument(repo)
 	for _, run := range doc.Runs {
 		switch {

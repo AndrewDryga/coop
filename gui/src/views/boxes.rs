@@ -724,7 +724,13 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
             "network",
             "Container traffic",
             total(fmt_rate((rx + tx) as f64)),
-            if incomplete { "Some readings unavailable".into() } else { format!("{} in · {} out", fmt_rate(rx as f64), fmt_rate(tx as f64)) },
+            if incomplete && !w.boxes_loaded {
+                "—".into()
+            } else if incomplete {
+                "Some readings unavailable".into()
+            } else {
+                format!("{} in · {} out", fmt_rate(rx as f64), fmt_rate(tx as f64))
+            },
             charts::sparkline(net_hist, theme::cyan()).size_full(),
         ));
 
@@ -917,7 +923,9 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
                 }))
                 .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).text_color(theme::body()).child("coop's own helpers"))
                 .child(
-                    num(if helpers.iter().any(|b| b.stats_missing) {
+                    num(if !w.boxes_loaded && !w.demo {
+                        format!("{} containers", helpers.len())
+                    } else if helpers.iter().any(|b| b.stats_missing) {
                         format!("{} containers · Some readings unavailable", helpers.len())
                     } else {
                         format!("{} containers · {} · {load:.0}% CPU", helpers.len(), fmt_bytes(memory as f64))
@@ -967,7 +975,7 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
     let usage = |internal: bool| {
         let selected = || boxes.iter().filter(move |b| b.internal == internal);
         if selected().any(|b| b.stats_missing) {
-            return "usage unavailable".into();
+            return if w.boxes_loaded { "usage unavailable" } else { "—" }.into();
         }
         let bytes = selected().map(|b| b.mem).sum::<u64>();
         let cpu = selected().map(|b| b.cpu).sum::<f32>() + 0.0;

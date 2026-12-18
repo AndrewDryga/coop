@@ -8,6 +8,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/AndrewDryga/coop/internal/box"
@@ -399,6 +400,22 @@ func readProjectSnapshot(repo string, roots []string) (snapshot ProjectSnapshot,
 			appendSnapshotProblem(&snapshot, "queue "+root+" identity", identityErr)
 		}
 		snapshot.Queues = append(snapshot.Queues, ProjectQueueSnapshot{Root: root, Label: label, ID: queueID, Counts: counts, Error: queueError})
+		// A cold snapshot reads a log for every archived task. Overlap that
+		// work with the registry reads, keeping each result in queue order.
+		type history struct {
+			states []StatePeriod
+			blocks []BlockedPeriod
+		}
+		histories := make([]history, len(items))
+		var logs sync.WaitGroup
+		readers := min(2, len(items))
+		for start := range readers {
+			logs.Go(func() {
+				for i := start; i < len(items); i += readers {
+					histories[i].states, histories[i].blocks = taskPeriods(items[i])
+				}
+			})
+		}
 		reviews, unreadable := PendingReviews(root, items)
 		snapshot.PendingReviews = append(snapshot.PendingReviews, reviews...)
 		for _, err := range unreadable {
@@ -409,6 +426,7 @@ func readProjectSnapshot(repo string, roots []string) (snapshot ProjectSnapshot,
 		if identityErr == nil {
 			instances, instanceErrs = taskInstancesOf(root, queueIdentity, items)
 		}
+		logs.Wait()
 		for i, item := range items {
 			// State is the name the counts use (in_progress), not the folder (10_in_progress); code
 			// that needs the folder reads Item.State.
@@ -420,7 +438,7 @@ func readProjectSnapshot(repo string, roots []string) (snapshot ProjectSnapshot,
 				Priority:    taskPriority(item), Rank: item.Rank, Labels: nonNil(item.Labels), Subtasks: taskSubtasks(item),
 				UpdatedAt: item.Updated.UTC(), Decisions: taskDecisions(item),
 			}
-			view.StatePeriods, view.BlockedPeriods = taskPeriods(item)
+			view.StatePeriods, view.BlockedPeriods = histories[i].states, histories[i].blocks
 			key := snapshotTaskKey("", "", root, item.ID)
 			// The item was just read from this tree, so its owner record is checked against it
 			// rather than a fresh read of the whole tree per owned task, and its instance reuses the

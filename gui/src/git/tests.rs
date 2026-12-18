@@ -824,6 +824,36 @@ fn only_data_settings_reach_the_view() {
 }
 
 #[test]
+fn bounded_commands_drain_large_outputs_and_time_out_with_or_without_stdout() {
+    let mut cmd = Command::new("/bin/sh");
+    cmd.args(["-c", "printf '%200000s' x"]);
+    let output = output_within(cmd, Duration::from_secs(5)).unwrap();
+    assert!(output.status.success());
+    assert_eq!(output.stdout.len(), 200_000);
+    for script in ["exec /bin/sleep 5", "exec 1>&-; exec /bin/sleep 5"] {
+        let mut cmd = Command::new("/bin/sh");
+        cmd.args(["-c", script]);
+        let error = output_within(cmd, Duration::from_millis(50)).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
+    }
+}
+
+#[test]
+fn checkout_requires_a_local_branch_and_a_resolved_commit() {
+    let s = Scratch::new("checkout-head");
+    let repo = s.dir.join("repo");
+    std::fs::create_dir(&repo).unwrap();
+    let dir = repo.to_str().unwrap();
+    s.ok(&repo, &["init", "-q", "-b", "topic"]);
+    assert!(checkout::inspect(dir).is_err());
+    s.ok(&repo, &["commit", "--allow-empty", "-m", "base"]);
+    let data = checkout::inspect(dir).unwrap();
+    assert_eq!(data.branch, "refs/heads/topic");
+    s.ok(&repo, &["checkout", "--detach"]);
+    assert!(checkout::inspect(dir).is_err());
+}
+
+#[test]
 fn discard_cannot_remove_an_unselected_staged_child() {
     let s = Scratch::new("checkout-replaced");
     let repo = s.dir.join("work");

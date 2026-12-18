@@ -103,16 +103,22 @@ pub fn child_path() -> String {
     path
 }
 
+// Keep the stdout buffer for ordinary UTF-8, including large Git logs.
+pub(crate) fn output_text(bytes: Vec<u8>) -> String {
+    String::from_utf8(bytes).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
+}
+
 fn run(program: &Path, args: &[&str], cwd: Option<&str>) -> Option<String> {
     let mut cmd = Command::new(program);
     cmd.args(args).stdin(Stdio::null()).stderr(Stdio::null()).env("NO_COLOR", "1").env("PATH", child_path());
     if let Some(dir) = cwd {
         cmd.current_dir(dir);
     }
-    let out = cmd.output().ok()?;
+    // A stalled status process must release its slot for the next project.
+    let out = if args == [STATUS, "--json"] { crate::git::output_within(cmd, Duration::from_secs(30)) } else { cmd.output() }.ok()?;
     // Usage still prints the per-account errors when no quota could be read.
     let usage_error = args == ["usage", "--json"] && out.status.code() == Some(1);
-    (out.status.success() || usage_error).then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+    (out.status.success() || usage_error).then(|| output_text(out.stdout))
 }
 
 /// Runs `git pull --rebase` in a checkout.
@@ -374,6 +380,7 @@ struct Parts {
     known_paths: Vec<String>,
     projects: Vec<ProjectPart>,
     provider_rules: Vec<Rule>,
+    provider_checked: Option<Instant>,
     providers: Vec<Provider>,
     total: Option<String>,
     total_why: String,
@@ -466,11 +473,41 @@ pub fn plain_problem(project: &str, problem: &str) -> String {
     }
 }
 
+// One-shot requests after UI edits share a small budget across projects.
+// Keep at most one follow-up for an edit that arrives during a read.
+#[derive(Default)]
+struct StatusReads {
+    active: HashSet<String>,
+    waiting: VecDeque<String>,
+}
+
+impl StatusReads {
+    fn request(&mut self, path: String, priority: bool) {
+        if priority {
+            self.waiting.retain(|p| *p != path);
+            self.waiting.push_front(path);
+        } else if !self.waiting.contains(&path) {
+            self.waiting.push_back(path);
+        }
+    }
+
+    fn take(&mut self) -> Option<String> {
+        if self.active.len() >= 3 {
+            return None;
+        }
+        let index = self.waiting.iter().position(|path| !self.active.contains(path))?;
+        let path = self.waiting.remove(index)?;
+        self.active.insert(path.clone());
+        Some(path)
+    }
+}
+
 struct Live {
     shared: Arc<Shared>,
     parts: Mutex<Parts>,
     coop: PathBuf,
     watching: Mutex<HashSet<String>>,
+    reads: Mutex<StatusReads>,
     // The watch can publish before discovery and then be replayed from disk.
     // Keep whether the latest timestamp was actually observed on this launch.
     snapshots: Mutex<HashMap<String, (SystemTime, bool)>>,
@@ -483,6 +520,25 @@ enum Change {
 }
 
 impl Live {
+    fn refresh(self: &Arc<Self>, projects: impl IntoIterator<Item = (String, bool)>) {
+        let mut reads = self.reads.lock().unwrap_or_else(|e| e.into_inner());
+        for (path, priority) in projects {
+            reads.request(path, priority);
+        }
+        while let Some(mut path) = reads.take() {
+            let live = self.clone();
+            std::thread::spawn(move || {
+                loop {
+                    read_once(&live, &path);
+                    let mut reads = live.reads.lock().unwrap_or_else(|e| e.into_inner());
+                    reads.active.remove(&path);
+                    let Some(next) = reads.take() else { break };
+                    path = next;
+                }
+            });
+        }
+    }
+
     /// Changes the gathered parts, then rebuilds the world the window shows.
     fn update(&self, f: impl FnOnce(&mut Parts)) {
         self.update_parts(Change::Projects, f);
@@ -1992,6 +2048,20 @@ struct Landings {
 /// How far back the history reader looks: the same 15 days `load_commits` reads.
 const HISTORY_SECS: u64 = 15 * 86_400;
 
+// Most passes see no moves. A missing cursor after a burst of commits or an
+// expired reflog needs the full history so the landing window stays complete.
+fn landing_log(path: &str, reflog: &str, last: Option<&str>) -> Option<String> {
+    let read = |limit: &str| crate::git::read(path, &["log", "-g", "--date=unix", "--format=%H%x1f%gd%x1f%gs", limit, reflog, "--"]);
+    if let Some(last) = last {
+        const WINDOW: usize = 32;
+        let recent = read(&format!("-{WINDOW}"))?;
+        if recent.lines().count() < WINDOW || recent.lines().any(|line| line == last) {
+            return Some(recent);
+        }
+    }
+    read("--max-count=-1")
+}
+
 impl Landings {
     /// Reads the moves of main since the last read, in one reflog call. A move of one new commit
     /// needs nothing more; each other move needs a `rev-list`, and their commits' patch ids come
@@ -2002,8 +2072,7 @@ impl Landings {
         }
         let Some(main) = &self.main else { return false };
         let reflog = format!("refs/heads/{main}");
-        let args = ["log", "-g", "--date=unix", "--format=%H%x1f%gd%x1f%gs", &reflog, "--"];
-        let Some(out) = crate::git::read(path, &args) else { return false };
+        let Some(out) = landing_log(path, &reflog, self.last.as_deref()) else { return false };
         // The new commit, the move's time from "main@{<seconds>}", and its reason; oldest first.
         let moves: Vec<(&str, &str, u64, &str)> = out
             .lines()
@@ -2430,21 +2499,18 @@ fn projects_loop(live: Arc<Live>) {
             // coop's watch sees what moves a file in the project. An approval moves none,
             // so the project in view and the ones waiting for one are read now.
             let open = OPEN.lock().unwrap_or_else(|e| e.into_inner()).clone();
-            let due: Vec<String> = live
+            let due: Vec<_> = live
                 .parts
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .projects
                 .iter()
-                .filter(|p| {
-                    open.as_deref() == Some(p.project.name.as_str()) || p.project.waits_for_approval()
+                .filter_map(|p| {
+                    let visible = open.as_deref() == Some(&p.project.name);
+                    (visible || p.project.waits_for_approval()).then(|| (p.project.path.clone(), visible))
                 })
-                .map(|p| p.project.path.clone())
                 .collect();
-            for path in due {
-                let live = live.clone();
-                std::thread::spawn(move || read_once(&live, &path));
-            }
+            live.refresh(due);
         }
         // Agree on the project list: the paths given, or the ones coop ran in lately.
         if let Some(open) = OPEN.lock().unwrap_or_else(|e| e.into_inner()).clone() {
@@ -2546,34 +2612,37 @@ fn projects_loop(live: Arc<Live>) {
                 active
             });
         }
-        // Each agent's provider access is the same in every project, so one
-        // project answers for all, once.
-        if provider_asked.is_none_or(|t: Instant| t.elapsed() > Duration::from_secs(600))
-            && live.parts.lock().unwrap_or_else(|e| e.into_inner()).provider_rules.is_empty()
+        // Account changes can change provider access during the session.
+        if provider_asked.is_none_or(|t| t.elapsed() >= Duration::from_secs(60))
             && let Some(path) = wanted.first()
+            && live.parts.lock().unwrap_or_else(|e| e.into_inner()).provider_checked.is_none_or(|t| t.elapsed() >= Duration::from_secs(600))
         {
             provider_asked = Some(Instant::now());
             let (live, path) = (live.clone(), path.clone());
             std::thread::spawn(move || {
+                let mut args = vec!["__desktop-status", "--provider-hosts"];
+                args.extend(PROVIDER_HOSTS.iter().map(|&(_, host)| host));
+                let allowed = live.coop(&args, Some(&path)).and_then(|out| serde_json::from_str::<Vec<String>>(&out).ok());
                 let mut rules = Vec::new();
-                for (agent, host) in PROVIDER_HOSTS {
-                    let Some(v) =
-                        live.coop(&["net", "check", host, "--json"], Some(&path)).and_then(|out| serde_json::from_str::<Value>(&out).ok())
-                    else {
-                        continue;
+                for &(agent, host) in PROVIDER_HOSTS {
+                    let matches = match &allowed {
+                        Some(hosts) => hosts.iter().any(|h| h == host),
+                        // Development builds may use an older CLI from PATH.
+                        None if !RELEASE => live
+                            .coop(&["net", "check", host, "--json"], Some(&path))
+                            .and_then(|out| serde_json::from_str::<Value>(&out).ok())
+                            .is_some_and(|v| flag(&v, "allowed_by_policy") && !list(&v, "agents").is_empty()),
+                        None => return,
                     };
-                    if flag(&v, "allowed_by_policy") && !list(&v, "agents").is_empty() {
-                        rules.push(Rule {
-                            host: host.to_string(),
-                            ports: vec![number(&v, "port") as u16],
-                            proto: text(&v, "protocol").to_uppercase(),
-                            agent: agent.to_string(),
-                            pending: false,
-                        });
+                    if matches {
+                        rules.push(Rule { host: host.into(), ports: vec![443], proto: "TLS".into(), agent: agent.into(), pending: false });
                     }
                 }
-                if !rules.is_empty() {
-                    live.update_aux(|parts| parts.provider_rules = rules);
+                if allowed.is_some() || !rules.is_empty() {
+                    live.update_aux(|parts| {
+                        parts.provider_rules = rules;
+                        parts.provider_checked = Some(Instant::now());
+                    });
                 }
             });
         }
@@ -3308,6 +3377,7 @@ fn short_name(name: &str) -> String {
         .join("-")
 }
 
+#[derive(Default)]
 struct Seen {
     label: String,
     health: ServiceState,
@@ -3322,6 +3392,41 @@ struct Seen {
     dir: String,
     internal: bool,
     ports: Vec<String>,
+}
+
+impl Seen {
+    fn row(&self, cli: &str, name: &str) -> BoxStat {
+        BoxStat {
+            runtime_cli: cli.to_owned(),
+            container: name.to_owned(),
+            name: if is_apple(cli) { name.to_owned() } else { short_name(name) },
+            label: self.label.clone(),
+            exec: self.exec.clone(),
+            group: self.group.clone(),
+            role: self.role.clone(),
+            uptime: self.uptime.clone(),
+            dir: self.dir.clone(),
+            internal: self.internal,
+            ports: self.ports.clone(),
+            service_state: self.health,
+            stats_missing: true,
+            ..Default::default()
+        }
+    }
+}
+
+fn sort_boxes(boxes: &mut [BoxStat]) {
+    boxes.sort_by(|a, b| (a.group == "This Mac").cmp(&(b.group == "This Mac")).then(a.group.cmp(&b.group)).then(a.name.cmp(&b.name)));
+}
+
+fn first_inventory(parts: &mut Parts, cli: &str, known: &HashMap<String, Seen>) {
+    // Only publish identities while waiting for the first sample. Never
+    // replace good metrics with placeholders on a routine refresh.
+    if !parts.boxes_loaded || (parts.boxes.is_empty() && !known.is_empty()) {
+        parts.boxes = known.iter().map(|(name, seen)| seen.row(cli, name)).collect();
+        sort_boxes(&mut parts.boxes);
+        parts.boxes_loaded = false;
+    }
 }
 
 /// The published ports out of docker's Ports column: "127.0.0.1:31372->5432/tcp, 8080/tcp"
@@ -3717,6 +3822,7 @@ fn container_loop(live: Arc<Live>) {
                     live.update_aux(|parts| {
                         parts.runtime_issue = selected.issue;
                         keep_boxes(parts, net_box);
+                        first_inventory(parts, &cli, &known);
                     });
                 }
                 None => {
@@ -3776,36 +3882,21 @@ fn container_loop(live: Arc<Live>) {
             }
             cpu_total += cpu;
             boxes.push(BoxStat {
-                runtime_cli: cli.clone(),
                 stats_missing: v.is_null(),
                 service_state: service_states.get(&name).copied().unwrap_or(seen.health),
-                session: None,
-                session_label: String::new(),
-                session_fork: String::new(),
-                label: seen.label.clone(),
-                agent: String::new(),
-                exec: seen.exec.clone(),
-                name: if apple { name.clone() } else { short_name(&name) },
-                group: seen.group.clone(),
-                run: None,
-                role: seen.role.clone(),
                 cpu,
                 mem: mem as u64,
                 mem_limit: mem_limit as u64,
                 rx_rate,
                 tx_rate,
                 pids: number(&v, if apple { "numProcesses" } else { "PIDs" }) as _,
-                uptime: seen.uptime.clone(),
                 cpu_hist: h.0.clone(),
                 rx_hist: h.1.clone(),
                 tx_hist: h.2.clone(),
-                container: name.clone(),
-                dir: seen.dir.clone(),
-                internal: seen.internal,
-                ports: seen.ports.clone(),
+                ..seen.row(&cli, &name)
             });
         }
-        boxes.sort_by(|a, b| (a.group == "This Mac").cmp(&(b.group == "This Mac")).then(a.group.cmp(&b.group)).then(a.name.cmp(&b.name)));
+        sort_boxes(&mut boxes);
         hist.retain(|name, _| known.contains_key(name));
         last.retain(|name, _| known.contains_key(name));
 
@@ -3876,8 +3967,7 @@ static LIVE: std::sync::OnceLock<Arc<Live>> = std::sync::OnceLock::new();
 /// A header edit may leave the queue state unchanged. Refresh the source, not its old snapshot.
 pub fn reread(path: &str) {
     if let Some(live) = LIVE.get() {
-        let path = path.to_owned();
-        std::thread::spawn(move || read_once(live, &path));
+        live.refresh([(path.to_owned(), true)]);
     }
 }
 
@@ -3934,7 +4024,7 @@ pub fn pushed(names: &[String]) {
         let live = live.clone();
         std::thread::spawn(move || {
             read_worktree(&live, &path);
-            read_once(&live, &path);
+            live.refresh([(path, true)]);
         });
     }
 }
@@ -3975,6 +4065,7 @@ pub fn spawn(shared: Arc<Shared>, fixed: Vec<String>) {
         parts: Mutex::new(Parts { fixed_paths: fixed, known_paths: known, ..Default::default() }),
         coop: find("coop"),
         watching: Mutex::new(HashSet::new()),
+        reads: Mutex::default(),
         snapshots: Mutex::default(),
     });
     let _ = LIVE.set(live.clone());
@@ -4731,7 +4822,7 @@ pub fn add_project(path: &str) {
     });
     // Reading it once is also what makes coop list it from now on.
     if let Some(live) = LIVE.get() {
-        std::thread::spawn(move || read_once(live, &path));
+        live.refresh([(path, true)]);
     }
 }
 
@@ -5036,10 +5127,11 @@ impl HistoryReader {
                 self.changed.retain(|sha, _| listed.contains(sha.as_str()) || self.page.contains(sha));
             }
         }
-        if reload || moved || landed || forks_moved || tags.is_some() {
+        if !self.read_once || reload || moved || landed || forks_moved || tags.is_some() {
             live.update(|parts| {
                 let stays = active.load(Ordering::Acquire);
                 if let Some(p) = parts.projects.iter_mut().find(|p| stays && p.project.path == path) {
+                    p.project.history_unread = false;
                     if reload {
                         p.history_stale = commits.is_none() && !p.commits.is_empty();
                         if let Some(commits) = commits {
@@ -5061,18 +5153,7 @@ impl HistoryReader {
                 }
             });
         }
-        if !active.load(Ordering::Acquire) {
-            return;
-        }
-        // The history has been read once: the views stop saying it is being read.
-        if !std::mem::replace(&mut self.read_once, true) {
-            live.update(|parts| {
-                let stays = active.load(Ordering::Acquire);
-                if let Some(p) = parts.projects.iter_mut().find(|p| stays && p.project.path == path) {
-                    p.project.history_unread = false;
-                }
-            });
-        }
+        self.read_once = true;
     }
 
     /// Counts what the newest `upto` of `list` changed, diffing only the commits not counted
@@ -6868,6 +6949,25 @@ mod tests {
     }
 
     #[test]
+    fn landing_refresh_recovers_a_cursor_beyond_the_short_read() {
+        let (dir, git) = scratch_repo("landing-refresh");
+        git(&["commit", "--allow-empty", "-m", "first"]);
+        let path = dir.to_str().unwrap();
+        let first = landing_log(path, "HEAD", None).unwrap();
+        let old = first.lines().next().unwrap();
+        // Simulate a burst of reflog moves without creating dozens of commits.
+        let log = dir.join(".git/logs/HEAD");
+        let line = std::fs::read_to_string(&log).unwrap();
+        std::fs::write(&log, line.clone() + &line.replace("first", "later").repeat(40)).unwrap();
+        let all = landing_log(path, "HEAD", Some(old)).unwrap();
+        assert_eq!(all.lines().count(), 41);
+        assert_eq!(all.lines().last(), Some(old));
+        let recent = landing_log(path, "HEAD", all.lines().next()).unwrap();
+        assert_eq!(recent.lines().count(), 32);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn a_commit_lands_on_main_when_its_change_first_reached_it_in_its_current_stay() {
         let (dir, _) = scratch_repo("landed");
         // git in the repository with its clock at `at`, which both the commit and the reflog entry take.
@@ -7460,6 +7560,61 @@ mod tests {
     }
 
     #[test]
+    fn external_output_keeps_utf8_and_replaces_invalid_bytes() {
+        assert_eq!(output_text("Résumé".as_bytes().to_vec()), "Résumé");
+        assert_eq!(output_text(vec![b'a', 0xff, b'b']), "a�b");
+    }
+
+    #[test]
+    fn status_requests_prioritize_the_selection_and_keep_one_follow_up() {
+        let mut reads = StatusReads::default();
+        for path in ["a", "b", "c", "d", "d", "e"] {
+            reads.request(path.into(), false);
+        }
+        for expected in ["a", "b", "c"] {
+            assert_eq!(reads.take().as_deref(), Some(expected));
+        }
+        reads.request("e".into(), true);
+        reads.request("a".into(), true);
+        reads.request("a".into(), false);
+        assert!(reads.take().is_none());
+        reads.active.remove("b");
+        assert_eq!(reads.take().as_deref(), Some("e"));
+        reads.active.remove("a");
+        assert_eq!(reads.take().as_deref(), Some("a"));
+        reads.active.remove("e");
+        assert_eq!(reads.take().as_deref(), Some("d"));
+        assert!(reads.waiting.is_empty());
+    }
+
+    #[test]
+    fn inventory_precedes_samples_without_faking_usage_or_overwriting_good_readings() {
+        let mut parts = Parts::default();
+        let known = HashMap::from([
+            ("coop-web".into(), Seen { label: "Web".into(), ports: vec!["localhost:8000".into()], ..Default::default() }),
+            ("coop-api".into(), Seen { health: ServiceState::Starting, ..Default::default() }),
+        ]);
+        first_inventory(&mut parts, "docker", &known);
+        assert_eq!(parts.boxes.len(), 2);
+        assert_eq!(parts.boxes[0].service_state, ServiceState::Starting);
+        assert_eq!(parts.boxes[1].container, "coop-web");
+        assert_eq!(parts.boxes[1].ports, ["localhost:8000"]);
+        assert!(!parts.boxes_loaded && parts.boxes.iter().all(|b| b.stats_missing));
+        assert!(parts.inventory_at.is_none());
+        // A container can exit while Docker is taking the first sample.
+        let mut known = known;
+        known.remove("coop-web");
+        first_inventory(&mut parts, "docker", &known);
+        assert_eq!(parts.boxes.len(), 1);
+        parts.boxes[0].stats_missing = false;
+        parts.boxes[0].mem = 55;
+        parts.boxes_loaded = true;
+        first_inventory(&mut parts, "docker", &known);
+        assert_eq!(parts.boxes[0].mem, 55);
+        assert!(parts.boxes_loaded && !parts.boxes[0].stats_missing);
+    }
+
+    #[test]
     fn missing_stats_stay_on_boxes_and_a_stopped_runtime_is_said_once() {
         let mut parts = Parts { boxes: vec![BoxStat { stats_missing: true, ..Default::default() }], ..Default::default() };
         let mut w = World::default();
@@ -7493,6 +7648,7 @@ mod tests {
             parts: Mutex::new(Parts { projects: vec![part], ..Default::default() }),
             coop: PathBuf::new(),
             watching: Mutex::new(HashSet::new()),
+            reads: Mutex::default(),
             snapshots: Mutex::default(),
         };
         let mut status = json!({"project": path, "version": 2, "queues": [{"counts": {"todo": 0}}], "unapproved": ["uses", "mcp"]});
@@ -7550,6 +7706,7 @@ mod tests {
             parts: Mutex::new(Parts { projects: vec![part], ..Default::default() }),
             coop: PathBuf::new(),
             watching: Mutex::new(HashSet::new()),
+            reads: Mutex::default(),
             snapshots: Mutex::default(),
         };
         let mut status = json!({"project":path,"version":2,"queues":[
@@ -7619,6 +7776,7 @@ mod tests {
             parts: Mutex::new(Parts { projects: vec![part], ..Default::default() }),
             coop: PathBuf::new(),
             watching: Mutex::new(HashSet::new()),
+            reads: Mutex::default(),
             snapshots: Mutex::default(),
         };
         let status = json!({"project":path,"version":2,"queues":[{"counts":{"done":1}}],"tasks":[

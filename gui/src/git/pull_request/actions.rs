@@ -239,8 +239,17 @@ impl Runs {
         self.preview
     }
 
+    #[cfg(test)]
+    pub fn truncated() -> Self {
+        Self { boundary: Some("boundary".into()), ..Default::default() }
+    }
+
+    pub fn outside_page(&self, sha: &str) -> bool {
+        self.boundary.is_some() && !self.by_sha.contains_key(sha)
+    }
+
     pub fn needs_detail(&self, sha: &str) -> bool {
-        self.boundary.as_ref().is_some_and(|last| last == sha || !self.by_sha.contains_key(sha))
+        self.boundary.as_deref() == Some(sha) || self.outside_page(sha)
     }
 
     pub fn summary(&self, repo: &str, sha: &str, pr: Option<(u64, &str)>) -> Option<Summary> {
@@ -295,30 +304,13 @@ fn valid_sha(sha: &str) -> bool {
 const PAGE: usize = 100;
 const PREVIEW: usize = 20;
 
-pub fn recent(dir: &str, repo: &str, initial: bool) -> Result<Runs> {
-    read(&crate::live::find("gh"), dir, repo, None, if initial { PREVIEW } else { PAGE })
-}
-
 // Never use a local branch or arbitrary checkout SHA as an API parameter.
 // For a historical commit, prove ancestry of a GitHub-reported push first.
 pub fn detail(dir: &str, repo: &str, sha: &str, published: bool, recent: &Runs) -> Result<Runs> {
     if !published && recent.boundary.as_deref() != Some(sha) && !recent.was_pushed(dir, sha) {
         return Ok(Runs::default());
     }
-    read(&crate::live::find("gh"), dir, repo, Some(sha), PAGE)
-}
-
-fn read(gh: &Path, dir: &str, repo: &str, sha: Option<&str>, limit: usize) -> Result<Runs> {
-    let view = op_view(dir)?;
-    ensure!(repo.eq_ignore_ascii_case(&repository(&view)?), "The GitHub repository changed.");
-    let mut path = format!("repos/{repo}/actions/runs?per_page={limit}");
-    if let Some(id) = sha {
-        ensure!(valid_sha(id), "Invalid GitHub commit.");
-        path.push_str(&format!("&head_sha={id}"));
-    }
-    let mut runs = Runs::from_page(query(gh, &view.dir, &path)?, repo);
-    runs.preview = limit == PREVIEW && runs.boundary.is_some();
-    Ok(runs)
+    Reader::open(crate::live::find("gh"), dir, repo)?.runs(Some(sha), PAGE)
 }
 
 fn query<T: serde::de::DeserializeOwned>(gh: &Path, dir: &Path, path: &str) -> Result<T> {
@@ -362,18 +354,34 @@ impl Job {
     }
 }
 
-// All workflows in an open panel belong to the same verified origin.
-pub struct JobReader {
+// A single refresh or jobs panel uses one verified origin for all pages.
+pub struct Reader {
     gh: PathBuf,
     repo: String,
     view: super::OpView,
 }
 
-impl JobReader {
+impl Reader {
     pub fn open(gh: PathBuf, dir: &str, repo: &str) -> Result<Self> {
         let view = op_view(dir)?;
         ensure!(repo.eq_ignore_ascii_case(&repository(&view)?), "The GitHub repository changed.");
         Ok(Self { gh, repo: repo.to_owned(), view })
+    }
+
+    pub fn recent(&self, initial: bool) -> Result<Runs> {
+        self.runs(None, if initial { PREVIEW } else { PAGE })
+    }
+
+    fn runs(&self, sha: Option<&str>, limit: usize) -> Result<Runs> {
+        let Self { gh, repo, view } = self;
+        let mut path = format!("repos/{repo}/actions/runs?per_page={limit}");
+        if let Some(id) = sha {
+            ensure!(valid_sha(id), "Invalid GitHub commit.");
+            path.push_str(&format!("&head_sha={id}"));
+        }
+        let mut runs = Runs::from_page(query(gh, &view.dir, &path)?, repo);
+        runs.preview = limit == PREVIEW && runs.boundary.is_some();
+        Ok(runs)
     }
 
     pub fn jobs(&self, run: &Check) -> Result<Vec<Check>> {
@@ -506,8 +514,8 @@ case "$*" in
 esac"#
             ),
         );
-        assert!(JobReader::open(gh.clone(), dir, "other/project").is_err());
-        let reader = JobReader::open(gh.clone(), dir, REPO).unwrap();
+        assert!(Reader::open(gh.clone(), dir, "other/project").is_err());
+        let reader = Reader::open(gh.clone(), dir, REPO).unwrap();
         summary.expand(&ci, reader.jobs(&ci));
         assert_eq!(summary.counts(), "1 failed · 1 running · 1 passed");
         assert!(!summary.partial);
@@ -593,19 +601,20 @@ esac"#
         let history = Runs { pushes: vec![SHA.into(), published], ..Default::default() };
         assert!(history.was_pushed(dir, &base));
         assert!(!history.was_pushed(dir, &private));
-        let early = read(&gh, dir, REPO, None, PREVIEW).unwrap();
+        let reader = Reader::open(gh.clone(), dir, REPO).unwrap();
+        let early = reader.recent(true).unwrap();
         assert!(early.is_preview());
         assert!(early.summary(REPO, SHA, None).is_none());
         let failure = early.summary(REPO, &base, None).unwrap();
         assert!(failure.partial);
         assert_eq!(failure.outcome, Outcome::Failed);
-        let runs = read(&gh, dir, REPO, None, PAGE).unwrap();
+        let runs = reader.recent(false).unwrap();
         assert!(!runs.is_preview());
         assert!(runs.needs_detail(SHA));
         assert!(runs.summary(REPO, SHA, None).is_none());
-        assert!(read(&gh, dir, "example/other", None, PAGE).is_err());
-        assert!(read(&gh, dir, REPO, Some("bad&key"), PAGE).is_err());
-        assert!(read(&gh, dir, REPO, Some(SHA), PAGE).is_err());
+        assert!(Reader::open(gh.clone(), dir, "example/other").is_err());
+        assert!(reader.runs(Some("bad&key"), PAGE).is_err());
+        assert!(reader.runs(Some(SHA), PAGE).is_err());
         assert!(page(vec![]).summary(REPO, SHA, None).is_none());
     }
 }

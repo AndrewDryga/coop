@@ -67,6 +67,8 @@ struct Cached {
 }
 
 struct Detail {
+    checked: Instant,
+    received: Instant,
     published: bool,
     runs: Option<Runs>,
 }
@@ -74,36 +76,55 @@ struct Detail {
 impl Detail {
     // Proving a PR head can make a previously private commit safe to query.
     fn covers(&self, published: bool) -> bool {
-        self.published || !published
+        self.checked.elapsed() < REFRESH && (self.published || !published)
     }
 }
 
 impl Actions {
     fn summary(&self, repo: &str, sha: &str, pr: Option<(u64, &str)>) -> Option<Summary> {
         let entry = self.repos.get(&repo.to_ascii_lowercase())?;
-        if entry.received.elapsed() > REFRESH * 2 {
-            return None;
-        }
-        entry.details.get(sha).and_then(|d| d.runs.as_ref()).or(entry.recent.as_deref())?.summary(repo, sha, pr)
+        entry
+            .details
+            .get(sha)
+            .filter(|d| d.received.elapsed() < REFRESH * 2)
+            .and_then(|d| d.runs.as_ref())
+            .or_else(|| entry.recent.as_deref().filter(|_| entry.received.elapsed() < REFRESH * 2))?
+            .summary(repo, sha, pr)
     }
 
     fn record(&mut self, repo: String, sha: Option<(String, bool)>, result: Option<Runs>) {
         let repo = repo.to_ascii_lowercase();
+        let now = Instant::now();
         if let Some((sha, published)) = sha {
             if let Some(entry) = self.repos.get_mut(&repo) {
-                entry.details.insert(sha, Detail { published, runs: result });
+                if result.is_none()
+                    && let Some(old) = entry.details.get_mut(&sha)
+                {
+                    old.checked = now;
+                    old.published |= published;
+                } else {
+                    entry.details.insert(sha, Detail { checked: now, received: now, published, runs: result });
+                }
             }
             return;
         }
-        let now = Instant::now();
-        self.repos.retain(|_, entry| entry.received.elapsed() < REFRESH * 2);
-        if result.is_none()
-            && let Some(entry) = self.repos.get_mut(&repo)
-        {
-            // Pace retries without losing a recent result to a network hiccup.
-            entry.checked = now;
-        } else {
-            self.repos.insert(repo, Cached { checked: now, received: now, recent: result.map(Arc::new), details: HashMap::new() });
+        self.repos.retain(|name, entry| {
+            if entry.received.elapsed() < REFRESH * 2 {
+                return true;
+            }
+            entry.recent = None;
+            entry.details.retain(|_, d| d.runs.is_some() && d.received.elapsed() < REFRESH * 2);
+            !entry.details.is_empty() || self.pending.contains_key(name)
+        });
+        let entry = self.repos.entry(repo).or_insert_with(|| Cached { checked: now, received: now, recent: None, details: HashMap::new() });
+        // Pace retries without losing a recent result to a network hiccup.
+        entry.checked = now;
+        if let Some(runs) = result {
+            // A recent page says nothing about older commits outside it.
+            // Keep their own freshness clocks across repository refreshes.
+            entry.details.retain(|sha, detail| detail.received.elapsed() < REFRESH * 2 && runs.outside_page(sha));
+            entry.received = now;
+            entry.recent = Some(Arc::new(runs));
         }
     }
 
@@ -116,6 +137,9 @@ impl Actions {
         self.pending.remove(&key);
         if let Some(entry) = self.repos.get_mut(&key) {
             entry.checked = Instant::now() - REFRESH;
+            for detail in entry.details.values_mut() {
+                detail.checked = entry.checked;
+            }
         }
     }
 
@@ -158,7 +182,9 @@ impl Shell {
                 && self.actions.repos.get(&p.github.to_ascii_lowercase()).is_none_or(|e| e.checked.elapsed() >= REFRESH)
             {
                 self.load_actions(p, None, false, cx);
-                break;
+                if self.actions.pending.len() >= MAX_REPOS - 1 {
+                    break;
+                }
             }
         }
     }
@@ -203,32 +229,33 @@ impl Shell {
         // Show the newest checks first on a cold selection. Keep the same
         // slot until the full page arrives. Warm refreshes need just one read.
         let task = cx.spawn(async move |this, cx| {
-            let (dir, repo, sha, mut result) = cx
+            let (repo, sha, mut result, next) = cx
                 .background_executor()
                 .spawn(async move {
                     if let Some((sha, published, recent)) = detail {
-                        let result = actions::detail(&dir, &repo, &sha, published, &recent);
-                        (dir, repo, Some((sha, published)), result)
+                        let result = actions::detail(&dir, &repo, &sha, published, &recent).ok();
+                        (repo, Some((sha, published)), result, None)
                     } else {
-                        let result = actions::recent(&dir, &repo, cold);
-                        (dir, repo, None, result)
+                        let reader = actions::Reader::open(crate::live::find("gh"), &dir, &repo).ok();
+                        let result = reader.as_ref().and_then(|r| r.recent(cold).ok());
+                        let next = reader.filter(|_| result.as_ref().is_some_and(Runs::is_preview));
+                        (repo, None, result, next)
                     }
                 })
                 .await;
-            if result.as_ref().is_ok_and(Runs::is_preview) {
+            if let Some(reader) = next {
                 let Ok(()) = this.update(cx, |shell, cx| {
-                    shell.actions.record(repo.clone(), None, result.ok());
+                    shell.actions.record(repo.clone(), None, result);
                     cx.notify();
                 }) else {
                     return;
                 };
-                let name = repo.clone();
-                result = cx.background_executor().spawn(async move { actions::recent(&dir, &name, false) }).await;
+                result = cx.background_executor().spawn(async move { reader.recent(false).ok() }).await;
             }
             let _ = this.update(cx, |shell, cx| {
                 let cache = &mut shell.actions;
                 cache.pending.remove(&repo.to_ascii_lowercase());
-                cache.record(repo, sha, result.ok());
+                cache.record(repo, sha, result);
                 cx.notify();
             });
         });
@@ -256,8 +283,7 @@ impl Shell {
         let request = target.clone();
         let loading = cx.spawn(async move |this, cx| {
             let (dir, repo) = (request.dir.clone(), request.workflows.repo.clone());
-            let reader =
-                cx.background_executor().spawn(async move { actions::JobReader::open(crate::live::find("gh"), &dir, &repo) }).await;
+            let reader = cx.background_executor().spawn(async move { actions::Reader::open(crate::live::find("gh"), &dir, &repo) }).await;
             // Refill each slot as it finishes. Keep the original workflow
             // order and publish one result so links don't move under the pointer.
             let mut checks = request.workflows.clone();
@@ -625,6 +651,29 @@ mod tests {
         cache.panel.as_mut().unwrap().opened -= REFRESH * 3;
         assert!(!cache.brief(&p, target.clone()).unwrap().partial);
         assert!(cache.brief(&Project { github: "other/project".into(), ..p }, target).is_none());
+    }
+
+    #[test]
+    fn historical_results_age_independently_and_yield_to_a_new_page() {
+        let mut cache = Actions::default();
+        let repo = "team/app";
+        let key = || Some(("old".to_string(), true));
+        cache.record(repo.into(), None, Some(Runs::truncated()));
+        cache.record(repo.into(), key(), Some(Runs::default()));
+        let received = cache.repos[repo].details["old"].received;
+        cache.record(repo.into(), None, Some(Runs::truncated()));
+        assert!(cache.repos[repo].details["old"].covers(true));
+        cache.repos.get_mut(repo).unwrap().received -= REFRESH * 2;
+        cache.record(repo.into(), None, None);
+        assert!(cache.repos[repo].recent.is_none());
+        assert_eq!(cache.repos[repo].details["old"].received, received);
+        cache.pushed(repo);
+        assert!(!cache.repos[repo].details["old"].covers(true));
+        cache.record(repo.into(), key(), None);
+        assert_eq!(cache.repos[repo].details["old"].received, received);
+        assert!(cache.repos[repo].details["old"].runs.is_some());
+        cache.record(repo.into(), None, Some(Runs::default()));
+        assert!(cache.repos[repo].details.is_empty());
     }
 
     #[test]

@@ -350,22 +350,9 @@ type netCheckJSON struct {
 // project rules first, then the provider access each agent brings with it.
 // Operator flags and MCP servers are per-launch inputs and are not assumed.
 func (a *app) netCheckCurrent(opts netDiagnosticOptions) (int, error) {
-	repo, err := netProject(a.cfg.RepoOverride)
-	if err != nil {
-		return 1, ui.CommandFailed("\"coop net check\" needs a project", "Run it inside a project, or pass --run <run> for a recorded run.",
-			[2]string{"Help:", "coop help net check"})
-	}
-	access, err := box.ProjectNetworkAccess(context.Background(), a.cfg, repo)
+	access, bundles, err := a.netCheckPolicy()
 	if err != nil {
 		return 1, err
-	}
-	bundles := map[string]egress.Bundle{}
-	for _, name := range agents.Names() {
-		// The hosts an agent brings depend on its account's sign-in method. An agent whose access
-		// cannot be derived brings none; it simply does not answer here.
-		if rules, err := box.ProviderAccessRules(context.Background(), a.cfg, name, egress.ClientCLI); err == nil {
-			bundles[name] = egress.Bundle{Core: rules}
-		}
 	}
 	answer := netCurrentCheck(access, opts.policy.Domain, opts.policy.Port, bundles)
 	if opts.json {
@@ -380,6 +367,38 @@ func (a *app) netCheckCurrent(opts netDiagnosticOptions) (int, error) {
 		return 1, err
 	}
 	return netCheckExit(answer.Allowed), nil
+}
+
+// Read the project and accounts once for all destinations in a desktop refresh.
+func (a *app) netCheckPolicy() (box.NetworkAccess, map[string]egress.Bundle, error) {
+	repo, err := netProject(a.cfg.RepoOverride)
+	if err != nil {
+		return box.NetworkAccess{}, nil, ui.CommandFailed("\"coop net check\" needs a project", "Run it inside a project, or pass --run <run> for a recorded run.",
+			[2]string{"Help:", "coop help net check"})
+	}
+	access, err := box.ProjectNetworkAccess(context.Background(), a.cfg, repo)
+	if err != nil {
+		return box.NetworkAccess{}, nil, err
+	}
+	bundles := map[string]egress.Bundle{}
+	for _, name := range agents.Names() {
+		// The hosts an agent brings depend on its account's sign-in method. An agent whose access
+		// cannot be derived brings none; it simply does not answer here.
+		if rules, err := box.ProviderAccessRules(context.Background(), a.cfg, name, egress.ClientCLI); err == nil {
+			bundles[name] = egress.Bundle{Core: rules}
+		}
+	}
+	return access, bundles, nil
+}
+
+func desktopProviderHosts(access box.NetworkAccess, bundles map[string]egress.Bundle, hosts []string) []string {
+	allowed := make([]string, 0, len(hosts))
+	for _, host := range hosts {
+		if answer := netCurrentCheck(access, host, 443, bundles); answer.Allowed && len(answer.Agents) > 0 {
+			allowed = append(allowed, host)
+		}
+	}
+	return allowed
 }
 
 type netCheckAnswer struct {

@@ -107,7 +107,7 @@ impl Link {
 
     fn check(&self, source: &Source, gh: &Path) -> Result<Option<Incoming>> {
         match self.fetch(source, gh)? {
-            Some(remote) => remote.compare(source),
+            Some(remote) => remote.compare(source, None),
             None => Ok(None),
         }
     }
@@ -162,7 +162,7 @@ impl Remote {
         &self.pr
     }
 
-    pub fn compare(self, source: &Source) -> Result<Option<Incoming>> {
+    pub fn compare(self, source: &Source, previous: Option<&Incoming>) -> Result<Option<Incoming>> {
         let Self { pr: mut incoming, view, gh } = self;
         let link = &incoming.link;
         let remote = incoming.remote.as_str();
@@ -202,6 +202,12 @@ impl Remote {
             // can't be reopened from this fork, even if it was once ahead.
             if state != PrState::Open || source.head != link.synced {
                 incoming.diverged = true;
+            } else if let Some(known) =
+                previous.filter(|p| p.link == *link && p.remote == remote && p.state == PrState::Open && !p.diverged && p.count > 0)
+            {
+                // A display poll still reads the live PR. The distance between
+                // the same two immutable commits cannot change. Pull passes None.
+                incoming.count = known.count;
             } else {
                 let range = api(&gh, &view.dir, &link.repo, &format!("compare/{}...{remote}?per_page=1", link.synced))?;
                 let n = range["ahead_by"].as_u64().context("Missing GitHub commit count.")?;
@@ -491,18 +497,28 @@ mod tests {
         waiting.base = source.base.clone();
         let pending = early.fetch(&waiting, &gh).unwrap().unwrap();
         assert_eq!(pending.heading().state, PrState::Open);
-        assert!(pending.compare(&waiting).is_err());
+        assert!(pending.compare(&waiting, None).is_err());
         let pending = early.fetch(&waiting, &gh).unwrap().unwrap();
         // A delayed response cannot follow a replacement checkout.
         fs::rename(fork.join(".git"), fork.join(".previous")).unwrap();
         fs::create_dir(fork.join(".git")).unwrap();
         assert!(Link::lookup(&waiting, "example/product").unwrap().is_none());
-        assert!(pending.compare(&source).is_err());
+        assert!(pending.compare(&source, None).is_err());
         fs::remove_dir(fork.join(".git")).unwrap();
         fs::rename(fork.join(".previous"), fork.join(".git")).unwrap();
-        let update = early.fetch(&waiting, &gh).unwrap().unwrap().compare(&source).unwrap().unwrap();
+        let update = early.fetch(&waiting, &gh).unwrap().unwrap().compare(&source, None).unwrap().unwrap();
         assert_eq!(update.count, 2);
         assert!(!update.diverged);
+        // A renamed PR needs only one request when both commit IDs are
+        // unchanged. A changed tip and the final preflight must compare again.
+        pr["title"] = "Renamed".into();
+        respond(&pr, &Value::Null);
+        let refreshed = early.fetch(&source, &gh).unwrap().unwrap().compare(&source, Some(&update)).unwrap().unwrap();
+        assert_eq!((refreshed.title.as_str(), refreshed.count), ("Renamed", 2));
+        assert!(link.check(&source, &gh).is_err());
+        let mut stale = update.clone();
+        stale.remote = old.clone();
+        assert!(early.fetch(&source, &gh).unwrap().unwrap().compare(&source, Some(&stale)).is_err());
         // The same visible fork can close, reopen, or merge between reads.
         // GitHub may no longer be able to compare a deleted source branch.
         pr["state"] = "closed".into();
@@ -526,7 +542,7 @@ mod tests {
         pr["merged"] = false.into();
         pr["merged_at"] = Value::Null;
         respond(&pr, &comparison);
-        assert!(link.check(&source, &gh).unwrap().as_ref() == Some(&update));
+        assert!(link.check(&source, &gh).unwrap().as_ref() == Some(&refreshed));
         comparison["behind_by"] = 1.into();
         respond(&pr, &comparison);
         assert!(link.check(&source, &gh).unwrap().unwrap().diverged);

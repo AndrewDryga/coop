@@ -171,6 +171,11 @@ fn reconcile(old: &Snapshot, new: &Snapshot, checked: &mut Selection, highlights
     highlights.files = highlights.files.iter().filter_map(|&i| position(&old.files[i])).filter(|&j| new.files[j].selectable()).collect();
 }
 
+// Time spent queued behind a slow scan already counts toward the debounce.
+fn checkout_delay(queued: Duration) -> Duration {
+    Duration::from_millis(150).saturating_sub(queued)
+}
+
 impl Shell {
     pub fn standalone_checkout(&self) -> Option<&Review> {
         self.checkout.as_ref().filter(|r| r.fork.is_none())
@@ -298,10 +303,11 @@ impl Shell {
                             executor.timer(Duration::from_secs(3)).await;
                             break;
                         }
-                        if events.recv().await.is_err() {
-                            break;
+                        let Ok(first) = events.recv().await else { break };
+                        let delay = checkout_delay(first.elapsed());
+                        if !delay.is_zero() {
+                            executor.timer(delay).await;
                         }
-                        executor.timer(Duration::from_millis(150)).await;
                         let _ = events.try_recv();
                         if events.is_closed() {
                             break;
@@ -1102,6 +1108,13 @@ pub fn render(shell: &Shell, r: &Review, w: &World, cx: &mut Context<Shell>) -> 
 mod tests {
     use super::*;
     use crate::model::RowKind;
+
+    #[test]
+    fn events_wait_only_for_the_remainder_of_the_debounce() {
+        assert_eq!(checkout_delay(Duration::ZERO), Duration::from_millis(150));
+        assert_eq!(checkout_delay(Duration::from_millis(100)), Duration::from_millis(50));
+        assert_eq!(checkout_delay(Duration::from_secs(1)), Duration::ZERO);
+    }
 
     #[test]
     fn a_fork_never_uses_the_project_or_another_forks_changes() {

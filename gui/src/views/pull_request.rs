@@ -275,6 +275,7 @@ impl Shell {
     fn watch_pr(&mut self, source: Source, repo: String, incoming: Option<Incoming>, cx: &mut Context<Self>) {
         let target = source.clone();
         let expected = repo.clone();
+        let previous = incoming.clone();
         let (tx, rx) = async_channel::bounded(1);
         let ready = if source.head.is_empty() {
             Some(tx)
@@ -334,7 +335,7 @@ impl Shell {
                     Some(source) => source,
                     None => rx.recv().await?,
                 };
-                let incoming = cx.background_executor().spawn(async move { remote.compare(&reviewed) }).await?;
+                let incoming = cx.background_executor().spawn(async move { remote.compare(&reviewed, previous.as_ref()) }).await?;
                 Ok((incoming, Instant::now()))
             }
             .await;

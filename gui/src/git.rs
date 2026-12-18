@@ -378,29 +378,32 @@ fn plain_git() -> Command {
 }
 
 /// Runs a command that should take a moment, stopping it after `limit`.
-fn output_within(mut cmd: Command, limit: Duration) -> std::io::Result<std::process::Output> {
+pub(crate) fn output_within(mut cmd: Command, limit: Duration) -> std::io::Result<std::process::Output> {
     let mut child = cmd.stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
-    let out = child.stdout.take();
-    let reader = std::thread::spawn(move || {
+    let mut pipe = child.stdout.take().expect("piped stdout");
+    let (send, recv) = std::sync::mpsc::sync_channel(1);
+    std::thread::spawn(move || {
         let mut data = Vec::new();
-        if let Some(mut out) = out {
-            let _ = out.read_to_end(&mut data);
-        }
-        data
+        let result = pipe.read_to_end(&mut data).map(|_| data);
+        let _ = send.send(result);
     });
+    // Wait for output without polling a slow network command. The same
+    // deadline covers a child that closes stdout before exiting.
     let started = Instant::now();
-    let status = loop {
-        match child.try_wait()? {
-            Some(status) => break status,
-            None if started.elapsed() < limit => std::thread::sleep(Duration::from_millis(5)),
-            None => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(other(format!("git did not finish in {} seconds", limit.as_secs())));
+    if let Ok(stdout) = recv.recv_timeout(limit) {
+        loop {
+            if let Some(status) = child.try_wait()? {
+                return Ok(std::process::Output { status, stdout: stdout?, stderr: Vec::new() });
             }
+            if started.elapsed() >= limit {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
         }
-    };
-    Ok(std::process::Output { status, stdout: reader.join().unwrap_or_default(), stderr: Vec::new() })
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    Err(std::io::Error::new(std::io::ErrorKind::TimedOut, format!("Command did not finish in {} seconds", limit.as_secs())))
 }
 
 /// `git config -z --list` records: each key, and its value unless it has none.
@@ -697,7 +700,7 @@ pub fn reader(dir: &str, args: &[&str]) -> std::io::Result<Command> {
 /// What a reader prints, when it succeeds.
 pub fn read(dir: &str, args: &[&str]) -> Option<String> {
     let out = reader(dir, args).ok()?.stderr(Stdio::null()).output().ok()?;
-    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+    out.status.success().then(|| crate::live::output_text(out.stdout))
 }
 
 /// Whether the repository `dir` is in is a partial clone: git marks each pack fetched from a

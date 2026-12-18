@@ -339,6 +339,44 @@ func TestProjectSnapshotReadsEachQueueOnceHoweverManyTasksAreOwned(t *testing.T)
 	}
 }
 
+func TestProjectSnapshotKeepsEachHistoryWithItsTask(t *testing.T) {
+	repo := t.TempDir()
+	root := filepath.Join(repo, TasksRoot)
+	want := map[string]time.Time{}
+	for i := range 9 {
+		id := fmt.Sprintf("done-%d", i)
+		item := taskForLease(t, root, StateDone, id)
+		if i == 3 { // A missing log must leave only this row empty.
+			continue
+		}
+		at := time.Date(2026, 12, 17, i, 0, 0, 0, time.UTC)
+		want[id] = at
+		note := "- " + transitionAt(StateInProgress, StateDone, at) + "\n"
+		if err := os.WriteFile(filepath.Join(item.Dir, "log.md"), []byte(note), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 2 {
+		snap := ReadProjectSnapshot(repo, []string{root})
+		if len(snap.Tasks) != 9 {
+			t.Fatalf("got %d tasks, want 9", len(snap.Tasks))
+		}
+		for i, task := range snap.Tasks {
+			if task.ID != fmt.Sprintf("done-%d", i) {
+				t.Fatalf("row %d has task %q", i, task.ID)
+			}
+			got := task.StatePeriods
+			if at, ok := want[task.ID]; !ok {
+				if len(got) != 0 {
+					t.Fatalf("unexpected history for %s", task.ID)
+				}
+			} else if len(got) != 1 || !got[0].Since.Equal(at) {
+				t.Fatalf("history for %s = %v, want %v", task.ID, got, at)
+			}
+		}
+	}
+}
+
 // The snapshot reads every task's instance from its state folder, opened once per state, and gets
 // the instance ReadTaskInstance gets for that task in every state. A task with no identity has none.
 func TestProjectSnapshotReadsEachTasksOwnInstance(t *testing.T) {

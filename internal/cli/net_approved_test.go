@@ -301,6 +301,23 @@ func TestApprovedNetCheckCurrent(t *testing.T) {
 	}
 }
 
+func TestDesktopProviderHostsRequireProviderAccess(t *testing.T) {
+	hosts := []string{"unknown.example", "api.anthropic.com"}
+	bundles := map[string]egress.Bundle{"claude": {Core: []egress.Rule{netApprovedRule(hosts[1])}}}
+	if got := desktopProviderHosts(box.NetworkAccess{Mode: egress.Filtered}, bundles, hosts); len(got) != 1 || got[0] != hosts[1] {
+		t.Fatalf("filtered hosts = %v", got)
+	}
+	for _, access := range []box.NetworkAccess{
+		{Mode: egress.None}, {Mode: egress.Open},
+		{Mode: egress.Filtered, Pending: &networkstate.PendingApproval{Cause: "Network rules changed."}},
+		{Mode: egress.Filtered, Approval: &networkstate.Approval{Posture: egress.Filtered, Envelope: []egress.Rule{netApprovedRule(hosts[1])}}},
+	} {
+		if got := desktopProviderHosts(access, bundles, hosts); len(got) != 0 {
+			t.Fatalf("mode %v returned provider hosts %v", access.Mode, got)
+		}
+	}
+}
+
 // A provider's own access answers in its own name, and several providers share
 // one sentence rather than repeating the note per agent.
 func TestNetCheckNamesTheProviderThatAllowsIt(t *testing.T) {

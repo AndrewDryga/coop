@@ -639,6 +639,13 @@ func (a *app) dispatch(argv []string) (int, error) {
 		if len(rest) == 1 && rest[0] == "--projects" {
 			return 0, json.NewEncoder(os.Stdout).Encode(box.KnownProjectPaths())
 		}
+		if len(rest) > 1 && rest[0] == "--provider-hosts" {
+			access, bundles, err := a.netCheckPolicy()
+			if err != nil {
+				return 1, err
+			}
+			return 0, json.NewEncoder(os.Stdout).Encode(desktopProviderHosts(access, bundles, rest[1:]))
+		}
 		desktop := &app{cfg: a.cfg, argv: a.argv, rt: a.rt, rtSet: a.rtSet, desktopStatus: true}
 		return desktop.cmdStatus(rest)
 	case "__desktop-checkout-status":

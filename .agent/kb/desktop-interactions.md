@@ -2,7 +2,7 @@
 name: desktop-interactions
 description: GPUI input dispatch, overlay isolation and checks for the desktop app
 subsystem: gui
-sources: [gui/src/git/pull_request/worktree.rs, gui/src/git/pull_request/actions.rs, gui/src/views/review/actions.rs, gui/src/views/draft.rs, gui/src/views/checkout/history.rs, internal/cli/status.go, gui/src/views/checkout/comments.rs, gui/src/views/checkout/feed.rs, gui/src/git/checkout/hunks.rs, gui/src/views/checkout/selection.rs, gui/src/views/checkout/composer.rs, internal/cli/desktop_commit.go, gui/src/approve/settings.rs, gui/src/approve.rs, internal/cli/fork_acp.go, gui/src/views/pull_request.rs, gui/src/git/pull_request.rs, gui/src/git/pull_request/publish.rs, gui/src/git/pull_request/evidence.rs, internal/forkctl/review_json.go, gui/src/ui/settings.rs, gui/src/updater.rs, gui/package.sh, gui/src/shelltool.rs, internal/cli/status_containers.go, internal/runtime/runtime.go, gui/src/changes.rs, gui/src/diagnostics.rs, gui/src/diagnostics/view.rs, gui/src/acp/switch.rs, gui/src/git/checkout/undo.rs, gui/src/git/checkout/undo/preview.rs, gui/src/views/needs.rs, gui/src/views/boxes.rs, gui/src/acp.rs, gui/src/git.rs, gui/src/git/checkout.rs, gui/src/views/checkout.rs, internal/tasks/state_periods.go, gui/src/brief.rs, gui/src/queue.rs, gui/src/controls.rs, gui/src/housekeeping.rs, gui/src/input.rs, gui/src/main.rs, gui/src/selftest.rs, gui/src/probes.rs, gui/src/live.rs, internal/cli/cli.go, gui/src/ui.rs, gui/src/ui/blocked.rs, gui/src/views/lightbox.rs, gui/src/demo.rs, gui/src/model.rs, gui/src/views/review.rs, gui/src/views/review/uncommit.rs, gui/src/views/activity.rs, gui/src/views/network.rs, gui/src/views/tasks.rs, gui/src/views/timeline.rs, gui/src/markdown.rs, gui/blocked/main.go, gui/run, internal/loop/telemetry.go, internal/networkstate/execution.go, gui/src/views/switcher.rs, gui/src/setup.rs, internal/cli/init_plan.go]
+sources: [gui/src/git/pull_request/worktree.rs, gui/src/git/pull_request/actions.rs, gui/src/views/review/actions.rs, gui/src/views/draft.rs, gui/src/views/checkout/history.rs, internal/cli/status.go, gui/src/views/checkout/comments.rs, gui/src/views/checkout/feed.rs, gui/src/git/checkout/hunks.rs, gui/src/views/checkout/selection.rs, gui/src/views/checkout/composer.rs, internal/cli/desktop_commit.go, gui/src/approve/settings.rs, gui/src/approve.rs, internal/cli/fork_acp.go, gui/src/views/pull_request.rs, gui/src/git/pull_request.rs, gui/src/git/pull_request/publish.rs, gui/src/git/pull_request/evidence.rs, internal/forkctl/review_json.go, gui/src/ui/settings.rs, gui/src/updater.rs, gui/package.sh, gui/src/shelltool.rs, internal/cli/status_containers.go, internal/runtime/runtime.go, gui/src/changes.rs, gui/src/diagnostics.rs, gui/src/diagnostics/view.rs, gui/src/acp/switch.rs, gui/src/git/checkout/undo.rs, gui/src/git/checkout/undo/preview.rs, gui/src/views/needs.rs, gui/src/views/boxes.rs, gui/src/acp.rs, gui/src/git.rs, gui/src/git/checkout.rs, gui/src/views/checkout.rs, internal/tasks/snapshot.go, internal/tasks/state_periods.go, gui/src/brief.rs, gui/src/queue.rs, gui/src/controls.rs, gui/src/housekeeping.rs, gui/src/input.rs, gui/src/main.rs, gui/src/selftest.rs, gui/src/probes.rs, gui/src/live.rs, internal/cli/cli.go, gui/src/ui.rs, gui/src/ui/blocked.rs, gui/src/views/lightbox.rs, gui/src/demo.rs, gui/src/model.rs, gui/src/views/review.rs, gui/src/views/review/uncommit.rs, gui/src/views/activity.rs, gui/src/views/network.rs, gui/src/views/tasks.rs, gui/src/views/timeline.rs, gui/src/markdown.rs, gui/blocked/main.go, gui/run, internal/loop/telemetry.go, internal/networkstate/execution.go, gui/src/views/switcher.rs, gui/src/setup.rs, internal/cli/init_plan.go]
 updated: 2026-12-17
 ---
 
@@ -572,8 +572,10 @@ The comparison waits for the reviewed commit before enabling Pull.
 Keep up to 16 comparisons in memory for 30 seconds. A return visit
 must match the receipt, checkout, base and commit to reuse one.
 Regaining focus checks again after five seconds. The timer, focus and
-manual retry bypass the cache and share one read. A failed read keeps
-the previous PR and incoming commit count. Without a saved link the
+manual retry share a fresh PR read. For an open PR, reuse a positive
+commit count only when the receipt and both commit IDs still match.
+Pull always compares again. A failed read keeps the previous PR and
+incoming commit count. Without a saved link the
 PR watch reads only local metadata.
 
 The separate Actions reader polls while Review is visible and active.
@@ -582,9 +584,11 @@ first commit list is still loading. Clear it when the history reader stops.
 On first selection, read 20 runs. If GitHub has more, show known failures
 as partial and fill in the latest 100 before showing success. Refreshes
 and other repositories visible in All projects go straight to 100.
-Allow one read per repository, up to three
-at once. Reserve the last slot for the selection. Cache by repository
-for 45 seconds. Expire the last good data after 90 seconds on failure.
+Verify the origin once per refresh, including both pages. Allow one
+read per repository, up to three at once. Reserve the last slot for
+the selection. The repository page and historical commits each have
+a 45-second refresh interval and a 90-second expiry on failure. A new
+page supersedes individual results for the commits it contains.
 Match the PR's remote SHA. GitHub can omit pull request numbers on closed
 PR runs, so also match the branch and repository when the list is empty.
 For an older selection, query by SHA only for a published head, a commit
@@ -731,9 +735,23 @@ followed by the selected project's settings if it has no pending request. The sh
 The bundle uses `__desktop-status --projects` for discovery and a separate
 `__desktop-status --json --watch --all-projects` stream for content. The window
 already reads worktrees, closing commits and accounts elsewhere. Keep the public
-status document complete. A single-project desktop read also registers the checkout
+status document complete. Desktop status reads container names while the
+Boxes reader samples resource use. Resolve task queues once per document.
+Snapshot reads overlap task histories with registry lookups. Two readers
+at most fill a slice by queue index so missing logs cannot shift rows.
+Each watch worker hashes its document without the timestamp. Retain the
+digest between updates and send the original timestamp in the compact
+JSON line. Public one-shot status still uses indented JSON.
+A single-project desktop read also registers the checkout
 so adding an existing project brings it into the watch. Never start automatic
 builds from cached status.
+
+After edits, the desktop schedules at most three background status reads
+and gives the selected project priority. An edit during a read schedules
+one follow-up for that project. Approval navigation still awaits its own
+fresh read. The desktop batches the ten provider hosts into a single
+policy read on startup, refreshes after ten minutes and retries failed
+reads after one minute.
 
 Task text and picture metadata load on the background executor. Replacing
 `Shell::docs_load` cancels an earlier delivery, including a slower read of the
@@ -915,6 +933,9 @@ stopped Apple service keeps its path for the start action. Settings checks
 explicit choices in a child process before saving them. Existing workers
 keep their engine until restart. GPUI restarts via macOS `open`, which
 inherits the process environment, so returning to Default needs a fresh launch.
+Publish the first complete inventory before waiting for stats. Until the
+first sample, leave usage blank and keep actions requiring a confirmed
+idle engine gated. Never add placeholder zeros to the charts.
 Each container row retains that executable for its log. The sandbox check
 uses `image.network_ready` from `coop init --check --json`. An Apple image
 tag alone cannot attest the private store's stock build and network smoke.
@@ -971,6 +992,7 @@ Use the new document for the heading even if the previous status still mentions
 missing service rules.
 
 ## Changelog
+- 2026-12-17 — Checked GitHub refreshes, desktop policy and status reads, and container inventory before the first resource sample.
 - 2026-12-17 — Checked desktop launch, status updates, Review history invalidation and Actions requests after a push. The simulated self-test needs the development build's setup fixtures.
 - 2026-12-17 — Checked event selection, shared terminal labels and startup retries for Diagnostics log links.
 

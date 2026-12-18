@@ -206,6 +206,9 @@ func TestDesktopProjectDiscovery(t *testing.T) {
 			continue
 		}
 		out = captureStdout(t, func() { code, err = a.dispatch([]string{"__desktop-status", "--json", "--all-projects"}) })
+		if strings.Count(out, "\n") != 1 {
+			t.Fatal("desktop status must be one compact JSON line")
+		}
 		var got statusAllJSON
 		if code != 0 || err != nil || json.Unmarshal([]byte(out), &got) != nil || len(got.Projects) != 1 {
 			t.Fatalf("desktop status = %q, %d, %v", out, code, err)
