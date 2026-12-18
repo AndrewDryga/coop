@@ -1963,7 +1963,7 @@ pub struct CommitCard {
     pub shipped: Vec<String>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum RowKind {
     File,
     Hunk,
@@ -1983,6 +1983,22 @@ pub struct DiffRow {
     pub new: Option<u32>,
     /// For a file row: lines added and removed in that file.
     pub counts: (u32, u32),
+    /// For a renamed file's row: its old path. For a note on a mode or on a missing final
+    /// newline: Git's exact words, shown on hover.
+    pub detail: Option<String>,
+}
+
+/// The note under a line that ends its file without a newline.
+pub const NO_NEWLINE: &str = "No newline at the end of the file";
+
+/// A file's mode change in words: whether it became executable, from Git's octal modes.
+fn mode_words(old: &str, new: &str) -> &'static str {
+    let exec = |mode: &str| u32::from_str_radix(mode, 8).is_ok_and(|m| m & 0o111 != 0);
+    match (exec(old), exec(new)) {
+        (false, true) => "Made executable",
+        (true, false) => "No longer executable",
+        _ => "File mode changed",
+    }
 }
 
 #[derive(Default)]
@@ -2050,6 +2066,7 @@ fn parse_patch(text: &str, max_rows: Option<usize>, local: bool) -> Diff {
     let (mut old, mut new) = (0u32, 0u32);
     let mut file_row: Option<usize> = None;
     let mut in_hunk = false;
+    let mut old_mode: Option<String> = None;
     for line in text.lines() {
         if max_rows.is_some_and(|limit| rows.len() >= limit) {
             rows.push(DiffRow {
@@ -2058,6 +2075,7 @@ fn parse_patch(text: &str, max_rows: Option<usize>, local: bool) -> Diff {
                 old: None,
                 new: None,
                 counts: (0, 0),
+                detail: None,
             });
             break;
         }
@@ -2067,7 +2085,7 @@ fn parse_patch(text: &str, max_rows: Option<usize>, local: bool) -> Diff {
             && !line.starts_with("diff --git ")
         {
             if rows.len() == i + FILE_PREVIEW_ROWS + 1 {
-                rows.push(DiffRow { kind: RowKind::Note, text: "File preview truncated".into(), old: None, new: None, counts: (0, 0) });
+                rows.push(DiffRow { kind: RowKind::Note, text: "File preview truncated".into(), old: None, new: None, counts: (0, 0), detail: None });
             }
             line.hash(tails.entry(i).or_default());
             // Keep the file and review totals accurate even past the preview.
@@ -2080,24 +2098,40 @@ fn parse_patch(text: &str, max_rows: Option<usize>, local: bool) -> Diff {
             }
             continue;
         }
-        if local
+        if let Some(mode) = line.strip_prefix("old mode ") {
+            old_mode = Some(mode.to_string());
+        } else if let Some(mode) = line.strip_prefix("new mode ") {
+            // Git prints both lines, the old one first; a lone one is not a change to show.
+            if let Some(was) = old_mode.take() {
+                let detail = Some(format!("Mode {was} → {mode}"));
+                rows.push(DiffRow { kind: RowKind::Note, text: mode_words(&was, mode).into(), old: None, new: None, counts: (0, 0), detail });
+            }
+        } else if line.starts_with("\\ No newline") {
+            // It follows the line it is about: a removed line is the old file's last, an added one the new file's.
+            let side = match rows.last().map(|r| r.kind) {
+                Some(RowKind::Del) => "The old file ends without a newline",
+                Some(RowKind::Add) => "The new file ends without a newline",
+                _ => "Neither file ends with a newline",
+            };
+            rows.push(DiffRow { kind: RowKind::Note, text: NO_NEWLINE.into(), old: None, new: None, counts: (0, 0), detail: Some(side.into()) });
+        } else if let (Some(from), Some(i)) = (line.strip_prefix("rename from "), file_row.filter(|_| !in_hunk)) {
+            rows[i].detail = Some(from.to_string());
+        } else if local
             && (matches!(line, "Staged" | "Working tree" | "New file" | "Preview truncated")
-                || line.starts_with("old mode ")
-                || line.starts_with("new mode ")
-                || line.starts_with("\\ No newline")
                 || (file_row.is_none() && !in_hunk && !line.starts_with("diff --git ")))
         {
             if line == "New file" {
                 in_hunk = true;
                 new = 1;
             }
-            rows.push(DiffRow { kind: RowKind::Note, text: line.into(), old: None, new: None, counts: (0, 0) });
+            rows.push(DiffRow { kind: RowKind::Note, text: line.into(), old: None, new: None, counts: (0, 0), detail: None });
         } else if let Some(rest) = line.strip_prefix("diff --git ") {
             in_hunk = false;
+            old_mode = None;
             let path = rest.rsplit_once(" b/").map(|p| p.1).unwrap_or(rest).to_string();
             d.files += 1;
             file_row = Some(rows.len());
-            rows.push(DiffRow { kind: RowKind::File, text: path, old: None, new: None, counts: (0, 0) });
+            rows.push(DiffRow { kind: RowKind::File, text: path, old: None, new: None, counts: (0, 0), detail: None });
         } else if line.starts_with("@@") {
             in_hunk = true;
             // @@ -12,7 +12,9 @@ func name
@@ -2106,35 +2140,33 @@ fn parse_patch(text: &str, max_rows: Option<usize>, local: bool) -> Diff {
             let to = parts.next().unwrap_or("+0");
             old = from.trim_start_matches('-').split(',').next().and_then(|n| n.parse().ok()).unwrap_or(0);
             new = to.trim_start_matches('+').split(',').next().and_then(|n| n.parse().ok()).unwrap_or(0);
-            rows.push(DiffRow { kind: RowKind::Hunk, text: line.to_string(), old: None, new: None, counts: (0, 0) });
+            rows.push(DiffRow { kind: RowKind::Hunk, text: line.to_string(), old: None, new: None, counts: (0, 0), detail: None });
         } else if (!in_hunk && (file_row.is_none() || line.starts_with("--- ") || line.starts_with("+++ ")))
             || line.starts_with("index ")
             || line.starts_with("new file")
             || line.starts_with("deleted file")
             || line.starts_with("similarity ")
             || line.starts_with("rename ")
-            || line.starts_with("old mode")
-            || line.starts_with("new mode")
         {
             continue;
         } else if line.starts_with("Binary files") {
-            rows.push(DiffRow { kind: RowKind::Note, text: "Binary file".into(), old: None, new: None, counts: (0, 0) });
+            rows.push(DiffRow { kind: RowKind::Note, text: "Binary file".into(), old: None, new: None, counts: (0, 0), detail: None });
         } else if let Some(body) = line.strip_prefix('+') {
             d.added += 1;
             if let Some(i) = file_row {
                 rows[i].counts.0 += 1;
             }
-            rows.push(DiffRow { kind: RowKind::Add, text: body.replace('\t', "    "), old: None, new: Some(new), counts: (0, 0) });
+            rows.push(DiffRow { kind: RowKind::Add, text: body.replace('\t', "    "), old: None, new: Some(new), counts: (0, 0), detail: None });
             new += 1;
         } else if let Some(body) = line.strip_prefix('-') {
             d.removed += 1;
             if let Some(i) = file_row {
                 rows[i].counts.1 += 1;
             }
-            rows.push(DiffRow { kind: RowKind::Del, text: body.replace('\t', "    "), old: Some(old), new: None, counts: (0, 0) });
+            rows.push(DiffRow { kind: RowKind::Del, text: body.replace('\t', "    "), old: Some(old), new: None, counts: (0, 0), detail: None });
             old += 1;
         } else if let Some(body) = line.strip_prefix(' ') {
-            rows.push(DiffRow { kind: RowKind::Context, text: body.replace('\t', "    "), old: Some(old), new: Some(new), counts: (0, 0) });
+            rows.push(DiffRow { kind: RowKind::Context, text: body.replace('\t', "    "), old: Some(old), new: Some(new), counts: (0, 0), detail: None });
             old += 1;
             new += 1;
         }
@@ -2360,6 +2392,11 @@ pub fn file_spans(rows: &[DiffRow]) -> Vec<FileSpan> {
                 last.sum = hasher.finish();
             }
             hasher = std::collections::hash_map::DefaultHasher::new();
+            // A file renamed from another path is another change, even with the same lines. Only
+            // a rename adds to the sum, so a mark on any other file stays.
+            if let Some(from) = &row.detail {
+                from.hash(&mut hasher);
+            }
             out.push(FileSpan { row: ix, end: rows.len(), path: row.text.clone(), sum: 0 });
         } else {
             (row.kind as u8, &row.text).hash(&mut hasher);

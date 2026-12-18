@@ -376,6 +376,18 @@ fn file_row(
                 .tooltip(tip(format!("{} {}", if folded { "Expand" } else { "Fold" }, row.text)))
                 .child(icon(if folded { "right" } else { "chevron-down" }, 14., theme::muted())),
         )
+        // A renamed file: its old path, muted, then an arrow to the new one.
+        .when_some(row.detail.clone(), |d, from| {
+            d.child(div().min_w_0().font_family(MONO).text_size(px(theme::TEXT_BASE)).text_color(theme::muted()).clipped_path(from.clone()))
+                .child(
+                    div()
+                        .id(("renamed", ix))
+                        .flex_none()
+                        .text_color(theme::muted())
+                        .tooltip(tip(format!("Renamed from {from}")))
+                        .child("→"),
+                )
+        })
         .child(
             div()
                 .min_w_0()
@@ -623,12 +635,25 @@ pub(super) fn diff_row(
         RowKind::File => div().into_any_element(),
         // With wrap off, a hunk or note wider than the pane ends in an ellipsis and shows in full on hover.
         RowKind::Hunk => hunk_row(base.id(("hunk", ix)), &row.text, wrap).into_any_element(),
-        RowKind::Note => base
-            .px(px(14.))
-            .font_family(theme::SANS)
-            .text_color(theme::muted())
-            .child(div().flex_1().min_w_0().clipped_when(!wrap, row.text.clone()))
-            .into_any_element(),
+        RowKind::Note => {
+            // A missing final newline sits under the line it is about, with that line's sign.
+            let sign = match ix.checked_sub(1).map(|p| rows[p].kind).filter(|_| row.text == NO_NEWLINE) {
+                Some(RowKind::Del) => Some(("−", theme::danger())),
+                Some(RowKind::Add) => Some(("+", theme::success())),
+                _ => None,
+            };
+            base.id(("note", ix))
+                .text_color(theme::muted())
+                .when_some(row.detail.clone(), |d, detail| d.tooltip(tip(detail)))
+                .map(|d| match sign {
+                    Some((sign, color)) => d
+                        .child(div().w(px(2. * NUMBER_W)).flex_none())
+                        .child(div().w(px(theme::SPACE_16)).flex_none().text_color(color).child(sign)),
+                    None => d.px(px(14.)),
+                })
+                .child(div().flex_1().min_w_0().font_family(theme::SANS).clipped_when(!wrap, row.text.clone()))
+                .into_any_element()
+        }
         kind => {
             let (bg, sign, color) = match kind {
                 RowKind::Add => (alpha(theme::success(), if staged { 0.19 } else { 0.09 }), "+", theme::text()),
@@ -5843,13 +5868,57 @@ mod shipped_tests {
         assert_eq!(store.place("diff\na.rs", px(500.)).0, px(100.));
         assert_eq!(store.place("diff\nb.rs", px(500.)).0, px(0.));
         let files = file_spans(&[
-            DiffRow { kind: RowKind::File, text: "a".into(), old: None, new: None, counts: (0, 0) },
-            DiffRow { kind: RowKind::Add, text: "x".into(), old: None, new: Some(1), counts: (0, 0) },
-            DiffRow { kind: RowKind::File, text: "b".into(), old: None, new: None, counts: (0, 0) },
-            DiffRow { kind: RowKind::Add, text: "y".into(), old: None, new: Some(1), counts: (0, 0) },
+            DiffRow { kind: RowKind::File, text: "a".into(), old: None, new: None, counts: (0, 0), detail: None },
+            DiffRow { kind: RowKind::Add, text: "x".into(), old: None, new: Some(1), counts: (0, 0), detail: None },
+            DiffRow { kind: RowKind::File, text: "b".into(), old: None, new: None, counts: (0, 0), detail: None },
+            DiffRow { kind: RowKind::Add, text: "y".into(), old: None, new: Some(1), counts: (0, 0), detail: None },
         ]);
         assert_eq!(file_of(&files, 1).map(|f| f.path.as_str()), Some("a"));
         assert_eq!(file_of(&files, 3).map(|f| f.path.as_str()), Some("b"));
+    }
+
+    /// `git show --format=` of one commit in a scratch repository (git 2.50): a mode change with
+    /// edits, a rename with edits, a final newline gained and one lost, a rename alone, a mode alone.
+    const KINDS: &str = "diff --git a/both.sh b/both.sh\nold mode 100644\nnew mode 100755\nindex 4ea150a..05cfd7f\n--- a/both.sh\n+++ b/both.sh\n@@ -1,2 +1,2 @@\n #!/bin/sh\n-echo old\n+echo new\ndiff --git a/edit.txt b/edited.txt\nsimilarity index 85%\nrename from edit.txt\nrename to edited.txt\nindex b566061..8767b06 100644\n--- a/edit.txt\n+++ b/edited.txt\n@@ -3,4 +3,4 @@ two\n three\n four\n five\n-six\n+SIX\ndiff --git a/gain.txt b/gain.txt\nindex 1b32298..b77b4eb 100644\n--- a/gain.txt\n+++ b/gain.txt\n@@ -1,2 +1,2 @@\n x\n-y\n\\ No newline at end of file\n+y\ndiff --git a/lose.txt b/lose.txt\nindex b77b4eb..1b32298 100644\n--- a/lose.txt\n+++ b/lose.txt\n@@ -1,2 +1,2 @@\n x\n-y\n+y\n\\ No newline at end of file\ndiff --git a/keep.txt b/moved.txt\nsimilarity index 100%\nrename from keep.txt\nrename to moved.txt\ndiff --git a/run.sh b/run.sh\nold mode 100644\nnew mode 100755\n";
+
+    #[test]
+    fn a_diff_names_renames_mode_changes_and_missing_final_newlines_in_words() {
+        let diff = parse_review_diff(KINDS);
+        let rows = &diff.rows;
+        assert_eq!(diff.files, 6);
+        assert_eq!((diff.added, diff.removed), (4, 4));
+        let file = |path: &str| rows.iter().position(|r| r.kind == RowKind::File && r.text == path).unwrap();
+        let after = |path: &str| -> Vec<(RowKind, &str, Option<&str>)> {
+            rows[file(path) + 1..].iter().take_while(|r| r.kind != RowKind::File).map(|r| (r.kind, r.text.as_str(), r.detail.as_deref())).collect()
+        };
+        // Mode and edits: the words first, then the hunk.
+        let both = after("both.sh");
+        assert_eq!(both[0], (RowKind::Note, "Made executable", Some("Mode 100644 → 100755")));
+        assert_eq!(both[1].0, RowKind::Hunk);
+        assert_eq!(rows[file("both.sh")].counts, (1, 1));
+        // A rename keeps the new path as the file and the old one beside it, with or without edits.
+        assert_eq!(rows[file("edited.txt")].detail.as_deref(), Some("edit.txt"));
+        assert!(after("edited.txt").iter().any(|r| r.0 == RowKind::Add && r.1 == "SIX"));
+        assert_eq!(rows[file("moved.txt")].detail.as_deref(), Some("keep.txt"));
+        assert!(after("moved.txt").is_empty());
+        // The newline note follows the line it is about, on that line's side.
+        let gain = after("gain.txt");
+        let at = gain.iter().position(|r| r.1 == NO_NEWLINE).unwrap();
+        assert_eq!((gain[at - 1].0, gain[at].2), (RowKind::Del, Some("The old file ends without a newline")));
+        let lose = after("lose.txt");
+        assert_eq!(lose.last().unwrap(), &(RowKind::Note, NO_NEWLINE, Some("The new file ends without a newline")));
+        assert_eq!(lose[lose.len() - 2].0, RowKind::Add);
+        // A mode alone is still a row, so the file is not an empty header.
+        assert_eq!(after("run.sh"), vec![(RowKind::Note, "Made executable", Some("Mode 100644 → 100755"))]);
+        // Git's own header lines never show as text.
+        assert!(!rows.iter().any(|r| r.text.starts_with("old mode") || r.text.starts_with("rename ") || r.text.starts_with('\\')));
+        // The other way, and a change that keeps the file runnable.
+        let back = parse_review_diff("diff --git a/run.sh b/run.sh\nold mode 100755\nnew mode 100644\n");
+        assert_eq!(back.rows[1].text, "No longer executable");
+        // A renamed file is another change to mark as viewed, even with the same lines.
+        let plain = parse_review_diff("diff --git a/moved.txt b/moved.txt\n");
+        assert_eq!(diff.spans[4].path, "moved.txt");
+        assert_ne!(plain.spans[0].sum, diff.spans[4].sum);
     }
 
     #[test]
@@ -6258,7 +6327,7 @@ mod layout_tests {
 
     /// 6000 rows over 300 files of a header, a hunk and 18 lines.
     pub(super) fn big_diff() -> Arc<Vec<DiffRow>> {
-        let row = |kind, text: String, new| DiffRow { kind, text, old: None, new, counts: (0, 0) };
+        let row = |kind, text: String, new| DiffRow { kind, text, old: None, new, counts: (0, 0), detail: None };
         let mut rows = Vec::new();
         for f in 0..300 {
             rows.push(row(RowKind::File, format!("src/file{f}.rs"), None));

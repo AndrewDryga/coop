@@ -984,6 +984,11 @@ Each hunk starts with a row that names the lines it covers, such as **Lines 38â€
 function Git found for it; Git's own `@@` header is on hover. Fork and commit diffs, Uncommitted
 changes, Discarded changes and setup's previews draw it the same way, and comments and the comment
 field look and sit the same under the code on every diff.
+A renamed file's header shows its old path, muted, then an arrow and the new path. A change to a
+file's mode is a row in words, **Made executable** or **No longer executable**, with the modes on
+hover, above any hunk of the same file. A last line with no newline has a row under it, **No newline
+at the end of the file**, with that line's sign. Uncommitted changes reads without rename detection,
+so a staged rename there is its deleted old path and its new path, each staged or discarded by name.
 
 Click a line in a fork or commit diff to comment on it. A comment stays under its line,
 and nothing is sent until you press the button above the diff. All the comments on one commit or
@@ -1354,7 +1359,8 @@ writing a commit message.
 `COOP_GUI_DIFF=<file>` shows that file's diff, for example `git show` output, in place of every
 simulated one. `COOP_GUI_DIFF=kinds` shows a sample with a binary, a renamed, a deleted, a
 mode-only and an empty file, a last line with no newline, tabs and wide characters, and
-`COOP_GUI_DIFF=long` one file with 3,000 changed lines.
+`COOP_GUI_DIFF=long` one file with 3,000 changed lines. With `COOP_GUI_DO=fork-edits`, `kinds` also
+adds a mode-only change and a lost final newline to the fork's own edits.
 `COOP_GUI_GROW` gives the simulation more than it has, for a picture of a crowded page: a comma
 list of `runs` (twenty more boxes in one project), `long-name` (a need from a project with a
 60-character name), `accounts` (twenty accounts), `providers` (a fifth provider), `needs`

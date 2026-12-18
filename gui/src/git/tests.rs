@@ -1122,6 +1122,50 @@ fn local_changes_are_literal_selected_and_checked_again_before_writing() {
     assert_eq!(restored.files[index(&restored, "nested/file")].status, "D ");
 }
 
+// Uncommitted changes reads without rename detection: a staged rename is its two literal paths,
+// so a commit or a discard acts on the exact names, a leading dash included. A mode-only change
+// reads as words, not Git's header lines.
+#[test]
+fn a_renamed_or_mode_only_local_change_acts_on_its_own_paths() {
+    let s = Scratch::new("local-rename");
+    s.signing_key();
+    let repo = s.dir.join("work");
+    std::fs::create_dir(&repo).unwrap();
+    let dir = repo.to_str().unwrap();
+    s.ok(&repo, &["init", "-q"]);
+    s.ok(&repo, &["config", "user.name", "Pat"]);
+    s.ok(&repo, &["config", "user.email", "pat@example.invalid"]);
+    std::fs::write(repo.join("old name"), "same\n").unwrap();
+    write_program(&repo.join("run.sh"), "echo hi");
+    std::fs::set_permissions(repo.join("run.sh"), std::os::unix::fs::PermissionsExt::from_mode(0o644)).unwrap();
+    s.ok(&repo, &["add", "."]);
+    s.ok(&repo, &["commit", "-m", "base"]);
+    s.ok(&repo, &["mv", "--", "old name", "-new name"]);
+    std::fs::set_permissions(repo.join("run.sh"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let index = |data: &checkout::Snapshot, name: &str| data.files.iter().position(|f| f.path == name).unwrap();
+    let data = checkout::inspect(dir).unwrap();
+    let (old, new, run) = (index(&data, "old name"), index(&data, "-new name"), index(&data, "run.sh"));
+    assert_eq!((data.files[old].status.as_str(), data.files[new].status.as_str()), ("D ", "A "));
+    let text = checkout::preview(dir, &data.files[run]).unwrap();
+    let rows = crate::model::parse_checkout_diff(&text).rows;
+    let mode = rows.iter().find(|r| r.text == "Made executable").expect("a note in words");
+    assert_eq!(mode.detail.as_deref(), Some("Mode 100644 → 100755"));
+    assert!(!rows.iter().any(|r| r.text.starts_with("old mode") || r.text.starts_with("new mode")));
+    // Discard the mode change and the rename's new name: the new name leaves, the old stays deleted.
+    checkout::apply_selection(dir, &data, &[run, new], None).unwrap();
+    let mode = std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(repo.join("run.sh")).unwrap().permissions());
+    assert_eq!(mode & 0o111, 0);
+    assert!(!repo.join("-new name").exists() && !repo.join("old name").exists());
+    assert_eq!(s.ok(&repo, &["status", "--porcelain", "--no-renames"]), "D  \"old name\"");
+    // Commit the rename by its two paths.
+    std::fs::write(repo.join("-new name"), "same\n").unwrap();
+    s.ok(&repo, &["add", "--", "-new name"]);
+    let data = checkout::inspect(dir).unwrap();
+    checkout::apply_selection(dir, &data, &[index(&data, "old name"), index(&data, "-new name")], Some("rename")).unwrap();
+    assert_eq!(s.ok(&repo, &["diff", "--name-status", "-M", "HEAD^", "HEAD"]), "R100\told name\t-new name");
+    assert_eq!(s.ok(&repo, &["status", "--porcelain"]), "");
+}
+
 #[test]
 fn checkout_watch_tracks_edits_and_the_linked_index() {
     use std::time::{Duration, Instant};

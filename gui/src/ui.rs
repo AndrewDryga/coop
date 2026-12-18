@@ -17646,7 +17646,7 @@ mod row_index_tests {
 
     #[test]
     fn the_row_index_finds_what_walking_the_diff_found() {
-        let row = |kind, text: &str, old, new| DiffRow { kind, text: text.into(), old, new, counts: (0, 0) };
+        let row = |kind, text: &str, old, new| DiffRow { kind, text: text.into(), old, new, counts: (0, 0), detail: None };
         let mut rows = Vec::new();
         // 300 files of 20 rows: the diff's cap, with removed lines that share a new line's number.
         for f in 0..300 {

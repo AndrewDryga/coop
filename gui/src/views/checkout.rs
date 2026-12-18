@@ -610,7 +610,14 @@ impl Shell {
                     let Ok(paths) = op.state.lock().map(|state| state.checkout.clone()) else { return };
                     paths
                 }
-                None if r.fork.is_some() => vec!["src/quota.rs".to_string(), "README.md".to_string()],
+                None if r.fork.is_some() => {
+                    let mut paths = vec!["src/quota.rs".to_string(), "README.md".to_string()];
+                    // `COOP_GUI_DIFF=kinds` adds a mode-only change and a lost final newline.
+                    if std::env::var("COOP_GUI_DIFF").as_deref() == Ok("kinds") {
+                        paths.extend(["scripts/release.sh".to_string(), "docs/limits.md".to_string()]);
+                    }
+                    paths
+                }
                 None => return,
             };
             let mut snapshot = checkout::simulated(&paths);
@@ -625,13 +632,15 @@ impl Shell {
                         "@@ -27 +27 @@\n-    assert_eq!(limit(), 5);\n+    assert_eq!(limit(), 10);\n",
                     ],
                     "README.md" => vec!["@@ -1 +1 @@\n-Five requests per minute.\n+Ten requests per minute.\n"],
+                    "scripts/release.sh" => vec!["old mode 100644\nnew mode 100755\n"],
+                    "docs/limits.md" => vec!["@@ -2 +2 @@\n-Five requests per minute.\n+Ten requests per minute.\n\\ No newline at end of file\n"],
                     _ => vec!["@@ -1 +1 @@\n-  port: 3000\n+  port: 3001\n"],
                 });
                 file.set_demo_content(&hunks.concat());
                 let patch = format!("Working tree\ndiff --git a/demo b/demo\n{}", hunks.concat());
                 slots.push(feed::Slot::new(feed::Preview::new(file, Ok(patch))));
-                let n = hunks.len() as u32;
-                snapshot.stats.insert(file.path.clone(), (n, n));
+                let lines = |sign: char| hunks.iter().flat_map(|h| h.lines()).filter(|l| l.starts_with(sign)).count() as u32;
+                snapshot.stats.insert(file.path.clone(), (lines('+'), lines('-')));
             }
             self.reconcile_checkout(Arc::new(snapshot), slots, cx);
             return;
@@ -1217,5 +1226,24 @@ mod tests {
         assert_eq!(diff.rows[2].new, Some(2));
         assert!(diff.rows[3].kind == RowKind::Note);
         assert_eq!(parse_checkout_diff("Binary file · 12 bytes").rows[0].text, "Binary file · 12 bytes");
+    }
+
+    // `git diff --no-renames` of a working tree (git 2.50): a line added after a last line that
+    // had no newline, and a script that is no longer executable. Words, never Git's header lines.
+    #[test]
+    fn checkout_diff_says_a_mode_change_and_a_missing_newline_in_words() {
+        let patch = "Working tree\ndiff --git a/lose.txt b/lose.txt\nindex 1b32298..66455a1 100644\n--- a/lose.txt\n+++ b/lose.txt\n@@ -1,2 +1,3 @@\n x\n-y\n\\ No newline at end of file\n+y\n+z\n\\ No newline at end of file\ndiff --git a/run.sh b/run.sh\nold mode 100755\nnew mode 100644\n";
+        let diff = parse_checkout_diff(patch);
+        let notes: Vec<_> = diff.rows.iter().filter(|r| r.kind == RowKind::Note).map(|r| (r.text.as_str(), r.detail.as_deref())).collect();
+        assert_eq!(
+            notes,
+            [
+                ("Working tree", None),
+                (crate::model::NO_NEWLINE, Some("The old file ends without a newline")),
+                (crate::model::NO_NEWLINE, Some("The new file ends without a newline")),
+                ("No longer executable", Some("Mode 100755 → 100644")),
+            ]
+        );
+        assert_eq!((diff.added, diff.removed), (2, 1));
     }
 }
