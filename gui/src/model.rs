@@ -2156,22 +2156,92 @@ fn header_path(rest: &str) -> String {
     }
 }
 
+/// Whether `c` is a character that draws as nothing or reorders the text around it, so a line
+/// can read one way and run another (the trick known as Trojan Source): the bidirectional
+/// controls and marks, zero width and invisible fillers, separators, variation selectors and the
+/// tag characters. The one list every drawn name, answer and diff line is checked against.
+///
+/// `before` is the character drawn as it is just before `c` in a diff line, and `None` at the
+/// start of a line, after a character that was marked, and always for a file name or an answer.
+/// In a diff line U+200D (zero width joiner) and U+FE0F (emoji presentation) after a character
+/// that is not ASCII are legitimate and draw as they are, so an emoji sequence or a word of a
+/// script that joins its letters stays whole; between ASCII letters, or twice in a row, they
+/// count. A name or an answer counts every listed character.
+pub fn hidden_char(c: char, before: Option<char>) -> bool {
+    let listed = matches!(
+        c,
+        '\u{ad}'
+            | '\u{34f}'
+            | '\u{61c}'
+            | '\u{115f}'
+            | '\u{1160}'
+            | '\u{17b4}'
+            | '\u{17b5}'
+            | '\u{180b}'..='\u{180f}'
+            | '\u{200b}'..='\u{200f}'
+            | '\u{2028}'..='\u{202e}'
+            | '\u{2060}'..='\u{2069}'
+            | '\u{3164}'
+            | '\u{fe00}'..='\u{fe0f}'
+            | '\u{feff}'
+            | '\u{ffa0}'
+            | '\u{1d173}'..='\u{1d17a}'
+            | '\u{e0000}'..='\u{e007f}'
+            | '\u{e0100}'..='\u{e01ef}'
+    );
+    listed && !(matches!(c, '\u{200d}' | '\u{fe0f}') && before.is_some_and(|b| !b.is_ascii() && b != c))
+}
+
+/// Whether a diff line holds a character `hidden_char` marks. One pass, no allocation.
+pub fn has_hidden(line: &str) -> bool {
+    let mut before = None;
+    line.chars().any(|c| {
+        let hidden = hidden_char(c, before);
+        before = (!hidden).then_some(c);
+        hidden
+    })
+}
+
+/// A diff line as it is drawn when it holds a character `hidden_char` marks: each one as its code
+/// in a token, `<U+202E>`, which neither hides nor reorders, with the tokens' byte ranges in the
+/// drawn text for their color. `None` for a line with none, after one pass and no allocation.
+/// Only the drawing uses it: search, copy and a comment's quote keep the row's real text.
+pub fn marked_line(line: &str) -> Option<(String, Vec<std::ops::Range<usize>>)> {
+    use std::fmt::Write;
+    let mut before = None;
+    let mut out: Option<(String, Vec<std::ops::Range<usize>>)> = None;
+    for (i, c) in line.char_indices() {
+        if hidden_char(c, before) {
+            let (text, marks) = out.get_or_insert_with(|| (line[..i].to_string(), Vec::new()));
+            let start = text.len();
+            let _ = write!(text, "<U+{:04X}>", c as u32);
+            marks.push(start..text.len());
+            before = None;
+        } else {
+            if let Some((text, _)) = &mut out {
+                text.push(c);
+            }
+            before = Some(c);
+        }
+    }
+    out
+}
+
+/// A diff line's text as drawn, without the marks' colors: for a quote of code drawn as plain text.
+pub fn shown_line(line: &str) -> std::borrow::Cow<'_, str> {
+    marked_line(line).map_or(std::borrow::Cow::Borrowed(line), |(text, _)| std::borrow::Cow::Owned(text))
+}
+
 /// A path on one line, to draw: a name may hold a tab or a newline, which would break the row.
 /// Each control character shows as its visible symbol (␉ for a tab, ␊ for a newline). A
-/// character that is invisible or reorders the text around it, such as U+202E that makes
-/// "evil\u{202e}gnp.exe" read as "evilexe.png", shows as U+FFFD, which does neither.
+/// character that is invisible or reorders the text around it (`hidden_char`), such as U+202E
+/// that makes "evil\u{202e}gnp.exe" read as "evilexe.png", shows as U+FFFD, which does neither.
 pub fn path_line(path: &str) -> String {
     path.chars()
         .map(|c| match c {
             '\u{0}'..='\u{1f}' => char::from_u32(0x2400 + c as u32).unwrap_or('\u{fffd}'),
             '\u{7f}' => '\u{2421}',
-            '\u{61c}'
-            | '\u{200b}'..='\u{200f}'
-            | '\u{2028}'..='\u{202e}'
-            | '\u{2060}'..='\u{2069}'
-            | '\u{feff}'
-            | '\u{e0000}'..='\u{e007f}' => '\u{fffd}',
-            c if c.is_control() => '\u{fffd}',
+            c if hidden_char(c, None) || c.is_control() => '\u{fffd}',
             c => c,
         })
         .collect()
@@ -2525,6 +2595,8 @@ pub struct FileSpan {
     pub end: usize,
     pub path: String,
     pub sum: u64,
+    /// Its lines that hold a character `hidden_char` marks, counted once when the diff is read.
+    pub hidden: u32,
 }
 
 pub fn file_spans(rows: &[DiffRow]) -> Vec<FileSpan> {
@@ -2543,9 +2615,12 @@ pub fn file_spans(rows: &[DiffRow]) -> Vec<FileSpan> {
             if let Some(from) = &row.detail {
                 from.hash(&mut hasher);
             }
-            out.push(FileSpan { row: ix, end: rows.len(), path: row.text.clone(), sum: 0 });
+            out.push(FileSpan { row: ix, end: rows.len(), path: row.text.clone(), sum: 0, hidden: 0 });
         } else if !is_file_kind_note(row) {
             (row.kind as u8, &row.text).hash(&mut hasher);
+            if let Some(last) = out.last_mut().filter(|_| row.kind != RowKind::Note && has_hidden(&row.text)) {
+                last.hidden += 1;
+            }
         }
     }
     if let Some(last) = out.last_mut() {
@@ -2796,8 +2871,7 @@ const ANSWER_CHARS: usize = 400;
 /// One line of the agent's answer as plain text: no escape codes, control characters, or the
 /// invisible marks that reorder or hide text.
 fn answer_line(raw: &str) -> String {
-    let hidden = |c: &char| matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}');
-    plain_line(raw).chars().filter(|c| !hidden(c)).collect()
+    plain_line(raw).chars().filter(|&c| !hidden_char(c, None)).collect()
 }
 
 /// Reads the agent's answer to `users_question` from its messages since it was asked, oldest
@@ -5693,6 +5767,66 @@ mod op_tests {
         assert!(!shown.chars().any(|c| hidden.contains(&c)), "{shown:?}");
         assert_eq!(shown.chars().count(), hidden.len());
         assert_eq!(path_line("café ünï -x.txt"), "café ünï -x.txt");
+    }
+
+    #[test]
+    fn a_diff_line_shows_each_hidden_or_reordering_character_by_its_code() {
+        // One character of every range, at both ends where it is a range.
+        let listed = [
+            '\u{ad}', '\u{34f}', '\u{61c}', '\u{115f}', '\u{1160}', '\u{17b4}', '\u{17b5}', '\u{180b}', '\u{180f}', '\u{200b}', '\u{200c}',
+            '\u{200d}', '\u{200e}', '\u{200f}', '\u{2028}', '\u{2029}', '\u{202a}', '\u{202e}', '\u{2060}', '\u{2066}', '\u{2069}', '\u{3164}',
+            '\u{fe00}', '\u{fe0f}', '\u{feff}', '\u{ffa0}', '\u{1d173}', '\u{1d17a}', '\u{e0000}', '\u{e0041}', '\u{e007f}', '\u{e0100}',
+            '\u{e01ef}',
+        ];
+        for c in listed {
+            assert!(hidden_char(c, None) && hidden_char(c, Some('a')), "{:04X}", c as u32);
+            let (shown, marks) = marked_line(&format!("a{c}b")).unwrap();
+            assert_eq!(shown, format!("a<U+{:04X}>b", c as u32));
+            assert_eq!(&shown[marks[0].clone()], format!("<U+{:04X}>", c as u32));
+            assert!(has_hidden(&format!("x{c}")));
+            // Names and answers count every one, emoji or not.
+            assert_eq!(path_line(&format!("\u{1f468}{c}")), "\u{1f468}\u{fffd}");
+            assert_eq!(answer_line(&format!("ok{c}")), "ok");
+        }
+        for c in ['a', ' ', '\t', 'é', '每', '\u{1f680}', '\u{2010}', '\u{fe10}', '\u{e0080}', '\u{e01f0}'] {
+            assert!(!hidden_char(c, None), "{:04X}", c as u32);
+        }
+        // A line with none is not copied and not marked.
+        let plain = "let s = \"café 每分钟\";\tdone \u{1f680}";
+        assert!(marked_line(plain).is_none() && !has_hidden(plain));
+        assert!(matches!(shown_line(plain), std::borrow::Cow::Borrowed(_)));
+        // An emoji sequence stays whole in a diff line: its joiners and presentation selector follow emoji.
+        let family = "// \u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467} \u{2764}\u{fe0f} \u{2764}\u{fe0f}\u{200d}\u{1f525}";
+        assert!(marked_line(family).is_none() && !has_hidden(family));
+        // Between ASCII letters, twice in a row, or at the start, a joiner counts.
+        assert_eq!(marked_line("a\u{200d}b").unwrap().0, "a<U+200D>b");
+        assert_eq!(marked_line("\u{1f468}\u{200d}\u{200d}").unwrap().0, "\u{1f468}\u{200d}<U+200D>");
+        assert_eq!(marked_line("\u{200d}x").unwrap().0, "<U+200D>x");
+        // A joiner after a marked character counts too.
+        assert_eq!(marked_line("\u{202e}\u{200d}").unwrap().0, "<U+202E><U+200D>");
+        // Trojan Source: the override and the isolates are named, and the text keeps its order.
+        let trojan = "role == \"admin\u{202e} \u{2066}// owner only\u{2069}\u{2066}\" && role\u{200b} != \"\"";
+        let (shown, marks) = marked_line(trojan).unwrap();
+        assert_eq!(shown, "role == \"admin<U+202E> <U+2066>// owner only<U+2069><U+2066>\" && role<U+200B> != \"\"");
+        assert_eq!(marks.len(), 5);
+        assert!(!shown.chars().any(|c| hidden_char(c, None)));
+        assert_eq!(shown_line(trojan), shown);
+    }
+
+    #[test]
+    fn a_diff_row_keeps_its_real_text_for_search_copy_and_comments() {
+        let line = "x\u{202e}y\u{200b}";
+        let diff = parse_review_diff(&format!("diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1 +1 @@\n-x\n+{line}\n"));
+        let row = diff.rows.iter().find(|r| r.kind == RowKind::Add).unwrap();
+        assert_eq!(row.text, line);
+        assert_eq!(diff.spans[0].hidden, 1);
+        let c = Comment {
+            row: Some(4), file: "f".into(), line: 1, removed: false, code: row.text.clone(), text: "Why?".into(), sent: None, above: Vec::new(),
+            first: 1, id: 0, replies: Vec::new(), resolved: false, noted: false, question: false, suggested: false,
+        };
+        assert!(c.brief().contains(line) && c.brief_md().contains(line));
+        // A file with none counts none.
+        assert_eq!(parse_review_diff("diff --git a/g b/g\n@@ -1 +1 @@\n-a\n+b\n").spans[0].hidden, 0);
     }
 
     #[test]

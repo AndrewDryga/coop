@@ -388,7 +388,8 @@ fn editor(r: &Review, q: &Quote, cx: &mut Context<Shell>) -> Div {
                     .overflow_y_scroll()
                     .text_size(px(theme::TEXT_SM))
                     .font_family(MONO)
-                    .child(q.code.trim_end().to_owned()),
+                    // Drawn with each hidden or reordering character by its code; the quote keeps the real text.
+                    .child(q.code.trim_end().lines().map(crate::model::shown_line).collect::<Vec<_>>().join("\n")),
             )
         });
     let mut buttons = Vec::new();

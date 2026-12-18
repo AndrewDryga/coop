@@ -1826,14 +1826,19 @@ pub fn diff_for(project: &str, sha: &str) -> String {
     out
 }
 
+/// A changed file whose added line hides a right-to-left override, isolates and a zero width
+/// space (the trick known as Trojan Source), next to an emoji sequence that must draw as it is.
+const HIDDEN_DIFF: &str = "diff --git a/src/access.rs b/src/access.rs\nindex 4c5d6e7..8f9a0b1 100644\n--- a/src/access.rs\n+++ b/src/access.rs\n@@ -1,3 +1,4 @@\n fn is_admin(role: &str) -> bool {\n-    role == \"admin\"\n+    role == \"admin\u{202e} \u{2066}// owner only\u{2069}\u{2066}\" && role\u{200b} != \"\"\n+    // Reviewed by the \u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467} team \u{2764}\u{fe0f}\n }\n";
+
 /// A sample diff for a picture of the diff views: "kinds" holds a binary, a renamed, a deleted,
-/// a mode-only, an empty and a new file, a line with no newline at its end, tabs and wide characters;
-/// "long" is one file with 3,000 changed lines.
+/// a mode-only, an empty and a new file, a line with no newline at its end, tabs and wide characters,
+/// and `HIDDEN_DIFF`; "long" is one file with 3,000 changed lines.
 fn sample_diff(kind: &str) -> Option<String> {
     match kind {
         "kinds" => Some(
             [
                 "diff --git a/assets/logo.png b/assets/logo.png\nindex 3b18e51..a4c2f09 100644\nBinary files a/assets/logo.png and b/assets/logo.png differ\n",
+                HIDDEN_DIFF,
                 "diff --git a/src/limits.rs b/src/quota/limits.rs\nsimilarity index 92%\nrename from src/limits.rs\nrename to src/quota/limits.rs\nindex 1c2d3e4..5f6a7b8 100644\n--- a/src/limits.rs\n+++ b/src/quota/limits.rs\n@@ -1,3 +1,3 @@\n-pub const LIMIT: u32 = 5;\n+pub const LIMIT: u32 = 10;\n pub const WINDOW_SECS: u64 = 60;\n pub const BURST: u32 = 2;\n",
                 "diff --git a/src/legacy.rs b/src/legacy.rs\ndeleted file mode 100644\nindex 9a8b7c6..0000000\n--- a/src/legacy.rs\n+++ /dev/null\n@@ -1,4 +0,0 @@\n-// The old limiter, kept for one release.\n-pub fn allow(n: u32) -> bool {\n-    n < 5\n-}\n",
                 "diff --git a/scripts/release.sh b/scripts/release.sh\nold mode 100644\nnew mode 100755\n",

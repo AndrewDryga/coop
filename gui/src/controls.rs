@@ -19,6 +19,12 @@ pub trait ClippedLabel: ParentElement + Styled {
         if clip { self.clipped(text) } else { self.child(text.into()) }
     }
 
+    /// `clipped_when` for text with styled runs. `full` is the text as drawn, shown on hover when cut.
+    #[track_caller]
+    fn clipped_styled_when(self, clip: bool, text: gpui::StyledText, full: impl Into<SharedString>) -> Self {
+        if clip { self.truncate().child(label_text(text, full.into())) } else { self.child(text) }
+    }
+
     #[track_caller]
     fn clipped_as(self, shown: impl Into<SharedString>, full: impl Into<SharedString>) -> Self {
         self.truncate().child(label_text(gpui::StyledText::new(shown), full.into()))

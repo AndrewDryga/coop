@@ -1418,9 +1418,11 @@ preview of fork quota and of a fork atlas-api does not have, which draws no butt
 writing a commit message.
 `COOP_GUI_DIFF=<file>` shows that file's diff, for example `git show` output, in place of every
 simulated one. `COOP_GUI_DIFF=kinds` shows a sample with a binary, a renamed, a deleted, a
-mode-only, an empty and a new file, a last line with no newline, tabs and wide characters, and
-`COOP_GUI_DIFF=long` one file with 3,000 changed lines. With `COOP_GUI_DO=fork-edits`, `kinds` also
-adds a mode-only change, a lost final newline and a staged rename to the fork's own edits.
+mode-only, an empty and a new file, a last line with no newline, tabs and wide characters, and a
+line with hidden and reordering characters (drawn by their code, `<U+202E>`) above an emoji
+sequence that draws whole; `COOP_GUI_DIFF=long` one file with 3,000 changed lines. With `COOP_GUI_DO=fork-edits`, `kinds` also
+adds a mode-only change, a lost final newline, that hidden-character line and a staged rename to the
+fork's own edits.
 `COOP_GUI_GROW` gives the simulation more than it has, for a picture of a crowded page: a comma
 list of `runs` (twenty more boxes in one project), `long-name` (a need from a project with a
 60-character name), `accounts` (twenty accounts), `providers` (a fifth provider), `needs`

@@ -1451,7 +1451,7 @@ fn line(r: &DiffRow) -> AnyElement {
                         .text_color(if kind == RowKind::Add { theme::success() } else { theme::danger() })
                         .child(sign),
                 )
-                .child(div().text_color(if kind == RowKind::Context { theme::body() } else { theme::text() }).child(r.text.clone()))
+                .child(div().text_color(if kind == RowKind::Context { theme::body() } else { theme::text() }).child(super::review::code_text(&r.text).0))
                 .into_any_element()
         }
     }

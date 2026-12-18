@@ -10,7 +10,7 @@ use crate::git::checkout::{
     hunks::{self, Pick, Selection},
 };
 use crate::input::TextInput;
-use crate::model::{Diff, MERGE_CHECKOUT_CHANGED, OpKind, RunKind, World, parse_checkout_diff};
+use crate::model::{Diff, MERGE_CHECKOUT_CHANGED, OpKind, RunKind, World, parse_checkout_diff, path_line};
 use crate::theme::{self, MONO};
 use crate::ui::*;
 
@@ -617,9 +617,9 @@ impl Shell {
                 }
                 None if r.fork.is_some() => {
                     let mut paths = vec!["src/quota.rs".to_string(), "README.md".to_string()];
-                    // `COOP_GUI_DIFF=kinds` adds a mode-only change and a lost final newline.
+                    // `COOP_GUI_DIFF=kinds` adds a mode-only change, a lost final newline and hidden characters.
                     if std::env::var("COOP_GUI_DIFF").as_deref() == Ok("kinds") {
-                        paths.extend(["scripts/release.sh".to_string(), "docs/limits.md".to_string()]);
+                        paths.extend(["scripts/release.sh".to_string(), "docs/limits.md".to_string(), "src/access.rs".to_string()]);
                     }
                     paths
                 }
@@ -643,6 +643,7 @@ impl Shell {
                     "README.md" => vec!["@@ -1 +1 @@\n-Five requests per minute.\n+Ten requests per minute.\n"],
                     "scripts/release.sh" => vec!["old mode 100644\nnew mode 100755\n"],
                     "docs/limits.md" => vec!["@@ -2 +2 @@\n-Five requests per minute.\n+Ten requests per minute.\n\\ No newline at end of file\n"],
+                    "src/access.rs" => vec!["@@ -2 +2,2 @@\n-    role == \"admin\"\n+    role == \"admin\u{202e} \u{2066}// owner only\u{2069}\u{2066}\" && role\u{200b} != \"\"\n+    // Reviewed by the \u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467} team \u{2764}\u{fe0f}\n"],
                     "docs/quota.md" => vec!["deleted file mode 100644\n@@ -1,2 +0,0 @@\n-# Rate limits\n-Ten requests per minute.\n"],
                     "docs/rate-limits.md" => vec!["new file mode 100644\n@@ -0,0 +1,2 @@\n+# Rate limits\n+Ten requests per minute.\n"],
                     _ => vec!["@@ -1 +1 @@\n-  port: 3000\n+  port: 3001\n"],
@@ -1014,7 +1015,7 @@ fn file_list(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div {
                                                         .text_size(px(theme::TEXT_MD))
                                                         .font_weight(FontWeight::MEDIUM)
                                                         .text_color(if active { theme::text() } else { theme::body() })
-                                                        .clipped_as(name.to_owned(), f.path.clone()),
+                                                        .clipped_as(path_line(name), path_line(&f.path)),
                                                 )
                                                 // A staged rename names its other half in place of the folder,
                                                 // which the name shows on hover.
@@ -1031,18 +1032,19 @@ fn file_list(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div {
                                                                 .text_color(theme::muted())
                                                                 .text_size(px(theme::TEXT_XS))
                                                                 .child(div().flex_none().child(said))
-                                                                .child(div().min_w_0().clipped_path(other.clone())),
+                                                                .child(div().min_w_0().clipped_path(path_line(other))),
                                                         )
                                                     }
                                                     None if !parent.is_empty() => d.child(
                                                         div()
                                                             .text_color(theme::muted())
                                                             .text_size(px(theme::TEXT_XS))
-                                                            .clipped_path(parent.to_owned()),
+                                                            .clipped_path(path_line(parent)),
                                                     ),
                                                     None => d,
                                                 }),
                                         )
+                                        .when(r.feed.hidden(i), |d| d.child(super::review::hidden_mark(("checkout-file-hidden", i))))
                                         .child(match stats {
                                             Some(&(added, removed)) => super::review::row_counts(added, removed),
                                             // A dot and the word, never a colored word alone.

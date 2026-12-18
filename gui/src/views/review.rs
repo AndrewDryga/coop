@@ -361,6 +361,7 @@ fn file_row(
     editor: Option<&str>,
     folded: bool,
     viewed: bool,
+    hidden: bool,
     cx: &mut Context<Shell>,
 ) -> AnyElement {
     let row = &rows[ix];
@@ -398,6 +399,7 @@ fn file_row(
                 .text_color(if viewed { theme::muted() } else { theme::text() })
                 .clipped_path(shown.clone()),
         )
+        .when(hidden, |d| d.child(hidden_mark(("file-hidden", ix))))
         .when_some(editor, |d, editor| {
             d.child(
                 action(("open", ix))
@@ -440,13 +442,42 @@ pub(super) struct CheckoutLine {
 /// with Git's own header on hover. `base` is the row's frame, which sets its height.
 pub(super) fn hunk_row(base: Stateful<Div>, text: &str, wrap: bool) -> Stateful<Div> {
     let base = base.px(px(theme::SPACE_12)).gap(px(theme::SPACE_12)).bg(alpha(theme::cyan(), 0.06)).text_color(theme::muted());
+    // The function Git names is a line of the file: its hidden characters show by their code too.
     match hunk_label(text) {
         Some((lines, function)) => base
-            .tooltip(tip(text.to_string()))
+            .tooltip(tip(shown_line(text).into_owned()))
             .child(div().flex_none().font_family(theme::SANS).text_color(theme::body()).child(lines))
-            .when(!function.is_empty(), |d| d.child(div().flex_1().min_w_0().clipped_when(!wrap, function))),
-        None => base.child(div().flex_1().min_w_0().clipped_when(!wrap, text.to_string())),
+            .when(!function.is_empty(), |d| d.child(div().flex_1().min_w_0().clipped_when(!wrap, shown_line(&function).into_owned()))),
+        None => base.child(div().flex_1().min_w_0().clipped_when(!wrap, shown_line(text).into_owned())),
     }
+}
+
+/// What a diff line's hover says when it holds a hidden or reordering character.
+const HIDDEN_LINE: &str = "This line has hidden or reordering characters, shown by their code";
+/// What a file's mark says when one of its lines does.
+pub(super) const HIDDEN_FILE: &str = "This file has hidden or reordering characters";
+
+/// A diff line's text as drawn: each hidden or reordering character as its code, `<U+202E>`, in
+/// the warning color (`model::marked_line`). Also the text as drawn, for the hover of a cut-off
+/// line, and whether it holds one. The row's own text, which search, copy and comments use, is
+/// not changed.
+pub(super) fn code_text(text: &str) -> (gpui::StyledText, SharedString, bool) {
+    match marked_line(text) {
+        None => {
+            let shown = SharedString::from(text.to_string());
+            (gpui::StyledText::new(shown.clone()), shown, false)
+        }
+        Some((shown, marks)) => {
+            let shown = SharedString::from(shown);
+            let mark = gpui::HighlightStyle { color: Some(theme::warning()), background_color: Some(alpha(theme::warning(), 0.14)), ..Default::default() };
+            (gpui::StyledText::new(shown.clone()).with_highlights(marks.into_iter().map(|r| (r, mark))), shown, true)
+        }
+    }
+}
+
+/// The shared attention mark on a file whose lines hold a hidden or reordering character.
+pub(super) fn hidden_mark(id: impl Into<gpui::ElementId>) -> Stateful<Div> {
+    div().id(id).flex_none().flex().items_center().tooltip(tip(HIDDEN_FILE)).child(icon("alert", theme::ICON_XS, theme::warning()))
 }
 
 /// The frame of a diff row that is not code: full width, one line high, or taller when it wraps.
@@ -510,7 +541,7 @@ impl Sideways {
         let (letters, last) = *s.widest.entry((Arc::as_ptr(rows) as usize, span.start)).or_insert_with(|| {
             let code = |r: &&DiffRow| matches!(r.kind, RowKind::Add | RowKind::Del | RowKind::Context);
             let file = &rows[span.clone()];
-            let widest = file.iter().filter(code).map(|r| r.text.chars().count()).max().unwrap_or(0);
+            let widest = file.iter().filter(code).map(|r| shown_line(&r.text).chars().count()).max().unwrap_or(0);
             let last = file.iter().rposition(|r| code(&r)).map_or(usize::MAX, |k| span.start + k);
             (widest, last)
         });
@@ -555,7 +586,7 @@ impl Sideways {
 
 /// A code cell that scrolls sideways with its file: the whole line, moved left by the file's place,
 /// and on the file's last code row the shared scrollbar while a line is wider than the column.
-fn shifted_code(shift: Shift, text: String, color: Hsla) -> Div {
+fn shifted_code(shift: Shift, text: gpui::StyledText, color: Hsla) -> Div {
     let Shift { store, key, wide, last } = shift;
     let (at, max) = store.place(&key, wide);
     let view = Rc::new(Cell::new(gpui::Bounds::<Pixels>::default()));
@@ -663,6 +694,7 @@ pub(super) fn diff_row(
                 RowKind::Del => (alpha(theme::danger(), if staged { 0.20 } else { 0.10 }), "−", theme::text()),
                 _ => (gpui::transparent_black(), "", theme::body()),
             };
+            let (code, shown, hidden) = code_text(&row.text);
             crate::controls::probe(base.id(("line", ix)), || format!("diff line {ix}"))
                 .group("line")
                 .relative()
@@ -753,9 +785,10 @@ pub(super) fn diff_row(
                         .text_color(if kind == RowKind::Add { theme::success() } else { theme::danger() })
                         .child(sign),
                 )
+                .when(hidden, |d| d.tooltip(tip(HIDDEN_LINE)))
                 .child(match shift {
-                    Some(shift) => shifted_code(shift, row.text.clone(), color),
-                    None => div().flex_1().min_w_0().text_color(color).clipped_when(!wrap, row.text.clone()),
+                    Some(shift) => shifted_code(shift, code, color),
+                    None => div().flex_1().min_w_0().text_color(color).clipped_styled_when(!wrap, code, shown),
                 })
                 .into_any_element()
         }
@@ -1356,7 +1389,7 @@ fn diff_list(shell: &Shell, rows: Arc<Vec<DiffRow>>, project: &str, editor: Opti
         headers,
         move |this, i, cx| {
             let file = &files[i];
-            file_row(file.row, &header_rows, &project, editor.as_deref(), this.is_folded(file), this.is_viewed(file), cx)
+            file_row(file.row, &header_rows, &project, editor.as_deref(), this.is_folded(file), this.is_viewed(file), file.hidden > 0, cx)
         },
         cx,
     );
@@ -1458,6 +1491,7 @@ fn file_menu(shell: &Shell, files: &Arc<Vec<FileSpan>>, cx: &mut Context<Shell>)
                                 menu_row(("diff-file", i), Some(mark), path_line(&file.path), None, false)
                                     .w_full()
                                     .when(i == current, |d| d.bg(theme::wash_selected()))
+                                    .when(file.hidden > 0, |d| d.child(hidden_mark(("diff-file-hidden", i))))
                                     .child(counts(added, removed))
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.run_menu = None;
@@ -4290,6 +4324,7 @@ fn fork_commits(shell: &Shell, project: &Project, fork: &Fork, r: &ForkReview, c
         move |_, i, _| {
             file_heading_frame(div().id(("commit-file", i)), false)
                 .child(div().min_w_0().font_family(MONO).clipped_path(path_line(&spans[i].path)))
+                .when(spans[i].hidden > 0, |d| d.child(hidden_mark(("commit-file-hidden", i))))
                 .into_any_element()
         },
         cx,

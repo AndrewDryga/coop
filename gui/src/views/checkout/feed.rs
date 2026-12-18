@@ -14,6 +14,8 @@ pub(super) struct Preview {
     signatures: Arc<[[u8; 32]]>,
     failed: bool,
     bytes: usize,
+    /// A line holds a hidden or reordering character, found once when the preview is read.
+    pub hidden: bool,
 }
 
 pub(super) struct Hunk {
@@ -72,13 +74,15 @@ impl Preview {
         let failed = result.is_err() && file.selectable();
         let text = result.unwrap_or_else(|e| format!("{e:#}"));
         let mut diff = parse_checkout_diff(text.strip_prefix("Working tree\n").unwrap_or(&text));
+        // Before the hunk headers leave the rows: the function a header names is drawn too.
+        let hidden = diff.rows.iter().any(|r| r.kind != crate::model::RowKind::Note && crate::model::has_hidden(&r.text));
         let digest =
             if failed || diff.rows.last().is_some_and(|r| r.text == "Preview truncated") { None } else { hunks::digest(file, &text) };
         let hunks = digest.and_then(|_| hunk_anchors(&mut diff)).unwrap_or_default();
         // New and deleted files also support comments, even without selectable hunks.
         let revision = digest.unwrap_or_else(|| Sha256::digest(text.as_bytes()).into());
         let signatures = if hunks.is_empty() { Arc::default() } else { signatures(&text) };
-        Arc::new(Self { diff, hunks, digest, revision, signatures, failed, bytes: text.len() })
+        Arc::new(Self { diff, hunks, digest, revision, signatures, failed, bytes: text.len(), hidden })
     }
 
     // Multiple runs of additions and removals may share one Git hunk.
@@ -400,6 +404,11 @@ impl Feed {
         self.files.binary_search(&i).is_ok()
     }
 
+    /// Whether file `i`'s preview, once read, has a line with a hidden or reordering character.
+    pub fn hidden(&self, i: usize) -> bool {
+        self.slots.get(i).and_then(|s| s.preview.as_ref()).is_some_and(|p| p.hidden)
+    }
+
     pub(super) fn files(&self) -> &[usize] {
         &self.files
     }
@@ -632,7 +641,8 @@ fn heading(shell: &Shell, p: usize, cx: &mut Context<Shell>) -> AnyElement {
             }
         }))
         .child(icon(if expanded { "chevron-down" } else { "right" }, theme::ICON_SM, theme::muted()))
-        .child(div().min_w_0().flex_1().font_family(MONO).text_size(px(theme::TEXT_BASE)).clipped_path(file.path.clone()))
+        .child(div().min_w_0().flex_1().font_family(MONO).text_size(px(theme::TEXT_BASE)).clipped_path(crate::model::path_line(&file.path)))
+        .when(r.feed.hidden(i), |d| d.child(review::hidden_mark(("checkout-hidden", i))))
         .when_some(stats.filter(|s| *s != (0, 0)), |d, (a, b)| d.child(review::counts(a, b)))
         .when(file.selectable(), |d| {
             d.child(
@@ -757,6 +767,21 @@ mod tests {
         assert!(truncated.hunks.is_empty());
         let malformed = Preview::new(&files.files[0], Ok(text.replace(" first\n", " first\n@@ -2 +2 @@\n")));
         assert!(malformed.hunks.is_empty());
+    }
+
+    // A hidden or reordering character marks the file once, and changes neither the rows' text, the
+    // hunks Stage and Discard count, nor the digest of the exact text staging is checked against.
+    #[test]
+    fn a_hidden_character_marks_the_file_and_keeps_its_hunks_and_bytes() {
+        let files = checkout::simulated(&["x".into()]);
+        let plain = "Working tree\ndiff --git a/x b/x\n@@ -1,2 +1,2 @@\n first\n-old\n+new\n";
+        let tricky = plain.replace("+new", "+n\u{202e}ew\u{200b}");
+        let (a, b) = (Preview::new(&files.files[0], Ok(plain.into())), Preview::new(&files.files[0], Ok(tricky.clone())));
+        assert!(!a.hidden && b.hidden);
+        assert_eq!(b.diff.rows[b.hunks[0].row + 1].text, "n\u{202e}ew\u{200b}");
+        assert_eq!(a.hunks.iter().map(|h| (h.start, h.row)).collect::<Vec<_>>(), b.hunks.iter().map(|h| (h.start, h.row)).collect::<Vec<_>>());
+        assert_eq!(b.digest, hunks::digest(&files.files[0], &tricky));
+        assert_ne!(a.digest, b.digest);
     }
 
     #[test]
