@@ -150,14 +150,13 @@ beside the icon while that role works.
 On the Overview, each of the four figures at the top opens the page behind it: Boxes, Needs you,
 Review and Network. A project with nothing running, waiting or shipped yet shows no figures,
 and its Running panel offers **New task**. A problem notice, such as a stopped container runtime or a status that could
-not be read, sits directly under the figures, above the panels. After four hours or more
-with no key press, click, scroll or pointer move inside the window, in front or behind, with a Mac's
-sleep counted as that time too, the first input brings up the first panel under them, **While you
-were away**: the tasks done, the forks ready to review, the tasks that failed or stopped and the new
-items that need the person since the last input before the gap, each opening its page, with what the finished tasks cost when coop reports it.
-A count of zero is left out, and with nothing to count there is no panel. **Dismiss** puts it away
-until the next long absence. A live window keeps only the time of its last input, at most once a
-minute and when it goes behind, in `~/.local/state/coop-gui/last-active.txt`; it reads nothing new and asks no model or outside service. The Running panel lists first the
+not be read, sits directly under the figures, above the panels. A need that came after the
+window's last input of its previous run has a small bright dot on its icon, on Overview and on Needs
+you, until the person opens it, by its row, its button or Return; opening it reads it, whether or not
+the need is settled. A group's row has the dot while any need it holds is unread. A need with no
+time never has the dot. A live window keeps only the time of its last input, at most once a minute
+and when it goes behind, in `~/.local/state/coop-gui/last-active.txt`, and keeps the needs it opened
+in memory only; it reads nothing new and asks no model or outside service. The Running panel lists first the
 runs that failed, whose task is blocked, or whose task has not changed for two hours, each with
 the reason, then the rest. The Tasks timeline shows
 when the queue empties. Every count
@@ -1448,10 +1447,8 @@ the Overview lists that run first with its reason. `quiet` stops every run, so t
 project's first Todo task wait an hour, as coop's `not_before` does; `quiet=<label>` also gives that
 task the label.
 `offline` shows the window as it is while this Mac has no network.
-`away=<hours>` makes the window last used that many hours ago, five when no number follows, so
-Overview shows **While you were away**.
-`idle=<hours>` makes the window's last input that many hours old, five when no number follows,
-so the next `hover=`, `click=`, `wheel=` or `key=` step brings up **While you were away**.
+`unread=<hours>` marks the needs of the last that many hours unread, five when no number follows,
+as a live window does after a night away.
 `disk=<GB>` gives this Mac that much free disk space, 4 GB when no number follows, so the
 low-disk warning shows.
 `serve-uses=<project>` opens a dev server's review that also starts two `uses:` dependencies, and

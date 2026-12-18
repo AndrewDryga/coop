@@ -796,7 +796,7 @@ const TASK_STEPS: &[&str] = &[
     "zoom", "backlog", "release", "releases", "picker", "consoles", "consoles-failed", "work", "work-list", "console", "discard",
     "merge", "said-files", "dock", "agent", "pick", "stack", "thread", "queue", "queue-stop", "queue-edit",
     "chat", "diagnostics", "users", "boxes-open", "record", "viewed", "fold", "span", "review", "problem",
-    "no-checks", "offline", "away", "idle", "disk", "stalled", "quiet", "conflict", "changed", "checkout",
+    "no-checks", "offline", "unread", "disk", "stalled", "quiet", "conflict", "changed", "checkout",
     "actions-jobs", "merged", "merge-dirty", "host", "ask-fork", "empty", "no-needs", "fresh", "labels", "bare",
     "labels-menu", "needs", "projects", "switch", "review-search", "long-project", "big-commits",
     "project-menu", "queue-menu", "missing", "worktree-wait", "long-queues", "fork-queue", "net-loading",
@@ -1027,11 +1027,7 @@ fn main() {
             // the Shell's frame.
             let me = cx.entity().downgrade();
             cx.intercept_keystrokes(move |_, _, cx| {
-                let _ = me.update(cx, |shell, cx| {
-                    if views::overview::input_seen(shell, std::time::SystemTime::now()) {
-                        cx.notify();
-                    }
-                });
+                let _ = me.update(cx, |shell, _| views::overview::input_seen(shell, std::time::SystemTime::now()));
             })
             .detach();
             let mut shell = Shell::new(live, demo, mode, page, cx);
@@ -1817,17 +1813,11 @@ fn main() {
                             }
                             // "offline": this Mac has no network connection.
                             ("offline", _) => shell.shared().update(|w| w.offline = true),
-                            // "away=<hours>": the window was last in use that long ago, five hours when no number
-                            // follows, so Overview sums up what happened since.
-                            ("away", n) => {
+                            // "unread=<hours>": the needs that came in the last that many hours, five when no
+                            // number follows, are unread, as after a night away from a live window.
+                            ("unread", n) => {
                                 let hours = n.parse::<f64>().unwrap_or(5.0);
-                                shell.away = Some(std::time::SystemTime::now() - Duration::from_secs_f64(hours * 3600.0));
-                            }
-                            // "idle=<hours>": the window's last input came that long ago, five hours when no
-                            // number follows, so the next pointer or key step brings up While you were away.
-                            ("idle", n) => {
-                                let hours = n.parse::<f64>().unwrap_or(5.0);
-                                let _ = shell.presence.input(std::time::SystemTime::now() - Duration::from_secs_f64(hours * 3600.0));
+                                shell.unread_after = Some(std::time::SystemTime::now() - Duration::from_secs_f64(hours * 3600.0));
                             }
                             // "disk=<GB>": this Mac's disk has that much free space, 4 GB when no number is given.
                             ("disk", n) => shell.shared().update(|w| {

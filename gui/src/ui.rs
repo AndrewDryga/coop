@@ -274,6 +274,8 @@ mod settings;
 mod shortcuts;
 pub use settings::{Preferences, Sheet, runtime_notice};
 pub(crate) use shortcuts::need_key;
+#[cfg(test)]
+pub(crate) use shortcuts::need_unread;
 
 /// What stops a box on the Boxes page.
 #[derive(Clone, Debug, PartialEq)]
@@ -830,10 +832,12 @@ pub struct Shell {
     /// The sidebar after a click in it: Up and Down step through its scopes, not the page's rows.
     pub rail_focus: gpui::FocusHandle,
     pub open_needs: HashSet<String>,
-    /// When the window was last in use before it came back after a long absence: Overview sums up
-    /// what happened since, until the person dismisses it.
-    pub away: Option<std::time::SystemTime>,
-    /// The last input the window received, which decides when the person was away.
+    /// Needs newer than this are unread until the person opens them: a small dot on the row's
+    /// icon. A live window starts it at the last input of its previous run; None marks none.
+    pub unread_after: Option<std::time::SystemTime>,
+    /// The needs the person opened, by `need_key`: read, whether or not they are settled.
+    pub needs_seen: HashSet<String>,
+    /// The last input the window received, kept so the next run knows which needs are new.
     pub presence: views::overview::Presence,
     /// A task the app filed and opens once it is read: its project, its title, and when it was filed.
     pub open_filed: Option<(String, String, std::time::Instant)>,
@@ -1829,7 +1833,8 @@ impl Shell {
             step_reveal: Rc::default(),
             rail_focus: cx.focus_handle(),
             open_needs: HashSet::new(),
-            away: None,
+            unread_after: None,
+            needs_seen: HashSet::new(),
             presence: Default::default(),
             open_filed: None,
             open_idea: None,
@@ -14690,11 +14695,7 @@ fn pointer_watch(me: gpui::WeakEntity<Shell>) -> impl IntoElement {
         move |_, _, window, _| {
             let seen = move |phase: gpui::DispatchPhase, cx: &mut App| {
                 if phase == gpui::DispatchPhase::Capture {
-                    let _ = me.update(cx, |shell, cx| {
-                        if views::overview::input_seen(shell, std::time::SystemTime::now()) {
-                            cx.notify();
-                        }
-                    });
+                    let _ = me.update(cx, |shell, _| views::overview::input_seen(shell, std::time::SystemTime::now()));
                 }
             };
             let seen = std::rc::Rc::new(seen);
@@ -16958,9 +16959,9 @@ pub fn need_row(shell: &Shell, w: &World, ix: usize, n: &Need, wide: bool, lead:
 const NEED_TIME_W: f32 = 56.0;
 const NEED_ACT_W: f32 = 132.0;
 
-/// A need row, or with `head` (the group's key and whether it is open) the row that heads a group:
-/// a click on it opens or closes the group, its button does what the group's first need does, and
-/// a chevron after the button says which way it folds.
+/// A need row, or with `head` (the group's key, whether it is open, and the unread needs it holds)
+/// the row that heads a group: a click on it opens or closes the group, its button does what the
+/// group's first need does, and a chevron after the button says which way it folds.
 pub fn need_row_in(
     shell: &Shell,
     w: &World,
@@ -16968,9 +16969,15 @@ pub fn need_row_in(
     n: &Need,
     wide: bool,
     lead: bool,
-    head: Option<(String, bool)>,
+    head: Option<(String, bool, Vec<String>)>,
     cx: &mut Context<Shell>,
 ) -> Stateful<Div> {
+    // The unread needs this row stands for. Opening the row reads them, settled or not.
+    let unread = match &head {
+        Some((_, _, unread)) => unread.clone(),
+        None => shell.need_unread(n).then(|| need_key(n)).into_iter().collect(),
+    };
+    let (read1, read2) = (unread.clone(), unread.clone());
     let running = if n.kind == NeedKind::Build { w.project(&n.project).and_then(|p| shell.box_console(p)) } else { None };
     let title = if running.is_some() { "Building project box".to_owned() } else { n.title.clone() };
     let label = if running.is_some() { "View build" } else { n.action };
@@ -17027,17 +17034,22 @@ pub fn need_row_in(
     let (a1, a2) = (action.clone(), action);
     let act = cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
         cx.stop_propagation();
+        this.needs_seen.extend(read1.iter().cloned());
         a1(this, cx)
     });
-    let chevron = head.as_ref().map(|(_, open)| if *open { "chevron-down" } else { "right" });
+    let chevron = head.as_ref().map(|(_, open, _)| if *open { "chevron-down" } else { "right" });
     let row_act = cx.listener(move |this, _: &gpui::ClickEvent, _, cx| match &head {
-        Some((key, _)) => {
+        Some((key, ..)) => {
+            this.needs_seen.extend(read2.iter().cloned());
             if !this.open_needs.remove(key) {
                 this.open_needs.insert(key.clone());
             }
             cx.notify();
         }
-        None => a2(this, cx),
+        None => {
+            this.needs_seen.extend(read2.iter().cloned());
+            a2(this, cx)
+        }
     });
     crate::controls::probe(crate::controls::action(("need", ix)), || format!("need {}", n.title))
         .flex_none()
@@ -17060,7 +17072,23 @@ pub fn need_row_in(
                 .justify_center()
                 .rounded(px(theme::RADIUS_8))
                 .bg(alpha(color, 0.10))
-                .child(icon(glyph, theme::ICON_MD, color)),
+                .child(icon(glyph, theme::ICON_MD, color))
+                // Unread: a small dot over the icon's corner, in the bright text color, as cyan
+                // means working. It overlays the icon, so the row keeps its size either way.
+                .when(!unread.is_empty(), |d| {
+                    d.relative().child(crate::controls::probe(
+                        div()
+                            .absolute()
+                            .top(px(-2.))
+                            .right(px(-2.))
+                            .size(px(9.))
+                            .rounded_full()
+                            .border_2()
+                            .border_color(theme::surface())
+                            .bg(theme::text()),
+                        || "need unread",
+                    ))
+                }),
         )
         .child(
             div()

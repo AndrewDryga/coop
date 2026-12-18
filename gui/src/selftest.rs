@@ -3371,25 +3371,37 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         shell.scroll("accounts").handle.set_offset(point(px(0.), px(0.)));
     });
 
-    // Back after five hours: Overview's first panel sums up what happened. Its forks line opens
-    // Review, and Dismiss puts the panel away.
-    let away = |cx: &mut gpui::AsyncApp| window.update(cx, |shell, _, _| shell.away.is_some()).unwrap_or(false);
+    // The needs that came in the last five hours are unread: a small dot over the row's icon, on
+    // Overview as on Needs you. Opening the row reads it, and the need stays until it is settled.
+    let unread = |cx: &mut gpui::AsyncApp| {
+        window
+            .update(cx, |shell, _, _| {
+                let shared = shell.shared().clone();
+                let w = shared.world.lock().unwrap_or_else(|e| e.into_inner());
+                let needs = crate::views::needs::in_order(&w, &shell.scope);
+                (needs.iter().filter(|n| shell.need_unread(n)).count(), needs.len())
+            })
+            .unwrap_or((0, 0))
+    };
     let _ = window.update(cx, |shell, _, cx| {
-        shell.away = Some(std::time::SystemTime::now() - Duration::from_secs(5 * 3600));
+        shell.unread_after = Some(std::time::SystemTime::now() - Duration::from_secs(5 * 3600));
+        shell.needs_seen.clear();
         shell.go(Page::Overview, cx);
         shell.scroll("overview").handle.set_offset(point(px(0.), px(0.)));
     });
-    snap(cx, "overview-away");
-    // The first line, whichever count it is, opens the page that lists what it counts.
-    press_drawn(cx, "away line 0").await;
-    let page = window.update(cx, |shell, _, _| shell.page).ok();
+    let (unread_first, needs) = unread(cx);
+    let dot = drawn_box(any, cx, "need unread").await;
+    snap(cx, "overview-unread");
+    press_drawn(cx, "need unread").await;
+    let (after, still) = unread(cx);
     check(
-        "A While you were away count opens its page",
-        matches!(page, Some(Page::Tasks | Page::Review | Page::Needs)) && away(cx),
+        "a new need's row has an unread dot that opening the row clears, and the need stays",
+        unread_first > 0 && dot.is_some_and(|b| b.size.width <= px(10.)) && after < unread_first && still == needs,
     );
-    let _ = window.update(cx, |shell, _, cx| shell.go(Page::Overview, cx));
-    press_drawn(cx, "away dismiss").await;
-    check("Dismiss puts the While you were away panel away", !away(cx));
+    let _ = window.update(cx, |shell, _, cx| {
+        shell.unread_after = None;
+        shell.go(Page::Overview, cx);
+    });
 
     // Comment on a line of a commit that landed, and send it as a task.
     let comments = |cx: &mut gpui::AsyncApp| {

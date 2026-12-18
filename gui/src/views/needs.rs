@@ -171,7 +171,8 @@ pub fn rows(shell: &Shell, w: &World, needs: &[&Need], limit: usize, cx: &mut Co
                 since: group.items.iter().filter_map(|(_, x)| x.since).min(),
                 ..first.clone()
             };
-            let row = need_row_in(shell, w, ix, &head, true, std::mem::take(&mut lead), Some((key.clone(), expanded)), cx);
+            let unread = group.items.iter().filter(|(_, x)| shell.need_unread(x)).map(|(_, x)| need_key(x)).collect();
+            let row = need_row_in(shell, w, ix, &head, true, std::mem::take(&mut lead), Some((key.clone(), expanded, unread)), cx);
             rows.push(row.when(on, |d| chosen_row(shell, d)).into_any_element());
         } else {
             rows.push(

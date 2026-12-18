@@ -431,9 +431,6 @@ pub fn legend(t: &Throughput) -> Div {
         .child(item(icon("arrow-up-from-line", theme::ICON_SM, theme::amber()).into_any_element(), format!("{} sent", fmt_rate(tx as f64))))
 }
 
-/// How long the window goes without input before Overview sums up what happened meanwhile.
-pub const AWAY_AFTER: std::time::Duration = std::time::Duration::from_secs(4 * 3600);
-
 /// How often, at most, a live window writes the time of the last input to its file.
 const KEEP_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
 
@@ -451,12 +448,9 @@ pub struct Presence {
 }
 
 impl Presence {
-    /// An input at `now`. When the one before it came `AWAY_AFTER` or more earlier, returns that
-    /// earlier time: the person was away since then.
-    pub fn input(&mut self, now: std::time::SystemTime) -> Option<std::time::SystemTime> {
-        let away = self.last.filter(|last| now.duration_since(*last).is_ok_and(|gap| gap >= AWAY_AFTER));
+    /// An input at `now`.
+    pub fn input(&mut self, now: std::time::SystemTime) {
         self.last = Some(now);
-        away
     }
 
     /// The last input, when the file does not hold it yet; the window writes it at most once a
@@ -471,7 +465,8 @@ impl Presence {
     }
 }
 
-/// A live window starts from the last input of its previous run.
+/// A live window starts from the last input of its previous run: the needs that came after it are
+/// unread. With no earlier run, the needs that come after this start are.
 pub fn load_presence(shell: &mut Shell) {
     if shell.mode != Mode::Live {
         return;
@@ -479,6 +474,7 @@ pub fn load_presence(shell: &mut Shell) {
     let last = std::fs::read_to_string(last_active_file()).ok().and_then(|t| t.trim().parse::<u64>().ok());
     let last = last.map(|s| std::time::UNIX_EPOCH + std::time::Duration::from_secs(s));
     shell.presence = Presence { last, kept: last };
+    shell.unread_after = Some(last.unwrap_or_else(std::time::SystemTime::now));
 }
 
 /// Writes the last input's time when it is due. Only a live window writes it: a simulated one
@@ -495,97 +491,10 @@ pub fn keep_presence(shell: &mut Shell, now: std::time::SystemTime, at_once: boo
     let _ = std::fs::write(file, format!("{}\n", unix(last)));
 }
 
-/// An input reached the window. After `AWAY_AFTER` without any, Overview sums up what happened
-/// since the input before the gap, until the person dismisses it. Returns whether it appeared.
-pub fn input_seen(shell: &mut Shell, now: std::time::SystemTime) -> bool {
-    let away = shell.presence.input(now);
+/// An input reached the window: the person is here.
+pub fn input_seen(shell: &mut Shell, now: std::time::SystemTime) {
+    shell.presence.input(now);
     keep_presence(shell, now, false);
-    if let Some(since) = away {
-        shell.away = Some(since);
-    }
-    away.is_some()
-}
-
-/// What happened in scope since `since`, from what the window already reads.
-#[derive(Debug, Default, PartialEq)]
-pub struct Away {
-    pub done: usize,
-    pub forks: usize,
-    pub failed: usize,
-    pub needs: usize,
-    /// What the finished tasks cost, when coop reports it for any of them.
-    pub cost: Option<f32>,
-}
-
-impl Away {
-    pub fn anything(&self) -> bool {
-        self.done + self.forks + self.failed + self.needs > 0
-    }
-}
-
-pub fn away_summary(w: &World, scope: &Scope, since: std::time::SystemTime) -> Away {
-    let after = |at: Option<std::time::SystemTime>| at.is_some_and(|at| at > since);
-    let mut away = Away::default();
-    for p in w.projects.iter().filter(|p| scope.has_project(&p.name)) {
-        for t in p.tasks.iter() {
-            // When it entered the state it is in; a task coop gives no periods for has its files' time.
-            let entered = t.more.state_periods.last().filter(|s| s.state == t.state).map(|s| s.since).or(t.more.changed);
-            let stopped = t.more.standing.as_ref().filter(|s| s.section == "stopped");
-            if t.state == TaskState::Done && after(entered) {
-                away.done += 1;
-                if let Some(c) = t.more.cost {
-                    *away.cost.get_or_insert(0.0) += c;
-                }
-            } else if (t.state == TaskState::Blocked && after(entered)) || stopped.is_some_and(|s| after(s.since.or(t.more.changed))) {
-                away.failed += 1;
-            }
-        }
-        away.forks += p.forks.iter().filter(|f| f.needs_review() && after(f.updated_at)).count();
-    }
-    // A fork to review is counted once, as a fork.
-    away.needs = w.needs_in(scope).filter(|n| n.kind != NeedKind::Review && after(n.since)).count();
-    away
-}
-
-/// The "While you were away" panel: each count opens its page, and Dismiss puts it away until the
-/// window comes back after another long absence. Nothing that happened, no panel.
-fn away_panel(w: &World, scope: &Scope, since: std::time::SystemTime, cx: &mut Context<Shell>) -> Option<Div> {
-    let away = away_summary(w, scope, since);
-    if !away.anything() {
-        return None;
-    }
-    let lines = [
-        (away.done, "box-check", "Tasks done", theme::success(), Page::Tasks),
-        (away.forks, "git-fork", "Forks ready to review", theme::attention(), Page::Review),
-        (away.failed, "x-circle", "Tasks that failed or stopped", theme::danger(), Page::Tasks),
-        (away.needs, "inbox", "New items that need you", theme::attention(), Page::Needs),
-    ];
-    let head = div()
-        .flex()
-        .items_center()
-        .gap(px(theme::SPACE_12))
-        .child(num(format!("Since {}", weekday_time(since))).text_size(px(theme::TEXT_BASE)).text_color(theme::muted()))
-        .when_some(away.cost, |d, c| {
-            d.child(num(format!("${c:.2} spent")).id("away-cost").text_size(px(theme::TEXT_BASE)).text_color(theme::text()).tooltip(tip("What the finished tasks cost, as co:op reports it.")))
-        })
-        // The self-test presses the panel's controls where they were drawn, by these names.
-        .child(crate::controls::probe(
-            ButtonSize::SMALL.button("away-dismiss", "Dismiss", false).on_click(cx.listener(|this, _, _, cx| {
-                this.away = None;
-                cx.notify();
-            })),
-            || "away dismiss",
-        ));
-    Some(
-        panel()
-            .flex_none()
-            .flex()
-            .flex_col()
-            .child(panel_head("While you were away", head))
-            .children(lines.into_iter().filter(|l| l.0 > 0).enumerate().map(|(i, (n, glyph, label, color, page))| {
-                crate::controls::probe(figure_line(("away-line", i), glyph, label, n.to_string(), color, page, cx), || format!("away line {i}"))
-            })),
-    )
 }
 
 pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>) -> impl IntoElement {
@@ -817,8 +726,6 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
         .children(disk_notice(w, cx))
         .children(notes(w, cx))
         .children(projects.iter().filter_map(|p| super::preview::failed_notice(shell, w, p, None, cx)))
-        // What happened while the window was not in use comes first among the panels.
-        .children(shell.away.and_then(|since| away_panel(w, scope, since, cx)))
         .children(scope.project.is_none().then(|| super::preview::running_list(shell, w, cx)).flatten())
         .child(panels(needs_panel, running))
         .child(panels(network, limits))
@@ -1087,82 +994,52 @@ mod tests {
     }
 
     #[test]
-    fn while_you_were_away_counts_only_what_happened_since_the_window_was_last_used() {
+    fn a_need_is_unread_until_opened_whether_or_not_it_is_settled() {
         use std::time::{Duration, SystemTime};
         let ago = |h: u64| Some(SystemTime::now() - Duration::from_secs(h * 3600));
-        let (mut tasks, _) = crate::live::tasks_from(&serde_json::json!({"tasks":[
-            {"id":"new-done","state":"done"},{"id":"old-done","state":"done"},{"id":"held","state":"blocked"},
-            {"id":"stopped","state":"in_progress","standing":{"section":"stopped","reason":"claim_ended"}},{"id":"busy","state":"in_progress"}
-        ]}));
-        for t in tasks.iter_mut() {
-            t.more.changed = if t.id == "old-done" { ago(30) } else { ago(1) };
-            t.more.cost = Some(2.5);
-        }
-        let mut w = World::default();
-        w.projects.push(Project {
-            name: "app".into(),
-            tasks: tasks.into(),
-            forks: vec![
-                Fork { name: "new".into(), candidate: true, updated_at: ago(2), ..Default::default() },
-                Fork { name: "old".into(), candidate: true, updated_at: ago(30), ..Default::default() },
-            ],
-            ..Default::default()
-        });
-        let need = |kind, since| Need {
-            kind,
-            title: String::new(),
+        let need = |title: &str, since| Need {
+            kind: NeedKind::Decision,
+            title: title.into(),
             project: "app".into(),
             detail: String::new(),
             since,
             action: "Answer",
             argv: Vec::new(),
-            task: None,
+            task: Some(title.into()),
             fork: None,
         };
-        w.needs = vec![need(NeedKind::Decision, ago(1)), need(NeedKind::Decision, ago(30)), need(NeedKind::Review, ago(1)), need(NeedKind::Disk, None)];
-        let scope = Scope::default();
-        let away = away_summary(&w, &scope, ago(5).unwrap());
-        // The review need is the fork already counted; a need with no time is not called new.
-        assert_eq!(away, Away { done: 1, forks: 1, failed: 2, needs: 1, cost: Some(2.5) });
-        // Nothing happened since a minute ago: no panel.
-        assert!(!away_summary(&w, &scope, SystemTime::now() - Duration::from_secs(60)).anything());
-        // Another project's work is not this scope's.
-        assert!(!away_summary(&w, &Scope { project: Some("other".into()), ..Default::default() }, ago(5).unwrap()).anything());
-        assert_eq!(AWAY_AFTER, Duration::from_secs(4 * 3600));
+        let (new, old, untimed) = (need("new", ago(1)), need("old", ago(30)), need("untimed", None));
+        let after = ago(5);
+        let mut seen = std::collections::HashSet::new();
+        // Only what came after the last input of the previous run is unread; a need with no time
+        // is never called new, and with no line drawn (a simulated window) nothing is.
+        assert!(crate::ui::need_unread(after, &seen, &new));
+        assert!(!crate::ui::need_unread(after, &seen, &old));
+        assert!(!crate::ui::need_unread(after, &seen, &untimed));
+        assert!(!crate::ui::need_unread(None, &seen, &new));
+        // Opened is read: the need is still there, unsettled, and no longer marked.
+        seen.insert(crate::ui::need_key(&new));
+        assert!(!crate::ui::need_unread(after, &seen, &new));
+        // Another need on the same task is its own: opening one does not read the other.
+        let other = Need { title: "other".into(), ..new.clone() };
+        assert!(crate::ui::need_unread(after, &seen, &other));
     }
 
     #[test]
-    fn away_is_four_hours_without_input_in_front_behind_or_asleep() {
+    fn the_last_input_is_kept_at_most_once_a_minute_and_at_once_when_behind() {
         use std::time::{Duration, UNIX_EPOCH};
-        let start = UNIX_EPOCH + Duration::from_secs(1_800_000_000);
-        let at = |mins: u64| start + Duration::from_secs(mins * 60);
-        let mut p = Presence::default();
-        // The first input of a run with no earlier one is not a return.
-        assert_eq!(p.input(at(0)), None);
-        // Active: input every few minutes for a whole working day never reads as away.
-        for m in (5..=600).step_by(5) {
-            assert_eq!(p.input(at(m)), None, "minute {m}");
-        }
-        // Idle with the window in front, or behind: only input counts, so either way four hours
-        // with none is away, and the summary starts at the last input before the gap.
-        assert_eq!(p.input(at(600 + 240)), Some(at(600)));
-        // Just under four hours is not.
-        assert_eq!(p.input(at(840 + 239)), None);
-        // Asleep overnight: the wall clock goes on while the Mac sleeps, so waking counts as away.
-        assert_eq!(p.input(at(1079 + 10 * 60)), Some(at(1079)));
-        // A clock set back is no absence.
-        assert_eq!(p.input(at(10)), None);
+        let at = |secs: u64| UNIX_EPOCH + Duration::from_secs(1_800_000_000 + secs);
         // The file gets the last input at most once a minute while input goes on, and at once
         // when the window goes behind; nothing new, nothing written.
         let mut p = Presence::default();
         p.input(at(0));
         assert_eq!(p.unkept(at(0), false), Some(at(0)));
-        p.input(at(0) + Duration::from_secs(30));
-        assert_eq!(p.unkept(at(0) + Duration::from_secs(30), false), None);
-        assert_eq!(p.unkept(at(0) + Duration::from_secs(30), true), Some(at(0) + Duration::from_secs(30)));
-        assert_eq!(p.unkept(at(5), true), None);
-        p.input(at(2));
-        assert_eq!(p.unkept(at(2), false), Some(at(2)));
+        p.input(at(30));
+        assert_eq!(p.unkept(at(30), false), None);
+        assert_eq!(p.unkept(at(30), true), Some(at(30)));
+        assert_eq!(p.unkept(at(300), true), None);
+        p.input(at(120));
+        assert_eq!(p.unkept(at(120), false), Some(at(120)));
     }
 
     #[test]

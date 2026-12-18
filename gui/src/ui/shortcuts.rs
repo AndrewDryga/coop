@@ -35,6 +35,12 @@ pub(crate) fn need_key(n: &Need) -> String {
     format!("{}\t{:?}\t{:?}\t{}\t{}", n.project, n.task, n.fork, n.title, n.argv.join(" "))
 }
 
+/// The rule of the unread dot: newer than `after`, and not opened. A need with no time is never
+/// called new, and with no `after` nothing is.
+pub(crate) fn need_unread(after: Option<std::time::SystemTime>, seen: &std::collections::HashSet<String>, n: &Need) -> bool {
+    after.is_some_and(|after| n.since.is_some_and(|since| since > after)) && !seen.contains(&need_key(n))
+}
+
 impl Shell {
     /// Cmd-W: closes the one thing on top, then the open tab below the page. False when nothing
     /// is open, and the window closes.
@@ -174,7 +180,13 @@ impl Shell {
             .collect()
     }
 
+    /// A need is unread when it came after `unread_after` and the person has not opened it.
+    pub fn need_unread(&self, n: &Need) -> bool {
+        need_unread(self.unread_after, &self.needs_seen, n)
+    }
+
     fn open_need_place(&mut self, n: &Need, route: NeedRoute, cx: &mut Context<Self>) {
+        self.needs_seen.insert(need_key(n));
         let project = n.project.as_str();
         // The routes of `need_row` that only open a place.
         match route {
