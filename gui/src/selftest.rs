@@ -321,14 +321,29 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     });
     // Overview lists what waits in a panel, and draws no panel when nothing waits.
     check("Overview shows the Needs you panel while something waits", drawn_at(any, cx, "overview needs").await.is_some());
-    let waiting = window.update(cx, |s, _, _| s.shared().world.lock().map(|w| w.needs.clone()).unwrap_or_default()).unwrap_or_default();
-    let _ = window.update(cx, |s, _, _| s.shared().update(|w| w.needs.clear()));
+    // An agent's unread answer is listed again each frame, so the check looks at a project with no
+    // conversation, where nothing comes back.
+    let (waiting, chosen) = window
+        .update(cx, |s, _, cx| {
+            let waiting = s.shared().world.lock().map(|w| w.needs.clone()).unwrap_or_default();
+            let quiet = s.shared().world.lock().ok().and_then(|w| {
+                w.projects.iter().map(|p| p.name.clone()).find(|name| !s.threads.keys().chain(s.fork_threads.keys()).any(|(p, _)| p == name))
+            });
+            let chosen = s.scope.project.clone();
+            s.set_scope(quiet, None, cx);
+            s.shared().update(|w| w.needs.clear());
+            (waiting, chosen)
+        })
+        .unwrap_or_default();
     let _ = crate::controls::take_place("overview needs");
     for _ in 0..3 {
         let _ = cx.update_window(any, |_, window, cx| window.draw(cx).clear(cx));
     }
     check("Overview draws no Needs you panel when nothing waits", crate::controls::take_place("overview needs").is_none());
-    let _ = window.update(cx, |s, _, _| s.shared().update(|w| w.needs = waiting));
+    let _ = window.update(cx, |s, _, cx| {
+        s.shared().update(|w| w.needs = waiting);
+        s.set_scope(chosen, None, cx);
+    });
     let wrong = markdown::selftest();
     if !wrong.is_empty() {
         println!("     markdown: {}", wrong.join(", "));
