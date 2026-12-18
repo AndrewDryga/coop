@@ -3210,7 +3210,7 @@ impl Shell {
                 )
                 .when(open, |d| {
                     d.child(gpui::deferred(
-                        views::tasks::menu_card("menu-context", 230., cx)
+                        views::tasks::menu_card("menu-context", theme::MENU_PICKER, cx)
                             .bottom(relative(1.))
                             .left_0()
                             .mb(px(4.))
@@ -3839,7 +3839,7 @@ impl Shell {
                 }))
                 .when(menu, |d| {
                     d.child(gpui::deferred(
-                        views::tasks::menu_card("menu-strip-project", 240., cx).bottom(relative(1.)).left(px(8.)).mb(px(6.)).children(
+                        views::tasks::menu_card("menu-strip-project", theme::MENU_LIST, cx).bottom(relative(1.)).left(px(8.)).mb(px(6.)).children(
                             w.projects.iter().filter(|p| p.worktree_of.is_empty()).enumerate().map(|(i, p)| {
                                 let pick = p.name.clone();
                                 let note = self.project_threads.get(&p.name).filter(|t| !t.is_empty()).map(|t| {
@@ -4104,7 +4104,7 @@ impl Shell {
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_run_menu("strip-more", "", cx)))
                 .when(fold_menu, |d| {
                     d.child(gpui::deferred(
-                        views::tasks::menu_card("menu-strip-more", 320., cx).bottom(relative(1.)).right(px(8.)).mb(px(6.)).children(
+                        views::tasks::menu_card("menu-strip-more", theme::MENU_LIST, cx).bottom(relative(1.)).right(px(8.)).mb(px(6.)).children(
                             folded.into_iter().enumerate().map(|(i, (label, project, tab, state))| {
                                 let mark = Some(tab_mark(state, i as f32 * 0.31).into_any_element());
                                 let note = match state {
@@ -4158,7 +4158,7 @@ impl Shell {
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_run_menu("strip-others", "", cx)))
                 .when(menu, |d| {
                     d.child(gpui::deferred(
-                        views::tasks::menu_card("menu-strip-others", 320., cx).bottom(relative(1.)).right(px(8.)).mb(px(6.)).children(
+                        views::tasks::menu_card("menu-strip-others", theme::MENU_LIST, cx).bottom(relative(1.)).right(px(8.)).mb(px(6.)).children(
                             others.iter().enumerate().map(|(i, (label, project, tab))| {
                                 let (project, tab) = (project.clone(), tab.clone());
                                 menu_row(("strip-other", i), None, label.clone(), Some(project.clone()), false).on_click(cx.listener(
@@ -13981,7 +13981,7 @@ impl Render for Shell {
                 });
                 d.child(
                     place.left(px(toast_left)).right_0().px(px(theme::SPACE_24)).flex().justify_center().child(
-                        div()
+                        float_card()
                             .id("toast")
                             .occlude()
                             // It stays while the pointer is on it, and for a moment after.
@@ -14000,11 +14000,7 @@ impl Render for Shell {
                             .flex()
                             .items_center()
                             .gap(px(10.))
-                            .rounded(px(10.))
-                            .bg(theme::raised())
-                            .border_1()
-                            .border_color(if toast.failed { alpha(theme::danger(), 0.45) } else { theme::white(0.14) })
-                            .shadow(theme::shadow_float())
+                            .when(toast.failed, |d| d.border_color(alpha(theme::danger(), 0.45)))
                             .child(div().flex_none().child(if toast.failed {
                                 icon("x-circle", 15., theme::danger())
                             } else {
@@ -14820,17 +14816,30 @@ const TIP: f32 = 340.;
 /// A tooltip's padding and border on both sides: what its text has less than the card.
 const TIP_INSIDE: f32 = 2. * (theme::SPACE_12 + 1.);
 
-/// The raised card every tooltip is drawn on.
-fn tip_frame() -> Div {
+/// The one card everything that floats is drawn on: menus, popovers, the toast, tooltips and
+/// dialogs. Raised, with the floating border and shadow; a dialog sheet rounds it to 12.
+pub fn float_card() -> Div {
     div()
-        .max_w(px(TIP))
-        .px(px(theme::SPACE_12))
-        .py(px(theme::SPACE_6))
-        .rounded(px(theme::RADIUS_8))
+        .rounded(px(theme::RADIUS_10))
         .bg(theme::raised())
         .border_1()
         .border_color(theme::border_float())
         .shadow(theme::shadow_float())
+}
+
+/// A centered dialog's card, such as Settings, About and the shortcuts: a float card rounded like
+/// a panel, `width` wide, with the panel's padding.
+pub fn sheet(width: f32) -> Div {
+    float_card().w(px(width)).p(px(theme::SPACE_24)).rounded(px(theme::RADIUS_12))
+}
+
+/// The raised card every tooltip is drawn on.
+fn tip_frame() -> Div {
+    float_card()
+        .max_w(px(TIP))
+        .px(px(theme::SPACE_12))
+        .py(px(theme::SPACE_6))
+        .rounded(px(theme::RADIUS_8))
         .font_family(SANS)
         .text_size(px(theme::TEXT_BASE))
         .line_height(relative(1.45))

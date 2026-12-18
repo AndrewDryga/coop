@@ -237,6 +237,12 @@ pub const HEIGHT_LARGE: f32 = 32.;
 pub const ROW_MENU: f32 = 30.;
 pub const ROW_TAB: f32 = 34.;
 pub const PANEL_HEAD: f32 = 46.;
+/// A menu that picks one option (an agent, a model, a release).
+pub const MENU_PICKER: f32 = 240.;
+/// A menu that lists named things (projects, tabs, ports, queues).
+pub const MENU_LIST: f32 = 320.;
+/// The quick switcher and the file list, which show long paths and notes.
+pub const MENU_WIDE: f32 = 560.;
 
 /// Icon sizes: in chips and close marks, beside text, in icon buttons, in navigation.
 pub const ICON_XS: f32 = 11.;

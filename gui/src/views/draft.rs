@@ -240,7 +240,7 @@ fn model_picker(purpose: Purpose, shell: &Shell, w: &World, chosen: &Choice, cx:
             } else if n == 0 {
                 results = results.child(menu_head("No models match"));
             }
-            let card = menu_card("draft-model-menu", 294., cx)
+            let card = menu_card("draft-model-menu", theme::MENU_LIST, cx)
                 .relative()
                 .overflow_hidden()
                 .child(div().flex_none().p(px(5.)).child(search_field("draft-model-clear", &shell.menu_filter, cx)))

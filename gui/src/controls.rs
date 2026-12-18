@@ -936,10 +936,14 @@ fn menu_item(id: impl Into<ElementId>, enabled: bool) -> Stateful<Div> {
         .rounded(px(theme::RADIUS_6))
         .text_size(px(theme::TEXT_MD))
         .text_color(theme::text())
-        .when(enabled, |d| d.hover(|s| s.bg(theme::wash_control_hover())))
+        // The pointer and the keyboard highlight a row with one fill; the keyboard adds its ring.
+        .when(enabled, |d| {
+            d.hover(|s| s.bg(theme::wash_control_hover())).focus_visible(|s| s.bg(theme::wash_control_hover()).shadow(focus_ring()))
+        })
 }
 
-/// A choice in a menu: what it is, a quieter note beside it, and a check on the one chosen.
+/// A choice in a menu: what it is, a quieter note beside it, and a check on the one chosen. The
+/// check alone marks it: a fill is what the pointer and the keyboard highlight.
 pub fn menu_row(
     id: impl Into<gpui::ElementId>,
     mark: Option<gpui::AnyElement>,
@@ -948,7 +952,6 @@ pub fn menu_row(
     on: bool,
 ) -> gpui::Stateful<Div> {
     menu_item(id, true)
-        .when(on, |d| d.bg(theme::wash_selected()))
         .children(mark)
         .child(div().min_w_0().clipped(label))
         .when_some(note, |d, note| {

@@ -1399,9 +1399,11 @@ fn files_matching(files: &[FileSpan], filter: &str) -> Vec<usize> {
 fn file_menu(shell: &Shell, files: &Arc<Vec<FileSpan>>, cx: &mut Context<Shell>) -> gpui::Stateful<Div> {
     let rows = shell.open_rows().unwrap_or_default();
     let shown = files_matching(files, &shell.file_filter.read(cx).content);
+    // The file at the top of the diff now, highlighted as the sidebar highlights the open file.
+    let current = current_file(shell, files);
     let files = files.clone();
     let count = shown.len();
-    super::tasks::menu_card("menu-files", 520., cx)
+    super::tasks::menu_card("menu-files", theme::MENU_WIDE, cx)
         .top(relative(1.))
         .left_0()
         .mt(px(6.))
@@ -1423,14 +1425,12 @@ fn file_menu(shell: &Shell, files: &Arc<Vec<FileSpan>>, cx: &mut Context<Shell>)
                                 let i = shown[n];
                                 let file = &files[i];
                                 let (added, removed) = rows.get(file.row).map_or((0, 0), |r| r.counts);
-                                let mark = if shell.is_viewed(file) {
-                                    icon("check", 14., theme::success()).into_any_element()
-                                } else {
-                                    div().size(px(14.)).flex_none().into_any_element()
-                                };
+                                // Viewed or not, as the column of a checklist.
+                                let mark = done_mark(shell.is_viewed(file)).into_any_element();
                                 let path = file.path.clone();
                                 menu_row(("diff-file", i), Some(mark), file.path.clone(), None, false)
                                     .w_full()
+                                    .when(i == current, |d| d.bg(theme::wash_selected()))
                                     .child(counts(added, removed))
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.run_menu = None;
@@ -1535,7 +1535,7 @@ pub(super) fn review_menu(
     };
     // What will be sent, in full on its own line over the buttons.
     let summary = div().text_size(px(theme::TEXT_SM)).font_features(theme::tnum()).text_color(theme::muted()).child(count);
-    super::tasks::menu_card("menu-review", 560., cx)
+    super::tasks::menu_card("menu-review", theme::MENU_WIDE, cx)
         .top(relative(1.))
         .right_0()
         .mt(px(6.))
@@ -1756,11 +1756,11 @@ fn review_bar(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                                     .flex()
                                     .flex_col()
                                     .gap(px(10.))
-                                    .rounded(px(10.))
+                                    .rounded(px(theme::RADIUS_10))
                                     .bg(theme::raised())
                                     .border_1()
-                                    .border_color(theme::white(0.14))
-                                    .shadow(vec![gpui::BoxShadow { color: gpui::black().opacity(0.5), offset: gpui::point(px(0.), px(8.)), blur_radius: px(24.), spread_radius: px(0.), inset: false }])
+                                    .border_color(theme::border_float())
+                                    .shadow(theme::shadow_float())
                                     .font_family(theme::SANS)
                                     .child(shell.review_ask.clone())
                                     .child(
@@ -3044,7 +3044,7 @@ fn checkout_action(shell: &Shell, project: &str, fork: Option<&str>, cx: &mut Co
             .when_some(result.ok(), |d, n| d.child(num(n.to_string()).text_color(theme::muted()))),
     };
     let choices = (shell.run_menu == Some("checkout-more"))
-        .then(|| super::tasks::menu_card("menu-checkout", 218., cx).children(checkout_options(watch, project, fork, cx)));
+        .then(|| super::tasks::menu_card("menu-checkout", theme::MENU_PICKER, cx).children(checkout_options(watch, project, fork, cx)));
     Some(split_action(changes, "checkout-more", choices, false, "More checkout actions", cx))
 }
 
@@ -3318,7 +3318,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                 let runnable = !busy && !f.running && review.as_ref().is_some_and(|r| r.failed.is_empty() && !r.commits.is_empty());
                 let checks = (can_merge && !direct && destination.is_some()) || (fix_face && runnable);
                 let retry = (can_merge && standing == "Checks failed") || (fix_face && !busy && !f.running && !f.detached);
-                super::tasks::menu_card("menu-merge", 238., cx)
+                super::tasks::menu_card("menu-merge", theme::MENU_PICKER, cx)
                     .when_some(cleanup, |d, pr| d.child(github_row(pr, cx)))
                     .when(checks, |d| {
                         d.child(menu_row("merge-checks", None, "Run checks".into(), None, false).on_click(cx.listener(|this, _, _, cx| {
@@ -4248,7 +4248,7 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
         let choices = (shell.run_menu == Some("push")).then(|| {
             let (fetch, pull, terminal) = (project.name.clone(), project.name.clone(), project.name.clone());
             let push = project.name.clone();
-            super::tasks::menu_card("menu-push", 262., cx)
+            super::tasks::menu_card("menu-push", theme::MENU_LIST, cx)
                 .when_some(cleanup, |d, pr| d.child(github_row(pr, cx)))
                 .when(sign_row, |d| {
                     let why = if b.ahead.is_empty() {

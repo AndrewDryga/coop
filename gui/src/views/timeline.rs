@@ -286,7 +286,7 @@ impl Render for DragRowView {
             .bg(theme::raised())
             .border_1()
             .border_color(alpha(theme::cyan(), 0.6))
-            .shadow(vec![gpui::BoxShadow { color: gpui::black().opacity(0.5), offset: point(px(0.), px(8.)), blur_radius: px(20.), spread_radius: px(0.), inset: false }])
+            .shadow(theme::shadow_float())
             .font_family(theme::SANS)
             .text_size(px(12.5))
             .text_color(theme::text())

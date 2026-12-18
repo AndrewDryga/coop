@@ -4,7 +4,7 @@ use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::{AnyElement, Context, FontWeight, IntoElement, Window, div, prelude::*, px};
+use gpui::{AnyElement, Context, Focusable, FontWeight, IntoElement, Window, div, prelude::*, px};
 
 use crate::controls::{menu_row, search_field};
 use crate::model::*;
@@ -213,6 +213,8 @@ pub fn open(shell: &mut Shell, pick: Pick, cx: &mut Context<Shell>) {
 pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>) -> AnyElement {
     let index = index_for(shell, w);
     let typed = shell.menu_filter.read(cx).text();
+    // Return in the filter opens the first row, so that row shows the highlight while it has focus.
+    let filter_focused = shell.menu_filter.read(cx).focus_handle(cx).is_focused(window);
     let rows = found(&index, &typed);
     let (shown, total) = (&rows.0, rows.1);
     // Each row has its own focus handle, so the row Up or Down moved to can be scrolled into view.
@@ -232,7 +234,7 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
     let line = |text: String| {
         div().h(px(26.)).px(px(8.)).flex().flex_none().items_center().text_size(px(12.)).text_color(theme::muted()).child(text)
     };
-    let card = crate::views::tasks::menu_card("menu-switch", 560., cx)
+    let card = crate::views::tasks::menu_card("menu-switch", theme::MENU_WIDE, cx)
         .relative()
         .max_h(px(460.))
         .child(search_field("menu-filter-clear", &shell.menu_filter, cx).mb(px(4.)))
@@ -254,6 +256,7 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
             };
             let pick = e.pick.clone();
             menu_row(("switch", n), Some(mark.into_any_element()), e.name.clone(), Some(e.note.clone()), false)
+                .when(n == 0 && filter_focused, |d| d.bg(theme::wash_control_hover()))
                 .track_focus(&handles[n])
                 .on_click(cx.listener(move |this, _, _, cx| open(this, pick.clone(), cx)))
         }))

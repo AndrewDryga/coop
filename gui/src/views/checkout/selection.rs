@@ -150,7 +150,7 @@ pub(super) fn menu(r: &Review, busy: bool, cx: &mut Context<Shell>) -> Option<An
     let (&first, _) = targets.first_key_value()?;
     let count = targets.len();
     let ticket = r.snapshot.clone();
-    let mut card = super::super::tasks::menu_card(MENU, if confirm { 272. } else { 230. }, cx);
+    let mut card = super::super::tasks::menu_card(MENU, if confirm { theme::MENU_LIST } else { theme::MENU_PICKER }, cx);
     if confirm {
         let new = targets.keys().filter(|&&i| ticket.files[i].is_new()).count();
         let title = discard_question(count, new);

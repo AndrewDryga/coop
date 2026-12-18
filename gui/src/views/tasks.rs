@@ -1546,7 +1546,7 @@ impl Render for DragCard {
                     .bg(theme::raised())
                     .border_1()
                     .border_color(theme::white(0.16))
-                    .shadow(vec![gpui::BoxShadow { color: gpui::black().opacity(0.45), offset: gpui::point(px(0.), px(8.)), blur_radius: px(20.), spread_radius: px(0.), inset: false }])
+                    .shadow(theme::shadow_float())
                     .child(div().absolute().top_0().left_0().right_0().bottom_0().rounded(px(10.)).bg(gpui::black().opacity(0.16 * k as f32)))
             }))
             .children(found.map(|(p, t)| {
@@ -1558,13 +1558,7 @@ impl Render for DragCard {
                     CardStyle { labeled: self.labeled, show_state: self.show_state, on: true, picked: false, column: "drag", index: 0 },
                     None,
                 )
-                .shadow(vec![gpui::BoxShadow {
-                    color: gpui::black().opacity(0.55),
-                    offset: gpui::point(px(0.), px(12.)),
-                    blur_radius: px(30.),
-                    spread_radius: px(0.),
-                    inset: false,
-                }])
+                .shadow(theme::shadow_float())
             }))
             // How many go, on the top card's corner.
             .when(count > 1, |d| {
@@ -1581,7 +1575,8 @@ impl Render for DragCard {
                         .justify_center()
                         .rounded_full()
                         .bg(theme::cyan())
-                        .shadow(vec![gpui::BoxShadow { color: theme::bg(), offset: gpui::point(px(0.), px(0.)), blur_radius: px(0.), spread_radius: px(2.), inset: false }])
+                        // A ring of the page's color cuts the count out of the card under it.
+                        .shadow(vec![gpui::BoxShadow::new(px(0.), px(0.), theme::bg()).spread_radius(px(2.))])
                         .text_size(px(theme::TEXT_XS))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme::bg())
@@ -1701,7 +1696,7 @@ fn draft_card(d: &DraftCard, labeled: bool, asking: bool, cx: &mut Context<Shell
         .when(asking, |c| {
             c.child(
                 gpui::deferred(
-                    menu_card("menu-draft-discard", 240., cx).top(px(32.)).right(px(4.)).child(
+                    menu_card("menu-draft-discard", theme::MENU_PICKER, cx).top(px(32.)).right(px(4.)).child(
                         div()
                             .p(px(10.))
                             .flex()
@@ -2323,7 +2318,7 @@ fn chip_w(text: &str, count: Option<usize>) -> f32 {
 /// Every label of the open tasks with its count, under a filter field: what a "+N labels" chip opens.
 fn label_menu(shell: &Shell, labels: &[String], counts: &[usize], cx: &mut Context<Shell>) -> gpui::Stateful<Div> {
     let found = matching(labels.iter().map(String::as_str), &shell.menu_filter.read(cx).text());
-    menu_card("menu-labels", 240., cx)
+    menu_card("menu-labels", theme::MENU_PICKER, cx)
         .top(relative(1.))
         .right_0()
         .mt(px(6.))
@@ -2416,7 +2411,7 @@ fn no_match(shell: &Shell, cx: &mut Context<Shell>) -> Div {
 
 /// The releases to pick from, with a check on the picked one. A long list scrolls.
 fn release_menu(picked: Option<&ReleasePick>, choices: &[ReleaseChoice], cx: &mut Context<Shell>) -> gpui::Stateful<Div> {
-    menu_card("menu-releases", 240., cx).top(relative(1.)).left_0().mt(px(6.)).children(choices.iter().enumerate().map(|(i, c)| {
+    menu_card("menu-releases", theme::MENU_PICKER, cx).top(relative(1.)).left_0().mt(px(6.)).children(choices.iter().enumerate().map(|(i, c)| {
         let (pick, at) = (c.pick.clone(), c.at);
         menu_row(("release-row", i), None, c.name.clone(), Some(c.count.to_string()), picked == Some(&c.pick))
             .on_click(cx.listener(move |this, _, _, cx| this.pick_release(Some(pick.clone()), at, cx)))
@@ -3237,11 +3232,11 @@ fn label_field(shell: &Shell, w: &World, labels: &[String], boxed: bool, window:
                 .flex()
                 .flex_col()
                 .occlude()
-                .rounded(px(8.))
+                .rounded(px(theme::RADIUS_10))
                 .bg(theme::raised())
                 .border_1()
-                .border_color(theme::ring())
-                .shadow_lg()
+                .border_color(theme::border_float())
+                .shadow(theme::shadow_float())
                 .children(offers.iter().enumerate().map(|(i, offer)| {
                     let label = offer.clone();
                     let new = *offer == typed && !known.contains(&offer);
@@ -3367,7 +3362,7 @@ fn matching<'a>(names: impl Iterator<Item = &'a str>, typed: &str) -> Vec<usize>
 fn project_picker(shell: &Shell, projects: &[&Project], chosen: &str, cx: &mut Context<Shell>) -> Div {
     let open = shell.run_menu == Some("create-project");
     let found = matching(projects.iter().map(|p| p.name.as_str()), &shell.menu_filter.read(cx).text());
-    let menu = menu_card("menu-create-project", 280., cx)
+    let menu = menu_card("menu-create-project", theme::MENU_LIST, cx)
         .top(relative(1.))
         .left_0()
         .mt(px(6.))
@@ -3414,7 +3409,7 @@ fn queue_label(path: &str) -> &str {
 fn queue_picker(shell: &Shell, p: &Project, chosen: Option<&str>, cx: &mut Context<Shell>) -> Div {
     let open = shell.run_menu == Some("create-queue");
     let found = matching(p.queues.iter().map(|(path, _)| queue_label(path)), &shell.menu_filter.read(cx).text());
-    let menu = menu_card("menu-create-queue", PANEL_WIDTH - 40., cx)
+    let menu = menu_card("menu-create-queue", theme::MENU_LIST, cx)
         .top(relative(1.))
         .left_0()
         .mt(px(6.))
@@ -3829,7 +3824,7 @@ fn create_button(shell: &Shell, placed: bool, titled: bool, cx: &mut Context<She
         .when(open, |d| {
             d.child(
                 gpui::deferred(
-                    menu_left("menu-create", 210., cx).child(
+                    menu_left("menu-create", theme::MENU_PICKER, cx).child(
                         menu_row("create-other", None, other.into(), None, false)
                             .on_click(cx.listener(move |this, _, _, cx| file(this, !investigate, cx))),
                     ),
@@ -4421,29 +4416,50 @@ fn menu_left(id: &'static str, width: f32, cx: &mut Context<Shell>) -> gpui::Sta
     menu_card(id, width, cx).bottom(relative(1.)).right_0().mb(px(6.))
 }
 
-/// A menu's card, for its owner to place.
+/// How far a menu keeps from every edge of the window.
+const MENU_EDGE: f32 = theme::SPACE_8;
+
+thread_local! {
+    /// How far left each open menu was moved to stay inside the window, by its id.
+    static MENU_SHIFT: std::cell::RefCell<std::collections::HashMap<&'static str, f32>> = Default::default();
+}
+
+/// How far left a menu drawn from `left` to `right` with `shift` already applied must move so it
+/// stays `MENU_EDGE` inside a window `width` wide: past the right edge it moves left, and never so
+/// far that it leaves the left edge.
+fn menu_shift(left: f32, right: f32, shift: f32, width: f32) -> f32 {
+    let (left, right) = (left + shift, right + shift);
+    let over = (right - (width - MENU_EDGE)).max(0.);
+    over.min((left - MENU_EDGE).max(0.)) - (MENU_EDGE - left).max(0.)
+}
+
+/// A menu's card, for its owner to place. Wherever it is placed, it moves left to stay inside the
+/// window, as measured on the frame before, so a menu near the right edge is never cut.
 pub fn menu_card(id: &'static str, width: f32, cx: &mut Context<Shell>) -> gpui::Stateful<Div> {
-    div()
+    let shift = MENU_SHIFT.with_borrow(|m| m.get(id).copied().unwrap_or(0.));
+    let fit = move |bounds: gpui::Bounds<gpui::Pixels>, window: &mut Window, _: &mut gpui::App| {
+        let room = f32::from(window.viewport_size().width);
+        let next = menu_shift(f32::from(bounds.left()), f32::from(bounds.right()), shift, room);
+        if (next - shift).abs() > 0.5 {
+            MENU_SHIFT.with_borrow_mut(|m| m.insert(id, next));
+            // A refresh while drawing is dropped: draw the moved card on the next frame.
+            window.on_next_frame(|window, _| window.refresh());
+        }
+    };
+    float_card()
         .id(id)
         .when_some(trap_focus(Trap::Menu), |d, focus| d.track_focus(&focus))
         .absolute()
+        // A margin moves an absolute card whether its owner pins its left or its right edge.
+        .ml(px(-shift))
+        .mr(px(shift))
         .w(px(width))
         .max_h(px(340.))
         .overflow_y_scroll()
         .p(px(4.))
         .flex()
         .flex_col()
-        .rounded(px(10.))
-        .bg(theme::raised())
-        .border_1()
-        .border_color(theme::white(0.14))
-        .shadow(vec![gpui::BoxShadow {
-            color: gpui::black().opacity(0.5),
-            offset: gpui::point(px(0.), px(8.)),
-            blur_radius: px(24.),
-            spread_radius: px(0.),
-            inset: false,
-        }])
+        .child(gpui::canvas(fit, |_, _, _, _| {}).absolute().inset_0())
         .occlude()
         .on_mouse_down_out(cx.listener(|this, _, _, cx| this.shut_run_menu(cx)))
         // Up and Down in the menu's filter field move to its rows, as they do from a row. Any other
@@ -4594,7 +4610,7 @@ pub fn run_pickers(shell: &Shell, w: &World, at: u8, dir: String, cx: &mut Conte
         .when(on("agent"), |d| {
             d.child(
                 gpui::deferred(
-                    menu("menu-agent", 220., cx)
+                    menu("menu-agent", theme::MENU_PICKER, cx)
                         .child(menu_head("Agent"))
                         .when(agents.is_empty(), |d| {
                             d.child(
@@ -4689,7 +4705,7 @@ pub fn run_pickers(shell: &Shell, w: &World, at: u8, dir: String, cx: &mut Conte
         .when(on("model"), |d| {
             d.child(
                 gpui::deferred(
-                    menu("menu-model", 230., cx)
+                    menu("menu-model", theme::MENU_PICKER, cx)
                         .child(menu_head("Model"))
                         .children(models.choices().enumerate().map(|(i, m)| {
                             let selected = models.selected(run_model.as_deref(), m);
@@ -4718,7 +4734,7 @@ pub fn run_pickers(shell: &Shell, w: &World, at: u8, dir: String, cx: &mut Conte
             d.child(
                 gpui::deferred(
                     // The last control of the row, which ends at a side panel's right edge.
-                    menu_left("menu-options", 230., cx)
+                    menu_left("menu-options", theme::MENU_PICKER, cx)
                         .when(speed, |d| d.max_h(px(412.)))
                         .child(menu_head("Account"))
                         .child(
@@ -4974,7 +4990,7 @@ fn run_bar(shell: &Shell, w: &World, p: &Project, t: &Task, cx: &mut Context<She
                 .when(open, |d| {
                     d.child(
                         gpui::deferred(
-                            menu_card("menu-task-more", 190., cx)
+                            menu_card("menu-task-more", theme::MENU_PICKER, cx)
                                 .bottom(relative(1.))
                                 .right_0()
                                 .mb(px(6.))
@@ -5047,7 +5063,7 @@ fn run_bar(shell: &Shell, w: &World, p: &Project, t: &Task, cx: &mut Context<She
             .when(open, |d| {
                 d.child(
                     gpui::deferred(
-                        menu_card("menu-task-run", 210., cx)
+                        menu_card("menu-task-run", theme::MENU_PICKER, cx)
                             .bottom(relative(1.))
                             .right_0()
                             .mb(px(6.))
@@ -5131,7 +5147,7 @@ fn picked_actions(shell: &Shell, tasks: &[(&Project, &Task)], why_not: Option<&'
         .when(open, |d| {
             d.child(
                 gpui::deferred(
-                    menu_card("menu-picked-run", 210., cx)
+                    menu_card("menu-picked-run", theme::MENU_PICKER, cx)
                         .bottom(relative(1.))
                         .right_0()
                         .mb(px(6.))
@@ -7441,11 +7457,9 @@ pub fn fork_ask(shell: &Shell, cx: &mut Context<Shell>) -> Option<gpui::Stateful
         true => idle_button(id, label, waits),
         false => button(id, label, primary),
     };
-    let card = panel()
+    let card = sheet(520.)
         .id("fork-ask")
         .occlude()
-        .w(px(520.))
-        .p(px(20.))
         .flex()
         .flex_col()
         .gap(px(10.))
@@ -7495,6 +7509,26 @@ pub fn fork_ask(shell: &Shell, cx: &mut Context<Shell>) -> Option<gpui::Stateful
             .justify_center()
             .child(card),
     )
+}
+
+#[cfg(test)]
+mod menu_tests {
+    use super::menu_shift;
+
+    #[test]
+    fn a_menu_moves_left_to_stay_eight_points_inside_the_window() {
+        // 230 wide from x 1234 in a 1440 window: 24 past the edge, moved 32 left.
+        assert_eq!(menu_shift(1234., 1464., 0., 1440.), 32.);
+        // Already moved: it stays where it is.
+        assert_eq!(menu_shift(1202., 1432., 32., 1440.), 32.);
+        // One that fits is not moved, and a moved one goes back once the window is wider.
+        assert_eq!(menu_shift(100., 330., 0., 1440.), 0.);
+        assert_eq!(menu_shift(1202., 1432., 32., 1600.), 0.);
+        // Wider than the window: it keeps its left edge inside rather than its right.
+        assert_eq!(menu_shift(20., 520., 0., 400.), 12.);
+        // Past the left edge it moves right.
+        assert_eq!(menu_shift(-10., 220., 0., 1440.), -18.);
+    }
 }
 
 #[cfg(test)]

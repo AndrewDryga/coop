@@ -317,24 +317,13 @@ pub fn throughput(shell: &Shell, w: &World, window: &Window, t: &Throughput, hei
             }
         }
         let more = hosts.len().saturating_sub(4);
-        div()
+        float_card()
             .occlude()
             .w(px(300.))
             .p(px(12.))
             .flex()
             .flex_col()
             .gap(px(8.))
-            .rounded(px(10.))
-            .bg(theme::raised())
-            .border_1()
-            .border_color(theme::white(0.14))
-            .shadow(vec![gpui::BoxShadow {
-                color: gpui::black().opacity(0.5),
-                offset: gpui::point(px(0.), px(8.)),
-                blur_radius: px(24.),
-                spread_radius: px(0.),
-                inset: false,
-            }])
             .child(
                 div()
                     .flex()

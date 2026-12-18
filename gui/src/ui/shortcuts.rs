@@ -264,17 +264,10 @@ impl Shell {
         let left: Vec<_> = groups.by_ref().take(4).map(group).collect();
         let right: Vec<_> = groups.map(group).collect();
         let column = |groups: Vec<Div>| div().flex_1().min_w_0().flex().flex_col().gap(px(20.)).children(groups);
-        div()
+        sheet(760.)
             .flex()
             .flex_col()
             .gap(px(20.))
-            .p(px(24.))
-            .w(px(760.))
-            .bg(theme::surface())
-            .border_1()
-            .border_color(theme::white(0.13))
-            .rounded(px(12.))
-            .shadow_lg()
             .child(
                 div()
                     .flex()

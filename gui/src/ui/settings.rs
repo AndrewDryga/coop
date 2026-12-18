@@ -370,17 +370,10 @@ impl Shell {
         let hint = |s: &str| div().text_size(px(12.5)).text_color(theme::muted()).child(s.to_string());
         let row = || div().flex().items_center().justify_between().gap(px(12.));
         let group = || div().flex().flex_col().gap(px(9.)).border_t_1().border_color(theme::rule()).pt(px(16.));
-        let mut card = div()
+        let mut card = super::sheet(if about { 400. } else { 500. })
             .flex()
             .flex_col()
             .gap(px(18.))
-            .p(px(22.))
-            .w(px(if about { 400. } else { 500. }))
-            .bg(theme::surface())
-            .border_1()
-            .border_color(theme::white(0.13))
-            .rounded(px(14.))
-            .shadow_lg()
             .child(
                 row()
                     .child(if about {

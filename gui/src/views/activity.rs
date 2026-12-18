@@ -761,7 +761,7 @@ fn rule_action(shell: &Shell, rows: &Results, w: &World, cx: &mut Context<Shell>
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_run_menu(MENU, "", cx))),
             )
             .when(shell.run_menu == Some(MENU), |d| {
-                let menu = super::tasks::menu_card("menu-blocked-rule", 320., cx);
+                let menu = super::tasks::menu_card("menu-blocked-rule", theme::MENU_LIST, cx);
                 let items = targets.into_iter().enumerate().map(|(i, target)| {
                     let host = name.clone();
                     menu_row(("rule-checkout", i), None, target.checkout(), None, false)

@@ -1058,13 +1058,7 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                         .left(px((vw - 520.0).max(0.0) / 2.0))
                         .w(px(520.0f32.min(vw)))
                         .occlude()
-                        .shadow(vec![gpui::BoxShadow {
-                            color: gpui::black().opacity(0.5),
-                            offset: gpui::point(px(0.), px(10.)),
-                            blur_radius: px(28.),
-                            spread_radius: px(0.),
-                            inset: false,
-                        }])
+                        .shadow(theme::shadow_float())
                         .rounded(px(12.))
                         .child(super::tasks::note_box(
                             shell.shot_input.clone(),

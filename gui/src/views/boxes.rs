@@ -380,7 +380,7 @@ fn row(cols: Columns, shell: &Shell, w: &World, b: &BoxStat, place: Place, cx: &
                                     this.toggle_run_menu("ports", "", cx)
                                 }))
                                 .when(open, |d| {
-                                    let menu = super::tasks::menu_card("menu-ports", if project.is_some() { 320. } else { 220. }, cx)
+                                    let menu = super::tasks::menu_card("menu-ports", if project.is_some() { theme::MENU_LIST } else { theme::MENU_PICKER }, cx)
                                         .top(relative(1.))
                                         .right_0()
                                         .mt(px(4.));
@@ -482,7 +482,7 @@ fn row(cols: Columns, shell: &Shell, w: &World, b: &BoxStat, place: Place, cx: &
                 )
                 .when(armed, |d| {
                     d.child(
-                        div()
+                        float_card()
                             .absolute()
                             .right(px(30.))
                             .top(px(-5.))
@@ -493,10 +493,6 @@ fn row(cols: Columns, shell: &Shell, w: &World, b: &BoxStat, place: Place, cx: &
                             .items_center()
                             .gap(px(6.))
                             .p(px(3.))
-                            .rounded(px(8.))
-                            .bg(theme::surface())
-                            .border_1()
-                            .border_color(theme::white(0.10))
                             .child(choice("Stop", false, gentle, cx))
                             .when(!ids.is_empty(), |d| {
                                 d.child(choice(
