@@ -1054,6 +1054,8 @@ pub struct Shell {
     pub wide_diff: bool,
     /// Long lines of a diff wrap onto more rows instead of running past the pane.
     pub wrap_diff: bool,
+    /// How far each file of a diff is scrolled sideways while long lines stay on one row.
+    pub diff_sideways: views::review::Sideways,
     /// Forks whose agent was asked for changes, as (project, fork).
     pub asked: HashMap<(String, String), Asked>,
     /// What the open fork looked like when its review was read.
@@ -1544,6 +1546,7 @@ impl Shell {
             diff_anchor: Rc::default(),
             wide_diff: false,
             wrap_diff: false,
+            diff_sideways: Default::default(),
             review_sent: HashMap::new(),
             review_rounds: HashMap::new(),
             round: None,
@@ -15928,6 +15931,22 @@ fn wheel_begins(event: &gpui::ScrollEvent) {
         w.owner = 0;
     }
     WHEEL.set(Some(w));
+}
+
+/// The wheel rule for an area that keeps its own place instead of a `Scroll`: one file of a diff
+/// scrolled sideways, or the list it is in. `me` names the area and is not 0; `can` says the area
+/// could move the way the wheel turns. True while the area has the gesture.
+pub fn wheel_owner(me: usize, can: bool, at: gpui::Point<Pixels>) -> bool {
+    let Some(mut w) = WHEEL.get() else { return can };
+    if w.owner == 0 && can {
+        w.owner = me;
+    }
+    if w.owner != me {
+        return false;
+    }
+    (w.last, w.at) = (std::time::Instant::now(), at);
+    WHEEL.set(Some(w));
+    true
 }
 
 /// Keep the displayed snapshot fixed while inspecting output. The live buffer

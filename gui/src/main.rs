@@ -2070,8 +2070,10 @@ fn main() {
                 if kind == "wheel" {
                     let mut at = at.split('x').map(|n| n.parse::<f32>().ok());
                     let (Some(Some(x)), Some(Some(y)), Some(Some(dy))) = (at.next(), at.next(), at.next()) else { continue };
+                    // An optional fourth number turns the wheel sideways as well.
+                    let dx = at.next().flatten().unwrap_or(0.);
                     let _ = cx.update_window(any, |_, window, cx| {
-                        let delta = gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(dy)));
+                        let delta = gpui::ScrollDelta::Pixels(gpui::point(gpui::px(dx), gpui::px(dy)));
                         let position = gpui::point(gpui::px(x), gpui::px(y));
                         window.dispatch_event(gpui::PlatformInput::Scroll(gpui::ScrollEvent { position, delta, ..Default::default() }), cx);
                         // A frame at the new place, so a click after it finds what is drawn there now.

@@ -519,8 +519,9 @@ The Review page follows work from a fork to the remote:
      filter it, and choose a file to go to it. The arrow beside the count, or cmd-shift-u,
      advances to the next unviewed file, then the next outstanding comment. Mark files **Viewed** and send the review separately.
      The wrap button beside **Auto review** wraps long lines onto more rows, so every
-     character can be read; the window remembers the choice. With wrap off, a line wider than
-     the pane ends in an ellipsis and shows in full on hover, in every diff.
+     character can be read; the window remembers the choice. With wrap off, a sideways scroll
+     over a file moves its code while the line numbers and the file's header stay, and a
+     scrollbar at the file's bottom edge shows when one of its lines is wider than the pane.
      When the fork has edits, switch between **Committed** and **Uncommitted**.
      **Review fork edits** opens the fork’s uncommitted files. Stage files or
      hunks and commit directly to the fork. The review refreshes after the commit.
@@ -1140,7 +1141,7 @@ name files in that folder in the project conversation, with one file missing; `h
 `click=` then rest on or press a tag.
 The pointer and key steps in `COOP_GUI_TASKS` run in their order, in window points:
 `hover=<x>x<y>` (rests there first, and again in its place after earlier steps), `click=<x>x<y>` (also `right-click=`, `cmd-click=`, `shift-click=`),
-`wheel=<x>x<y>x<dy>`, `type=<text>` and `key=<name>`. `key=` presses and releases one key:
+`wheel=<x>x<y>x<dy>` (or `wheel=<x>x<y>x<dy>x<dx>`, which also turns it sideways), `type=<text>` and `key=<name>`. `key=` presses and releases one key:
 `tab`, `shift-tab`, `escape`, `enter`, `up`, `down` or `settings` (presses Command-comma, which opens Settings), or a
 daily shortcut: `cmd-n`, `cmd-shift-n`, `cmd-f`, `cmd-r`, `cmd-w`, `cmd-/` or `cmd-enter`. After `settings`, `updates=off`, `checks` or `on`
 stands in for the updater the demo lacks, so the sheet shows its update options in that state. A `key=tab` after a click shows that

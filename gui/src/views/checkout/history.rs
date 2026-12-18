@@ -402,7 +402,7 @@ fn detail(open: &Expanded, i: usize, cx: &mut Context<Shell>) -> AnyElement {
         Some(Ok(diff)) if diff.rows.is_empty() => "No text changes",
         Some(Ok(diff)) => {
             let line = review::CheckoutLine { staged: false, can_comment: false, tools: None };
-            return review::diff_row(i - lines.start, &diff.rows, false, false, true, None, Some(line));
+            return review::diff_row(i - lines.start, &diff.rows, false, false, true, None, Some(line), None);
         }
     };
     div().w_full().px(px(36.)).py(px(10.)).text_color(theme::muted()).text_size(px(12.)).child(note.to_owned()).into_any_element()

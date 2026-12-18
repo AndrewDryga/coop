@@ -1708,6 +1708,33 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         "widening and stepping to the next file leaves viewed marks alone",
         advanced && window.update(cx, |s, _, _| !s.wide_diff).unwrap_or(false),
     );
+    // With wrap off, a sideways wheel over the first file's code moves only that file's code, and
+    // an up-down one still moves the list.
+    scroll_diff(cx, 420., 4000.);
+    let wheel_at = |cx: &mut gpui::AsyncApp, by: (f32, f32)| {
+        send(
+            cx,
+            vec![PlatformInput::Scroll(gpui::ScrollEvent {
+                position: point(px(900.), px(600.)),
+                delta: gpui::ScrollDelta::Pixels(point(px(by.0), px(by.1))),
+                modifiers: Modifiers::default(),
+                touch_phase: gpui::TouchPhase::Moved,
+                source: Default::default(),
+            })],
+        );
+        send(cx, vec![]);
+        window.update(cx, |s, _, _| (s.diff_sideways.moved(), s.diff_rows.logical_scroll_top().item_ix)).unwrap_or_default()
+    };
+    let top = window.update(cx, |s, _, _| s.diff_rows.logical_scroll_top().item_ix).unwrap_or_default();
+    let (moved, after_sideways) = wheel_at(cx, (-120., 0.));
+    snap(cx, "diff-sideways");
+    // A new gesture: the wheel rule ends the sideways one after a pause.
+    cx.background_executor().timer(Duration::from_millis(450)).await;
+    let (_, after_down) = wheel_at(cx, (0., -150.));
+    check(
+        "a sideways wheel scrolls one file's long lines and an up-down wheel still scrolls the diff",
+        moved && after_sideways == top && after_down > top,
+    );
 
     // Land a fork: run its checks, merge it with the two-press confirm, then
     // sign what another project's loop left unsigned.

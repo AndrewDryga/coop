@@ -659,7 +659,14 @@ fn heading(shell: &Shell, p: usize, cx: &mut Context<Shell>) -> AnyElement {
         .into_any_element()
 }
 
-fn line(shell: &mut Shell, row: usize, first: usize, positions: &review::FilePositions, cx: &mut Context<Shell>) -> AnyElement {
+fn line(
+    shell: &mut Shell,
+    row: usize,
+    first: usize,
+    positions: &review::FilePositions,
+    window: &gpui::Window,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
     let Some(r) = &shell.checkout else { return div().into_any_element() };
     let Some((i, local)) = r.feed.locate(row) else { return div().into_any_element() };
     if local == 0 {
@@ -685,7 +692,10 @@ fn line(shell: &mut Shell, row: usize, first: usize, positions: &review::FilePos
     let can_comment = r.fork.is_none() && !r.loading && !shell.checkout_writing && !preview.failed;
     let line = review::CheckoutLine { staged, can_comment, tools: controls };
     let marked = r.comments.marked(i, &r.snapshot.files[i].path, preview, n);
-    let content = review::diff_row(n, &preview.diff.rows, marked, false, shell.wrap_diff, None, Some(line));
+    let path = &r.snapshot.files[i].path;
+    let rows = &preview.diff.rows;
+    let shift = shell.diff_sideways.shift("checkout", path, rows, 0..rows.len(), n, window);
+    let content = review::diff_row(n, rows, marked, false, shell.wrap_diff, None, Some(line), Some(shift));
     // The hunk's header rows were taken out of the rows, which selection and comments count by;
     // the header is drawn above the hunk's first row instead.
     let content = match preview.hunks.iter().find(|h| h.start == n) {
@@ -717,7 +727,7 @@ pub(super) fn pane(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div {
     let pinned = review::pinned_files(positions.clone(), state.clone(), r.feed.headers.clone(), heading, cx);
     let first = state.logical_scroll_top().item_ix;
     pane.child(
-        list(state.clone(), cx.processor(move |this: &mut Shell, row: usize, _, cx| line(this, row, first, &positions, cx))).size_full(),
+        list(state.clone(), cx.processor(move |this: &mut Shell, row: usize, window, cx| line(this, row, first, &positions, window, cx))).size_full(),
     )
     .child(pinned)
     .child(shell.scroll("checkout-diff").list_bar(&state, move || drag.set(None)))

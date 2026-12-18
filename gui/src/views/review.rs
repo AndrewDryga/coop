@@ -5,13 +5,16 @@
 pub(crate) mod actions;
 mod uncommit;
 
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::SystemTime;
 
 use gpui::{
-    AnyElement, Context, Div, Focusable, FontWeight, Hsla, IntoElement, ListOffset, SharedString, Stateful, div, list, prelude::*, px,
+    AnyElement, Context, Div, Focusable, FontWeight, Hsla, IntoElement, ListOffset, Pixels, SharedString, Stateful, div, list, prelude::*, px,
     relative, uniform_list,
 };
 
@@ -446,6 +449,151 @@ pub(super) fn row_frame(id: impl Into<gpui::ElementId>, wrap: bool) -> Stateful<
     if wrap { base.min_h(px(ROW)).items_start().line_height(px(ROW)) } else { base.h(px(ROW)).items_center().whitespace_nowrap() }
 }
 
+/// How far each file of a diff is scrolled sideways while long lines stay on one row, by the diff
+/// it is in and its path, and each file's widest line, kept for each copy of a diff's rows.
+#[derive(Clone, Default)]
+pub struct Sideways(Rc<RefCell<SidewaysState>>);
+
+#[derive(Default)]
+struct SidewaysState {
+    files: HashMap<String, Side>,
+    /// By the rows' address and the file's first row: its widest line in letters and its last code row.
+    widest: HashMap<(usize, usize), (usize, usize)>,
+    /// One letter of the code font.
+    em: Pixels,
+}
+
+#[derive(Default)]
+struct Side {
+    at: Pixels,
+    /// The code column's width when it was last drawn.
+    view: Pixels,
+    grab: Rc<Cell<Option<(Pixels, Pixels)>>>,
+}
+
+/// One row's file in a diff whose long lines stay on one row.
+pub(super) struct Shift {
+    store: Sideways,
+    key: String,
+    /// The file's widest line.
+    wide: Pixels,
+    /// The file's last code row, which carries its scrollbar.
+    last: bool,
+}
+
+impl Sideways {
+    /// The place of the file that holds row `ix`, in `surface` (the diff it is drawn in).
+    pub(super) fn shift(
+        &self,
+        surface: &str,
+        path: &str,
+        rows: &Arc<Vec<DiffRow>>,
+        span: std::ops::Range<usize>,
+        ix: usize,
+        window: &gpui::Window,
+    ) -> Shift {
+        let mut s = self.0.borrow_mut();
+        if s.em == px(0.) {
+            let text = window.text_system();
+            s.em = text.advance(text.resolve_font(&gpui::font(MONO)), px(12.), 'm').map_or(px(7.2), |size| size.width);
+        }
+        let em = s.em;
+        if s.widest.len() > 512 {
+            s.widest.clear();
+        }
+        let (letters, last) = *s.widest.entry((Arc::as_ptr(rows) as usize, span.start)).or_insert_with(|| {
+            let code = |r: &&DiffRow| matches!(r.kind, RowKind::Add | RowKind::Del | RowKind::Context);
+            let file = &rows[span.clone()];
+            let widest = file.iter().filter(code).map(|r| r.text.chars().count()).max().unwrap_or(0);
+            let last = file.iter().rposition(|r| code(&r)).map_or(usize::MAX, |k| span.start + k);
+            (widest, last)
+        });
+        Shift { store: self.clone(), key: format!("{surface}\n{path}"), wide: em * letters as f32, last: ix == last }
+    }
+
+    /// How far the file under `key` is scrolled, and how far it can be, as it was last drawn.
+    fn place(&self, key: &str, wide: Pixels) -> (Pixels, Pixels) {
+        let s = self.0.borrow();
+        let side = s.files.get(key);
+        let max = side.map_or(px(0.), |f| if f.view > px(0.) { (wide - f.view).max(px(0.)) } else { px(0.) });
+        (side.map_or(px(0.), |f| f.at).clamp(px(0.), max), max)
+    }
+
+    /// Any file scrolled sideways, for the self-test.
+    pub fn moved(&self) -> bool {
+        self.0.borrow().files.values().any(|f| f.at > px(0.))
+    }
+
+    /// Takes a wheel event over a file's code: a sideways turn moves that file while it can,
+    /// an up-down one belongs to the list, and either keeps the gesture to its end.
+    fn wheel(&self, key: &str, wide: Pixels, event: &gpui::ScrollEvent, line: Pixels) -> bool {
+        let d = event.delta.pixel_delta(line);
+        if d.x.abs() <= d.y.abs() {
+            // The list around the files: its address, which no file's name can be.
+            wheel_owner(Rc::as_ptr(&self.0) as usize, true, event.position);
+            return false;
+        }
+        let (at, max) = self.place(key, wide);
+        let can = (d.x > px(0.) && at > px(0.5)) || (d.x < px(0.) && at < max - px(0.5));
+        let mut hasher = DefaultHasher::new();
+        key.hash(&mut hasher);
+        if !wheel_owner(hasher.finish() as usize | 1, can, event.position) {
+            return false;
+        }
+        if let Some(side) = self.0.borrow_mut().files.get_mut(key) {
+            side.at = (at - d.x).clamp(px(0.), max);
+        }
+        true
+    }
+}
+
+/// A code cell that scrolls sideways with its file: the whole line, moved left by the file's place,
+/// and on the file's last code row the shared scrollbar while a line is wider than the column.
+fn shifted_code(shift: Shift, text: String, color: Hsla) -> Div {
+    let Shift { store, key, wide, last } = shift;
+    let (at, max) = store.place(&key, wide);
+    let view = Rc::new(Cell::new(gpui::Bounds::<Pixels>::default()));
+    let (seen, measured) = (view.clone(), store.clone());
+    let record = key.clone();
+    let cell = div()
+        .flex_1()
+        .min_w_0()
+        .h_full()
+        .relative()
+        .flex()
+        .items_center()
+        .overflow_hidden()
+        .text_color(color)
+        .child(div().flex_none().relative().left(-at).child(text))
+        .child(
+            gpui::canvas(
+                move |bounds, _, _| {
+                    seen.set(bounds);
+                    measured.0.borrow_mut().files.entry(record).or_default().view = bounds.size.width;
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full(),
+        );
+    if !last || max <= px(2.) {
+        return cell;
+    }
+    let grab = store.0.borrow_mut().files.entry(key.clone()).or_default().grab.clone();
+    cell.child(axis_scrollbar(
+        true,
+        move || Track { view: view.get(), max, at },
+        move |to| {
+            if let Some(side) = store.0.borrow_mut().files.get_mut(&key) {
+                side.at = to;
+            }
+        },
+        grab,
+    ))
+}
+
 /// A marked line is selected for a comment. `wrap` lets a long
 /// line take more rows, each as tall as a short line, so every character can be read.
 pub(super) fn diff_row(
@@ -456,8 +604,12 @@ pub(super) fn diff_row(
     wrap: bool,
     cx: Option<&mut Context<Shell>>,
     checkout: Option<CheckoutLine>,
+    shift: Option<Shift>,
 ) -> AnyElement {
     let row = &rows[ix];
+    // With wrap off, a long code line scrolls sideways with its file where the caller keeps the
+    // file's place; elsewhere it ends in an ellipsis and shows in full on hover.
+    let shift = shift.filter(|_| !wrap);
     let local = checkout.is_some();
     let staged = checkout.as_ref().is_some_and(|line| line.staged);
     let can_comment = cx.is_some() || checkout.as_ref().is_some_and(|line| line.can_comment);
@@ -476,7 +628,7 @@ pub(super) fn diff_row(
         if wrap { base.min_h(px(ROW)).items_start().line_height(px(ROW)) } else { base.h(px(ROW)).items_center().whitespace_nowrap() };
     match row.kind {
         RowKind::File => div().into_any_element(),
-        // With wrap off, a line wider than the pane ends in an ellipsis and shows in full on hover.
+        // With wrap off, a hunk or note wider than the pane ends in an ellipsis and shows in full on hover.
         RowKind::Hunk => hunk_row(base.id(("hunk", ix)), &row.text, wrap).into_any_element(),
         RowKind::Note => base
             .px(px(14.))
@@ -493,6 +645,14 @@ pub(super) fn diff_row(
             base.id(("line", ix))
                 .group("line")
                 .relative()
+                .when_some(shift.as_ref().map(|f| (f.store.clone(), f.key.clone(), f.wide)), |d, (store, key, wide)| {
+                    d.on_scroll(move |event, window, cx| {
+                        if store.wheel(&key, wide, event, window.line_height()) {
+                            cx.stop_propagation();
+                            window.refresh();
+                        }
+                    })
+                })
                 .bg(if marked { alpha(theme::amber(), 0.16) } else { bg })
                 .when(local && matches!(kind, RowKind::Add | RowKind::Del), |d| {
                     let tint = if kind == RowKind::Add { theme::success() } else { theme::danger() };
@@ -571,7 +731,10 @@ pub(super) fn diff_row(
                         .text_color(if kind == RowKind::Add { theme::success() } else { theme::danger() })
                         .child(sign),
                 )
-                .child(div().flex_1().min_w_0().text_color(color).clipped_when(!wrap, row.text.clone()))
+                .child(match shift {
+                    Some(shift) => shifted_code(shift, row.text.clone(), color),
+                    None => div().flex_1().min_w_0().text_color(color).clipped_when(!wrap, row.text.clone()),
+                })
                 // Keep the floating controls inside the tint. The label gets
                 // the remaining width, so clipped code still has its tooltip.
                 .children(checkout.and_then(|line| line.tools))
@@ -1166,6 +1329,7 @@ fn diff_list(shell: &Shell, rows: Arc<Vec<DiffRow>>, project: &str, editor: Opti
     let drag = shell.diff_anchor.clone();
     let project = project.to_string();
     let header_rows = rows.clone();
+    let spans = files.clone();
     let positions = FilePositions::default();
     let titles = pinned_files(
         positions.clone(),
@@ -1203,7 +1367,8 @@ fn diff_list(shell: &Shell, rows: Arc<Vec<DiffRow>>, project: &str, editor: Opti
                     Some(Item::Row(row)) => {
                         let cursor = this.diff_focus.is_focused(window) && this.line_cursor() == Some(*row);
                         let marked = this.marked_rows().is_some_and(|(first, last)| first <= *row && *row <= last);
-                        diff_row(*row, &rows, marked, cursor, this.wrap_diff, Some(cx), None)
+                        let shift = file_of(&spans, *row).map(|f| this.diff_sideways.shift("diff", &f.path, &rows, f.row..f.end, *row, window));
+                        diff_row(*row, &rows, marked, cursor, this.wrap_diff, Some(cx), None, shift)
                     }
                     Some(Item::Note(c)) => note_row(this, *c, &comments[*c], cx),
                     Some(Item::Field) => field_row(this, cx),
@@ -1216,6 +1381,11 @@ fn diff_list(shell: &Shell, rows: Arc<Vec<DiffRow>>, project: &str, editor: Opti
         .child(titles)
         .child(shell.scroll("diff").list_bar(&state, move || drag.set(None)));
     div().flex_1().min_h_0().flex().flex_col().child(focused)
+}
+
+/// The file that holds row `row` of a diff.
+fn file_of(files: &[FileSpan], row: usize) -> Option<&FileSpan> {
+    files.get(files.partition_point(|f| f.row <= row).checked_sub(1)?)
 }
 
 /// Where a file's header is in the diff as it is now.
@@ -3813,6 +3983,7 @@ fn fork_commits(shell: &Shell, project: &Project, fork: &Fork, r: &ForkReview, c
         cx,
     );
     let wrap = shell.wrap_diff;
+    let (files, sideways) = (diff.spans.clone(), shell.diff_sideways.clone());
     pane.child(
         div()
             .relative()
@@ -3820,11 +3991,12 @@ fn fork_commits(shell: &Shell, project: &Project, fork: &Fork, r: &ForkReview, c
             .min_h_0()
             .overflow_hidden()
             .child(
-                list(c.state.clone(), move |i, _, _| {
+                list(c.state.clone(), move |i, window, _| {
                     if rows[i].kind == RowKind::File {
                         positions.placeholder(i)
                     } else {
-                        diff_row(i, &rows, false, false, wrap, None, None)
+                        let shift = file_of(&files, i).map(|f| sideways.shift("commit", &f.path, &rows, f.row..f.end, i, window));
+                        diff_row(i, &rows, false, false, wrap, None, None, shift)
                     }
                 })
                 .size_full(),
@@ -5232,6 +5404,33 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
 mod shipped_tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn a_sideways_wheel_moves_one_file_within_its_widest_line() {
+        let store = Sideways::default();
+        let wheel = |key: &str, dx: f32, dy: f32| {
+            let event = gpui::ScrollEvent { delta: gpui::ScrollDelta::Pixels(gpui::point(px(dx), px(dy))), ..Default::default() };
+            store.wheel(key, px(500.), &event, px(20.))
+        };
+        // Not drawn yet: nothing to move, so the list keeps the event.
+        assert!(!wheel("diff\na.rs", -50., 0.));
+        store.0.borrow_mut().files.entry("diff\na.rs".into()).or_default().view = px(400.);
+        assert!(wheel("diff\na.rs", -60., 5.));
+        assert_eq!(store.place("diff\na.rs", px(500.)), (px(60.), px(100.)));
+        // An up-down turn belongs to the list, and the file stops at its widest line.
+        assert!(!wheel("diff\na.rs", 0., -40.));
+        assert!(wheel("diff\na.rs", -400., 0.));
+        assert_eq!(store.place("diff\na.rs", px(500.)).0, px(100.));
+        assert_eq!(store.place("diff\nb.rs", px(500.)).0, px(0.));
+        let files = file_spans(&[
+            DiffRow { kind: RowKind::File, text: "a".into(), old: None, new: None, counts: (0, 0) },
+            DiffRow { kind: RowKind::Add, text: "x".into(), old: None, new: Some(1), counts: (0, 0) },
+            DiffRow { kind: RowKind::File, text: "b".into(), old: None, new: None, counts: (0, 0) },
+            DiffRow { kind: RowKind::Add, text: "y".into(), old: None, new: Some(1), counts: (0, 0) },
+        ]);
+        assert_eq!(file_of(&files, 1).map(|f| f.path.as_str()), Some("a"));
+        assert_eq!(file_of(&files, 3).map(|f| f.path.as_str()), Some("b"));
+    }
 
     #[test]
     fn every_fork_standing_has_a_rank_and_decisions_sort_first() {
