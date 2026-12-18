@@ -31,7 +31,14 @@ type NetworkSettings struct {
 	Proposed *project.Project `json:"-"`
 }
 
-var errSettingsChanged = errors.New("project settings changed since the preview. Review the project again")
+// The refusals a person can meet in coop net settings. The command shows each with its own headline
+// and next step, so the text here only names the cause.
+var (
+	ErrSettingsChanged   = errors.New("project settings changed since the preview")
+	ErrServicesOff       = errors.New("project services are off")
+	ErrRulesNeedFiltered = errors.New("only filtered access uses host rules")
+	ErrNetworkLayout     = errors.New("could not safely edit the network settings in .agent/project.yaml")
+)
 
 // ProjectNetworkSettings reads the current settings when mode is empty, previews
 // a choice otherwise, and writes only a choice whose preview digest matches.
@@ -83,13 +90,13 @@ func ProjectNetworkSettings(repo string, inherited func() (egress.Mode, error), 
 	plan.Mode, plan.Services = mode.Word(), services
 	if rule != nil {
 		if current != egress.Filtered || mode != current || services != on {
-			return plan, errors.New("only filtered access uses host rules")
+			return plan, ErrRulesNeedFiltered
 		}
 		// This command never adds a service rule while the file says network: false. Whether a
 		// service starts is decided by the approval, which shows every service rule and pins its
 		// definition.
 		if rule.To.Service != "" && b.Network != nil && !*b.Network {
-			return plan, errors.New("project services are off. Turn them on before adding a rule for a service")
+			return plan, ErrServicesOff
 		}
 		// A second rule would not narrow what the approval grants: it takes the file's rules whole.
 		// So the edit is skipped, and every rule that covers the request is named, because those
@@ -116,7 +123,7 @@ func ProjectNetworkSettings(repo string, inherited func() (egress.Mode, error), 
 	}
 	if current == mode && on == services && rule == nil {
 		if digest != "" {
-			return plan, errSettingsChanged
+			return plan, ErrSettingsChanged
 		}
 		return plan, nil
 	}
@@ -158,7 +165,7 @@ func ProjectNetworkSettings(repo string, inherited func() (egress.Mode, error), 
 		return plan, nil
 	}
 	if digest != plan.Digest {
-		return plan, errSettingsChanged
+		return plan, ErrSettingsChanged
 	}
 	if !present {
 		created, err := writeNewRepoFile(path, filepath.Join(path, project.File), next, 0644, writeAndSync)
@@ -166,7 +173,7 @@ func ProjectNetworkSettings(repo string, inherited func() (egress.Mode, error), 
 			return plan, err
 		}
 		if !created {
-			return plan, errSettingsChanged
+			return plan, ErrSettingsChanged
 		}
 		return plan, nil
 	}
@@ -180,11 +187,11 @@ func ProjectNetworkSettings(repo string, inherited func() (egress.Mode, error), 
 		return plan, err
 	}
 	if !exists {
-		return plan, errSettingsChanged
+		return plan, ErrSettingsChanged
 	}
 	defer now.dir.Close()
 	if !os.SameFile(before.info, now.info) || !bytes.Equal(before.data, now.data) {
-		return plan, errSettingsChanged
+		return plan, ErrSettingsChanged
 	}
 	if err := before.dir.Rename(tmp, before.name); err != nil {
 		return plan, fmt.Errorf("replace %s: %w", project.File, err)
@@ -192,19 +199,17 @@ func ProjectNetworkSettings(repo string, inherited func() (egress.Mode, error), 
 	return plan, nil
 }
 
-var errNetworkLayout = errors.New("could not safely edit the network settings in .agent/project.yaml. Review the file in your editor")
-
 // Keep comments, spacing and unrelated configuration in the project's own
 // format. Use YAML positions rather than matching keys in comments or scripts.
 func editNetworkYAML(data []byte, want *project.Project, remove bool, rule *egress.Rule) ([]byte, error) {
 	// yaml.v3 counts these as newlines too. Do not use such line numbers
 	// as indexes into an LF-delimited document.
 	if strings.ContainsAny(strings.ReplaceAll(string(data), "\r\n", ""), "\r\u0085\u2028\u2029") {
-		return nil, errNetworkLayout
+		return nil, ErrNetworkLayout
 	}
 	var doc yaml.Node
 	if err := yaml.Unmarshal(data, &doc); err != nil {
-		return nil, errNetworkLayout
+		return nil, ErrNetworkLayout
 	}
 	lines := strings.Split(string(data), "\n")
 	var box *yaml.Node
@@ -215,7 +220,7 @@ func editNetworkYAML(data []byte, want *project.Project, remove bool, rule *egre
 	if len(doc.Content) > 0 {
 		root := doc.Content[0]
 		if root.Kind != yaml.MappingNode || root.Style&yaml.FlowStyle != 0 {
-			return nil, errNetworkLayout
+			return nil, ErrNetworkLayout
 		}
 		for i := 0; i < len(root.Content); i += 2 {
 			if root.Content[i].Value == "box" {
@@ -229,7 +234,7 @@ func editNetworkYAML(data []byte, want *project.Project, remove bool, rule *egre
 		add = append(add, "box:")
 		box = &yaml.Node{Kind: yaml.MappingNode}
 	} else if box.Kind != yaml.MappingNode {
-		return nil, errNetworkLayout
+		return nil, ErrNetworkLayout
 	} else if len(box.Content) > 0 {
 		indent = strings.Repeat(" ", box.Content[0].Column-1)
 	}
@@ -262,11 +267,11 @@ func editNetworkYAML(data []byte, want *project.Project, remove bool, rule *egre
 			*val = yaml.Node{Kind: yaml.ScalarNode, Value: field.value}
 		} else {
 			if val.Kind != yaml.ScalarNode || val.Line < 1 {
-				return nil, errNetworkLayout
+				return nil, ErrNetworkLayout
 			}
 			line := lines[val.Line-1]
 			if val.Column-1 > len(line) {
-				return nil, errNetworkLayout
+				return nil, ErrNetworkLayout
 			}
 			suffix := ""
 			if val.LineComment != "" {
@@ -292,7 +297,7 @@ func editNetworkYAML(data []byte, want *project.Project, remove bool, rule *egre
 			box.Content = append(box.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: "egress_rules"}, list)
 		}
 		if list.Kind != yaml.SequenceNode {
-			return nil, errNetworkLayout
+			return nil, ErrNetworkLayout
 		}
 		switch {
 		case flow:
@@ -301,7 +306,7 @@ func editNetworkYAML(data []byte, want *project.Project, remove bool, rule *egre
 			list.Content = append(list.Content, &item)
 			raw, err := yaml.Marshal(list)
 			if err != nil {
-				return nil, errNetworkLayout
+				return nil, ErrNetworkLayout
 			}
 			lines[list.Line-1] = indent + "egress_rules: " + strings.TrimSpace(string(raw))
 		default:
@@ -314,7 +319,7 @@ func editNetworkYAML(data []byte, want *project.Project, remove bool, rule *egre
 			}
 			raw, err := yaml.Marshal(&item)
 			if err != nil {
-				return nil, errNetworkLayout
+				return nil, ErrNetworkLayout
 			}
 			add = append(add, pad+"- "+strings.TrimSpace(string(raw)))
 		}
@@ -327,13 +332,13 @@ func editNetworkYAML(data []byte, want *project.Project, remove bool, rule *egre
 				continue
 			}
 			if v.Kind != yaml.SequenceNode {
-				return nil, errNetworkLayout
+				return nil, ErrNetworkLayout
 			}
 			var kept []*yaml.Node
 			for _, item := range v.Content {
 				var rule egress.Rule
 				if err := item.Decode(&rule); err != nil {
-					return nil, errNetworkLayout
+					return nil, ErrNetworkLayout
 				}
 				if len(want.Box.EgressRules) > 0 && rule.To.Service == "" {
 					kept = append(kept, item)
@@ -356,7 +361,7 @@ func editNetworkYAML(data []byte, want *project.Project, remove bool, rule *egre
 			} else if !flow && v.Style&yaml.FlowStyle != 0 {
 				raw, err := yaml.Marshal(v)
 				if err != nil {
-					return nil, errNetworkLayout
+					return nil, ErrNetworkLayout
 				}
 				lines[k.Line-1] = indent + "egress_rules: " + strings.TrimSpace(string(raw))
 			}
@@ -366,7 +371,7 @@ func editNetworkYAML(data []byte, want *project.Project, remove bool, rule *egre
 	if flow {
 		raw, err := yaml.Marshal(box)
 		if err != nil {
-			return nil, errNetworkLayout
+			return nil, ErrNetworkLayout
 		}
 		lines[at-1] = "box: " + strings.TrimSpace(string(raw))
 	}
@@ -389,7 +394,7 @@ func editNetworkYAML(data []byte, want *project.Project, remove bool, rule *egre
 	next := []byte(text)
 	got, err := project.Parse(next)
 	if err != nil || !reflect.DeepEqual(got, want) || len(next) > maxReadBytes {
-		return nil, errNetworkLayout
+		return nil, ErrNetworkLayout
 	}
 	return next, nil
 }

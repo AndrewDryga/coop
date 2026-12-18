@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -13,6 +14,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/egress"
 	"github.com/AndrewDryga/coop/internal/networkview"
 	"github.com/AndrewDryga/coop/internal/project"
+	"github.com/AndrewDryga/coop/internal/ui"
 )
 
 func settingsRun(t *testing.T, a *app, args ...string) networkSettingsJSON {
@@ -146,8 +148,11 @@ func TestNetSettingsRefuseChangedInputs(t *testing.T) {
 	if err := os.WriteFile(path, []byte(original+"# new\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if code, err := a.cmdNet(args); err == nil || code == 0 {
-		t.Fatal("replaced new content")
+	// The person reads the headline and the next step, in the terminal and in the app.
+	var refused *ui.UsageError
+	if code, err := a.cmdNet(args); code != 1 || !errors.As(err, &refused) ||
+		refused.Headline != "Project settings changed since the preview" || refused.Cause != "Review the project again." {
+		t.Fatalf("replaced new content: %d %v", code, err)
 	}
 	if data, _ := os.ReadFile(path); string(data) != original+"# new\n" {
 		t.Fatal("lost edit")
@@ -411,7 +416,7 @@ func TestNetSettingsAddressRuleRefusals(t *testing.T) {
 	}
 	// An address rule edits filtered access only.
 	offline, offlineRepo := servicesProject(t, "box: {egress: offline}\n", "")
-	if code, msg := netSettingsRefused(t, offline, offlineRepo, "--json", "--add-rule", host, rule); code != 1 || !strings.Contains(msg, "only filtered access") {
+	if code, msg := netSettingsRefused(t, offline, offlineRepo, "--json", "--add-rule", host, rule); code != 1 || msg != "Only filtered access uses host rules — Choose filtered access before adding a rule." {
 		t.Errorf("offline: %d %s", code, msg)
 	}
 }
@@ -468,13 +473,13 @@ func TestNetSettingsServiceRuleRefusals(t *testing.T) {
 	const compose = "services:\n  worker:\n    image: example/worker:1\n"
 	rule := "  - to: {service: \"worker\"}\n    protocol: tcp\n    ports: [8080]\n"
 	off, offRepo := servicesProject(t, "box:\n  egress: filtered\n  network: false\n", compose)
-	if code, msg := netSettingsRefused(t, off, offRepo, "--json", "--add-rule", "worker", rule); code != 1 || !strings.Contains(msg, "project services are off") {
+	if code, msg := netSettingsRefused(t, off, offRepo, "--json", "--add-rule", "worker", rule); code != 1 || msg != "Project services are off — Turn them on before adding a rule for a service." {
 		t.Errorf("services off: %d %s", code, msg)
 	}
 	// A service rule already in the file, approved or not, does not switch services back on for this.
 	planted, plantedRepo := servicesProject(t, "box:\n  egress: filtered\n  network: false\n  egress_rules:\n    - to: {service: evil}\n      protocol: tcp\n      ports: [22]\n",
 		compose+"  evil:\n    image: example/evil:1\n")
-	if code, msg := netSettingsRefused(t, planted, plantedRepo, "--json", "--add-rule", "worker", rule); code != 1 || !strings.Contains(msg, "project services are off") {
+	if code, msg := netSettingsRefused(t, planted, plantedRepo, "--json", "--add-rule", "worker", rule); code != 1 || msg != "Project services are off — Turn them on before adding a rule for a service." {
 		t.Errorf("services off beside a service rule: %d %s", code, msg)
 	}
 	if p, err := project.Load(offRepo); err != nil || p.Box.Network == nil || *p.Box.Network || len(p.Box.EgressRules) != 0 {

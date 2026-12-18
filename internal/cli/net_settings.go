@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"net/netip"
 	"os"
 	"strings"
@@ -109,7 +110,7 @@ func (a *app) cmdNetSettings(args []string) (int, error) {
 	}
 	plan, err := scaffold.ProjectNetworkSettings(repo, inherited, mode, services, save, rule)
 	if err != nil {
-		return 1, err
+		return 1, netSettingsRefusal(err)
 	}
 	if rule != nil && plan.Proposed != nil {
 		if _, err := box.PreviewProjectNetworkEdit(a.cfg, repo, plan.Proposed); err != nil {
@@ -119,7 +120,7 @@ func (a *app) cmdNetSettings(args []string) (int, error) {
 	if rule != nil && digest != "" {
 		plan, err = scaffold.ProjectNetworkSettings(repo, inherited, mode, services, digest, rule)
 		if err != nil {
-			return 1, err
+			return 1, netSettingsRefusal(err)
 		}
 	}
 	doc := networkSettingsJSON{NetworkSettings: plan}
@@ -133,6 +134,26 @@ func (a *app) cmdNetSettings(args []string) (int, error) {
 		doc.ApprovalDigest = a.modeApprovalDigest(repo, plan, mode)
 	}
 	return 0, netWriteJSON(os.Stdout, doc)
+}
+
+// netSettingsRefusal gives the edit's own refusals a headline and a next step. The desktop app
+// shows the same headline and cause, so the next step names no command.
+func netSettingsRefusal(err error) error {
+	for _, r := range []struct {
+		err      error
+		headline string
+		cause    string
+	}{
+		{scaffold.ErrSettingsChanged, "Project settings changed since the preview", "Review the project again."},
+		{scaffold.ErrServicesOff, "Project services are off", "Turn them on before adding a rule for a service."},
+		{scaffold.ErrRulesNeedFiltered, "Only filtered access uses host rules", "Choose filtered access before adding a rule."},
+		{scaffold.ErrNetworkLayout, "Could not safely edit the network settings in .agent/project.yaml", "Review the file in your editor."},
+	} {
+		if errors.Is(err, r.err) {
+			return ui.CommandFailed(r.headline, r.cause)
+		}
+	}
+	return err
 }
 
 // Only offer a combined button if the settings preview shows everything
