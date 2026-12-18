@@ -1667,7 +1667,9 @@ impl Shell {
                     Err(why) => {
                         s.tool_versions_preview = None;
                         s.tool_versions_error = Some(why.clone());
-                        this.say(why, cx);
+                        // A failure toast as well: if the commit landed after all, replanning
+                        // drops the line whose notice holds the reason.
+                        this.warn(why, cx);
                         this.setup_replan(cx);
                     }
                 }

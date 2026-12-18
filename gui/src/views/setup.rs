@@ -542,18 +542,22 @@ fn files_row(s: &Setup, cx: &mut Context<Shell>) -> Part {
 /// The Project files line once Coop's files are written: set up, or not yet while some of them
 /// are not committed, which the part under it lists.
 fn set_up_part(plan: &setup::Plan, unchecked: bool) -> Part {
-    match set_up_words(plan.uncommitted.len(), unchecked) {
+    match set_up_words(plan.uncommitted.len(), unchecked, fork_box_waits(plan).as_deref()) {
         (true, words) => part(Mark::Done, words, Vec::new()),
         (false, words) => part(Mark::Todo, words, Vec::new()),
     }
 }
 
 /// Whether the project is set up, and the sentence that says so: not while setup files wait
-/// to be committed, nor while the last commit could not be read to know whether it holds them.
-fn set_up_words(uncommitted: usize, unchecked: bool) -> (bool, String) {
+/// to be committed, nor while the last commit could not be read to know whether it holds them,
+/// nor while a file a fork's box copies (`waits`, from `fork_box_waits`) is not committed.
+fn set_up_words(uncommitted: usize, unchecked: bool, waits: Option<&str>) -> (bool, String) {
     match uncommitted {
         0 if unchecked => (false, "Coop's files are written; the last commit could not be checked.".into()),
-        0 => (true, "Coop is set up in this project.".into()),
+        0 => match waits {
+            Some(file) => (false, format!("Coop's files are written; {file} is not committed yet.")),
+            None => (true, "Coop is set up in this project.".into()),
+        },
         1 => (false, "Coop's files are written; 1 is not committed yet.".into()),
         n => (false, format!("Coop's files are written; {n} are not committed yet.")),
     }
@@ -792,6 +796,17 @@ fn next_buttons(which: usize, next: &[setup::NextAction], s: &Setup, w: &World, 
         .collect()
 }
 
+/// How Coop's notice about a fork's box starts: "A fork's box cannot be built until <file> is committed".
+const FORK_BOX_WAITS: &str = "A fork's box cannot be built";
+
+/// The file a fork's box waits for, named by Coop's notice, while a set-up project's last commit
+/// lacks it (the line `fork_box_row` draws). None when nothing waits.
+fn fork_box_waits(plan: &setup::Plan) -> Option<String> {
+    let title = plan.notices.iter().map(|(title, _)| title).find(|title| plan.set_up() && title.starts_with(FORK_BOX_WAITS))?;
+    let file = title.split_once(" until ").and_then(|(_, rest)| rest.strip_suffix(" is committed")).filter(|f| !f.is_empty());
+    Some(file.unwrap_or("a file a fork's box needs").to_string())
+}
+
 /// The title of the notice when committing .tool-versions alone failed.
 const TOOL_VERSIONS_UNSAVED: &str = "Coop could not save the tool versions";
 
@@ -800,7 +815,7 @@ const TOOL_VERSIONS_UNSAVED: &str = "Coop could not save the tool versions";
 /// commits it; otherwise the words keep the command that commits it.
 fn fork_box_row(shell: &Shell, s: &Setup, w: &World, cx: &mut Context<Shell>) -> Option<Part> {
     let plan = s.plan.as_ref().filter(|p| p.set_up())?;
-    let (title, detail) = plan.notices.iter().find(|(title, _)| title.starts_with("A fork's box cannot be built"))?.clone();
+    let (title, detail) = plan.notices.iter().find(|(title, _)| title.starts_with(FORK_BOX_WAITS))?.clone();
     let offered = plan.uncommitted_tool_versions.is_some();
     // The command coop names is a button: the page's own commit, or Run the fix.
     let (said, command) = detail.split_once(" Commit it: ").unwrap_or((detail.as_str(), ""));
@@ -828,10 +843,10 @@ fn fork_box_row(shell: &Shell, s: &Setup, w: &World, cx: &mut Context<Shell>) ->
         }
         _ => Vec::new(),
     };
-    let line = part(Mark::Problem, detail, actions);
+    // A failed commit marks the line failed, as a failed commit of the setup files does.
     let line = match &s.tool_versions_error {
-        Some(why) => with_failure(line, TOOL_VERSIONS_UNSAVED, why.clone()),
-        None => line,
+        Some(why) => with_failure(part(Mark::Failed, detail, actions), TOOL_VERSIONS_UNSAVED, why.clone()),
+        None => part(Mark::Problem, detail, actions),
     };
     if s.tool_versions_preview.is_none() {
         return Some(line);
@@ -2006,11 +2021,15 @@ mod tests {
     /// keeps coop's reason as it came, with where to look when Git could not sign it.
     #[test]
     fn project_files_agree_with_their_commit() {
-        assert_eq!(set_up_words(0, false), (true, "Coop is set up in this project.".to_string()));
-        assert_eq!(set_up_words(1, false), (false, "Coop's files are written; 1 is not committed yet.".to_string()));
-        assert_eq!(set_up_words(5, false), (false, "Coop's files are written; 5 are not committed yet.".to_string()));
+        assert_eq!(set_up_words(0, false, None), (true, "Coop is set up in this project.".to_string()));
+        assert_eq!(set_up_words(1, false, None), (false, "Coop's files are written; 1 is not committed yet.".to_string()));
+        assert_eq!(set_up_words(5, false, None), (false, "Coop's files are written; 5 are not committed yet.".to_string()));
         // A last commit that could not be read is no proof the files are in it.
-        assert_eq!(set_up_words(0, true), (false, "Coop's files are written; the last commit could not be checked.".to_string()));
+        assert_eq!(set_up_words(0, true, None), (false, "Coop's files are written; the last commit could not be checked.".to_string()));
+        // A file a fork's box copies and the last commit lacks: not set up, and named.
+        let waits = Some(".tool-versions");
+        assert_eq!(set_up_words(0, false, waits), (false, "Coop's files are written; .tool-versions is not committed yet.".to_string()));
+        assert_eq!(set_up_words(2, false, waits).1, "Coop's files are written; 2 are not committed yet.");
         let failed = commit_failure("error: gpg failed to sign the data");
         assert!(failed.starts_with("error: gpg failed to sign the data\n"));
         assert!(failed.contains("Git signing key"));
@@ -2041,6 +2060,20 @@ mod tests {
         let (title, line) = RUNTIME_UNCHECKED;
         assert_eq!(title, "Coop could not check this Mac");
         assert!(!line.contains(title) && !line.contains("could not"), "the line does not repeat the notice: {line}");
+    }
+
+    /// The file a fork's box waits for comes from Coop's own notice, and only once the project is set up.
+    #[test]
+    fn a_fork_box_names_the_file_it_waits_for() {
+        let mut plan = Plan { ready: true, initialized: true, ..Plan::default() };
+        assert_eq!(fork_box_waits(&plan), None);
+        let why = "The box Dockerfile copies .tool-versions, and a fork starts from the last commit.";
+        plan.notices.push(("A fork's box cannot be built until .tool-versions is committed".into(), why.into()));
+        assert_eq!(fork_box_waits(&plan).as_deref(), Some(".tool-versions"));
+        plan.notices[0].0 = "A fork's box cannot be built yet".into();
+        assert_eq!(fork_box_waits(&plan).as_deref(), Some("a file a fork's box needs"));
+        plan.initialized = false;
+        assert_eq!(fork_box_waits(&plan), None, "not set up: the line says what is left to write");
     }
 
     /// Each failure's line names the state and its notice names what failed, so the two never say
