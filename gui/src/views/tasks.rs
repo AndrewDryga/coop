@@ -1644,8 +1644,8 @@ struct CardStyle<'a> {
 /// `shell` and `cx` are there for a card on the board. The copy that follows the pointer while
 /// it is dragged has neither: it shows the same face and answers no click.
 /// A task form that was left unsaved: a card with a dashed outline that shows only what was
-/// filled in. A click opens the form again; its cross throws the draft away.
-fn draft_card(d: &DraftCard, labeled: bool, cx: &mut Context<Shell>) -> gpui::Stateful<Div> {
+/// filled in. A click opens the form again; its cross asks, then throws the draft away.
+fn draft_card(d: &DraftCard, labeled: bool, asking: bool, cx: &mut Context<Shell>) -> gpui::Stateful<Div> {
     let at = d.at;
     let (title, faint) = if !d.title.is_empty() { (d.title.clone(), false) } else { (d.summary.clone(), true) };
     div()
@@ -1731,16 +1731,51 @@ fn draft_card(d: &DraftCard, labeled: bool, cx: &mut Context<Shell>) -> gpui::St
                 .items_center()
                 .justify_center()
                 .rounded(px(5.))
-                .opacity(0.55)
-                .group_hover("draft", |s| s.opacity(1.))
                 .hover(|s| s.bg(theme::white(0.08)))
                 .tooltip(tip("Discard this draft"))
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .on_click(cx.listener(move |this, _, window, cx| {
                     cx.stop_propagation();
-                    this.discard_draft(at, cx)
+                    this.ask_discard_draft(at, window, cx)
                 }))
                 .child(icon("x", 12., theme::muted())),
         )
+        .when(asking, |c| {
+            c.child(
+                gpui::deferred(
+                    menu_card("menu-draft-discard", 240., cx).top(px(32.)).right(px(4.)).child(
+                        div()
+                            .p(px(10.))
+                            .flex()
+                            .flex_col()
+                            .gap(px(5.))
+                            .text_size(px(12.))
+                            .font_weight(FontWeight::NORMAL)
+                            .text_color(theme::body())
+                            .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child("Discard this draft?"))
+                            .child("Its text, subtasks and files are deleted.")
+                            .child(
+                                div()
+                                    .mt(px(7.))
+                                    .flex()
+                                    .items_center()
+                                    .justify_end()
+                                    .gap(px(8.))
+                                    .child(button("draft-keep", "Keep draft", false).on_click(cx.listener(|this, _, _, cx| {
+                                        cx.stop_propagation();
+                                        this.shut_run_menu(cx)
+                                    })))
+                                    .child(danger_button("draft-discard-go", "Discard").on_click(cx.listener(move |this, _, _, cx| {
+                                        cx.stop_propagation();
+                                        this.shut_run_menu(cx);
+                                        this.draft_asking = None;
+                                        this.discard_draft(at, cx)
+                                    }))),
+                            ),
+                    ),
+                )
+                .with_priority(2),
+            )
+        })
 }
 
 // A change count sits right after the sha, as wide as its text; large counts shorten to k or M so the
@@ -3016,7 +3051,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                     .flex()
                     .flex_col()
                     .gap(px(8.))
-                    .children(col_drafts.iter().map(|d| draft_card(d, !one_project && shell.task_group != TaskGroup::Project, cx)))
+                    .children(col_drafts.iter().map(|d| draft_card(d, !one_project && shell.task_group != TaskGroup::Project, shell.run_menu == Some("draft-discard") && shell.draft_asking == Some(d.at), cx)))
                     .children(col.tasks.iter().take(shell.rows_shown(&format!("column-{}", col.key), cards_page, col.tasks.len()))
                         .enumerate().map(|(i, a)| {
                         let (p, t) = a.of(&projects);
@@ -3751,14 +3786,37 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
                 .gap(px(8.))
                 .border_t_1()
                 .border_color(theme::rule())
-                .child(div().flex_1())
-                .child(
-                    button("create-cancel", "Cancel", false)
-                        .tooltip(tip("Discard this draft"))
-                        .on_click(cx.listener(|this, _, _, cx| this.discard_create(cx))),
-                )
-                .child(create_button(shell, queue.is_some(), titled, cx)),
+                .map(|d| if shell.discard_asking { discard_question(shell, d, cx) } else {
+                    d.child(
+                        button("create-discard", "Discard draft", false)
+                            .on_click(cx.listener(|this, _, window, cx| this.ask_discard_create(window, cx))),
+                    )
+                    .child(div().flex_1())
+                    .child(create_button(shell, queue.is_some(), titled, cx))
+                }),
         )
+}
+
+/// The form's footer once Discard draft was pressed on a draft with content: the question in
+/// place of the buttons, with Keep editing focused so Return keeps the draft.
+fn discard_question(shell: &Shell, footer: Div, cx: &mut Context<Shell>) -> Div {
+    footer
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child("Discard this draft?"))
+                .child(div().text_size(px(12.)).text_color(theme::body()).child("Its text, subtasks and files are deleted.")),
+        )
+        .child(
+            button("create-keep", "Keep editing", false)
+                .track_focus(&shell.keep_editing)
+                .on_click(cx.listener(|this, _, _, cx| this.keep_draft(cx))),
+        )
+        .child(danger_button("create-discard-go", "Discard").on_click(cx.listener(|this, _, _, cx| this.discard_create(cx))))
 }
 
 /// The form's button, in two parts as Run in a fork is: what it does now, and a menu with the

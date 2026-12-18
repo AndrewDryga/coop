@@ -84,7 +84,9 @@ is read once you open it, as are the last three you opened.
 
 Switching pages restores a maximized conversation to its usual height. Changing projects
 clears selections and pending confirmations from the previous project. A hidden New Task
-draft keeps the project it was started in. Cancel discards it.
+draft keeps the project it was started in. × closes the form and keeps the draft on the board.
+**Discard draft** in the form, or × on a draft's card, asks first when anything is typed:
+**Keep editing** (or **Keep draft**) and **Discard**. An empty draft goes at once.
 
 In a long text field, Up and Down follow the displayed rows. Hold Shift to extend a
 selection or drag past the edge to scroll. Scrolling away from the caret leaves it in

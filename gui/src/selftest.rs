@@ -3510,6 +3510,30 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         })
         .unwrap_or(false);
     check("a task draft is written with the other drafts and comes back after a restart", kept);
+    // Discard draft on a form with a title asks first and keeps the draft; Discard then deletes it.
+    // An empty form goes at once, and a draft card's × asks the same question.
+    let asked = window
+        .update(cx, |s, window, cx| {
+            s.start_task(window, cx);
+            s.create_inputs[0].update(cx, |i, cx| i.set_text("Asked before it goes", cx));
+            s.ask_discard_create(window, cx);
+            let kept = s.creating && s.discard_asking && s.create_inputs[0].read(cx).text() == "Asked before it goes";
+            s.keep_draft(cx);
+            s.hide_create(cx);
+            let Some(at) = s.draft_cards(cx).iter().find(|d| d.title == "Asked before it goes").map(|d| d.at) else { return false };
+            s.ask_discard_draft(at, window, cx);
+            let card_kept = s.run_menu == Some("draft-discard") && s.draft_cards(cx).iter().any(|d| d.title == "Asked before it goes");
+            // Closed as Keep draft's press does, but without the mark that keeps a quick second
+            // press on the × from opening it again: a later step presses a × at once.
+            (s.run_menu, s.draft_asking) = (None, None);
+            s.discard_draft(at, cx);
+            let gone = !s.draft_cards(cx).iter().any(|d| d.title == "Asked before it goes");
+            s.start_task(window, cx);
+            s.ask_discard_create(window, cx);
+            kept && card_kept && gone && !s.creating && !s.discard_asking
+        })
+        .unwrap_or(false);
+    check("discarding a typed draft asks first and an empty one goes at once", asked);
     // Past five destinations the form offers its subprojects in a filtered menu: Tab from the filter
     // passes an unavailable one, and the pick files the task there and keeps the draft. Up to five
     // stay chips: Shift-Tab from the title reaches the last one, and Return picks it.
@@ -3875,10 +3899,23 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     send(cx, vec![]);
     snap(cx, "draft-card");
     let drafted = window.update(cx, |s, _, cx| s.draft_cards(cx).iter().any(|d| d.title == "Throwaway draft")).unwrap_or(false);
+    // The card has to be drawn before its × takes the press; a snapshot run draws it by itself.
+    let _ = cx.update_window(any, |_, window, cx| window.draw(cx).clear(cx));
     click(cx, 518., 206.);
     send(cx, vec![]);
+    // It asks first: the draft stays until Discard in the question is pressed.
+    let asked = window
+        .update(cx, |s, _, cx| s.run_menu == Some("draft-discard") && s.draft_cards(cx).iter().any(|d| d.title == "Throwaway draft"))
+        .unwrap_or(false);
+    let _ = window.update(cx, |s, _, cx| {
+        if let Some(at) = s.draft_asking {
+            s.shut_run_menu(cx);
+            s.discard_draft(at, cx);
+        }
+    });
     let gone = window.update(cx, |s, _, cx| !s.draft_cards(cx).iter().any(|d| d.title == "Throwaway draft")).unwrap_or(false);
-    check("the × on a draft's card discards that draft", drafted && gone);
+    check("the × on a draft's card asks, and Discard then removes that draft", drafted && asked && gone);
+
 
     // Review: an unpushed commit sits under its branch row, and the row's arrow folds them.
     let _ = window.update(cx, |s, _, cx| {

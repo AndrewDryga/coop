@@ -686,6 +686,11 @@ pub struct Shell {
     queue_choices: HashMap<String, String>,
     task_drafts: Vec<TaskDraft>,
     draft_opened: std::time::Instant,
+    /// The open form asks "Discard this draft?" in its footer, with Keep editing focused.
+    pub discard_asking: bool,
+    pub keep_editing: gpui::FocusHandle,
+    /// The draft card whose × asks "Discard this draft?" in a menu under it.
+    pub draft_asking: Option<usize>,
     pub create_inputs: Vec<gpui::Entity<crate::input::TextInput>>,
     /// The field in the open task's panel that adds a label.
     pub label_input: gpui::Entity<crate::input::TextInput>,
@@ -1567,6 +1572,9 @@ impl Shell {
                 .unwrap_or_default(),
             task_drafts: Vec::new(),
             draft_opened: std::time::Instant::now(),
+            discard_asking: false,
+            keep_editing: cx.focus_handle(),
+            draft_asking: None,
             create_inputs,
             run_target,
             run_account,
@@ -10854,6 +10862,34 @@ impl Shell {
         cx.notify();
     }
 
+    /// A draft card's ×. A draft with anything typed asks first; the open form's card asks in
+    /// the form's footer, any other in a menu under the ×.
+    pub fn ask_discard_draft(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.creating && (self.editing_draft() == Some(at) || (self.editing_draft().is_none() && at == self.task_drafts.len())) {
+            return self.ask_discard_create(window, cx);
+        }
+        if !self.task_drafts.get(at).is_some_and(TaskDraft::has_content) {
+            return self.discard_draft(at, cx);
+        }
+        self.draft_asking = Some(at);
+        self.toggle_run_menu("draft-discard", "", cx);
+    }
+
+    /// The form's Discard draft. A form with anything typed asks first, an empty one goes at once.
+    pub fn ask_discard_create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.task_draft(cx).has_content() {
+            return self.discard_create(cx);
+        }
+        self.discard_asking = true;
+        window.focus(&self.keep_editing, cx);
+        cx.notify();
+    }
+
+    pub fn keep_draft(&mut self, cx: &mut Context<Self>) {
+        self.discard_asking = false;
+        cx.notify();
+    }
+
     /// Throws one unsaved task form away. The open form's own card closes the form.
     pub fn discard_draft(&mut self, at: usize, cx: &mut Context<Self>) {
         if self.creating && (self.editing_draft() == Some(at) || (self.editing_draft().is_none() && at == self.task_drafts.len())) {
@@ -10865,7 +10901,7 @@ impl Shell {
         cx.notify();
     }
 
-    /// The form's Cancel: the form closes and its draft is thrown away.
+    /// The form closes and its draft is thrown away.
     pub fn discard_create(&mut self, cx: &mut Context<Self>) {
         if self.creating {
             let opened = self.draft_opened;
@@ -10988,6 +11024,7 @@ impl Shell {
             self.label_input.update(cx, |i, cx| i.set_text("", cx));
         }
         self.creating = false;
+        self.discard_asking = false;
         self.create_project = None;
         self.create_destination = None;
         self.create_subtasks.clear();
