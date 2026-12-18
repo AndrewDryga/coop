@@ -110,6 +110,70 @@ pub fn placed<E: ParentElement + Styled>(base: E, key: impl Into<SharedString>) 
     base.child(gpui::canvas(note, |_, _, _, _| {}).absolute().inset_0())
 }
 
+/// How long a menu, a popover, the toast or a confirmation takes to open.
+pub const OPEN_QUICK: f32 = 0.16;
+/// How long a side panel or the drawer takes to slide in.
+pub const OPEN_PANEL: f32 = 0.20;
+
+thread_local! {
+    /// The window's frame count, which `opening` reads to tell a first frame from a later one.
+    static FRAME: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// When each opening element was first drawn, and the frame it was drawn last, by its key.
+    static OPENED: std::cell::RefCell<std::collections::HashMap<u64, (std::time::Instant, u64)>> = Default::default();
+    /// Whether an element drawn this frame is still opening, so one more frame is needed.
+    static OPENING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Counts one frame of the window: called once at the top of each render.
+pub fn next_frame() {
+    FRAME.with(|f| f.set(f.get() + 1));
+}
+
+/// How far an element is through opening, 0 to 1 and eased out, `secs` after the first frame it
+/// was drawn in. It opens again only when a frame went by without it. Held still (Reduce Motion,
+/// or a window that is not active, such as a screenshot's) it is open from the first frame.
+pub fn opening(key: impl std::hash::Hash, secs: f32) -> f32 {
+    use std::hash::Hasher;
+    if crate::charts::still() {
+        return 1.;
+    }
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    key.hash(&mut hasher);
+    let (now, frame) = (std::time::Instant::now(), FRAME.with(|f| f.get()));
+    let since = OPENED.with_borrow_mut(|m| {
+        let at = m.entry(hasher.finish()).or_insert((now, frame));
+        if at.1 + 1 < frame {
+            at.0 = now;
+        }
+        at.1 = frame;
+        now - at.0
+    });
+    let t = eased_open(since.as_secs_f32() / secs);
+    if t < 1. {
+        OPENING.with(|o| o.set(true));
+    }
+    t
+}
+
+/// Ease out: fast at first, settling at the end.
+pub fn eased_open(t: f32) -> f32 {
+    let t = t.clamp(0., 1.);
+    1. - (1. - t).powi(3)
+}
+
+/// Asks for one more frame while an element drawn in this one is still opening. Each opening
+/// element carries it, as a frame requested while drawing is otherwise dropped.
+pub fn opening_frames() -> gpui::Canvas<()> {
+    gpui::canvas(
+        |_, window, _| {
+            if OPENING.with(|o| o.replace(false)) {
+                window.request_animation_frame();
+            }
+        },
+        |_, _, _, _| {},
+    )
+}
+
 /// Where the element `placed` under `key` was drawn since the last call, if it was.
 pub fn take_place(key: &str) -> Option<gpui::Bounds<gpui::Pixels>> {
     PLACES.with_borrow_mut(|m| m.remove(key))
@@ -402,8 +466,19 @@ pub fn text_field(field: &gpui::Entity<crate::input::TextInput>) -> Div {
         .child(div().flex_1().min_w_0().child(field.clone()))
 }
 
+/// A panel over the page's right side. It slides in from the edge as it opens.
 pub fn side_panel(id: &'static str) -> Stateful<Div> {
-    div().id(id).occlude().absolute().top_0().right_0().bottom_0().w(px(PANEL_WIDTH))
+    let t = opening(id, OPEN_PANEL);
+    div()
+        .id(id)
+        .occlude()
+        .absolute()
+        .top_0()
+        .right(px(-theme::SPACE_24 * (1. - t)))
+        .bottom_0()
+        .w(px(PANEL_WIDTH))
+        .opacity(t) // opacity: the panel fades in as it slides
+        .child(opening_frames().absolute())
 }
 
 pub const PANEL_WIDTH: f32 = 468.;
@@ -965,6 +1040,24 @@ pub fn menu_row(
 mod tests {
     use super::*;
     use gpui::{Context, MouseButton, Render, Window, point};
+
+    #[test]
+    fn an_opening_runs_once_from_its_first_frame_and_again_after_a_frame_without_it() {
+        assert_eq!((eased_open(0.), eased_open(1.), eased_open(2.)), (0., 1., 1.));
+        assert!(eased_open(0.5) > 0.5, "eased out: most of the way by half the time");
+        next_frame();
+        let first = opening("test-menu", 0.05);
+        // Drawn in the next frame too: it keeps going and is open once its time has passed.
+        std::thread::sleep(std::time::Duration::from_millis(60));
+        next_frame();
+        let later = opening("test-menu", 0.05);
+        assert!(first < 0.5 && later == 1., "{first} then {later}");
+        // A frame went by without it: it was closed, and it opens from the start again.
+        next_frame();
+        next_frame();
+        let reopened = opening("test-menu", 0.05);
+        assert!(reopened < 0.5, "{reopened}");
+    }
 
     #[test]
     fn a_partly_staged_file_shows_the_partial_mark_not_the_check() {

@@ -4405,15 +4405,20 @@ fn delivery(shell: &Shell, w: &World, p: &Project, t: &Task, cx: &mut Context<Sh
     )
 }
 
+/// How far below its place a menu starts as it opens: it rises into place as it fades in.
+fn menu_rise(id: &'static str) -> f32 {
+    theme::SPACE_4 * (1. - opening(id, OPEN_QUICK))
+}
+
 /// A menu that opens above the control it belongs to and closes on a click anywhere else.
 fn menu(id: &'static str, width: f32, cx: &mut Context<Shell>) -> gpui::Stateful<Div> {
-    menu_card(id, width, cx).bottom(relative(1.)).left_0().mb(px(6.))
+    menu_card(id, width, cx).bottom(relative(1.)).left_0().mb(px(6. - menu_rise(id)))
 }
 
 /// A menu that opens above the control it belongs to and grows to the left from the control's
 /// right edge: for a control near the window's right edge, such as one in a side panel's footer.
 fn menu_left(id: &'static str, width: f32, cx: &mut Context<Shell>) -> gpui::Stateful<Div> {
-    menu_card(id, width, cx).bottom(relative(1.)).right_0().mb(px(6.))
+    menu_card(id, width, cx).bottom(relative(1.)).right_0().mb(px(6. - menu_rise(id)))
 }
 
 /// How far a menu keeps from every edge of the window.
@@ -4460,6 +4465,9 @@ pub fn menu_card(id: &'static str, width: f32, cx: &mut Context<Shell>) -> gpui:
         .flex()
         .flex_col()
         .child(gpui::canvas(fit, |_, _, _, _| {}).absolute().inset_0())
+        // It fades in as it opens; `menu` and `menu_left` also lift it into place.
+        .opacity(opening(id, OPEN_QUICK)) // opacity: a menu fades in as it opens
+        .child(opening_frames().absolute())
         .occlude()
         .on_mouse_down_out(cx.listener(|this, _, _, cx| this.shut_run_menu(cx)))
         // Up and Down in the menu's filter field move to its rows, as they do from a row. Any other

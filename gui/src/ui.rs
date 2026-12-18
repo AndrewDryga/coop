@@ -4339,8 +4339,14 @@ impl Shell {
         let output = div().flex_1().min_h_0().relative().flex().flex_col().child(output).children(arrows);
         Some(
             div()
-                .map(|d| if self.dock_full { d.flex_1().min_h_0() } else { d.h(px(dock_drawn(self.dock_h, f32::from(window.viewport_size().height)))).flex_none() })
+                // The drawer slides up as it opens: one key for the agent and the console, so
+                // moving between them does not open it again.
+                .map(|d| {
+                    let open = opening("drawer", OPEN_PANEL);
+                    if self.dock_full { d.flex_1().min_h_0() } else { d.h(px(dock_drawn(self.dock_h, f32::from(window.viewport_size().height)) * open)).flex_none() }
+                })
                 .relative()
+                .child(opening_frames().absolute())
                 .child(self.dock_grip(cx))
                 .w_full()
                 .flex()
@@ -6754,8 +6760,14 @@ impl Shell {
             div()
                 // A file dropped on the drawer is named in the message being written.
                 .on_drop(cx.listener(|this, dropped: &gpui::ExternalPaths, _, cx| this.attach_files(dropped.paths().to_vec(), 1, cx)))
-                .map(|d| if self.dock_full { d.flex_1().min_h_0() } else { d.h(px(dock_drawn(self.dock_h, f32::from(window.viewport_size().height)))).flex_none() })
+                // The drawer slides up as it opens: one key for the agent and the console, so
+                // moving between them does not open it again.
+                .map(|d| {
+                    let open = opening("drawer", OPEN_PANEL);
+                    if self.dock_full { d.flex_1().min_h_0() } else { d.h(px(dock_drawn(self.dock_h, f32::from(window.viewport_size().height)) * open)).flex_none() }
+                })
                 .relative()
+                .child(opening_frames().absolute())
                 .child(self.dock_grip(cx))
                 .w_full()
                 .flex()
@@ -13699,6 +13711,7 @@ impl Render for Shell {
         self.window_at.set((f32::from(at.origin.x), f32::from(at.origin.y), f32::from(at.size.width), f32::from(at.size.height)));
         self.focused = window.is_window_active();
         charts::set_still(self.still(cx));
+        next_frame();
         // A confirm card takes the keyboard when it opens, so Tab is not needed to reach it.
         let confirming = (self.confirm_merge, self.confirm_discard, self.confirm_push.is_some());
         if confirming != self.confirm_was_open && confirming != (false, false, false) {
@@ -13966,7 +13979,9 @@ impl Render for Shell {
                 } else {
                     toast.lasts().map(|secs| ((secs as f32 - age) / 0.3).clamp(0.0, 1.0)).unwrap_or(1.0)
                 };
-                let o = if charts::still() { 1.0 } else { (age / 0.15).min(1.0) * fade };
+                // It fades in and rises a little as it arrives, eased out like every opening.
+                let shown = if charts::still() { 1.0 } else { eased_open(age / OPEN_QUICK) };
+                let o = if charts::still() { 1.0 } else { shown * fade };
                 let toast_left = if bare { 0. } else { RAIL };
                 let stays = toast.lasts().is_none();
                 // Never over a message box: above an open drawer or console, and under the
@@ -13980,7 +13995,7 @@ impl Render for Shell {
                     (false, false) => d.bottom(px(16. + dock)),
                 });
                 d.child(
-                    place.left(px(toast_left)).right_0().px(px(theme::SPACE_24)).flex().justify_center().child(
+                    place.mb(px(-theme::SPACE_8 * (1. - shown))).left(px(toast_left)).right_0().px(px(theme::SPACE_24)).flex().justify_center().child(
                         float_card()
                             .id("toast")
                             .occlude()
@@ -14777,7 +14792,13 @@ pub fn confirm_card(tone: Tone, question: impl Into<SharedString>, detail: Div, 
         Tone::Warn => (theme::tint_bg(theme::attention()), theme::tint_border(theme::attention())),
         Tone::Info => (theme::raised(), theme::ring()),
     };
+    // It fades in as it opens, so the buttons it moves under the pointer do not jump. Its question
+    // tells one card from another.
+    let question: SharedString = question.into();
+    let shown = opening(("confirm", question.clone()), OPEN_QUICK);
     div()
+        .opacity(shown) // opacity: the question fades in as it opens
+        .child(opening_frames().absolute())
         .flex_none()
         .p(px(theme::SPACE_12))
         .flex()
@@ -14801,7 +14822,7 @@ pub fn confirm_card(tone: Tone, question: impl Into<SharedString>, detail: Div, 
                         .line_height(px(theme::LINE_BASE))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme::text())
-                        .child(question.into()),
+                        .child(question),
                 )
                 .child(detail.flex().flex_col().gap(px(theme::SPACE_4)).text_size(px(theme::TEXT_BASE)).line_height(px(theme::LINE_BASE)).text_color(theme::body())),
         )
