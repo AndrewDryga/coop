@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use gpui::{point, px, AppContext, ClipboardItem, Context, Window};
+use gpui::{AppContext, ClipboardItem, Context, Window};
 
 use crate::live;
 use crate::model::{self, World};
@@ -27,6 +27,10 @@ pub struct Setup {
     pub check: Option<Check>,
     /// The file list and the diff are open.
     pub reviewing: bool,
+    /// Look at the files was pressed and the page has not moved to the list yet: the first
+    /// frame that lays the list out moves it there and clears this (`views::setup::files_reveal`).
+    /// Shared with that frame's paint step, which cannot reach the page's state.
+    pub reveal_files: std::rc::Rc<std::cell::Cell<bool>>,
     /// The file whose content is shown, by its path in the plan.
     pub open_file: Option<String>,
     /// The groups of files unfolded by a press, besides the one holding the open file.
@@ -335,6 +339,7 @@ impl Setup {
             planning: false,
             check: None,
             reviewing: false,
+            reveal_files: Default::default(),
             open_file: None,
             unfolded: Default::default(),
             prompt_copied: None,
@@ -1729,6 +1734,8 @@ impl Shell {
         let Some(s) = self.setup.as_mut() else { return };
         // The review opens on what each group of files is for; a file opens with a press.
         s.reviewing = !s.reviewing;
+        // Closed: a move to the list still waiting is dropped.
+        s.reveal_files.set(false);
         let opened = s.reviewing;
         cx.notify();
         if opened {
@@ -1736,35 +1743,13 @@ impl Shell {
         }
     }
 
-    /// Brings the open file list into view once it is laid out.
+    /// Brings the open file list into view on the first frame that lays it out, however late:
+    /// in a short window, or above an open console, it opens below the bottom edge.
     fn setup_review_open(&mut self, cx: &mut Context<Self>) {
-        // The files are laid out by the next frame. In a short window, or above an open
-        // console, they would otherwise open below the bottom edge.
-        cx.spawn(async move |this, cx| {
-            for _ in 0..5 {
-                cx.background_executor().timer(Duration::from_millis(50)).await;
-                if this.update(cx, |this, cx| this.setup_reveal_files(cx)).unwrap_or(true) {
-                    break;
-                }
-            }
-        })
-        .detach();
-    }
-
-    /// Brings the top of the open file list to the top of the setup page, as far as the page
-    /// scrolls. False while the list is not laid out yet.
-    pub fn setup_reveal_files(&mut self, cx: &mut Context<Self>) -> bool {
-        if !self.setup.as_ref().is_some_and(|s| s.reviewing) {
-            return true;
+        if let Some(s) = self.setup.as_ref().filter(|s| s.reviewing) {
+            s.reveal_files.set(true);
+            cx.notify();
         }
-        let handle = self.scroll("setup-page").handle;
-        let (Some(files), Some(first)) = (handle.bounds_for_item(crate::views::setup::FILES_ITEM), handle.bounds_for_item(0)) else {
-            return false;
-        };
-        let y = (-(files.top() - first.top())).max(-handle.max_offset().y).min(px(0.));
-        handle.set_offset(point(handle.offset().x, y));
-        cx.notify();
-        true
     }
 
     pub fn setup_show_file(&mut self, path: &str, cx: &mut Context<Self>) {

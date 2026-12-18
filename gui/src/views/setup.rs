@@ -1664,6 +1664,34 @@ const PAGE_WIDTH: f32 = 1040.;
 /// Where the open file list is among the children of the setup page.
 pub const FILES_ITEM: usize = 1;
 
+/// The move to the open file list, made in the paint step of a frame, when this frame's layout of
+/// the page is known: the first frame that has laid the list out moves the page, once.
+fn reveal_files_step(s: &Setup, handle: &gpui::ScrollHandle) -> gpui::Canvas<()> {
+    let (pending, handle) = (s.reveal_files.clone(), handle.clone());
+    let step = move |_: gpui::Bounds<gpui::Pixels>, _: (), window: &mut gpui::Window, _: &mut gpui::App| {
+        let laid_out = handle.bounds_for_item(FILES_ITEM).zip(handle.bounds_for_item(0)).map(|(files, first)| f32::from(files.top() - first.top()));
+        if let Some(y) = files_reveal(&pending, laid_out, f32::from(handle.max_offset().y)) {
+            handle.set_offset(gpui::point(handle.offset().x, px(y)));
+            // This frame is drawn already: the next one shows the page moved.
+            window.on_next_frame(|window, _| window.refresh());
+        }
+    };
+    gpui::canvas(|_, _, _| {}, step).absolute().size_0()
+}
+
+/// One frame's part of the move to the file list: while the move waits and the list is laid out
+/// (`laid_out`: how far below the page's first child it starts), the page's offset that brings
+/// it to the top, as far as the page scrolls (`max`), and the move is done. Otherwise none: a
+/// frame that has not laid the list out leaves the move waiting for the next.
+pub fn files_reveal(pending: &std::cell::Cell<bool>, laid_out: Option<f32>, max: f32) -> Option<f32> {
+    if !pending.get() {
+        return None;
+    }
+    let below = laid_out?;
+    pending.set(false);
+    Some((-below).max(-max).min(0.))
+}
+
 fn page(shell: &Shell, s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
     let home = std::env::var("HOME").unwrap_or_default();
     let shown = match s.dir.strip_prefix(&home) {
@@ -1761,7 +1789,14 @@ fn page(shell: &Shell, s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
         .children(files)
         .scrolled(&shell.scroll("setup-page"));
     // The button that does the next thing stays in view however long the page is.
-    div().flex_1().min_h_0().flex().flex_col().child(div().flex_1().min_h_0().child(scrolling)).child(
+    div()
+        .flex_1()
+        .min_h_0()
+        .flex()
+        .flex_col()
+        .when(s.reviewing && s.reveal_files.get(), |d| d.child(reveal_files_step(s, &shell.scroll("setup-page").handle)))
+        .child(div().flex_1().min_h_0().child(scrolling))
+        .child(
         div()
             .flex_none()
             .px(px(theme::SPACE_28))
@@ -2074,6 +2109,31 @@ mod tests {
         assert_eq!(fork_box_waits(&plan).as_deref(), Some("a file a fork's box needs"));
         plan.initialized = false;
         assert_eq!(fork_box_waits(&plan), None, "not set up: the line says what is left to write");
+    }
+
+    /// The page moves to the file list on the first frame that lays it out, however many frames
+    /// that takes (the old five tries 50 ms apart gave up before a late layout), and only once:
+    /// a person who scrolls away is not pulled back.
+    #[test]
+    fn the_file_list_comes_into_view_when_it_is_laid_out() {
+        let pending = std::cell::Cell::new(true);
+        let late = 8;
+        for _ in 0..late {
+            assert_eq!(files_reveal(&pending, None, 900.), None);
+            assert!(pending.get(), "a frame without the list leaves the move waiting");
+        }
+        assert!(late > 5, "later than the old five tries");
+        assert_eq!(files_reveal(&pending, Some(640.), 900.), Some(-640.));
+        assert!(!pending.get());
+        assert_eq!(files_reveal(&pending, Some(640.), 900.), None, "moved once");
+        // As far as the page scrolls, and never down.
+        pending.set(true);
+        assert_eq!(files_reveal(&pending, Some(640.), 300.), Some(-300.));
+        pending.set(true);
+        assert_eq!(files_reveal(&pending, Some(-20.), 300.), Some(0.));
+        // Closing the list clears the flag: nothing moves.
+        pending.set(false);
+        assert_eq!(files_reveal(&pending, Some(640.), 900.), None);
     }
 
     /// Each failure's line names the state and its notice names what failed, so the two never say
