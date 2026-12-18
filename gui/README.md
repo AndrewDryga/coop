@@ -1081,7 +1081,9 @@ does not name it back is not read, nor is one whose object or ref store links el
   opens the address the container runtime reports for the dev server's box (its arrow lists every
   address when there are several) and **Stop preview** stops it on a second press within six
   seconds: a preview this window started stops as closing its console tab does, one started
-  elsewhere with `coop stop <id>`. A start that failed shows a notice with its last lines and
+  elsewhere with `coop stop <id>`. On Boxes, Stop on a dev server's row, a fork's included, runs
+  `coop stop <id>` for that box and leaves the fork's loop running; Stop on a detached fork's agent
+  row stops its loop with `coop fork stop <name>`. A start that failed shows a notice with its last lines and
   **View log**. A project with no `serve.command` offers **Set up preview**, which files a task for
   its agent. With All projects chosen, Overview lists each project whose preview runs, with **Open**.
 - **Review** offers the same control in a fork's header, left of **Merge**: the review reads

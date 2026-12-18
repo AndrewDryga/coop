@@ -2308,10 +2308,8 @@ impl Shell {
     /// How the Boxes page can stop a row's box: a loop and a fork's loop through coop, and an
     /// agent this window started by ending its conversation's agent. `None` for a box some
     /// other program keeps, which coop has no command to stop.
-    pub fn box_stop(&self, w: &World, project: &str, role: &str, session: &str) -> Option<BoxStop> {
-        if role == "loop" {
-            return Some(BoxStop::Loop);
-        }
+    pub fn box_stop(&self, w: &World, b: &BoxStat) -> Option<BoxStop> {
+        let (project, session) = (b.group.as_str(), b.session_label.as_str());
         if let Some(name) = session.strip_prefix("Fork: ").and_then(|_| {
             self.fork_threads.keys().find(|(p, name)| p == project && session_label("Fork", name) == session).map(|(_, name)| name.clone())
         }) {
@@ -2320,11 +2318,7 @@ impl Shell {
         if let Some(task) = self.run_talk(w, project, session) {
             return Some(BoxStop::Talk(task));
         }
-        if session.is_empty() {
-            let name = role.strip_prefix("fork ")?;
-            return w.project(project)?.forks.iter().any(|f| f.name == name && f.detached).then(|| BoxStop::Fork(name.to_string()));
-        }
-        None
+        coop_box_stop(w, b)
     }
 
     /// The first press on a row's stop button: it offers Stop and Kill for six seconds.
@@ -2351,6 +2345,15 @@ impl Shell {
                         .filter(|b| b.exec.as_ref().is_some_and(|id| ids.contains(id)))
                         .filter_map(|b| w.runs.iter().find(|r| b.run.as_ref() == Some(&r.id)).map(|r| (r.project.clone(), r.name.clone())))
                         .collect();
+                    let servers: Vec<_> = w
+                        .boxes
+                        .iter()
+                        .filter(|b| b.exec.as_ref().is_some_and(|id| ids.contains(id)) && views::preview::serves(w, b))
+                        .map(|b| (b.group.clone(), b.role.strip_prefix("fork ").map(String::from)))
+                        .collect();
+                    for (p, fork) in servers {
+                        demo::serve(w, &p, fork.as_deref(), false);
+                    }
                     for (p, name) in runs {
                         if let Some(fork) = name.strip_prefix("fork ") {
                             demo::stop_fork(w, &p, fork);
@@ -2362,16 +2365,7 @@ impl Shell {
                 return self.say(if kill { "Simulated: the box is killed" } else { "Simulated: the box is stopped" }, cx);
             }
             let Some(dir) = self.project_path(project) else { return };
-            let commands: Vec<Vec<String>> = ids
-                .iter()
-                .map(|id| {
-                    let mut argv = vec!["coop".to_string(), "stop".to_string(), id.clone()];
-                    if kill {
-                        argv.push("--kill".into());
-                    }
-                    argv
-                })
-                .collect();
+            let commands = stop_commands(None, &ids, kill);
             if commands.is_empty() {
                 return self.warn("coop does not list this box, so it cannot be stopped from here.", cx);
             }
@@ -4911,7 +4905,7 @@ impl Shell {
         let Some(dir) = self.project_path(project) else { return };
         self.run_quiet(
             dir,
-            vec!["coop".into(), "fork".into(), "stop".into(), name.to_string()],
+            fork_stop_argv(name),
             format!("Stopped fork {name}. Its work is kept."),
             cx,
         );
@@ -15658,6 +15652,46 @@ pub fn limit_look(used: Option<f32>) -> (Hsla, &'static str) {
         Some(u) if u >= 79.5 => (theme::warning(), "Nearly used"),
         Some(_) => (theme::body(), ""),
         None => (theme::muted(), ""),
+    }
+}
+
+/// How coop stops a Boxes row's box when no conversation of this window holds it: the project's
+/// loop, a detached fork's loop with `coop fork stop`, and `None` for every other box, which
+/// `coop stop <id>` ends. A preview's box is `None` even in a detached fork: Stop there ends
+/// the dev server and leaves the fork's loop running.
+pub fn coop_box_stop(w: &World, b: &BoxStat) -> Option<BoxStop> {
+    if b.role == "loop" {
+        return Some(BoxStop::Loop);
+    }
+    if !b.session_label.is_empty() || views::preview::serves(w, b) {
+        return None;
+    }
+    let name = b.role.strip_prefix("fork ")?;
+    w.project(&b.group)?.forks.iter().any(|f| f.name == name && f.detached).then(|| BoxStop::Fork(name.to_string()))
+}
+
+/// `coop fork stop <name>`: ends a fork's loop and keeps its work.
+fn fork_stop_argv(name: &str) -> Vec<String> {
+    vec!["coop".into(), "fork".into(), "stop".into(), name.to_string()]
+}
+
+/// The coop commands a Boxes row's Stop or Kill runs, as argument lists: `coop fork stop` for
+/// a fork's loop, `coop stop <id>` for each box otherwise and for every kill. A loop and this
+/// window's own agents stop without a coop command, so they have none.
+pub fn stop_commands(how: Option<&BoxStop>, ids: &[String], kill: bool) -> Vec<Vec<String>> {
+    match how.filter(|_| !kill) {
+        Some(BoxStop::Fork(name)) => vec![fork_stop_argv(name)],
+        Some(_) => Vec::new(),
+        None => ids
+            .iter()
+            .map(|id| {
+                let mut argv = vec!["coop".to_string(), "stop".to_string(), id.clone()];
+                if kill {
+                    argv.push("--kill".into());
+                }
+                argv
+            })
+            .collect(),
     }
 }
 

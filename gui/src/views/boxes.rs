@@ -451,7 +451,7 @@ fn row(cols: Columns, shell: &Shell, w: &World, b: &BoxStat, place: Place, cx: &
             if !top {
                 cell
             } else {
-                let how = shell.box_stop(w, &b.group, &b.role, &b.session_label);
+                let how = shell.box_stop(w, b);
                 // What coop calls the boxes of this row: one box, or every box of an editor session.
                 let mut ids: Vec<String> = match b.container.strip_prefix("session:") {
                     Some(session) => {
@@ -479,6 +479,10 @@ fn row(cols: Columns, shell: &Shell, w: &World, b: &BoxStat, place: Place, cx: &
                     Some(crate::ui::BoxStop::Loop) => "Stops the loop now. Its task stays in progress.".to_string(),
                     Some(crate::ui::BoxStop::Fork(name)) => format!("Stops fork {name}'s loop. Its work is kept."),
                     Some(_) => "Stops this agent. Your next message starts it again.".to_string(),
+                    None if super::preview::serves(w, b) => match b.role.strip_prefix("fork ") {
+                        Some(name) => format!("Stops fork {name}'s dev server, not its loop."),
+                        None => format!("Stops {}'s dev server.", b.group),
+                    },
                     None if ids.len() > 1 => format!("Asks each of its {} boxes to stop and waits up to 15 seconds for each.", ids.len()),
                     None => "Asks the box to stop and waits up to 15 seconds.".to_string(),
                 };

@@ -62,6 +62,12 @@ pub fn server_ids(w: &World, project: &str, fork: Option<&str>) -> Vec<String> {
     ids
 }
 
+/// Whether this box serves a preview, the project's or a fork's: `coop stop <id>` ends it, as
+/// Stop preview does, and leaves a fork's loop running.
+pub fn serves(w: &World, b: &BoxStat) -> bool {
+    b.exec.as_ref().is_some_and(|id| server_ids(w, &b.group, b.role.strip_prefix("fork ")).contains(id))
+}
+
 /// The name Stop preview's first press is armed under.
 pub fn stop_key(project: &str, fork: Option<&str>) -> String {
     format!("preview:{project}:{}", fork.unwrap_or(""))
@@ -305,6 +311,35 @@ mod tests {
         w.boxes.retain(|b| b.role != "session");
         assert!(!running(&w, "web", None) && running(&w, "web", Some("quota")));
         assert_ne!(stop_key("web", None), stop_key("web", Some("quota")));
+    }
+
+    #[test]
+    fn a_boxes_row_stops_its_own_box_a_dev_server_by_id_and_a_fork_s_loop_by_name() {
+        let mut w = world();
+        w.projects[0].forks[0].detached = true;
+        let agent = |role: &str, exec: &str| BoxStat { group: "web".into(), label: "codex".into(), role: role.into(), exec: Some(exec.into()), ..Default::default() };
+        w.boxes.push(agent("fork quota", "fl"));
+        w.boxes.push(agent("loop", "pl"));
+        let argv = |w: &World, exec: &str, kill: bool| {
+            let b = w.boxes.iter().find(|b| b.exec.as_deref() == Some(exec)).unwrap();
+            stop_commands(coop_box_stop(w, b).as_ref(), &[exec.to_string()], kill)
+        };
+        let words = |s: &str| vec![s.split(' ').map(String::from).collect::<Vec<_>>()];
+        // A detached fork's dev server ends by its own id; its agent row stops the fork's loop.
+        assert_eq!(argv(&w, "fq", false), words("coop stop fq"));
+        assert_eq!(argv(&w, "fl", false), words("coop fork stop quota"));
+        // The project's dev server, and any kill, go by id too.
+        assert_eq!(argv(&w, "main", false), words("coop stop main"));
+        assert_eq!(argv(&w, "fl", true), words("coop stop fl --kill"));
+        // The project's loop stops through its own signal, with no coop command.
+        assert_eq!(coop_box_stop(&w, &w.boxes[3]), Some(BoxStop::Loop));
+        assert!(argv(&w, "pl", false).is_empty());
+        // A fork that is not detached has no loop to stop: its boxes end by id.
+        w.projects[0].forks[0].detached = false;
+        assert_eq!(argv(&w, "fl", false), words("coop stop fl"));
+        assert_eq!(argv(&w, "fq", false), words("coop stop fq"));
+        // A box coop names no id for has no command.
+        assert!(stop_commands(None, &[], false).is_empty());
     }
 
     #[test]
