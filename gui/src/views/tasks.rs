@@ -1631,25 +1631,26 @@ impl Render for DragCard {
                     inset: false,
                 }])
             }))
+            // How many go, on the top card's corner.
             .when(count > 1, |d| {
                 d.child(
                     div()
                         .absolute()
-                        .top(relative(1.))
-                        .right(px(-STACK_STEP * behind as f32))
-                        .mt(px(STACK_STEP * behind as f32 + 8.))
-                        .h(px(20.))
-                        .px(px(8.))
+                        .top(px(-theme::SPACE_8))
+                        .right(px(-theme::SPACE_8))
+                        .min_w(px(theme::HEIGHT_INLINE))
+                        .h(px(theme::HEIGHT_INLINE))
+                        .px(px(theme::SPACE_6))
                         .flex()
                         .items_center()
-                        .rounded(px(6.))
-                        .bg(theme::raised())
-                        .border_1()
-                        .border_color(theme::white(0.14))
-                        .text_size(px(11.5))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(theme::body())
-                        .child(format!("{count} tasks")),
+                        .justify_center()
+                        .rounded_full()
+                        .bg(theme::cyan())
+                        .shadow(vec![gpui::BoxShadow { color: theme::bg(), offset: gpui::point(px(0.), px(0.)), blur_radius: px(0.), spread_radius: px(2.), inset: false }])
+                        .text_size(px(theme::TEXT_XS))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme::bg())
+                        .child(num(count.to_string())),
                 )
             })
     }
@@ -1824,6 +1825,72 @@ fn card_lines(lines: u32) -> String {
     }
 }
 
+/// The meta lines under a card's title, laid out the same way in every column: the project on
+/// the left and the day on the right; under them, only when there is one, the cost on the left
+/// and the commit that closed the task on the right.
+fn card_meta(
+    key: &str,
+    p: &Project,
+    t: &Task,
+    (show_state, labeled, has_talk): (bool, bool, bool),
+    shipped: Option<&Shipped>,
+    cx: Option<&mut Context<Shell>>,
+) -> Div {
+    let row = || div().flex().items_center().gap(px(theme::SPACE_6)).text_size(px(theme::TEXT_SM)).text_color(theme::muted());
+    let first = row()
+        .when(show_state, |d| {
+            d.child(div().size(px(theme::SPACE_6)).flex_none().rounded(px(3.)).bg(state_color(t.state)))
+                .child(div().flex_none().child(t.state.label()))
+                .when(labeled, |d| d.child(dot_sep()))
+        })
+        .when(labeled, |d| d.child(div().min_w_0().text_color(theme::body()).clipped(p.name.clone())))
+        .child(div().flex_1())
+        .when(has_talk, |d| {
+            d.child(
+                div()
+                    .id(SharedString::from(format!("talk-{key}")))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .child(icon("comment", 12., theme::muted()))
+                    .tooltip(tip("This task has a conversation")),
+            )
+        })
+        .child(num(fmt_day(t.date())).flex_none());
+    let second = (t.more.cost.is_some() || shipped.is_some()).then(|| {
+        row()
+            .when_some(t.more.cost, |d, cost| d.child(num(format!("${cost:.2}")).flex_none().text_color(theme::body())))
+            .child(div().flex_1())
+            // What it delivered: the commit that closed it.
+            .when_some(shipped, |d, c| {
+                let (project, sha) = (p.name.clone(), c.sha.clone());
+                d.child(
+                    div()
+                        .id(SharedString::from(format!("proof-{key}")))
+                        .flex()
+                        .min_w_0()
+                        .items_center()
+                        .gap(px(theme::SPACE_4))
+                        .rounded(px(5.))
+                        .hover(|s| s.bg(theme::white(0.08)))
+                        .tooltip(tip(format!("Open commit {} · +{} −{}", c.sha, c.added, c.removed)))
+                        .map(|d| match cx {
+                            Some(cx) => d.on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.open_commit(&project, &sha, cx)
+                            })),
+                            None => d,
+                        })
+                        .child(icon("commit", 12., theme::success()))
+                        .child(mono(c.sha.chars().take(7).collect::<String>()).flex_none().text_size(px(theme::TEXT_XS)).text_color(theme::body()))
+                        .child(card_delta("+", c.added, theme::success()))
+                        .child(card_delta("−", c.removed, theme::danger())),
+                )
+            })
+    });
+    div().flex().flex_col().gap(px(theme::SPACE_6)).child(first).children(second)
+}
+
 fn card(
     shell: Option<&Shell>,
     w: &World,
@@ -1844,7 +1911,6 @@ fn card(
     let talk = shell.and_then(|s| s.threads.get(&(p.name.clone(), t.id.clone())).cloned());
     let investigating = shell.and_then(|s| s.investigating(&p.name, t));
     let shipped = proof(w, &p.name, t);
-    let footer = !open || shipped.is_some();
     let screens = shell
         .and_then(|s| screens_of(s, t))
         .filter(|(_, new)| *new > 0)
@@ -1998,82 +2064,7 @@ fn card(
                             .when_some(screens, |d, (total, new)| d.child(screens_chip(&key, total, new))),
                     )
                 })
-                .when(!footer || show_state || labeled || has_talk || t.more.cost.is_some(), |d| {
-                    d.child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .items_center()
-                            .gap_x(px(6.))
-                            .gap_y(px(5.))
-                            .text_size(px(12.))
-                            .text_color(theme::muted())
-                            .when(show_state, |d| {
-                                d.child(div().size(px(6.)).flex_none().rounded(px(3.)).bg(state_color(t.state)))
-                                    .child(div().flex_none().child(t.state.label()))
-                                    .when(labeled, |d| d.child(dot_sep()))
-                            })
-                            .when(labeled, |d| d.child(div().flex_none().max_w(px(110.)).text_color(theme::body()).clipped(p.name.clone())))
-                            .child(div().flex_1())
-                            .when(has_talk, |d| {
-                                d.child(
-                                    div()
-                                        .id(SharedString::from(format!("talk-{key}")))
-                                        .flex_none()
-                                        .flex()
-                                        .items_center()
-                                        .child(icon("comment", 12., theme::muted()))
-                                        .tooltip(tip("This task has a conversation")),
-                                )
-                            })
-                            .when(!footer, |d| d.child(div().flex_none().child(fmt_day(t.date()))))
-                            .when_some(t.more.cost, |d, cost| d.child(num(format!("${cost:.2}")).flex_none().text_color(theme::body()))),
-                    )
-                })
-                // Keep the date and commit on opposite ends of the last line.
-                .when(footer, |d| {
-                    d.child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap(px(5.))
-                            .text_size(px(12.))
-                            .text_color(theme::muted())
-                            .child(num(fmt_day(t.date())).flex_none())
-                            // What it delivered: the commit that closed it.
-                            .when_some(shipped, |d, c| {
-                                let (project, sha) = (p.name.clone(), c.sha.clone());
-                                d.child(
-                                    div()
-                                        .id(SharedString::from(format!("proof-{key}")))
-                                        .flex()
-                                        .min_w_0()
-                                        .items_center()
-                                        .gap(px(4.))
-                                        .rounded(px(5.))
-                                        .hover(|s| s.bg(theme::white(0.08)))
-                                        .tooltip(tip(format!("Open commit {} · +{} −{}", c.sha, c.added, c.removed)))
-                                        .map(|d| match cx {
-                                            Some(cx) => d.on_click(cx.listener(move |this, _, _, cx| {
-                                                cx.stop_propagation();
-                                                this.open_commit(&project, &sha, cx)
-                                            })),
-                                            None => d,
-                                        })
-                                        .child(icon("commit", 12., theme::success()))
-                                        .child(
-                                            mono(c.sha.chars().take(7).collect::<String>())
-                                                .flex_none()
-                                                .text_size(px(11.5))
-                                                .text_color(theme::body()),
-                                        )
-                                        .child(card_delta("+", c.added, theme::success()))
-                                        .child(card_delta("−", c.removed, theme::danger())),
-                                )
-                            }),
-                    )
-                }),
+                .child(card_meta(&key, p, t, (show_state, labeled, has_talk), shipped, cx)),
         )
         // What it needs from the owner: the card's bottom edge, as the working state below is.
         .when(open && (t.needs_answer || stuck.is_some()), |d| {
