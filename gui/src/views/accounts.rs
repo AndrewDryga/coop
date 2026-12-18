@@ -92,7 +92,7 @@ fn account(provider: &str, a: &Account, ix: usize, plan_row: bool, cx: &mut Cont
                 .p(px(theme::SPACE_16))
                 .flex()
                 .flex_col()
-                .gap(px(5.))
+                .gap(px(theme::SPACE_4))
                 .child(
                     div()
                         .flex()
@@ -121,7 +121,7 @@ fn account(provider: &str, a: &Account, ix: usize, plan_row: bool, cx: &mut Cont
                 .border_color(theme::rule())
                 .flex()
                 .flex_col()
-                .gap(px(14.))
+                .gap(px(theme::SPACE_16))
                 .children(a.limits.iter().enumerate().map(|(i, l)| limit_row(l).id(("limit", i))))
                 .when(!a.facts.is_empty(), |d| {
                     d.child(div().flex().flex_col().gap(px(theme::SPACE_4)).children(a.facts.iter().map(|(k, v)| {
@@ -163,7 +163,7 @@ fn account(provider: &str, a: &Account, ix: usize, plan_row: bool, cx: &mut Cont
                 .border_color(theme::rule())
                 .flex()
                 .items_center()
-                .gap(px(10.))
+                .gap(px(theme::SPACE_8))
                 // When it was read; a signed-out account's state is in its notice above.
                 .child(div().flex_1().min_w_0().text_size(px(theme::TEXT_SM)).text_color(theme::muted()).when(a.ok, |d| match a.refreshed {
                     Some(at) => d.child(ago_after(SharedString::from(format!("refreshed-{provider}-{ix}")), "refreshed", at)),
@@ -318,7 +318,7 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
             .h(px(30.))
             .flex()
             .items_center()
-            .gap(px(10.))
+            .gap(px(theme::SPACE_12))
             .child(
                 div()
                     .size(px(28.))
@@ -367,7 +367,7 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
                     .on_click(cx.listener(move |this, _, window, cx| this.name_account(&agent, window, cx))),
             )
         };
-        div().flex().flex_col().gap(px(10.)).child(head).when(!accounts.is_empty(), |d| {
+        div().flex().flex_col().gap(px(theme::SPACE_12)).child(head).when(!accounts.is_empty(), |d| {
             d.children(accounts.chunks(columns).enumerate().map(|(row, cards)| {
                 let plan_row = cards.iter().any(|a| !a.plan.is_empty());
                 div()
@@ -405,7 +405,7 @@ pub fn sign_in_offer(cx: &mut Context<Shell>) -> Div {
             .on_click(cx.listener(move |this, _, _, cx| this.sign_in(agent, cx)))
     });
     empty_state("key", "No account is signed in", "Agents run on a subscription you already have. Coop keeps the sign-in on this Mac.")
-        .child(div().mt(px(10.)).flex().flex_wrap().justify_center().gap(px(theme::SPACE_8)).children(buttons))
+        .child(div().mt(px(theme::SPACE_12)).flex().flex_wrap().justify_center().gap(px(theme::SPACE_8)).children(buttons))
 }
 
 #[cfg(test)]

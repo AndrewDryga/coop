@@ -479,7 +479,6 @@ mod tests {
     /// other file under src/ is checked, new ones included.
     const NOT_YET: &[&str] = &[
         "diagnostics/view.rs",
-        "views/accounts.rs",
         "views/activity.rs",
         "views/boxes.rs",
         "views/needs.rs",
