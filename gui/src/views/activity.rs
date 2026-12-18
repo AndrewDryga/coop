@@ -903,18 +903,19 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
     let content = if loading {
         shell.loading_state("Reading history…").into_any_element()
     } else if total == 0 {
-        let (headline, hint) = if error {
-            ("History unavailable", "co:op reads it again when you open this page.")
+        // The title says what the list holds; a sentence under it would offer nothing to do.
+        let headline = if error {
+            "History unavailable"
         } else if filtered {
-            ("No matches", "Try another search, or remove a filter.")
+            "No matches"
         } else if view.hosts && count > 0 {
-            ("No named sites", "No try has a site name. See Every try.")
+            "No named sites"
         } else if rows.hidden_setup > 0 {
-            ("Nothing blocked for your agents", "Only co:op's own setup checks were blocked.")
+            "Nothing blocked for your agents"
         } else {
-            ("Nothing blocked", "No agent tried to reach a site that is not allowed.")
+            "Nothing blocked"
         };
-        empty_state(if error { "x-circle" } else if filtered { "search" } else { "ban" }, headline, hint).into_any_element()
+        empty_state(if error { "x-circle" } else if filtered { "search" } else { "ban" }, headline, "").into_any_element()
     } else {
         let items = rows.clone();
         let list = uniform_list(

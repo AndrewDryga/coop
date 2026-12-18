@@ -61,3 +61,9 @@ catches a new line of this kind; review does.
   "Failed · message not kept" on a row. The lead's review sent it back: the row now shows the
   failure's sentence for this session and the word alone after a restart, with no note about
   what is missing.
+- 2026-12-18 — the empty Needs you page and every empty state of Blocked activity ("Nothing
+  blocked", "No matches", "No named sites", "History unavailable") dropped the sentence under
+  their title (task 2026-12-18-empty-needs-you-and-blocked-activity-drop-the-hi), as the text
+  rewrite did for the others: the title says what the list holds, and none of the sentences came
+  with a control. `empty_state` now notes its title and sentence for the self-test, which checks
+  both pages show a title and no sentence.

@@ -17194,9 +17194,15 @@ pub fn empty_state(picture: &str, title: &str, hint: &str) -> Div {
                     .child(icon(picture, theme::ICON_LG, theme::muted())),
             )
         })
-        .child(div().text_size(px(theme::TEXT_LG)).text_color(theme::text()).font_weight(FontWeight::MEDIUM).child(title.to_string()))
+        .child(crate::controls::probe(
+            div().text_size(px(theme::TEXT_LG)).text_color(theme::text()).font_weight(FontWeight::MEDIUM).child(title.to_string()),
+            || format!("empty {title}"),
+        ))
         .when(!hint.is_empty(), |d| {
-            d.child(div().max_w(px(420.)).text_color(theme::muted()).text_size(px(theme::TEXT_BASE)).line_height(px(theme::LINE_BASE)).child(hint.to_string()))
+            d.child(crate::controls::probe(
+                div().max_w(px(420.)).text_color(theme::muted()).text_size(px(theme::TEXT_BASE)).line_height(px(theme::LINE_BASE)).child(hint.to_string()),
+                || format!("empty hint {title}"),
+            ))
         })
 }
 

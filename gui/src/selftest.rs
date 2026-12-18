@@ -340,6 +340,26 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         let _ = cx.update_window(any, |_, window, cx| window.draw(cx).clear(cx));
     }
     check("Overview draws no Needs you panel when nothing waits", crate::controls::take_place("overview needs").is_none());
+    // An empty list shows its title and no sentence under it: Needs you with nothing waiting, and
+    // Blocked activity under a search that finds nothing.
+    let _ = window.update(cx, |s, _, cx| s.go(Page::Needs, cx));
+    let needs_title = drawn_box(any, cx, "empty Nothing waits for you").await.is_some();
+    let needs_hint = crate::controls::take_place("empty hint Nothing waits for you").is_some();
+    let _ = window.update(cx, |s, _, cx| {
+        s.open_activity(false, false, cx);
+        s.activity.search.update(cx, |i, cx| i.set_text("zzzzqq", cx));
+    });
+    let activity_title = drawn_box(any, cx, "empty No matches").await.is_some();
+    let activity_hint = crate::controls::take_place("empty hint No matches").is_some();
+    let _ = window.update(cx, |s, _, cx| {
+        s.activity.search.update(cx, |i, cx| i.set_text("", cx));
+        s.activity.open = false;
+        s.go(Page::Overview, cx);
+    });
+    check(
+        "the empty Needs you page and Blocked activity show a title and no sentence under it",
+        needs_title && !needs_hint && activity_title && !activity_hint,
+    );
     let _ = window.update(cx, |s, _, cx| {
         s.shared().update(|w| w.needs = waiting);
         s.set_scope(chosen, None, cx);
