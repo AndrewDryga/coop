@@ -621,6 +621,8 @@ pub struct Shell {
     /// The pictures shown whole, by path, with the change time they had then: see `forget_redrawn`.
     picture_times: HashMap<String, Option<std::time::SystemTime>>,
     pub toast: Option<Toast>,
+    /// A success said while a failure was on screen: it shows once the failure goes.
+    pub toast_next: Option<Toast>,
     /// A fork start that waits for an answer: the project's setup files are not committed.
     pub fork_ask: Option<ForkAsk>,
     /// The next fork start was asked about already, or needs no question.
@@ -1203,6 +1205,14 @@ impl Shell {
                     if !this.toast_held && this.toast.as_ref().is_some_and(|t| t.lasts().is_some_and(|secs| now() - t.at > secs)) {
                         this.toast = None;
                     }
+                    // The success that waited behind a failure shows for its whole time.
+                    if this.toast.is_none()
+                        && let Some(mut next) = this.toast_next.take()
+                    {
+                        next.at = now();
+                        (this.toast_held, this.toast_copied, this.toast_confirm) = (false, false, false);
+                        this.toast = Some(next);
+                    }
                     this.restore_scope(cx);
                     this.open_listed(cx);
                     this.sync_console(cx);
@@ -1629,6 +1639,7 @@ impl Shell {
             docs_version: None,
             picture_times: HashMap::new(),
             toast: None,
+            toast_next: None,
             fork_ask: None,
             fork_checked: false,
             shown: RefCell::new(HashMap::new()),
@@ -2373,13 +2384,15 @@ impl Shell {
     }
 
     pub fn say(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
-        // A failure still on screen is not replaced by a success: the person has not read it yet.
+        let toast = Toast { text: text.into(), at: now(), failed: false, fix: None, open: None, report: None, output: String::new() };
+        // A failure still on screen is not replaced by a success: the person has not read it
+        // yet. The success waits and shows when the failure goes.
         if self.toast.as_ref().is_some_and(|t| t.failed && (self.toast_held || t.lasts().is_none_or(|secs| now() - t.at <= secs))) {
-            return;
+            self.toast_next = Some(toast);
+            return cx.notify();
         }
         (self.toast_held, self.toast_copied, self.toast_confirm) = (false, false, false);
-        self.toast =
-            Some(Toast { text: text.into(), at: now(), failed: false, fix: None, open: None, report: None, output: String::new() });
+        self.toast = Some(toast);
         cx.notify();
     }
 
@@ -2399,7 +2412,8 @@ impl Shell {
 
     /// Gives the alert on screen a button that opens what the command made.
     fn toast_opens(&mut self, made: Made) {
-        if let Some(toast) = self.toast.as_mut().filter(|t| !t.failed) {
+        // The success just said: on screen, or waiting behind a failure.
+        if let Some(toast) = self.toast.as_mut().filter(|t| !t.failed).or(self.toast_next.as_mut()) {
             toast.open = Some(made);
         }
     }

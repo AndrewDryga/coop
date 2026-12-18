@@ -1460,21 +1460,25 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         boxes(cx).1 == 0
             && window.update(cx, |shell, _, _| shell.toast.as_ref().is_some_and(|t| t.text.contains("Stopped"))).unwrap_or(false),
     );
-    // A success waits behind a failure that is still on screen; with none, it shows.
+    // A success waits behind a failure that is still on screen, and shows once it goes.
+    let was = window.update(cx, |shell, _, _| (shell.toast.take(), shell.toast_next.take())).ok();
     let kept = window
         .update(cx, |shell, _, cx| {
-            let was = shell.toast.take();
             shell.warn("A", cx);
             shell.say("B", cx);
-            let kept = shell.toast.as_ref().is_some_and(|t| t.text == "A");
+            let kept = shell.toast.as_ref().is_some_and(|t| t.text == "A") && shell.toast_next.as_ref().is_some_and(|t| t.text == "B");
             shell.toast = None;
-            shell.say("B", cx);
-            let shown = shell.toast.as_ref().is_some_and(|t| t.text == "B");
-            shell.toast = was;
-            kept && shown
+            kept
         })
         .unwrap_or(false);
-    check("a success does not replace a failure toast that is still on screen", kept);
+    let shown = draw_until(any, cx, "the waiting success on screen", |cx| {
+        window.update(cx, |shell, _, _| shell.toast.as_ref().is_some_and(|t| t.text == "B") && shell.toast_next.is_none()).unwrap_or(false)
+    })
+    .await;
+    if let Some((toast, next)) = was {
+        let _ = window.update(cx, |shell, _, _| (shell.toast, shell.toast_next) = (toast, next));
+    }
+    check("a success does not replace a failure toast that is still on screen, and shows after it", kept && shown);
     let _ = window.update(cx, |shell, _, cx| shell.services("atlas-api", "", ui::ServiceAction::Start, cx));
     send(cx, vec![]);
     let transcript = |cx: &mut gpui::AsyncApp| {
@@ -2072,7 +2076,9 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     snap(cx, "comment-sent");
     let linked = window
         .update(cx, |shell, _, _| {
-            let alert = matches!(&shell.toast, Some(ui::Toast { open: Some(ui::Made::Task { project, id }), .. }) if project == "ledger" && *id == sent);
+            // On screen, or waiting behind an earlier failure that is still showing.
+            let leads = |t: &Option<ui::Toast>| matches!(t, Some(ui::Toast { open: Some(ui::Made::Task { project, id }), .. }) if project == "ledger" && *id == sent);
+            let alert = leads(&shell.toast) || (shell.toast.as_ref().is_some_and(|t| t.failed) && leads(&shell.toast_next));
             alert && shell.filed_task("ledger", &sent) == Some(model::TaskState::Todo)
         })
         .unwrap_or(false);
