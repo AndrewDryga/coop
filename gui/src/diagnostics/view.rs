@@ -59,15 +59,20 @@ impl Entry {
     // The final phase and the startup total share the same outcome. Only the
     // total belongs in the activity and failure counts.
     fn is_phase(&self) -> bool {
-        self.detail == "Step finished"
-            || (self.step != "Agent startup" && matches!(self.detail.as_str(), "Ready" | "Stopped" | "Startup failed" | "Failed"))
+        self.phase
+    }
+
+    /// The Result column: the sentence the window showed, while this session lasts, else how
+    /// the event ended.
+    fn result(&self) -> &str {
+        self.said.as_deref().unwrap_or(&self.detail)
     }
 
     fn outcome(&self) -> Outcome {
         let detail = self.detail.as_str();
         if detail.starts_with("Failed") || detail.contains("failed") || detail.contains("error") {
             Outcome::Failed
-        } else if ["High", "No output", "Incomplete", "Helper unavailable"].iter().any(|s| detail.starts_with(s)) {
+        } else if ["High", "No output", "Incomplete", "Helper unavailable", "Warning"].iter().any(|s| detail.starts_with(s)) {
             Outcome::Warning
         } else if matches!(detail, "Ready" | "Normal" | "Confirmed" | "Finished" | "Step finished") {
             Outcome::Done
@@ -77,7 +82,7 @@ impl Entry {
     }
 
     fn matches(&self, query: &str) -> bool {
-        query.is_empty() || [&self.step, &self.project, &self.detail].iter().any(|field| field.to_lowercase().contains(query))
+        query.is_empty() || [self.step.as_str(), &self.project, self.result()].iter().any(|field| field.to_lowercase().contains(query))
     }
 
     fn duration(&self) -> String {
@@ -287,7 +292,7 @@ fn event_row(row: &Row, events: &VecDeque<Entry>, peak: f64, shell: &Shell, cx: 
     let at = event.time();
     let timestamp = event.timestamp();
     let duration = event.duration();
-    let copy = format!("{timestamp} · {} · {} · {} · {duration}", event.project, event.step, event.detail);
+    let copy = format!("{timestamp} · {} · {} · {} · {duration}", event.project, event.step, event.result());
     // Only a row whose output Coop still keeps opens anything: the table shows all the rest.
     let base = crate::controls::probe(line().id(("diagnostic-row", id)), || format!("diagnostic row {}", event.step));
     let base = match kept(shell, event) {
@@ -330,7 +335,7 @@ fn event_row(row: &Row, events: &VecDeque<Entry>, peak: f64, shell: &Shell, cx: 
                 div()
                     .min_w_0()
                     .when(matches!(event.outcome(), Outcome::Failed | Outcome::Warning), |d| d.text_color(tint))
-                    .clipped(event.detail.clone()),
+                    .clipped(event.result().to_string()),
             ),
         )
         .child(
@@ -552,15 +557,19 @@ mod tests {
     use super::*;
 
     fn event(at: u64, step: &str, detail: &str, seconds: f64) -> Entry {
-        Entry { id: at as usize, source: None, at, project: "Atlas".into(), step: step.into(), detail: detail.into(), seconds }
+        Entry { id: at as usize, source: None, at, project: "Atlas".into(), step: step.into(), detail: detail.into(), seconds, phase: false, said: None }
+    }
+
+    fn phase(at: u64, step: &str, detail: &str, seconds: f64) -> Entry {
+        Entry { phase: true, ..event(at, step, detail, seconds) }
     }
 
     #[test]
     fn count_startup_failures_once_and_keep_the_last_phase_searchable() {
         let events = VecDeque::from([
             event(5, "Agent startup", "Startup failed", 8.),
-            event(5, "Connecting", "Startup failed", 6.),
-            event(4, "Preparing", "Step finished", 2.),
+            phase(5, "Connecting", "Startup failed", 6.),
+            phase(4, "Preparing", "Step finished", 2.),
             event(3, "Agent startup", "Started", 0.),
             event(2, "Box build", "Failed · exit 1", 3.),
             event(1, "ACP connection", "ACP returned an error", 4.),
@@ -573,6 +582,24 @@ mod tests {
         assert_eq!(phases[0].index, 1);
         assert_eq!(rows(&events, Filter::Failures, "exit 1", Order::Recent, None).1, [1, 1, 0, 0]);
         assert!(rows(&events, Filter::Activity, "other", Order::Recent, None).0.is_empty());
+    }
+
+    #[test]
+    fn a_failure_the_window_showed_counts_by_its_kind_and_shows_its_sentence_this_session() {
+        let shown = |at, step, detail: &str, said: &str| Entry { said: Some(said.into()), ..event(at, step, detail, 0.) };
+        let events = VecDeque::from([
+            shown(4, "Create task", "Failed", "Could not create the task"),
+            shown(3, "App message", "Warning", "The loop is running"),
+            phase(2, "Preparing the box", "Failed", 1.),
+            // After a restart: the word alone.
+            event(1, "Create task", "Failed", 0.),
+        ]);
+        // A bare "Failed" is a failure; only a startup step's own end counts as a step.
+        let (failed, counts) = rows(&events, Filter::Failures, "", Order::Recent, None);
+        assert_eq!(counts, [3, 2, 1, 1]);
+        assert_eq!(failed.iter().map(|r| r.index).collect::<Vec<_>>(), [0, 3]);
+        assert_eq!((events[0].result(), events[3].result()), ("Could not create the task", "Failed"));
+        assert_eq!(rows(&events, Filter::Warnings, "loop is running", Order::Recent, None).0.len(), 1);
     }
 
     #[test]

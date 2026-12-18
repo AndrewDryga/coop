@@ -47,6 +47,17 @@ struct Entry {
     step: String,
     seconds: f64,
     detail: String,
+    /// One step of an agent's startup ended, apart from the startup's own total.
+    #[serde(default, skip_serializing_if = "is_false")]
+    phase: bool,
+    /// The sentence the window showed for a failure, for this session only: it can quote a
+    /// command's output, a path or an argument, so it is never written to the history.
+    #[serde(skip)]
+    said: Option<String>,
+}
+
+fn is_false(on: &bool) -> bool {
+    !on
 }
 // Scrolling only needs a handle to the current snapshot. Only the writer mutates history.
 static LOG: LazyLock<Mutex<Arc<VecDeque<Entry>>>> = LazyLock::new(Default::default);
@@ -119,19 +130,47 @@ pub fn note(project_dir: &str, step: &str, elapsed_secs: f64, detail: &str) {
 }
 
 pub fn record(project_dir: &str, step: &str, elapsed_secs: f64, detail: &str, source: Option<Source>) {
-    if cfg!(test) {
-        return;
-    }
+    send(Entry { source, ..entry(project_dir, step, elapsed_secs, detail) });
+}
+
+/// The end of one step of an agent's startup, which the Startup steps tab lists apart from the
+/// startup's total.
+pub fn record_phase(project_dir: &str, step: &str, elapsed_secs: f64, detail: &str, source: Source) {
+    send(Entry { source: Some(source), phase: true, ..entry(project_dir, step, elapsed_secs, detail) });
+}
+
+/// A failure the window showed while the person was `doing` something: "Failed" when a command
+/// ran, "Warning" for a problem the app found itself. Only those words reach the history; `said`,
+/// the sentence on screen, stays in this session's row.
+pub fn failure(project_dir: &str, doing: &str, command_ran: bool, said: &str) {
+    send(failure_entry(project_dir, doing, command_ran, said));
+}
+
+fn failure_entry(project_dir: &str, doing: &str, command_ran: bool, said: &str) -> Entry {
+    let ended = if command_ran { "Failed" } else { "Warning" };
+    Entry { said: Some(said.chars().take(400).collect()), ..entry(project_dir, doing, 0., ended) }
+}
+
+fn entry(project_dir: &str, step: &str, elapsed_secs: f64, detail: &str) -> Entry {
     let project = Path::new(project_dir).file_name().and_then(|s| s.to_str()).unwrap_or("co:op");
-    let _ = writer().try_send(Entry {
+    Entry {
         id: next_id(),
-        source,
+        source: None,
         at: SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs(),
         project: project.chars().take(96).collect(),
         step: step.chars().take(96).collect(),
         seconds: elapsed_secs.max(0.),
         detail: detail.chars().take(160).collect(),
-    });
+        phase: false,
+        said: None,
+    }
+}
+
+fn send(entry: Entry) {
+    if cfg!(test) {
+        return;
+    }
+    let _ = writer().try_send(entry);
 }
 
 /// Simulated events for the demo's Diagnostics page: repeated readings, failures, warnings,
@@ -167,6 +206,8 @@ pub fn stage_demo_events(checks: &Arc<Mutex<live::ConsoleText>>) {
             step: step.into(),
             seconds,
             detail: detail.into(),
+            phase: detail == "Step finished",
+            said: None,
         })
         .collect();
     *LOG.lock().unwrap_or_else(|e| e.into_inner()) = Arc::new(entries);
@@ -296,6 +337,8 @@ mod tests {
             step: "Box build".into(),
             seconds: 1.5,
             detail: "Finished".into(),
+            phase: false,
+            said: None,
         };
         let stored = serde_json::to_value(&entry).unwrap();
         assert_eq!(stored, serde_json::json!({"at":42,"project":"one","step":"Box build","seconds":1.5,"detail":"Finished"}));
@@ -303,6 +346,25 @@ mod tests {
         assert!(restored.source.is_none());
         assert_ne!(restored.id, entry.id);
         assert_eq!(Arc::strong_count(&output), 1);
+    }
+
+    #[test]
+    fn a_failure_keeps_none_of_its_message_in_the_history_and_shows_it_this_session() {
+        let marker = "ghp_MARKER0123456789";
+        let said = format!("Could not push to https://x:{marker}@github.com/a/b.git from /Users/someone/secret");
+        let failed = failure_entry("/Users/someone/project", "Push", true, &said);
+        let stored = serde_json::to_string(&failed).unwrap();
+        for absent in [marker, "github.com", "/Users", "Could not"] {
+            assert!(!stored.contains(absent), "{absent} reached the history: {stored}");
+        }
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&stored).unwrap()["detail"], "Failed");
+        assert_eq!(failed.said.as_deref(), Some(said.as_str()), "this session's row keeps the sentence");
+        let restored: Entry = serde_json::from_str(&stored).unwrap();
+        assert!(restored.said.is_none() && !restored.phase);
+        assert_eq!(failure_entry("", "App message", false, "x").detail, "Warning");
+        // A startup step's end is told by its kind, which the history keeps.
+        let step = Entry { phase: true, ..entry("/p/one", "Preparing the box", 1., "Failed") };
+        assert!(serde_json::from_str::<Entry>(&serde_json::to_string(&step).unwrap()).unwrap().phase);
     }
 
     #[test]

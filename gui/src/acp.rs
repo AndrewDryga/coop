@@ -904,9 +904,14 @@ impl Thread {
         locked(&self.startup).started == started
     }
 
-    fn record_startup(&self, attempt: Startup, label: &str, seconds: f64, detail: &str) {
+    /// One step's end (`phase`) or the startup's own total, under the step's or "Agent startup".
+    fn record_startup(&self, attempt: Startup, label: &str, seconds: f64, detail: &str, phase: bool) {
         let source = crate::diagnostics::Source::Startup { thread: self.key(), started: attempt.started };
-        crate::diagnostics::record(&self.spec.dir, label, seconds, detail, Some(source));
+        if phase {
+            crate::diagnostics::record_phase(&self.spec.dir, label, seconds, detail, source);
+        } else {
+            crate::diagnostics::record(&self.spec.dir, label, seconds, detail, Some(source));
+        }
     }
 
     pub fn startup_label(&self) -> &'static str {
@@ -952,7 +957,7 @@ impl Thread {
         step.changed = std::time::Instant::now();
         drop(step);
         locked(&self.startup_output).feed(&format!("{label}\n"));
-        self.record_startup(previous, previous.label, previous.changed.elapsed().as_secs_f64(), "Step finished");
+        self.record_startup(previous, previous.label, previous.changed.elapsed().as_secs_f64(), "Step finished", true);
         self.touch();
     }
 
@@ -972,8 +977,8 @@ impl Thread {
         log.exit = Some(0);
         drop(log);
         if !self.spec.argv.is_empty() {
-            self.record_startup(finished, finished.label, finished.changed.elapsed().as_secs_f64(), detail);
-            self.record_startup(finished, "Agent startup", finished.started.elapsed().as_secs_f64(), detail);
+            self.record_startup(finished, finished.label, finished.changed.elapsed().as_secs_f64(), detail, true);
+            self.record_startup(finished, "Agent startup", finished.started.elapsed().as_secs_f64(), detail, false);
         }
     }
 
@@ -1286,7 +1291,7 @@ impl Thread {
         let mut log = live::ConsoleText::default();
         log.feed(&format!("{}\n", step.label));
         *locked(&self.startup_output) = log;
-        self.record_startup(step, "Agent startup", 0.0, "Started");
+        self.record_startup(step, "Agent startup", 0.0, "Started", false);
         self.set(state);
         let this = self.clone();
         std::thread::spawn(move || {

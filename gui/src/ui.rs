@@ -2728,9 +2728,9 @@ impl Shell {
         // Keep the hint and resolve it against fresh status at render time.
         let fix = fix_for(output, dir);
         let text = text.into();
-        // A toast goes away, so Diagnostics keeps every failure for later.
-        let reason = output.lines().rev().map(str::trim).find(|l| !l.is_empty()).unwrap_or_default();
-        crate::diagnostics::note(dir, doing, 0., &if reason.is_empty() { text.to_string() } else { format!("{text} · {reason}") });
+        // A toast goes away, so Diagnostics keeps every failure for later: the history what the
+        // person was doing and how it ended, this session's row the sentence too.
+        crate::diagnostics::failure(dir, doing, !dir.is_empty() || !output.is_empty(), &text);
         (self.toast_held, self.toast_copied, self.toast_confirm) = (false, false, false);
         self.toast = Some(Toast { text, at: now(), failed: true, fix, open: None, report: None, output: toast_output(output) });
         cx.notify();

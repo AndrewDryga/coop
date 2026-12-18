@@ -1203,7 +1203,8 @@ does not name it back is not read, nor is one whose object or ref store links el
   A row with nothing more than the table shows opens nothing. Hover the time for the exact
   time, and hover a row to copy the event. A failure message the app shows is listed under
   what you were doing, such as **Create task**, or as **App message** where the app cannot
-  tell; a window on simulated data keeps its events in memory only. You can review paused messages and reopen quiet
+  tell. Its message shows in Diagnostics until the app quits and is not written to the history,
+  which keeps **Failed** or **Warning**; a window on simulated data keeps its events in memory only. You can review paused messages and reopen quiet
   terminals above the list, even with filters active. History records project names,
   operation labels, timing and outcomes. It excludes prompts, arguments, command
   output and credentials.
