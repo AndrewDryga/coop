@@ -1030,8 +1030,9 @@ one fork go together.
   there also includes unsent comments. A running loop or busy agent leaves the draft in place.
 - **Auto review** asks the selected agent for suggestions. Choose which findings to include
   before sending them to the fork. While it runs the button says **Reviewing…** and its card
-  holds **Stop review**. Afterwards it says **Auto review · 2 found** (a press goes to the first
-  finding; its arrow starts another) or **Auto review · nothing found**. A review that failed
+  holds **Stop review**. Afterwards it says **2 findings** (a press goes to the first
+  finding; its arrow starts another) or **Nothing found**. The button keeps one short width in
+  every state, so the bar stays on one row at the smallest window. A review that failed
   shows the reason under the bar with **Retry**. Replies and follow-up questions appear under the comment.
 - **Copy** puts the comments on the clipboard as text, for any other agent.
 

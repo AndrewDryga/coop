@@ -320,9 +320,9 @@ fn viewed_w(files: usize) -> f32 {
 
 /// The Review button's width with a two-digit count.
 const REVIEW_W: f32 = 116.;
-/// The Auto review button's one width in all of its states, the widest being
-/// "Auto review · nothing found" with its chevron.
-const AUTO_REVIEW_W: f32 = 224.;
+/// The Auto review button's one width in all of its states, the widest being "Reviewing…" with
+/// its spinner and chevron. The faces stay short so the bar keeps one row at the smallest window.
+const AUTO_REVIEW_W: f32 = 124.;
 
 /// The diff toolbar's button that folds every file, or unfolds them all.
 pub(super) fn fold_all_button(folded: bool, enabled: bool, why: &'static str) -> Stateful<Div> {
@@ -1577,8 +1577,9 @@ pub(super) fn review_menu(
 /// What Auto review's button says: how the last review of this diff ended, if one did.
 pub(crate) fn auto_review_label(outcome: Option<&AutoReview>) -> String {
     match outcome {
-        Some(AutoReview::Found(n)) => format!("Auto review · {n} found"),
-        Some(AutoReview::Nothing) => "Auto review · nothing found".into(),
+        Some(AutoReview::Found(1)) => "1 finding".into(),
+        Some(AutoReview::Found(n)) => format!("{n} findings"),
+        Some(AutoReview::Nothing) => "Nothing found".into(),
         Some(AutoReview::Failed(_)) | None => "Auto review".into(),
     }
 }
@@ -1862,8 +1863,8 @@ fn review_bar(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
             })
         })
         .children(went)
-        .child(div().flex_1())
-        .child(wrap_button(shell, cx))
+        // A margin, not a spacer element, pushes the rest right: a spacer costs one more gap.
+        .child(wrap_button(shell, cx).ml_auto())
         .when(!files.is_empty(), |d| {
             let folded = files.iter().all(|f| shell.is_folded(f));
             let fold = fold_all_button(folded, true, "").on_click(cx.listener(|this, _, _, cx| this.fold_all_files(cx)));
@@ -6458,7 +6459,8 @@ mod layout_tests {
     #[test]
     fn auto_review_says_how_it_ended_and_keeps_a_reason_as_plain_text() {
         let labels = [None, Some(AutoReview::Found(2)), Some(AutoReview::Nothing)].map(|o| auto_review_label(o.as_ref()));
-        assert_eq!(labels, ["Auto review", "Auto review · 2 found", "Auto review · nothing found"]);
+        assert_eq!(labels, ["Auto review", "2 findings", "Nothing found"]);
+        assert_eq!(auto_review_label(Some(&AutoReview::Found(1))), "1 finding");
         assert_eq!(AutoReview::found(0), AutoReview::Nothing);
         assert_eq!(AutoReview::found(1), AutoReview::Found(1));
         // Control characters from coop's or the agent's text are taken out; an empty reason still says something.
