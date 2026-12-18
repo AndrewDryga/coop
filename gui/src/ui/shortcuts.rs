@@ -113,7 +113,8 @@ impl Shell {
         }
         // An approval widens what agents may reach, so a key press must never give one by
         // accident: while another field has the keyboard, such as a search or the drawer's message
-        // box, the request waits for its button. The approval panels hold no text field.
+        // box, the request waits for its button. That includes the port fields of the blocked and
+        // approval panels.
         if crate::input::typing(window) {
             return;
         }

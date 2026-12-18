@@ -197,7 +197,7 @@ pub enum ServiceAction {
     Stop,
 }
 
-mod blocked;
+pub mod blocked;
 mod settings;
 mod shortcuts;
 pub use settings::{Preferences, Sheet, runtime_notice};
@@ -588,6 +588,18 @@ pub struct Shell {
     pub blocked_saving: bool,
     /// The blocked host's file change is shown under its rule.
     pub blocked_file: bool,
+    /// The port the blocked host's rule allows, typed or filled from coop's draft, and whether
+    /// coop is previewing the rule for it.
+    pub blocked_port: gpui::Entity<crate::input::TextInput>,
+    pub blocked_checking: bool,
+    /// The rule text last sent to coop's preview, empty for none: the field reports every caret
+    /// move, and only a new text runs coop again.
+    blocked_asked: String,
+    /// The port field of each project service coop offers a rule for with no known port, by label.
+    pub service_ports: RefCell<HashMap<String, gpui::Entity<crate::input::TextInput>>>,
+    /// The service whose rule is being added, and coop's refusal of the last one, by label.
+    pub service_adding: Option<String>,
+    pub service_refused: Option<(String, String)>,
     /// The `coop approve` that runs behind that panel and waits for the person's answer.
     pub approve: Option<Arc<crate::approve::Session>>,
     /// The `coop up` review Start services or Start dev server opened beside the Boxes page: its
@@ -1340,6 +1352,8 @@ impl Shell {
         let console_input = cx.new(|cx| crate::input::TextInput::new("Type an answer and press Return", cx));
         cx.subscribe(&console_input, |this: &mut Shell, _, _: &crate::input::Submitted, cx| this.console_send(cx)).detach();
         let account_name = cx.new(|cx| crate::input::TextInput::new("Account name, such as work", cx).bare());
+        let blocked_port = cx.new(|cx| crate::input::TextInput::new("Port", cx).bare());
+        cx.observe(&blocked_port, |this: &mut Shell, _, cx| this.blocked_port_typed(cx)).detach();
         cx.subscribe(&account_name, |this: &mut Shell, _, _: &crate::input::Submitted, cx| this.add_account(cx)).detach();
         let console_text = cx.new(|cx| crate::input::TextInput::new("", cx).reader());
         let answer_input = cx.new(|cx| crate::input::TextInput::new("Your answer", cx).area().sends().bare().low());
@@ -1668,6 +1682,12 @@ impl Shell {
             blocked_revision: 0,
             blocked_saving: false,
             blocked_file: false,
+            blocked_port,
+            blocked_checking: false,
+            blocked_asked: String::new(),
+            service_ports: RefCell::new(HashMap::new()),
+            service_adding: None,
+            service_refused: None,
             models: if mode == Mode::Demo {
                 parse_models_json(r#"{"agents":[
                     {"agent":"claude","default_model":"sonnet","models":["sonnet","fable","opus","haiku"]},
@@ -10977,6 +10997,7 @@ impl Shell {
         self.set_scope(Some(project.to_string()), None, cx);
         self.approval = Some(project.to_string());
         self.approval_fork = fork;
+        self.service_refused = None;
         self.review_approval(cx);
         cx.notify();
     }

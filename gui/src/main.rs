@@ -19,6 +19,7 @@ mod input;
 mod live;
 mod markdown;
 mod model;
+mod net_rule;
 mod onboard;
 mod probes;
 mod queue;
@@ -1867,6 +1868,11 @@ fn main() {
                             ("approval-refused", project) => {
                                 shell.open_approval(project, cx);
                                 shell.approve = Some(approve::Session::simulated_refused(project, "✗ The review changed after it was shown, so nothing was approved."));
+                            }
+                            // A wide address range planted in the file, besides its other new rules.
+                            ("approval-range", project) => {
+                                shell.demo.update(|w| demo::planted_range(w, project));
+                                shell.open_approval(project, cx);
                             }
                             // coop's offer to add the rules a project's services lack.
                             ("approval-rules", project) => {

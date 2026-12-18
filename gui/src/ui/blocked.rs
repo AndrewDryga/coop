@@ -1,6 +1,7 @@
 //! Use the retained run for diagnosis and the exact checkout for the edit.
 //! Approving access stays in the normal host review.
 use super::*;
+use crate::net_rule::Draft;
 use views::activity::RuleTarget;
 
 fn output(dir: &str, args: &[String]) -> Result<String, String> {
@@ -16,21 +17,43 @@ fn output(dir: &str, args: &[String]) -> Result<String, String> {
     String::from_utf8(out.stdout).map_err(|_| "Unreadable network response.".into())
 }
 
-fn settings(dir: &str, host: &str, yaml: &str, digest: Option<&str>) -> Result<RuleEdit, String> {
-    let mut args = words("coop net settings");
-    match digest {
-        Some(value) => args.extend(["--apply".into(), value.into()]),
-        None => args.push("--json".into()),
-    }
-    args.extend(["--add-rule".into(), host.into(), yaml.into()]);
-    let json = output(dir, &args)?;
-    let doc: serde_json::Value = serde_json::from_str(&json).map_err(|_| "Invalid settings response.")?;
-    let path = doc["project"].as_str().ok_or("No checkout in the rule preview.")?;
-    let root = std::fs::canonicalize(dir).map_err(|_| "Checkout unavailable.")?;
-    if std::fs::canonicalize(path).ok().as_ref() != Some(&root) {
-        return Err("The recorded checkout and the project folder differ.".into());
-    }
-    Ok(RuleEdit { dir: dir.into(), digest: doc["digest"].as_str().unwrap_or_default().into() })
+/// The rule coop drafted for this blocked host, when it is one the app may ask coop to add: one of
+/// the three single-port rules, for exactly this host, under `box.egress_rules` in the project file.
+/// Its host, address or label and its protocol are coop's; only the port is typed.
+pub fn blocked_draft(info: &Blocked, host: &str) -> Option<Draft> {
+    let fix = info.fix.as_ref().filter(|f| f.file == crate::approve::PROJECT_FILE && f.key == "box.egress_rules")?;
+    Draft::parse(&fix.yaml).filter(|d| d.host().eq_ignore_ascii_case(host))
+}
+
+/// coop's preview of adding the draft's rule on the typed port to the checkout in `dir`
+/// (`coop net settings --json --add-rule <host> <rule>`), or, with the preview's digest, the save
+/// of exactly that rule (`--apply <digest>`). A preview that adds anything but the request is
+/// refused. With no folder it reads the simulated preview and runs nothing.
+fn settings(dir: Option<&str>, draft: &Draft, typed: &str, digest: Option<&str>) -> Result<RuleEdit, String> {
+    let (Some(yaml), Some(request)) = (draft.text(typed), draft.request(typed)) else {
+        return Err("Type a port from 1 to 65535.".into());
+    };
+    let doc = match dir {
+        None => demo::settings_preview(&draft.host(), &request),
+        Some(dir) => {
+            let mut args = words("coop net settings");
+            match digest {
+                Some(value) => args.extend(["--apply".into(), value.into()]),
+                None => args.push("--json".into()),
+            }
+            args.extend(["--add-rule".into(), draft.host(), yaml.clone()]);
+            let json = output(dir, &args)?;
+            let doc: serde_json::Value = serde_json::from_str(&json).map_err(|_| "Invalid settings response.")?;
+            let path = doc["project"].as_str().ok_or("No checkout in the rule preview.")?;
+            let root = std::fs::canonicalize(dir).map_err(|_| "Checkout unavailable.")?;
+            if std::fs::canonicalize(path).ok().as_ref() != Some(&root) {
+                return Err("The recorded checkout and the project folder differ.".into());
+            }
+            doc
+        }
+    };
+    let preview = crate::net_rule::checked_preview(&doc, &request)?;
+    Ok(RuleEdit { dir: dir.unwrap_or_default().into(), digest: preview.digest, yaml, added: preview.added, covered_by: preview.covered_by })
 }
 
 fn diagnose(dir: &str, host: &str, target: Option<&RuleTarget>) -> Result<Blocked, String> {
@@ -45,16 +68,45 @@ fn diagnose(dir: &str, host: &str, target: Option<&RuleTarget>) -> Result<Blocke
     if !info.host.eq_ignore_ascii_case(host) || target.is_some_and(|t| info.run_id != t.record) {
         return Err("This run no longer matches the selected destination.".into());
     }
-    if let Some(fix) = &info.fix
-        && fix.file == crate::approve::PROJECT_FILE
-        && fix.key == "box.egress_rules"
-    {
-        match settings(dir, host, &fix.yaml, None) {
+    if let Some(draft) = blocked_draft(&info, host) {
+        let typed = draft.port().map(|p| p.to_string()).unwrap_or_default();
+        match settings(Some(dir), &draft, &typed, None) {
             Ok(edit) => info.edit = Some(edit),
             Err(err) => info.edit_error = err,
         }
     }
     Ok(info)
+}
+
+/// What the simulated data says about a blocked host: the TLS rule for a name, the TCP rule for a
+/// public address, and coop's reason for a private one, which gets no rule.
+fn demo_blocked(host: &str, port: Option<u16>) -> Blocked {
+    let address = host.parse::<std::net::Ipv4Addr>().ok();
+    let causes = vec![(0, "This run had no approved rule for this destination.".into())];
+    if address.is_some_and(|a| a.is_private() || a.is_link_local() || a.is_loopback() || (a.octets()[0] == 100 && (64..128).contains(&a.octets()[1]))) {
+        let no_fix = "Coop offers rules for public addresses only.".into();
+        return Blocked { host: host.into(), causes, how: "TCP".into(), port: port.or(Some(22)), no_fix, ..Default::default() };
+    }
+    let yaml = match address {
+        Some(_) => format!("  - to: {{cidr: \"{host}/32\"}}\n    protocol: tcp\n    ports: [{}]\n", port.unwrap_or(5432)),
+        None => format!("  - to: {{domain: \"{host}\"}}\n    protocol: tls\n    ports: [{}]\n", port.unwrap_or(443)),
+    };
+    let fix = BlockedFix { file: ".agent/project.yaml".into(), key: "box.egress_rules".into(), yaml, likely: address.is_none() && port.is_none() };
+    let mut info = Blocked {
+        host: host.to_string(),
+        causes,
+        how: if address.is_some() { "TCP" } else if port.is_some() { "TLS" } else { "DNS lookup" }.into(),
+        port: if address.is_some() { port.or(Some(5432)) } else { port },
+        fix: Some(fix),
+        ..Default::default()
+    };
+    if let Some(draft) = blocked_draft(&info, host) {
+        match settings(None, &draft, &draft.port().map(|p| p.to_string()).unwrap_or_default(), None) {
+            Ok(edit) => info.edit = Some(edit),
+            Err(err) => info.edit_error = err,
+        }
+    }
+    info
 }
 
 impl Shell {
@@ -96,25 +148,12 @@ impl Shell {
         self.blocked_fork = fork.map(String::from);
         self.blocked_info = None;
         cx.notify();
+        self.blocked_checking = false;
+        self.blocked_asked.clear();
+        self.blocked_port.update(cx, |field, cx| field.set_text("", cx));
         if self.mode == Mode::Demo {
             let port = target.as_ref().map(|t| t.port).filter(|port| *port != 0);
-            let tls_port = port.unwrap_or(443);
-            let fix = BlockedFix {
-                file: ".agent/project.yaml".into(),
-                key: "box.egress_rules".into(),
-                yaml: format!("  - to: {{domain: \"{host}\"}}\n    protocol: tls\n    ports: [{tls_port}]\n"),
-                likely: port.is_none(),
-            };
-            let info = Blocked {
-                host: host.to_string(),
-                causes: vec![(0, "This run had no approved rule for this destination.".into())],
-                how: if port.is_some() { "TLS" } else { "DNS lookup" }.into(),
-                port,
-                fix: Some(fix),
-                edit: Some(RuleEdit { dir: String::new(), digest: "demo".into() }),
-                ..Default::default()
-            };
-            self.blocked_info = Some((key.0, key.1, Arc::new(info)));
+            self.show_blocked(key, demo_blocked(host, port), cx);
             return;
         }
         let Some(dir) = self.blocked_dir().filter(|dir| target.as_ref().is_none_or(|t| t.path == *dir)) else {
@@ -137,17 +176,107 @@ impl Shell {
                 if this.blocked_revision != revision || this.blocked.as_ref() != Some(&key) {
                     return;
                 }
-                this.blocked_info = Some((key.0, key.1, Arc::new(info)));
-                cx.notify();
+                this.show_blocked(key, info, cx);
             });
         })
         .detach();
     }
 
+    /// Shows what coop said about the open blocked host, with the port field filled from coop's
+    /// draft. The draft's text is what was previewed, so the field's first report runs nothing.
+    fn show_blocked(&mut self, (project, host): (String, String), info: Blocked, cx: &mut Context<Self>) {
+        let draft = blocked_draft(&info, &host);
+        let port = draft.as_ref().and_then(Draft::port).map(|p| p.to_string()).unwrap_or_default();
+        self.blocked_asked = draft.and_then(|d| d.text(&port)).unwrap_or_default();
+        self.blocked_checking = false;
+        self.blocked_port.update(cx, |field, cx| field.set_text(&port, cx));
+        self.blocked_info = Some((project, host, Arc::new(info)));
+        cx.notify();
+    }
+
+    /// The port field changed: the shown preview no longer fits it, so coop previews the rule for
+    /// the new port, a moment after the last key. Allow waits until coop has answered.
+    pub fn blocked_port_typed(&mut self, cx: &mut Context<Self>) {
+        let Some((_, host, info)) = self.blocked_info.clone() else { return };
+        let Some(draft) = blocked_draft(&info, &host) else { return };
+        let typed = self.blocked_port.read(cx).text();
+        let yaml = draft.text(&typed).unwrap_or_default();
+        if yaml == self.blocked_asked || self.blocked_saving {
+            return;
+        }
+        self.blocked_asked = yaml.clone();
+        self.blocked_revision += 1;
+        let revision = self.blocked_revision;
+        if let Some((_, _, info)) = &mut self.blocked_info {
+            let b = Arc::make_mut(info);
+            b.edit = None;
+            b.edit_error.clear();
+        }
+        self.blocked_checking = !yaml.is_empty();
+        cx.notify();
+        if yaml.is_empty() {
+            return;
+        }
+        let dir = match self.mode {
+            Mode::Demo => None,
+            Mode::Live => match self.blocked_dir() {
+                Some(dir) => Some(dir),
+                None => return self.blocked_refused(revision, "The original checkout is unavailable.".into(), cx),
+            },
+        };
+        if dir.is_none() {
+            let result = settings(None, &draft, &typed, None);
+            return self.blocked_previewed(revision, result, cx);
+        }
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_millis(300)).await;
+            if this.update(cx, |this, _| this.blocked_revision != revision).unwrap_or(true) {
+                return;
+            }
+            let result = cx.background_executor().spawn(async move { settings(dir.as_deref(), &draft, &typed, None) }).await;
+            let _ = this.update(cx, |this, cx| this.blocked_previewed(revision, result, cx));
+        })
+        .detach();
+    }
+
+    fn blocked_previewed(&mut self, revision: u64, result: Result<RuleEdit, String>, cx: &mut Context<Self>) {
+        match result {
+            Ok(edit) if self.blocked_revision == revision => {
+                self.blocked_checking = false;
+                if let Some((_, _, info)) = &mut self.blocked_info {
+                    Arc::make_mut(info).edit = Some(edit);
+                }
+                cx.notify();
+            }
+            Ok(_) => {}
+            Err(err) => self.blocked_refused(revision, err, cx),
+        }
+    }
+
+    fn blocked_refused(&mut self, revision: u64, err: String, cx: &mut Context<Self>) {
+        if self.blocked_revision != revision {
+            return;
+        }
+        self.blocked_checking = false;
+        if let Some((_, _, info)) = &mut self.blocked_info {
+            let b = Arc::make_mut(info);
+            b.edit = None;
+            b.edit_error = err;
+        }
+        cx.notify();
+    }
+
+    /// Allow: saves exactly the rule coop previewed for the port in the field, by the preview's
+    /// digest, then opens coop's approval. It approves nothing.
     pub fn add_blocked_rule(&mut self, cx: &mut Context<Self>) {
         let Some((project, host, info)) = self.blocked_info.clone() else { return };
-        let (Some(edit), Some(fix)) = (info.edit.clone(), info.fix.as_ref()) else { return };
-        if self.blocked_saving || self.blocked.as_ref() != Some(&(project.clone(), host.clone())) {
+        let (Some(edit), Some(draft)) = (info.edit.clone(), blocked_draft(&info, &host)) else { return };
+        if self.blocked_saving || self.blocked_checking || self.blocked.as_ref() != Some(&(project.clone(), host.clone())) {
+            return;
+        }
+        // The field changed since coop previewed: wait for the new preview.
+        let typed = self.blocked_port.read(cx).text();
+        if draft.text(&typed).as_deref() != Some(edit.yaml.as_str()) {
             return;
         }
         if self.mode == Mode::Demo || edit.digest.is_empty() {
@@ -158,10 +287,10 @@ impl Shell {
         }
         self.blocked_saving = true;
         let revision = self.blocked_revision;
-        let yaml = fix.yaml.clone();
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let result = cx.background_executor().spawn(async move { settings(&edit.dir, &host, &yaml, Some(&edit.digest)) }).await;
+            let result =
+                cx.background_executor().spawn(async move { settings(Some(&edit.dir), &draft, &typed, Some(&edit.digest)) }).await;
             let _ = this.update(cx, |this, cx| {
                 if this.blocked_revision != revision || this.blocked.is_none() {
                     return;
@@ -169,12 +298,74 @@ impl Shell {
                 this.blocked_saving = false;
                 match result {
                     Ok(saved) => this.review_blocked_rule(&project, &saved.dir, cx),
+                    Err(err) => this.blocked_refused(revision, err, cx),
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// The port field of a project service coop offers a rule for with no known port.
+    pub fn service_port(&self, label: &str, cx: &mut Context<Self>) -> gpui::Entity<crate::input::TextInput> {
+        self.service_ports
+            .borrow_mut()
+            .entry(label.to_string())
+            .or_insert_with(|| {
+                let field = cx.new(|cx| crate::input::TextInput::new("Port", cx).bare());
+                // Add this rule follows what is typed.
+                cx.observe(&field, |_, _, cx| cx.notify()).detach();
+                field
+            })
+            .clone()
+    }
+
+    /// Add this rule, beside a service coop names with no port: previews the service's rule on the
+    /// typed port in the reviewed checkout, saves exactly that preview by its digest, then reads
+    /// coop's approval review again, which lists the rule waiting. It approves nothing.
+    pub fn add_service_rule(&mut self, label: &str, cx: &mut Context<Self>) {
+        let Some(project) = self.approval.clone() else { return };
+        // Only a label coop's review names now, never one from elsewhere.
+        let offered = self.approve.as_ref().is_some_and(|s| s.project == project && s.review().port_services.iter().any(|l| l == label));
+        let Some(draft) = Draft::service(label).filter(|_| offered && self.service_adding.is_none()) else { return };
+        let typed = self.service_port(label, cx).read(cx).text();
+        if draft.text(&typed).is_none() {
+            return;
+        }
+        let dir = match self.mode {
+            Mode::Demo => None,
+            Mode::Live => match self.approval_dir(&project) {
+                Some(dir) => Some(dir),
+                None => return,
+            },
+        };
+        self.service_refused = None;
+        self.service_adding = Some(label.to_string());
+        cx.notify();
+        let label = label.to_string();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let preview = settings(dir.as_deref(), &draft, &typed, None)?;
+                    match dir {
+                        // An existing rule covers it: the review lists that rule.
+                        Some(dir) if !preview.digest.is_empty() => settings(Some(&dir), &draft, &typed, Some(&preview.digest)).map(|_| ()),
+                        _ => Ok(()),
+                    }
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.service_adding = None;
+                if this.approval.as_deref() != Some(project.as_str()) {
+                    return cx.notify();
+                }
+                match result {
+                    Ok(()) => {
+                        this.service_ports.borrow_mut().remove(&label);
+                        this.review_approval(cx);
+                    }
                     Err(err) => {
-                        if let Some((_, _, info)) = &mut this.blocked_info {
-                            let b = Arc::make_mut(info);
-                            b.edit = None;
-                            b.edit_error = err;
-                        }
+                        this.service_refused = Some((label, err));
                         cx.notify();
                     }
                 }

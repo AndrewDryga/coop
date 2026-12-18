@@ -4911,15 +4911,25 @@ pub struct Blocked {
     pub how: String,
     pub port: Option<u16>,
     pub fix: Option<BlockedFix>,
+    /// coop's sentence for why it offers no rule (`no_fix`), when it has one.
+    pub no_fix: String,
     /// coop's reason when it could not answer. Nothing else is set then.
     pub failed: String,
 }
 
-#[derive(Clone)]
+/// coop's preview of adding one rule to a checkout's project file (`coop net settings --json
+/// --add-rule`), already checked against the rule asked for: see `net_rule::checked_preview`.
+#[derive(Clone, Default)]
 pub struct RuleEdit {
     pub dir: String,
     /// Empty when a rule in the selected checkout already covers the request.
     pub digest: String,
+    /// The exact rule text previewed, which `--apply` sends again.
+    pub yaml: String,
+    /// What the file gains, in coop's words for it.
+    pub added: Option<crate::net_rule::Rule>,
+    /// Every rule in the file that already covers the request, when nothing is added.
+    pub covered_by: Vec<crate::net_rule::Rule>,
 }
 
 #[derive(Default, Clone)]
@@ -4958,7 +4968,7 @@ pub fn parse_blocked_json(text: &str) -> Blocked {
         _ => "",
     };
     let port = event.and_then(|e| e.get("port")).and_then(Value::as_u64).and_then(|p| u16::try_from(p).ok());
-    Blocked { run_id: s(&v, "run_id"), host: s(&v, "host"), causes, how: how.to_string(), port, fix, ..Default::default() }
+    Blocked { run_id: s(&v, "run_id"), host: s(&v, "host"), causes, how: how.to_string(), port, fix, no_fix: s(&v, "no_fix"), ..Default::default() }
 }
 
 /// A missing model follows the provider's configuration. Keep that separate

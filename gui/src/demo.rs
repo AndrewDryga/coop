@@ -2995,7 +2995,11 @@ fn network_approval_json(w: &World, project: &str) -> Option<serde_json::Value> 
         }));
     }
     let pending = policy.pending.as_ref()?;
-    let rule = |r: &Rule| json!({"to": {"domain": r.host}, "protocol": r.proto, "ports": r.ports});
+    // A range the file asks for is written as coop writes one.
+    let rule = |r: &Rule| match r.host.contains('/') {
+        true => json!({"to": {"cidr": r.host}, "protocol": r.proto.to_lowercase(), "ports": r.ports}),
+        false => json!({"to": {"domain": r.host}, "protocol": r.proto, "ports": r.ports}),
+    };
     let gone = |r: &Rule| pending.remove.iter().any(|x| x.same_destination(r));
     let kept: Vec<&Rule> = policy.rules.iter().filter(|r| !r.pending).collect();
     let approved: Vec<serde_json::Value> = kept.iter().map(|r| rule(r)).collect();
@@ -3020,6 +3024,46 @@ fn network_approval_json(w: &World, project: &str) -> Option<serde_json::Value> 
         "approve": {"mode": "filtered", "rules": approve, "secrets": secrets, "ssh": ssh},
         "digest": "5f1d0c3a9e7b",
     }))
+}
+
+/// What `coop net settings --json --add-rule` would print for a request in the simulation: the rule
+/// added, except for two hosts whose file already covers it. 100.1.1.1 on 5432 is covered by a
+/// planted wide range as well as by its own rule, as the security review proved it can be;
+/// repo.hex.pm on 443 is covered by exactly its own rule.
+pub fn settings_preview(host: &str, request: &crate::net_rule::Rule) -> serde_json::Value {
+    use serde_json::json;
+    let port = request.ports.first().copied().unwrap_or(0);
+    let to = match &request.to {
+        crate::net_rule::To::Range(address, bits) => json!({"cidr": format!("{address}/{bits}")}),
+        crate::net_rule::To::Service(label) => json!({"service": label}),
+        _ => json!({"domain": host}),
+    };
+    let added = json!({"to": to, "protocol": request.protocol, "ports": [port]});
+    let head = json!({"mode": "filtered", "services": true, "from_mode": "filtered", "from_services": true, "project": "/demo"});
+    let mut doc = head;
+    match (host, port) {
+        ("100.1.1.1", 5432) => {
+            doc["covered_by"] = json!([added, {"to": {"cidr": "96.0.0.0/3"}, "protocol": "tcp", "ports": [22, 445, 5432]}]);
+        }
+        ("repo.hex.pm", 443) => doc["covered_by"] = json!([added]),
+        _ => {
+            doc["digest"] = "f61b07c2d9a4".into();
+            doc["added"] = added;
+        }
+    }
+    doc
+}
+
+/// The project's file asks for a wide address range besides its other new rules, as a hostile
+/// repository could plant it.
+pub fn planted_range(w: &mut World, project: &str) {
+    let Some(pending) = w.projects.iter_mut().find(|p| p.name == project).and_then(|p| p.policy.as_mut()).and_then(|p| p.pending.as_mut())
+    else {
+        return;
+    };
+    let rule = |host: &str, ports: Vec<u16>| Rule { host: host.into(), ports, proto: "TCP".into(), agent: String::new(), pending: true };
+    pending.add.push(rule("128.0.0.0/1", vec![22, 80, 445, 5432, 8080]));
+    pending.add.push(rule("93.184.216.34/32", vec![5432]));
 }
 
 /// The request is approved: what it asked for is now the project's access.

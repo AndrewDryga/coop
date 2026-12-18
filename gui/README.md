@@ -482,8 +482,16 @@ From a host's attempts, choose **Create rule…**. If several checkouts or ports
 qualify, pick the one you want. The panel says what the site is (from a short
 built-in list of package registries, GitHub, and documentation and API hosts;
 any other host is an unknown site), which task or session asked when the record
-names it, and the rule in words. **Allow** saves that TLS rule in the checkout's
-`.agent/project.yaml` and opens the access review; **Show file change** shows the
+names it, and the rule in words. coop proposes TLS for a host name and TCP for a
+public address the box dialed; the **Port** field holds coop's port and is the only
+part you can change. Each port is previewed with `coop net settings --json --add-rule`,
+and the rule is stated in coop's words for what the file gains. A rule for an address
+says that it allows every service at that address. **Allow** saves exactly the previewed
+rule in the checkout's `.agent/project.yaml` by the preview's digest and opens the access
+review; it approves nothing. When the file already covers the request, nothing is added:
+the panel lists every covering rule, warns when one asks for more than the request, and
+**Review access** opens the review. When coop offers no rule, the panel says coop's reason.
+**Show file change** shows the
 rule as the file gets it, with **Copy rule**. Only approval allows future runs to use it. A removed checkout's history stays
 readable even when you can no longer add a rule there.
 
@@ -523,7 +531,11 @@ may reach.
   open a request from Needs you. The panel shows
   the review `coop approve --json` prints:
   the network mode, the rules, secrets and SSH hosts added or removed, and the file access in
-  coop's own display form. Approve runs `coop approve --digest <digest> --yes` with the digest of
+  coop's own display form. A range of addresses says how many addresses it reaches and whether a
+  private network is among them, and a new rule for an address says what such a rule allows.
+  A project service coop offers a rule for without a port gets a **Port** field and **Add this
+  rule**, which adds that service's rule on the typed port to the project file and reads the
+  review again. Approve runs `coop approve --digest <digest> --yes` with the digest of
   the review shown, so a project changed since then is refused and the panel shows coop's reason.
   While coop reads the review the panel already has its final layout, with its controls disabled;
   while it saves, Approve shows **Approving…**. The result stays in the panel until you close it.

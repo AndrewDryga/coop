@@ -114,6 +114,9 @@ pub struct Review {
     pub needs_terminal: Option<String>,
     /// What only a person can do, in the project's file, when coop has no rule to offer.
     pub by_hand: Vec<String>,
+    /// The project services coop offers a rule for with no known port (`<port>` in the rule to
+    /// paste), by the label coop names: the panel asks for each port.
+    pub port_services: Vec<String>,
     /// The yes button's words.
     pub yes: &'static str,
     /// What coop said after each review this session saved before this one.
@@ -417,6 +420,7 @@ impl Session {
         let Some(doc) = &state.doc else { return review };
         review.service_rules = doc["service_rules"].is_object();
         review.parts = parts(doc, review.settings.as_ref());
+        review.port_services = port_services(doc);
         let terminal = doc.get("needs_terminal").and_then(Value::as_str).unwrap_or("").trim().to_string();
         if !pending(doc) {
             match doc.get("service_rules").filter(|o| o.is_object()) {
@@ -424,9 +428,14 @@ impl Session {
                 Some(offer) if state.done.is_none() => {
                     let paste = offer.get("paste").and_then(Value::as_array).cloned().unwrap_or_default();
                     let rule = |r: &Value| r.get("rule").and_then(Value::as_str).unwrap_or("").to_string();
-                    if paste.iter().any(|r| rule(r).contains("<port>")) {
+                    if !review.port_services.is_empty() {
+                        review.by_hand.push("Type the port each service listens on, then add its rule.".into());
+                    }
+                    let asked = |r: &Value| r.get("service").and_then(Value::as_str).is_some_and(|l| review.port_services.iter().any(|a| a == l));
+                    let left: Vec<&Value> = paste.iter().filter(|r| !asked(r)).collect();
+                    if left.iter().any(|r| rule(r).contains("<port>")) {
                         review.by_hand.push(format!("Add these rules to {PROJECT_FILE} yourself, with the port each service listens on."));
-                    } else if !paste.is_empty() {
+                    } else if !left.is_empty() {
                         review.by_hand.push(format!("Add these rules to {PROJECT_FILE} yourself."));
                     }
                     if review.settings.is_some() && !paste.is_empty() {
@@ -712,6 +721,34 @@ fn rule_line(rule: &Value) -> String {
     destination_line(&place, &ports, proto)
 }
 
+/// A rule's row and, for an address range, how many addresses it reaches and whether a private
+/// network is among them, so a wide range never passes as one address.
+fn rule_rows(rule: &Value, mark: char) -> Vec<Row> {
+    let mut rows = vec![Row { mark, depth: 0, text: rule_line(rule) }];
+    let cidr = rule.get("to").and_then(|t| t.get("cidr")).and_then(Value::as_str).unwrap_or("");
+    if let Some(range) = crate::net_rule::range(cidr) {
+        rows.push(Row { mark: ' ', depth: 1, text: range.words });
+        if range.private {
+            rows.push(Row { mark: ' ', depth: 1, text: crate::net_rule::PRIVATE_SENTENCE.into() });
+        }
+    }
+    rows
+}
+
+/// The services coop offers a rule for with no known port, whose labels the app can write a rule
+/// for: coop's own `[a-z0-9-]` labels only.
+fn port_services(doc: &Value) -> Vec<String> {
+    let paste = doc.get("service_rules").and_then(|o| o.get("paste")).and_then(Value::as_array);
+    paste
+        .into_iter()
+        .flatten()
+        .filter(|r| r.get("rule").and_then(Value::as_str).is_some_and(|rule| rule.contains("<port>")))
+        .filter_map(|r| r.get("service").and_then(Value::as_str))
+        .filter(|label| crate::net_rule::Draft::service(label).is_some())
+        .map(str::to_string)
+        .collect()
+}
+
 pub fn destination_line(place: &str, ports: &[impl ToString], proto: &str) -> String {
     let mut line = place.to_string();
     if !ports.is_empty() {
@@ -750,9 +787,13 @@ fn parts(doc: &Value, settings: Option<&Settings>) -> Vec<Part> {
         parts.push(Part { title: "Network access".into(), legend: String::new(), rows });
 
         let (was, now) = (list(before, "rules"), list(after, "rules"));
-        let mut rows: Vec<Row> =
-            now.iter().map(|r| Row { mark: if was.contains(r) { ' ' } else { '+' }, depth: 0, text: rule_line(r) }).collect();
-        rows.extend(was.iter().filter(|r| !now.contains(r)).map(|r| Row { mark: '-', depth: 0, text: rule_line(r) }));
+        let mut rows: Vec<Row> = now.iter().flat_map(|r| rule_rows(r, if was.contains(r) { ' ' } else { '+' })).collect();
+        rows.extend(was.iter().filter(|r| !now.contains(r)).flat_map(|r| rule_rows(r, '-')));
+        // As a terminal says it under NETWORK RULES, once: what a rule for an address allows.
+        let by_address = |r: &Value| crate::net_rule::Rule::from_json(r).is_some_and(|r| r.by_address());
+        if now.iter().any(|r| !was.contains(r) && by_address(r)) {
+            rows.push(Row { mark: ' ', depth: 0, text: crate::net_rule::ADDRESS_SENTENCE.into() });
+        }
         parts.push(Part { title: "Network rules".into(), legend: "+ new, - removed".into(), rows });
 
         let secrets = |v: &Value| v.get("secrets").and_then(Value::as_object).cloned().unwrap_or_default();
@@ -892,9 +933,12 @@ fn parts(doc: &Value, settings: Option<&Settings>) -> Vec<Part> {
             })
             .collect();
         parts.push(Part { title: format!("Rules to add to {PROJECT_FILE}"), legend: "+ new".into(), rows });
-        // A rule only a person can finish, as the lines to paste under box.egress_rules.
+        // A rule only a person can finish, as the lines to paste under box.egress_rules. A service
+        // with no known port gets a port field in the panel instead.
+        let asked = port_services(doc);
         let rows = list(offer, "paste")
             .iter()
+            .filter(|r| !r.get("service").and_then(Value::as_str).is_some_and(|l| asked.iter().any(|a| a == l)))
             .flat_map(|r| {
                 let rule = r.get("rule").and_then(Value::as_str).unwrap_or("");
                 // coop indents the rule to sit under box.egress_rules; the section title says where.
@@ -988,12 +1032,59 @@ mod tests {
         assert!(review.needs_terminal.is_none() && review.by_hand.is_empty());
         let added = review.parts.iter().find(|p| p.title == format!("Rules to add to {PROJECT_FILE}")).unwrap();
         assert_eq!(added.rows.iter().map(|r| (r.mark, r.text.as_str())).collect::<Vec<_>>(), [('+', "service db:5432 · tcp")]);
+        // The service with no known port gets a port field in place of the lines to paste.
         let paste = review.parts.iter().find(|p| p.title.starts_with("Rules to add yourself")).unwrap();
-        assert_eq!(paste.rows.iter().map(|r| r.text.as_str()).collect::<Vec<_>>(), ["- to: {service: \"worker\"}", "  protocol: tcp", "  ports: [<port>]"]);
+        assert!(paste.rows.is_empty());
+        assert_eq!(review.port_services, ["worker"]);
         // A simulated yes settles it with coop's words for added rules.
         let session = Session::simulated("p", Some(offer(json!([{"service": "db", "ports": [5432]}]), true)));
         session.answer(true);
         assert_eq!(session.review().after, ["Rules added and approved for new runs and running editor sessions"]);
+    }
+
+    #[test]
+    fn only_coops_own_service_labels_get_a_port_field() {
+        let mut doc = offer(json!([]), false);
+        doc["service_rules"]["paste"] = json!([
+            {"service": "worker", "rule": "    - to: {service: \"worker\"}\n      protocol: tcp\n      ports: [<port>]"},
+            {"service": "Db\"} x", "rule": "    - to: {service: \"Db\"}\n      protocol: tcp\n      ports: [<port>]"},
+            {"service": "cache", "rule": "    - to: {service: \"cache\"}\n      protocol: tcp\n      ports: [6379]"},
+        ]);
+        let review = Session::simulated("p", Some(doc)).review();
+        assert_eq!(review.port_services, ["worker"]);
+        // The others stay lines to paste, for the person to add by hand.
+        let paste = review.parts.iter().find(|p| p.title.starts_with("Rules to add yourself")).unwrap();
+        assert_eq!(paste.rows.len(), 6);
+        assert_eq!(review.by_hand[0], "Type the port each service listens on, then add its rule.");
+    }
+
+    #[test]
+    fn a_range_to_approve_says_how_far_it_reaches_and_what_an_address_rule_allows() {
+        let doc = json!({"version": 2, "project": "/p", "pending": true, "digest": "ab",
+            "approved": {"mode": "filtered", "rules": [{"to": {"domain": "github.com"}, "protocol": "tls", "ports": [443]}]},
+            "approve": {"mode": "filtered", "rules": [
+                {"to": {"domain": "github.com"}, "protocol": "tls", "ports": [443]},
+                {"to": {"cidr": "128.0.0.0/1"}, "protocol": "tcp", "ports": [22, 80]},
+                {"to": {"cidr": "93.184.216.34/32"}, "protocol": "tcp", "ports": [5432]}]}});
+        let review = Session::simulated("p", Some(doc)).review();
+        let rules = review.parts.iter().find(|p| p.title == "Network rules").unwrap();
+        let rows: Vec<(char, usize, &str)> = rules.rows.iter().map(|r| (r.mark, r.depth, r.text.as_str())).collect();
+        assert_eq!(
+            rows,
+            [
+                (' ', 0, "github.com:443 · tls"),
+                ('+', 0, "128.0.0.0/1:22,80 · tcp"),
+                (' ', 1, "2,147,483,648 addresses (128.0.0.0 to 255.255.255.255)"),
+                (' ', 1, crate::net_rule::PRIVATE_SENTENCE),
+                ('+', 0, "93.184.216.34/32:5432 · tcp"),
+                (' ', 0, crate::net_rule::ADDRESS_SENTENCE),
+            ]
+        );
+        // A rule for a name says nothing about addresses.
+        let doc = json!({"version": 2, "project": "/p", "pending": true, "digest": "ab",
+            "approve": {"mode": "filtered", "rules": [{"to": {"domain": "repo.hex.pm"}, "protocol": "tls", "ports": [443]}]}});
+        let review = Session::simulated("p", Some(doc)).review();
+        assert!(review.parts.iter().flat_map(|p| &p.rows).all(|r| r.text != crate::net_rule::ADDRESS_SENTENCE));
     }
 
     #[test]

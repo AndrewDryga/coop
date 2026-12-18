@@ -1204,6 +1204,30 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         "missing service rules open coop's offer in the panel",
         offer.0.starts_with("Add these rules") && offer.1 == "Add and approve" && offer.2,
     );
+    // A service with no known port gets a port field. While it has the keyboard, Cmd-Return
+    // approves nothing; Add this rule adds only its rule, and the review is read again.
+    send(cx, vec![]);
+    let _ = window.update(cx, |shell, window, cx| {
+        let field = shell.service_port("worker", cx);
+        field.update(cx, |f, cx| f.set_text("8080", cx));
+        window.focus(&gpui::Focusable::focus_handle(field.read(cx), cx), cx);
+    });
+    send(cx, vec![]);
+    key(cx, "cmd-enter");
+    cx.background_executor().timer(Duration::from_millis(300)).await;
+    let waits = window.update(cx, |s, _, _| s.approve.as_ref().is_some_and(|a| a.done().is_none())).unwrap_or(false);
+    check("cmd-return in a service's port field approves nothing", waits);
+    let _ = window.update(cx, |_, window, cx| window.blur(cx));
+    send(cx, vec![]);
+    let at = window.update(cx, |s, _, _| s.scroll("service-add-worker").handle.bounds()).ok().filter(|b| b.size.width > px(0.));
+    if let Some(b) = at {
+        click(cx, f32::from(b.center().x), f32::from(b.center().y));
+    }
+    cx.background_executor().timer(Duration::from_millis(300)).await;
+    let added = window
+        .update(cx, |s, _, _| s.service_adding.is_none() && s.service_refused.is_none() && s.approve.as_ref().is_some_and(|a| a.done().is_none()))
+        .unwrap_or(false);
+    check("Add this rule on a service's port reads the review again and approves nothing", at.is_some() && added);
     let stuck = |cx: &mut gpui::AsyncApp| {
         window
             .update(cx, |shell, _, _| {
@@ -2303,6 +2327,52 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         shell.close_blocked(cx);
         shell.close_approval(cx);
     });
+    // An attempt to an address: coop's TCP rule on the recorded port, in coop's words. The typed
+    // port is the only thing a person changes, and Allow waits for a port coop has previewed.
+    let press_named = |cx: &mut gpui::AsyncApp, name: &str| {
+        send(cx, vec![]);
+        let at = window.update(cx, |s, _, _| s.scroll(name).handle.bounds()).ok().filter(|b| b.size.width > px(0.));
+        if let Some(b) = at {
+            click(cx, f32::from(b.center().x), f32::from(b.center().y));
+        }
+        send(cx, vec![]);
+        at.is_some()
+    };
+    let rule = |cx: &mut gpui::AsyncApp| {
+        window
+            .update(cx, |s, _, _| s.blocked_info.as_ref().and_then(|(_, _, b)| b.edit.as_ref()).map(|e| (e.yaml.clone(), e.added.as_ref().map(|a| a.words()))))
+            .ok()
+            .flatten()
+    };
+    let _ = window.update(cx, |shell, _, cx| shell.open_blocked("orbit-web", "93.184.216.34", None, cx));
+    let filled = window.update(cx, |s, _, cx| s.blocked_port.read(cx).text()).unwrap_or_default();
+    check(
+        "an address attempt opens with coop's TCP rule and its port in the field",
+        filled == "5432" && rule(cx).is_some_and(|(_, words)| words.as_deref() == Some("TCP to 93.184.216.34 on port 5432")),
+    );
+    let _ = window.update(cx, |s, _, cx| s.blocked_port.update(cx, |f, cx| f.set_text("5432, 22", cx)));
+    let unpreviewed = rule(cx).is_none();
+    press_named(cx, "blocked-save");
+    let refused = unpreviewed && window.update(cx, |s, _, _| s.blocked.is_some() && s.approval.is_none()).unwrap_or(false);
+    check("a port that is not one number from 1 to 65535 leaves Allow disabled and adds nothing", refused);
+    let _ = window.update(cx, |s, _, cx| s.blocked_port.update(cx, |f, cx| f.set_text("6543", cx)));
+    let changed = rule(cx).is_some_and(|(yaml, words)| {
+        yaml == "  - to: {cidr: \"93.184.216.34/32\"}\n    protocol: tcp\n    ports: [6543]\n" && words.as_deref() == Some("TCP to 93.184.216.34 on port 6543")
+    });
+    check("a typed port is previewed again and only the port changes", changed);
+    let opened = press_named(cx, "blocked-save") && window.update(cx, |s, _, _| s.blocked.is_none() && s.approval.as_deref() == Some("orbit-web")).unwrap_or(false);
+    check("Allow on the address rule opens the approval and approves nothing", opened);
+    // A request the file already covers with a wider planted range names every covering rule.
+    let _ = window.update(cx, |shell, _, cx| {
+        shell.close_approval(cx);
+        shell.open_blocked("orbit-web", "100.1.1.1", None, cx);
+    });
+    let covered = window
+        .update(cx, |s, _, _| s.blocked_info.as_ref().and_then(|(_, _, b)| b.edit.as_ref()).map(|e| (e.digest.is_empty(), e.covered_by.len())))
+        .ok()
+        .flatten();
+    check("a request a planted range covers adds nothing and names both covering rules", covered == Some((true, 2)));
+    let _ = window.update(cx, |shell, _, cx| shell.close_blocked(cx));
     // Create rule… on Blocked activity opens the panel beside the list: the page, its filter and
     // the sidebar's All projects stay, and closing the panel shows the list again.
     let kept = window

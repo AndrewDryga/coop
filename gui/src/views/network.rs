@@ -1431,6 +1431,51 @@ fn change_count(sign: &str, n: usize, color: gpui::Hsla) -> Option<Div> {
 /// review with `coop approve --json` and shows each section, with added and removed rows as a diff.
 /// Approve saves that review by its digest, so what is approved is exactly what is shown. Until
 /// coop has answered, the panel shows the change `coop net` reports.
+/// The project services coop offers a rule for with no known port: a port field for each and Add
+/// this rule, which asks coop to add the service's rule on that port to the project file. The
+/// review is read again after it, and lists the rule waiting for approval.
+fn service_ports(shell: &Shell, labels: &[String], cx: &mut Context<Shell>) -> Div {
+    let busy = shell.service_adding.clone();
+    div()
+        .mt(px(18.))
+        .child(div().text_size(px(theme::TEXT_SM)).font_weight(FontWeight::SEMIBOLD).text_color(theme::muted()).child("Services with no known port"))
+        .child(panel().mt(px(theme::SPACE_8)).p(px(theme::SPACE_12)).bg(theme::bg()).flex().flex_col().gap(px(theme::SPACE_12)).children(
+            labels.iter().map(|label| {
+                let field = shell.service_port(label, cx);
+                let typed = field.read(cx).text();
+                let id = SharedString::from(format!("service-add-{label}"));
+                let button = match (&busy, crate::net_rule::Draft::service(label).and_then(|d| d.text(&typed))) {
+                    (Some(adding), _) if adding == label => ButtonSize::REGULAR.busy(id, "Adding…"),
+                    (Some(_), _) => ButtonSize::REGULAR.idle(id, "Add this rule", "Coop is adding another rule"),
+                    (None, None) if typed.is_empty() => ButtonSize::REGULAR.idle(id, "Add this rule", "Type the port this service listens on"),
+                    (None, None) => ButtonSize::REGULAR.idle(id, "Add this rule", "Type a port from 1 to 65535"),
+                    (None, Some(_)) => {
+                        let label = label.clone();
+                        ButtonSize::REGULAR.button(id, "Add this rule", false)
+                            .track_scroll(&shell.scroll(&format!("service-add-{label}")).handle)
+                            .tooltip(tip("Adds this rule to the project file. Nothing is allowed until you approve it."))
+                            .on_click(cx.listener(move |this, _, _, cx| this.add_service_rule(&label, cx)))
+                    }
+                };
+                let refused = shell.service_refused.as_ref().filter(|(l, _)| l == label).map(|(_, why)| why.clone());
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(theme::SPACE_8))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(theme::SPACE_8))
+                            .child(div().flex_1().min_w_0().font_family(MONO).text_size(px(theme::TEXT_BASE)).text_color(theme::text()).clipped(format!("service {label}")))
+                            .child(crate::controls::text_field(&field).w(px(96.)).text_size(px(theme::TEXT_MD)).font_family(MONO))
+                            .child(button),
+                    )
+                    .children(refused.map(|why| notice(Tone::Warn, "The rule was not added", why)))
+            }),
+        ))
+}
+
 /// Whether the window has room for the page and a side panel next to each other.
 pub fn panel_fits(window: &Window) -> bool {
     f32::from(window.viewport_size().width) - RAIL - 56. >= PANEL_WIDTH + 630.
@@ -1524,6 +1569,7 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
         })
         .children(preview.filter(|s| s.changed()).map(settings_preview))
         .children(review.parts.iter().filter(|p| !p.rows.is_empty()).map(review_part))
+        .when(!review.port_services.is_empty() && review.done.is_none(), |d| d.child(service_ports(shell, &review.port_services, cx)))
         .scrolled(&shell.scroll("approval-body"));
 
     let foot =
@@ -1913,15 +1959,44 @@ pub fn blocked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
                 div().mt(px(22.)).text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::muted()).child(text)
             };
             if let Some(fix) = &b.fix {
-                let yaml = fix.yaml.clone();
                 let who = match &fork {
                     Some(fork) => format!("fork {fork} of {project}"),
                     None => project.clone(),
                 };
                 let open = shell.blocked_file;
+                // The rule coop drafted, when the app may ask coop to add it on a typed port.
+                let draft = crate::ui::blocked::blocked_draft(b, &host);
+                let typed = shell.blocked_port.read(cx).text();
+                let port_ok = draft.as_ref().is_none_or(|d| d.text(&typed).is_some());
+                let checking = shell.blocked_checking;
+                // What a press saves, and what the file change shows: the text coop previewed.
+                let yaml = b.edit.as_ref().map_or_else(|| fix.yaml.clone(), |e| e.yaml.clone());
+                let covered = b.edit.as_ref().map(|e| e.covered_by.as_slice()).unwrap_or_default();
+                let exactly = draft.as_ref().and_then(|d| d.request(&typed)).is_some_and(|r| crate::net_rule::covered_exactly(&r, covered));
+                let by_address = draft.as_ref().is_some_and(crate::net_rule::Draft::by_address)
+                    || covered.iter().any(crate::net_rule::Rule::by_address);
+                // coop's words for what the file gains; the app's own reading of the draft only
+                // while coop has not previewed it.
+                let words = match b.edit.as_ref() {
+                    Some(edit) => edit.added.as_ref().map(|added| format!("Allow {who}: {}", added.words())),
+                    None if checking || !port_ok => None,
+                    None => Some(rule_words(&who, &host, &draft.as_ref().and_then(|d| d.text(&typed)).unwrap_or_else(|| fix.yaml.clone()))),
+                };
                 body = body
                     .child(head("Rule".into()))
-                    .child(div().mt(px(6.)).child(said(rule_words(&who, &host, &fix.yaml), theme::text())))
+                    .when_some(draft.as_ref(), |d, _| {
+                        d.child(
+                            div()
+                                .mt(px(theme::SPACE_8))
+                                .flex()
+                                .items_center()
+                                .gap(px(theme::SPACE_12))
+                                .child(div().text_size(px(theme::TEXT_MD)).text_color(theme::body()).child("Port"))
+                                .child(crate::controls::text_field(&shell.blocked_port).w(px(96.)).text_size(px(theme::TEXT_MD)).font_family(MONO)),
+                        )
+                    })
+                    .when(checking, |d| d.child(div().mt(px(theme::SPACE_8)).child(scramble_rows(1, 70, 19.))))
+                    .when_some(words, |d, words| d.child(div().mt(px(theme::SPACE_8)).child(said(words, theme::text()))))
                     .when(fix.likely, |d| {
                         d.child(
                             div()
@@ -1933,9 +2008,23 @@ pub fn blocked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
                         )
                     })
                     .when(!b.edit_error.is_empty(), |d| d.child(div().mt(px(10.)).child(notice(Tone::Warn, "The rule was not added", b.edit_error.clone()))))
+                    // A request the file already covers: every covering rule, each on its row, so a
+                    // wide rule planted in the file never passes as the one asked for.
+                    .when(!covered.is_empty(), |d| {
+                        let rows = panel().mt(px(theme::SPACE_8)).p(px(theme::SPACE_12)).bg(theme::bg()).flex().flex_col().gap(px(theme::SPACE_8)).children(
+                            covered.iter().map(|rule| said(rule.words(), theme::text())),
+                        );
+                        if exactly {
+                            d.child(div().mt(px(theme::SPACE_8)).child(said("This rule is already in the project file.".into(), theme::body()))).child(rows)
+                        } else {
+                            d.child(div().mt(px(10.)).child(notice(Tone::Warn, "The project file already asks for more than this", "Nothing was added.")))
+                                .child(rows)
+                        }
+                    })
+                    .when(by_address && !checking && port_ok, |d| d.child(div().mt(px(theme::SPACE_8)).child(said(crate::net_rule::ADDRESS_SENTENCE.into(), theme::muted()))))
                     .when_some(b.edit.as_ref(), |d, edit| {
                         let hint = if edit.digest.is_empty() {
-                            "An existing rule already covers this request. Nothing is allowed until you approve it."
+                            "Nothing is allowed until you approve it."
                         } else {
                             "Allow adds the rule, then asks you to approve it. Changes apply to new runs."
                         };
@@ -1976,7 +2065,7 @@ pub fn blocked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
                                 .text_size(px(12.5))
                                 .line_height(px(19.))
                                 .text_color(theme::text())
-                                .children(fix.yaml.lines().map(|l| div().child(l.to_string()))),
+                                .children(yaml.lines().map(|l| div().child(l.to_string()))),
                         )
                         .child(
                             div().mt(px(8.)).flex().child(
@@ -1990,9 +2079,16 @@ pub fn blocked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
                     if shell.blocked_saving {
                         return d.child(ButtonSize::LARGE.busy("blocked-save", "Allowing…"));
                     }
+                    if !port_ok {
+                        let why = if typed.is_empty() { "Type the port to allow" } else { "Type a port from 1 to 65535" };
+                        return d.child(ButtonSize::LARGE.idle("blocked-save", "Allow", why));
+                    }
+                    if checking {
+                        return d.child(ButtonSize::LARGE.idle("blocked-save", "Allow", "Coop is checking the rule for this port"));
+                    }
                     if let Some(edit) = &b.edit {
                         let (label, why) = if edit.digest.is_empty() {
-                            ("Review access", "Opens the approval for the rule already in the project file.")
+                            ("Review access", "Opens coop's approval, which lists every rule waiting for approval.")
                         } else {
                             ("Allow", "Adds the rule to the project file and opens its approval. Nothing is allowed until you approve it.")
                         };
@@ -2010,10 +2106,13 @@ pub fn blocked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
                     )
                 });
             } else {
-                body = body.child(head("No rule to propose".into())).child(div().mt(px(6.)).child(said(
-                    "The record does not show a connection type and port that a rule could name. Nothing was allowed.".into(),
-                    theme::body(),
-                )));
+                // coop's own reason when it has one, such as a private address it offers no rule for.
+                let why = if b.no_fix.is_empty() {
+                    "The record does not show a connection type and port that a rule could name. Nothing was allowed.".to_string()
+                } else {
+                    b.no_fix.clone()
+                };
+                body = body.child(head("No rule to propose".into())).child(div().mt(px(6.)).child(said(why, theme::body())));
             }
         }
     }
