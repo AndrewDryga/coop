@@ -4785,6 +4785,8 @@ fn commit_detail(shell: &Shell, w: &World, project: &str, sha: &str, cx: &mut Co
             let project = project.to_owned();
             d.child(
                 action("commit-task")
+                    // Named for the window self-test, which walks Tab to it.
+                    .key_context("CommitTask")
                     .flex()
                     .flex_none()
                     .items_center()

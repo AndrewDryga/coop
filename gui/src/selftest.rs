@@ -109,6 +109,14 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
             );
         }
     };
+    // Presses `stroke` until the keyboard reaches the control marked with the key context `name`,
+    // for at most 200 presses: whether it did.
+    let tab_to = |cx: &mut gpui::AsyncApp, stroke: &'static str, name: &str| {
+        (0..200).any(|_| {
+            key(cx, stroke);
+            cx.update_window(any, |_, window, _| window.context_stack().last().is_some_and(|c| c.contains(name))).unwrap_or(false)
+        })
+    };
     let state =
         |cx: &mut gpui::AsyncApp| {
             window
@@ -945,6 +953,22 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         );
         key(cx, "escape");
         check("escape drops the selection", window.update(cx, |shell, _, _| shell.picked.is_empty()).unwrap_or(false));
+        // A picked card's × is a Tab stop, and Return on it takes that task out as a click does.
+        let _ = window.update(cx, |shell, window, cx| {
+            shell.pick_task(&todo[0].0, &todo[0].1, cx);
+            shell.pick_task(&todo[1].0, &todo[1].1, cx);
+            window.blur(cx);
+        });
+        send(cx, vec![]);
+        let reached = tab_to(cx, "shift-tab", "Unpick");
+        key(cx, "enter");
+        // As a click does: the one task left is no longer a selection, it is the open task.
+        check(
+            "Shift-Tab reaches a picked card's × and Return takes that task out",
+            reached && window.update(cx, |shell, _, _| shell.picked.is_empty() && shell.task.as_ref() == Some(&todo[0])).unwrap_or(false),
+        );
+        let _ = window.update(cx, |shell, _, cx| shell.close_task(cx));
+        send(cx, vec![]);
         // A selection moves to the backlog and back as one.
         let places = |window: &gpui::WindowHandle<ui::Shell>, cx: &mut gpui::AsyncApp| {
             window
@@ -2163,11 +2187,23 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         }
     });
     send(cx, vec![]);
+    let message_frame = |cx: &mut gpui::AsyncApp| {
+        window.update(cx, |shell, _, _| shell.checkout.as_ref().and_then(|r| input::drawn_lit(r.message()))).ok().flatten()
+    };
+    let lit_before = message_frame(cx);
     key(cx, "tab");
+    // `send` draws before the moved focus is applied; the window draws once after it.
+    let _ = cx.update_window(any, |_, window, cx| window.draw(cx).clear(cx));
+    let lit_after = message_frame(cx);
     let why = cx.update_window(any, |_, window, _| crate::controls::focused_why(window).map(|(why, _)| why)).ok().flatten();
     check(
         "Tab reaches a disabled button and shows why it cannot be pressed",
         why.as_deref() == Some("Stage files or hunks to generate a commit message."),
+    );
+    // The frame is drawn before the field inside it: the frame Tab left is unlit in the very next frame.
+    check(
+        "the commit message's frame goes dark in the same frame Tab leaves it",
+        lit_before == Some(true) && lit_after == Some(false),
     );
     let _ = window.update(cx, |shell, _, cx| {
         shell.leave_checkout(cx);
@@ -2226,6 +2262,38 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
             !sha.is_empty() && window.update(cx, |shell, _, _| shell.commit_from.as_deref() == Some("dispatch")).unwrap_or(false),
         );
         let _ = window.update(cx, |shell, _, cx| shell.open_branch("dispatch", cx));
+        send(cx, Vec::new());
+    }
+    // A commit's Task link is a Tab stop, and Return on it opens the task, as a click does.
+    {
+        let closed = window
+            .update(cx, |shell, _, _| {
+                let w = shell.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+                w.shipped
+                    .iter()
+                    .find(|c| w.project(&c.project).is_some_and(|p| p.find_task(&c.task).is_some()))
+                    .map(|c| (c.project.clone(), c.sha.clone(), c.task.clone()))
+            })
+            .ok()
+            .flatten();
+        let opened = match &closed {
+            Some((project, sha, task)) => {
+                let _ = window.update(cx, |shell, window, cx| {
+                    shell.open_commit(project, sha, cx);
+                    window.blur(cx);
+                });
+                send(cx, Vec::new());
+                let reached = tab_to(cx, "tab", "CommitTask");
+                key(cx, "enter");
+                reached && window.update(cx, |shell, _, _| shell.task.as_ref().is_some_and(|(_, id)| id == task)).unwrap_or(false)
+            }
+            None => false,
+        };
+        check("Tab reaches a commit's Task link and Return opens the task", opened);
+        let _ = window.update(cx, |shell, _, cx| {
+            shell.close_task(cx);
+            shell.open_branch("dispatch", cx);
+        });
         send(cx, Vec::new());
     }
     let unsigned_before = ahead(cx, "dispatch").1;
@@ -4559,6 +4627,27 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         })
         .unwrap_or(false);
     check("Tab adds a typed subtask and stays in the field; Tab on an empty field moves on", stayed && moved);
+    // The row under a typed subtask is a Tab stop: Return on it adds the subtask and goes back
+    // to the field, as a click does. Tab in the field adds instead, so it is reached from below.
+    let _ = window.update(cx, |s, window, cx| {
+        s.start_task(window, cx);
+        s.subtask_input.update(cx, |i, cx| i.set_text("Next step", cx));
+        let focus = gpui::Focusable::focus_handle(s.label_input.read(cx), cx);
+        window.focus(&focus, cx);
+    });
+    send(cx, vec![]);
+    let reached = tab_to(cx, "shift-tab", "SubtaskNext");
+    key(cx, "enter");
+    let added = window
+        .update(cx, |s, window, cx| {
+            let ok = s.create_subtasks == ["Next step"]
+                && s.subtask_input.read(cx).content.is_empty()
+                && gpui::Focusable::focus_handle(s.subtask_input.read(cx), cx).is_focused(window);
+            s.discard_create(cx);
+            ok
+        })
+        .unwrap_or(false);
+    check("Shift-Tab reaches Add a subtask, and Return adds the typed one and returns to the field", reached && added);
     // A draft's × on its card discards it.
     let _ = window.update(cx, |s, window, cx| {
         s.go(Page::Tasks, cx);

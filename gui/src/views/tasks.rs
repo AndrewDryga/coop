@@ -3723,8 +3723,11 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
                             )
                             .when(typing, |d| {
                                 d.child(
-                                    row()
-                                        .id("subtask-next")
+                                    interactive(row().id("subtask-next"))
+                                        // Named for the window self-test, which walks Tab to it.
+                                        .key_context("SubtaskNext")
+                                        // The last row of the box: its focus ring follows the box's corners.
+                                        .rounded_b(px(theme::RADIUS_INNER))
                                         .cursor_text()
                                         .child(div().flex_none().child(icon("plus", 13., theme::muted())))
                                         .child(div().text_size(px(13.)).text_color(theme::muted()).child("Add a subtask"))
@@ -4979,7 +4982,10 @@ fn picked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                     ),
             )
             .child(
-                remove_button(("unpick", i), 22.)
+                // A Tab stop: no other key takes one task out of the selection.
+                interactive(remove_button(("unpick", i), 22.))
+                    // Named for the window self-test, which walks Tab to it.
+                    .key_context("Unpick")
                     .tooltip(tip("Takes the task out of the selection"))
                     .on_click(cx.listener(move |this, _, _, cx| this.pick_task(&project, &id, cx)))
                     .child(icon("x", 13., theme::muted())),

@@ -167,6 +167,10 @@ pub fn keys() -> Vec<KeyBinding> {
 
 thread_local! {
     static LIT: std::cell::Cell<Option<gpui::EntityId>> = const { std::cell::Cell::new(None) };
+    /// Each field's focus handle and its entity, for `light_focused`.
+    static FIELDS: RefCell<Vec<(gpui::WeakFocusHandle, gpui::EntityId)>> = const { RefCell::new(Vec::new()) };
+    /// Whether each field's frame was last drawn lit, for the window self-test.
+    static DRAWN: RefCell<std::collections::HashMap<gpui::EntityId, bool>> = Default::default();
     /// The readers with links drawn since `painted_links` last took them, and where each began.
     static PAINTED: std::cell::RefCell<std::collections::HashMap<gpui::EntityId, Point<Pixels>>> = Default::default();
 }
@@ -181,6 +185,18 @@ pub fn painted_at(field: gpui::EntityId) -> Option<Point<Pixels>> {
     PAINTED.with_borrow(|m| m.get(&field).copied())
 }
 
+/// Notes which field has the keyboard now, for the frames drawn in this frame. The window calls it
+/// before it draws its views: a frame is drawn before the field inside it, so the field's own
+/// note would reach its frame one frame late, and a frame Tab just left would stay lit for a frame.
+pub fn light_focused(window: &Window, cx: &gpui::App) {
+    let focused = window.focused(cx);
+    let lit = FIELDS.with_borrow_mut(|fields| {
+        fields.retain(|(handle, _)| handle.upgrade().is_some());
+        focused.and_then(|f| fields.iter().find(|(handle, _)| *handle == f).map(|(_, field)| *field))
+    });
+    LIT.set(lit);
+}
+
 /// Whether this field has the keyboard, for the frame around it.
 pub fn lit(field: &gpui::Entity<TextInput>) -> bool {
     LIT.get() == Some(field.entity_id())
@@ -193,7 +209,14 @@ pub fn typing(window: &Window) -> bool {
 
 /// The frame colour of a field: cyan while it has the keyboard.
 pub fn frame(field: &gpui::Entity<TextInput>, rest: gpui::Hsla) -> gpui::Hsla {
-    if lit(field) { crate::theme::cyan() } else { rest }
+    let lit = lit(field);
+    DRAWN.with_borrow_mut(|m| m.insert(field.entity_id(), lit));
+    if lit { crate::theme::cyan() } else { rest }
+}
+
+/// Whether the last frame drew this field's frame lit, as opposed to what `lit` says now.
+pub fn drawn_lit(field: &gpui::Entity<TextInput>) -> Option<bool> {
+    DRAWN.with_borrow(|m| m.get(&field.entity_id()).copied())
 }
 
 /// A bordered box around a field: its frame colour, and the shared focus ring while the field
@@ -205,8 +228,10 @@ pub fn framed<E: gpui::Styled>(frame_box: E, field: &gpui::Entity<TextInput>, re
 
 impl TextInput {
     pub fn new(placeholder: &str, cx: &mut Context<Self>) -> TextInput {
+        let focus_handle = cx.focus_handle().tab_index(0).tab_stop(true);
+        FIELDS.with_borrow_mut(|fields| fields.push((focus_handle.downgrade(), cx.entity_id())));
         TextInput {
-            focus_handle: cx.focus_handle().tab_index(0).tab_stop(true),
+            focus_handle,
             content: "".into(),
             placeholder: placeholder.to_string().into(),
             selected_range: 0..0,

@@ -13869,6 +13869,7 @@ pub(crate) fn header_text<T: Styled>(label: T, family: &'static str, size: f32, 
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::input::light_focused(window, cx);
         self.keep_link_hover(cx);
         // Memory follows what is on screen, not how far the person scrolled: a thumbnail the last
         // frame did not draw lets go of its decoded picture. Its file stays, so showing it again
@@ -15057,10 +15058,10 @@ impl Render for Tip {
     }
 }
 
-/// What to pass to `.tooltip(..)` for a line of plain text.
 /// The height of the bottom drawer's heading, the agent's and a console's alike.
 const DRAWER_HEAD: f32 = 44.;
 
+/// What to pass to `.tooltip(..)` for a line of plain text.
 pub fn tip(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
     let text: SharedString = text.into();
     move |_, cx| cx.new(|_| Tip(text.clone(), None)).into()
