@@ -253,20 +253,63 @@ pub fn tab_bar() -> Div {
     div().flex_none().flex().flex_wrap().items_center().gap_x(px(theme::SPACE_4)).border_b_1().border_color(theme::rule())
 }
 
-pub fn tab_button(id: impl Into<ElementId>, on: bool) -> Stateful<Div> {
-    action(id)
-        .flex_none()
+fn tab_frame(base: Stateful<Div>, on: bool) -> Stateful<Div> {
+    base.flex_none()
         .whitespace_nowrap()
         .h(px(theme::ROW_TAB))
         .px(px(theme::SPACE_12))
         .flex()
         .items_center()
         .gap(px(theme::SPACE_6))
+        .text_size(px(theme::TEXT_MD))
         .font_weight(FontWeight::MEDIUM)
-        .text_color(if on { theme::text() } else { theme::muted() })
         .border_b_2()
         .border_color(if on { theme::amber() } else { gpui::transparent_black() })
-        .hover(|s| s.text_color(theme::text()))
+}
+
+/// A tab of a `tab_bar` for the caller's label; `tab` adds the label, count and mark itself.
+pub fn tab_button(id: impl Into<ElementId>, on: bool) -> Stateful<Div> {
+    tab_frame(action(id), on).text_color(if on { theme::text() } else { theme::muted() }).hover(|s| s.text_color(theme::text()))
+}
+
+/// What a tab carries after its name and count. Each mark says what it means when the pointer
+/// is on the tab, so a color is never the only sign.
+pub enum Mark {
+    None,
+    /// Work going on, as a pulse.
+    Busy(&'static str),
+    /// A state, as a dot of its color.
+    Dot(gpui::Hsla, &'static str),
+}
+
+/// A tab: its name, then its count in the shared count style, then its mark.
+pub fn tab(id: impl Into<ElementId>, label: impl Into<SharedString>, count: Option<String>, mark: Mark, on: bool) -> Stateful<Div> {
+    tab_if(id, label, count, mark, on, true, "")
+}
+
+/// A tab that may not open now: then it shows `why` on hover and takes no hover color.
+pub fn tab_if(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    count: Option<String>,
+    mark: Mark,
+    on: bool,
+    enabled: bool,
+    why: impl Into<SharedString>,
+) -> Stateful<Div> {
+    let base = if enabled { tab_button(id, on) } else { disabled(tab_frame(action_if(id, false), on), why) };
+    let says = match mark {
+        Mark::None => None,
+        Mark::Busy(says) | Mark::Dot(_, says) => Some(says),
+    };
+    base.child(label.into())
+        .when_some(count, |d, n| d.child(crate::ui::count_num(n)))
+        .map(|d| match mark {
+            Mark::None => d,
+            Mark::Busy(_) => d.child(crate::charts::pulse(theme::working(), 0.0).size(px(12.))),
+            Mark::Dot(color, _) => d.child(div().size(px(6.)).rounded_full().bg(color)),
+        })
+        .when_some(says.filter(|_| enabled), |d, says| d.tooltip(tip(says)))
 }
 
 pub fn search_field(clear: &'static str, field: &gpui::Entity<crate::input::TextInput>, cx: &mut gpui::Context<crate::ui::Shell>) -> Div {
@@ -319,6 +362,9 @@ pub fn side_panel(id: &'static str) -> Stateful<Div> {
 }
 
 pub const PANEL_WIDTH: f32 = 468.;
+
+/// The search at the right of a sub-page's tab bar (Blocked activity, Diagnostics).
+pub const SUB_PAGE_SEARCH: f32 = 244.;
 
 /// The head of every side panel: an optional status (its word and dot) and what the panel is
 /// about, the close button at one place, and the title in the panel-title size. Lines that
@@ -887,6 +933,37 @@ mod tests {
                 let bounds = cx.debug_bounds(Box::leak(format!("{name}-{form}").into_boxed_str())).unwrap();
                 assert_eq!(bounds.size.height, px(size.height), "{name} {form}");
             }
+        }
+    }
+
+    #[test]
+    #[cfg(debug_assertions)]
+    fn a_tab_is_one_height_and_its_mark_or_its_lock_says_what_it_means() {
+        struct Tabs;
+        impl Render for Tabs {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                tab_bar()
+                    .child(tab("checks", "Checks", None, Mark::Dot(theme::danger(), "Checks failed"), false).debug_selector(|| "checks".into()))
+                    .child(
+                        tab_if("files", "Files changed", Some("5".into()), Mark::None, false, false, "Opens after the first run")
+                            .debug_selector(|| "files".into()),
+                    )
+            }
+        }
+        let mut app = gpui::TestAppContext::single();
+        let (_, cx) = app.add_window_view(|_, _| Tabs);
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let checks = cx.debug_bounds("checks").unwrap();
+        let files = cx.debug_bounds("files").unwrap();
+        assert_eq!(checks.size.height, px(theme::ROW_TAB));
+        assert_eq!(files.size.height, px(theme::ROW_TAB));
+        for (at, says) in [(checks.center(), "tip-Checks failed"), (files.center(), "tip-Opens after the first run")] {
+            cx.simulate_mouse_move(point(px(600.), px(300.)), None, Default::default());
+            cx.simulate_mouse_move(at, None, Default::default());
+            cx.dispatcher.advance_clock(std::time::Duration::from_secs(1));
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            assert!(cx.debug_bounds(says).is_some(), "{says}");
         }
     }
 

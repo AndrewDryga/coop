@@ -2099,20 +2099,7 @@ pub fn record_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option
             d.child(scramble(4, seed).text_size(px(17.)).line_height(px(28.)))
         }
     };
-    let section = |title: &str, count: usize| {
-        div()
-            .flex_none()
-            .mt(px(18.))
-            .mb(px(8.))
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .text_size(px(12.))
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(theme::muted())
-            .child(title.to_string())
-            .when(loaded, |d| d.child(num(count.to_string()).font_weight(FontWeight::MEDIUM)))
-    };
+    let section = |title: &str, count: usize| section_label(title.to_string(), loaded.then(|| count.to_string())).flex_none().mt(px(18.)).mb(px(8.));
     let waiting = |rows: usize, seed: usize| panel().bg(theme::bg()).child(scramble_rows(rows, seed, 34.));
     let host_rows = hosts.iter().enumerate().take(hosts_to).skip(hosts_from).map(|(i, r)| {
         let blocked = r.dest.verdict == Verdict::Blocked;

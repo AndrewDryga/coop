@@ -1879,30 +1879,16 @@ fn console<'a>(
     div().flex_1().min_h_0().relative().flex().flex_col().child(area).children(scroll.log_arrows(1, total, cx))
 }
 
-/// What a tab carries beside its name.
-enum Mark {
-    None,
-    Busy,
-    Dot(Hsla),
-}
-
-fn tabs(shell: &Shell, compact: bool, items: Vec<(Tab, String, Mark)>, cx: &mut Context<Shell>) -> Div {
-    tab_bar().px(px(20.)).mb(px(12.)).children(items.into_iter().enumerate().map(|(i, (tab, label, mark))| {
-        let on = shell.tab == tab;
-        tab_button(("tab", i), on)
+fn tabs(shell: &Shell, compact: bool, items: Vec<(Tab, &'static str, Option<usize>, Mark)>, cx: &mut Context<Shell>) -> Div {
+    tab_bar().px(px(20.)).mb(px(12.)).children(items.into_iter().enumerate().map(|(i, (tab_of, label, count, mark))| {
+        tab(("tab", i), label, count.filter(|n| *n > 0).map(|n| n.to_string()), mark, shell.tab == tab_of)
             .when(compact, |d| d.px(px(6.)).gap(px(4.)).text_size(px(12.)))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.selecting = None;
                 this.fork_commit = None;
-                this.tab = tab;
+                this.tab = tab_of;
                 cx.notify();
             }))
-            .child(label)
-            .map(|d| match mark {
-                Mark::None => d,
-                Mark::Busy => d.child(charts::pulse(theme::working(), 0.0).size(px(12.))),
-                Mark::Dot(color) => d.child(div().size(px(6.)).rounded(px(3.)).bg(color)),
-            })
     }))
 }
 
@@ -1921,17 +1907,7 @@ fn block(title: &str, count: Option<String>, body: Div) -> Div {
         .flex()
         .flex_col()
         .gap(px(8.))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .text_size(px(12.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(theme::muted())
-                .child(title.to_string())
-                .when_some(count, |d, c| d.child(num(c).font_weight(FontWeight::MEDIUM).text_color(theme::white(0.38)))),
-        )
+        .child(section_label(title.to_string(), count))
         .child(panel().bg(theme::bg()).p(px(14.)).child(body))
 }
 
@@ -3560,18 +3536,18 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
     let show_local = shell.mode == Mode::Live && (dirty || edits.is_some() || count == Some(Err(())));
     let ran = run_read(shell, &project.name, f);
     let check_mark = match &ran {
-        Some(r) if r.exit.is_none() => Mark::Busy,
+        Some(r) if r.exit.is_none() => Mark::Busy("Checks are running"),
         // coop lists the fork as in conflict: no earlier pass stands.
-        _ if f.state == "conflict" => Mark::Dot(theme::danger()),
-        Some(r) if r.stale || r.refused => Mark::Dot(theme::warning()),
-        Some(r) if r.read.gate == StepState::Failed || r.read.rebase == StepState::Failed => Mark::Dot(theme::danger()),
+        _ if f.state == "conflict" => Mark::Dot(theme::danger(), "The fork conflicts with main"),
+        Some(r) if r.stale || r.refused => Mark::Dot(theme::warning(), "Checks out of date"),
+        Some(r) if r.read.gate == StepState::Failed || r.read.rebase == StepState::Failed => Mark::Dot(theme::danger(), "Checks failed"),
         // With no run from this window, the fork's last review or merge tells.
-        None if checks_changed(f, &head, None) => Mark::Dot(theme::warning()),
-        None if f.last_checks.as_ref().is_some_and(|l| !l.passed) => Mark::Dot(theme::danger()),
+        None if checks_changed(f, &head, None) => Mark::Dot(theme::warning(), "Checks out of date"),
+        None if f.last_checks.as_ref().is_some_and(|l| !l.passed) => Mark::Dot(theme::danger(), "Checks failed"),
         // A check that reads the fork asks for a look even when the run passed or never ran.
-        _ if dirty || review.as_ref().is_some_and(|r| !r.warnings.is_empty()) => Mark::Dot(theme::warning()),
-        Some(r) if r.read.gate == StepState::Passed => Mark::Dot(theme::success()),
-        None if f.last_checks.as_ref().is_some_and(|l| l.passed) => Mark::Dot(theme::success()),
+        _ if dirty || review.as_ref().is_some_and(|r| !r.warnings.is_empty()) => Mark::Dot(theme::warning(), "A check asks for a look"),
+        Some(r) if r.read.gate == StepState::Passed => Mark::Dot(theme::success(), "Checks passed"),
+        None if f.last_checks.as_ref().is_some_and(|l| l.passed) => Mark::Dot(theme::success(), "Checks passed"),
         _ => Mark::None,
     };
     let thread = shell.fork_thread(&project.name, &f.name);
@@ -3579,16 +3555,12 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
         shell,
         compact,
         vec![
-            (Tab::Summary, "Summary".into(), Mark::None),
-            (Tab::Commits, if commits == 0 { "Commits".into() } else { format!("Commits  {commits}") }, Mark::None),
-            (Tab::Checks, "Checks".into(), check_mark),
-            (
-                Tab::Files,
-                if files > 0 && !show_local { format!("Files changed  {files}") } else { "Files changed".into() },
-                if show_local { Mark::Dot(theme::amber()) } else { Mark::None },
-            ),
-            (Tab::Activity, "Conversation".into(), if thread.as_ref().is_some_and(|t| t.busy()) { Mark::Busy } else { Mark::None }),
-            (Tab::Output, "Loop output".into(), if shell.fork_loop_runs(&project.name, f) { Mark::Busy } else { Mark::None }),
+            (Tab::Summary, "Summary", None, Mark::None),
+            (Tab::Commits, "Commits", Some(commits), Mark::None),
+            (Tab::Checks, "Checks", None, check_mark),
+            (Tab::Files, "Files changed", Some(files as usize), if show_local { Mark::Dot(theme::amber(), "Uncommitted edits in the fork") } else { Mark::None }),
+            (Tab::Activity, "Conversation", None, if thread.as_ref().is_some_and(|t| t.busy()) { Mark::Busy("The agent is working") } else { Mark::None }),
+            (Tab::Output, "Loop output", None, if shell.fork_loop_runs(&project.name, f) { Mark::Busy("The loop is running") } else { Mark::None }),
         ],
         cx,
     );
@@ -3754,11 +3726,16 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
         ),
     };
     let switch = (shell.tab == Tab::Files && show_local).then(|| {
-        let label = count.and_then(Result::ok).map_or_else(|| "Uncommitted".into(), |n| format!("Uncommitted  {n}"));
+        let uncommitted = count.and_then(Result::ok);
         div().mx(px(20.)).mb(px(12.)).flex_none().flex().child(segmented([
-            segment("fork-committed", format!("Committed  {files}"), edits.is_none())
+            segment("fork-committed", "Committed", edits.is_none())
+                .gap(px(theme::SPACE_6))
+                .child(count_num(files.to_string()))
                 .on_click(cx.listener(|this, _, _, cx| this.show_fork_edits(false, cx))),
-            segment("fork-uncommitted", label, edits.is_some()).on_click(cx.listener(|this, _, _, cx| this.show_fork_edits(true, cx))),
+            segment("fork-uncommitted", "Uncommitted", edits.is_some())
+                .gap(px(theme::SPACE_6))
+                .when_some(uncommitted, |d, n| d.child(count_num(n.to_string())))
+                .on_click(cx.listener(|this, _, _, cx| this.show_fork_edits(true, cx))),
         ]))
     });
     div().flex_1().min_w_0().h_full().flex().flex_col().child(header).child(bar).children(breakdown).children(switch).child(body)
@@ -4602,19 +4579,7 @@ fn commit_detail(shell: &Shell, w: &World, project: &str, sha: &str, cx: &mut Co
 }
 
 fn section(title: &str, count: impl ToString) -> Div {
-    div()
-        .flex_none()
-        .h(px(30.))
-        .mt(px(6.))
-        .px(px(16.))
-        .flex()
-        .items_center()
-        .gap(px(8.))
-        .text_size(px(12.))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(theme::muted())
-        .child(div().min_w_0().clipped(title.to_string()))
-        .child(num(count.to_string()).flex_none().font_weight(FontWeight::MEDIUM))
+    section_label(title.to_string(), Some(count.to_string())).flex_none().h(px(30.)).mt(px(6.)).px(px(16.))
 }
 
 fn item(id: SharedString, on: bool) -> Stateful<Div> {

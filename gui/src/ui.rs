@@ -14856,6 +14856,19 @@ pub fn page_link(id: impl Into<ElementId>, label: impl Into<SharedString>, page:
         .child(icon("arrow", theme::ICON_SM, theme::cyan()))
 }
 
+/// A section's heading inside a page or a panel: 12 semibold muted, with its count beside it.
+pub fn section_label(title: impl Into<SharedString>, count: Option<String>) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(theme::SPACE_8))
+        .text_size(px(theme::TEXT_SM))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(theme::muted())
+        .child(div().min_w_0().clipped(title))
+        .when_some(count, |d, n| d.child(count_num(n)))
+}
+
 pub fn panel_head(title: &str, right: impl IntoElement) -> Div {
     div()
         .h(px(theme::PANEL_HEAD))
@@ -15054,6 +15067,11 @@ pub fn mono(text: impl Into<SharedString>) -> Div {
 /// Text whose digits keep one width.
 pub fn num(text: impl Into<SharedString>) -> Div {
     div().font_features(tnum()).whitespace_nowrap().child(text.into())
+}
+
+/// The count beside a title, a tab or a section: tabular figures, medium, muted.
+pub fn count_num(text: impl Into<SharedString>) -> Div {
+    num(text).flex_none().font_weight(FontWeight::MEDIUM).text_color(theme::muted())
 }
 
 /// A key as a small cap, for the place that says what the key does.

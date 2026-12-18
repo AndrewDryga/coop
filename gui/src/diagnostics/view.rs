@@ -524,10 +524,7 @@ pub fn render(shell: &mut Shell, cx: &mut Context<Shell>) -> Div {
     {
         let count = counts[filter as usize];
         tabs = tabs.child(
-            tab_button(("diagnostic-filter", filter as usize), view.filter == filter)
-                .h(px(40.))
-                .child(label)
-                .child(num(count.to_string()).text_size(px(12.)).text_color(theme::muted()))
+            tab(("diagnostic-filter", filter as usize), label, Some(count.to_string()), Mark::None, view.filter == filter)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.diagnostics.filter = filter;
                     this.diagnostics.top();
@@ -544,7 +541,7 @@ pub fn render(shell: &mut Shell, cx: &mut Context<Shell>) -> Div {
         .pb(px(20.))
         .gap(px(14.))
         .children(recovery(shell, cx))
-        .child(tabs.child(div().flex_1()).child(search_field("diagnostic-clear", &view.search, cx).w(px(244.)).mb(px(8.))));
+        .child(tabs.child(div().flex_1()).child(search_field("diagnostic-clear", &view.search, cx).w(px(SUB_PAGE_SEARCH))));
     let total = items.len();
     if total == 0 {
         let (glyph, title, hint) = if events.is_empty() {

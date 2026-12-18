@@ -806,6 +806,7 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
             }),
         )
     });
+    let pinned_shown = pinned.is_some();
     let toolbar = div()
         .min_h(px(32.))
         .flex_wrap()
@@ -842,21 +843,12 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                         cx.notify();
                     })),
             )
-        })
-        .child(div().flex_1())
-        .child(
-            search_field("clear-activity", &a.search, cx)
-                .h(px(30.))
-                .w(px(260.))
-                .id("activity-search")
-                .tooltip(tip("Search by host, project, agent or reason")),
-        );
+        });
+    let has_filters = pinned_shown || !a.filters.is_empty() || a.setup || rows.hidden_setup > 0;
     let error = view.history && a.failed && !w.demo;
     let loading = !w.demo && view.history && a.loading && a.archive.is_none();
     let tab = |id: &'static str, label: &'static str, n: usize, hosts: bool, cx: &mut Context<Shell>| {
-        tab_button(id, view.hosts == hosts)
-            .child(label)
-            .when(!loading, |d| d.child(num(fmt_count(n as u64)).text_size(px(12.)).text_color(theme::muted())))
+        crate::controls::tab(id, label, (!loading).then(|| fmt_count(n as u64)), Mark::None, view.hosts == hosts)
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.activity.view.hosts = hosts;
                 this.activity.top();
@@ -883,9 +875,14 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                     .child("Some records are incomplete"),
             )
         });
-    let summary = summary.when(!view.hosts && hosts == 1 && a.filters.iter().any(|f| matches!(f, Filter::Host(_))), |d| {
-        d.child(rule_action(shell, &rows, w, cx))
-    });
+    let summary = summary
+        .when(!view.hosts && hosts == 1 && a.filters.iter().any(|f| matches!(f, Filter::Host(_))), |d| d.child(rule_action(shell, &rows, w, cx)))
+        .child(
+            search_field("clear-activity", &a.search, cx)
+                .w(px(SUB_PAGE_SEARCH))
+                .id("activity-search")
+                .tooltip(tip("Search by host, project, agent or reason")),
+        );
     let total = if view.hosts { hosts } else { count };
     let head = |text: &'static str| div().text_size(px(12.)).font_weight(FontWeight::MEDIUM).text_color(theme::muted()).child(text);
     let titles = line()
@@ -968,12 +965,14 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
         .gap(px(14.))
         // Create rule…'s blocked panel sits beside the list, which keeps its place and filter.
         .when(shell.blocked.is_some(), |d| d.mr(px(PANEL_WIDTH)))
-        .child(toolbar)
+        // One layout with Diagnostics: the tab bar with the search at its right, then the filters,
+        // then what they show.
+        .child(summary)
+        .when(has_filters, |d| d.child(toolbar))
         .when(error && total > 0, |d| {
             d.child(notice(Tone::Warn, "Could not refresh network history", "This shows what was read before."))
         })
         .when(!loading, |d| d.children(rows.distribution.as_ref().and_then(|d| distribution(d, &a.filters, cx))))
-        .child(summary)
         .child(content)
 }
 
