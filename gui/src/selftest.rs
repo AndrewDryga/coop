@@ -259,7 +259,16 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     });
     snap(cx, "mac-settings");
     let before = window.update(cx, |s, _, _| s.preferences).unwrap_or_default();
-    click(cx, 530., 645.);
+    // Settings' controls, pressed where they are drawn.
+    let press_placed = |cx: &mut gpui::AsyncApp, key: &str| {
+        let _ = crate::controls::take_place(key);
+        let _ = cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx));
+        match crate::controls::take_place(key).map(|b| b.center()) {
+            Some(at) => click(cx, f32::from(at.x), f32::from(at.y)),
+            None => println!("      {key} was not drawn"),
+        }
+    };
+    press_placed(cx, "settings idle 10");
     check("the timeout segment changes the Super Agent limit", window.update(cx, |s, _, _| s.preferences.idle_minutes == 10).unwrap_or(false));
     let _ = window.update(cx, |s, _, _| s.preferences = before);
     key(cx, "escape");
@@ -275,7 +284,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     // A runtime problem Settings cannot name more closely offers Diagnostics as its next step.
     let _ = window.update(cx, |s, window, cx| s.stage_settings("configuration", window, cx));
     snap(cx, "settings-runtime-problem");
-    click(cx, 866., 506.);
+    press_placed(cx, "settings diagnostics");
     let shown = window.update(cx, |s, _, _| s.sheet.is_none() && s.diagnostics.open).unwrap_or(false);
     check("Show Diagnostics in Settings closes the sheet and opens Diagnostics", shown);
     let _ = window.update(cx, |s, _, cx| {
