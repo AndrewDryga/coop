@@ -994,7 +994,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                         .flex()
                         .items_center()
                         .gap(px(theme::SPACE_8))
-                        .child(agent_icon(&r.agent, r.kind, 13., theme::text()))
+                        .child(agent_icon(&r.agent, r.kind, theme::ICON_SM, theme::text()))
                         .child(
                             div().min_w_0().text_size(px(theme::TEXT_BASE)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).clipped(name),
                         )
@@ -1123,7 +1123,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                             let who = run.map(|r| super::overview::run_who(r).0).filter(|w| !w.is_empty());
                             let who = who.unwrap_or_else(|| crate::setup::agent_name(&agent));
                             line.text_color(theme::success())
-                                .child(agent_icon(&agent, RunKind::Loop, 12., theme::text()))
+                                .child(agent_icon(&agent, RunKind::Loop, theme::ICON_SM, theme::text()))
                                 .child(div().text_color(theme::text()).child(who))
                                 .when_some(stage, |d, s| d.child(s))
                                 .when_some(since, |d, s| d.child(num(s)))

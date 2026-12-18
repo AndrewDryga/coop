@@ -497,7 +497,6 @@ mod tests {
         "views/review.rs",
         "views/review/actions.rs",
         "views/setup.rs",
-        "views/tasks.rs",
     ];
 
     /// The shared drawing functions of ui.rs, checked one by one while the rest of it waits.

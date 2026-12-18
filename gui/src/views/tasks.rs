@@ -135,7 +135,7 @@ fn task_facts(text: &str) -> Option<Div> {
             div()
                 .flex()
                 .items_center()
-                .gap(px(5.))
+                .gap(px(theme::SPACE_6))
                 .child(icon("clock", theme::ICON_SM, theme::muted()))
                 .child(format!("Waits until {}", fmt_when(at))),
         );
@@ -405,7 +405,7 @@ fn draw_prose(blocks: &[Prose], doc: &Doc, cx: &mut Context<Shell>) -> Div {
         out = match block {
             Prose::Code(rich) => out.child(
                 div()
-                    .px(px(10.))
+                    .px(px(theme::SPACE_12))
                     .py(px(theme::SPACE_1))
                     .bg(theme::inset())
                     .font_family(MONO)
@@ -413,27 +413,27 @@ fn draw_prose(blocks: &[Prose], doc: &Doc, cx: &mut Context<Shell>) -> Div {
                     .text_color(theme::body())
                     .child(doc.read(rich, cx)),
             ),
-            Prose::Table { head, rows, right } => out.child(table_view(head, rows, right, None).mt(px(10.))),
+            Prose::Table { head, rows, right } => out.child(table_view(head, rows, right, None).mt(px(theme::SPACE_12))),
             Prose::Quote(rich) => out.child(
                 div()
                     .mt(px(theme::SPACE_8))
                     .flex()
-                    .gap(px(11.))
+                    .gap(px(theme::SPACE_12))
                     .child(div().w(px(3.)).flex_none().rounded(px(theme::RADIUS_2)).bg(theme::white(0.16)))
                     .child(div().flex_1().min_w_0().line_height(relative(1.6)).text_color(theme::muted()).child(doc.read(rich, cx))),
             ),
             Prose::Para(rich) => out.child(div().mt(px(theme::SPACE_8)).text_color(theme::body()).line_height(relative(1.6)).child(doc.read(rich, cx))),
             Prose::Title(rich) => {
                 let h = doc.read(rich, cx);
-                out.child(div().mt(px(theme::SPACE_6)).text_size(px(14.5)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(h))
+                out.child(div().mt(px(theme::SPACE_6)).text_size(px(theme::TEXT_LG)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(h))
             }
             Prose::Heading(rich) => {
                 let h = doc.read(rich, cx);
-                out.child(div().mt(px(18.)).text_size(px(theme::TEXT_BASE)).font_weight(FontWeight::SEMIBOLD).text_color(theme::muted()).child(h))
+                out.child(div().mt(px(theme::SPACE_16)).text_size(px(theme::TEXT_BASE)).font_weight(FontWeight::SEMIBOLD).text_color(theme::muted()).child(h))
             }
             Prose::Label(rich) => out.child(
                 div()
-                    .mt(px(14.))
+                    .mt(px(theme::SPACE_16))
                     .text_size(px(theme::TEXT_BASE))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme::muted())
@@ -447,7 +447,7 @@ fn draw_prose(blocks: &[Prose], doc: &Doc, cx: &mut Context<Shell>) -> Div {
                 let value = value.as_ref().map(|v| doc.read(v, cx));
                 if *stacked {
                     let item = item.as_ref().map(|item| bullet(doc.read(item, cx)));
-                    out.child(label.mt(px(14.)))
+                    out.child(label.mt(px(theme::SPACE_16)))
                         .when_some(value, |d, value| {
                             d.child(div().mt(px(theme::SPACE_4)).text_color(theme::body()).line_height(relative(1.6)).child(value))
                         })
@@ -458,7 +458,7 @@ fn draw_prose(blocks: &[Prose], doc: &Doc, cx: &mut Context<Shell>) -> Div {
                             .mt(px(theme::SPACE_6))
                             .flex()
                             .items_baseline()
-                            .gap(px(10.))
+                            .gap(px(theme::SPACE_12))
                             .child(label.w(px(96.)))
                             .child(div().flex_1().min_w_0().text_color(theme::body()).line_height(relative(1.5)).children(value)),
                     )
@@ -473,7 +473,7 @@ fn bullet(text: gpui::Entity<crate::input::TextInput>) -> Div {
     div()
         .mt(px(theme::SPACE_6))
         .flex()
-        .gap(px(9.))
+        .gap(px(theme::SPACE_8))
         .child(div().mt(px(theme::SPACE_8)).size(px(4.)).flex_none().rounded(px(theme::RADIUS_2)).bg(theme::white(0.35)))
         .child(div().flex_1().min_w_0().text_color(theme::body()).line_height(relative(1.6)).child(text))
 }
@@ -484,9 +484,9 @@ fn clean(s: &str) -> String {
 
 fn subtask_row(done: bool, text: gpui::Entity<crate::input::TextInput>) -> Div {
     div()
-        .mt(px(7.))
+        .mt(px(theme::SPACE_6))
         .flex()
-        .gap(px(9.))
+        .gap(px(theme::SPACE_8))
         .child(done_mark(done).mt(px(theme::SPACE_2)))
         .child(
             div()
@@ -626,7 +626,7 @@ fn sections(
             div()
                 .flex()
                 .items_center()
-                .gap(px(10.))
+                .gap(px(theme::SPACE_12))
                 .child(meter(done as f32 / total as f32, color).w(px(96.)))
                 .child(num(format!("{done} of {total}")).text_size(px(theme::TEXT_SM)).text_color(theme::body()))
         })
@@ -789,7 +789,7 @@ fn without_choices(text: &str) -> String {
 
 /// A small heading inside the decision card.
 fn decision_label(text: &'static str) -> Div {
-    div().mt(px(14.)).text_size(px(theme::TEXT_BASE)).font_weight(FontWeight::SEMIBOLD).text_color(theme::muted()).child(text)
+    div().mt(px(theme::SPACE_16)).text_size(px(theme::TEXT_BASE)).font_weight(FontWeight::SEMIBOLD).text_color(theme::muted()).child(text)
 }
 
 /// One option of a decision as a row to press: its letter, its text, and a mark on the one the
@@ -800,11 +800,11 @@ fn option_row(ix: usize, option: &str, recommended: bool, on: bool) -> gpui::Sta
         None => (None, option.to_string()),
     };
     action(("option", ix))
-        .px(px(10.))
-        .py(px(7.))
+        .px(px(theme::SPACE_12))
+        .py(px(theme::SPACE_6))
         .flex()
         .items_start()
-        .gap(px(9.))
+        .gap(px(theme::SPACE_8))
         .rounded(px(theme::RADIUS_8))
         .map(|d| selected_row(d, on))
         .when(!on, |d| d.border_color(theme::white(0.12)).bg(theme::white(0.03)).hover(|s| s.bg(theme::white(0.07))))
@@ -941,7 +941,7 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                                             .flex()
                                             .items_start()
                                             .gap(px(theme::SPACE_8))
-                                            .rounded(px(7.))
+                                            .rounded(px(theme::RADIUS_6))
                                             .when(on, |d| d.bg(alpha(theme::attention(), 0.08)))
                                             .when(!q.answered && !on, |d| {
                                                 d.hover(|s| s.bg(theme::white(0.05))).tooltip(tip("Puts this question in the answer field")).on_click(cx.listener(move |this, _, window, cx| this.pick_question(number, window, cx)))
@@ -967,7 +967,7 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                             d.child(
                                 div()
                                     .mt(px(theme::SPACE_4))
-                                    .p(px(14.))
+                                    .p(px(theme::SPACE_16))
                                     .rounded(px(theme::RADIUS_10))
                                     .bg(alpha(theme::attention(), 0.06))
                                     .border_1()
@@ -976,7 +976,7 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                                         div()
                                             .flex()
                                             .items_center()
-                                            .gap(px(7.))
+                                            .gap(px(theme::SPACE_6))
                                             .text_size(px(theme::TEXT_SM))
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(theme::attention())
@@ -1060,8 +1060,8 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                             .child(div().min_w_0().font_family(MONO).text_size(px(theme::TEXT_SM)).clipped(t.id.clone()))
                             .child(icon("copy", theme::ICON_SM, theme::muted())),
                     )
-                    .child(label_field(shell, w, &t.more.labels, false, window, cx).mt(px(10.)))
-                    .children(task_facts(&docs.task).map(|f| f.mt(px(10.))))
+                    .child(label_field(shell, w, &t.more.labels, false, window, cx).mt(px(theme::SPACE_12)))
+                    .children(task_facts(&docs.task).map(|f| f.mt(px(theme::SPACE_12))))
                     .when(!task_text.is_empty(), |d| d.child(draw_prose(&task_text, &task_doc, cx).mt(px(theme::SPACE_16))))
                     .into_any_element(),
             ));
@@ -1111,7 +1111,7 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                 .py(px(theme::SPACE_12))
                 .flex()
                 .flex_col()
-                .gap(px(10.))
+                .gap(px(theme::SPACE_12))
                 .border_t_1()
                 .border_color(theme::rule())
                 .bg(theme::rail())
@@ -1143,7 +1143,7 @@ fn box_switch(answering: bool, cx: &mut Context<Shell>) -> gpui::Stateful<Div> {
         .text_size(px(theme::TEXT_SM))
         .text_color(theme::muted())
         .hover(|s| s.text_color(theme::text()))
-        .child(icon(glyph, 12., theme::muted()))
+        .child(icon(glyph, theme::ICON_SM, theme::muted()))
         .child(says)
         .on_click(cx.listener(move |this, _, window, cx| this.ask_agent_instead(answering, window, cx)))
 }
@@ -1374,7 +1374,7 @@ fn screens_feed(
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(10.))
+                    .gap(px(theme::SPACE_12))
                     // The title and the line under it open the task's panel.
                     .child(
                         action(head.clone())
@@ -1388,15 +1388,15 @@ fn screens_feed(
                                 div()
                                     .flex()
                                     .items_center()
-                                    .gap(px(10.))
+                                    .gap(px(theme::SPACE_12))
                                     // An agent's list keeps its numbers, so the person can answer about "the third".
                                     .when_some(number, |d, n| {
-                                        d.child(num(n.to_string()).flex_none().text_size(px(14.)).text_color(theme::muted()))
+                                        d.child(num(n.to_string()).flex_none().text_size(px(theme::TEXT_LG)).text_color(theme::muted()))
                                     })
                                     .child(
                                         div()
                                             .min_w_0()
-                                            .text_size(px(14.))
+                                            .text_size(px(theme::TEXT_LG))
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(theme::text())
                                             .group_hover(head.clone(), |s| s.text_color(theme::cyan()))
@@ -1412,7 +1412,7 @@ fn screens_feed(
                                     .text_color(theme::muted())
                                     // An agent may show work that is not done yet: its state comes first.
                                     .when(t.state != TaskState::Done, |d| {
-                                        d.child(div().size(px(6.)).flex_none().rounded(px(3.)).bg(state_color(t.state)))
+                                        d.child(div().size(px(6.)).flex_none().rounded_full().bg(state_color(t.state)))
                                             .child(t.state.label())
                                             .child(dot_sep())
                                     })
@@ -1428,11 +1428,11 @@ fn screens_feed(
                             .flex_none()
                             .flex()
                             .items_center()
-                            .gap(px(5.))
+                            .gap(px(theme::SPACE_6))
                             .text_size(px(theme::TEXT_SM))
                             .text_color(if new > 0 { theme::cyan() } else { theme::muted() })
                             .when(!shots.is_empty(), |d| {
-                                d.child(if new > 0 { icon("image", 12., theme::cyan()) } else { icon("eye", theme::ICON_SM, opened_color()) })
+                                d.child(if new > 0 { icon("image", theme::ICON_SM, theme::cyan()) } else { icon("eye", theme::ICON_SM, opened_color()) })
                             })
                             .child(seen_line),
                     )
@@ -1451,11 +1451,11 @@ fn screens_feed(
         .flex_1()
         .min_h_0()
         .overflow_y_scroll()
-        .pr(px(11.)) // room for the scrollbar beside the panels
+        .pr(px(theme::SPACE_12)) // room for the scrollbar beside the panels
         .pb(px(theme::SPACE_24))
         .flex()
         .flex_col()
-        .gap(px(14.))
+        .gap(px(theme::SPACE_16))
         .when_some(unknown, |d, line| d.child(div().flex_none().text_size(px(theme::TEXT_SM)).text_color(theme::muted()).child(line)))
         .children(entries)
         .scrolled(&shell.scroll("screens-feed"))
@@ -1609,7 +1609,7 @@ fn draft_card(d: &DraftCard, labeled: bool, asking: bool, cx: &mut Context<Shell
         .flex_none()
         .flex()
         .flex_col()
-        .gap(px(9.))
+        .gap(px(theme::SPACE_8))
         // The same box as a task's card, so the board does not shift when it becomes one.
         .p(px(theme::SPACE_12))
         .rounded(px(theme::RADIUS_10))
@@ -1626,10 +1626,10 @@ fn draft_card(d: &DraftCard, labeled: bool, asking: bool, cx: &mut Context<Shell
             div()
                 .flex()
                 .items_start()
-                .gap(px(7.))
-                .pr(px(18.))
-                .when(d.priority == "high", |d| d.child(div().mt(px(3.)).flex_none().child(icon("up", theme::ICON_SM, theme::text()))))
-                .when(d.priority == "low", |d| d.child(div().mt(px(3.)).flex_none().child(icon("down", theme::ICON_SM, theme::muted()))))
+                .gap(px(theme::SPACE_6))
+                .pr(px(theme::SPACE_16))
+                .when(d.priority == "high", |d| d.child(div().mt(px((19. - theme::ICON_SM) / 2.)).flex_none().child(icon("up", theme::ICON_SM, theme::text()))))
+                .when(d.priority == "low", |d| d.child(div().mt(px((19. - theme::ICON_SM) / 2.)).flex_none().child(icon("down", theme::ICON_SM, theme::muted()))))
                 .child(
                     div()
                         .flex_1()
@@ -1653,7 +1653,7 @@ fn draft_card(d: &DraftCard, labeled: bool, asking: bool, cx: &mut Context<Shell
             )
         })
         .when(!d.labels.is_empty(), |c| {
-            c.child(div().flex().flex_wrap().gap(px(5.)).children(d.labels.iter().map(|l| {
+            c.child(div().flex().flex_wrap().gap(px(theme::SPACE_6)).children(d.labels.iter().map(|l| {
                 tag_sized(PillSize::Small).child(l.clone())
             })))
         })
@@ -1669,7 +1669,7 @@ fn draft_card(d: &DraftCard, labeled: bool, asking: bool, cx: &mut Context<Shell
                     c.child(div().flex_none().max_w(px(110.)).text_color(theme::body()).clipped(name))
                 })
                 .when(d.files > 0, |c| {
-                    c.child(div().flex().items_center().gap(px(theme::SPACE_4)).child(icon("paperclip", 12., theme::muted())).child(d.files.to_string()))
+                    c.child(div().flex().items_center().gap(px(theme::SPACE_4)).child(icon("paperclip", theme::ICON_SM, theme::muted())).child(d.files.to_string()))
                 })
                 .child(div().flex_1())
                 .child(div().flex_none().child("Draft")),
@@ -1684,17 +1684,17 @@ fn draft_card(d: &DraftCard, labeled: bool, asking: bool, cx: &mut Context<Shell
                     cx.stop_propagation();
                     this.ask_discard_draft(at, window, cx)
                 }))
-                .child(icon("x", 12., theme::muted())),
+                .child(icon("x", theme::ICON_XS, theme::muted())),
         )
         .when(asking, |c| {
             c.child(
                 gpui::deferred(
                     menu_card("menu-draft-discard", theme::MENU_PICKER, cx).top(px(32.)).right(px(4.)).child(
                         div()
-                            .p(px(10.))
+                            .p(px(theme::SPACE_12))
                             .flex()
                             .flex_col()
-                            .gap(px(5.))
+                            .gap(px(theme::SPACE_6))
                             .text_size(px(theme::TEXT_SM))
                             .font_weight(FontWeight::NORMAL)
                             .text_color(theme::body())
@@ -1702,7 +1702,7 @@ fn draft_card(d: &DraftCard, labeled: bool, asking: bool, cx: &mut Context<Shell
                             .child("Its text, subtasks and files are deleted.")
                             .child(
                                 div()
-                                    .mt(px(7.))
+                                    .mt(px(theme::SPACE_6))
                                     .flex()
                                     .items_center()
                                     .justify_end()
@@ -1728,7 +1728,7 @@ fn draft_card(d: &DraftCard, labeled: bool, asking: bool, cx: &mut Context<Shell
 // A change count sits right after the sha, as wide as its text; large counts shorten to k or M so the
 // footer stays on one line. The commit tooltip keeps the exact numbers.
 fn card_delta(sign: &str, lines: u32, color: gpui::Hsla) -> Div {
-    num(format!("{sign}{}", card_lines(lines))).flex_none().text_size(px(11.)).text_color(color)
+    num(format!("{sign}{}", card_lines(lines))).flex_none().text_size(px(theme::TEXT_XS)).text_color(color)
 }
 
 fn card_lines(lines: u32) -> String {
@@ -1754,7 +1754,7 @@ fn card_meta(
     let row = || div().flex().items_center().gap(px(theme::SPACE_6)).text_size(px(theme::TEXT_SM)).text_color(theme::muted());
     let first = row()
         .when(show_state, |d| {
-            d.child(div().size(px(theme::SPACE_6)).flex_none().rounded(px(3.)).bg(state_color(t.state)))
+            d.child(div().size(px(theme::SPACE_6)).flex_none().rounded_full().bg(state_color(t.state)))
                 .child(div().flex_none().child(t.state.label()))
                 .when(labeled, |d| d.child(dot_sep()))
         })
@@ -1767,7 +1767,7 @@ fn card_meta(
                     .flex_none()
                     .flex()
                     .items_center()
-                    .child(icon("comment", 12., theme::muted()))
+                    .child(icon("comment", theme::ICON_SM, theme::muted()))
                     .tooltip(tip("This task has a conversation")),
             )
         })
@@ -1785,7 +1785,7 @@ fn card_meta(
                         .min_w_0()
                         .items_center()
                         .gap(px(theme::SPACE_4))
-                        .rounded(px(5.))
+                        .rounded(px(theme::RADIUS_6))
                         .hover(|s| s.bg(theme::white(0.08)))
                         .tooltip(tip(format!("Opens commit {} · +{} −{}", c.sha, c.added, c.removed)))
                         .map(|d| match cx {
@@ -1795,7 +1795,7 @@ fn card_meta(
                             })),
                             None => d,
                         })
-                        .child(icon("commit", 12., theme::success()))
+                        .child(icon("commit", theme::ICON_SM, theme::success()))
                         .child(mono(c.sha.chars().take(7).collect::<String>()).flex_none().text_size(px(theme::TEXT_XS)).text_color(theme::body()))
                         .child(card_delta("+", c.added, theme::success()))
                         .child(card_delta("−", c.removed, theme::danger())),
@@ -1890,14 +1890,14 @@ fn card(
                 .p(px(theme::SPACE_12))
                 .flex()
                 .flex_col()
-                .gap(px(9.))
+                .gap(px(theme::SPACE_8))
                 .child(
                     div()
                         .flex()
                         .items_start()
-                        .gap(px(7.))
-                        .when(t.more.priority == "high", |d| d.child(div().mt(px(3.)).flex_none().child(icon("up", theme::ICON_SM, theme::text()))))
-                        .when(t.more.priority == "low", |d| d.child(div().mt(px(3.)).flex_none().child(icon("down", theme::ICON_SM, theme::muted()))))
+                        .gap(px(theme::SPACE_6))
+                        .when(t.more.priority == "high", |d| d.child(div().mt(px((19. - theme::ICON_SM) / 2.)).flex_none().child(icon("up", theme::ICON_SM, theme::text()))))
+                        .when(t.more.priority == "low", |d| d.child(div().mt(px((19. - theme::ICON_SM) / 2.)).flex_none().child(icon("down", theme::ICON_SM, theme::muted()))))
                         .child(
                             div()
                                 .flex_1()
@@ -1927,10 +1927,10 @@ fn card(
                             div()
                                 .flex()
                                 .items_center()
-                                .gap(px(5.))
+                                .gap(px(theme::SPACE_6))
                                 .min_w_0()
                                 .text_color(theme::muted())
-                                .child(icon(if t.more.waits_on.is_some() { "branch" } else { "clock" }, 12., theme::muted()))
+                                .child(icon(if t.more.waits_on.is_some() { "branch" } else { "clock" }, theme::ICON_SM, theme::muted()))
                                 .child(div().min_w_0().clipped(what)),
                         ),
                     )
@@ -1950,7 +1950,7 @@ fn card(
                         div()
                             .flex()
                             .flex_wrap()
-                            .gap(px(5.))
+                            .gap(px(theme::SPACE_6))
                             .children(first.iter().enumerate().map(|(i, l)| chip(i, l.clone(), l.clone())))
                             .when_some(more, |d, (count, names)| d.child(chip(first.len(), count, names)))
                             .when_some(screens, |d, (total, new)| d.child(screens_chip(&key, total, new))),
@@ -1965,14 +1965,14 @@ fn card(
                     .flex()
                     .items_start()
                     .gap(px(theme::SPACE_6))
-                    .child(div().mt(px(theme::SPACE_2)).flex_none().child(icon(name, 12., theme::attention())))
+                    .child(div().mt(px(theme::SPACE_2)).flex_none().child(icon(name, theme::ICON_SM, theme::attention())))
                     .child(div().flex_1().min_w_0().line_height(px(17.)).child(text))
             };
             d.child(
                 div()
                     .min_h(px(32.))
                     .px(px(theme::SPACE_12))
-                    .py(px(7.))
+                    .py(px(theme::SPACE_6))
                     .flex()
                     .flex_none()
                     .flex_col()
@@ -2001,7 +2001,7 @@ fn card(
                     .flex()
                     .flex_none()
                     .items_center()
-                    .gap(px(7.))
+                    .gap(px(theme::SPACE_6))
                     .border_t_1()
                     .border_color(alpha(color, 0.22))
                     .bg(alpha(color, 0.08))
@@ -2027,7 +2027,7 @@ fn card(
                         .flex()
                         .flex_none()
                         .items_center()
-                        .gap(px(7.))
+                        .gap(px(theme::SPACE_6))
                         .border_t_1()
                         .border_color(alpha(color, 0.22))
                         .bg(alpha(color, 0.08))
@@ -2037,7 +2037,7 @@ fn card(
                         .child(if agent.is_empty() || unread {
                             icon("comment", theme::ICON_SM, color)
                         } else {
-                            agent_icon(&agent, RunKind::Editor, 13., theme::text())
+                            agent_icon(&agent, RunKind::Editor, theme::ICON_SM, theme::text())
                         })
                         .child(div().min_w_0().clipped(if unread {
                             "Replied"
@@ -2085,14 +2085,14 @@ fn card(
                     .bg(alpha(theme::working(), 0.08))
                     .text_size(px(theme::TEXT_SM))
                     .child(charts::pulse(theme::working(), ix as f32 * 0.37).size(px(12.)).flex_none())
-                    .child(agent_icon(&agent, RunKind::Loop, 13., theme::text()))
+                    .child(agent_icon(&agent, RunKind::Loop, theme::ICON_SM, theme::text()))
                     .child(div().min_w_0().text_color(theme::text()).clipped(if who.is_empty() { agent.clone() } else { who }))
                     .when(!stage.is_empty(), |d| {
                         d.child(
                             div()
                                 .flex_none()
                                 .px(px(theme::SPACE_6))
-                                .rounded(px(5.))
+                                .rounded(px(theme::RADIUS_6))
                                 .bg(theme::white(0.08))
                                 .text_color(if stage == "review" { theme::cyan() } else { theme::body() })
                                 .child(step_word(&stage)),
@@ -2477,7 +2477,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
     // The toolbar: search, quick filters with what each would show, labels, grouping, backlog, new.
     let labels = &lists.labels;
     let group = |cx: &mut Context<Shell>, g: TaskGroup, label: &'static str| {
-        segment(label, label, shell.task_group == g).when(shell.toolbar_w.get()[0] < 480., |d| d.px(px(7.))).on_click(cx.listener(
+        segment(label, label, shell.task_group == g).when(shell.toolbar_w.get()[0] < 480., |d| d.px(px(theme::SPACE_6))).on_click(cx.listener(
             move |this, _, _, cx| {
                 this.task_group = g;
                 // An agent's list lasts while the Screens view is open.
@@ -2651,7 +2651,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
     let toolbar = div()
         .when(w.projects_interrupted, |d| d.child(status("Reconnecting to Coop…", theme::warning())))
         .children(projects.iter().filter_map(|p| {
-            p.task_warning.as_ref().map(|message| notice(Tone::Warn, format!("{}: some tasks could not be read", p.name), message.clone()).mb(px(10.)))
+            p.task_warning.as_ref().map(|message| notice(Tone::Warn, format!("{}: some tasks could not be read", p.name), message.clone()).mb(px(theme::SPACE_12)))
         }))
         .flex_none()
         .mb(px(theme::SPACE_12))
@@ -3023,12 +3023,12 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                 div()
                     .h(px(36.))
                     .flex_none()
-                    .pl(px(13.))
-                    .pr(px(11.))
+                    .pl(px(theme::SPACE_12 + 1.))
+                    .pr(px(theme::SPACE_12))
                     .flex()
                     .items_center()
                     .gap(px(theme::SPACE_8))
-                    .child(div().flex_none().size(px(6.)).rounded(px(3.)).bg(col.color))
+                    .child(div().flex_none().size(px(6.)).rounded_full().bg(col.color))
                     .child(div().min_w_0().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).clipped(col.title.clone()))
                     .child(num(fmt_count(col.count as u64)).text_color(theme::muted()))
                     // The Todo column starts and stops the agents that work it.
@@ -3054,7 +3054,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                     .overflow_y_scroll()
                     // Up and Down bring the card they open into view.
                     .track_scroll(&shell.scroll(&format!("column-{}", col.key)).handle)
-                    .pr(px(11.)) // room for the scrollbar beside the cards
+                    .pr(px(theme::SPACE_12)) // room for the scrollbar beside the cards
                     .pb(px(theme::SPACE_24))
                     .flex()
                     .flex_col()
@@ -3113,7 +3113,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                             .min_w_0()
                             .h_full()
                             .flex()
-                            .gap(px(14.))
+                            .gap(px(theme::SPACE_16))
                             .track_scroll(&board_scroll)
                             .when(scroll_board, |d| d.overflow_x_scroll())
                             .children(board)
@@ -3211,10 +3211,10 @@ fn label_field(shell: &Shell, w: &World, labels: &[String], boxed: bool, window:
                 .absolute()
                 .top(relative(1.))
                 .left_0()
-                .mt(px(5.))
+                .mt(px(theme::SPACE_4))
                 .min_w(px(150.))
                 .max_w(px(260.))
-                .p(px(3.))
+                .p(px(theme::SPACE_2))
                 .flex()
                 .flex_col()
                 .occlude()
@@ -3229,11 +3229,11 @@ fn label_field(shell: &Shell, w: &World, labels: &[String], boxed: bool, window:
                     div()
                         .id(("label-offer", i))
                         .h(px(24.))
-                        .px(px(7.))
+                        .px(px(theme::SPACE_6))
                         .flex()
                         .items_center()
                         .gap(px(theme::SPACE_6))
-                        .rounded(px(5.))
+                        .rounded(px(theme::RADIUS_6))
                         .cursor_pointer()
                         .text_size(px(theme::TEXT_SM))
                         .whitespace_nowrap()
@@ -3248,7 +3248,7 @@ fn label_field(shell: &Shell, w: &World, labels: &[String], boxed: bool, window:
                             }),
                         )
                         .when(new, |d| {
-                            d.child(icon("plus", 10., theme::cyan())).child(div().flex_none().text_color(theme::muted()).child("Create"))
+                            d.child(icon("plus", theme::ICON_XS, theme::cyan())).child(div().flex_none().text_color(theme::muted()).child("Create"))
                         })
                         .child(div().text_color(theme::text()).child(offer.clone()))
                 })),
@@ -3258,9 +3258,9 @@ fn label_field(shell: &Shell, w: &World, labels: &[String], boxed: bool, window:
         .flex()
         .flex_wrap()
         .items_center()
-        .gap(px(5.))
+        .gap(px(theme::SPACE_6))
         .when(boxed, |d| {
-            d.min_h(px(36.)).px(px(theme::SPACE_8)).py(px(7.)).rounded(px(theme::RADIUS_8)).bg(theme::inset()).border_1().border_color(theme::white(0.14))
+            d.min_h(px(36.)).px(px(theme::SPACE_8)).py(px(theme::SPACE_6)).rounded(px(theme::RADIUS_8)).bg(theme::inset()).border_1().border_color(theme::white(0.14))
         })
         .children(labels.iter().enumerate().map(|(i, l)| {
             let label = l.clone();
@@ -3292,7 +3292,7 @@ fn label_field(shell: &Shell, w: &World, labels: &[String], boxed: bool, window:
                     cx.notify();
                 }))
                 .when(focused, |d| d.on_mouse_down_out(cx.listener(|this, _, _, cx| this.leave_label(cx))))
-                .child(icon("plus", 10., theme::muted()))
+                .child(icon("plus", theme::ICON_XS, theme::muted()))
                 .child(shell.label_input.clone())
                 .children(list),
         )
@@ -3303,7 +3303,7 @@ fn form_head(glyph: &'static str, title: &'static str) -> Div {
     div()
         .flex()
         .items_center()
-        .gap(px(7.))
+        .gap(px(theme::SPACE_6))
         .text_size(px(theme::TEXT_SM))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(theme::muted())
@@ -3476,7 +3476,7 @@ fn project_picker(shell: &Shell, projects: &[&Project], chosen: &str, cx: &mut C
                 .border_color(theme::white(0.14))
                 .bg(theme::inset())
                 .child(div().min_w_0().clipped(if chosen.is_empty() { "Choose a project" } else { chosen }.to_string()))
-                .child(icon("chevron-down", 12., theme::muted()))
+                .child(icon("chevron-down", theme::ICON_SM, theme::muted()))
                 .on_click(cx.listener(|this, _, window, cx| this.toggle_filter_menu("create-project", window, cx))),
         )
         .when(open, |d| d.child(gpui::deferred(menu).with_priority(2)))
@@ -3535,7 +3535,7 @@ fn queue_picker(shell: &Shell, p: &Project, chosen: Option<&str>, cx: &mut Conte
                 .bg(theme::inset())
                 .when_some(chosen.filter(|_| !open), |d, path| d.tooltip(tip(path.to_owned())))
                 .child(div().min_w_0().clipped(chosen.map_or("Choose a subproject", queue_label).to_string()))
-                .child(icon("chevron-down", 12., theme::muted()))
+                .child(icon("chevron-down", theme::ICON_SM, theme::muted()))
                 .on_click(cx.listener(|this, _, window, cx| this.toggle_filter_menu("create-queue", window, cx))),
         )
         .when(open, |d| d.child(gpui::deferred(menu).with_priority(2)))
@@ -3593,7 +3593,7 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
                 .pb(px(theme::SPACE_24))
                 .flex()
                 .flex_col()
-                .gap(px(18.))
+                .gap(px(theme::SPACE_16))
                 .when((projects.len() > 1 || project.is_none()) && projects.len() > PROJECT_CHIPS, |d| {
                     d.child(form_part("layers", "Project", project_picker(shell, &projects, &chosen, cx)))
                 })
@@ -3636,7 +3636,7 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
                 .when(queue.is_none(), |d| {
                     d.child(notice(Tone::Warn, "Choose a destination", "Select an available project and subproject to save this draft."))
                 })
-                .child(div().pb(px(10.)).border_b_1().border_color(crate::input::frame(&shell.create_inputs[0], theme::rule())).child(shell.create_inputs[0].clone()))
+                .child(div().pb(px(theme::SPACE_12)).border_b_1().border_color(crate::input::frame(&shell.create_inputs[0], theme::rule())).child(shell.create_inputs[0].clone()))
                 // One question first: what it says becomes the task's Context. The rest an agent
                 // can write; it waits under Details.
                 .child(form_part("question", "What do you want?", shell.create_inputs[1].clone()))
@@ -3664,11 +3664,11 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
                                 })
                                 .when(editing, |d| d.on_mouse_down_out(cx.listener(|this, _, _, cx| this.end_subtask_edit(cx))))
                                 .min_h(px(32.))
-                                .px(px(10.))
+                                .px(px(theme::SPACE_12))
                                 .py(px(theme::SPACE_6))
                                 .flex()
                                 .items_start()
-                                .gap(px(9.))
+                                .gap(px(theme::SPACE_8))
                                 .border_b_1()
                                 .border_color(theme::rule())
                                 .child(
@@ -3700,7 +3700,7 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
                         // Enter, or a click on that row, starts the next one.
                         .map(|d| {
                             let typing = !shell.subtask_input.read(cx).content.trim().is_empty();
-                            let row = || div().min_h(px(32.)).px(px(10.)).flex().items_center().gap(px(9.));
+                            let row = || div().min_h(px(32.)).px(px(theme::SPACE_12)).flex().items_center().gap(px(theme::SPACE_8));
                             d.child(
                                 row()
                                     .when(typing, |d| d.border_b_1().border_color(theme::rule()))
@@ -3750,7 +3750,7 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
                     div()
                         .flex()
                         .flex_col()
-                        .gap(px(10.))
+                        .gap(px(theme::SPACE_12))
                         .when(!pictures.is_empty(), |d| {
                             d.child(div().flex().flex_wrap().gap(px(theme::SPACE_8)).children(pictures.iter().enumerate().map(|(i, path)| {
                                 let (all, drop) = (pictures.clone(), path.clone());
@@ -3781,15 +3781,15 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
                             let size = std::fs::metadata(path).map(|m| fmt_bytes(m.len() as f64)).unwrap_or_default();
                             div()
                                 .h(px(34.))
-                                .px(px(10.))
+                                .px(px(theme::SPACE_12))
                                 .flex()
                                 .items_center()
-                                .gap(px(9.))
+                                .gap(px(theme::SPACE_8))
                                 .rounded(px(theme::RADIUS_8))
                                 .bg(theme::inset())
                                 .border_1()
                                 .border_color(theme::white(0.10))
-                                .child(icon("file", 14., theme::muted()))
+                                .child(icon("file", theme::ICON_SM, theme::muted()))
                                 .child(
                                     div()
                                         .flex_1()
@@ -3815,7 +3815,7 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
                                 .flex_col()
                                 .items_center()
                                 .justify_center()
-                                .gap(px(5.))
+                                .gap(px(theme::SPACE_6))
                                 .rounded(px(theme::RADIUS_10))
                                 .border_1()
                                 .border_dashed()
@@ -3825,7 +3825,7 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
                                     s.bg(alpha(theme::cyan(), 0.08)).border_color(alpha(theme::cyan(), 0.7))
                                 })
                                 .on_click(cx.listener(|this, _, _, cx| this.choose_files(cx)))
-                                .when(files.is_empty(), |d| d.child(icon("image", 20., theme::muted())))
+                                .when(files.is_empty(), |d| d.child(icon("image", theme::ICON_LG, theme::muted())))
                                 .child(div().text_size(px(theme::TEXT_BASE)).text_color(theme::body()).child(if files.is_empty() {
                                     "Drop screenshots or files here, or click to choose"
                                 } else {
@@ -4010,12 +4010,12 @@ pub fn artifacts(shell: &Shell, files: &[Artifact], cx: &mut Context<Shell>) -> 
         .map(|f| &f.path)
         .map(|f| f.rfind("/artifacts/").map(|i| i + 11).unwrap_or_else(|| f.rfind('/').map(|i| i + 1).unwrap_or(0)))
         .collect::<Vec<_>>();
-    let mut out = div().pt(px(theme::SPACE_12)).flex().flex_col().gap(px(14.));
+    let mut out = div().pt(px(theme::SPACE_12)).flex().flex_col().gap(px(theme::SPACE_16));
     for (r, row) in files.chunks(2).enumerate() {
         out = out.child(
             div()
                 .flex()
-                .gap(px(10.))
+                .gap(px(theme::SPACE_12))
                 .children(row.iter().enumerate().map(|(c, file)| {
                     let at = r * 2 + c;
                     let path = &file.path;
@@ -4064,11 +4064,11 @@ pub fn artifacts(shell: &Shell, files: &[Artifact], cx: &mut Context<Shell>) -> 
                                             .items_center()
                                             .justify_center()
                                             .gap(px(theme::SPACE_8))
-                                            .child(icon("file", 22., theme::muted()))
+                                            .child(icon("file", theme::ICON_LG, theme::muted()))
                                             .when(!kind.is_empty(), |d| {
                                                 d.child(
                                                     div()
-                                                        .text_size(px(11.))
+                                                        .text_size(px(theme::TEXT_XS))
                                                         .font_weight(FontWeight::SEMIBOLD)
                                                         .text_color(theme::muted())
                                                         .child(kind.clone()),
@@ -4081,7 +4081,7 @@ pub fn artifacts(shell: &Shell, files: &[Artifact], cx: &mut Context<Shell>) -> 
                                         .absolute()
                                         .top(px(6.))
                                         .right(px(6.))
-                                        .size(px(24.))
+                                        .size(px(theme::HEIGHT_SMALL))
                                         .flex()
                                         .items_center()
                                         .justify_center()
@@ -4103,7 +4103,7 @@ pub fn artifacts(shell: &Shell, files: &[Artifact], cx: &mut Context<Shell>) -> 
                         )
                         .child(
                             div()
-                                .mt(px(5.))
+                                .mt(px(theme::SPACE_4))
                                 .flex()
                                 .items_baseline()
                                 .gap(px(theme::SPACE_8))
@@ -4138,11 +4138,11 @@ pub(super) fn screenshot_tile(id: String, source: Option<std::path::PathBuf>, he
 
 /// What a screenshot tile shows in place of its picture.
 fn tile_mark() -> Div {
-    div().size_full().flex().items_center().justify_center().child(icon("image", 16., theme::muted()))
+    div().size_full().flex().items_center().justify_center().child(icon("image", theme::ICON_MD, theme::muted()))
 }
 
 fn shot_caption(text: String) -> Div {
-    div().mt(px(5.)).text_size(px(theme::TEXT_XS)).text_color(theme::muted()).clipped(text)
+    div().mt(px(theme::SPACE_4)).text_size(px(theme::TEXT_XS)).text_color(theme::muted()).clipped(text)
 }
 
 pub(super) fn screenshot_group(
@@ -4159,7 +4159,7 @@ pub(super) fn screenshot_group(
     div()
         .flex()
         .flex_col()
-        .gap(px(7.))
+        .gap(px(theme::SPACE_6))
         .child(
             div()
                 .flex()
@@ -4182,7 +4182,7 @@ pub(super) fn screenshot_group(
         .child(
             div()
                 .flex()
-                .gap(px(10.))
+                .gap(px(theme::SPACE_12))
                 .when_some(first, |d, first| d.child(tile(first, false)))
                 .child(tile(latest, highlight))
                 .when(single, |d| d.child(div().flex_1())),
@@ -4235,7 +4235,7 @@ pub fn screenshots(
                         .right(px(6.))
                         .bottom(px(6.))
                         .size(px(22.))
-                        .rounded(px(11.))
+                        .rounded_full()
                         .flex()
                         .items_center()
                         .justify_center()
@@ -4244,7 +4244,7 @@ pub fn screenshots(
                 )
             })
     };
-    let mut out = div().pt(px(theme::SPACE_12)).gap(px(14.)).map(|d| if feed.is_some() { d.grid().grid_cols(2) } else { d.flex().flex_col() });
+    let mut out = div().pt(px(theme::SPACE_12)).gap(px(theme::SPACE_16)).map(|d| if feed.is_some() { d.grid().grid_cols(2) } else { d.flex().flex_col() });
     for (i, view) in views.iter().enumerate() {
         let set = Rc::new(view.all());
         // The current result on the right; on the left what it replaced: the picture from
@@ -4261,7 +4261,7 @@ pub fn screenshots(
         out = out.child(
             div()
                 .flex()
-                .gap(px(10.))
+                .gap(px(theme::SPACE_12))
                 .children(row.iter().enumerate().map(|(c, path)| {
                     let at = r * 2 + c;
                     div()
@@ -4320,7 +4320,7 @@ fn host_steps(shell: &Shell, p: &Project, t: &Task, cx: &mut Context<Shell>) -> 
             .on_click(cx.listener(move |this, _, _, cx| this.continue_host_task(&name, &id, cx)))
     };
     rows.push(step().child(line(says.into())).child(resume.flex_none()));
-    div().p(px(10.)).flex().flex_col().gap(px(theme::SPACE_8)).rounded(px(theme::RADIUS_8)).border_1().border_color(theme::rule()).children(rows)
+    div().p(px(theme::SPACE_12)).flex().flex_col().gap(px(theme::SPACE_8)).rounded(px(theme::RADIUS_8)).border_1().border_color(theme::rule()).children(rows)
 }
 
 /// What the open task offers to do next, and the facts that explain it: who works on it, why it
@@ -4333,7 +4333,7 @@ fn detail_extras(shell: &Shell, w: &World, p: &Project, t: &Task, cx: &mut Conte
         .mt(px(theme::SPACE_12))
         .flex()
         .flex_col()
-        .gap(px(10.))
+        .gap(px(theme::SPACE_12))
         .when_some(stuck, |d, why| {
             let failure = t.more.standing.as_ref().map(|s| s.failure.clone()).unwrap_or_default();
             d.child(notice(Tone::Warn, why, failure).items_center().when(t.more.standing.as_ref().is_some_and(|s| s.dead_claim()), |d| {
@@ -4355,7 +4355,7 @@ fn detail_extras(shell: &Shell, w: &World, p: &Project, t: &Task, cx: &mut Conte
                     .gap(px(theme::SPACE_8))
                     .text_size(px(theme::TEXT_BASE))
                     .child(charts::pulse(theme::working(), 0.2).size(px(14.)))
-                    .child(agent_icon(&r.agent, r.kind, 14., theme::text()))
+                    .child(agent_icon(&r.agent, r.kind, theme::ICON_SM, theme::text()))
                     .child({
                         let (who, about) = super::overview::run_who(r);
                         div()
@@ -4434,7 +4434,7 @@ fn change_row(
         .px(px(theme::SPACE_12))
         .flex()
         .items_center()
-        .gap(px(11.))
+        .gap(px(theme::SPACE_12))
         .hover(|s| s.bg(theme::white(0.04)))
         .child(
             div()
@@ -4443,9 +4443,9 @@ fn change_row(
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(px(14.))
+                .rounded_full()
                 .bg(alpha(color, 0.13))
-                .child(icon(glyph, 14., color)),
+                .child(icon(glyph, theme::ICON_SM, color)),
         )
         .child(
             div()
@@ -4458,7 +4458,7 @@ fn change_row(
                 .child(facts.flex().items_center().gap(px(theme::SPACE_6)).min_w_0().text_size(px(theme::TEXT_XS)).text_color(theme::muted())),
         )
         .when(added + removed > 0, |d| d.child(super::review::counts(added, removed)))
-        .child(icon("right", 14., theme::muted()))
+        .child(icon("right", theme::ICON_SM, theme::muted()))
 }
 
 /// What the task changed in the code: the fork that holds its work, and each commit that carries
@@ -4524,7 +4524,7 @@ fn delivery(shell: &Shell, w: &World, p: &Project, t: &Task, cx: &mut Context<Sh
         div()
             .flex()
             .flex_col()
-            .gap(px(7.))
+            .gap(px(theme::SPACE_6))
             // Room between the cards and the divider under them.
             .mb(px(theme::SPACE_6))
             .child(
@@ -4786,7 +4786,7 @@ pub fn run_pickers(shell: &Shell, w: &World, at: u8, dir: String, cx: &mut Conte
         w.providers.iter().filter(|pr| pr.name.to_lowercase() == target).flat_map(|pr| pr.accounts.iter()).collect();
     let empty = ModelList::default();
     let models = shell.models.get(&target).unwrap_or(&empty);
-    let chevron = || icon("chevron-down", 12., theme::muted());
+    let chevron = || icon("chevron-down", theme::ICON_SM, theme::muted());
     // Automatic review and the drawer both use the project's live ACP session.
     let speed = !preset && matches!(at, 1 | 4) && matches!(target.as_str(), "codex" | "claude");
     let changed = run_account.is_some() || run_effort.is_some() || (speed && run_speed != Speed::Standard);
@@ -4796,7 +4796,7 @@ pub fn run_pickers(shell: &Shell, w: &World, at: u8, dir: String, cx: &mut Conte
         .flex_none()
         .child(
             picker("pick-agent", on("agent"))
-                .child(if preset { icon("layers", 14., theme::text()) } else { agent_icon(&target, RunKind::Run, 14., theme::text()) })
+                .child(if preset { icon("layers", theme::ICON_SM, theme::text()) } else { agent_icon(&target, RunKind::Run, theme::ICON_SM, theme::text()) })
                 .child(target.clone())
                 .child(chevron())
                 .on_click({
@@ -4813,7 +4813,7 @@ pub fn run_pickers(shell: &Shell, w: &World, at: u8, dir: String, cx: &mut Conte
                             d.child(
                                 menu_row(
                                     "agent-sign-in",
-                                    Some(icon("key", 14., theme::attention()).into_any_element()),
+                                    Some(icon("key", theme::ICON_SM, theme::attention()).into_any_element()),
                                     "Sign in to an account".into(),
                                     None,
                                     false,
@@ -4827,7 +4827,7 @@ pub fn run_pickers(shell: &Shell, w: &World, at: u8, dir: String, cx: &mut Conte
                         .children(agents.iter().enumerate().map(|(i, a)| {
                             menu_row(
                                 ("agent", i),
-                                Some(agent_icon(a, RunKind::Run, 14., theme::text()).into_any_element()),
+                                Some(agent_icon(a, RunKind::Run, theme::ICON_SM, theme::text()).into_any_element()),
                                 a.clone(),
                                 None,
                                 *a == target,
@@ -4848,14 +4848,14 @@ pub fn run_pickers(shell: &Shell, w: &World, at: u8, dir: String, cx: &mut Conte
                                     } else {
                                         Vec::new()
                                     };
-                                    let marks = div().flex().flex_none().items_center().gap(px(5.)).children(needs.iter().map(|a| {
+                                    let marks = div().flex().flex_none().items_center().gap(px(theme::SPACE_6)).children(needs.iter().map(|a| {
                                         let out = w.usage_loaded && !signed_in.contains(a);
-                                        agent_icon(a, RunKind::Run, 13., if out { theme::attention() } else { theme::muted() })
+                                        agent_icon(a, RunKind::Run, theme::ICON_SM, if out { theme::attention() } else { theme::muted() })
                                     }));
                                     let usable = missing.is_empty();
                                     let row = menu_row(
                                         ("preset", i),
-                                        Some(icon("layers", 14., if usable { theme::text() } else { theme::muted() }).into_any_element()),
+                                        Some(icon("layers", theme::ICON_SM, if usable { theme::text() } else { theme::muted() }).into_any_element()),
                                         name.clone(),
                                         None,
                                         *name == target,
@@ -4919,8 +4919,8 @@ pub fn run_pickers(shell: &Shell, w: &World, at: u8, dir: String, cx: &mut Conte
         .flex_none()
         .child(
             picker("pick-options", on("options"))
-                .px(px(7.))
-                .child(icon("sliders", 14., if changed { theme::cyan() } else { theme::body() }))
+                .px(px(theme::SPACE_6))
+                .child(icon("sliders", theme::ICON_SM, if changed { theme::cyan() } else { theme::body() }))
                 .when(!on("options"), |d| d.tooltip(tip(if speed { "Account, speed and effort" } else { "Account and effort" })))
                 .on_click({
                     let dir = dir.clone();
@@ -5044,7 +5044,7 @@ fn picked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
             .p(px(theme::PAD_CARD))
             .flex()
             .items_start()
-            .gap(px(10.))
+            .gap(px(theme::SPACE_12))
             .child(div().mt(px(theme::SPACE_6)).size(px(7.)).flex_none().rounded_full().bg(color))
             .child(
                 div()
@@ -5052,7 +5052,7 @@ fn picked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                     .min_w_0()
                     .flex()
                     .flex_col()
-                    .gap(px(7.))
+                    .gap(px(theme::SPACE_6))
                     .child(
                         div()
                             .text_size(px(theme::TEXT_LG))
@@ -5110,7 +5110,7 @@ fn picked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                         .mt(px(theme::SPACE_12))
                         .flex()
                         .items_center()
-                        .gap(px(10.))
+                        .gap(px(theme::SPACE_12))
                         .child(meter(done as f32 / total as f32, theme::white(0.5)).flex_1())
                         .child(num(format!("{done} of {total} subtasks")).text_size(px(theme::TEXT_SM)).text_color(theme::muted())),
                 )
@@ -5137,7 +5137,7 @@ fn picked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                 .py(px(theme::SPACE_12))
                 .flex()
                 .flex_col()
-                .gap(px(10.))
+                .gap(px(theme::SPACE_12))
                 .border_t_1()
                 .border_color(theme::rule())
                 .bg(theme::rail())
@@ -5188,7 +5188,7 @@ fn run_bar(shell: &Shell, w: &World, p: &Project, t: &Task, cx: &mut Context<She
                 .child(
                     button("task-more", "Actions", false)
                         .gap(px(theme::SPACE_6))
-                        .child(icon("chevron-down", 12., theme::body()))
+                        .child(icon("chevron-down", theme::ICON_SM, theme::body()))
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_run_menu("task-more", "", cx))),
                 )
                 .when(open, |d| {
@@ -5470,16 +5470,16 @@ pub fn queued(shell: &Shell, to: crate::queue::To, cx: &mut Context<Shell>) -> O
         let open = line.editing == Some(id);
         let (edit, drop, press) = (to.clone(), to.clone(), to.clone());
         let row = action_if(("queued-row", key), !open)
-            .px(px(10.))
+            .px(px(theme::SPACE_12))
             .py(px(theme::SPACE_6))
             .flex()
             .items_start()
-            .gap(px(9.))
+            .gap(px(theme::SPACE_8))
             .when(i > 0, |d| d.border_t_1().border_color(theme::rule()));
         let text = div().flex_1().min_w_0().text_size(px(theme::TEXT_MD)).line_height(px(19.)).text_color(theme::body());
         if open {
             return row
-                .child(div().mt(px(3.)).flex_none().child(icon("pencil", theme::ICON_SM, theme::body())))
+                .child(div().mt(px(theme::SPACE_4)).flex_none().child(icon("pencil", theme::ICON_SM, theme::body())))
                 .child(text.child("Editing queued message"))
                 .child(
                     action(("queued-cancel", key))
@@ -5494,7 +5494,7 @@ pub fn queued(shell: &Shell, to: crate::queue::To, cx: &mut Context<Shell>) -> O
         row.cursor_text()
             .hover(|s| s.bg(theme::white(0.03)))
             .on_click(cx.listener(move |this, _, window, cx| this.edit_queued(press.clone(), id, window, cx)))
-            .child(div().mt(px(3.)).flex_none().child(icon("clock", theme::ICON_SM, theme::muted())))
+            .child(div().mt(px(theme::SPACE_4)).flex_none().child(icon("clock", theme::ICON_SM, theme::muted())))
             .child({
                 let (shown, tags) = queued_tags(&message.text);
                 let chip = gpui::HighlightStyle { color: Some(theme::text()), background_color: Some(theme::white(0.10)), ..Default::default() };
@@ -5583,7 +5583,7 @@ pub(super) fn compose_stop(id: &'static str, hint: &'static str) -> gpui::Statef
 }
 
 fn compose_action(id: &'static str, enabled: bool) -> gpui::Stateful<Div> {
-    action_if(id, enabled).size(px(28.)).flex().flex_none().items_center().justify_center().rounded(px(theme::RADIUS_8))
+    action_if(id, enabled).size(px(theme::HEIGHT_REGULAR)).flex().flex_none().items_center().justify_center().rounded(px(theme::RADIUS_8))
 }
 
 /// A message card's button that cannot be pressed now: the shared disabled look, framed as
@@ -5603,8 +5603,8 @@ pub(super) fn compose_card(input: gpui::Entity<crate::input::TextInput>, tools: 
         .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
             window.focus(&focus.read(cx).focus_handle(cx), cx);
         })
-        .child(div().px(px(14.)).pt(px(13.)).pb(px(bottom)).child(input))
-        .child(div().pl(px(theme::SPACE_8)).pr(px(7.)).pb(px(7.)).flex().items_center().gap(px(theme::SPACE_8)).children(tools).child(div().flex_1()).child(act))
+        .child(div().px(px(theme::SPACE_16)).pt(px(theme::SPACE_12)).pb(px(bottom)).child(input))
+        .child(div().pl(px(theme::SPACE_8)).pr(px(theme::SPACE_6)).pb(px(theme::SPACE_6)).flex().items_center().gap(px(theme::SPACE_8)).children(tools).child(div().flex_1()).child(act))
 }
 
 /// The message card for a note that is added, not sent: a plus where the arrow is.
@@ -5696,7 +5696,7 @@ fn table_view(
                 div()
                     .w(relative(weight(c) / total))
                     .min_w_0()
-                    .px(px(10.))
+                    .px(px(theme::SPACE_12))
                     .py(px(theme::SPACE_6))
                     .when(c > 0, |d| d.border_l_1().border_color(theme::white(0.07)))
                     .when(at_right, |d| d.flex().justify_end())
@@ -5777,7 +5777,7 @@ fn rich_view(
     use crate::markdown::{self as md, Block, Rich};
     let reader =
         |part: usize, rich: &Rich, cx: &mut Context<Shell>| shell.reader_at((key.0, key.1, part), Some(version as usize), rich, cx);
-    let mut out = div().flex().flex_col().gap(px(10.)).text_size(px(theme::TEXT_LG)).line_height(px(21.)).text_color(theme::text());
+    let mut out = div().flex().flex_col().gap(px(theme::SPACE_12)).text_size(px(theme::TEXT_LG)).line_height(px(21.)).text_color(theme::text());
     for (bi, block) in blocks.iter().enumerate() {
         let part = bi * 1000;
         // Ids are told apart between messages too: two replies have the same parts.
@@ -5821,7 +5821,7 @@ fn rich_view(
                             div()
                                 .h(px(28.))
                                 .pl(px(theme::SPACE_12))
-                                .pr(px(5.))
+                                .pr(px(theme::SPACE_4))
                                 .flex()
                                 .items_center()
                                 .justify_between()
@@ -5831,7 +5831,7 @@ fn rich_view(
                                 .child(copy),
                         )
                     })
-                    .child(div().pl(px(theme::SPACE_12)).pr(px(if named { 12. } else { 34. })).py(px(9.)).child(reader(part, &rich, cx)))
+                    .child(div().pl(px(theme::SPACE_12)).pr(px(if named { 12. } else { 34. })).py(px(theme::SPACE_8)).child(reader(part, &rich, cx)))
                     .when(!named, |d| {
                         d.child(
                             code_copy(shell, ("code-copy-bare", key.1 * 1000 + bi), (key.0, key.1, bi), body.clone(), cx)
@@ -5844,17 +5844,17 @@ fn rich_view(
             Block::Table { head, rows, right } => table_view(head, rows, right, Some((uid, &mut *cx))),
             Block::Quote(rich) => div()
                 .flex()
-                .gap(px(11.))
+                .gap(px(theme::SPACE_12))
                 .child(div().w(px(3.)).flex_none().rounded(px(theme::RADIUS_2)).bg(theme::white(0.16)))
                 .child(div().flex_1().min_w_0().text_color(theme::muted()).child(reader(part, rich, cx))),
             Block::Checks(items) => {
-                let mut list = div().flex().flex_col().gap(px(5.));
+                let mut list = div().flex().flex_col().gap(px(theme::SPACE_6));
                 for (k, (done, rich)) in items.iter().enumerate() {
                     let done = *done;
                     list = list.child(
                         div()
                             .flex()
-                            .gap(px(9.))
+                            .gap(px(theme::SPACE_8))
                             .child(done_mark(done).mt(px(theme::SPACE_2)))
                             .child(div().flex_1().min_w_0().when(done, |d| d.text_color(theme::muted())).child(reader(
                                 part + 1 + k,
@@ -5897,7 +5897,7 @@ fn rich_view(
                         .child(
                             action(("note-place", key.0.wrapping_add(key.1 * 131 + bi * 17 + li)))
                                 .h(px(30.))
-                                .px(px(10.))
+                                .px(px(theme::SPACE_12))
                                 .flex()
                                 .items_center()
                                 .gap(px(theme::SPACE_8))
@@ -5917,7 +5917,7 @@ fn rich_view(
                                         .clipped(file.to_string()),
                                 )
                                 .child(div().flex_1())
-                                .child(icon(if row.is_some() { "diff" } else { "arrow" }, 12., theme::muted()))
+                                .child(icon(if row.is_some() { "diff" } else { "arrow" }, theme::ICON_SM, theme::muted()))
                                 .on_click(cx.listener(move |this, _, _, cx| this.open_place(&at, &place, row, cx))),
                         )
                         .when(!code.is_empty(), |d| {
@@ -5931,7 +5931,7 @@ fn rich_view(
                                             div()
                                                 .w(px(44.))
                                                 .flex_none()
-                                                .pr(px(10.))
+                                                .pr(px(theme::SPACE_12))
                                                 .text_right()
                                                 .text_color(alpha(theme::muted(), 0.8))
                                                 .child(n.to_string()),
@@ -5954,13 +5954,13 @@ fn rich_view(
                         .child(
                             div()
                                 .px(px(theme::SPACE_12))
-                                .py(px(9.))
+                                .py(px(theme::SPACE_8))
                                 .flex()
                                 .items_start()
-                                .gap(px(9.))
+                                .gap(px(theme::SPACE_8))
                                 .border_t_1()
                                 .border_color(theme::white(0.08))
-                                .child(div().mt(px(3.)).child(icon("bot", theme::ICON_SM, theme::cyan())))
+                                .child(div().mt(px(theme::SPACE_4)).child(icon("bot", theme::ICON_SM, theme::cyan())))
                                 .child(div().flex_1().min_w_0().text_color(theme::text()).child(l.text.clone()))
                                 .when(draft.is_none() && !replying, |d| {
                                     let place = l.place.clone();
@@ -5980,9 +5980,9 @@ fn rich_view(
                         .when_some(draft.filter(|_| !replying), |d, reply| {
                             let (place, again) = (l.place.clone(), l.place.clone());
                             d.child(
-                                div().px(px(theme::SPACE_12)).pb(px(9.)).child(
+                                div().px(px(theme::SPACE_12)).pb(px(theme::SPACE_8)).child(
                                     div()
-                                        .pl(px(10.))
+                                        .pl(px(theme::SPACE_12))
                                         .flex()
                                         .flex_col()
                                         .gap(px(theme::SPACE_2))
@@ -6022,7 +6022,7 @@ fn rich_view(
                         .when(replying, |d| {
                             let empty = shell.comment_input.read(cx).content.trim().is_empty();
                             d.child(
-                                div().px(px(theme::SPACE_12)).pb(px(10.)).flex().flex_col().gap(px(theme::SPACE_8)).child(shell.comment_input.clone()).child(
+                                div().px(px(theme::SPACE_12)).pb(px(theme::SPACE_12)).flex().flex_col().gap(px(theme::SPACE_8)).child(shell.comment_input.clone()).child(
                                     div()
                                         .flex()
                                         .items_center()
@@ -6078,7 +6078,7 @@ fn rich_view(
             })),
             Block::Images(shots) => {
                 let files: Vec<String> = shots.iter().map(|s| s.1.clone()).collect();
-                let mut row = div().flex().flex_wrap().items_start().gap(px(10.));
+                let mut row = div().flex().flex_wrap().items_start().gap(px(theme::SPACE_12));
                 for (k, (caption, file)) in shots.iter().enumerate() {
                     let all = files.clone();
                     row = row.child(
@@ -6086,7 +6086,7 @@ fn rich_view(
                             .w(px(176.))
                             .flex()
                             .flex_col()
-                            .gap(px(5.))
+                            .gap(px(theme::SPACE_6))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 let several = all.len() > 1;
                                 this.open_pictures(key.0, all.clone(), k, several, cx)
@@ -6206,11 +6206,11 @@ fn rich_view(
                     let button = action_if(("offer", uid + k), live)
                         .max_w_full()
                         .min_h(px(30.))
-                        .py(px(5.))
+                        .py(px(theme::SPACE_4))
                         .px(px(theme::SPACE_12))
                         .flex()
                         .items_center()
-                        .gap(px(7.))
+                        .gap(px(theme::SPACE_6))
                         .rounded(px(theme::RADIUS_8))
                         .border_1()
                         .text_size(px(theme::TEXT_BASE))
@@ -6222,14 +6222,14 @@ fn rich_view(
                         .when_some(missing, |d, why| {
                             d.border_color(theme::white(0.06))
                                 .text_color(theme::faint())
-                                .child(icon(glyph, 12., theme::faint()))
+                                .child(icon(glyph, theme::ICON_SM, theme::faint()))
                                 .tooltip(tip(why))
                         })
                         .when(live && armed, |d| {
                             d.border_color(alpha(theme::danger(), 0.6))
                                 .bg(alpha(theme::danger(), 0.10))
                                 .text_color(theme::text())
-                                .child(icon(glyph, 12., theme::danger()))
+                                .child(icon(glyph, theme::ICON_SM, theme::danger()))
                         })
                         .when(live && !armed && opens, |d| {
                             d.border_color(theme::white(0.16)).text_color(theme::text()).hover(|s| s.bg(theme::white(0.06))).child(icon(
@@ -6242,7 +6242,7 @@ fn rich_view(
                             d.border_color(theme::tint_border(theme::attention()))
                                 .text_color(theme::text())
                                 .hover(|s| s.bg(theme::tint_chip(theme::attention())))
-                                .child(icon(glyph, 12., theme::attention()))
+                                .child(icon(glyph, theme::ICON_SM, theme::attention()))
                         })
                         .when(live, |d| d.on_click(cx.listener(move |this, _, _, cx| this.take_offer(offer_key, &dir, &kind, &about, cx))))
                         .child(div().min_w_0().when(wraps, |d| d.line_height(px(18.))).clipped_when(!wraps, label));
@@ -6253,7 +6253,7 @@ fn rich_view(
                             action_if(("offer-now", uid + k), pressed)
                                 .max_w_full()
                                 .min_h(px(30.))
-                                .py(px(5.))
+                                .py(px(theme::SPACE_4))
                                 .px(px(theme::SPACE_12))
                                 .flex()
                                 .items_center()
@@ -6265,7 +6265,7 @@ fn rich_view(
                                 .text_color(theme::body())
                                 .border_color(if stops { alpha(theme::danger(), 0.45) } else { alpha(theme::success(), 0.35) })
                                 .child(if stops {
-                                    icon("power", 12., theme::danger()).into_any_element()
+                                    icon("power", theme::ICON_SM, theme::danger()).into_any_element()
                                 } else {
                                     div()
                                         .size(px(7.))
@@ -6302,7 +6302,7 @@ fn rich_view(
                     .collect();
                 // Answered questions are read only; so are ones something newer was said after.
                 let live = asking.filter(|_| answered.is_none());
-                let mut card = div().flex().flex_col().p(px(14.)).rounded(px(theme::RADIUS_10)).border_1();
+                let mut card = div().flex().flex_col().p(px(theme::SPACE_16)).rounded(px(theme::RADIUS_10)).border_1();
                 card = if live.is_some() {
                     card.bg(alpha(theme::attention(), 0.05)).border_color(alpha(theme::attention(), 0.28))
                 } else {
@@ -6322,18 +6322,18 @@ fn rich_view(
                     let ask_key = (key.0, key.1, *qpart);
                     let answer = answered.and_then(|all| all.iter().find(|a| a.question == **question));
                     let sign = match (live.is_some(), answer.is_some()) {
-                        (true, _) => icon("question", 14., theme::attention()),
-                        (_, true) => icon("check", 14., theme::success()),
-                        _ => icon("question", 14., theme::muted()),
+                        (true, _) => icon("question", theme::ICON_SM, theme::attention()),
+                        (_, true) => icon("check", theme::ICON_SM, theme::success()),
+                        _ => icon("question", theme::ICON_SM, theme::muted()),
                     };
-                    let title = div().flex().items_start().gap(px(theme::SPACE_8)).child(div().pt(px(3.)).child(sign)).child(
+                    let title = div().flex().items_start().gap(px(theme::SPACE_8)).child(div().pt(px(theme::SPACE_4)).child(sign)).child(
                         div().flex_1().min_w_0().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child((*question).clone()),
                     );
                     let mut body = div()
                         .flex()
                         .flex_col()
                         .gap(px(theme::SPACE_8))
-                        .when(n > 0, |d| d.mt(px(14.)).pt(px(14.)).border_t_1().border_color(theme::white(0.07)))
+                        .when(n > 0, |d| d.mt(px(theme::SPACE_16)).pt(px(theme::SPACE_16)).border_t_1().border_color(theme::white(0.07)))
                         .child(title);
                     // A live choice is a checkbox or a radio; an answered one is a read-only mark.
                     let box_of = |on: bool, live: bool| {
@@ -6364,10 +6364,10 @@ fn rich_view(
                                 list = list.child(
                                     action(("ask-choice", key.1 * 1_000_000 + qpart + k))
                                         .flex()
-                                        .gap(px(9.))
+                                        .gap(px(theme::SPACE_8))
                                         .px(px(theme::SPACE_8))
-                                        .py(px(5.))
-                                        .rounded(px(7.))
+                                        .py(px(theme::SPACE_4))
+                                        .rounded(px(theme::RADIUS_6))
                                         .hover(|s| s.bg(theme::white(0.05)))
                                         .when(on, |d| d.bg(theme::white(0.05)))
                                         .on_click(cx.listener(move |this, _, _, cx| this.pick_ask(ask_key, k, of, multi, cx)))
@@ -6379,11 +6379,11 @@ fn rich_view(
                         }
                         // What was answered: the choices with the picked ones ticked, then what was written.
                         (None, Some(answer)) => {
-                            let mut list = div().pl(px(theme::SPACE_8)).flex().flex_col().gap(px(5.));
+                            let mut list = div().pl(px(theme::SPACE_8)).flex().flex_col().gap(px(theme::SPACE_6));
                             for option in options.iter() {
                                 let on = answer.picks.contains(option);
                                 list = list.child(
-                                    div().flex().gap(px(9.)).child(box_of(on, false)).child(
+                                    div().flex().gap(px(theme::SPACE_8)).child(box_of(on, false)).child(
                                         div()
                                             .flex_1()
                                             .min_w_0()
@@ -6397,7 +6397,7 @@ fn rich_view(
                                 list = list.child(
                                     div()
                                         .flex()
-                                        .gap(px(9.))
+                                        .gap(px(theme::SPACE_8))
                                         .child(box_of(true, false))
                                         .child(div().flex_1().min_w_0().child(pick.clone())),
                                 );
@@ -6406,7 +6406,7 @@ fn rich_view(
                                 (!answer.note.is_empty()).then(|| {
                                     div()
                                         .ml(px(theme::SPACE_8))
-                                        .pl(px(10.))
+                                        .pl(px(theme::SPACE_12))
                                         .border_l_2()
                                         .border_color(alpha(theme::success(), 0.55))
                                         .text_color(theme::text())
@@ -6421,7 +6421,7 @@ fn rich_view(
                                         .pl(px(theme::SPACE_8))
                                         .flex()
                                         .flex_col()
-                                        .gap(px(3.))
+                                        .gap(px(theme::SPACE_2))
                                         .text_color(theme::muted())
                                         .children(options.iter().map(|o| div().child(format!("•  {o}"))))
                                 }))
@@ -6695,7 +6695,7 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
                         div()
                             .max_w(relative(0.82))
                             .px(px(theme::SPACE_12))
-                            .py(px(9.))
+                            .py(px(theme::SPACE_8))
                             .flex()
                             .flex_col()
                             .gap(px(theme::SPACE_8))
@@ -6705,7 +6705,7 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
                                 div()
                                     .flex()
                                     .items_start()
-                                    .gap(px(9.))
+                                    .gap(px(theme::SPACE_8))
                                     .when(!id.is_empty(), |d| {
                                         d.child(
                                             div()
@@ -6781,7 +6781,7 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
                 // A finished run of steps is one line; a press shows them all.
                 let steps = end - ix;
                 let hidden = if opened { 0 } else { steps };
-                let mut run = div().flex().flex_col().gap(px(3.));
+                let mut run = div().flex().flex_col().gap(px(theme::SPACE_2));
                 if steps > 0 {
                     let label = match (opened, steps) {
                         (true, _) => "Hide the steps".to_string(),
@@ -6812,7 +6812,7 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
                                 .flex()
                                 .items_start()
                                 .gap(px(theme::SPACE_6))
-                                .child(div().pt(px(3.)).child(icon("check", theme::ICON_XS, theme::faint())))
+                                .child(div().pt(px(theme::SPACE_4)).child(icon("check", theme::ICON_XS, theme::faint())))
                                 // In full, a long step shows all of its text.
                                 .child(
                                     div()
@@ -6824,7 +6824,7 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
                                 )
                                 .when(more, |d| {
                                     d.hover(|s| s.text_color(theme::body()))
-                                        .child(div().pt(px(3.)).flex_none().child(icon(
+                                        .child(div().pt(px(theme::SPACE_4)).flex_none().child(icon(
                                             if shown { "chevron-up" } else { "chevron-down" },
                                             11.,
                                             theme::faint(),
@@ -6837,9 +6837,9 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
                             let blocks = shell.blocks(dkey, version, &detail, &thread.spec.dir);
                             run = run.child(
                                 div()
-                                    .ml(px(17.))
+                                    .ml(px(theme::ICON_XS + theme::SPACE_6))
                                     .mb(px(theme::SPACE_6))
-                                    .pl(px(10.))
+                                    .pl(px(theme::SPACE_12))
                                     .border_l_1()
                                     .border_color(theme::white(0.10))
                                     .text_size(px(theme::TEXT_BASE))
@@ -6864,7 +6864,7 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
                     if !why.is_empty() {
                         card = card.child(
                             div()
-                                .px(px(10.))
+                                .px(px(theme::SPACE_12))
                                 .py(px(theme::SPACE_8))
                                 .rounded(px(theme::RADIUS_6))
                                 .bg(theme::inset())
@@ -6925,7 +6925,7 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
             .h(px(24.))
             .flex()
             .items_center()
-            .gap(px(9.))
+            .gap(px(theme::SPACE_8))
             .child(charts::pulse(color, 0.0).size(px(12.)).flex_none())
             .child(
                 div()
@@ -6940,7 +6940,7 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
     // The steps the agent listed for this answer, ticked as it goes.
     let plan = thread.plan();
     if state == State::Working && !plan.is_empty() {
-        let mut steps = talk_card().gap(px(5.));
+        let mut steps = talk_card().gap(px(theme::SPACE_6));
         for (text, at) in &plan {
             let mark = match at {
                 2 => done_mark(true),
@@ -6951,7 +6951,7 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
             steps = steps.child(
                 div()
                     .flex()
-                    .gap(px(9.))
+                    .gap(px(theme::SPACE_8))
                     .text_size(px(theme::TEXT_BASE))
                     .line_height(px(19.))
                     .text_color(match at {
@@ -7018,7 +7018,7 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
             }
             if compact {
                 // Leave the lower right corner clear for the task's conversation arrows.
-                out.child(div().flex().flex_col().child(line).child(div().pl(px(21.)).child(timer())))
+                out.child(div().flex().flex_col().child(line).child(div().pl(px(theme::SPACE_20)).child(timer())))
             } else {
                 out.child(line)
             }
@@ -7162,11 +7162,11 @@ fn activity(w: &World, p: &Project, t: &Task, log: &[String], talking: bool, cx:
     }
     let last = rows.len().saturating_sub(1);
     let (project, folder) = (p.name.clone(), t.path.clone());
-    div().pt(px(10.)).flex().flex_col().children(rows.into_iter().enumerate().map(move |(i, (glyph, color, text, when, opens))| {
+    div().pt(px(theme::SPACE_12)).flex().flex_col().children(rows.into_iter().enumerate().map(move |(i, (glyph, color, text, when, opens))| {
         let (project, folder) = (project.clone(), folder.clone());
         action_if(("activity", i), opens.is_some())
             .flex()
-            .gap(px(10.))
+            .gap(px(theme::SPACE_12))
             .child(
                 div()
                     .w(px(16.))
@@ -7700,8 +7700,8 @@ pub fn fork_ask(shell: &Shell, cx: &mut Context<Shell>) -> Option<gpui::Stateful
         .occlude()
         .flex()
         .flex_col()
-        .gap(px(10.))
-        .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(title))
+        .gap(px(theme::SPACE_12))
+        .child(div().text_size(px(theme::TEXT_LG)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(title))
         .child(div().text_size(px(theme::TEXT_MD)).line_height(px(19.)).text_color(theme::body()).child(says))
         .child(
             div()
