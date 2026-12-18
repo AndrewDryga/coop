@@ -12888,8 +12888,11 @@ impl Shell {
             c
         });
         let open: u32 = queue.iter().sum();
+        // While another project is set up, its row is the selected one: no page and no other
+        // project is where the person is.
+        let setting_up = self.setup.as_ref().map(|s| (s.dir.as_str(), s.name.as_str()));
         let nav = Page::ALL.into_iter().map(|page| {
-            let on = self.page == page;
+            let on = self.page == page && setting_up.is_none();
             // A row ends in a number, and in a bar split by kind where the split says something:
             // the queue, and how much the accounts have left. Only work in progress pulses.
             let mut figure = String::new();
@@ -13000,7 +13003,7 @@ impl Shell {
                 .when(!on, |d| d.hover(|s| s.bg(theme::white(0.035))))
         };
         let mut tree: Vec<gpui::AnyElement> = Vec::new();
-        let all = self.scope.is_all();
+        let all = self.scope.is_all() && setting_up.is_none();
         tree.push(
             interactive(row(all).id("scope-all"))
                 .h(px(30.))
@@ -13030,7 +13033,10 @@ impl Shell {
             let p = &w.projects[i];
             // Under its repository the worktree's name drops the part they share.
             let shown = main.and_then(|m| p.name.strip_prefix(&format!("{}-", w.projects[m].name))).unwrap_or(&p.name).to_string();
-            let on = self.scope.project.as_deref() == Some(p.name.as_str()) && self.scope.run.is_none();
+            let on = match setting_up {
+                Some((dir, _)) => p.path == dir,
+                None => self.scope.project.as_deref() == Some(p.name.as_str()) && self.scope.run.is_none(),
+            };
             let running = w.runs_for(&p.name);
             let needs = w.needs_for(&p.name);
             let open = p.active_counts()[0] + p.counts[1];
@@ -13191,6 +13197,23 @@ impl Shell {
                         .into_any_element(),
                 );
             }
+        }
+        // The folder being set up is not a project yet: a row of its own, selected, with no
+        // counts, until setup finishes and it becomes the project's row, or is left.
+        if let Some(name) = self.setup_row(w) {
+            tree.push(
+                row(true)
+                    .id("project-setup")
+                    .h(px(30.))
+                    .mt(px(2.))
+                    .child(div().size(px(16.)).flex_none().flex().items_center().justify_center().child(
+                        div().size(px(6.)).rounded(px(3.)).bg(theme::cyan()),
+                    ))
+                    .child(div().flex_1().min_w_0().text_color(theme::text()).font_weight(FontWeight::MEDIUM).clipped(name.to_string()))
+                    .child(div().flex_none().text_size(px(12.)).text_color(theme::muted()).child("Setting up"))
+                    .child(rail_slot())
+                    .into_any_element(),
+            );
         }
 
         div()

@@ -785,6 +785,13 @@ impl Shell {
         self.welcome(w) || self.setup.as_ref().is_some_and(|s| self.staged_bare || !w.projects.iter().any(|p| p.path != s.dir))
     }
 
+    /// The name the sidebar lists, selected, for a folder being set up while the sidebar shows:
+    /// it is not a project until setup finishes. None when it is listed already, or no setup is open.
+    pub fn setup_row<'a>(&'a self, w: &World) -> Option<&'a str> {
+        let s = self.setup.as_ref().filter(|_| !self.bare(w))?;
+        (!w.projects.iter().any(|p| p.path == s.dir)).then_some(s.name.as_str())
+    }
+
     /// `bare`, for a caller that does not hold the world.
     pub fn is_bare(&self) -> bool {
         let shared = self.shared().clone();

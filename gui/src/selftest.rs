@@ -4639,12 +4639,41 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     let add = stage(cx, "add");
     send(cx, vec![]);
     snap(cx, "setup-add");
+    // The open page's sidebar row is filled beside its title, against the rail's own fill above
+    // the logo. The page rows are 34 points apart.
+    let page_fill = |cx: &mut gpui::AsyncApp| {
+        let page = window.update(cx, |s, _, _| s.page).ok()?;
+        let y = 110. + 34. * Page::ALL.iter().position(|p| *p == page)? as f32;
+        let image = cx.update_window(any, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            capture(window)
+        });
+        image.ok().and_then(Result::ok).map(|i| {
+            let scale = i.width() as f32 / 1440.;
+            let at = |x: f32, y: f32| *i.get_pixel((x * scale) as u32, (y * scale) as u32);
+            at(125., y) != at(125., 40.)
+        })
+    };
+    let (row, page_lit) = (window.update(cx, |s, _, _| {
+        let shared = s.shared().clone();
+        let w = shared.world.lock().unwrap_or_else(|e| e.into_inner());
+        s.setup_row(&w).map(str::to_string)
+    }).ok().flatten(), page_fill(cx));
     let _ = window.update(cx, |s, _, cx| s.setup_close(cx));
     send(cx, vec![]);
     let closed = window.update(cx, |s, _, _| s.setup.is_none()).unwrap_or(false);
+    let (gone, page_back) = (window.update(cx, |s, _, _| {
+        let shared = s.shared().clone();
+        let w = shared.world.lock().unwrap_or_else(|e| e.into_inner());
+        s.setup_row(&w).is_none()
+    }).unwrap_or(false), page_fill(cx));
     check(
         "another project's setup keeps the rail, a first one has none, and Back closes it",
         add == (false, false, Some(onboard::Step::Write)) && first.1 && ready.1 && closed,
+    );
+    check(
+        "the folder being set up is the selected sidebar row, no page is, and the row goes with the setup",
+        row.as_deref() == Some("acme-api") && page_lit == Some(false) && gone && page_back == Some(true),
     );
     // A stopped runtime is one line with a way to start it, beside whatever else was not read.
     let _ = window.update(cx, |s, _, cx| {

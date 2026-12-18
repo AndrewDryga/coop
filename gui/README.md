@@ -166,7 +166,8 @@ data in the same window, and **Leave the demo** at the bottom of the sidebar ret
 Opening a folder Coop has not set up shows the setup page. A folder that is already set up joins
 the project list at once. The first project's setup has the window to itself; while another
 project is set up the sidebar stays with the projects already there and what waits in them, and
-going to one of its pages leaves the setup (a build keeps running in its tab). The page has five lines at every stage, and a line's title never
+going to one of its pages leaves the setup (a build keeps running in its tab). The folder being set
+up is the sidebar's selected row, marked Setting up, until setup finishes or is left. The page has five lines at every stage, and a line's title never
 changes: its mark (done, to do, running, problem) and its sentence say where it stands. More
 than one thing on a line, such as setup files that are not committed under Project files, sits
 under its first sentence with its own buttons, and the mark is the most urgent one's. The main
