@@ -2016,7 +2016,11 @@ Usage:
 
 coop approve: review and approve this project's requested access
 
-Usage: coop approve [--case-exposure] [--json | --digest <digest> --yes]
+Usage: coop approve [--case-exposure] [--json]
+       coop approve [--case-exposure] --digest <digest> --host-keys
+       coop approve [--case-exposure] --digest <digest> --yes
+           [--use-agent-key <host:port>]... [--host-keys-digest <digest>
+           [--trust-host-keys] [--trust-changed-key <host:port>]...]
 
   Shows the access set in .agent/project.yaml, compared with your last approval.
   Confirm the changes to allow new runs to use them.

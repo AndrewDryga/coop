@@ -21,7 +21,8 @@ import (
 	"github.com/AndrewDryga/coop/internal/ui"
 )
 
-const approveUsage = "coop approve [--case-exposure] [--json | --digest <digest> --yes]"
+const approveUsage = "coop approve [--case-exposure] [--json | --digest <digest> --host-keys | --digest <digest> --yes " +
+	"[--use-agent-key <host:port>]... [--host-keys-digest <digest> [--trust-host-keys] [--trust-changed-key <host:port>]...]]"
 
 // approveOptions is every option of coop approve; approveValueOptions the ones that take a value.
 var (

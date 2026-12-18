@@ -1827,7 +1827,11 @@ Guide:   https://coop.dryga.com/box.html#using-another-projects-dev-server</code
   Filtered images are separate and are verified when a filtered run starts.
 
   Requires Git and a running container runtime. Honors COOP_RUNTIME.
-  Lists abandoned boxes but does not remove them.</code></pre></div></section><section class="doc-section reference-section" id="coop-approve-review-and-approve-this-projects-requested-access"><h2>coop approve: review and approve this project&#39;s requested access</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop approve: review and approve this project&#39;s requested access code example" tabindex="0"><code>Usage: coop approve [--case-exposure] [--json | --digest &lt;digest&gt; --yes]
+  Lists abandoned boxes but does not remove them.</code></pre></div></section><section class="doc-section reference-section" id="coop-approve-review-and-approve-this-projects-requested-access"><h2>coop approve: review and approve this project&#39;s requested access</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop approve: review and approve this project&#39;s requested access code example" tabindex="0"><code>Usage: coop approve [--case-exposure] [--json]
+       coop approve [--case-exposure] --digest &lt;digest&gt; --host-keys
+       coop approve [--case-exposure] --digest &lt;digest&gt; --yes
+           [--use-agent-key &lt;host:port&gt;]... [--host-keys-digest &lt;digest&gt;
+           [--trust-host-keys] [--trust-changed-key &lt;host:port&gt;]...]
 
   Shows the access set in .agent/project.yaml, compared with your last approval.
   Confirm the changes to allow new runs to use them.

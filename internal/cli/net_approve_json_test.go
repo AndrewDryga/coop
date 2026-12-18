@@ -755,3 +755,26 @@ func TestApproveCompletionOffersTheProgramPath(t *testing.T) {
 		}
 	}
 }
+
+// The usage line coop approve prints for an argument it has no place for, and the synopsis of its
+// help page, name every option it accepts. Words are compared whole, because --host-keys is also
+// the start of --host-keys-digest.
+func TestApproveUsageNamesEveryOption(t *testing.T) {
+	_, err := (&app{cfg: &config.Config{}}).cmdApprove([]string{"extra"})
+	if err == nil || !strings.Contains(err.Error(), "Usage: "+approveUsage) {
+		t.Fatalf("coop approve extra = %v; want the usage line %q", err, approveUsage)
+	}
+	page := manualPage("approve")
+	synopsis, _, _ := strings.Cut(page[strings.Index(page, "Usage:"):], "\n\n")
+	words := func(s string) []string {
+		return strings.FieldsFunc(s, func(r rune) bool { return strings.ContainsRune(" \n[]|.", r) })
+	}
+	for _, option := range approveOptions {
+		if !slices.Contains(words(approveUsage), option) {
+			t.Errorf("the usage line %q leaves out %s", approveUsage, option)
+		}
+		if !slices.Contains(words(synopsis), option) {
+			t.Errorf("coop help approve's synopsis leaves out %s:\n%s", option, synopsis)
+		}
+	}
+}
