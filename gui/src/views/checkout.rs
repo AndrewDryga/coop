@@ -638,8 +638,8 @@ impl Shell {
             }
             let mut slots = Vec::new();
             for file in &mut snapshot.files {
-                if !file.selectable() {
-                    slots.push(feed::Slot::new(feed::Preview::new(file, Err(anyhow::anyhow!("Read only. This file is large, conflicted, or not a regular file.")))));
+                if let Some(why) = file.read_only_why() {
+                    slots.push(feed::Slot::new(feed::Preview::new(file, Err(anyhow::anyhow!(why)))));
                     continue;
                 }
                 let hunks = r.demo_hunks.entry(file.path.clone()).or_insert_with(|| match file.path.as_str() {

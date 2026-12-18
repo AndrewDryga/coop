@@ -38,6 +38,17 @@ impl Change {
         self.fingerprint.is_some()
     }
 
+    /// Why the file is read only, in the words its diff area shows; None when it can be acted on.
+    /// The live `preview` and the demo both take the sentence from here.
+    pub fn read_only_why(&self) -> Option<&'static str> {
+        match (self.selectable(), &self.unsafe_name) {
+            (true, _) => None,
+            // Two short lines: a diff area's note row does not wrap.
+            (false, Some(_)) => Some("Read only: its name holds characters Coop cannot pass to Git safely.\nRename the file and try again."),
+            (false, None) => Some("Read only. This file is large, conflicted, or not a regular file."),
+        }
+    }
+
     /// The name a row shows, to draw through `model::path_line`.
     pub fn shown(&self) -> &str {
         self.unsafe_name.as_deref().unwrap_or(&self.path)
@@ -412,7 +423,9 @@ pub fn previews(dir: &str, files: &[&Change]) -> Result<HashMap<String, String>>
 
 pub fn preview(dir: &str, file: &Change) -> Result<String> {
     let root = File::open(dir)?;
-    ensure!(file.selectable(), "Read only. This file is large, conflicted, or not a regular file.");
+    if let Some(why) = file.read_only_why() {
+        bail!(why);
+    }
     if file.status == "??" {
         let (data, mode) = contents(&root, &file.path).context(STALE)?;
         ensure!(Some(file_digest(&data, mode)) == file.fingerprint, "{STALE}");
@@ -875,6 +888,9 @@ mod tests {
         let shown: Vec<_> = files.iter().map(|f| path_line(f.shown())).collect();
         assert_eq!(shown, ["notes/to\u{240a}do.txt", "caf\u{fffd}.txt", "caf\u{fffd}.txt"]);
         assert!(files.iter().all(|f| !f.selectable()));
+        // Its diff area says the name is the reason, without repeating the name.
+        let why = files[0].read_only_why().unwrap();
+        assert!(why.contains("name") && why.contains("Rename") && !why.contains("large") && !why.contains("do.txt"), "{why}");
         // Two names that read the same are still two rows, and no key is a real file's path.
         assert_ne!(files[1].path, files[2].path);
         assert!(files.iter().all(|f| f.path.starts_with('\0') && !safe_path(&f.path)));
@@ -882,6 +898,15 @@ mod tests {
         let both = listed(&[b"to\\ndo.txt", b"to\ndo.txt"]);
         assert_eq!(both.len(), 2);
         assert_eq!((both[0].shown(), both[0].unsafe_name.is_none()), ("to\\ndo.txt", true));
+    }
+
+    // A file read only for another reason keeps the general sentence; one that can be acted on has none.
+    #[test]
+    fn a_file_read_only_for_its_kind_keeps_the_general_sentence() {
+        let mut files = listed(&[b"big.bin"]);
+        assert_eq!(files[0].read_only_why(), Some("Read only. This file is large, conflicted, or not a regular file."));
+        files[0].set_demo_content("x");
+        assert_eq!(files[0].read_only_why(), None);
     }
 
     // A reordering character passes the check; the row still draws it as U+FFFD.
