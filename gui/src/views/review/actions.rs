@@ -13,12 +13,14 @@ use crate::model::{Project, Shipped, World};
 use crate::theme;
 use crate::ui::*;
 
+const MAX_REPOS: usize = 3;
+const MAX_WORKFLOWS: usize = 4;
 const REFRESH: Duration = Duration::from_secs(45);
 
 #[derive(Default)]
 pub struct Actions {
     repos: HashMap<String, Cached>,
-    pending: Option<gpui::Task<()>>,
+    pending: HashMap<String, gpui::Task<()>>,
     panel: Option<Panel>,
 }
 
@@ -66,7 +68,7 @@ struct Cached {
 
 impl Actions {
     fn summary(&self, repo: &str, sha: &str, pr: Option<(u64, &str)>) -> Option<Summary> {
-        let entry = self.repos.get(repo)?;
+        let entry = self.repos.get(&repo.to_ascii_lowercase())?;
         if entry.received.elapsed() > REFRESH * 2 {
             return None;
         }
@@ -74,6 +76,7 @@ impl Actions {
     }
 
     fn record(&mut self, repo: String, sha: Option<String>, result: Option<Runs>) {
+        let repo = repo.to_ascii_lowercase();
         if let Some(sha) = sha {
             if let Some(entry) = self.repos.get_mut(&repo) {
                 entry.details.insert(sha, result);
@@ -92,25 +95,34 @@ impl Actions {
         }
     }
 
+    // A push can move the branch while its last check results are still
+    // fresh. Keep the old badges visible until Review gets the new runs.
+    pub(crate) fn pushed(&mut self, repo: &str) {
+        if let Some(entry) = self.repos.get_mut(&repo.to_ascii_lowercase()) {
+            entry.checked = Instant::now() - REFRESH;
+        }
+    }
+
     pub(super) fn commit(&self, p: &Project, sha: &str) -> Option<Target> {
-        Some(Target { project: p.name.clone(), dir: p.path.clone(), workflows: self.summary(&p.github, sha, None)? })
+        let workflows = self.summary(&p.github, sha, None)?;
+        Some(Target { project: p.name.clone(), dir: p.path.clone(), workflows })
     }
 
     pub(in crate::views) fn pr(&self, pr: &Incoming, project: &str, dir: &str) -> Option<Target> {
-        let workflows = self.summary(pr.repository(), pr.remote_head(), Some((pr.number(), pr.branch())))?;
+        let workflows = self.summary(pr.link.repository(), pr.remote_head(), Some((pr.link.number(), pr.link.branch())))?;
         Some(Target { project: project.to_owned(), dir: dir.to_owned(), workflows })
     }
 }
 
 impl Shell {
-    // Called on visible Review frames. One request at a time, even when
-    // moving through many commits or switching between projects.
+    // A slow repository shouldn't block the next selection. Reserve the
+    // last slot for navigation, and never overlap two reads of one repo.
     pub(super) fn sync_actions(&mut self, w: &World, rows: &[&Shipped], start: usize, cx: &mut Context<Self>) {
-        if self.actions.pending.is_some() {
+        if self.actions.pending.len() >= MAX_REPOS {
             return;
         }
         self.selected_actions(w, cx);
-        if self.actions.pending.is_some() || self.scope.project.is_some() || super::wide(self, w) {
+        if self.actions.pending.len() >= MAX_REPOS - 1 || self.scope.project.is_some() || super::wide(self, w) {
             return;
         }
         // In All projects, fetch other repositories only as their commits
@@ -126,29 +138,34 @@ impl Shell {
             if b.bottom() + y >= bounds.top()
                 && let Some(p) = w.project(&row.project)
                 && !p.github.is_empty()
-                && self.actions.repos.get(&p.github).is_none_or(|e| e.checked.elapsed() >= REFRESH)
+                && !self.actions.pending.contains_key(&p.github.to_ascii_lowercase())
+                && self.actions.repos.get(&p.github.to_ascii_lowercase()).is_none_or(|e| e.checked.elapsed() >= REFRESH)
             {
-                self.load_actions(p, None, cx);
+                self.load_actions(p, None, false, cx);
                 break;
             }
         }
     }
 
     fn selected_actions(&mut self, w: &World, cx: &mut Context<Self>) {
-        let Some(landing) = self.landing.as_ref() else { return };
-        let Some(project) = w.project(landing.project()).filter(|p| !p.github.is_empty()) else { return };
-        let repo = &project.github;
+        let name = self.landing.as_ref().map(Landing::project).or(self.scope.project.as_deref());
+        let Some(project) = name.and_then(|name| w.project(name)).filter(|p| !p.github.is_empty()) else { return };
+        let repo = &project.github.to_ascii_lowercase();
+        if self.actions.pending.contains_key(repo) {
+            return;
+        }
         let detail = if let Some(entry) = self.actions.repos.get(repo).filter(|e| e.checked.elapsed() < REFRESH) {
+            let Some(landing) = self.landing.as_ref() else { return };
             let Some(recent) = &entry.recent else { return };
             let target = match landing {
                 Landing::Commit { sha, .. } => Some((sha.as_str(), false)),
-                Landing::Fork { .. } => self
+                Landing::Branch { .. } | Landing::Fork { .. } => self
                     .pr_watch
                     .as_ref()
-                    .and_then(|watch| watch.current())
-                    .filter(|pr| repo.eq_ignore_ascii_case(pr.repository()))
-                    .map(|pr| (pr.remote_head(), true)),
-                _ => None,
+                    .and_then(|watch| watch.heading())
+                    .filter(|pr| repo.eq_ignore_ascii_case(pr.link.repository()))
+                    .map(|pr| (pr.remote_head(), true))
+                    .or_else(|| project.worktree_tip().map(|sha| (sha, false))),
             };
             let selected = self.fork_commit.as_ref().filter(|_| self.tab == Tab::Commits && matches!(landing, Landing::Fork { .. }));
             let Some((sha, published)) = target
@@ -162,31 +179,44 @@ impl Shell {
         } else {
             None
         };
-        self.load_actions(project, detail, cx);
+        self.load_actions(project, detail, !self.actions.repos.contains_key(repo), cx);
     }
 
-    fn load_actions(&mut self, project: &Project, detail: Option<(String, bool, Arc<Runs>)>, cx: &mut Context<Self>) {
+    fn load_actions(&mut self, project: &Project, detail: Option<(String, bool, Arc<Runs>)>, cold: bool, cx: &mut Context<Self>) {
         let (dir, repo) = (project.path.clone(), project.github.clone());
-        self.actions.pending = Some(cx.spawn(async move |this, cx| {
-            let (repo, sha, result) = cx
+        // Show the newest checks first on a cold selection. Keep the same
+        // slot until the full page arrives. Warm refreshes need just one read.
+        let task = cx.spawn(async move |this, cx| {
+            let (dir, repo, sha, mut result) = cx
                 .background_executor()
                 .spawn(async move {
                     if let Some((sha, published, recent)) = detail {
                         let result = actions::detail(&dir, &repo, &sha, published, &recent);
-                        (repo, Some(sha), result)
+                        (dir, repo, Some(sha), result)
                     } else {
-                        let result = actions::recent(&dir, &repo);
-                        (repo, None, result)
+                        let result = actions::recent(&dir, &repo, cold);
+                        (dir, repo, None, result)
                     }
                 })
                 .await;
+            if result.as_ref().is_ok_and(Runs::is_preview) {
+                let Ok(()) = this.update(cx, |shell, cx| {
+                    shell.actions.record(repo.clone(), None, result.ok());
+                    cx.notify();
+                }) else {
+                    return;
+                };
+                let name = repo.clone();
+                result = cx.background_executor().spawn(async move { actions::recent(&dir, &name, false) }).await;
+            }
             let _ = this.update(cx, |shell, cx| {
                 let cache = &mut shell.actions;
-                cache.pending = None;
+                cache.pending.remove(&repo.to_ascii_lowercase());
                 cache.record(repo, sha, result.ok());
                 cx.notify();
             });
-        }));
+        });
+        self.actions.pending.insert(project.github.to_ascii_lowercase(), task);
     }
 }
 
@@ -209,34 +239,55 @@ impl Shell {
         }
         let request = target.clone();
         let loading = cx.spawn(async move |this, cx| {
-            let gh = cx.background_executor().spawn(async { crate::live::find("gh") }).await;
-            // Workflow rows and job rows differ in both order and count.
-            // Publish the entire list once so no link moves under the pointer.
+            let (dir, repo) = (request.dir.clone(), request.workflows.repo.clone());
+            let reader =
+                cx.background_executor().spawn(async move { actions::JobReader::open(crate::live::find("gh"), &dir, &repo) }).await;
+            // Refill each slot as it finishes. Keep the original workflow
+            // order and publish one result so links don't move under the pointer.
             let mut checks = request.workflows.clone();
-            for batch in request.workflows.rows.chunks(2) {
-                let tasks: Vec<_> = batch
-                    .iter()
-                    .map(|run| {
-                        let (dir, repo, run, gh) = (request.dir.clone(), request.workflows.repo.clone(), run.clone(), gh.clone());
-                        cx.background_executor().spawn(async move { actions::jobs(&gh, &dir, &repo, &run) })
-                    })
-                    .collect();
-                for (run, task) in batch.iter().zip(tasks) {
-                    checks.expand(run, task.await);
-                }
-                let active = this.update(cx, |shell, _| {
-                    if shell.actions.panel.as_ref().is_none_or(|p| p.target != request) {
-                        return false;
+            if let Ok(reader) = reader {
+                let reader = Arc::new(reader);
+                let rows = &request.workflows.rows;
+                let (send, done) = async_channel::unbounded();
+                let mut results = HashMap::new();
+                let mut next = 0;
+                while results.len() < rows.len() {
+                    let active = this.update(cx, |shell, _| {
+                        if shell.actions.panel.as_ref().is_none_or(|panel| panel.target != request) {
+                            return false;
+                        }
+                        if shell.run_menu != Some(MENU) {
+                            shell.actions.panel = None;
+                            return false;
+                        }
+                        true
+                    });
+                    if !matches!(active, Ok(true)) {
+                        return;
                     }
-                    if shell.run_menu != Some(MENU) {
-                        shell.actions.panel = None;
-                        return false;
+                    while next < rows.len() && next - results.len() < MAX_WORKFLOWS {
+                        let (reader, send, run, index) = (reader.clone(), send.clone(), rows[next].clone(), next);
+                        cx.background_executor()
+                            .spawn(async move {
+                                if !send.is_closed() {
+                                    let _ = send.try_send((index, reader.jobs(&run)));
+                                }
+                            })
+                            .detach();
+                        next += 1;
                     }
-                    true
-                });
-                if !matches!(active, Ok(true)) {
-                    return;
+                    let Ok((index, jobs)) = done.recv().await else { return };
+                    results.insert(index, jobs);
                 }
+                // OpView removes its private Git directory when dropped.
+                cx.background_executor().spawn(async move { drop(reader) }).detach();
+                for (index, run) in rows.iter().enumerate() {
+                    if let Some(jobs) = results.remove(&index) {
+                        checks.expand(run, jobs);
+                    }
+                }
+            } else {
+                checks.partial = true;
             }
             let _ = this.update(cx, |shell, cx| {
                 if let Some(panel) = shell.actions.panel.as_mut().filter(|p| p.target == request) {
@@ -263,6 +314,12 @@ impl Shell {
         let p = world.project(project).filter(|p| p.path == dir)?;
         let selected = match self.landing.as_ref().filter(|l| l.project() == project) {
             Some(Landing::Commit { sha, .. }) => self.actions.commit(p, sha),
+            Some(Landing::Branch { .. }) if !p.worktree_of.is_empty() => {
+                match self.worktree_watch(p).and_then(|(_, watch)| watch.current()) {
+                    Some(pr) => self.actions.pr(pr, project, dir),
+                    None => self.actions.commit(p, p.worktree_tip()?),
+                }
+            }
             Some(Landing::Fork { .. }) => {
                 if self.tab == Tab::Commits
                     && let Some(c) = &self.fork_commit
@@ -558,11 +615,15 @@ mod tests {
     fn keep_repositories_separate_and_do_not_renew_old_results_on_failure() {
         let mut cache = Actions::default();
         let repo = "team/app";
-        cache.record(repo.into(), None, Some(Runs::default()));
+        cache.record("Team/App".into(), None, Some(Runs::default()));
         cache.record("other/app".into(), None, None);
         assert!(cache.repos["other/app"].recent.is_none());
         cache.record(repo.into(), Some("selected".into()), None);
         let received = cache.repos[repo].received;
+        cache.pushed("Team/App");
+        assert!(cache.repos[repo].checked.elapsed() >= REFRESH);
+        assert!(cache.repos["other/app"].checked.elapsed() < REFRESH);
+        assert_eq!(cache.repos[repo].received, received);
         cache.record(repo.into(), None, None);
         assert!(cache.repos[repo].recent.is_some());
         assert!(cache.repos[repo].details.contains_key("selected"));

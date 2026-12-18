@@ -442,6 +442,13 @@ The Review page follows work from a fork to the remote:
    and its menu shows **Sign** disabled.
    After the last push, the branch stays available in Review and shows
    **Nothing to push**. Select a shipped commit to inspect its diff.
+   In **Worktrees**, **Pushed** means the tracked branch has the local
+   commits. **Not merged into main** lists changes the default branch
+   still lacks. To remove a worktree, open the branch action menu at
+   the top right and choose **Remove worktree…**. Review what will be
+   deleted before confirming. When the current worktree or fork tip
+   has merged on GitHub, **Delete locally…** opens the same confirmation.
+   The PR stays on GitHub. Removing a worktree keeps its Git branch.
    Signing includes unpushed merges and keeps their parents in order. Commits that
    descend from an unsigned commit also get new IDs and signatures. The button beside the
    "Not pushed" heading signs as needed and pushes each listed branch in turn.
@@ -476,8 +483,15 @@ A missing icon means no result is available.
 
 ### Open a GitHub pull request
 
-In **Review**, select a fork and choose **Create pull request…** from the
-menu beside the main action. Check the destination and edit the title.
+In **Review**, the worktree list shows matching GitHub pull requests
+and their status automatically. Select a worktree to open its details.
+The title links to GitHub. If you have local commits, sign and push them
+first. A pushed branch with changes for the default branch offers
+**Create pull request…** when there’s no matching PR. This uses the
+existing branch and leaves uncommitted edits on your machine.
+
+For a Coop fork, choose **Create pull request…** from the menu beside
+the main action. In either preview, check the destination and edit the title.
 Write a summary or click the wand to draft one from task titles, completed
 steps and commit subjects. The picker beside the wand starts with your
 commit message model. Choosing a different model here saves it for PR
@@ -514,8 +528,12 @@ for the pictures. Both methods keep screenshots out of the code diff.
 If creation is interrupted, retry to find the existing pull request.
 If some uploads failed, open the PR on GitHub to check the images.
 
-After publishing, you return to the fork in Review. Click **PR #42** to
-open it on GitHub. The arrow beside it offers **Merge locally…**.
+After publishing, you return to the fork in Review. The header shows the
+local fork on the left. Click the PR title or number on the right to open
+it on GitHub. The icons beside the link show PR status and GitHub Actions.
+The repository and base branch appear below. Hover there to see the source
+branch too. The Actions result follows the remote commit even when
+your fork has newer changes. The actions menu offers **Merge locally…**.
 Discarding the local fork leaves the PR and its branch on GitHub.
 
 If you closed a PR without merging it, choose **Reopen PR…** in the fork header.
@@ -534,8 +552,11 @@ pushes those two commits. For an open PR, choose **Push commits…** to
 review the list first. Coop checks that the PR branch still points to
 the saved commit and that your changes extend it.
 
-Coop remembers PRs you create on this Mac. While you review the fork,
-Coop checks GitHub about once a minute. When the PR branch is ahead,
+Coop remembers PRs you create on this Mac. The saved link appears while
+Coop reads the fork and checks GitHub. Returning to the same fork within
+30 seconds can reuse the result if the commit is unchanged.
+Coop checks GitHub about every 30 seconds and when you return to the
+window after a few seconds away. When the PR branch is ahead,
 **Pull 2 commits** becomes the primary action and shows the incoming count.
 Commit or discard any fork edits first.
 

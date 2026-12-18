@@ -4,7 +4,8 @@ pub mod actions;
 mod evidence;
 mod publish;
 mod sync;
-pub use sync::{Incoming, check_incoming};
+mod worktree;
+pub use sync::{Incoming, Link};
 #[cfg(test)]
 mod tests;
 
@@ -27,6 +28,7 @@ pub struct Source {
     pub base: String,
     pub isolated: bool,
     pub done: u32,
+    pub tracked: Option<worktree::Tracked>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -201,21 +203,25 @@ impl Source {
 
 impl Draft {
     pub fn prepare(source: Source, resume: Option<u64>) -> Result<Self> {
-        let review = read_review(&source)?;
+        let review = if source.tracked.is_none() { Some(read_review(&source)?) } else { None };
         Self::build(source, review, crate::live::find("gh"), resume)
     }
 
     #[cfg(test)]
     fn from_review(source: Source, review: Review, gh: PathBuf) -> Result<Self> {
-        Self::build(source, review, gh, None)
+        Self::build(source, Some(review), gh, None)
     }
 
-    fn build(source: Source, review: Review, gh: PathBuf, resume: Option<u64>) -> Result<Self> {
+    fn build(source: Source, review: Option<Review>, gh: PathBuf, resume: Option<u64>) -> Result<Self> {
         let view = op_view(&source.dir)?;
         let repository = repository(&view)?;
-        let parent = parent(&view, &source.base)?;
         ensure!(source.head.len() == 40 && source.head.bytes().all(|c| c.is_ascii_hexdigit()), "Expected a full GitHub commit ID.");
-        let branch = format!("{}{}", source.branch_prefix(), &source.head[..12]);
+        let (parent, branch, review) = if let Some(tracked) = &source.tracked {
+            tracked.review(&view, &source, &repository)?
+        } else {
+            let branch = format!("{}{}", source.branch_prefix(), &source.head[..12]);
+            (parent(&view, &source.base)?, branch, review.context("Missing fork review.")?)
+        };
         ensure!(source.base != branch, "Choose a different target branch.");
         let title = match &review.tasks[..] {
             [task] => short(&task.title, 120),
@@ -240,6 +246,10 @@ impl Draft {
             view,
         };
         draft.prepare_objects()?;
+        if draft.source.tracked.is_some() {
+            draft.edit_body = true;
+            return Ok(draft);
+        }
         draft.existing = draft.saved_pr()?;
         if let Some(number) = resume {
             // A create can discover a missing receipt. A reload after a partial

@@ -17,8 +17,8 @@ use gpui::{
 
 use super::pull_request;
 use crate::charts;
-use crate::git::pull_request::PrState;
 use crate::demo;
+use crate::git::pull_request::{Incoming, PrState};
 use crate::live;
 use crate::model::*;
 use crate::theme::{self, DISPLAY, MONO, alpha};
@@ -1354,8 +1354,6 @@ fn review_bar(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                     }))
             })
         })
-        .when(fork && shell.fork_history_available(), |d| d.child(icon_button("fork-history", "clock", "View discarded changes in this fork")
-            .on_click(cx.listener(|this, _, _, cx| this.open_fork_history(cx)))))
         // After a review was sent and the fork has new commits: those changes alone, or all of them.
         .when_some(shell.round.as_ref().map(|r| r.1), |d, newer| {
             let on = shell.round_on;
@@ -2640,8 +2638,7 @@ fn checkout_button(id: &'static str, project: &str, fork: Option<&str>, cx: &mut
     }
 }
 
-fn checkout_options(shell: &Shell, project: &str, fork: Option<&str>, cx: &Context<Shell>) -> [Stateful<Div>; 2] {
-    let watch = shell.checkout_watch.as_ref().filter(|w| w.for_checkout(project, fork));
+fn checkout_options(watch: Option<&super::checkout::Watch>, project: &str, fork: Option<&str>, cx: &Context<Shell>) -> [Stateful<Div>; 2] {
     let history = if watch.is_some_and(|w| !w.history.is_empty()) {
         let name = project.to_owned();
         let in_fork = fork.is_some();
@@ -2683,9 +2680,6 @@ fn checkout_action(shell: &Shell, project: &str, fork: Option<&str>, cx: &mut Co
         return None;
     }
     let watch = shell.checkout_watch.as_ref().filter(|w| w.for_checkout(project, fork));
-    if fork.is_some() && !watch.is_some_and(|w| w.offers_edits()) {
-        return None;
-    }
     let id = "local-changes";
     let changes = match watch.and_then(|w| w.count) {
         None => idle_button(id, super::checkout::TITLE, "Checking for changes…"),
@@ -2695,7 +2689,7 @@ fn checkout_action(shell: &Shell, project: &str, fork: Option<&str>, cx: &mut Co
             .when_some(result.ok(), |d, n| d.child(num(n.to_string()).text_color(theme::muted()))),
     };
     let choices = (shell.run_menu == Some("checkout-more"))
-        .then(|| super::tasks::menu_card("menu-checkout", 218., cx).children(checkout_options(shell, project, fork, cx)));
+        .then(|| super::tasks::menu_card("menu-checkout", 218., cx).children(checkout_options(watch, project, fork, cx)));
     Some(split_action(changes, "checkout-more", choices, false, "More checkout actions", cx))
 }
 
@@ -2705,7 +2699,12 @@ pub(super) fn project_branch(project: &str, branch: &str, cx: &gpui::App) -> Div
         .items_end()
         .min_w_0()
         .gap(px(8.))
-        .child(header_text(div(), theme::SANS, 13., FontWeight::MEDIUM, cx).min_w_0().clipped(project.to_owned()))
+        .child(
+            header_text(div(), theme::SANS, 13., FontWeight::MEDIUM, cx)
+                .min_w_0()
+                .when(!branch.is_empty(), |d| d.flex_none().max_w(px(140.)))
+                .clipped(project.to_owned()),
+        )
         .when(!branch.is_empty(), |d| d.child(branch_label(branch, cx)))
 }
 
@@ -2748,6 +2747,59 @@ pub(super) fn review_heading(glyph: impl IntoElement, title: Div, actions: impl 
                 .child(title),
         )
         .when_some(actions.into(), |d, actions| d.child(actions.ml_auto().max_w_full().flex_wrap()))
+}
+
+pub(super) fn destination_title(
+    shell: &Shell,
+    glyph: gpui::Svg,
+    hint: String,
+    title: impl IntoElement,
+    checks: Option<actions::Target>,
+    cx: &Context<Shell>,
+) -> Div {
+    div()
+        .flex()
+        .max_w_full()
+        .items_center()
+        .gap(px(6.))
+        .child(div().id("destination-state").flex_none().flex().items_center().h(px(18.)).child(glyph).tooltip(tip(hint)))
+        .child(title)
+        .when_some(checks, |d, summary| d.child(actions::badge(shell, "destination-actions", summary, true, cx)))
+}
+
+// Both sides of a route share a title baseline and a quieter line of detail.
+// Let the destination shrink without stretching its hover targets.
+fn review_route(name: impl IntoElement, detail: Div, destination: (Div, Div)) -> Div {
+    let pair = |title: AnyElement, caption: Div| {
+        div()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .items_start()
+            .child(div().flex().items_end().max_w_full().h(px(24.)).child(title))
+            .child(div().flex().items_center().max_w_full().h(px(20.)).text_size(px(12.)).text_color(theme::muted()).child(caption))
+    };
+    div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .items_center()
+        .gap(px(14.))
+        .child(pair(name.into_any_element(), detail).max_w(relative(0.46)))
+        .child(icon("arrow", 15., theme::muted()))
+        .child(pair(destination.0.into_any_element(), destination.1).flex_1())
+}
+
+fn removal_row(id: &'static str, label: &'static str, held: Option<&'static str>, cx: &Context<Shell>) -> Stateful<Div> {
+    if let Some(why) = held {
+        return disabled_menu_row(id, label, why);
+    }
+    menu_row(id, None, label.into(), None, false).text_color(theme::danger()).on_click(cx.listener(|this, _, _, cx| {
+        this.run_menu = None;
+        this.confirm_merge = false;
+        this.confirm_discard = true;
+        cx.notify();
+    }))
 }
 
 fn checks_button(id: &'static str, cx: &Context<Shell>) -> Stateful<Div> {
@@ -2806,7 +2858,8 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
         }
     };
     let published = shell.watched_pr(&source);
-    let destination = shell.displayed_pr(&source);
+    let destination = shell.displayed_link(&source);
+    let verifying = destination.is_some() && published.is_none() && !shell.pr_watch.as_ref().is_some_and(|watch| watch.failed);
     let linked = shell.linked_pr(&source);
     let incoming = linked.filter(|pr| pr.count > 0 || pr.diverged);
     let ahead = linked.is_some_and(|pr| pr.local_changes(&source));
@@ -2820,7 +2873,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
     let refused = run_read(shell, &project.name, f).is_some_and(|r| r.refused && !r.stale);
     let merge_label = if refused { "Merge again" } else { "Merge" };
     let hold = held("merge");
-    let can_merge = !broken && incoming.is_none() && !pulling && hold.is_none();
+    let can_merge = !verifying && !broken && incoming.is_none() && !pulling && hold.is_none();
     let direct = refused || (checked && standing != "Checks failed");
     let recovery = if f.running || f.detached {
         None
@@ -2847,7 +2900,6 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
     };
     let reopen = published.is_some_and(|pr| pr.state == PrState::Closed && !pr.diverged) && held("publish").is_none();
     let checkout = checkout_action(shell, &project.name, Some(&f.name), cx);
-    let in_fork_menu = shell.mode == Mode::Live && checkout.is_none();
     let below = destination.is_some() && width < if checkout.is_some() { 990. } else { 780. };
     let actions = div()
         .flex()
@@ -2867,24 +2919,16 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                 }))))
         .child({
             let choices = (shell.run_menu == Some("merge-more")).then(|| {
-                let discard = if busy || review.is_none() {
-                    let why = if busy { "Wait for the current command to finish" } else { "Still reading the fork…" };
-                    disabled_menu_row("fork-discard", "Discard fork…", why)
+                let discard_hold = if busy {
+                    Some("Wait for the current command to finish")
                 } else {
-                    menu_row("fork-discard", None, "Discard fork…".into(), None, false).text_color(theme::danger()).on_click(cx.listener(
-                        |this, _, _, cx| {
-                            this.run_menu = None;
-                            this.confirm_merge = false;
-                            this.confirm_discard = true;
-                            cx.notify();
-                        },
-                    ))
+                    review.is_none().then_some("Still reading the fork…")
                 };
                 let publish = shell.mode == Mode::Live
                     && held("publish").is_none()
-                    && (published.is_none() || (broken && ahead) || (reopen && recovery.is_some()));
-                let merge = can_merge && (!direct || published.is_some());
-                let checks = can_merge && !direct && published.is_some();
+                    && (destination.is_none() || (broken && ahead) || (reopen && recovery.is_some()));
+                let merge = can_merge && (!direct || destination.is_some());
+                let checks = can_merge && !direct && destination.is_some();
                 let retry = can_merge && standing == "Checks failed";
                 super::tasks::menu_card("menu-merge", 238., cx)
                     .when(checks, |d| {
@@ -2902,7 +2946,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                         )
                     })
                     .when(merge, |d| {
-                        let label = if published.is_some() { "Merge locally…" } else { "Merge…" };
+                        let label = if destination.is_some() { "Merge locally…" } else { "Merge…" };
                         d.child(
                             menu_row("merge-anyway", None, label.into(), None, false)
                                 .tooltip(tip("Confirm before running checks and merging into your local branch."))
@@ -2912,11 +2956,8 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                     .when(retry, |d| {
                         d.child(menu_row("fork-restart", None, "Restart loop".into(), None, false).on_click(cx.listener(restart.clone())))
                     })
-                    .when(in_fork_menu, |d| d.children(checkout_options(shell, &project.name, Some(&f.name), cx)))
-                    .when(checks || publish || merge || retry || in_fork_menu, |d| {
-                        d.child(div().my(px(4.)).h(px(1.)).flex_none().bg(theme::rule()))
-                    })
-                    .child(discard)
+                    .when(checks || publish || merge || retry, |d| d.child(div().my(px(4.)).h(px(1.)).flex_none().bg(theme::rule())))
+                    .child(removal_row("fork-discard", "Discard fork…", discard_hold, cx))
             });
             let (face, primary) = if pulling {
                 (busy_button("pulling-pr", "Pulling…"), false)
@@ -2951,7 +2992,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                         idle_button("pull-pr", "Pull", why)
                     } else {
                         button("pull-pr", "Pull", true)
-                            .tooltip(tip(format!("Update {} from PR #{}", f.name, pr.number())))
+                            .tooltip(tip(format!("Update {} from PR #{}", f.name, pr.link.number())))
                             .on_click(cx.listener(move |this, _, _, cx| this.pull_pr(source.clone(), pr.clone(), cx)))
                     };
                     (pull.gap(px(4.)).child(count), why.is_none())
@@ -3000,27 +3041,34 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
         .flex_col()
         .gap(px(10.))
         .child({
-            let title = div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .when(destination.is_some(), |d| d.items_center())
-                .when(destination.is_none(), |d| d.items_end())
-                .gap(px(10.))
-                .child(
-                    header_text(div().id("review-fork-name"), DISPLAY, if destination.is_some() { 16. } else { 18. }, FontWeight::SEMIBOLD, cx)
-                        .min_w_0()
-                        .when(destination.is_some(), |d| d.max_w(relative(0.36)))
-                        .text_color(theme::text())
-                        .clipped(f.name.clone())
-                        .when(!f.branch.is_empty(), |d| d.tooltip(tip(format!("Branch {}", f.branch)))),
-                )
-                .when(f.isolated && destination.is_none(), |d| d.child(tag("isolated").self_center()))
-                .child(icon("arrow", 15., theme::muted()).self_center())
-                .child(match destination {
-                    Some(pr) => pull_request::destination(shell, project, pr, cx),
-                    None => branch_label(&into, cx).text_color(theme::body()),
-                });
+            let name =
+                header_text(div().id("review-fork-name"), DISPLAY, if destination.is_some() { 17. } else { 18. }, FontWeight::SEMIBOLD, cx)
+                    .min_w_0()
+                    .text_color(theme::text())
+                    .clipped(f.name.clone())
+                    .when(!f.branch.is_empty(), |d| d.tooltip(tip(format!("{} · {}", f.name, f.branch))));
+            let title = if let Some(link) = destination {
+                let byline = div()
+                    .flex()
+                    .items_center()
+                    .min_w_0()
+                    .gap(px(8.))
+                    .when(!f.agent.is_empty(), |d| d.child(div().min_w_0().clipped(f.agent.clone())))
+                    .when(!f.agent.is_empty() && !f.updated.is_empty(), |d| d.child(dot_sep()))
+                    .when(!f.updated.is_empty(), |d| d.child(div().min_w_0().clipped(format!("updated {}", f.updated))));
+                review_route(name, byline, pull_request::destination(shell, project, link, shell.displayed_pr(&source), cx))
+            } else {
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .items_end()
+                    .gap(px(10.))
+                    .child(name)
+                    .when(f.isolated, |d| d.child(tag("isolated").self_center()))
+                    .child(icon("arrow", 15., theme::muted()).self_center())
+                    .child(branch_label(&into, cx).text_color(theme::body()))
+            };
             review_heading(agent_icon(&agent_of(&f.agent), RunKind::Fork, 18., theme::text()), title, beside)
         })
         .child(
@@ -3035,7 +3083,9 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                 .text_color(theme::muted())
                 .when(f.isolated && destination.is_some(), |d| part(d).child(tag("isolated")))
                 .when(show_project, |d| part(d).child(div().flex_none().text_color(theme::body()).child(project.name.clone())))
-                .when(!f.agent.is_empty(), |d| part(d).child(mono(f.agent.clone()).flex_none().text_color(theme::body())))
+                .when(destination.is_none() && !f.agent.is_empty(), |d| {
+                    part(d).child(mono(f.agent.clone()).flex_none().text_color(theme::body()))
+                })
                 .when(added + removed > 0, |d| part(d).child(counts(added, removed)))
                 .when(tasks_total > 0, |d| {
                     part(d)
@@ -3044,7 +3094,9 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                         .when(f.blocked > 0, |d| d.child(status(format!("{} blocked", f.blocked), theme::amber())))
                 })
                 .when_some(f.request_label(), |d, label| part(d).child(label))
-                .when(!f.updated.is_empty(), |d| part(d).child(div().flex_none().child(format!("updated {}", f.updated))))
+                .when(destination.is_none() && !f.updated.is_empty(), |d| {
+                    part(d).child(div().flex_none().child(format!("updated {}", f.updated)))
+                })
                 .when_some(underneath, |d, a| d.child(a.ml_auto().max_w_full().flex_wrap())),
         )
         // A change a new review cannot take: coop's own line says what moved and what to do.
@@ -3105,12 +3157,12 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                                     .text_color(theme::body())
                                     .child("Coop rebases the commits, runs checks, signs if configured, and deletes the local fork."),
                             )
-                            .when_some(linked, |d, pr| {
+                            .when_some(destination, |d, link| {
                                 d.child(
                                     div()
                                         .text_size(px(12.5))
                                         .text_color(theme::body())
-                                        .child(format!("This won’t merge PR #{} on GitHub.", pr.number())),
+                                        .child(format!("This won’t merge PR #{} on GitHub.", link.number())),
                                 )
                             }),
                     )
@@ -3153,8 +3205,8 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
             if f.blocked > 0 {
                 said.push_str(&format!(" {} {} blocked.", f.blocked, if f.blocked == 1 { "task stays" } else { "tasks stay" }));
             }
-            if let Some(pr) = published {
-                said.push_str(&format!(" PR #{} stays on GitHub.", pr.number()));
+            if let Some(link) = destination {
+                said.push_str(&format!(" PR #{} stays on GitHub.", link.number()));
             } else if shell.pr_watch.as_ref().is_some_and(|watch| watch.failed) {
                 said.push_str(" GitHub is unchanged.");
             }
@@ -3381,35 +3433,85 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
     div().flex_1().min_w_0().h_full().flex().flex_col().child(header).child(bar).children(breakdown).children(switch).child(body)
 }
 
-/// Where a worktree stands, in a few words: what removing it would lose comes first.
-fn worktree_standing(p: &Project, b: &Branch) -> Div {
-    match &p.worktree {
-        None => status("Reading", theme::muted()),
-        Some(w) if w.unknown => status("Status unavailable", theme::warning()),
-        Some(w) if w.dirty => status("Uncommitted changes", theme::warning()),
-        Some(w) if w.missing.is_empty() => status("In main", theme::success()),
-        Some(w) if b.upstream.is_empty() || !b.ahead.is_empty() => status(format!("{} not in main", w.missing.len()), theme::warning()),
-        Some(w) => status(format!("{} not in main, pushed", w.missing.len()), theme::cyan()),
+fn worktree_name<'a>(name: &'a str, repo: &str) -> &'a str {
+    name.strip_prefix(repo).and_then(|s| s.strip_prefix('-')).filter(|s| !s.is_empty()).unwrap_or(name)
+}
+
+// Push compares HEAD with its own upstream. Only the commit list compares
+// patches with the remote's default branch.
+fn worktree_push(b: &Branch) -> (String, Hsla) {
+    if b.name == "HEAD" {
+        ("Detached HEAD".into(), theme::warning())
+    } else if b.upstream.is_empty() {
+        ("No upstream".into(), theme::muted())
+    } else if b.ahead.is_empty() {
+        ("Pushed".into(), theme::success())
+    } else {
+        (format!("{} to push", b.ahead.len()), theme::warning())
     }
 }
 
-/// The same in one sentence, for the line under a worktree's name.
-fn worktree_line(w: &Worktree, b: &Branch) -> String {
-    if w.unknown {
-        return "Git could not verify this worktree against its remote.".into();
+fn branch_info(w: &World, p: &Project, b: &Branch, state: Div) -> Div {
+    let repo = repo_name(w, &p.name);
+    let worktree = !p.worktree_of.is_empty();
+    let label = if worktree { worktree_name(&p.name, &repo) } else { &b.name };
+    let label = div()
+        .min_w_0()
+        .when(!worktree, |d| d.font_family(MONO))
+        .text_size(px(12.))
+        .text_color(theme::muted())
+        .clipped_as(label.to_owned(), if worktree { p.name.clone() } else { b.name.clone() });
+    let title = div().min_w_0().text_size(px(13.5)).font_weight(FontWeight::MEDIUM).text_color(theme::text()).clipped(repo);
+    div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap(px(3.))
+        .child(div().flex().items_center().gap(px(8.)).child(title).child(label))
+        .child(state)
+}
+
+fn branch_count(n: usize, label: &str) -> Div {
+    num(format!("{n} {label}")).flex_none().text_size(px(12.)).text_color(theme::muted())
+}
+
+fn merged_worktree<'a>(p: &Project, b: &Branch, pr: Option<&'a Incoming>) -> Option<&'a Incoming> {
+    pr.filter(|pr| b.ahead.is_empty() && pr.state == PrState::Merged && p.worktree.as_ref().is_some_and(|w| w.base == pr.link.base()))
+}
+
+fn worktree_standing(p: &Project, b: &Branch, pr: Option<&Incoming>) -> Div {
+    if p.worktree.as_ref().is_some_and(|w| w.dirty) {
+        return status("Uncommitted changes", theme::warning());
     }
+    if let Some(pr) = pr.filter(|_| b.ahead.is_empty()) {
+        return pr.state.badge(Some(pr.link.number()));
+    }
+    let (label, color) = worktree_push(b);
+    status(label, color)
+}
+
+fn worktree_commits(w: Option<&Worktree>, b: &Branch) -> String {
+    match w {
+        _ if !b.ahead.is_empty() => "Not pushed".into(),
+        Some(w) if !w.unknown => format!("Not merged into {}", w.base),
+        _ => "Commits".into(),
+    }
+}
+
+fn worktree_line(w: &Worktree, b: &Branch) -> String {
     let n = w.missing.len();
-    let commits = if n == 1 { "1 commit is".to_string() } else { format!("{n} commits are") };
-    if n == 0 {
-        "No commits here that main lacks".into()
-    } else if b.name == "HEAD" {
-        format!("{commits} not in main. HEAD is detached")
-    } else if b.upstream.is_empty() {
-        format!("{commits} not in main. No upstream is configured")
-    } else if !b.ahead.is_empty() {
-        format!("{commits} not in main. The branch is ahead of {}", b.upstream)
+    let changes = match n {
+        0 => format!("All committed changes are in {}.", w.base),
+        1 => format!("1 commit hasn’t been merged into {}.", w.base),
+        _ => format!("{n} commits haven’t been merged into {}.", w.base),
+    };
+    if b.name == "HEAD" || b.upstream.is_empty() {
+        format!("{changes} {}.", worktree_push(b).0)
+    } else if b.ahead.is_empty() {
+        format!("{changes} Pushed to {}.", b.upstream)
     } else {
-        format!("{commits} not in main, and on {}", b.upstream)
+        format!("{changes} {} to push to {}.", b.ahead.len(), b.upstream)
     }
 }
 
@@ -3610,11 +3712,8 @@ fn commit_row(
         .when_some(metadata, |d, (p, c)| d.child(uncommit::time(shell, p, c, false, cx)))
 }
 
-fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, cx: &mut Context<Shell>) -> Div {
-    let unsigned = b.unsigned();
-    let busy = shell.op_running();
-    let name = project.name.clone();
-    let sub = if b.upstream.is_empty() {
+fn branch_summary(w: &World, project: &Project, b: &Branch) -> String {
+    if b.upstream.is_empty() {
         "Local branch".to_string()
     } else if b.ahead.is_empty() {
         format!("Tracking {}", b.upstream)
@@ -3633,8 +3732,69 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, cx: &m
             said.push_str(&format!(" · {} {}", tasks.len(), if tasks.len() == 1 { "task" } else { "tasks" }));
         }
         said
-    };
-    let sub = project.worktree.as_ref().map(|w| worktree_line(w, b)).unwrap_or(sub);
+    }
+}
+
+fn worktree_title(shell: &Shell, p: &Project, repo: &str, b: &Branch, pr: Option<&Incoming>, cx: &Context<Shell>) -> Div {
+    let name = header_text(div(), DISPLAY, 17., FontWeight::SEMIBOLD, cx)
+        .min_w_0()
+        .text_color(theme::text())
+        .clipped_as(worktree_name(&p.name, repo).to_owned(), p.name.clone());
+    if let Some(pr) = pr {
+        return review_route(name, project_branch(repo, &b.name, cx), pull_request::destination(shell, p, &pr.link, Some(pr), cx));
+    }
+    let (state, color) = worktree_push(b);
+    if b.upstream.is_empty() {
+        return div().flex().flex_col().min_w_0().child(name).child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .text_size(px(12.))
+                .text_color(theme::muted())
+                .child(div().min_w_0().font_family(MONO).clipped(b.name.clone()))
+                .child(status(state, color)),
+        );
+    }
+    // A local upstream can contain slashes too. Only split a known remote ref.
+    let (remote, branch) = p.tracked_branch().and_then(|(name, _)| name.split_once('/')).unwrap_or((repo, b.upstream.as_str()));
+    let repository = if remote == "origin" && !p.github.is_empty() { &p.github } else { remote };
+    let title = header_text(div(), DISPLAY, 15., FontWeight::MEDIUM, cx)
+        .min_w_0()
+        .text_color(theme::body())
+        .clipped_as(branch.to_owned(), b.upstream.clone());
+    let checks = p.worktree_tip().and_then(|sha| shell.actions.commit(p, sha));
+    let symbol = if b.ahead.is_empty() { "branch" } else { "up" };
+    let hint = format!("{state} · {}", b.upstream);
+    let destination = destination_title(shell, icon(symbol, 15., color), hint, title, checks, cx);
+    let local = if b.name == branch { "" } else { b.name.as_str() };
+    review_route(name, project_branch(repo, local, cx), (destination, project_branch(repository, "", cx)))
+}
+
+fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width: f32, cx: &mut Context<Shell>) -> Div {
+    let unsigned = b.unsigned();
+    let busy = shell.op_running();
+    let name = project.name.clone();
+    let worktree = !project.worktree_of.is_empty();
+    let watched = shell.worktree_watch(project);
+    let pr = watched.and_then(|(_, watch)| watch.current());
+    let published = b.ahead.is_empty();
+    let can_create = published && project.worktree.as_ref().is_some_and(|w| !w.unknown && !w.missing.is_empty());
+    let syncing = busy || shell.pulling.contains(&project.name);
+    if let Some(form) = &shell.pull_request
+        && let Some(previous) = form.worktree(project)
+    {
+        let held = if syncing {
+            Some("Wait for the current command to finish".into())
+        } else if !can_create || watched.is_none() {
+            Some("Check the branch and its upstream before creating a pull request.".into())
+        } else {
+            None
+        };
+        return pull_request::render(shell, w, form, watched.map_or(previous, |(source, _)| source), held, cx);
+    }
+    let linked = pr.filter(|_| published);
+    let offer = watched.filter(|_| can_create && !syncing && pr.is_none());
     let held = if busy {
         Some("Another command is running. Wait for it to finish.")
     } else if shell.pulling.contains(&project.name) {
@@ -3642,109 +3802,121 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, cx: &m
     } else if b.upstream.is_empty() {
         Some("This branch tracks no upstream. Set one in a terminal first: git push -u origin <branch>")
     } else if b.ahead.is_empty() {
-        Some("Nothing here waits to be pushed.")
+        Some("No local commits to push")
     } else {
         None
     };
-    let worktree = !project.worktree_of.is_empty();
-    let boxed = w.runs.iter().any(|r| r.project == project.name);
-    let actions = div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap(px(8.))
-        .when(worktree, |d| {
-            d.child(if busy {
-                idle_button("worktree-remove", "Remove", "Another command is running. Wait for it to finish.")
-            } else if boxed {
-                idle_button("worktree-remove", "Remove", "An agent is running in this worktree. Stop it first.")
-            } else {
-                button("worktree-remove", "Remove", false).text_color(theme::danger()).on_click(cx.listener(|this, _, _, cx| {
-                    this.confirm_discard = true;
-                    cx.notify();
+    let remove_hold = if !worktree {
+        None
+    } else if busy || shell.pulling.contains(&project.name) {
+        Some("Wait for the current command to finish")
+    } else if w.runs.iter().any(|r| r.project == project.name) {
+        Some("Stop the agent in this worktree first")
+    } else if project.worktree.as_ref().is_none_or(|w| w.unknown) {
+        Some("Git hasn’t verified this worktree yet")
+    } else {
+        None
+    };
+    let actions = div().flex().flex_none().items_center().gap(px(8.)).children(checkout_action(shell, &project.name, None, cx)).child({
+        let face = if shell.running_on(OpKind::Sign, &project.name) {
+            busy_button("branch-sign", "Signing")
+        } else if shell.running_on(OpKind::Push, &project.name) {
+            busy_button("branch-push", if unsigned > 0 { "Signing and pushing" } else { "Pushing" })
+        } else if let Some(pr) = linked {
+            pull_request::visit(pr.link.url(), true, cx)
+        } else if let Some((source, watch)) = offer {
+            if watch.failed {
+                button("worktree-retry", "Retry PR lookup", false).on_click(cx.listener(|this, _, _, cx| {
+                    this.refresh_linked_pr(std::time::Duration::ZERO, cx);
                 }))
-            })
-        })
-        .children(checkout_action(shell, &project.name, None, cx))
-        .child({
-            let face = if shell.running_on(OpKind::Sign, &project.name) {
-                busy_button("branch-sign", "Signing")
-            } else if shell.running_on(OpKind::Push, &project.name) {
-                busy_button("branch-push", if unsigned > 0 { "Signing and pushing" } else { "Pushing" })
-            } else if let Some(why) = held {
-                idle_button("branch-idle", if unsigned > 0 { "Sign" } else { "Push" }, why)
-            } else if unsigned > 0 {
-                button("branch-sign", "Sign", true)
-                    .tooltip(tip("Signs unsigned commits and their descendants with your key. Their IDs change. Nothing is pushed."))
-                    .on_click(cx.listener(|this, _, _, cx| this.start_op(OpKind::Sign, cx)))
+            } else if watch.checking() {
+                busy_button("checking-pr", "Checking for PR")
             } else {
-                button("branch-push", "Push", true)
-                    .on_click(cx.listener(move |this, _, _, cx| this.ask_push(vec![name.clone()], false, cx)))
-            };
-            let choices = (shell.run_menu == Some("push")).then(|| {
-                let (fetch, pull, terminal) = (project.name.clone(), project.name.clone(), project.name.clone());
-                let push = project.name.clone();
-                super::tasks::menu_card("menu-push", 230., cx)
-                    .when(unsigned == 0, |d| {
-                        let why = if b.ahead.is_empty() { "No commits to sign" } else { "All commits signed" };
-                        d.child(disabled_menu_row("branch-all-signed", "Sign", why))
-                    })
-                    .when(unsigned > 0 && held.is_none(), |d| {
-                        d.child(menu_row("branch-sign-push", None, "Sign and push".into(), None, false).on_click(cx.listener(
-                            move |this, _, _, cx| {
-                                this.run_menu = None;
-                                this.ask_push(vec![push.clone()], false, cx);
-                            },
-                        )))
-                    })
-                    .child(
-                        menu_row("push-fetch", None, "Fetch".into(), None, false)
-                            .on_click(cx.listener(move |this, _, _, cx| this.sync_branch(&fetch, false, cx))),
-                    )
-                    .child(
-                        menu_row("push-pull", None, "Pull".into(), Some("fast-forward only".into()), false)
-                            .on_click(cx.listener(move |this, _, _, cx| this.sync_branch(&pull, true, cx))),
-                    )
-                    .child(div().my(px(4.)).h(px(1.)).flex_none().bg(theme::rule()))
-                    .child(menu_row("push-terminal-row", None, "Push in a terminal".into(), None, false).on_click(cx.listener(
+                pull_request::publish_button(source, "Create pull request…", cx)
+            }
+        } else if let Some(why) = held {
+            idle_button("branch-idle", if unsigned > 0 { "Sign" } else { "Push" }, why)
+        } else if unsigned > 0 {
+            button("branch-sign", "Sign", true)
+                .tooltip(tip("Signs unsigned commits and their descendants with your key. Their IDs change. Nothing is pushed."))
+                .on_click(cx.listener(|this, _, _, cx| this.start_op(OpKind::Sign, cx)))
+        } else {
+            button("branch-push", "Push", true).on_click(cx.listener(move |this, _, _, cx| this.ask_push(vec![name.clone()], false, cx)))
+        };
+        let choices = (shell.run_menu == Some("push")).then(|| {
+            let (fetch, pull, terminal) = (project.name.clone(), project.name.clone(), project.name.clone());
+            let push = project.name.clone();
+            super::tasks::menu_card("menu-push", 262., cx)
+                .when(unsigned == 0, |d| {
+                    let why = if b.ahead.is_empty() { "No commits to sign" } else { "All commits signed" };
+                    d.child(disabled_menu_row("branch-all-signed", "Sign", why))
+                })
+                .when(unsigned > 0 && held.is_none(), |d| {
+                    d.child(menu_row("branch-sign-push", None, "Sign and push".into(), None, false).on_click(cx.listener(
                         move |this, _, _, cx| {
                             this.run_menu = None;
-                            this.push_in_terminal(&terminal, cx)
+                            this.ask_push(vec![push.clone()], false, cx);
                         },
                     )))
-            });
-            split_action(face, "push", choices, held.is_none(), "More branch actions", cx)
+                })
+                .child(
+                    menu_row("push-fetch", None, "Fetch".into(), None, false)
+                        .on_click(cx.listener(move |this, _, _, cx| this.sync_branch(&fetch, false, cx))),
+                )
+                .child(
+                    menu_row("push-pull", None, "Pull".into(), Some("fast-forward only".into()), false)
+                        .on_click(cx.listener(move |this, _, _, cx| this.sync_branch(&pull, true, cx))),
+                )
+                .child(div().my(px(4.)).h(px(1.)).flex_none().bg(theme::rule()))
+                .child(menu_row("push-terminal-row", None, "Push in a terminal".into(), None, false).on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        this.run_menu = None;
+                        this.push_in_terminal(&terminal, cx)
+                    },
+                )))
+                .when(worktree, |d| {
+                    d.child(div().my(px(4.)).h(px(1.)).flex_none().bg(theme::rule())).child(removal_row(
+                        "worktree-remove",
+                        "Remove worktree…",
+                        remove_hold,
+                        cx,
+                    ))
+                })
         });
+        let primary = held.is_none() || linked.is_some() || offer.is_some_and(|(_, w)| !w.failed && !w.checking());
+        split_action(face, "push", choices, primary, "More branch actions", cx)
+    });
     let failure = push_error(shell, &project.name, b);
-    let indicator = if let Some(reason) = failure {
-        Some(
-            div().flex().flex_none().items_center().gap(px(10.)).child(status(reason, theme::danger())).child(
-                action("push-log")
-                    .text_size(px(12.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(theme::cyan())
-                    .hover(|s| s.text_color(theme::text()))
-                    .child("View log")
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        if let Some(op) = this.op.clone().filter(|op| op.kind == OpKind::Push) {
-                            this.op_console(&op, cx);
-                        }
-                    })),
-            ),
+    let failed = failure.map(|reason| {
+        div().flex().flex_none().items_center().gap(px(10.)).child(status(reason, theme::danger())).child(
+            action("push-log")
+                .text_size(px(12.))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(theme::cyan())
+                .hover(|s| s.text_color(theme::text()))
+                .child("View log")
+                .on_click(cx.listener(|this, _, _, cx| {
+                    if let Some(op) = this.op.clone().filter(|op| op.kind == OpKind::Push) {
+                        this.op_console(&op, cx);
+                    }
+                })),
         )
-    } else if unsigned > 0 {
-        Some(status(format!("{unsigned} unsigned"), theme::warning()))
+    });
+    let (inline, notice) = if worktree { (None, failed) } else { (failed, None) };
+    let min_width = if pr.is_some() || offer.is_some() { 985. } else { 850. };
+    let (beside, underneath) = if worktree && width < min_width { (None, Some(actions)) } else { (Some(actions), None) };
+    let heading = if worktree {
+        let title = worktree_title(shell, project, &repo_name(w, &project.name), b, pr, cx);
+        review_heading(icon("branch", 18., theme::text()), title, beside)
     } else {
-        (!b.ahead.is_empty()).then(|| status("Signed, ready to push", theme::success()))
-    };
-    let header = div()
-        .flex_none()
-        .px(px(20.))
-        .pb(px(14.))
-        .flex()
-        .flex_col()
-        .gap(px(10.))
-        .child(review_heading(
+        let indicator = inline.or_else(|| {
+            if unsigned > 0 {
+                Some(status(format!("{unsigned} unsigned"), theme::warning()))
+            } else {
+                (!b.ahead.is_empty()).then(|| status("Signed, ready to push", theme::success()))
+            }
+        });
+        review_heading(
             icon("up", 18., theme::text()),
             div()
                 .flex_1()
@@ -3767,25 +3939,59 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, cx: &m
                         .child(branch_label(&b.name, cx).text_color(theme::body()))
                         .children(indicator.map(|d| header_text(d, theme::SANS, 12., FontWeight::SEMIBOLD, cx))),
                 )
-                .child(div().text_size(px(12.5)).text_color(theme::muted()).clipped(sub)),
-            actions,
-        ))
+                .child(div().text_size(px(12.5)).text_color(theme::muted()).clipped(branch_summary(w, project, b))),
+            beside,
+        )
+    };
+    // Once everything is pushed, compare the worktree to the default branch.
+    let commits = if b.ahead.is_empty() { project.worktree.as_ref().map_or(&[][..], |w| w.missing.as_slice()) } else { &b.ahead };
+    let total = commits.len();
+    let merged = merged_worktree(project, b, pr);
+    let header = div()
+        .flex_none()
+        .px(px(20.))
+        .pb(px(14.))
+        .flex()
+        .flex_col()
+        .gap(px(10.))
+        .child(heading)
+        .children(notice)
+        .when(total > 0 || underneath.is_some(), |d| {
+            d.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .text_size(px(12.5))
+                    .text_color(theme::muted())
+                    .when(total > 0, |d| {
+                        let label =
+                            if worktree && merged.is_none() { worktree_commits(project.worktree.as_ref(), b) } else { "Commits".into() };
+                        d.child(div().min_w_0().font_weight(FontWeight::SEMIBOLD).clipped(label)).child(num(total.to_string()).flex_none())
+                    })
+                    .when_some(underneath, |d, a| d.child(a.ml_auto().max_w_full().flex_wrap())),
+            )
+        })
         .when(worktree && shell.confirm_discard, |d| {
             // The second press. It says, fact by fact, what exists only in this folder.
-            let Some(state) = project.worktree.as_ref().filter(|w| !w.unknown) else {
-                return d.child(div().flex().items_center().gap(px(10.))
-                    .child("Git has not verified this worktree. Check its changes and remote before removing it.")
-                    .child(button("worktree-back", "Cancel", false).on_click(cx.listener(|this, _, _, cx| {
-                        this.confirm_discard = false;
-                        cx.notify();
-                    }))));
+            let Some(state) = project.worktree.as_ref().filter(|_| remove_hold.is_none()) else {
+                return d.child(
+                    div().flex().items_center().gap(px(10.)).child(remove_hold.unwrap_or("Git hasn’t verified this worktree yet")).child(
+                        button("worktree-back", "Cancel", false).on_click(cx.listener(|this, _, _, cx| {
+                            this.confirm_discard = false;
+                            cx.notify();
+                        })),
+                    ),
+                );
             };
             let (dirty, n) = (state.dirty, state.missing.len());
             let open = project.counts[0] + project.counts[1] + project.counts[2];
             // (nothing is lost by it, what it says)
             let mut facts: Vec<(bool, String)> = Vec::new();
             let detached = b.name == "HEAD";
-            facts.push((!detached || n == 0, worktree_line(state, b)));
+            let line =
+                merged.map_or_else(|| worktree_line(state, b), |pr| format!("PR #{} was merged into {}.", pr.link.number(), state.base));
+            facts.push((!detached || n == 0, line));
             facts.push(if dirty { (false, "Uncommitted changes here are deleted.".into()) } else { (true, "No uncommitted changes.".into()) });
             if open > 0 {
                 facts.push((false, format!("{} in this folder's own queue {} deleted.", if open == 1 { "1 open task".to_string() } else { format!("{open} open tasks") }, if open == 1 { "is" } else { "are" })));
@@ -3826,45 +4032,15 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, cx: &m
             )
         });
 
-    // A branch lists what its upstream lacks. A worktree with nothing to push lists what main
-    // lacks, which is what a person weighs before removing it.
-    // A page of rows at a time, as the list scrolls.
-    let plain = b.ahead.is_empty();
-    let total = if plain { project.worktree.as_ref().map_or(0, |w| w.missing.len()) } else { b.ahead.len() };
     let shown = shell.rows_shown("branch-commits", ROWS_PAGE, total);
-    let listed: Vec<Ahead> = if plain {
-        project
-            .worktree
-            .iter()
-            .flat_map(|w| w.missing.iter())
-            .take(shown)
-            .map(|(sha, subject)| Ahead {
-                sha: sha.clone(),
-                subject: subject.clone(),
-                signed: false,
-                at: std::time::SystemTime::UNIX_EPOCH,
-            })
-            .collect()
-    } else {
-        b.ahead.iter().take(shown).cloned().collect()
-    };
-    let bar = div()
-        .flex_none()
-        .px(px(20.))
-        .pb(px(10.))
-        .flex()
-        .items_baseline()
-        .gap(px(8.))
-        .text_size(px(12.5))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(theme::muted())
-        .child("Commits")
-        .child(num(total.to_string()).font_weight(FontWeight::NORMAL));
-    let body = if listed.is_empty() {
+    let listed = &commits[..shown.min(total)];
+    let body = if listed.is_empty() && worktree && project.worktree.is_none() && project.history_unread {
+        shell.loading_state("Comparing branches…")
+    } else if listed.is_empty() {
         let (icon, title, hint) = if worktree && project.worktree.as_ref().is_none_or(|w| w.unknown) {
             ("branch", "No comparison available", "")
         } else if worktree {
-            ("check-circle", "No commits to merge", "All commits in this worktree are on main.")
+            ("check-circle", "No commits to merge", "")
         } else if b.upstream.is_empty() {
             ("branch", "No upstream branch", "Set an upstream in Git to compare commits.")
         } else {
@@ -3878,17 +4054,23 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, cx: &m
             listed.iter().enumerate().map(|(i, c)| {
                 let summary = shell.actions.commit(project, &c.sha);
                 let (name, sha) = (project.name.clone(), c.sha.clone());
-                commit_row(shell, i, &c.sha, &c.subject, (!plain).then_some((project, c)), summary, cx)
+                commit_row(shell, i, &c.sha, &c.subject, Some((project, c)), summary, cx)
                     .on_click(cx.listener(move |this, _, _, cx| this.open_commit(&name, &sha, cx)))
             }),
         )
     };
-    div().flex_1().min_w_0().h_full().flex().flex_col().child(header).when(!listed.is_empty(), |d| d.child(bar)).child(body)
+    div().flex_1().min_w_0().h_full().flex().flex_col().child(header).child(body)
+}
+
+fn commit_metadata() -> Div {
+    div().flex().items_center().gap(px(6.)).text_size(px(12.)).line_height(px(18.)).text_color(theme::muted())
 }
 
 fn commit_detail(shell: &Shell, w: &World, project: &str, sha: &str, cx: &mut Context<Shell>) -> Div {
     let shipped = w.commit(project, sha);
-    let ahead = w.project(project).and_then(|p| p.branch.as_ref()).and_then(|b| b.ahead.iter().find(|c| c.sha == sha));
+    let ahead = w.project(project).and_then(|p| {
+        p.branch.iter().flat_map(|b| &b.ahead).chain(p.worktree.iter().flat_map(|tree| &tree.missing)).find(|c| c.sha == sha)
+    });
     let subject = shipped.map(|c| c.subject.clone()).or_else(|| ahead.map(|c| c.subject.clone())).unwrap_or_else(|| sha.to_string());
     let at = shipped.map(|c| c.at).or_else(|| ahead.map(|c| c.at));
     let task = shipped.map(|c| c.task.clone()).unwrap_or_default();
@@ -3965,6 +4147,50 @@ fn commit_detail(shell: &Shell, w: &World, project: &str, sha: &str, cx: &mut Co
             })
     });
     let totals = shell.diff.as_ref().map(|d| (d.files, d.added, d.removed)).or_else(|| shipped.map(|c| (c.files, c.added, c.removed)));
+    // Wrap the details as a group so a separator never ends up on its own.
+    let identity = commit_metadata()
+        .min_w_0()
+        .when(shell.scope.project.as_deref() != Some(project) && shell.commit_from.as_deref() != Some(project), |d| {
+            d.child(div().min_w_0().text_color(theme::body()).clipped(repo_name(w, project))).child(dot_sep())
+        })
+        .when_some(who, |d, who| d.child(div().min_w_0().clipped(who)).child(dot_sep()))
+        .child({
+            let full = sha.to_string();
+            action("commit-hash")
+                .flex_none()
+                .hover(|s| s.text_color(theme::text()))
+                .tooltip(tip(format!("{sha} · click to copy")))
+                .on_click(cx.listener(move |this, _, _, cx| this.copy(&full, cx)))
+                .child(mono(sha.chars().take(8).collect::<String>()).text_size(px(11.5)))
+        })
+        .when_some(at, |d, at| d.child(dot_sep()).child(num(fmt_ago(at)).flex_none()));
+    let checks = w.project(project).and_then(|p| shell.actions.commit(p, sha));
+    let show_task = !task.is_empty() && w.project(project).is_some_and(|p| p.find_task(&task).is_some());
+    let details = commit_metadata()
+        .flex_none()
+        .when_some(checks, |d, summary| {
+            d.child(actions::badge(shell, "commit-actions", summary, false, cx)).when(totals.is_some() || show_task, |d| d.child(dot_sep()))
+        })
+        .when_some(totals, |d, (files, added, removed)| {
+            d.child(num(format!("{files} {}", if files == 1 { "file" } else { "files" })))
+                .child(counts(added, removed))
+                .when(show_task, |d| d.child(dot_sep()))
+        })
+        .when(show_task, |d| {
+            let project = project.to_owned();
+            d.child(
+                action("commit-task")
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(5.))
+                    .hover(|s| s.text_color(theme::text()))
+                    .tooltip(tip(task.clone()))
+                    .on_click(cx.listener(move |this, _, _, cx| this.open_task(&project, &task, cx)))
+                    .child(icon("tasks", 14., theme::muted()))
+                    .child("Task"),
+            )
+        });
     let body = match &shell.diff {
         None => shell.loading_state("Reading the diff…"),
         Some(diff) => diff_list(shell, diff.rows.clone(), project, Some(live::editor_name()), cx),
@@ -4006,60 +4232,7 @@ fn commit_detail(shell: &Shell, w: &World, project: &str, sha: &str, cx: &mut Co
                 })
                 .child(title)
                 .children(message)
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_x(px(5.))
-                        .gap_y(px(4.))
-                        .text_size(px(12.5))
-                        .text_color(theme::muted())
-                        .flex_wrap()
-                        .when(shell.scope.project.as_deref() != Some(project) && shell.commit_from.as_deref() != Some(project), |d| {
-                            d.child(div().min_w_0().text_color(theme::body()).clipped(repo_name(w, project))).child(dot_sep())
-                        })
-                        .when_some(who, |d, who| d.child(div().min_w_0().clipped(who)).child(dot_sep()))
-                        .child({
-                            let full = sha.to_string();
-                            action("commit-hash")
-                                .flex_none()
-                                .hover(|s| s.text_color(theme::text()))
-                                .tooltip(tip(format!("{sha} · click to copy")))
-                                .on_click(cx.listener(move |this, _, _, cx| this.copy(&full, cx)))
-                                .child(mono(sha.chars().take(8).collect::<String>()))
-                        })
-                        .when_some(at, |d, at| d.child(dot_sep()).child(num(fmt_ago(at))))
-                        .when_some(w.project(project).and_then(|p| shell.actions.commit(p, sha)), |d, summary| {
-                            d.child(dot_sep()).child(actions::badge(shell, "commit-actions", summary, false, cx))
-                        })
-                        .when_some(totals, |d, (files, added, removed)| {
-                            d.child(
-                                div()
-                                    .flex()
-                                    .flex_none()
-                                    .items_center()
-                                    .gap(px(5.))
-                                    .child(dot_sep())
-                                    .child(num(format!("{files} {}", if files == 1 { "file" } else { "files" })))
-                                    .child(counts(added, removed)),
-                            )
-                        })
-                        .when(!task.is_empty() && w.project(project).is_some_and(|p| p.find_task(&task).is_some()), |d| {
-                            let (project, id) = (project.to_string(), task.clone());
-                            d.child(dot_sep()).child(
-                                action("commit-task")
-                                    .flex()
-                                    .flex_none()
-                                    .items_center()
-                                    .gap(px(5.))
-                                    .hover(|s| s.text_color(theme::text()))
-                                    .tooltip(tip(task.clone()))
-                                    .on_click(cx.listener(move |this, _, _, cx| this.open_task(&project, &id, cx)))
-                                    .child(icon("tasks", 12.5, theme::muted()))
-                                    .child("Task"),
-                            )
-                        }),
-                ),
+                .child(div().flex().flex_wrap().items_center().gap_x(px(16.)).gap_y(px(4.)).child(identity).child(details)),
         )
         .child(well().when(shell.diff.is_some(), |d| d.child(review_bar(shell, w, cx))).child(body))
 }
@@ -4284,7 +4457,7 @@ fn landing_detail(shell: &Shell, w: &World, detail_width: f32, cx: &mut Context<
             }
         }
         Some(Landing::Branch { project }) => match w.project(project).and_then(|p| p.branch.as_ref().map(|b| (p, b))) {
-            Some((p, b)) => branch_detail(shell, w, p, b, cx),
+            Some((p, b)) => branch_detail(shell, w, p, b, detail_width, cx),
             None => blank("That project has no branch checked out", ""),
         },
         Some(Landing::Commit { project, sha }) => commit_detail(shell, w, project, sha, cx),
@@ -4300,8 +4473,12 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
         return super::checkout::render(shell, review, w, cx).into_any_element();
     }
     let projects: Vec<&Project> = w.projects.iter().filter(|p| shell.scope.has_project(&p.name)).collect();
+    let poll = shell.mode == Mode::Live && window.is_window_active() && !shell.dock_full;
     if !has_list(w, &shell.scope) {
         if projects.iter().any(|p| p.history_unread) {
+            if poll {
+                shell.sync_actions(w, &[], 0, cx);
+            }
             return shell.loading_state("Reading the history…").into_any_element();
         }
         return blank("Nothing to land here yet", "")
@@ -4312,7 +4489,6 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
     }
 
     let width = f32::from(window.viewport_size().width) - RAIL;
-    let poll = shell.mode == Mode::Live && window.is_window_active() && !shell.dock_full;
     if wide(shell, w) {
         if poll {
             shell.sync_actions(w, &[], 0, cx);
@@ -4364,11 +4540,8 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
     for (i, (p, f)) in forks.iter().enumerate() {
         let on = shell.landing == Some(Landing::Fork { project: p.name.clone(), name: f.name.clone() });
         let standing = standing_of(shell, &p.name, f);
-        let published = if on {
-            shell.displayed_pr(&pull_request::source(p, f, shell.review.as_deref()))
-        } else {
-            None
-        };
+        let selected = on.then(|| pull_request::source(p, f, shell.review.as_deref()));
+        let published = selected.as_ref().and_then(|source| shell.displayed_pr(source));
         let (project, name) = (p.name.clone(), f.name.clone());
         list.push(
             item(SharedString::from(format!("fork-{i}")), on)
@@ -4432,8 +4605,12 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
                                     match pr.state {
                                         PrState::Open if pr.diverged => status("Branches differ", theme::amber()),
                                         PrState::Open if pr.count > 0 => status("PR updated", theme::amber()),
-                                        _ => pr.state.badge(Some(pr.number())),
+                                        _ => pr.state.badge(Some(pr.link.number())),
                                     }
+                                } else if standing == "Ready to merge"
+                                    && let Some(link) = selected.as_ref().and_then(|s| shell.displayed_link(s))
+                                {
+                                    status(format!("PR #{}", link.number()), theme::muted())
                                 } else {
                                     status(standing, standing_color(standing))
                                 })
@@ -4461,13 +4638,15 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
         let on = shell.landing == Some(Landing::Branch { project: p.name.clone() })
             || (matches!(shell.landing, Some(Landing::Commit { .. })) && shell.commit_from.as_deref() == Some(p.name.as_str()));
         let project = p.name.clone();
-        let main = w.projects.iter().find(|m| !root && m.path == p.worktree_of).map(|m| m.name.clone()).unwrap_or_default();
-        let shown = if root { p.name.clone() } else { p.name.strip_prefix(&format!("{main}-")).unwrap_or(&p.name).to_string() };
+        let pr = shell.worktree_watch(p).and_then(|(_, watch)| watch.current());
+        let count = p.worktree.as_ref().filter(|tree| !tree.unknown && !tree.missing.is_empty() && merged_worktree(p, b, pr).is_none());
         list.push(
             item(SharedString::from(format!("worktree-{i}")), on)
                 .on_click(cx.listener(move |this, _, _, cx| this.open_branch(&project, cx)))
                 .child(
                     div()
+                        .id(("branch-label", i))
+                        .tooltip(tip(b.name.clone()))
                         .size(px(30.))
                         .flex_none()
                         .flex()
@@ -4477,32 +4656,8 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
                         .bg(theme::white(0.06))
                         .child(icon("branch", 15., theme::text())),
                 )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .gap(px(3.))
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(8.))
-                                .child(
-                                    div()
-                                        .min_w_0()
-                                        .text_size(px(13.5))
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(theme::text())
-                                        .clipped_as(shown, p.name.clone()),
-                                )
-                                .child(div().flex_none().max_w(px(110.)).text_size(px(12.)).text_color(theme::muted()).clipped(main)),
-                        )
-                        .child(div().flex().items_center().gap(px(8.)).when(!root, |d| d.child(worktree_standing(p, b))).child(
-                            div().min_w_0().font_family(MONO).text_size(px(11.5)).text_color(theme::muted()).clipped(b.name.clone()),
-                        )),
-                )
+                .child(branch_info(w, p, b, worktree_standing(p, b, pr)))
+                .when_some(count, |d, tree| d.child(branch_count(tree.missing.len(), "unmerged")))
                 .into_any_element(),
         );
     }
@@ -4588,45 +4743,19 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
                         }))
                         .child(icon(if folded { "right" } else { "chevron-down" }, 15., theme::text())),
                 )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .gap(px(3.))
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(8.))
-                                .child(
-                                    div()
-                                        .min_w_0()
-                                        .text_size(px(13.5))
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(theme::text())
-                                        .clipped(p.name.clone()),
-                                )
-                                .child(
-                                    div()
-                                        .flex_none()
-                                        .max_w(px(110.))
-                                        .font_family(MONO)
-                                        .text_size(px(12.))
-                                        .text_color(theme::muted())
-                                        .clipped(b.name.clone()),
-                                ),
-                        )
-                        .child(div().flex().items_center().gap(px(8.)).child(if let Some(reason) = push_error(shell, &p.name, b) {
-                            status(reason, theme::danger())
-                        } else if unsigned > 0 {
-                            status(format!("{unsigned} unsigned"), theme::warning())
-                        } else {
-                            status("Ready to push", theme::success())
-                        })),
-                )
-                .child(num(format!("{} ahead", b.ahead.len())).flex_none().text_size(px(12.)).text_color(theme::muted()))
+                .child(branch_info(
+                    w,
+                    p,
+                    b,
+                    if let Some(reason) = push_error(shell, &p.name, b) {
+                        status(reason, theme::danger())
+                    } else if unsigned > 0 {
+                        status(format!("{unsigned} unsigned"), theme::warning())
+                    } else {
+                        status("Ready to push", theme::success())
+                    },
+                ))
+                .child(branch_count(b.ahead.len(), "ahead"))
                 .into_any_element(),
         );
         // Under a search, every commit it found and nothing else.
@@ -4777,12 +4906,7 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
                                 .clamped(2, c.subject.clone()),
                         )
                         .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(6.))
-                                .text_size(px(12.))
-                                .text_color(theme::muted())
+                            commit_metadata()
                                 .child(mark)
                                 // The name gives way first, so the sha, age and counts stay whole.
                                 .when_some(shown_label(w, &shell.scope, repo_name(w, &c.project)), |d, name| {
@@ -4923,6 +5047,39 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
 mod shipped_tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn a_pushed_worktree_can_still_have_unmerged_commits() {
+        let mut branch = Branch { name: "patch".into(), upstream: "origin/patch".into(), ..Default::default() };
+        let mut tree = Worktree {
+            base: "trunk".into(),
+            missing: vec![Ahead { sha: "a".repeat(40), subject: "Update dependencies".into(), signed: true, at: SystemTime::UNIX_EPOCH }],
+            ..Default::default()
+        };
+        assert_eq!(worktree_push(&branch).0, "Pushed");
+        assert_eq!(worktree_commits(Some(&tree), &branch), "Not merged into trunk");
+        assert_eq!(worktree_line(&tree, &branch), "1 commit hasn’t been merged into trunk. Pushed to origin/patch.");
+
+        tree.missing.clear();
+        tree.dirty = true;
+        assert_eq!(worktree_line(&tree, &branch), "All committed changes are in trunk. Pushed to origin/patch.");
+        branch.ahead.push(Ahead { sha: "b".repeat(40), subject: "Local edit".into(), signed: true, at: SystemTime::UNIX_EPOCH });
+        assert_eq!(worktree_push(&branch).0, "1 to push");
+        assert_eq!(worktree_commits(Some(&tree), &branch), "Not pushed");
+    }
+
+    #[test]
+    fn absent_tracking_and_unknown_comparisons_do_not_imply_success() {
+        let mut branch = Branch { name: "feature".into(), ..Default::default() };
+        assert_eq!(worktree_push(&branch).0, "No upstream");
+        branch.name = "HEAD".into();
+        assert_eq!(worktree_push(&branch).0, "Detached HEAD");
+        let tree = Worktree { base: "main".into(), unknown: true, ..Default::default() };
+        assert_eq!(worktree_commits(Some(&tree), &branch), "Commits");
+        assert_eq!(worktree_commits(None, &branch), "Commits");
+        assert_eq!(worktree_name("coop-feature", "coop"), "feature");
+        assert_eq!(worktree_name("cooperative", "coop"), "cooperative");
+    }
 
     fn commit(project: &str, sha: &str, mins: u64, task: &str) -> Shipped {
         let at = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000 - mins * 60);

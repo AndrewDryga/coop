@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 #[derive(Clone, Deserialize, Serialize, PartialEq)]
-struct Link {
+pub struct Link {
     repo: String,
     number: u64,
     branch: String,
@@ -23,7 +23,7 @@ struct Link {
 
 #[derive(Clone, PartialEq)]
 pub struct Incoming {
-    link: Link,
+    pub link: Link,
     remote: String,
     pub title: String,
     pub state: PrState,
@@ -71,17 +71,53 @@ impl Link {
                 .is_some_and(|id| id.len() == 12 && id.bytes().all(|b| b.is_ascii_hexdigit()))
     }
 
+    // The receipt is private to this checkout's .git identity. It can name
+    // the PR before the local diff is ready, but never authorizes an update.
+    pub fn lookup(source: &Source, expected: &str) -> Result<Option<Self>> {
+        let Some(link) = Self::load(source)? else { return Ok(None) };
+        let repo = if expected.is_empty() { repository(&op_view(&source.dir)?)? } else { expected.to_owned() };
+        if !link.matches(source) || !link.repo.eq_ignore_ascii_case(&repo) {
+            return Ok(None);
+        }
+        ensure!(
+            link.number > 0
+                && crate::model::github_repo(&format!("https://github.com/{}", link.repo)).as_ref() == Some(&link.repo)
+                && !link.repo.split('/').any(|part| matches!(part, "." | "..")),
+            "Invalid pull request link."
+        );
+        Ok(Some(link))
+    }
+
+    pub fn url(&self) -> String {
+        format!("https://github.com/{}/pull/{}", self.repo, self.number)
+    }
+
+    pub fn repository(&self) -> &str {
+        &self.repo
+    }
+    pub fn number(&self) -> u64 {
+        self.number
+    }
+    pub fn base(&self) -> &str {
+        &self.base
+    }
+    pub fn branch(&self) -> &str {
+        &self.branch
+    }
+
     fn check(&self, source: &Source, gh: &Path) -> Result<Option<Incoming>> {
+        match self.fetch(source, gh)? {
+            Some(remote) => remote.compare(source),
+            None => Ok(None),
+        }
+    }
+
+    // Only the comparison depends on the local review. Fetch the PR in
+    // parallel with it, keeping the origin-checked view for both API calls.
+    pub fn fetch(&self, source: &Source, gh: &Path) -> Result<Option<Remote>> {
         let view = op_view(&source.dir)?;
         ensure!(repository(&view)? == self.repo && self.base == source.base, "The project or base branch changed.");
-        let api = |path: &str| -> Result<Value> {
-            let endpoint = format!("repos/{}/{path}", self.repo);
-            let cmd = publish::github(gh, &view.dir, &["api", "--hostname", "github.com", &endpoint]);
-            let out = output_within(cmd, Duration::from_secs(15))?;
-            ensure!(out.status.success(), "Could not check the pull request on GitHub.");
-            Ok(serde_json::from_slice(&out.stdout)?)
-        };
-        let pr = api(&format!("pulls/{}", self.number))?;
+        let pr = api(gh, &view.dir, &self.repo, &format!("pulls/{}", self.number))?;
         if pr["state"] == "closed" && (!self.matches(source) || pr["head"]["ref"] != self.branch) {
             return Ok(None);
         }
@@ -94,49 +130,85 @@ impl Link {
                 && repo_matches("base")
                 && pr["head"]["ref"] == self.branch
                 && pr["base"]["ref"] == self.base
-                && sha(&source.head)
                 && sha(remote)
                 && sha(&self.synced),
             "The pull request's source or destination changed."
         );
         let state = PrState::from_detail(&pr)?;
-        if state == PrState::Merged && source.head != self.synced {
+        let title = pr["title"].as_str().unwrap_or_default().trim().to_owned();
+        let pr = Incoming { link: self.clone(), remote: remote.to_owned(), title, count: 0, diverged: false, state };
+        Ok(Some(Remote { pr, view, gh: gh.to_owned() }))
+    }
+}
+
+fn api(gh: &Path, dir: &Path, repo: &str, path: &str) -> Result<Value> {
+    let endpoint = format!("repos/{repo}/{path}");
+    let cmd = publish::github(gh, dir, &["api", "--hostname", "github.com", &endpoint]);
+    let out = output_within(cmd, Duration::from_secs(15))?;
+    ensure!(out.status.success(), "Could not check the pull request on GitHub.");
+    Ok(serde_json::from_slice(&out.stdout)?)
+}
+
+pub struct Remote {
+    pr: Incoming,
+    view: super::OpView,
+    gh: PathBuf,
+}
+
+impl Remote {
+    // A verified title and state can be drawn while the local review or a
+    // second GitHub request is pending. Only compare() supplies an action.
+    pub fn heading(&self) -> &Incoming {
+        &self.pr
+    }
+
+    pub fn compare(self, source: &Source) -> Result<Option<Incoming>> {
+        let Self { pr: mut incoming, view, gh } = self;
+        let link = &incoming.link;
+        let remote = incoming.remote.as_str();
+        let state = incoming.state;
+        ensure!(
+            source.head.len() == 40
+                && source.head.bytes().all(|b| b.is_ascii_hexdigit())
+                && link.matches(source)
+                && Link::load(source)?.as_ref() == Some(link),
+            "The fork or pull request changed."
+        );
+        if state == PrState::Merged && source.head != link.synced {
             return Ok(None);
         }
-        let title = pr["title"].as_str().unwrap_or_default().trim().to_owned();
-        let mut incoming = Incoming { link: self.clone(), remote: remote.to_owned(), title, count: 0, diverged: false, state };
         // A manual fast-forward, or a crash just after moving the ref,
         // can leave the local receipt one pull behind.
-        if remote == source.head && remote != self.synced {
+        if remote == source.head && remote != link.synced {
             let fork = op_view(&source.workspace)?;
             if local(&fork, &["symbolic-ref", "HEAD"])? == format!("refs/heads/{}", source.fork)
                 && local(&fork, &["rev-parse", "HEAD"])? == remote
-                && Self::load(source)?.as_ref() == Some(self)
+                && Link::load(source)?.as_ref() == Some(link)
             {
                 incoming.link.synced = source.head.clone();
                 incoming.link.save(source)?;
             }
-        } else if remote == self.synced && source.head != self.synced {
+        } else if remote == link.synced && source.head != link.synced {
             let fork = if source.isolated { op_view(&source.workspace)? } else { view };
-            let cmd = fork.command(&["merge-base", "--is-ancestor", &self.synced, &source.head]);
+            let cmd = fork.command(&["merge-base", "--is-ancestor", &link.synced, &source.head]);
             if !output_within(cmd, Duration::from_secs(10))?.status.success() {
                 if state == PrState::Closed {
                     return Ok(None);
                 }
                 incoming.diverged = true;
             }
-        } else if remote != self.synced {
+        } else if remote != link.synced {
             // Closed PRs may have lost their branches. A different tip
             // can't be reopened from this fork, even if it was once ahead.
-            if state != PrState::Open || source.head != self.synced {
+            if state != PrState::Open || source.head != link.synced {
                 incoming.diverged = true;
             } else {
-                let range = api(&format!("compare/{}...{remote}?per_page=1", self.synced))?;
+                let range = api(&gh, &view.dir, &link.repo, &format!("compare/{}...{remote}?per_page=1", link.synced))?;
                 let n = range["ahead_by"].as_u64().context("Missing GitHub commit count.")?;
                 if range["status"] == "ahead"
                     && range["behind_by"] == 0
-                    && range["base_commit"]["sha"] == self.synced
-                    && range["merge_base_commit"]["sha"] == self.synced
+                    && range["base_commit"]["sha"] == link.synced
+                    && range["merge_base_commit"]["sha"] == link.synced
                     && n > 0
                 {
                     incoming.count = n;
@@ -167,6 +239,38 @@ pub fn check_incoming(source: &Source) -> Result<Option<Incoming>> {
 }
 
 impl Incoming {
+    // Branch names can be reused. An open PR follows the branch even after
+    // new pushes. Only show a historical PR for this exact upstream commit.
+    pub(super) fn for_branch(repo: &str, branch: &str, head: &str, pulls: Vec<Value>) -> Result<Option<Self>> {
+        let mut found = None;
+        for pr in pulls {
+            let same_repo = |side: &str| pr[side]["repo"]["full_name"].as_str().is_some_and(|s| s.eq_ignore_ascii_case(repo));
+            if !same_repo("head") || !same_repo("base") || pr["head"]["ref"] != branch {
+                continue;
+            }
+            let state = match (pr["state"].as_str(), pr.get("merged_at")) {
+                (Some("open"), _) => PrState::Open,
+                (Some("closed"), Some(Value::String(_))) => PrState::Merged,
+                (Some("closed"), Some(Value::Null)) => PrState::Closed,
+                _ => anyhow::bail!("Unexpected pull request state."),
+            };
+            let remote = pr["head"]["sha"].as_str().context("Missing GitHub commit ID.")?;
+            ensure!(remote.len() == 40 && remote.bytes().all(|c| c.is_ascii_hexdigit()), "Invalid GitHub commit ID.");
+            if state != PrState::Open && (remote != head || found.is_some()) {
+                continue;
+            }
+            let number = pr["number"].as_u64().filter(|n| *n > 0).context("Missing GitHub pull request number.")?;
+            let base = pr["base"]["ref"].as_str().filter(|s| !s.is_empty()).context("Missing GitHub base branch.")?;
+            let title = pr["title"].as_str().unwrap_or_default().trim().to_owned();
+            let link = Link { repo: repo.into(), number, branch: branch.into(), base: base.into(), synced: head.into() };
+            found = Some(Self { link, remote: remote.into(), title, count: 0, diverged: false, state });
+            if state == PrState::Open {
+                break;
+            }
+        }
+        Ok(found)
+    }
+
     pub fn published(draft: &Draft, number: u64) -> Self {
         let link = Link {
             repo: draft.repository.clone(),
@@ -183,28 +287,8 @@ impl Incoming {
         !self.diverged && self.link.synced == self.remote && self.remote != source.head
     }
 
-    pub fn url(&self) -> String {
-        format!("https://github.com/{}/pull/{}", self.link.repo, self.link.number)
-    }
-
-    pub fn repository(&self) -> &str {
-        &self.link.repo
-    }
-
     pub fn remote_head(&self) -> &str {
         &self.remote
-    }
-
-    pub fn base(&self) -> &str {
-        &self.link.base
-    }
-
-    pub fn branch(&self) -> &str {
-        &self.link.branch
-    }
-
-    pub fn number(&self) -> u64 {
-        self.link.number
     }
 
     // Renaming a PR changes its display, not the update being approved.
@@ -347,6 +431,7 @@ mod tests {
         let parent = s.ok(&repo, &["rev-parse", "HEAD"]);
         let old = s.ok(&fork, &["rev-parse", "HEAD"]);
         let mut source = Source {
+            tracked: None,
             project: "project".into(),
             dir: repo.to_str().unwrap().into(),
             workspace: fork.to_str().unwrap().into(),
@@ -391,7 +476,26 @@ mod tests {
             )
         };
         respond(&pr, &comparison);
-        let update = link.check(&source, &gh).unwrap().unwrap();
+        let mut waiting = source.clone();
+        waiting.head.clear();
+        let early = Link::lookup(&waiting, "example/product").unwrap().unwrap();
+        assert_eq!(early.number(), 42);
+        assert!(Link::lookup(&waiting, "other/project").unwrap().is_none());
+        waiting.base = "other".into();
+        assert!(Link::lookup(&waiting, "example/product").unwrap().is_none());
+        waiting.base = source.base.clone();
+        let pending = early.fetch(&waiting, &gh).unwrap().unwrap();
+        assert_eq!(pending.heading().state, PrState::Open);
+        assert!(pending.compare(&waiting).is_err());
+        let pending = early.fetch(&waiting, &gh).unwrap().unwrap();
+        // A delayed response cannot follow a replacement checkout.
+        fs::rename(fork.join(".git"), fork.join(".previous")).unwrap();
+        fs::create_dir(fork.join(".git")).unwrap();
+        assert!(Link::lookup(&waiting, "example/product").unwrap().is_none());
+        assert!(pending.compare(&source).is_err());
+        fs::remove_dir(fork.join(".git")).unwrap();
+        fs::rename(fork.join(".previous"), fork.join(".git")).unwrap();
+        let update = early.fetch(&waiting, &gh).unwrap().unwrap().compare(&source).unwrap().unwrap();
         assert_eq!(update.count, 2);
         assert!(!update.diverged);
         // The same visible fork can close, reopen, or merge between reads.
@@ -407,7 +511,7 @@ mod tests {
         pr["merged_at"] = "2026-12-17T12:00:00Z".into();
         respond(&pr, &Value::Null);
         let done = link.check(&source, &gh).unwrap().unwrap();
-        assert_eq!((done.number(), done.state, done.count), (42, PrState::Merged, 0));
+        assert_eq!((done.link.number(), done.state, done.count), (42, PrState::Merged, 0));
         pr["state"] = "open".into();
         pr["merged"] = false.into();
         pr["merged_at"] = Value::Null;
@@ -456,7 +560,7 @@ mod tests {
         let pulled = saved.check(&source, &gh).unwrap().unwrap();
         assert_eq!(pulled.state, PrState::Closed);
         assert!(!pulled.diverged);
-        assert_eq!(pulled.number(), 42);
+        assert_eq!(pulled.link.number(), 42);
         assert_eq!(pulled.title, "Improve sign-in");
         link.save(&source).unwrap();
         pr["state"] = "open".into();

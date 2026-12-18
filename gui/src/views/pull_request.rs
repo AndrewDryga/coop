@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use gpui::{Context, Div, Entity, FontWeight, div, prelude::*, px};
 
 use super::draft::{self, Purpose};
-use crate::git::pull_request::{Draft, ExistingPr, Incoming, PrState, PreviewIssue, Source, check_incoming};
+use crate::git::pull_request::{Draft, ExistingPr, Incoming, Link, PrState, PreviewIssue, Source};
 use crate::input::TextInput;
 use crate::model::{Fork, ForkReview, Project, World};
 use crate::theme::{self, DISPLAY};
@@ -13,6 +13,7 @@ use crate::ui::*;
 
 pub(super) fn source(p: &Project, f: &Fork, review: Option<&ForkReview>) -> Source {
     Source {
+        tracked: None,
         project: p.name.clone(),
         dir: p.path.clone(),
         workspace: f.path.clone(),
@@ -27,103 +28,284 @@ pub(super) fn source(p: &Project, f: &Fork, review: Option<&ForkReview>) -> Sour
     }
 }
 
+pub(crate) const RECHECK: Duration = Duration::from_secs(30);
+const MAX_RECENT: usize = 16;
+
+fn same_source(a: &Source, b: &Source) -> bool {
+    if a.tracked.is_some() || b.tracked.is_some() {
+        return a == b;
+    }
+    a.project == b.project
+        && a.dir == b.dir
+        && a.workspace == b.workspace
+        && a.fork == b.fork
+        && a.base == b.base
+        && a.isolated == b.isolated
+}
+
+// A short session cache avoids polling GitHub on every trip back from a
+// commit. Forks reread their inode-bound receipt. Worktrees match the
+// entire upstream identity including the tracked commit.
+#[derive(Clone)]
+struct Recent {
+    source: Source,
+    incoming: Incoming,
+    checked: Instant,
+}
+
+#[derive(Default)]
+pub struct RecentPrs(Vec<Recent>);
+
+impl RecentPrs {
+    fn get(&self, source: &Source, link: &Link) -> Option<&Recent> {
+        self.0.iter().find(|r| same_source(&r.source, source) && r.incoming.link == *link && r.checked.elapsed() < RECHECK)
+    }
+
+    fn forget(&mut self, source: &Source) {
+        self.0.retain(|r| !same_source(&r.source, source) && r.checked.elapsed() < RECHECK);
+    }
+
+    fn save(&mut self, source: Source, incoming: Incoming, checked: Instant) {
+        self.forget(&source);
+        self.0.truncate(MAX_RECENT - 1);
+        self.0.insert(0, Recent { source, incoming, checked });
+    }
+}
+
 pub struct Watch {
     source: Source,
+    repo: String,
+    receipt: Option<Link>,
+    heading: Option<Incoming>,
     incoming: Option<Incoming>,
     pub(super) failed: bool,
     checked: Option<Instant>,
+    ready: Option<async_channel::Sender<Source>>,
     task: Option<gpui::Task<()>>,
 }
 
 impl Watch {
+    pub(super) fn checking(&self) -> bool {
+        self.checked.is_none()
+    }
+
     pub(super) fn current(&self) -> Option<&Incoming> {
         self.incoming.as_ref()
+    }
+
+    pub(super) fn heading(&self) -> Option<&Incoming> {
+        self.current().or(self.heading.as_ref())
+    }
+
+    fn same_repo(&self, repo: &str) -> bool {
+        self.repo.eq_ignore_ascii_case(repo)
+            || (self.repo.is_empty()
+                && self
+                    .receipt
+                    .as_ref()
+                    .or_else(|| self.current().map(|p| &p.link))
+                    .is_some_and(|link| link.repository().eq_ignore_ascii_case(repo)))
+    }
+
+    fn matches(&self, target: &Source) -> bool {
+        same_source(&self.source, target) && (target.head.is_empty() || target.head == self.source.head)
+    }
+
+    fn accepts(&mut self, source: &Source) -> bool {
+        if !same_source(&self.source, source) {
+            return false;
+        }
+        if self.source.head.is_empty() && !source.head.is_empty() {
+            if let Some(tx) = self.ready.take() {
+                let _ = tx.try_send(source.clone());
+            }
+        } else if self.source.head != source.head {
+            return false;
+        }
+        if self.source != *source {
+            self.source = source.clone();
+        }
+        true
     }
 }
 
 impl Shell {
-    fn selected_pr(&self, w: &World) -> Option<Source> {
+    fn selected_pr<'a>(&self, w: &'a World) -> Option<(Source, &'a str)> {
         if self.mode != Mode::Live || self.page != Page::Review || self.standalone_checkout().is_some() {
             return None;
+        }
+        if let Landing::Branch { project } = self.landing.as_ref()? {
+            let p = w.project(project)?;
+            return Some((Source::worktree(p)?, &p.github));
         }
         let Landing::Fork { project, name } = self.landing.as_ref()? else { return None };
         let p = w.project(project)?;
         let f = p.forks.iter().find(|f| f.name == *name)?;
-        let Some(review) = self.review.as_deref() else {
-            // A local refresh temporarily clears the review. Keep the last
-            // result for this checkout until the new head is known.
-            let last = &self.pr_watch.as_ref()?.source;
-            return (last.project == *project && last.fork == *name && last.dir == p.path && last.workspace == f.path)
-                .then(|| last.clone());
-        };
-        let target = source(p, f, Some(review));
-        (review.failed.is_empty() && target.head.len() == 40).then_some(target)
+        let target = source(p, f, self.review.as_deref());
+        if let Some(review) = &self.review {
+            return (review.failed.is_empty() && target.head.len() == 40).then_some((target, &p.github));
+        }
+        // Preserve the last result during local rereads. On first entry the
+        // branch is enough to look up a receipt while coop reads the diff.
+        if let Some(last) = self.pr_watch.as_ref().filter(|watch| same_source(&watch.source, &target)) {
+            return Some((last.source.clone(), &p.github));
+        }
+        p.branch.as_ref().map(|_| (target, p.github.as_str()))
     }
 
-    // Only watch the visible fork. Until a PR is saved, a check just
-    // looks for the local record without invoking GitHub CLI.
     pub fn sync_pr_watch(&mut self, w: &World, cx: &mut Context<Self>) {
-        let Some(source) = self.selected_pr(w) else {
+        let Some((source, repo)) = self.selected_pr(w) else {
             self.pr_watch = None;
             return;
         };
-        if self.pr_watch.as_ref().is_some_and(|watch| watch.source == source) {
+        if self.pr_watch.as_mut().is_some_and(|watch| watch.same_repo(repo) && watch.accepts(&source)) {
             return;
         }
-        self.watch_pr(source, None, cx);
+        if source.tracked.is_some()
+            && let Some(hit) = self.recent_prs.0.iter().find(|r| r.source == source && r.checked.elapsed() < RECHECK)
+        {
+            self.pr_watch = Some(Watch {
+                source,
+                repo: repo.to_owned(),
+                incoming: Some(hit.incoming.clone()),
+                checked: Some(hit.checked),
+                heading: None,
+                receipt: None,
+                failed: false,
+                ready: None,
+                task: None,
+            });
+            return;
+        }
+        self.watch_pr(source, repo.to_owned(), None, cx);
     }
 
-    // A check in progress has no completion time. Timer, focus and retry
-    // all use the same path, so none can queue a second concurrent probe.
     pub(crate) fn refresh_linked_pr(&mut self, minimum_age: Duration, cx: &mut Context<Self>) {
         if let Some(watch) = &self.pr_watch
+            && watch.task.is_none()
             && watch.checked.is_some_and(|at| at.elapsed() >= minimum_age)
             && !self.publishing_pr
             && self.pulling_pr.is_none()
-            && self.review.is_some()
+            && (self.review.is_some() || watch.source.tracked.is_some())
         {
-            self.watch_pr(watch.source.clone(), watch.incoming.clone(), cx);
+            self.recent_prs.forget(&watch.source);
+            self.watch_pr(watch.source.clone(), watch.repo.clone(), watch.incoming.clone(), cx);
         }
     }
 
-    fn watch_pr(&mut self, source: Source, incoming: Option<Incoming>, cx: &mut Context<Self>) {
+    fn watch_pr(&mut self, source: Source, repo: String, incoming: Option<Incoming>, cx: &mut Context<Self>) {
         let target = source.clone();
+        let expected = repo.clone();
+        let (tx, rx) = async_channel::bounded(1);
+        let ready = if source.head.is_empty() {
+            Some(tx)
+        } else {
+            let _ = tx.try_send(source.clone());
+            None
+        };
         let task = cx.spawn(async move |this, cx| {
-            let current = target.clone();
-            let result = cx.background_executor().spawn(async move { check_incoming(&current) }).await;
+            let result: anyhow::Result<_> = async {
+                let read = target.clone();
+                if read.tracked.is_some() {
+                    let incoming = cx.background_executor().spawn(async move { read.worktree_pr(&crate::live::find("gh")) }).await?;
+                    return Ok((incoming, Instant::now()));
+                }
+                let Some(link) = cx.background_executor().spawn(async move { Link::lookup(&read, &expected) }).await? else {
+                    return Ok((None, Instant::now()));
+                };
+                let cached = this
+                    .update(cx, |shell, cx| {
+                        let watch = shell.pr_watch.as_mut().filter(|watch| watch.matches(&target))?;
+                        let recent = shell.recent_prs.get(&target, &link).cloned();
+                        if watch.incoming.as_ref().is_some_and(|pr| pr.link != link) {
+                            watch.incoming = None;
+                        }
+                        if watch.heading.as_ref().is_some_and(|pr| pr.link != link) {
+                            watch.heading = None;
+                        }
+                        watch.receipt = Some(link.clone());
+                        if let Some(entry) = &recent {
+                            watch.heading = Some(entry.incoming.clone());
+                        }
+                        cx.notify();
+                        Some(recent)
+                    })?
+                    .ok_or_else(|| anyhow::anyhow!("Fork changed"))?;
+                // Only an exact reviewed commit may reuse a comparison. Neither
+                // a focus refresh nor Pull's final preflight uses this shortcut.
+                let reviewed = if let Some(cached) = cached {
+                    let reviewed = rx.recv().await?;
+                    if cached.source.head == reviewed.head && cached.checked.elapsed() < RECHECK {
+                        return Ok((Some(cached.incoming), cached.checked));
+                    }
+                    Some(reviewed)
+                } else {
+                    None
+                };
+                let read = target.clone();
+                let remote = cx.background_executor().spawn(async move { link.fetch(&read, &crate::live::find("gh")) }).await?;
+                let Some(remote) = remote else { return Ok((None, Instant::now())) };
+                this.update(cx, |shell, cx| {
+                    if let Some(watch) = shell.pr_watch.as_mut().filter(|watch| watch.matches(&target) && watch.incoming.is_none()) {
+                        watch.heading = Some(remote.heading().clone());
+                        cx.notify();
+                    }
+                })?;
+                let reviewed = match reviewed {
+                    Some(source) => source,
+                    None => rx.recv().await?,
+                };
+                let incoming = cx.background_executor().spawn(async move { remote.compare(&reviewed) }).await?;
+                Ok((incoming, Instant::now()))
+            }
+            .await;
             let _ = this.update(cx, |shell, cx| {
-                let Some(watch) = shell.pr_watch.as_mut().filter(|w| w.source == target) else { return };
+                let Some(watch) = shell.pr_watch.as_mut().filter(|w| w.matches(&target)) else { return };
+                watch.ready = None;
+                watch.task = None;
+                watch.failed = result.is_err();
                 watch.checked = Some(Instant::now());
-                let failed = result.is_err();
-                let incoming = result.ok().flatten();
-                if watch.failed == failed && (failed || watch.incoming == incoming) {
-                    return;
-                }
-                watch.failed = failed;
                 // A transient failure mustn't turn a known Pull back into Merge.
-                if !failed {
+                if let Ok((incoming, checked)) = result {
+                    watch.checked = Some(checked);
+                    watch.receipt = None;
+                    watch.heading = None;
                     watch.incoming = incoming;
-                }
-                if watch.incoming.as_ref().is_some_and(|pr| pr.count > 0 || pr.diverged || pr.state == PrState::Merged) {
-                    shell.confirm_merge = false;
+                    if let Some(pr) = &watch.incoming {
+                        shell.recent_prs.save(watch.source.clone(), pr.clone(), checked);
+                        if pr.count > 0 || pr.diverged || pr.state == PrState::Merged {
+                            shell.confirm_merge = false;
+                        }
+                    } else {
+                        shell.recent_prs.forget(&watch.source);
+                    }
                 }
                 cx.notify();
             });
         });
-        let failed = self.pr_watch.as_ref().is_some_and(|w| w.source == source && w.failed);
-        self.pr_watch = Some(Watch { source, incoming, failed, checked: None, task: Some(task) });
+        let previous = self.pr_watch.as_ref().filter(|w| same_source(&w.source, &source) && w.same_repo(&repo));
+        let receipt = previous.and_then(|w| w.receipt.clone());
+        let heading = previous.filter(|_| incoming.is_none()).and_then(|w| w.heading().cloned());
+        let failed = previous.is_some_and(|w| w.failed);
+        // Keep a settled empty result visible while a routine recheck runs.
+        let checked = previous.and_then(|w| w.checked);
+        self.pr_watch = Some(Watch { source, repo, incoming, receipt, heading, failed, checked, task: Some(task), ready });
+    }
+
+    pub(super) fn worktree_watch(&self, p: &Project) -> Option<(&Source, &Watch)> {
+        let watch = self.pr_watch.as_ref()?;
+        let source = &watch.source;
+        (source.tracked.is_some() && source.project == p.name && source.dir == p.path).then_some((source, watch))
+    }
+
+    pub(super) fn displayed_link(&self, source: &Source) -> Option<&Link> {
+        let watch = self.pr_watch.as_ref().filter(|w| same_source(&w.source, source))?;
+        watch.heading().map(|pr| &pr.link).or(watch.receipt.as_ref())
     }
 
     pub(super) fn displayed_pr(&self, source: &Source) -> Option<&Incoming> {
-        let watch = self.pr_watch.as_ref()?;
-        // Keep the heading steady during the local checkout reread.
-        (watch.source == *source
-            || (self.review.is_none()
-                && watch.source.dir == source.dir
-                && watch.source.workspace == source.workspace
-                && watch.source.fork == source.fork))
-            .then(|| watch.current())
-            .flatten()
+        let watch = self.pr_watch.as_ref().filter(|w| same_source(&w.source, source))?;
+        watch.heading()
     }
 
     pub(super) fn watched_pr(&self, source: &Source) -> Option<&Incoming> {
@@ -143,6 +325,7 @@ impl Shell {
         {
             return;
         }
+        self.recent_prs.forget(&source);
         self.pulling_pr = Some(source.clone());
         self.run_menu = None;
         self.confirm_merge = false;
@@ -187,8 +370,16 @@ pub struct Form {
 }
 
 impl Form {
+    pub(super) fn worktree(&self, p: &Project) -> Option<&Source> {
+        (self.source.tracked.is_some() && self.source.project == p.name && self.source.dir == p.path).then_some(&self.source)
+    }
+
     pub fn matches(&self, target: &Source) -> bool {
-        self.source.project == target.project && self.source.fork == target.fork
+        self.source.project == target.project
+            && self.source.dir == target.dir
+            && self.source.fork == target.fork
+            && self.source.tracked == target.tracked
+            && (target.tracked.is_none() || self.source.base == target.base)
     }
 
     fn can_generate(&self, text: &str) -> bool {
@@ -264,6 +455,11 @@ impl Shell {
                         {
                             let mut found = Incoming::published(&draft, pr.number);
                             found.state = pr.state;
+                            watch.task = None;
+                            let now = Instant::now();
+                            watch.checked = Some(now);
+                            watch.failed = false;
+                            this.recent_prs.save(draft.source.clone(), found.clone(), now);
                             watch.incoming = Some(found);
                             if pr.state == PrState::Open && !draft.edit_body {
                                 this.close_pr_preview();
@@ -295,7 +491,12 @@ impl Shell {
             && matches!(form.issue(), Some(PreviewIssue::Changed(_)))
         {
             let source = form.source.clone();
-            self.load_review(&source.project, &source.fork, cx);
+            if source.tracked.is_some() {
+                crate::live::refresh_worktree(&source.dir);
+                self.refresh_linked_pr(Duration::ZERO, cx);
+            } else {
+                self.load_review(&source.project, &source.fork, cx);
+            }
         }
     }
 
@@ -371,6 +572,7 @@ impl Shell {
             let result = cx.background_executor().spawn(async move { copy.publish(&title, &summary, images) }).await;
             let _ = this.update(cx, |this, cx| {
                 this.publishing_pr = false;
+                this.recent_prs.forget(&draft.source);
                 let active = this.pull_request.as_ref().is_some_and(|form| form.draft.as_ref().is_some_and(|d| Arc::ptr_eq(d, &draft)));
                 match result {
                     Ok(pr) => {
@@ -392,7 +594,7 @@ impl Shell {
                                 watch.failed = false;
                                 watch.incoming = Some(linked);
                             } else {
-                                this.watch_pr(draft.source.clone(), Some(linked), cx);
+                                this.watch_pr(draft.source.clone(), draft.repository.clone(), Some(linked), cx);
                             }
                         }
                         let link = format!("{} #{}", draft.repository, pr.number);
@@ -410,6 +612,11 @@ impl Shell {
                     Err(e) if active => {
                         if let Some(form) = &mut this.pull_request {
                             match e.downcast::<PreviewIssue>() {
+                                Ok(PreviewIssue::Existing(pr)) if draft.source.tracked.is_some() => {
+                                    this.close_pr_preview();
+                                    this.refresh_linked_pr(Duration::ZERO, cx);
+                                    this.say(format!("Found PR #{} on GitHub.", pr.number), cx);
+                                }
                                 Ok(PreviewIssue::Existing(pr)) => {
                                     form.existing = Some(pr.clone());
                                     if pr.state == PrState::Closed && draft.existing.is_none() {
@@ -420,7 +627,7 @@ impl Shell {
                                         let mut found = Incoming::published(&draft, pr.number);
                                         found.state = pr.state;
                                         found.title = pr.title;
-                                        this.watch_pr(draft.source.clone(), Some(found), cx);
+                                        this.watch_pr(draft.source.clone(), draft.repository.clone(), Some(found), cx);
                                     }
                                 }
                                 Ok(issue) => form.error = Some(issue.into()),
@@ -504,23 +711,20 @@ fn branch_details(repo: &str, base: &str, head: &str) -> String {
     format!("{repo}  {base} ← {head}")
 }
 
-pub(super) fn destination(shell: &Shell, project: &Project, pr: &Incoming, cx: &Context<Shell>) -> Div {
-    let checks = shell.actions.pr(pr, &project.name, &project.path);
-    let identity = div()
-        .flex()
-        .max_w_full()
-        .items_center()
-        .gap(px(6.))
-        .child(div().id("pr-state").flex_none().flex().items_center().h(px(18.)).child(pr.state.glyph(15.)).tooltip(tip(format!(
-            "Pull request #{} · {}",
-            pr.number(),
-            pr.state.look().0
-        ))))
-        .child(linked_title(&pr.title, pr.number(), pr.url(), 13.5, cx).text_color(theme::body()))
-        .when_some(checks, |d, summary| d.child(super::review::actions::badge(shell, "pr-actions", summary, true, cx)));
-    let target =
-        branch_target(pr.repository(), pr.base(), cx).id("pr-target").tooltip(tip(branch_details(pr.repository(), pr.base(), pr.branch())));
-    div().flex_1().min_w_0().flex().flex_col().items_start().gap(px(1.)).child(identity).child(target.max_w_full())
+pub(super) fn destination(shell: &Shell, project: &Project, link: &Link, pr: Option<&Incoming>, cx: &Context<Shell>) -> (Div, Div) {
+    let checks = pr.and_then(|pr| shell.actions.pr(pr, &project.name, &project.path));
+    let (glyph, status) = match pr {
+        Some(pr) => (pr.state.glyph(15.), format!("Pull request #{} · {}", link.number(), pr.state.look().0)),
+        None => (icon("pull-request", 15., theme::muted()), format!("Pull request #{}", link.number())),
+    };
+    let title = linked_title(pr.map_or("", |pr| &pr.title), link.number(), link.url(), 15., cx).text_color(theme::body());
+    let identity = super::review::destination_title(shell, glyph, status, title, checks, cx);
+    let target = branch_target(link.repository(), link.base(), cx).id("pr-target").tooltip(tip(branch_details(
+        link.repository(),
+        link.base(),
+        link.branch(),
+    )));
+    (identity, div().flex().min_w_0().child(target.max_w_full()))
 }
 
 fn preview_heading(shell: &Shell, draft: &Draft, existing: Option<&ExistingPr>, cx: &Context<Shell>) -> Div {
@@ -531,7 +735,7 @@ fn preview_heading(shell: &Shell, draft: &Draft, existing: Option<&ExistingPr>, 
         let url = format!("https://github.com/{}/pull/{}", draft.repository, pr.number);
         title = title.child(linked_title(&pr.title, pr.number, url, 18., cx));
         details = details.child(pr.state.badge(None));
-        if let Some(watched) = shell.displayed_pr(&draft.source).filter(|w| w.number() == pr.number)
+        if let Some(watched) = shell.displayed_pr(&draft.source).filter(|w| w.link.number() == pr.number)
             && let Some(summary) = shell.actions.pr(watched, &draft.source.project, &draft.source.dir)
         {
             details = details.child(super::review::actions::badge(shell, "preview-actions", summary, false, cx));
@@ -579,6 +783,9 @@ pub fn render(shell: &Shell, w: &World, form: &Form, source: &Source, held: Opti
             div().flex().child(close("Cancel", cx)),
         );
         return pane.child(heading).child(match &form.error {
+            Some(e) if source.tracked.is_some() && matches!(form.issue(), Some(PreviewIssue::Branch(_))) => {
+                notice(Tone::Warn, "Preview unavailable", format!("{e:#}"))
+            }
             Some(e) => notice(Tone::Warn, "Preview unavailable", format!("{e:#}")).items_center().child(reload(cx)),
             None => shell.loading_state("Preparing preview…"),
         });
@@ -586,7 +793,9 @@ pub fn render(shell: &Shell, w: &World, form: &Form, source: &Source, held: Opti
     // The review temporarily has no head during its background refresh.
     let stale = match form.issue() {
         Some(PreviewIssue::Changed(why)) => Some(*why),
-        _ if !source.head.is_empty() && form.source != *source => Some("The fork changed."),
+        _ if !source.head.is_empty() && form.source != *source => {
+            Some(if source.tracked.is_some() { "The branch changed." } else { "The fork changed." })
+        }
         _ => None,
     };
     let branch = match form.issue() {
@@ -630,7 +839,7 @@ pub fn render(shell: &Shell, w: &World, form: &Form, source: &Source, held: Opti
             div().text_color(theme::body()).child(reason)
         } else if let Some(reason) = unavailable {
             div().child(reason)
-        } else if form.existing.is_some() {
+        } else if form.existing.is_some() || source.tracked.is_some() {
             div()
         } else {
             div().child("Keeps your local fork open.")
@@ -649,11 +858,16 @@ pub fn render(shell: &Shell, w: &World, form: &Form, source: &Source, held: Opti
                     "Publishing"
                 },
             )
+        } else if let Some(pr) = shell.watched_pr(source).filter(|_| source.tracked.is_some()) {
+            visit(pr.link.url(), true, cx)
         } else if stale.is_some() {
             reload(cx)
         } else if branch.is_some() {
             let project = source.project.clone();
-            button("pr-review-base", "Review branch", true).on_click(cx.listener(move |this, _, _, cx| this.open_branch(&project, cx)))
+            button("pr-review-base", "Review branch", true).on_click(cx.listener(move |this, _, _, cx| {
+                this.close_pr_preview();
+                this.open_branch(&project, cx)
+            }))
         } else if let Some(pr) = &form.existing {
             if view_only {
                 close("Done", cx)
@@ -878,4 +1092,50 @@ fn compose(
         }
     }
     body
+}
+
+#[cfg(test)]
+mod watch_tests {
+    use super::*;
+
+    #[test]
+    fn a_review_supplies_the_head_once_and_only_for_its_own_fork() {
+        let mut source = Source {
+            tracked: None,
+            project: "project".into(),
+            dir: "/project".into(),
+            workspace: "/work/topic".into(),
+            fork: "topic".into(),
+            head: String::new(),
+            base: "main".into(),
+            isolated: false,
+            done: 2,
+        };
+        let (tx, rx) = async_channel::bounded(1);
+        let mut watch = Watch {
+            source: source.clone(),
+            repo: "org/project".into(),
+            receipt: None,
+            heading: None,
+            incoming: None,
+            failed: false,
+            checked: None,
+            ready: Some(tx),
+            task: None,
+        };
+        assert!(watch.same_repo("org/Project"));
+        assert!(!watch.same_repo("other/project"));
+        assert!(watch.accepts(&source));
+        source.head = "a".repeat(40);
+        assert!(!watch.accepts(&Source { workspace: "/replacement".into(), ..source.clone() }));
+        assert!(!watch.accepts(&Source { base: "release".into(), ..source.clone() }));
+        assert!(rx.is_empty());
+        assert!(watch.accepts(&source));
+        assert!(rx.try_recv().unwrap() == source);
+        source.done += 1;
+        assert!(watch.accepts(&source));
+        assert!(rx.is_closed());
+        source.head = "b".repeat(40);
+        assert!(!watch.accepts(&source));
+    }
 }

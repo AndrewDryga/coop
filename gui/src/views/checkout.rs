@@ -58,11 +58,6 @@ impl Watch {
     pub(super) fn for_checkout(&self, project: &str, fork: Option<&str>) -> bool {
         self.project == project && self.fork.as_ref().map(|f| f.name.as_str()) == fork
     }
-
-    pub(super) fn offers_edits(&self) -> bool {
-        // Keep the review reachable on a read error so the user can retry.
-        !matches!(self.count, None | Some(Ok(0)))
-    }
 }
 
 enum Edit {
@@ -194,10 +189,6 @@ impl Shell {
         if let Some(r) = &mut self.checkout {
             r.showing_edits = false;
         }
-    }
-
-    pub(super) fn fork_history_available(&self) -> bool {
-        self.checkout_watch.as_ref().is_some_and(|w| w.fork.is_some() && w.count == Some(Ok(0)) && !w.history.is_empty())
     }
 
     pub fn show_fork_edits(&mut self, show: bool, cx: &mut Context<Self>) {
@@ -362,9 +353,7 @@ impl Shell {
     fn update_checkout(&mut self, parent: bool, result: anyhow::Result<Arc<Snapshot>>, slots: Vec<feed::Slot>, cx: &mut Context<Self>) {
         let slot = if parent { &mut self.parent_watch } else { &mut self.checkout_watch };
         let Some(watch) = slot else { return };
-        let offered_edits = watch.offers_edits();
         watch.count = Some(result.as_ref().map(|data| data.files.len()).map_err(|_| ()));
-        let moved_options = watch.fork.is_some() && offered_edits != watch.offers_edits();
         if watch.fork.is_none()
             && let Ok(data) = &result
         {
@@ -377,13 +366,8 @@ impl Shell {
                 }
             }
         }
-        let open = watch.open;
-        if moved_options && matches!(self.run_menu, Some("merge-more" | "checkout-more")) {
-            self.shut_run_menu(cx);
-        } else {
-            cx.notify();
-        }
-        if !open {
+        cx.notify();
+        if !watch.open {
             return;
         }
         let Some(r) = self.checkout.as_mut() else { return };
@@ -1136,14 +1120,13 @@ mod tests {
         assert!(!watch.for_checkout("app", Some("quota")));
         watch.dir = "/fork".into();
         watch.fork = Some(ForkTarget { parent: "/app".into(), name: "quota".into(), branch: "work".into(), isolated: true });
-        watch.count = Some(Ok(0));
-        assert!(watch.for_checkout("app", Some("quota")));
-        assert!(!watch.offers_edits());
-        watch.count = Some(Ok(3));
-        assert!(watch.offers_edits());
-        assert!(!watch.for_checkout("app", None));
-        assert!(!watch.for_checkout("app", Some("other")));
-        assert!(!watch.for_checkout("other", Some("quota")));
+        for count in [None, Some(Ok(0)), Some(Ok(3)), Some(Err(()))] {
+            watch.count = count;
+            assert!(watch.for_checkout("app", Some("quota")));
+            assert!(!watch.for_checkout("app", None));
+            assert!(!watch.for_checkout("app", Some("other")));
+            assert!(!watch.for_checkout("other", Some("quota")));
+        }
     }
 
     #[test]

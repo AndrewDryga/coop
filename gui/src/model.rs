@@ -545,8 +545,8 @@ pub struct Pending {
     pub remove: Vec<Rule>,
 }
 
-/// A commit on the project's branch that its upstream does not have yet.
-#[derive(Clone)]
+/// A commit on the local branch ahead of its upstream or the comparison base.
+#[derive(Clone, PartialEq)]
 pub struct Ahead {
     pub sha: String,
     pub subject: String,
@@ -554,12 +554,15 @@ pub struct Ahead {
     pub at: SystemTime,
 }
 
-/// Where a git worktree stands against the remote's main branch.
+/// Where a git worktree stands against the remote's default branch.
 #[derive(Clone, Default, PartialEq)]
 pub struct Worktree {
+    pub base: String,
+    /// Remote-tracking ref and its exact commit, independent of the patch comparison.
+    pub upstream: Option<(String, String)>,
     pub unknown: bool,
-    /// Its commits that carry a change main lacks, oldest first: id and subject.
-    pub missing: Vec<(String, String)>,
+    /// Commits with changes the base lacks, newest first.
+    pub missing: Vec<Ahead>,
     /// It holds changes that are not committed.
     pub dirty: bool,
 }
@@ -3915,6 +3918,18 @@ impl Task {
 }
 
 impl Project {
+    /// Branch status and the Git reader refresh independently. Never show
+    /// checks for a prior upstream or for another remote with the same name.
+    pub fn tracked_branch(&self) -> Option<(&str, &str)> {
+        let (name, sha) = self.worktree.as_ref()?.upstream.as_ref()?;
+        (name == &self.branch.as_ref()?.upstream).then_some((name, sha))
+    }
+
+    pub fn worktree_tip(&self) -> Option<&str> {
+        let (name, sha) = self.tracked_branch()?;
+        name.starts_with("origin/").then_some(sha)
+    }
+
     /// A review waits for `coop approve`: the access a project file asks for, or its MCP servers or
     /// dependencies.
     pub fn waits_for_approval(&self) -> bool {

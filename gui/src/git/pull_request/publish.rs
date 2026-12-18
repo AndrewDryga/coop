@@ -127,10 +127,14 @@ impl Draft {
         // Older clients and galleries above GitHub's attachment limits
         // still support images without including them in the code diff.
         // Identical pixels give identical object IDs even if a request is retried.
+        // Git returns the object IDs in argument order. The gallery bounds
+        // the list and generates the filenames itself.
+        let mut hash = self.git(&["hash-object", "-w", "--no-filters", "--"]);
+        hash.args(self.gallery.pictures().map(|picture| self.view.dir.join(&picture.name)));
+        let blobs = run(hash, "Could not prepare the screenshot files.")?;
+        ensure!(blobs.lines().count() == self.gallery.count, "Missing screenshot objects.");
         let mut tree = String::new();
-        for picture in self.gallery.pictures() {
-            let path = self.view.dir.join(&picture.name);
-            let blob = self.git_text(&["hash-object", "-w", "--no-filters", path.to_str().context("Invalid image path.")?])?;
+        for (picture, blob) in self.gallery.pictures().zip(blobs.lines()) {
             tree.push_str(&format!("100644 blob {blob}\t{}\n", picture.name));
         }
         let input = self.view.dir.join("tree");
@@ -154,12 +158,15 @@ impl Draft {
     }
 
     pub fn publish(&self, title: &str, summary: &str, images: bool) -> Result<Published> {
+        let url = format!("https://github.com/{}.git", self.repository);
+        if self.source.tracked.is_some() {
+            return self.publish_worktree(title, summary, &url);
+        }
         let current = op_view(&self.source.dir)?;
         ensure!(repository(&current)? == self.repository, PreviewIssue::Changed("The GitHub repository changed."));
         let tip = parent(&current, &self.source.base)?;
         ensure!(read_review(&self.source)? == self.review, PreviewIssue::Changed("The commits or tasks changed."));
         self.check_range(&tip, false)?;
-        let url = format!("https://github.com/{}.git", self.repository);
         let result = match &self.existing {
             Some(pr) if pr.state == PrState::Merged => bail!(PreviewIssue::Existing(pr.clone())),
             Some(pr) if self.edit_body => self.refresh(pr, summary, images, &url),
@@ -193,7 +200,9 @@ impl Draft {
             if !remote {
                 bail!(PreviewIssue::Changed("The commits on the target branch changed."));
             }
-            let reason = if actual.is_empty() {
+            let reason = if self.source.tracked.is_some() {
+                "The target branch changed. Fetch and review the commits again."
+            } else if actual.is_empty() {
                 "GitHub already has all the commits in this fork."
             } else if actual.is_subset(&reviewed) {
                 "GitHub already has some of these commits. Pull the target branch and review the fork again."
@@ -204,7 +213,7 @@ impl Draft {
         }
         let base = |id: &str| self.git_text(&["merge-base", "--all", id, &self.source.head]);
         let original = base(&self.parent)?;
-        ensure!(original.lines().count() == 1 && base(tip)? == original, PreviewIssue::Changed("The fork's starting point changed."));
+        ensure!(original.lines().count() == 1 && base(tip)? == original, PreviewIssue::Changed("The comparison base changed."));
         Ok(())
     }
 
@@ -470,10 +479,7 @@ impl Draft {
 
     pub(super) fn send(&self, title: &str, summary: &str, images: bool, url: &str) -> Result<Published> {
         ensure!(self.existing.is_none(), "Review the existing pull request first.");
-        ensure!(
-            !title.trim().is_empty() && title.chars().count() <= 256 && !title.chars().any(char::is_control),
-            "Enter a one-line title of up to 256 characters."
-        );
+        Self::validate_title(title)?;
         let attach = images && self.gallery.count > 0 && self.evidence.is_none();
         let owner = self.repository.split_once('/').unwrap().0;
         let pulls = format!("repos/{}/pulls", self.repository);
@@ -518,6 +524,21 @@ impl Draft {
             pr.check_images |= !success;
             return Ok(pr);
         }
+        let created = self
+            .create(title, body)
+            .context("Branch pushed. Could not confirm the pull request. Retry to check GitHub before creating one.")?;
+        self.confirm_open(&created, url, attach)
+    }
+
+    fn validate_title(title: &str) -> Result<()> {
+        ensure!(
+            !title.trim().is_empty() && title.chars().count() <= 256 && !title.chars().any(char::is_control),
+            "Enter a one-line title of up to 256 characters."
+        );
+        Ok(())
+    }
+
+    fn create(&self, title: &str, body: String) -> Result<Value> {
         let request = self.view.dir.join("pull.json");
         fs::write(
             &request,
@@ -525,10 +546,40 @@ impl Draft {
                 "base": self.source.base, "head": self.branch, "title": title.trim(), "body": body,
             }))?,
         )?;
-        let created = self
-            .api(&pulls, Some(request))
-            .context("Branch pushed. Could not confirm the pull request. Retry to check GitHub before creating one.")?;
-        self.confirm_open(&created, url, attach)
+        self.api(&format!("repos/{}/pulls", self.repository), Some(request))
+    }
+
+    // The branch is already published. Never push, sign, or write a fork
+    // receipt here. Recheck both ends before creating a PR by branch name.
+    pub(super) fn publish_worktree(&self, title: &str, summary: &str, url: &str) -> Result<Published> {
+        Self::validate_title(title)?;
+        let body = self.body(summary, false)?;
+        let tracked = self.source.tracked.as_ref().context("Expected a worktree.")?;
+        let existing = || tracked.lookup(&self.view, &self.gh, &self.source.head);
+        if let Some(pr) = existing()? {
+            bail!(PreviewIssue::Existing(ExistingPr { number: pr.link.number(), state: pr.state, title: pr.title, body: String::new() }));
+        }
+        let head = format!("refs/heads/{}", self.branch);
+        let tips = self.remote_refs(url, std::iter::once(head.as_str()))?;
+        ensure!(tips.get(&head) == Some(&self.source.head), PreviewIssue::Branch("The remote branch changed. Fetch before trying again."));
+        let current = op_view(&self.source.dir)?;
+        ensure!(repository(&current)? == self.repository, PreviewIssue::Changed("The GitHub repository changed."));
+        tracked.verify(&current, &self.source.head)?;
+        let number = match self.create(title, body) {
+            Ok(pr) => {
+                let number = self.identity(&pr)?;
+                ensure!(pr["state"] == "open", "GitHub did not return an open pull request.");
+                number
+            }
+            // The server may have accepted the request before a timeout.
+            Err(e) => match existing()? {
+                Some(pr) if pr.state == PrState::Open && pr.remote_head() == self.source.head && pr.link.base() == self.source.base => {
+                    pr.link.number()
+                }
+                _ => return Err(e),
+            },
+        };
+        Ok(Published { number, tracking_failed: false, check_images: false })
     }
 
     fn remote_refs<'a>(&self, url: &str, refs: impl Iterator<Item = &'a str>) -> Result<BTreeMap<String, String>> {

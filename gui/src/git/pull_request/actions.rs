@@ -1,11 +1,11 @@
-//! One page of workflow runs covers the commit lists. Resolve an older
+//! Share workflow runs across commit lists. Resolve an older
 //! selection only when GitHub already knows that commit.
 use super::{op_view, output_within, publish, repository};
 use crate::model::{fmt_dur, parse_time, short};
 use anyhow::{Result, ensure};
 use serde::Deserialize;
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -110,6 +110,7 @@ pub struct Runs {
     by_sha: HashMap<String, Vec<Run>>,
     // The oldest commit in a full page may have more workflows on the next page.
     boundary: Option<String>,
+    preview: bool,
     pushes: Vec<String>,
 }
 
@@ -179,6 +180,7 @@ impl Summary {
                 self.rows.sort_by_key(|row| std::cmp::Reverse(row.outcome));
                 self.outcome = self.rows[0].outcome;
             }
+            Ok(_) if run.outcome == Outcome::Skipped => {}
             _ => self.partial = true,
         }
     }
@@ -233,6 +235,10 @@ impl Runs {
             })
     }
 
+    pub fn is_preview(&self) -> bool {
+        self.preview
+    }
+
     pub fn needs_detail(&self, sha: &str) -> bool {
         self.boundary.as_ref().is_some_and(|last| last == sha || !self.by_sha.contains_key(sha))
     }
@@ -255,7 +261,10 @@ impl Runs {
         }
         latest.sort_by_key(|r| std::cmp::Reverse((r.outcome(), r.id)));
         let first = latest.first()?;
-        if self.needs_detail(sha) && first.outcome() != Outcome::Failed {
+        // A workflow for the same SHA can occur again beyond the small
+        // preview page. A known failure is actionable, a pass is premature.
+        let partial = self.preview || self.needs_detail(sha);
+        if partial && first.outcome() != Outcome::Failed {
             return None;
         }
         Some(Summary {
@@ -263,7 +272,7 @@ impl Runs {
             sha: sha.to_owned(),
             pr: pr.map(|(n, _)| n),
             outcome: first.outcome(),
-            partial: self.needs_detail(sha),
+            partial,
             rows: latest
                 .into_iter()
                 .map(|run| Check {
@@ -283,8 +292,11 @@ fn valid_sha(sha: &str) -> bool {
     sha.len() == 40 && sha.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-pub fn recent(dir: &str, repo: &str) -> Result<Runs> {
-    read(&crate::live::find("gh"), dir, repo, None)
+const PAGE: usize = 100;
+const PREVIEW: usize = 20;
+
+pub fn recent(dir: &str, repo: &str, initial: bool) -> Result<Runs> {
+    read(&crate::live::find("gh"), dir, repo, None, if initial { PREVIEW } else { PAGE })
 }
 
 // Never use a local branch or arbitrary checkout SHA as an API parameter.
@@ -293,18 +305,20 @@ pub fn detail(dir: &str, repo: &str, sha: &str, published: bool, recent: &Runs) 
     if !published && recent.boundary.as_deref() != Some(sha) && !recent.was_pushed(dir, sha) {
         return Ok(Runs::default());
     }
-    read(&crate::live::find("gh"), dir, repo, Some(sha))
+    read(&crate::live::find("gh"), dir, repo, Some(sha), PAGE)
 }
 
-fn read(gh: &Path, dir: &str, repo: &str, sha: Option<&str>) -> Result<Runs> {
+fn read(gh: &Path, dir: &str, repo: &str, sha: Option<&str>, limit: usize) -> Result<Runs> {
     let view = op_view(dir)?;
     ensure!(repo.eq_ignore_ascii_case(&repository(&view)?), "The GitHub repository changed.");
-    let mut path = format!("repos/{repo}/actions/runs?per_page=100");
+    let mut path = format!("repos/{repo}/actions/runs?per_page={limit}");
     if let Some(id) = sha {
         ensure!(valid_sha(id), "Invalid GitHub commit.");
         path.push_str(&format!("&head_sha={id}"));
     }
-    Ok(Runs::from_page(query(gh, &view.dir, &path)?, repo))
+    let mut runs = Runs::from_page(query(gh, &view.dir, &path)?, repo);
+    runs.preview = limit == PREVIEW && runs.boundary.is_some();
+    Ok(runs)
 }
 
 fn query<T: serde::de::DeserializeOwned>(gh: &Path, dir: &Path, path: &str) -> Result<T> {
@@ -348,24 +362,41 @@ impl Job {
     }
 }
 
-pub fn jobs(gh: &Path, dir: &str, repo: &str, run: &Check) -> Result<Vec<Check>> {
-    let view = op_view(dir)?;
-    ensure!(repo.eq_ignore_ascii_case(&repository(&view)?), "The GitHub repository changed.");
-    let mut rows = Vec::new();
-    let mut seen = std::collections::HashSet::new();
-    for page in 1..=10 {
-        let path = format!("repos/{repo}/actions/runs/{}/jobs?filter=latest&per_page=100&page={page}", run.run);
-        let data: Jobs = query(gh, &view.dir, &path)?;
-        ensure!(!data.jobs.is_empty(), "No jobs available.");
-        for job in data.jobs {
-            ensure!(job.run_id == run.run && job.id != 0 && seen.insert(job.id), "Unexpected workflow job.");
-            rows.push(job.check(run));
-        }
-        if rows.len() >= data.total_count {
-            return Ok(rows);
-        }
+// All workflows in an open panel belong to the same verified origin.
+pub struct JobReader {
+    gh: PathBuf,
+    repo: String,
+    view: super::OpView,
+}
+
+impl JobReader {
+    pub fn open(gh: PathBuf, dir: &str, repo: &str) -> Result<Self> {
+        let view = op_view(dir)?;
+        ensure!(repo.eq_ignore_ascii_case(&repository(&view)?), "The GitHub repository changed.");
+        Ok(Self { gh, repo: repo.to_owned(), view })
     }
-    anyhow::bail!("Too many jobs in this workflow.")
+
+    pub fn jobs(&self, run: &Check) -> Result<Vec<Check>> {
+        let Self { gh, repo, view } = self;
+        let mut rows = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for page in 1..=10 {
+            let path = format!("repos/{repo}/actions/runs/{}/jobs?filter=latest&per_page=100&page={page}", run.run);
+            let data: Jobs = query(gh, &view.dir, &path)?;
+            if page == 1 && data.total_count == 0 && data.jobs.is_empty() {
+                return Ok(Vec::new());
+            }
+            ensure!(!data.jobs.is_empty(), "No jobs available.");
+            for job in data.jobs {
+                ensure!(job.run_id == run.run && job.id != 0 && seen.insert(job.id), "Unexpected workflow job.");
+                rows.push(job.check(run));
+            }
+            if rows.len() >= data.total_count {
+                return Ok(rows);
+            }
+        }
+        anyhow::bail!("Too many jobs in this workflow.")
+    }
 }
 
 #[cfg(test)]
@@ -475,8 +506,9 @@ case "$*" in
 esac"#
             ),
         );
-        assert!(jobs(&gh, dir, "other/project", &ci).is_err());
-        summary.expand(&ci, jobs(&gh, dir, REPO, &ci));
+        assert!(JobReader::open(gh.clone(), dir, "other/project").is_err());
+        let reader = JobReader::open(gh.clone(), dir, REPO).unwrap();
+        summary.expand(&ci, reader.jobs(&ci));
         assert_eq!(summary.counts(), "1 failed · 1 running · 1 passed");
         assert!(!summary.partial);
         assert_eq!(summary.rows[0].name, "CI 1 / checks (static)");
@@ -487,12 +519,21 @@ esac"#
         assert!(text.contains("https://github.com/example/product/actions/runs/8/job/25"));
         assert!(!text.contains("unexpected") && !text.contains("private-step"));
         let running = summary.rows[1].clone();
-        summary.expand(&running, jobs(&gh, dir, REPO, &running));
+        summary.expand(&running, reader.jobs(&running));
         assert!(summary.partial);
         assert!(summary.report().contains("workflow-only"));
         assert_eq!(summary.rows[1].url(REPO), "https://github.com/example/product/actions/runs/7");
         write_program(&gh, &format!(r#"echo '{first}'"#));
-        assert!(jobs(&gh, dir, REPO, &running).is_err());
+        assert!(reader.jobs(&running).is_err());
+    }
+
+    #[test]
+    fn skipped_workflows_without_jobs_do_not_force_the_whole_panel_to_reload() {
+        let mut summary = page(vec![run(2, 1, "skipped")]).summary(REPO, SHA, None).unwrap();
+        let workflow = summary.rows[0].clone();
+        summary.expand(&workflow, Ok(Vec::new()));
+        assert!(!summary.partial);
+        assert!(summary.rows == [workflow]);
     }
 
     #[test]
@@ -531,12 +572,18 @@ esac"#
         s.ok(&dir, &["commit", "--allow-empty", "-qm", "local"]);
         let private = s.ok(&dir, &["rev-parse", "HEAD"]);
         let gh = s.dir.join("gh");
+        let mut other = run(2, 2, "failure");
+        other["head_sha"] = json!(base);
+        let mut last = run(1, 3, "success");
+        last["head_sha"] = json!(published);
+        let preview = json!({"total_count": 101, "workflow_runs": [run(3, 1, "success"), other, last]});
         let partial = json!({"total_count": 101, "workflow_runs": [run(1, 1, "success")]});
         write_program(
             &gh,
             &format!(
                 r#"
 case "$*" in
+    "api --hostname github.com repos/example/product/actions/runs?per_page=20") echo '{preview}' ;;
     "api --hostname github.com repos/example/product/actions/runs?per_page=100") echo '{partial}' ;;
     *) exit 1 ;;
 esac"#
@@ -546,12 +593,19 @@ esac"#
         let history = Runs { pushes: vec![SHA.into(), published], ..Default::default() };
         assert!(history.was_pushed(dir, &base));
         assert!(!history.was_pushed(dir, &private));
-        let runs = read(&gh, dir, REPO, None).unwrap();
+        let early = read(&gh, dir, REPO, None, PREVIEW).unwrap();
+        assert!(early.is_preview());
+        assert!(early.summary(REPO, SHA, None).is_none());
+        let failure = early.summary(REPO, &base, None).unwrap();
+        assert!(failure.partial);
+        assert_eq!(failure.outcome, Outcome::Failed);
+        let runs = read(&gh, dir, REPO, None, PAGE).unwrap();
+        assert!(!runs.is_preview());
         assert!(runs.needs_detail(SHA));
         assert!(runs.summary(REPO, SHA, None).is_none());
-        assert!(read(&gh, dir, "example/other", None).is_err());
-        assert!(read(&gh, dir, REPO, Some("bad&key")).is_err());
-        assert!(read(&gh, dir, REPO, Some(SHA)).is_err());
+        assert!(read(&gh, dir, "example/other", None, PAGE).is_err());
+        assert!(read(&gh, dir, REPO, Some("bad&key"), PAGE).is_err());
+        assert!(read(&gh, dir, REPO, Some(SHA), PAGE).is_err());
         assert!(page(vec![]).summary(REPO, SHA, None).is_none());
     }
 }

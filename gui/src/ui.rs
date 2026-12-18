@@ -1030,6 +1030,7 @@ pub struct Shell {
     pub pull_request: Option<views::pull_request::Form>,
     pub publishing_pr: bool,
     pub pr_watch: Option<views::pull_request::Watch>,
+    pub recent_prs: views::pull_request::RecentPrs,
     pub actions: views::review::actions::Actions,
     pub pulling_pr: Option<crate::git::pull_request::Source>,
     /// The merge button was pressed and waits for its second press.
@@ -1203,7 +1204,7 @@ impl Shell {
                         let visible = this.focused && !this.dock_full && !this.diagnostics_open && this.setup.is_none();
                         this.tick_checkout_return(visible, cx);
                         this.refresh_review(cx);
-                        this.refresh_linked_pr(Duration::from_secs(30), cx);
+                        this.refresh_linked_pr(views::pull_request::RECHECK, cx);
                         this.refresh_open_docs(cx);
                         this.sync_updates(cx);
                     }
@@ -1655,6 +1656,7 @@ impl Shell {
             pull_request: None,
             publishing_pr: false,
             pr_watch: None,
+            recent_prs: Default::default(),
             actions: Default::default(),
             pulling_pr: None,
             confirm_merge: false,
@@ -9922,6 +9924,10 @@ impl Shell {
                 let did = if signed { "Signed and pushed" } else { "Pushed" };
                 if self.mode != Mode::Demo {
                     live::pushed(&op.projects);
+                    let world = self.live.world.lock().unwrap_or_else(|e| e.into_inner());
+                    for project in op.projects.iter().filter_map(|name| world.project(name)) {
+                        self.actions.pushed(&project.github);
+                    }
                 }
                 self.say(if op.projects.len() == 1 { format!("{did}.") } else { format!("{did} {} branches.", op.projects.len()) }, cx)
             }

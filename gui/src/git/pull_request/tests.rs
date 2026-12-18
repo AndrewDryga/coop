@@ -27,6 +27,7 @@ fn fixture(s: &Scratch) -> (Source, Value) {
     let head = s.ok(&repo, &["rev-parse", "HEAD"]);
     s.ok(&repo, &["switch", "-q", "main"]);
     let source = Source {
+        tracked: None,
         project: "project".into(),
         dir: repo.to_str().unwrap().into(),
         workspace: fork.to_str().unwrap().into(),
@@ -282,7 +283,7 @@ esac"#,
             s.dir.join("open.json").display()
         ),
     );
-    let resumed = Draft::build(draft.source, draft.review, draft.gh, Some(32)).unwrap();
+    let resumed = Draft::build(draft.source, Some(draft.review), draft.gh, Some(32)).unwrap();
     let pr = resumed.existing.as_ref().unwrap();
     assert!(resumed.edit_body && pr.state == PrState::Open);
     assert!(resumed.refresh(pr, intro, true, url).is_err());
@@ -717,10 +718,10 @@ exit {}
         for _ in 0..2 {
             let pr = draft.send("Sign in", summary, true, url).unwrap();
             let linked = Incoming::published(&draft, pr.number);
-            assert_eq!(linked.url(), "https://github.com/example/product/pull/42");
+            assert_eq!(linked.link.url(), "https://github.com/example/product/pull/42");
             assert_eq!(linked.count, 0);
             assert!(!linked.diverged);
-            assert_eq!(linked.number(), 42);
+            assert_eq!(linked.link.number(), 42);
             assert_eq!(pr.check_images, partial);
         }
         assert_eq!(fs::read_to_string(draft.view.dir.join("body.md")).unwrap(), body);
@@ -783,4 +784,129 @@ fn fork_only_lfs_requires_a_client_before_pushing() {
     let err = draft.send("Sign in", "", true, remote.to_str().unwrap()).unwrap_err();
     assert!(err.to_string().contains("Install Git LFS"));
     assert_eq!(s.ok(&remote, &["for-each-ref", "--format=%(refname)"]), "refs/heads/main");
+}
+
+#[test]
+fn worktree_pr_follows_open_branch_and_only_matches_history_at_the_exact_tip() {
+    let tip = "a".repeat(40);
+    let repo = "Example/product";
+    let branch = "release/fix";
+    let lookup = |rows| Incoming::for_branch(repo, branch, &tip, rows).unwrap();
+    let merged = json!({"number":33,"state":"closed","merged_at":"2026-12-17T00:00:00Z","title":"Patch",
+        "head":{"ref":branch,"sha":tip,"repo":{"full_name":"example/product"}},
+        "base":{"ref":"main","repo":{"full_name":repo}}});
+    assert_eq!(lookup(vec![merged.clone()]).unwrap().state, PrState::Merged);
+    let mut closed = merged.clone();
+    closed["merged_at"] = Value::Null;
+    assert_eq!(lookup(vec![closed.clone()]).unwrap().state, PrState::Closed);
+    for (side, field) in [("head", "repo"), ("base", "repo"), ("head", "ref"), ("head", "sha")] {
+        let mut other = merged.clone();
+        other[side][field] = if field == "repo" { json!({"full_name":"someone/product"}) } else { json!("b".repeat(40)) };
+        assert!(lookup(vec![other]).is_none());
+    }
+    let mut open = closed;
+    open["number"] = json!(34);
+    open["state"] = json!("open");
+    open["head"]["sha"] = json!("c".repeat(40));
+    open["base"]["ref"] = json!("release");
+    let found = lookup(vec![merged, open]).unwrap();
+    assert_eq!((found.link.number(), found.state, found.link.base()), (34, PrState::Open, "release"));
+    assert_eq!(found.remote_head(), "c".repeat(40));
+}
+
+#[test]
+fn worktree_pr_confirms_the_existing_upstream_without_pushing_or_duplicating() {
+    use crate::model::{Branch, Project, Worktree};
+    let s = Scratch::new("pr-linked");
+    let repo = s.dir.join("project");
+    let work = s.dir.join("linked");
+    let remote = s.dir.join("remote.git");
+    let url = remote.to_str().unwrap();
+    s.ok(&s.dir, &["init", "-q", "project"]);
+    s.ok(&s.dir, &["init", "-q", "--bare", "remote.git"]);
+    s.ok(&repo, &["commit", "--allow-empty", "-qm", "base"]);
+    s.ok(&repo, &["remote", "add", "origin", "https://github.com/example/product.git"]);
+    s.ok(&repo, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    s.ok(&repo, &["push", url, "HEAD:refs/heads/main"]);
+    s.ok(&repo, &["worktree", "add", "-qb", "local", "../linked"]);
+    s.ok(&work, &["commit", "--allow-empty", "-qm", "Fix navigation"]);
+    let tip = s.ok(&work, &["rev-parse", "HEAD"]);
+    let branch = "topic/ui+fix&test";
+    let upstream = format!("origin/{branch}");
+    s.ok(&work, &["push", url, &format!("HEAD:refs/heads/{branch}")]);
+    s.ok(&work, &["update-ref", &format!("refs/remotes/{upstream}"), "HEAD"]);
+    s.ok(&work, &["branch", "--set-upstream-to", &upstream]);
+    let mut p = Project {
+        name: "linked".into(),
+        path: work.to_str().unwrap().into(),
+        worktree_of: "project".into(),
+        github: "example/product".into(),
+        branch: Some(Branch { name: "local".into(), upstream: upstream.clone(), ..Default::default() }),
+        worktree: Some(Worktree { base: "main".into(), upstream: Some((upstream, tip.clone())), ..Default::default() }),
+        ..Default::default()
+    };
+    let source = Source::worktree(&p).unwrap();
+    p.branch.as_mut().unwrap().upstream = "origin/other".into();
+    assert!(Source::worktree(&p).is_none());
+    let gh = s.dir.join("fake-gh");
+    let request = s.dir.join("requested.json");
+    let pr = json!({"number":42,"title":"Navigation","state":"open",
+        "head":{"ref":branch,"sha":tip,"repo":{"full_name":p.github}},
+        "base":{"ref":"main","repo":{"full_name":p.github}}});
+    write_program(
+        &gh,
+        &format!(
+            r#"
+case "$5" in
+    GET)
+        test "$6" = repos/example/product/pulls && test "$8" = 'head=example:{branch}' || exit 2
+        if test -e '{0}'; then echo '[{pr}]'; else echo '[]'; fi;;
+    --method)
+        test "$6" = POST && test "$4" = repos/example/product/pulls || exit 3
+        cat "$8" >> '{0}'
+        exit 1;;
+    *) exit 4;;
+esac"#,
+            request.display()
+        ),
+    );
+    assert!(source.worktree_pr(&gh).unwrap().is_none());
+    s.ok(&work, &["config", "branch.local.merge", "refs/heads/other"]);
+    assert!(source.worktree_pr(&gh).is_err());
+    s.ok(&work, &["config", "branch.local.merge", &format!("refs/heads/{branch}")]);
+    let draft = Draft::build(source.clone(), None, gh.clone(), None).unwrap();
+    assert_eq!(draft.title, "Fix navigation");
+    let refs = s.ok(&repo, &["ls-remote", url]);
+    let head_ref = format!("refs/heads/{branch}");
+    s.ok(&remote, &["update-ref", &head_ref, "main"]);
+    assert!(draft.publish_worktree("Navigation", "", url).is_err());
+    assert!(!request.exists());
+    s.ok(&remote, &["update-ref", &head_ref, &tip]);
+    s.ok(&work, &["commit", "--allow-empty", "-qm", "Private draft"]);
+    assert!(draft.publish_worktree("Navigation", "", url).is_err());
+    assert!(!request.exists());
+    s.ok(&work, &["update-ref", "HEAD", &tip]);
+    // A lost response must recover the exact PR through GET, never a second POST.
+    assert_eq!(draft.publish_worktree("Navigation", "Summary", url).unwrap().number, 42);
+    assert!(
+        matches!(draft.publish_worktree("Navigation", "", url).unwrap_err().downcast::<PreviewIssue>().unwrap(), PreviewIssue::Existing(pr) if pr.number == 42)
+    );
+    let body: Value = serde_json::from_slice(&fs::read(request).unwrap()).unwrap();
+    assert_eq!(body["title"], "Navigation");
+    assert_eq!(body["head"], branch);
+    assert_eq!(body["base"], "main");
+    assert!(body["body"].as_str().unwrap().contains("Fix navigation"));
+
+    // A successful POST must also identify the reviewed branch and commit.
+    let respond = |response: &Value| {
+        write_program(&gh, &format!(r#"if test "$5" = GET; then echo '[]'; else echo '{response}'; fi"#));
+        draft.publish_worktree("Navigation", "Summary", url)
+    };
+    assert_eq!(respond(&pr).unwrap().number, 42);
+    let mut different = pr.clone();
+    different["head"]["sha"] = json!("b".repeat(40));
+    assert!(respond(&different).is_err());
+    assert_eq!(s.ok(&repo, &["ls-remote", url]), refs);
+    s.ok(&work, &["remote", "set-url", "origin", "https://github.com/other/product.git"]);
+    assert!(source.worktree_pr(&gh).is_err());
 }

@@ -137,7 +137,7 @@ const REMOTE_LIMIT: Duration = Duration::from_secs(300);
 /// one line, and all that git printed. Nothing here can answer a question, so git and ssh may
 /// not ask one: they would wait for ever.
 fn remote_git(dir: &str, args: &[&str]) -> Result<(), (String, String)> {
-    remote_git_within(dir, args, REMOTE_LIMIT)
+    remote_git_within(dir, args, REMOTE_LIMIT).inspect(|_| refresh_worktree(dir))
 }
 
 fn remote_git_within(dir: &str, args: &[&str], limit: Duration) -> Result<(), (String, String)> {
@@ -2210,9 +2210,36 @@ fn worktree_of(path: &str) -> String {
         .unwrap_or_default()
 }
 
-/// Reads where a worktree stands: how many of its commits carry a change the remote's main
-/// branch lacks, and whether it holds uncommitted changes. `git cherry` compares the changes
-/// themselves, so a commit that reached main by a rebase or a cherry-pick counts as there.
+// Keep git cherry's patch equivalence, but read the row metadata in the
+// same walk. Signature presence, like the branch list, needs no verifier.
+fn worktree_changes(path: &str, main: &str) -> Option<Vec<Ahead>> {
+    let range = format!("{main}...HEAD");
+    let log = crate::git::read(path, &["log", "-z", "--cherry-pick", "--right-only", "--no-merges", "--pretty=raw", &range, "--"])?;
+    log.split_terminator('\0').map(worktree_commit).collect()
+}
+
+fn worktree_commit(raw: &str) -> Option<Ahead> {
+    let (headers, message) = raw.split_once("\n\n").unwrap_or((raw, ""));
+    let sha = headers.lines().next()?.strip_prefix("commit ")?;
+    if !matches!(sha.len(), 40 | 64) || !sha.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let committer = headers.lines().find_map(|line| line.strip_prefix("committer "))?;
+    let seconds = committer.split_whitespace().rev().nth(1)?.parse().ok()?;
+    let at = SystemTime::UNIX_EPOCH.checked_add(Duration::from_secs(seconds))?;
+    let signed = headers.lines().any(|line| line.starts_with("gpgsig ") || line.starts_with("gpgsig-sha256 "));
+    let subject = message.lines().map(str::trim).find(|s| !s.is_empty()).unwrap_or_default();
+    Some(Ahead { sha: sha.to_owned(), subject: subject.to_owned(), signed, at })
+}
+
+// Patch comparisons omit merge commits and equivalent changes. Resolve
+// the upstream itself for Actions, even with local commits waiting to push.
+fn worktree_upstream(path: &str) -> Option<(String, String)> {
+    let refs = crate::git::read(path, &["rev-parse", "--revs-only", "@{upstream}", "--symbolic-full-name", "@{upstream}", "--"])?;
+    let (sha, name) = refs.trim_end().split_once('\n')?;
+    Some((name.strip_prefix("refs/remotes/")?.to_owned(), sha.to_owned()))
+}
+
 fn read_worktree(live: &Live, path: &str) {
     if worktree_of(path).is_empty() {
         return;
@@ -2221,22 +2248,16 @@ fn read_worktree(live: &Live, path: &str) {
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "origin/main".into());
-    let missing: Option<Vec<(String, String)>> =
-        crate::git::read(path, &["cherry", "-v", "--abbrev=8", &main, "HEAD"]).map(|s| {
-            s.lines()
-                .filter_map(|l| l.strip_prefix("+ "))
-                .map(|l| {
-                    l.split_once(' ').map(|(id, subject)| (id.to_string(), subject.to_string())).unwrap_or((l.to_string(), String::new()))
-                })
-                .collect()
-        });
+    let missing = worktree_changes(path, &main);
     let dirty = crate::git::read(path, &["status", "--porcelain"]).map(|s| !s.trim().is_empty());
     let read = Worktree {
+        upstream: worktree_upstream(path),
+        base: main.strip_prefix("origin/").unwrap_or(&main).to_owned(),
         unknown: missing.is_none() || dirty.is_none(),
         missing: missing.unwrap_or_default(),
         dirty: dirty.unwrap_or(false),
     };
-    // Read again after every pass over the history and nearly always the same: only a change is published.
+    // Read on every pass over the history and nearly always the same: only a change is published.
     let parts = live.parts.lock().unwrap_or_else(|e| e.into_inner());
     let same = parts.projects.iter().any(|p| p.project.path == path && p.project.worktree.as_ref() == Some(&read));
     drop(parts);
@@ -2271,8 +2292,7 @@ pub fn expect(project: &str, change: impl FnOnce(&mut Project)) {
     }
 }
 
-/// Reads a worktree again now, for a window that is about to say whether removing it loses
-/// anything.
+/// Refresh the comparison after syncing or before confirming removal.
 pub fn refresh_worktree(path: &str) {
     if let Some(live) = LIVE.get() {
         let path = path.to_string();
@@ -3886,13 +3906,19 @@ pub fn pushed(names: &[String]) {
             if let Some(b) = p.project.branch.as_mut() {
                 b.ahead.clear();
             }
+            if let Some(tree) = &mut p.project.worktree {
+                tree.upstream = None;
+            }
             p.unsigned = false;
             paths.push(p.project.path.clone());
         }
     });
     for path in paths {
         let live = live.clone();
-        std::thread::spawn(move || read_once(&live, &path));
+        std::thread::spawn(move || {
+            read_worktree(&live, &path);
+            read_once(&live, &path);
+        });
     }
 }
 
@@ -4856,6 +4882,7 @@ fn history_refs(path: &str) -> Option<String> {
 
 /// Drops what a project's git reader read: its commits, log, releases and worktree state.
 fn forget_history(p: &mut ProjectPart) {
+    p.project.github.clear();
     (p.commits, p.unlanded, p.log) = (Vec::new(), Vec::new(), Vec::new());
     (p.log_head, p.log_more, p.history_stale) = (String::new(), false, false);
     (p.project.releases, p.project.unreleased, p.project.worktree, p.project.history_unread) = (Vec::new(), None, None, true);
@@ -4868,6 +4895,7 @@ const COUNTED_FIRST: usize = 40;
 const COUNTED_NEXT: usize = 200;
 
 /// What a project's history reader keeps from one pass to the next.
+#[derive(Default)]
 struct HistoryReader {
     /// HEAD when the task commits were last read, and when.
     last: Option<(String, Instant)>,
@@ -4887,33 +4915,15 @@ struct HistoryReader {
     /// What the listed commits changed, by sha: a pass diffs only the commits that are new.
     changed: Changed,
     read_once: bool,
-    /// Where a commit's pull request is: read once, as a remote rarely moves.
-    github: String,
 }
 
 impl HistoryReader {
-    fn new(path: &str) -> HistoryReader {
-        HistoryReader {
-            last: None,
-            refs_seen: None,
-            released: HashMap::new(),
-            landings: Landings::default(),
-            placed: HashMap::new(),
-            forked: ForkCommits::default(),
-            forks_seen: String::new(),
-            releases: Releases::default(),
-            log_seen: None,
-            page: HashSet::new(),
-            changed: Changed::new(),
-            read_once: false,
-            github: github_of(path),
-        }
-    }
-
     /// Reads what moved in the project's history and publishes it. The task commits come first and
     /// newest first, since a diff costs seconds over two weeks of a large repository's commits; the
     /// tags, the landings and the forks follow, and their reads cost little once made.
     fn pass(&mut self, live: &Live, path: &str, active: &AtomicBool) {
+        // The selected worktree needs its comparison before the slower history scans.
+        read_worktree(live, path);
         // HEAD on the first line, then every tag and remote branch, and last the branch HEAD
         // is on: what the release states and the places depend on, in the one call that reads HEAD.
         let refs = history_refs(path);
@@ -5028,7 +5038,6 @@ impl HistoryReader {
                         c.fork = view.from.get(&c.sha).cloned();
                     }
                     p.unlanded = view.unlanded;
-                    p.project.github.clone_from(&self.github);
                     if let Some((tags, unreleased)) = tags {
                         (p.project.releases, p.project.unreleased) = (tags, unreleased);
                     }
@@ -5038,7 +5047,6 @@ impl HistoryReader {
         if !active.load(Ordering::Acquire) {
             return;
         }
-        read_worktree(live, path);
         // The history has been read once: the views stop saying it is being read.
         if !std::mem::replace(&mut self.read_once, true) {
             live.update(|parts| {
@@ -5091,7 +5099,19 @@ fn watch_project(live: Arc<Live>, path: String, active: Arc<AtomicBool>) {
     {
         let (live, path) = (live.clone(), path.clone());
         std::thread::spawn(move || {
-            let mut history = HistoryReader::new(&path);
+            // Review can fetch checks while the first history pass is still
+            // computing patch statistics and matching commits to forks.
+            let github = github_of(&path);
+            if !github.is_empty() {
+                live.update(|parts| {
+                    if active.load(Ordering::Acquire)
+                        && let Some(p) = parts.projects.iter_mut().find(|p| p.project.path == path)
+                    {
+                        p.project.github = github;
+                    }
+                });
+            }
+            let mut history = HistoryReader::default();
             let name = project_name(&path);
             while active.load(Ordering::Acquire) {
                 let selection = SELECTION.load(Ordering::Acquire);
@@ -6315,6 +6335,64 @@ mod tests {
     }
 
     #[test]
+    fn worktree_checks_follow_the_tracked_tip_across_local_commits_and_upstream_changes() {
+        let (dir, git) = scratch_repo("worktree-checks");
+        let path = dir.to_str().unwrap();
+        git(&["commit", "--allow-empty", "-m", "Published"]);
+        assert_eq!(worktree_upstream(path), None);
+        let published = git(&["rev-parse", "HEAD"]);
+        git(&["remote", "add", "origin", "https://github.com/example/repo.git"]);
+        git(&["update-ref", "refs/remotes/origin/test/branch", &published]);
+        git(&["branch", "--set-upstream-to=origin/test/branch"]);
+        git(&["commit", "--allow-empty", "-m", "Only local"]);
+        let mut p = Project {
+            branch: Some(Branch { name: "main".into(), upstream: "origin/test/branch".into(), ..Default::default() }),
+            worktree: Some(Worktree { upstream: worktree_upstream(path), ..Default::default() }),
+            ..Default::default()
+        };
+        assert_eq!(p.worktree_tip(), Some(published.as_str()));
+        git(&["update-ref", "refs/remotes/origin/test/branch", "HEAD"]);
+        p.worktree.as_mut().unwrap().upstream = worktree_upstream(path);
+        let new_tip = git(&["rev-parse", "HEAD"]);
+        assert_eq!(p.worktree_tip(), Some(new_tip.as_str()));
+        p.branch.as_mut().unwrap().upstream = "other/test/branch".into();
+        assert_eq!(p.worktree_tip(), None);
+        p.worktree.as_mut().unwrap().upstream = Some(("other/test/branch".into(), published));
+        assert_eq!(p.worktree_tip(), None);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn worktree_rows_exclude_equivalent_patches_and_read_real_metadata() {
+        let (dir, git) = scratch_repo("worktree-rows");
+        let path = dir.to_str().unwrap();
+        git(&["commit", "--allow-empty", "-m", "Base"]);
+        let base = git(&["rev-parse", "HEAD"]);
+        std::fs::write(dir.join("shared"), "same patch").unwrap();
+        git(&["add", "shared"]);
+        git(&["commit", "-m", "Landed on main"]);
+        let main = git(&["rev-parse", "HEAD"]);
+        git(&["checkout", "--detach", &base]);
+        git(&["cherry-pick", &main]);
+        git(&["commit", "--amend", "-m", "Same patch with a new ID"]);
+        assert!(worktree_changes(path, &main).unwrap().is_empty());
+        git(&["commit", "--allow-empty", "-m", "Local", "-m", "gpgsig fake"]);
+        git(&["commit", "--allow-empty", "-m", "Latest"]);
+        let rows = worktree_changes(path, &main).unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].subject, "Latest");
+        assert_eq!(rows[0].sha, git(&["rev-parse", "HEAD"]));
+        assert_eq!(rows[0].at.duration_since(SystemTime::UNIX_EPOCH).unwrap().as_secs().to_string(), git(&["log", "-1", "--format=%ct"]));
+        assert_eq!(rows[1].subject, "Local");
+        assert!(!rows[1].signed);
+        assert!(worktree_changes(path, "unknown").is_none());
+        let raw = format!("commit {main}\ncommitter Pat <pat@example.org> 12 +0000\ngpgsig signature\n more\n\n    Signed");
+        assert!(worktree_commit(&raw).unwrap().signed);
+        assert!(worktree_commit("commit bad").is_none());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn a_commit_is_read_with_its_files_author_and_co_authors() {
         let (dir, git) = scratch_repo("commits");
         let lines: String = (1..=20).map(|n| format!("{n}\n")).collect();
@@ -7150,7 +7228,9 @@ mod tests {
         // A reader that stops leaves nothing it read behind to go old, and says it is unread.
         let mut read_once = row("/p/43", "");
         (read_once.log_head, read_once.log_more, read_once.history_stale) = ("head".into(), true, true);
+        read_once.project.github = "old/repo".into();
         forget_history(&mut read_once);
+        assert!(read_once.project.github.is_empty());
         assert!(read_once.log_head.is_empty() && !read_once.log_more && !read_once.history_stale);
         assert!(read_once.project.history_unread);
         // One with a box running and the ones a person opened are read wherever they are listed.
