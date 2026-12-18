@@ -4469,13 +4469,23 @@ pub fn shot_places(shots: &[String]) -> Vec<Option<(String, ShotStage)>> {
     places
 }
 
-/// The word for a screenshot's place: "Before", "v2", or "After" for an older flat name.
+/// A view's picture as a person names it, the one wording on every surface: "Before", "After",
+/// or "After, 2nd version" for a later result. None for a picture that is not one side of a view.
 pub fn shot_label(path: &str) -> Option<String> {
     let flat = path.rsplit('/').next().unwrap_or(path).to_lowercase().contains("after");
     shot_place(path).map(|(_, stage)| match stage {
         ShotStage::Before => "Before".to_string(),
-        ShotStage::Version(_) if flat => "After".to_string(),
-        ShotStage::Version(n) => format!("v{n}"),
+        ShotStage::Version(n) if flat || n <= 1 => "After".to_string(),
+        ShotStage::Version(n) => {
+            let th = match (n % 10, n % 100) {
+                (_, 11..=13) => "th",
+                (1, _) => "st",
+                (2, _) => "nd",
+                (3, _) => "rd",
+                _ => "th",
+            };
+            format!("After, {n}{th} version")
+        }
     })
 }
 

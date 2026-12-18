@@ -82,7 +82,7 @@ fn complete_task_sections_use_only_latest_safe_images() {
     assert!(!draft.body("", false).unwrap().contains("?raw=true"));
     let pictures = &draft.gallery.tasks[0][0].pictures;
     assert_eq!(pictures[0].stage.as_deref(), Some("Before"));
-    assert_eq!(pictures[1].stage.as_deref(), Some("v10"));
+    assert_eq!(pictures[1].stage.as_deref(), Some("After, 10th version"));
     assert!(pictures[..2].iter().all(|p| p.thumbnail.as_ref().is_some_and(|f| f.is_file())));
     assert!(pictures[2].thumbnail.is_none());
     let after = image::open(&pictures[1].path).unwrap().into_rgba8();

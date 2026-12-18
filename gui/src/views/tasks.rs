@@ -4000,26 +4000,6 @@ fn tile_mark() -> Div {
     div().size_full().flex().items_center().justify_center().child(icon("image", 16., theme::muted()))
 }
 
-/// A view's picture as a person names it: "Before", "After", or "After, 2nd version" for a later result.
-fn shot_side(path: &str) -> String {
-    let flat = path.rsplit('/').next().unwrap_or(path).to_lowercase().contains("after");
-    match shot_place(path).map(|(_, stage)| stage) {
-        Some(ShotStage::Before) => "Before".into(),
-        Some(ShotStage::Version(n)) if flat || n <= 1 => "After".into(),
-        Some(ShotStage::Version(n)) => {
-            let th = match (n % 10, n % 100) {
-                (_, 11..=13) => "th",
-                (1, _) => "st",
-                (2, _) => "nd",
-                (3, _) => "rd",
-                _ => "th",
-            };
-            format!("After, {n}{th} version")
-        }
-        None => String::new(),
-    }
-}
-
 fn shot_caption(text: String) -> Div {
     div().mt(px(5.)).text_size(px(11.5)).text_color(theme::muted()).clipped(text)
 }
@@ -4130,7 +4110,7 @@ pub fn screenshots(
         // before the change, or the result before it when the view is new.
         let last = set.len() - 1;
         let from = if view.before.is_some() { Some(0) } else { last.checked_sub(1) }.filter(|f| *f != last);
-        let label = |at: usize| shot_side(&set[at]);
+        let label = |at: usize| shot_label(&set[at]).unwrap_or_default();
         let first = from.map(|at| (picture(cx, format!("shot-from-{i}"), &set[at], set.clone(), at), label(at)));
         let latest = (picture(cx, format!("shot-last-{i}"), &set[last], set.clone(), last), label(last));
         out = out.child(screenshot_group(&view.what, view.versions.len(), first, latest, view.before.is_some() && last > 0));
@@ -7116,7 +7096,7 @@ mod board_tests {
 
     #[test]
     fn a_view_s_pictures_are_captioned_before_and_after() {
-        let side = |name: &str| shot_side(&format!("/q/t/screenshots/board/{name}"));
+        let side = |name: &str| shot_label(&format!("/q/t/screenshots/board/{name}")).unwrap_or_default();
         assert_eq!(side("before.png"), "Before");
         assert_eq!(side("v1.png"), "After");
         assert_eq!(side("v2.png"), "After, 2nd version");
@@ -7124,7 +7104,7 @@ mod board_tests {
         assert_eq!(side("v11.png"), "After, 11th version");
         assert_eq!(side("v21.png"), "After, 21st version");
         // A loose picture is not one side of a view: its caption is its name, not a side.
-        assert_eq!(shot_side("/q/t/screenshots/notes.png"), "");
+        assert_eq!(shot_label("/q/t/screenshots/notes.png"), None);
     }
 
     #[test]
