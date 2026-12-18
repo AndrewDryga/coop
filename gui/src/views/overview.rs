@@ -757,7 +757,8 @@ fn limit_line(ix: usize, provider: &str, a: &Account, loaded: bool, cx: &mut Con
         .child(div().flex_none().max_w(px(230.)).font_family(MONO).text_size(px(12.5)).text_color(theme::text()).clipped(name))
         .child(div().flex_1().min_w_0().text_size(px(12.)).text_color(theme::muted()).clipped(about))
         .when_some(target, |d, target| {
-            d.child(status(SIGNED_OUT, theme::attention())).child(
+            let place = format!("overview sign-in {target}");
+            d.child(status(SIGNED_OUT, theme::attention())).child(crate::controls::placed(
                 ButtonSize::SMALL
                     .button(("limit-sign-in", ix), "Sign in", false)
                     .tooltip(tip(format!("Opens the sign-in for {target} in the panel below.")))
@@ -766,7 +767,8 @@ fn limit_line(ix: usize, provider: &str, a: &Account, loaded: bool, cx: &mut Con
                         cx.stop_propagation();
                         this.sign_in(&target, cx);
                     })),
-            )
+                place,
+            ))
         })
         .when_some(tight.filter(|_| a.ok), |d, l| {
             let used = l.used.unwrap_or(0.0);

@@ -2276,10 +2276,14 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         shell.go(Page::Overview, cx);
         shell.scroll("overview").handle.set_offset(point(px(0.), px(0.)));
     });
+    let _ = crate::controls::take_place("overview sign-in codex@personal");
     send(cx, Vec::new());
     // Overview's Account limits: codex@personal's row says Signed out, and its Sign in button
-    // opens the same sign-in, not the Accounts page the row itself opens.
-    click(cx, 1364.0, 766.0);
+    // opens the same sign-in, not the Accounts page the row itself opens. Pressed where it is drawn.
+    match crate::controls::take_place("overview sign-in codex@personal").map(|b| b.center()) {
+        Some(at) => click(cx, f32::from(at.x), f32::from(at.y)),
+        None => println!("      Overview's Sign in was not drawn"),
+    }
     snap(cx, "overview-sign-in");
     let stayed = window.update(cx, |shell, _, _| shell.page == Page::Overview).unwrap_or(false);
     check("Sign in on Overview's signed-out account row opens the sign-in tab", sign_in_tab(cx) && stayed);
