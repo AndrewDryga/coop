@@ -113,8 +113,8 @@ EXAMPLES
 
 NETWORK ACCESS
   filtered  allow only what approved network rules permit (default)
-  open      allow unrestricted internet access
-  offline   block internet access
+  open      allow unrestricted network access
+  offline   block network access
 
   Without --egress, the box is filtered unless the project's network
   setting or COOP_EGRESS chooses another mode. With --egress open or
@@ -160,8 +160,8 @@ USING THE SHELL
 
 NETWORK ACCESS
   filtered  allow only what approved network rules permit (default)
-  open      allow unrestricted internet access
-  offline   block internet access
+  open      allow unrestricted network access
+  offline   block network access
 
   Without --egress, the box is filtered unless the project's network
   setting or COOP_EGRESS chooses another mode. With --egress open or
@@ -2483,7 +2483,7 @@ COOP SETS UP
     it to another agent or session.
   - Commit checks. co:op verifies formatting for the languages it detects or
     you choose.
-  - Project settings for sandboxed runs, including filtered internet access.
+  - Project settings for sandboxed runs, including filtered network access.
   - An optional starter Docker Compose file for project services.
 
 OPTIONS

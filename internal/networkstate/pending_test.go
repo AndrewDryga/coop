@@ -71,7 +71,7 @@ func TestPendingApprovalIsTheExactRequest(t *testing.T) {
 		"default project":               {input: Admission{}},
 		"fresh filtered":                {input: Admission{ProjectMode: filtered}},
 		"fresh offline":                 {input: Admission{ProjectMode: none}},
-		"fresh open":                    {input: Admission{ProjectMode: open}, want: "unrestricted internet access"},
+		"fresh open":                    {input: Admission{ProjectMode: open}, want: "unrestricted network access"},
 		"fresh open under --egress":     {input: Admission{ProjectMode: open, InvocationMode: filtered}},
 		"fresh open under COOP_EGRESS":  {input: Admission{ProjectMode: open, HostPreference: none}},
 		"fresh rules":                   {input: Admission{Requests: []egress.Rule{a}}, want: "are not approved yet"},

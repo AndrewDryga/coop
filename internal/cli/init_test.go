@@ -220,7 +220,7 @@ func TestInitWithoutTerminalAsksNothingAndNamesTheMissingStep(t *testing.T) {
 	if !strings.Contains(out, "✓ co:op project updated") {
 		t.Errorf("re-init did not report the update:\n%s", out)
 	}
-	for _, absent := range []string{"Setting up co:op for", "Internet access is filtered.", "Start working", "co:op project created"} {
+	for _, absent := range []string{"Setting up co:op for", "Network access is filtered.", "Start working", "co:op project created"} {
 		if strings.Contains(out, absent) {
 			t.Errorf("re-init repeated first-run output %q:\n%s", absent, out)
 		}

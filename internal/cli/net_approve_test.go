@@ -144,7 +144,7 @@ func TestApprovalReviewExplainsTheModeInHumanWords(t *testing.T) {
 			want: []string{"  - Filtered: only approved network traffic is allowed.\n  + Unrestricted: nothing is blocked.\n",
 				netOpenWarning + "\n", "NETWORK RULES (- removed)\n  - github.com:443 · TLS\n"}},
 		"offline": {before: filtered, after: &networkstate.Approval{Posture: egress.None},
-			want: []string{"  - Filtered: only approved network traffic is allowed.\n  + Offline: internet access is blocked.\n"}},
+			want: []string{"  - Filtered: only approved network traffic is allowed.\n  + Offline: network access is blocked.\n"}},
 		"open unchanged": {before: &networkstate.Approval{Posture: egress.Open}, after: &networkstate.Approval{Posture: egress.Open},
 			want:   []string{"NETWORK ACCESS\n  Unrestricted: nothing is blocked.\n", netOpenWarning},
 			absent: []string{"NETWORK RULES"}},

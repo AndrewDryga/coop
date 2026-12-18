@@ -100,8 +100,8 @@ func TestCurrentCheckAnswersForANewRun(t *testing.T) {
 			"  - to: {domain: \"docs.example.com\"}\n    protocol: tls\n    ports: [853]\n\nThen run:\n  coop approve\n"},
 		{"one agent", filtered, "api.anthropic.com", 443, "✓ api.anthropic.com:443 is allowed by Claude's provider access.\n"},
 		{"two agents", filtered, "platform.claude.com", 443, "✓ platform.claude.com:443 is allowed for Claude and Codex.\n  Their provider access is included automatically.\n"},
-		{"open", box.NetworkAccess{Mode: egress.Open}, "anything.example", 443, "✓ anything.example:443 is allowed — internet access is unrestricted.\n"},
-		{"offline", box.NetworkAccess{Mode: egress.None}, "api.anthropic.com", 443, "✗ api.anthropic.com:443 is blocked — internet access is disabled.\n"},
+		{"open", box.NetworkAccess{Mode: egress.Open}, "anything.example", 443, "✓ anything.example:443 is allowed — network access is unrestricted.\n"},
+		{"offline", box.NetworkAccess{Mode: egress.None}, "api.anthropic.com", 443, "✗ api.anthropic.com:443 is blocked — network access is disabled.\n"},
 		{"pending", box.NetworkAccess{Mode: egress.Filtered, Add: []egress.Rule{rule("new.example", 443)}, Pending: &networkstate.PendingApproval{Reason: "the network rules are not approved yet"}}, "api.anthropic.com", 443,
 			"✗ New runs need your approval\n  " + netPendingReview + "\n"},
 	}

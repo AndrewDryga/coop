@@ -261,9 +261,9 @@ func networkText(n NetworkLimit) string {
 		allowed = append(allowed, MarkdownText(count(n.Other, "other destination")))
 		more = true
 	}
-	text := "**Internet is filtered.**\n\nAllowed: " + allowed[0] + "."
+	text := "**Network access is filtered.**\n\nAllowed: " + allowed[0] + "."
 	if len(allowed) > 1 {
-		text = "**Internet is filtered.**\n\nAllowed:\n\n- " + strings.Join(allowed, "\n- ")
+		text = "**Network access is filtered.**\n\nAllowed:\n\n- " + strings.Join(allowed, "\n- ")
 	}
 	// One section: its parts are paragraphs, and a rule only sets sections apart (startNoticeText).
 	// "On the host" is said once: by the first command that needs it.

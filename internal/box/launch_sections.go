@@ -352,7 +352,7 @@ func (s *launchSections) offlineMCP(omitted []string) {
 	if !s.on || len(omitted) == 0 {
 		return
 	}
-	ui.Note("  MCP servers that need internet are left out: %s", strings.Join(omitted, ", "))
+	ui.Note("  MCP servers that need network access are left out: %s", strings.Join(omitted, ", "))
 }
 
 // openMCP says, under an open run's network section, which MCP servers keep their secrets outside

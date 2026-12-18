@@ -786,7 +786,7 @@ func TestOfflineRunKeepsTheDefaultMCPFilesTokensOut(t *testing.T) {
 // — from the run itself, not only from the section that renders the line.
 func TestOfflineLaunchNamesTheMCPServersItLeavesOut(t *testing.T) {
 	s := &launchSections{on: true}
-	if got := captureStderr(t, func() { s.offlineMCP([]string{"docs", "tickets"}) }); got != "  MCP servers that need internet are left out: docs, tickets\n" {
+	if got := captureStderr(t, func() { s.offlineMCP([]string{"docs", "tickets"}) }); got != "  MCP servers that need network access are left out: docs, tickets\n" {
 		t.Fatalf("offline narration = %q", got)
 	}
 	if got := captureStderr(t, func() { s.offlineMCP(nil) }); got != "" {
@@ -813,7 +813,7 @@ func TestOfflineLaunchNamesTheMCPServersItLeavesOut(t *testing.T) {
 			t.Fatalf("offline Run = %d, %v", code, err)
 		}
 	})
-	if !strings.Contains(out, "MCP servers that need internet are left out: docs, tickets") {
+	if !strings.Contains(out, "MCP servers that need network access are left out: docs, tickets") {
 		t.Fatalf("the offline launch did not name what it left out:\n%s", out)
 	}
 }

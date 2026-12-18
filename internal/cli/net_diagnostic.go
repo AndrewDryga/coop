@@ -444,9 +444,9 @@ func netCurrentCheck(access box.NetworkAccess, host string, port int, bundles ma
 	}
 	switch access.Mode {
 	case egress.Open:
-		return netCheckAnswer{Allowed: true, Verdict: target + " is allowed — internet access is unrestricted."}
+		return netCheckAnswer{Allowed: true, Verdict: target + " is allowed — network access is unrestricted."}
 	case egress.None:
-		return netCheckAnswer{Verdict: target + " is blocked — internet access is disabled."}
+		return netCheckAnswer{Verdict: target + " is blocked — network access is disabled."}
 	}
 	if access.Approval != nil && netRulesAllow(access.Approval.Envelope, host, port) {
 		return netCheckAnswer{Allowed: true, Verdict: target + " is allowed by an approved project rule."}

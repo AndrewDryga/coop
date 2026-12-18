@@ -4039,7 +4039,7 @@ func appendPublish(args []string, cfg *config.Config, spec RunSpec, free func(in
 	}
 	if cfg.Egress != "open" {
 		// A box with no network has nothing to bind; saying so is the whole answer.
-		ui.Warning("Project ports were not published", "This run has internet access turned off.", "")
+		ui.Warning("Project ports were not published", "This run has network access turned off.", "")
 		return args
 	}
 	// Run decides publication once (the agent's note reads the same plan); a caller that assembled

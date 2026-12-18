@@ -357,7 +357,7 @@ func validateDiagnosticDenial(d networkview.Denial, fingerprint string) error {
 // The codes themselves are the machine contract and never change. These
 // sentences are human copy and may.
 var diagnosticReasons = map[string]string{
-	"open":                                    "This run allowed unrestricted internet access.",
+	"open":                                    "This run allowed unrestricted network access.",
 	"rule_allowed":                            "Allowed by a rule this run started with.",
 	"unapproved_name":                         "This run had no approved rule for this destination.",
 	"apple_direct_secret_route_unsupported":   "Direct secret listeners require Docker. Apple Container cannot run them.",

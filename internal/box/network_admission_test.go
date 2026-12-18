@@ -112,7 +112,7 @@ func TestAdmitNetworkResolvesThePrecedenceLadder(t *testing.T) {
 		"repo widening is pending": {remembered: true, projectYAML: "box:\n  egress: open\n", want: "pending",
 			because: "the network mode changed to open since your last approval"},
 		"unapproved open is pending": {projectYAML: "box:\n  egress: open\n", want: "pending",
-			because: "unrestricted internet access is not approved yet"},
+			because: "unrestricted network access is not approved yet"},
 		// COOP_EGRESS yields to a remembered approval, so the rules are a real request to review.
 		"offline sets rules aside": {explicitEnv: "offline", projectYAML: projectRuleYAML, want: "none"},
 		"offline over an approval": {remembered: true, explicitEnv: "offline", want: "none"},

@@ -122,12 +122,12 @@ func TestStartNoticeText(t *testing.T) {
 		{
 			name:    "a short network list is named",
 			network: &NetworkLimit{Sites: []string{"proxy.golang.org", "sum.golang.org"}, Servers: []string{"emisar_admin"}},
-			want:    "**Internet is filtered.**\n\nAllowed:\n\n- the agent's provider\n- Sites: proxy\\.golang\\.org, sum\\.golang\\.org\n- MCP server: emisar\\_admin\n\n" + limits,
+			want:    "**Network access is filtered.**\n\nAllowed:\n\n- the agent's provider\n- Sites: proxy\\.golang\\.org, sum\\.golang\\.org\n- MCP server: emisar\\_admin\n\n" + limits,
 		},
 		{
 			name:    "a long network list names three and counts the rest",
 			network: &NetworkLimit{Sites: []string{"a.example", "b.example", "c.example", "d.example", "e.example"}, Servers: []string{"emisar", "immersive", "ryker", "blitz", "docs", "grafana"}, Other: 1},
-			want: "**Internet is filtered.**\n\nAllowed:\n\n- the agent's provider\n- Sites: a\\.example, b\\.example, c\\.example and 2 more\n- MCP servers: emisar, immersive, ryker and 3 more\n- 1 other destination\n\n" +
+			want: "**Network access is filtered.**\n\nAllowed:\n\n- the agent's provider\n- Sites: a\\.example, b\\.example, c\\.example and 2 more\n- MCP servers: emisar, immersive, ryker and 3 more\n- 1 other destination\n\n" +
 				"To see them all, run this on the host:\n\n```\ncoop net\n```\n\n" + strings.Replace(limits, "in this project, on the host", "in this project", 1),
 		},
 		{
@@ -144,7 +144,7 @@ func TestStartNoticeText(t *testing.T) {
 			problems: []Problem{grok},
 			want: "**Open the box's port in your browser**\n\n- Port 4000 → [localhost:43659](http://localhost:43659)\n\n---\n\n" +
 				"**Project services**\n\n- db → `postgresql://localhost:31372`\n\n---\n\n" +
-				"**Internet is filtered.**\n\nAllowed: the agent's provider.\n\n" + limits + "\n\n---\n\n" + grokText,
+				"**Network access is filtered.**\n\nAllowed: the agent's provider.\n\n" + limits + "\n\n---\n\n" + grokText,
 		},
 	} {
 		if got := startNoticeText(tc.ports, tc.services, tc.network, tc.problems); got != tc.want {
@@ -264,7 +264,7 @@ func TestThreadMessagesAreStructured(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"<p><strong>Internet is filtered.</strong></p>\n<p>Allowed: the agent's provider.</p>",
+		"<p><strong>Network access is filtered.</strong></p>\n<p>Allowed: the agent's provider.</p>",
 		"<pre><code>coop approve\n</code></pre>",
 		"<p>⚠ <strong>A title.</strong></p>\n<p>A detail.</p>\n<p>Run this on the host:</p>\n<pre><code>coop login grok@default\n</code></pre>",
 	} {

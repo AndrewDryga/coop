@@ -651,7 +651,7 @@ func netModeDescription(mode egress.Mode) string {
 	case egress.Open:
 		return "Unrestricted: nothing is blocked."
 	case egress.None:
-		return "Offline: internet access is blocked."
+		return "Offline: network access is blocked."
 	default:
 		return "Filtered: only approved network traffic is allowed."
 	}

@@ -31,14 +31,15 @@ An editor renders what co:op writes into a thread as Markdown. Write for that:
   last showed, and opens a message that follows agent text with a `---` rule. Do not write that rule yourself: an
   empty thread must not start with one.
 
-Wrong: `**Internet is filtered.** Allowed: the agent's provider.`
-Right: `**Internet is filtered.**`, a blank line, `Allowed: the agent's provider.`
+Wrong: `**Network access is filtered.** Allowed: the agent's provider.`
+Right: `**Network access is filtered.**`, a blank line, `Allowed: the agent's provider.`
 
 Errors too: Zed renders a thread error and an auth-required description as Markdown, so a sign-in error carries a
 code block. Only `LoadError::Other` (a `session/new` failure that is not auth) is plain text, where the fence shows
 literally and still reads.
 
 ## Changelog
+- 2026-12-18 — the start notice's title is "Network access is filtered." (task 2026-12-18-say-network-access-not-internet-access-in-the-cl).
 - 2026-11-05 — the owner saw rules between the network section's own parts ("To see them all", "To allow
   another site") and a closing "Open threads pick it up on their own": rules now only set sections apart, and the
   sentence is gone. Sweep: the network text was the only one ruling inside a section.

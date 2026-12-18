@@ -1,1 +1,1 @@
-✓ example.com:443 is allowed — internet access is unrestricted.
+✓ example.com:443 is allowed — network access is unrestricted.

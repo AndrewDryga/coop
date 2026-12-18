@@ -337,8 +337,8 @@ const acpLabelOptionRow = `  --label <text>         name this editor session (1 
 
 // networkModeRows explains the --egress values on the pages that start a plain box.
 const networkModeRows = `  filtered  allow only what approved network rules permit (default)
-  open      allow unrestricted internet access
-  offline   block internet access`
+  open      allow unrestricted network access
+  offline   block network access`
 
 // runHelp is `coop run`'s page. It is not in commandHelp: run's help check must stop where its box
 // command starts, so `coop run ls --help` runs ls --help. helpAsked, cmdRun and helpForPath honor
@@ -2229,7 +2229,7 @@ COOP SETS UP
     it to another agent or session.
   - Commit checks. co:op verifies formatting for the languages it detects or
     you choose.
-  - Project settings for sandboxed runs, including filtered internet access.
+  - Project settings for sandboxed runs, including filtered network access.
   - An optional starter Docker Compose file for project services.
 
 OPTIONS

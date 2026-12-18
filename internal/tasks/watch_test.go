@@ -297,7 +297,7 @@ func TestTaskWatchEdgeCaseRows(t *testing.T) {
 			mergedTask{Item: task, fork: "sweep-b", phase: ForkAssignmentWorking, agent: "codex", stoppedByYou: true, stopReason: "Codex cannot start because the box image is missing"}, "Stopped (1)",
 			[]string{"  ✕ " + title, "    0/3 · codex in fork sweep-b · the box image is missing", "    to resume, run: coop fork sweep-b --loop -d"}},
 		{"fork loop refused, reason recorded",
-			mergedTask{Item: task, fork: "sweep-b", phase: ForkAssignmentPaused, agent: "codex", stopReason: "unrestricted internet access is not approved yet",
+			mergedTask{Item: task, fork: "sweep-b", phase: ForkAssignmentPaused, agent: "codex", stopReason: "unrestricted network access is not approved yet",
 				approve: "cd /work/app-forks/sweep-b && coop approve", resume: "cd /work/app && coop fork sweep-b --loop -d"}, "Stopped (1)",
 			[]string{"  ✕ " + title, "    0/3 · codex in fork sweep-b · network access not approved",
 				"    to fix, run: cd /work/app-forks/sweep-b && coop approve, then cd /work/app && coop fork sweep-b --loop -d"}},

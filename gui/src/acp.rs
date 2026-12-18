@@ -1769,7 +1769,7 @@ impl Thread {
                                 // coop marks what it says itself. That a session's network is
                                 // filtered is on the Network page and is not repeated here.
                                 if update.get("messageId").and_then(Value::as_str).is_some_and(|id| id.starts_with("coop-notice-")) {
-                                    if !text.trim_start().starts_with("**Internet is filtered.**") {
+                                    if !text.trim_start().starts_with("**Network access is filtered.**") {
                                         let mut kept = locked(&self.items);
                                         let items = Arc::make_mut(&mut kept);
                                         let said = said_again(items.last(), text.trim());

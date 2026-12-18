@@ -153,7 +153,7 @@ several minutes. co:op verifies the kernel digest and the client and init images
 Run `coop doctor` to check the installation. In a co:op source checkout,
 `make apple-runtime-e2e` runs the service, lifecycle, filesystem, SSH, task and
 client probes in real VMs. It needs the managed images from setup. The probes
-use temporary projects and test keys. They need internet access to fetch images and
+use temporary projects and test keys. They reach the internet to fetch images and
 check HTTPS, and make no calls to language models. For a report that fails on unexpected
 skips, run `COOP_RUNTIME=container make live-qualification OUT=/tmp/coop-apple-check`.
 
@@ -470,7 +470,7 @@ the real token. Such a server works only through its streamable HTTP URL.
 ### Offline runs
 
 An offline box can't reach remote MCP servers, so co:op removes them from its MCP configuration.
-The launch reports: "MCP servers that need internet are left out: …". Local command servers remain
+The launch reports: "MCP servers that need network access are left out: …". Local command servers remain
 available, and the token variables stay outside the box, as in a filtered run. An offline remote
 session's editor adapter also receives only the local servers.
 
@@ -849,7 +849,7 @@ co:op refuses each request below with the message shown. For a rule in `.agent/p
 | `--allow-domain` or `--egress-rules` with `--egress open` or `--egress offline` | `Cannot combine "--egress offline" and "--allow-domain" in "coop run"` · `--allow-domain only adds to filtered access. Use --egress filtered, or leave out --allow-domain.` (exit 2) |
 | `--allow-domain` or `--egress-rules` on a run that `COOP_EGRESS`, the project or its approval makes open or offline | `<Agent> cannot start because --allow-domain only adds to filtered access, and COOP_EGRESS=offline makes this run offline` · `Use --egress filtered, or leave out --allow-domain.` |
 | a rules file that is a bare list, or nests its rules under `box:` | `--egress-rules takes a file that lists its rules under one top-level egress_rules key, like this:`, then a rules file to copy |
-| `open`, in a project with no approval yet | `<Agent> cannot start because unrestricted internet access is not approved yet` · `Review it: coop approve` |
+| `open`, in a project with no approval yet | `<Agent> cannot start because unrestricted network access is not approved yet` · `Review it: coop approve` |
 | an approved Compose service whose definition changed | `<Agent> cannot start because the Compose service "db" changed since it was approved` · `Review it: coop approve` |
 | an approved project directory replaced by another at the same path | `<Agent> cannot start because the project directory at <path> was replaced since it was approved` · `Review it: coop approve` |
 | an approved project whose marker was deleted, as by `git clean -x` | `<Agent> cannot start because this project's network approval marker is gone, as after git clean -x` · `Review it: coop approve` |

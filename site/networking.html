@@ -293,7 +293,7 @@ several minutes. co:op verifies the kernel digest and the client and init images
 Run <code>coop doctor</code> to check the installation. In a co:op source checkout,
 <code>make apple-runtime-e2e</code> runs the service, lifecycle, filesystem, SSH, task and
 client probes in real VMs. It needs the managed images from setup. The probes
-use temporary projects and test keys. They need internet access to fetch images and
+use temporary projects and test keys. They reach the internet to fetch images and
 check HTTPS, and make no calls to language models. For a report that fails on unexpected
 skips, run <code>COOP_RUNTIME=container make live-qualification OUT=/tmp/coop-apple-check</code>.</p>
 <p>Each box boots its own VM. Before the entry point runs, co:op installs the filesystem policy,
@@ -670,7 +670,7 @@ networking, the request carries only the fake value, so authentication fails wit
 the real token. Such a server works only through its streamable HTTP URL.</p>
 <h3 id="offline-runs">Offline runs</h3>
 <p>An offline box can&#39;t reach remote MCP servers, so co:op removes them from its MCP configuration.
-The launch reports: &#34;MCP servers that need internet are left out: …&#34;. Local command servers remain
+The launch reports: &#34;MCP servers that need network access are left out: …&#34;. Local command servers remain
 available, and the token variables stay outside the box, as in a filtered run. An offline remote
 session&#39;s editor adapter also receives only the local servers.</p>
 <h3 id="open-runs">Open runs</h3>
@@ -1072,7 +1072,7 @@ another tag or a container still uses it, and a run on the same files says why i
 </tr>
 <tr>
 <td><code>open</code>, in a project with no approval yet</td>
-<td><code>&lt;Agent&gt; cannot start because unrestricted internet access is not approved yet</code> · <code>Review it: coop approve</code></td>
+<td><code>&lt;Agent&gt; cannot start because unrestricted network access is not approved yet</code> · <code>Review it: coop approve</code></td>
 </tr>
 <tr>
 <td>an approved Compose service whose definition changed</td>

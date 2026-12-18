@@ -534,7 +534,7 @@ func netModeExplanation(mode egress.Mode, source string) string {
 		}
 		return "By default, new runs reach only " + reach + "."
 	}
-	state := "new runs have unrestricted internet access."
+	state := "new runs have unrestricted network access."
 	if mode == egress.None {
 		state = "new runs are offline: an agent cannot reach its provider."
 	}

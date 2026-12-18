@@ -204,7 +204,7 @@ func changedProjectMode(mode egress.Mode, host *egress.Mode) *PendingApproval {
 const (
 	rulesNotApproved = "the network rules are not approved yet"
 	rulesChanged     = "the network rules changed since your last approval"
-	openNotApproved  = "unrestricted internet access is not approved yet"
+	openNotApproved  = "unrestricted network access is not approved yet"
 	servicesChanged  = "the Compose services changed since your last approval"
 	modeChangedTo    = "the network mode changed to "
 	sinceApproval    = " since your last approval"

@@ -33,6 +33,7 @@ define it where a page first uses it, and use it the same way after that.
 | worker (the agent on one task, or a remote session's machine) | used without saying which |
 | fork; isolated fork | clone (except to define a fork), worktree |
 | filtered, open, offline (network modes) | restricted, sandboxed network |
+| network access (the setting; the open mode allows unrestricted network access) | internet access (its rules also reach private addresses, subnets and project services); "the internet" stays where a sentence means the public internet |
 | final record (of a run's network); network report (what `coop net inspect` prints) | receipt |
 | fake value | decoy, stand-in, placeholder token |
 | Git-ignored | gitignored, untracked (a different thing) |
@@ -80,6 +81,10 @@ client image) and four notations for a target.
   sentence that starts with lower-case "coop <verb>"; a line opts out with `// name:` and why.
 
 ## Changelog
+- 2026-12-18 — added "network access" for the setting (task 2026-12-18-say-network-access-not-internet-access-in-the-cl). Swept internal/, docs and gui/src:
+  14 producer lines and their tests, transcripts, docs and the app's demo fixture now say network
+  access; "the internet" stays where it means the public internet (a private network's missing
+  route, an open box connecting directly, fetching images).
 - 2026-12-18 — the CLI and the docs write co:op (task
   2026-12-18-write-co-op-instead-of-coop-in-the-coop-cli-s-ow). Converted 1,346 "Coop" in Go
   string literals (internal/, cmd/, tools/, root tests), the approved CLI transcripts, templates,

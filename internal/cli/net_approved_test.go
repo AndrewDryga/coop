@@ -91,11 +91,11 @@ func TestNetPostureShowsAWideningToOpen(t *testing.T) {
 	widening := box.NetworkAccess{Mode: egress.Filtered, Source: box.AccessFromApproval,
 		Approval:      &networkstate.Approval{Posture: egress.Filtered, Envelope: []egress.Rule{netApprovedRule("github.com")}},
 		RequestedMode: egress.Open, Remove: []egress.Rule{netApprovedRule("github.com")},
-		Pending: &networkstate.PendingApproval{Cause: "Unrestricted internet access is not approved yet."}}
+		Pending: &networkstate.PendingApproval{Cause: "Unrestricted network access is not approved yet."}}
 	var b bytes.Buffer
 	writeNetAccess(&b, ui.Palette{}, widening, nil, nil)
 	want := "⚠ New runs need your approval\n\n" +
-		"      Unrestricted internet access is not approved yet.\n\n" +
+		"      Unrestricted network access is not approved yet.\n\n" +
 		"  - Filtered: only approved network traffic is allowed.\n" +
 		"  + Unrestricted: nothing is blocked.\n" +
 		"  " + netOpenWarning + "\n\n" +
@@ -161,7 +161,7 @@ func TestNetPostureWarnsWhenCOOPEgressWidensTheProject(t *testing.T) {
 	access := box.NetworkAccess{Mode: egress.Open, Source: box.AccessFromHost, Widening: notice, RequestedMode: egress.None}
 	var b bytes.Buffer
 	writeNetAccess(&b, ui.Palette{}, access, nil, nil)
-	want := "As COOP_EGRESS sets, new runs have unrestricted internet access.\n" +
+	want := "As COOP_EGRESS sets, new runs have unrestricted network access.\n" +
 		"⚠ " + notice + "\n\n" +
 		"For more details see:\n  coop help net\n"
 	if b.String() != want {
