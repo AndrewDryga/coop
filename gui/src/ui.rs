@@ -13864,6 +13864,8 @@ impl Shell {
                         d.child(
                             icon_button("nav-list", "sidebar", if self.wide_diff { "Shows the list  ⌘\\" } else { "Hides the list  ⌘\\" })
                                 .ml(px(8.))
+                                // Pressed in while the list is hidden, so the button shows which way it is.
+                                .when(self.wide_diff, |d| d.bg(theme::wash_selected()).border_1().border_color(theme::white(0.22)))
                                 .on_click(cx.listener(|this, _, _, cx| this.toggle_list(cx))),
                         )
                     }),

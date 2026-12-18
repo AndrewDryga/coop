@@ -2135,8 +2135,18 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     send(cx, Vec::new());
     click(cx, 1408., 90.);
     check("the fork menu opens beside Run checks", window.update(cx, |s, _, _| s.run_menu == Some("merge-more")).unwrap_or(false));
-    // Merge comes first on an unchecked fork. Discard follows the divider.
-    click(cx, 1320., 166.);
+    // The menu lists every fork action, whether it can run now or not; Discard follows the divider.
+    let rows = ["fork menu checks", "fork menu editor", "fork menu discard"];
+    for row in rows {
+        let _ = crate::controls::take_place(row);
+    }
+    send(cx, Vec::new());
+    let drawn: Vec<_> = rows.iter().map(|row| crate::controls::take_place(row)).collect();
+    check("the fork menu lists Run checks, Open in editor and Discard fork", drawn.iter().all(Option::is_some));
+    match drawn[2].map(|b| b.center()) {
+        Some(at) => click(cx, f32::from(at.x), f32::from(at.y)),
+        None => println!("      fork menu discard was not drawn"),
+    }
     send(cx, Vec::new());
     snap(cx, "discard-confirm");
     check(

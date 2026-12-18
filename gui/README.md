@@ -1103,6 +1103,13 @@ does not name it back is not read, nor is one whose object or ref store links el
   on **Build box** because builds use ordinary networking. **View build** and the
   **Box build** tab both show progress in the bottom terminal.
 - **Stop**, on a running fork, runs `coop fork stop <name>`. The fork's work and its task stay.
+  While the loop runs it is the header's main button, and **Stop loop** sits in the arrow menu.
+- The arrow menu beside a fork's main button lists every fork action: **Run checks**,
+  **Create pull request…**, **Open in editor**, **Stop loop** or **Restart loop**, then **Discard
+  fork…**. One that cannot run now is dimmed and says why on hover. The fork, branch, worktree and
+  commit headers keep the main button on the title's row, at one height, with one place left of it
+  for a second, plain button. The list button beside the page title looks pressed in while the
+  list is hidden.
 - **Open in editor**, on a fork, runs `coop fork open <name>`. **Open**, on a file in a diff,
   starts your editor on that file at its first changed line. The editor is chosen the way coop
   chooses one: `COOP_EDITOR` (the environment or coop.conf), then your global Git `core.editor`,

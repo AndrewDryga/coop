@@ -3111,23 +3111,27 @@ pub(super) fn branch_label(branch: &str, cx: &gpui::App) -> Div {
 }
 
 // Let the actions take their own row before they cover a project name or status.
+/// Row 1 of every detail header, the same for a fork, a branch, a worktree, a commit and a pull
+/// request: the icon box, the title and the actions. The actions sit at the icon box's height
+/// whatever the title's lines, so the main button is in one place for every kind. Row 2, the facts,
+/// and row 3, the tabs or a section title, follow it in the caller.
 pub(super) fn review_heading(glyph: impl IntoElement, title: Div, actions: impl Into<Option<Div>>) -> Div {
     div()
         .flex()
         .flex_wrap()
-        .items_center()
-        .gap(px(12.))
+        .items_start()
+        .gap(px(theme::SPACE_12))
         .child(
             div()
                 .flex()
                 .flex_grow(1.)
                 .flex_basis(px(265.))
                 .min_w_0()
-                .items_center()
-                .gap(px(12.))
+                .items_start()
+                .gap(px(theme::SPACE_12))
                 .child(
                     div()
-                        .size(px(36.))
+                        .size(px(HEADING_ROW))
                         .flex_none()
                         .flex()
                         .items_center()
@@ -3136,9 +3140,23 @@ pub(super) fn review_heading(glyph: impl IntoElement, title: Div, actions: impl 
                         .bg(theme::white(0.06))
                         .child(glyph),
                 )
-                .child(title),
+                .child(div().flex_1().min_w_0().min_h(px(HEADING_ROW)).flex().items_center().child(title)),
         )
-        .when_some(actions.into(), |d, actions| d.child(actions.ml_auto().max_w_full().flex_wrap()))
+        .when_some(actions.into(), |d, actions| {
+            d.child(div().ml_auto().max_w_full().min_h(px(HEADING_ROW)).flex().items_center().child(actions.flex_wrap()))
+        })
+}
+
+/// The height of a detail header's first row: its icon box, and the line its actions sit on.
+const HEADING_ROW: f32 = 36.;
+
+/// The width a detail header keeps for its second, neutral button left of the main one (a preview's
+/// Start, Open or Stop), so a change of its label does not move the buttons beside it.
+pub(super) const SECOND_PLACE: f32 = 116.;
+
+/// The second, neutral button of a detail header in its place.
+pub(super) fn second_place(button: impl IntoElement) -> Div {
+    div().flex_none().min_w(px(SECOND_PLACE)).flex().justify_end().child(button)
 }
 
 pub(super) fn destination_title(
@@ -3332,15 +3350,10 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
         .flex_none()
         .items_center()
         .gap(px(8.))
-        .when(f.detached, |d| {
-            // coop fork stop keeps the fork's work and its task.
-            let (project, name) = (project.name.clone(), f.name.clone());
-            d.child(button("fork-stop", "Stop", false).tooltip(tip("Stops the fork's loop. Its work and its task are kept.")).on_click(cx.listener(move |this, _, _, cx| this.stop_fork(&project, &name, cx))))
-        })
         .children(checkout)
-        // The fork's own preview, a neutral button left of the main one: its dev server, started
-        // from the fork's folder.
-        .when(project.dev_server, |d| d.child(super::preview::control(shell, w, project, Some(&f.name), cx)))
+        // The second place: the fork's own preview, a neutral button left of the main one: its dev
+        // server, started from the fork's folder.
+        .when(project.dev_server, |d| d.child(second_place(super::preview::control(shell, w, project, Some(&f.name), cx))))
         .when(shell.pr_watches.fork.as_ref().is_some_and(|w| w.failed), |d| {
             d.child(icon_button("pr-retry", "alert", "Couldn’t check for PR updates. Click to retry.").on_click(cx.listener(
                 |this, _, _, cx| {
@@ -3357,24 +3370,52 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                     && (destination.is_none() || (broken && ahead) || (reopen && recovery.is_some()));
                 let merge = can_merge && (!direct || destination.is_some());
                 let runnable = !busy && !f.running && review.as_ref().is_some_and(|r| r.failed.is_empty() && !r.commits.is_empty());
-                let checks = (can_merge && !direct && destination.is_some()) || (fix_face && runnable);
                 let retry = (can_merge && standing == "Checks failed") || (fix_face && !busy && !f.running && !f.detached);
+                // Every action that applies is listed; one that cannot run now says why on hover.
+                let checks_why = if busy {
+                    Some("Another command is running. Wait for it to finish.")
+                } else if f.running {
+                    Some("The fork's agent is at work. Wait for it to stop.")
+                } else if !runnable {
+                    Some("Still reading the fork, or it has no commits.")
+                } else {
+                    None
+                };
+                let pr_label = if ahead { "Push commits…" } else if reopen { "Reopen PR…" } else { "Create pull request…" };
+                let pr_why = if shell.mode != Mode::Live {
+                    Some("The simulated projects cannot publish.".to_string())
+                } else if let Some(why) = held("publish") {
+                    Some(why)
+                } else if !publish {
+                    Some("The fork already has a pull request.".to_string())
+                } else {
+                    None
+                };
+                let (editor_project, editor_name) = (project.name.clone(), f.name.clone());
                 super::tasks::menu_card("menu-merge", theme::MENU_PICKER, cx)
                     .when_some(cleanup, |d, pr| d.child(github_row(pr, cx)))
-                    .when(checks, |d| {
-                        d.child(menu_row("merge-checks", None, "Run checks".into(), None, false).on_click(cx.listener(|this, _, _, cx| {
-                            this.run_menu = None;
-                            this.start_op(OpKind::Checks, cx)
-                        })))
+                    .child(placed(
+                        match checks_why {
+                            Some(why) => disabled_menu_row("merge-checks", "Run checks", why),
+                            None => menu_row("merge-checks", None, "Run checks".into(), None, false).on_click(cx.listener(|this, _, _, cx| {
+                                this.run_menu = None;
+                                this.start_op(OpKind::Checks, cx)
+                            })),
+                        },
+                        "fork menu checks",
+                    ))
+                    .child(match pr_why {
+                        Some(why) => disabled_menu_row("fork-pr", pr_label, why),
+                        None => {
+                            let source = source.clone();
+                            menu_row("fork-pr", None, pr_label.into(), None, false)
+                                .on_click(cx.listener(move |this, _, _, cx| this.preview_pr(source.clone(), cx)))
+                        }
                     })
-                    .when(publish, |d| {
-                        let source = source.clone();
-                        let label = if ahead { "Push commits…" } else if reopen { "Reopen PR…" } else { "Create pull request…" };
-                        d.child(
-                            menu_row("fork-pr", None, label.into(), None, false)
-                                .on_click(cx.listener(move |this, _, _, cx| this.preview_pr(source.clone(), cx))),
-                        )
-                    })
+                    .child(placed(menu_row("fork-editor", None, "Open in editor".into(), None, false), "fork menu editor").on_click(cx.listener(move |this, _, _, cx| {
+                        this.run_menu = None;
+                        this.open_fork_in_editor(&editor_project, &editor_name, cx)
+                    })))
                     .when(merge, |d| {
                         let label = if destination.is_some() { "Merge locally…" } else { "Merge…" };
                         d.child(
@@ -3383,12 +3424,28 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                                 .on_click(cx.listener(|this, _, _, cx| confirm_merge(this, cx))),
                         )
                     })
-                    .when(retry, |d| {
-                        d.child(menu_row("fork-restart", None, "Restart loop".into(), None, false).on_click(cx.listener(restart.clone())))
+                    .child(if f.detached {
+                        // coop fork stop keeps the fork's work and its task.
+                        let (project, name) = (project.name.clone(), f.name.clone());
+                        menu_row("fork-stop-row", None, "Stop loop".into(), None, false).on_click(cx.listener(move |this, _, _, cx| {
+                            this.run_menu = None;
+                            this.stop_fork(&project, &name, cx)
+                        }))
+                    } else if retry {
+                        menu_row("fork-restart", None, "Restart loop".into(), None, false).on_click(cx.listener(restart.clone()))
+                    } else {
+                        let why = if busy {
+                            "Wait for the current command to finish."
+                        } else if f.running {
+                            "The fork's agent is at work. Wait for it to stop."
+                        } else {
+                            "The loop restarts after it failed or the checks failed."
+                        };
+                        disabled_menu_row("fork-restart", "Restart loop", why)
                     })
                     .when(cleanup.is_none(), |d| {
-                        d.when(checks || publish || merge || retry, |d| d.child(div().my(px(4.)).h(px(1.)).flex_none().bg(theme::rule())))
-                            .child(removal_row("fork-discard", "Discard fork…", discard_hold, cx))
+                        d.child(div().my(px(4.)).h(px(1.)).flex_none().bg(theme::rule()))
+                            .child(placed(removal_row("fork-discard", "Discard fork…", discard_hold, cx), "fork menu discard"))
                     })
             });
             // While a confirm card asks below, the header's button waits, so one button decides.
@@ -3433,6 +3490,15 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                     };
                     (pull.gap(px(4.)).child(count), why.is_none())
                 }
+            } else if f.detached {
+                // While the loop runs, stopping it is the one thing to do, so the split does not move.
+                let (project, name) = (project.name.clone(), f.name.clone());
+                (
+                    button("fork-stop", "Stop", false)
+                        .tooltip(tip("Stops the fork's loop. Its work and its task are kept."))
+                        .on_click(cx.listener(move |this, _, _, cx| this.stop_fork(&project, &name, cx))),
+                    false,
+                )
             } else if cleanup.is_some() {
                 (delete_locally(discard_hold, cx), false)
             } else if let Some((id, label, hint)) = recovery {
@@ -3473,7 +3539,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
     let mut first = true;
     let mut part = |d: Div| {
         let separator = !std::mem::take(&mut first);
-        d.when(separator && !compact, |d| d.child(dot_sep()))
+        d.when(separator, |d| d.child(dot_sep()))
     };
     let (beside, underneath) = if below { (None, Some(actions)) } else { (Some(actions), None) };
     let header = div()
@@ -3537,7 +3603,9 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                         .when(f.blocked > 0, |d| d.child(status(format!("{} blocked", f.blocked), theme::attention())))
                 })
                 .when_some(f.request_label(), |d, label| part(d).child(label))
-                .when_some(f.updated_at.filter(|_| destination.is_none()), |d, at| {
+                // The least important fact, which the list's row also shows, gives way on a narrow page
+                // before the line wraps.
+                .when_some(f.updated_at.filter(|_| destination.is_none() && !compact), |d, at| {
                     part(d).child(ago_after("fork-updated", "updated", at).flex_none())
                 })
                 .when_some(underneath, |d, a| d.child(a.ml_auto().max_w_full().flex_wrap())),
@@ -4392,27 +4460,23 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
                 .flex_1()
                 .min_w_0()
                 .flex()
-                .flex_col()
+                .items_end()
+                .gap(px(10.))
+                .when(failure.is_some(), |d| d.flex_wrap().gap_y(px(2.)))
                 .child(
-                    div()
-                        .flex()
-                        .items_end()
-                        .gap(px(10.))
-                        .when(failure.is_some(), |d| d.flex_wrap().gap_y(px(2.)))
-                        .child(
-                            header_text(div(), DISPLAY, 18., FontWeight::SEMIBOLD, cx)
-                                .min_w_0()
-                                .max_w(px(280.))
-                                .text_color(theme::text())
-                                .clipped(project.name.clone()),
-                        )
-                        .child(branch_label(&b.name, cx).text_color(theme::body()))
-                        .children(indicator.map(|d| header_text(d, theme::SANS, 12., FontWeight::SEMIBOLD, cx))),
+                    header_text(div(), DISPLAY, 18., FontWeight::SEMIBOLD, cx)
+                        .min_w_0()
+                        .max_w(px(280.))
+                        .text_color(theme::text())
+                        .clipped(project.name.clone()),
                 )
-                .child(div().text_size(px(12.5)).text_color(theme::muted()).clipped(branch_summary(w, project, b))),
+                .child(branch_label(&b.name, cx).text_color(theme::body()))
+                .children(indicator.map(|d| header_text(d, theme::SANS, 12., FontWeight::SEMIBOLD, cx))),
             beside,
         )
     };
+    // Row 2, the facts, under the title as on a fork and a commit.
+    let facts = (!worktree).then(|| div().text_size(px(12.5)).text_color(theme::muted()).clipped(branch_summary(w, project, b)));
     // Once everything is pushed, compare the worktree to the default branch.
     let commits = if b.ahead.is_empty() { project.worktree.as_ref().map_or(&[][..], |w| w.missing.as_slice()) } else { &b.ahead };
     let total = commits.len();
@@ -4425,6 +4489,7 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
         .flex_col()
         .gap(px(10.))
         .child(heading)
+        .children(facts)
         .children(notice)
         .children(merged_note)
         .when(total > 0 || underneath.is_some(), |d| {
@@ -4831,18 +4896,20 @@ fn commit_detail(shell: &Shell, w: &World, project: &str, sha: &str, cx: &mut Co
                             .child(project_branch(&from, branch, cx)),
                     )
                 })
-                .child(
-                    div()
-                        .flex()
-                        .items_start()
-                        .gap(px(12.))
-                        .child(title.flex_1().min_w_0())
-                        .children(w.project(project).and_then(|p| uncommit::header_button(shell, p, sha, cx)))
-                        .children(undo::header_button(w, project, sha, cx)),
-                )
+                .child({
+                    // The main place holds Uncommit (the newest commit not pushed) or Undo this change… (a shipped one).
+                    let main: Vec<_> = w
+                        .project(project)
+                        .and_then(|p| uncommit::header_button(shell, p, sha, cx))
+                        .into_iter()
+                        .chain(undo::header_button(w, project, sha, cx))
+                        .collect();
+                    let actions = (!main.is_empty()).then(|| div().flex().flex_none().items_center().gap(px(theme::SPACE_8)).children(main));
+                    review_heading(icon("commit", 18., theme::text()), title.min_w_0(), actions)
+                })
+                .child(div().flex().flex_wrap().items_center().gap_x(px(16.)).gap_y(px(4.)).child(identity).child(details))
                 .children(undo::card(shell, w, project, sha, cx))
-                .children(message)
-                .child(div().flex().flex_wrap().items_center().gap_x(px(16.)).gap_y(px(4.)).child(identity).child(details)),
+                .children(message),
         )
         .child(well().when(shell.diff.is_some(), |d| d.child(review_bar(shell, w, cx))).child(body))
 }
