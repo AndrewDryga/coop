@@ -15856,15 +15856,15 @@ pub fn notice(tone: Tone, title: impl Into<SharedString>, detail: impl Into<Shar
 const CONFIRM_WORDS: f32 = 240.;
 
 /// The one way a page asks before an action: the question, what the action does or loses, then
-/// Cancel and the button that acts, last. `Tone::Fail` tints it red for an action that destroys
-/// work, `Tone::Warn` in the waits-for-you color, as a merge's; `Tone::Info` draws it neutral. The
-/// caller focuses Cancel on a red card (`Shell::confirm_focus`), so Return there never destroys
+/// Cancel and the button that acts, last. `Tone::Fail` is for an action that destroys work: the
+/// card stays neutral and its red button is the only red (owner, 2026-12-18). `Tone::Warn` tints
+/// it in the waits-for-you color, as a merge's; `Tone::Info` draws it neutral. The caller focuses
+/// Cancel on a card that destroys work (`Shell::confirm_focus`), so Return there never destroys
 /// anything; a card that loses nothing focuses the button that acts.
 pub fn confirm_card(tone: Tone, question: impl Into<SharedString>, detail: Div, cancel: Stateful<Div>, act: Stateful<Div>) -> Div {
     let (bg, border) = match tone {
-        Tone::Fail => (theme::tint_bg(theme::danger()), theme::tint_border(theme::danger())),
         Tone::Warn => (theme::tint_bg(theme::attention()), theme::tint_border(theme::attention())),
-        Tone::Info => (theme::raised(), theme::ring()),
+        Tone::Fail | Tone::Info => (theme::raised(), theme::ring()),
     };
     // It fades in as it opens, so the buttons it moves under the pointer do not jump. Its question
     // tells one card from another.

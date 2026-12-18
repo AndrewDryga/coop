@@ -14,7 +14,7 @@ Pick the confirmation by what the action loses, not by the page it is on:
 1. **Destroys work or is hard to get back** (discard a fork, delete locally, remove a worktree,
    delete a task or several picked tasks, discard files, a typed draft): `confirm_card(Tone::Fail, question,
    detail, cancel, act)` from `gui/src/ui.rs`. The question, what is lost, Cancel, and the
-   `danger_button` last. Cancel carries `.track_focus(&shell.confirm_focus)`, so the card takes the
+   `danger_button` last, the only red: the card itself stays neutral. Cancel carries `.track_focus(&shell.confirm_focus)`, so the card takes the
    keyboard on Cancel and Return never destroys anything.
 2. **Interrupts running work and loses nothing** (stop an agent, a box or a loop, kill a box): a second press
    on the same control within 6 seconds, through `Shell::arm` (it draws the control again the
@@ -65,3 +65,5 @@ tab × needs a second press. Review catches a new action placed in the wrong tie
   set is still exactly the highlighted files on the same snapshot, and another selection closes
   the question. `confirm_questions_use_the_shared_card` now reads `checkout/selection.rs`. Nothing
   is left on a hand-built question.
+- 2026-12-18 — owner feedback: a destructive card is neutral (raised surface, subtle border); its
+  red button is the only red. Changed in `confirm_card`, so every `Tone::Fail` question follows.
