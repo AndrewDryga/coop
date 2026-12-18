@@ -3891,7 +3891,7 @@ fn fork_commits(shell: &Shell, project: &Project, fork: &Fork, r: &ForkReview, c
             r.commits.iter().take(shown).enumerate().map(|(i, (sha, title))| {
                 let dir = if fork.isolated { fork.path.clone() } else { project.path.clone() };
                 let id = sha.clone();
-                commit_row(shell, i, sha, title, None, shell.actions.commit(project, sha), cx)
+                commit_row(shell, i, sha, title, None, (None, None), shell.actions.commit(project, sha), cx)
                     .on_click(cx.listener(move |this, _, _, cx| this.inspect_commit(dir.clone(), id.clone(), cx)))
             }),
         );
@@ -3990,15 +3990,28 @@ fn commit_list(shell: &Shell, key: &'static str, rows: impl Iterator<Item = Stat
     )
 }
 
+/// A row of a commit list in the detail pane: the fork's commits, or a branch's. `known` is what
+/// the project's history says of the commit (the task it closed and its size), when it has it.
 fn commit_row(
     shell: &Shell,
     i: usize,
     sha: &str,
     subject: &str,
     metadata: Option<(&Project, &Ahead)>,
+    known: (Option<String>, Option<(u32, u32)>),
     summary: Option<actions::Target>,
     cx: &Context<Shell>,
 ) -> Stateful<Div> {
+    let facts = CommitFacts {
+        subject: subject.to_owned(),
+        sha: sha.to_owned(),
+        time: metadata.map(|(p, c)| uncommit::time(shell, p, c, false, cx).into_any_element()),
+        size: known.1,
+        signed: metadata.filter(|(p, _)| p.branch.as_ref().is_some_and(Branch::signs)).map(|(_, c)| c.signed),
+        task: known.0,
+        project: None,
+        actions: summary.map(|s| actions::badge(shell, ("row-actions", i), s, true, cx).into_any_element()),
+    };
     action(("ahead", i))
         .group("commit-row")
         .flex_none()
@@ -4006,20 +4019,16 @@ fn commit_row(
         .px(px(14.))
         .flex()
         .items_center()
-        .gap(px(12.))
         .when(i > 0, |d| d.border_t_1().border_color(theme::rule()))
         .hover(|s| s.bg(theme::white(0.03)))
-        .when_some(metadata.filter(|(p, _)| p.branch.as_ref().is_some_and(Branch::signs)), |d, (_, c)| {
-            d.child(div().w(px(78.)).flex_none().child(if c.signed {
-                status("Signed", theme::success())
-            } else {
-                status("Unsigned", theme::attention())
-            }))
-        })
-        .child(short_id(sha, 8).flex_none().text_color(theme::muted()))
-        .child(div().flex_1().min_w_0().text_color(theme::text()).clipped(subject.to_owned()))
-        .when_some(summary, |d, s| d.child(actions::badge(shell, ("row-actions", i), s, true, cx)))
-        .when_some(metadata, |d, (p, c)| d.child(uncommit::time(shell, p, c, false, cx)))
+        .child(commit_line(format!("ahead-{i}"), facts, Density::Detail, false))
+}
+
+/// What a project's history says of one of its commits: the title of the task it closed, and its size.
+fn commit_known(w: &World, project: &Project, sha: &str) -> (Option<String>, Option<(u32, u32)>) {
+    let Some(c) = w.commit(&project.name, sha) else { return (None, None) };
+    let task = (!c.task.is_empty()).then(|| project.find_task(&c.task).map_or(c.task.clone(), |t| t.title.clone()));
+    (task, Some((c.added, c.removed)))
 }
 
 fn branch_summary(w: &World, project: &Project, b: &Branch) -> String {
@@ -4394,7 +4403,7 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
             listed.iter().enumerate().map(|(i, c)| {
                 let summary = shell.actions.commit(project, &c.sha);
                 let (name, sha) = (project.name.clone(), c.sha.clone());
-                commit_row(shell, i, &c.sha, &c.subject, Some((project, c)), summary, cx)
+                commit_row(shell, i, &c.sha, &c.subject, Some((project, c)), commit_known(w, project, &c.sha), summary, cx)
                     .on_click(cx.listener(move |this, _, _, cx| this.open_commit(&name, &sha, cx)))
             }),
         )
@@ -4404,6 +4413,150 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
 
 fn commit_metadata() -> Div {
     div().flex().items_center().gap(px(6.)).text_size(px(12.)).line_height(px(18.)).text_color(theme::muted())
+}
+
+/// Where a commit row is drawn: in the Review list (`List`, or `Nested` under its branch, set in
+/// so its subject starts where the names above it start) or in a commit list of the detail pane.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Density {
+    List,
+    Nested,
+    Detail,
+}
+
+/// What one commit row shows. `signed` is set only for a person who signs commits; `task` is the
+/// title of the task the commit closed; `project` names it where the list mixes projects.
+#[derive(Default)]
+pub(super) struct CommitFacts {
+    pub subject: String,
+    pub sha: String,
+    pub time: Option<AnyElement>,
+    pub size: Option<(u32, u32)>,
+    pub signed: Option<bool>,
+    pub task: Option<String>,
+    pub project: Option<String>,
+    pub actions: Option<AnyElement>,
+}
+
+/// More commits are coming: a commit row's parts and colors where the next one will be, its text
+/// changing and its size squares gray, so the end of what is read so far does not look like the
+/// end of the history.
+fn commit_placeholder() -> Stateful<Div> {
+    div()
+        .id("commit-loading")
+        .flex_none()
+        .px(px(14.))
+        .py(px(10.))
+        .border_1()
+        .border_color(gpui::transparent_black())
+        .flex()
+        .items_center()
+        .gap(px(theme::SPACE_12))
+        .child(list_box(30.).child(icon("commit", theme::ICON_SM, theme::muted())))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(theme::SPACE_2))
+                .child(
+                    scramble(34, 1)
+                        .text_size(px(theme::TEXT_MD))
+                        .line_height(px(theme::LINE_BASE))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(theme::text()),
+                )
+                .child(
+                    commit_metadata()
+                        .child(scramble(9, 2).text_color(theme::body()))
+                        .child(dot_sep())
+                        .child(scramble(7, 3))
+                        .child(dot_sep())
+                        .child(scramble(5, 4))
+                        .child(div().flex_1())
+                        .child(
+                            div()
+                                .flex()
+                                .flex_none()
+                                .items_center()
+                                .gap(px(7.))
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(div().flex().text_color(theme::success()).child("+").child(scramble(2, 5).text_color(theme::success())))
+                                .child(div().flex().text_color(theme::danger()).child("−").child(scramble(2, 6).text_color(theme::danger())))
+                                .child(blocks(0, 0)),
+                        ),
+                ),
+        )
+}
+
+/// The time of a commit as every commit row writes it.
+fn commit_time(at: SystemTime) -> AnyElement {
+    num(commit_age(at)).flex_none().into_any_element()
+}
+
+/// The leading box of a row in the Review list, which holds the row's identity glyph.
+fn list_box(size: f32) -> Div {
+    div().size(px(size)).flex().flex_none().items_center().justify_center().rounded(px(theme::RADIUS_8)).bg(theme::white(0.06))
+}
+
+/// One commit, drawn the same way everywhere: its glyph (the task it closed, else a commit), its
+/// subject, then its id, its time, its signing, its checks and its size. The list stacks the facts
+/// under the subject; the detail pane keeps them on the subject's line.
+pub(super) fn commit_line(id: impl Into<SharedString>, f: CommitFacts, density: Density, lit: bool) -> Div {
+    let id: SharedString = id.into();
+    let glyph = match &f.task {
+        Some(title) => div()
+            .id(SharedString::from(format!("{id}-task")))
+            .flex_none()
+            .tooltip(tip(format!("Closed task: {title}")))
+            .child(icon("check-circle", theme::ICON_SM, theme::success()))
+            .into_any_element(),
+        None => icon("commit", theme::ICON_SM, theme::muted()).into_any_element(),
+    };
+    let slot = match density {
+        Density::List => list_box(30.).child(glyph),
+        Density::Nested => list_box(20.).child(glyph),
+        Density::Detail => div().w(px(16.)).flex().flex_none().justify_center().child(glyph),
+    };
+    let sign = f.signed.map(|signed| if signed { status("Signed", theme::success()) } else { status("Unsigned", theme::attention()) });
+    let facts = commit_metadata()
+        .when_some(f.project, |d, name| d.child(div().min_w_0().max_w(px(110.)).text_color(theme::body()).clipped(name)).child(dot_sep()))
+        .child(short_id(&f.sha, 7))
+        .when_some(f.time, |d, time| d.child(dot_sep()).child(time))
+        .when_some(sign, |d, sign| d.child(sign.ml(px(theme::SPACE_4))));
+    let end = div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(theme::SPACE_8))
+        .children(f.actions)
+        .when_some(f.size, |d, (added, removed)| d.child(row_counts(added, removed)));
+    let subject = div().min_w_0().text_color(if lit || density != Density::Nested { theme::text() } else { theme::body() });
+    let row = div().flex_1().min_w_0().flex().items_center().gap(px(theme::SPACE_12));
+    match density {
+        Density::Detail => row
+            .child(slot)
+            .child(subject.flex_1().clipped(f.subject))
+            .child(facts.flex_none())
+            .child(end),
+        Density::List | Density::Nested => row.child(slot).child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(theme::SPACE_2))
+                .child(
+                    subject
+                        .text_size(px(theme::TEXT_MD))
+                        .line_height(px(theme::LINE_BASE))
+                        .font_weight(FontWeight::MEDIUM)
+                        .clamped(2, f.subject),
+                )
+                .child(div().flex().items_center().gap(px(theme::SPACE_8)).child(facts.min_w_0()).child(div().flex_1()).child(end)),
+        ),
+    }
 }
 
 fn commit_detail(shell: &Shell, w: &World, project: &str, sha: &str, cx: &mut Context<Shell>) -> Div {
@@ -5077,29 +5230,25 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
         list.push(
             item(SharedString::from(format!("branch-{i}")), on)
                 .on_click(cx.listener(move |this, _, _, cx| this.open_branch(&project, cx)))
-                .child(
-                    remover(("branch-fold", i))
-                        .size(px(30.))
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(8.))
-                        .bg(theme::white(0.06))
-                        .hover(|s| s.bg(theme::white(0.12)))
-                        .tooltip(tip(if folded { "Show its commits" } else { "Hide its commits" }))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            cx.stop_propagation();
-                            this.show_branch_rows(&fold, if folded { None } else { Some(0) }, cx);
-                        }))
-                        .child(icon(if folded { "right" } else { "chevron-down" }, 15., theme::text())),
-                )
+                // The same glyph as the branch's header; folding is its own button at the end.
+                .child(list_box(30.).child(icon("up", theme::ICON_MD, theme::text())))
                 .child(branch_info(
                     w,
                     p,
                     b,
                     branch_word(shell, &p.name, b),
                 ))
+                .when(!b.ahead.is_empty() && found.is_none(), |d| {
+                    d.child(
+                        small_icon_button(("branch-fold", i))
+                            .tooltip(tip(if folded { "Show its commits" } else { "Hide its commits" }))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.show_branch_rows(&fold, if folded { None } else { Some(0) }, cx);
+                            }))
+                            .child(icon(if folded { "right" } else { "chevron-down" }, theme::ICON_SM, theme::muted())),
+                    )
+                })
                 .into_any_element(),
         );
         // Under a search, every commit it found and nothing else.
@@ -5109,46 +5258,40 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
             let lit = open_at == Some(n);
             let (project, sha) = (p.name.clone(), c.sha.clone());
             list.push(
-                action(SharedString::from(format!("branch-{i}-commit-{n}")))
-                    .group("commit-row")
-                    .flex_none()
-                    .h(px(30.))
-                    .ml(px(28.))
-                    .pl(px(14.))
-                    .pr(px(14.))
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .rounded(px(8.))
-                    .border_1()
-                    .border_color(if lit { alpha(theme::amber(), 0.5) } else { gpui::transparent_black() })
-                    .when(lit, |d| d.bg(theme::raised()))
-                    .when(!lit, |d| d.hover(|s| s.bg(theme::white(0.035))))
-                    .on_click(cx.listener(move |this, _, _, cx| this.open_commit(&project, &sha, cx)))
-                    .child(
-                        div()
-                            .id(SharedString::from(format!("branch-{i}-signed-{n}")))
-                            .size(px(7.))
-                            .flex_none()
-                            .rounded_full()
-                            .when(b.signs(), |d| {
-                                d.bg(if c.signed { theme::success() } else { theme::warning() })
-                                    .tooltip(tip(if c.signed { "Signed" } else { "Not signed yet. Push signs it first." }))
-                            }),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_size(px(12.5))
-                            .text_color(if lit { theme::text() } else { theme::body() })
-                            .clipped(c.subject.clone()),
-                    )
-                    .when_some(shell.actions.commit(p, &c.sha), |d, summary| {
-                        d.child(actions::badge(shell, SharedString::from(format!("branch-actions-{i}-{n}")), summary, true, cx))
-                    })
-                    .child(uncommit::time(shell, p, c, true, cx))
-                    .into_any_element(),
+                {
+                    let (task, size) = commit_known(w, p, &c.sha);
+                    let facts = CommitFacts {
+                        subject: c.subject.clone(),
+                        sha: c.sha.clone(),
+                        time: Some(uncommit::time(shell, p, c, true, cx).into_any_element()),
+                        size,
+                        // The branch's row counts the unsigned ones; a row says only its own.
+                        signed: (b.signs() && !c.signed).then_some(false),
+                        task,
+                        project: None,
+                        actions: shell.actions.commit(p, &c.sha).map(|summary| {
+                            actions::badge(shell, SharedString::from(format!("branch-actions-{i}-{n}")), summary, true, cx).into_any_element()
+                        }),
+                    };
+                    action(SharedString::from(format!("branch-{i}-commit-{n}")))
+                        .group("commit-row")
+                        .flex_none()
+                        // Set in under its branch; the subject starts where the branch's name does.
+                        .ml(px(theme::SPACE_12))
+                        .pl(px(theme::SPACE_12))
+                        .pr(px(14.))
+                        .py(px(theme::SPACE_8))
+                        .flex()
+                        .items_center()
+                        .rounded(px(theme::RADIUS_8))
+                        .border_1()
+                        .border_color(if lit { alpha(theme::amber(), 0.5) } else { gpui::transparent_black() })
+                        .when(lit, |d| d.bg(theme::raised()))
+                        .when(!lit, |d| d.hover(|s| s.bg(theme::white(0.035))))
+                        .on_click(cx.listener(move |this, _, _, cx| this.open_commit(&project, &sha, cx)))
+                        .child(commit_line(format!("branch-{i}-commit-{n}"), facts, Density::Nested, lit))
+                        .into_any_element()
+                },
             );
         }
         if found.is_none() && !folded && rows < b.ahead.len() {
@@ -5157,8 +5300,8 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
                 // Its words start under the commits' subjects.
                 ghost_button(("branch-more", i), format!("Show {} more", b.ahead.len() - rows), false)
                     .justify_start()
-                    .ml(px(28.))
-                    .pl(px(31.))
+                    .ml(px(theme::SPACE_12))
+                    .pl(px(theme::SPACE_12 + 20. + theme::SPACE_12))
                     .on_click(cx.listener(move |this, _, _, cx| this.show_branch_rows(&more, Some(usize::MAX), cx)))
                     .into_any_element(),
             );
@@ -5199,73 +5342,34 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
         let on = shell.landing == Some(Landing::Commit { project: c.project.clone(), sha: c.sha.clone() });
         let (project, sha) = (c.project.clone(), c.sha.clone());
         // A commit that closed a task is marked, and names the task on hover.
-        let mark = if c.task.is_empty() {
-            icon("commit", 13., theme::muted()).into_any_element()
-        } else {
-            let title = w.project(&c.project).and_then(|p| p.find_task(&c.task)).map_or(c.task.as_str(), |t| t.title.as_str());
-            div()
-                .id(SharedString::from(format!("commit-task-{i}")))
-                .flex_none()
-                .tooltip(tip(format!("Closed task: {title}")))
-                .child(icon("check-circle", 13., theme::success()))
-                .into_any_element()
+        let task = (!c.task.is_empty())
+            .then(|| w.project(&c.project).and_then(|p| p.find_task(&c.task)).map_or(c.task.clone(), |t| t.title.clone()));
+        let facts = CommitFacts {
+            subject: c.subject.clone(),
+            sha: c.sha.clone(),
+            time: Some(commit_time(c.at)),
+            size: Some((c.added, c.removed)),
+            signed: None,
+            task,
+            // The name gives way first, so the id, age and counts stay whole.
+            project: shown_label(w, &shell.scope, repo_name(w, &c.project)),
+            actions: w
+                .project(&c.project)
+                .and_then(|p| shell.actions.commit(p, &c.sha))
+                .map(|summary| actions::badge(shell, ("shipped-actions", i), summary, true, cx).into_any_element()),
         };
         list.push(
             item(SharedString::from(format!("commit-{i}")), on)
                 .on_click(cx.listener(move |this, _, _, cx| this.open_commit(&project, &sha, cx)))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .gap(px(4.))
-                        .child(
-                            div()
-                                .text_size(px(13.5))
-                                .line_height(px(19.))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(theme::text())
-                                .clamped(2, c.subject.clone()),
-                        )
-                        .child(
-                            commit_metadata()
-                                .child(mark)
-                                // The name gives way first, so the sha, age and counts stay whole.
-                                .when_some(shown_label(w, &shell.scope, repo_name(w, &c.project)), |d, name| {
-                                    let name = div().min_w_0().max_w(px(110.)).text_color(theme::body()).clipped(name);
-                                    d.child(name).child(dot_sep())
-                                })
-                                .child(short_id(&c.sha, 7))
-                                .child(dot_sep())
-                                .child(num(commit_age(c.at)))
-                                .child(div().flex_1())
-                                .when_some(w.project(&c.project).and_then(|p| shell.actions.commit(p, &c.sha)), |d, summary| {
-                                    d.child(actions::badge(shell, ("shipped-actions", i), summary, true, cx))
-                                })
-                                .child(row_counts(c.added, c.removed)),
-                        ),
-                )
+                .child(commit_line(format!("commit-{i}"), facts, Density::List, on))
                 .into_any_element(),
         );
     }
     // More commits are coming: a row of changing characters where the next one will be, so the
     // end of what is read so far does not look like the end of the history.
+    // Older commits being read, or more to come: one placeholder row either way.
     if reading {
-        list.push(
-            div()
-                .flex_none()
-                .h(px(30.))
-                .px(px(14.))
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .text_size(px(12.5))
-                .text_color(theme::muted())
-                .child(charts::pulse(theme::working(), 0.0).size(px(9.)).flex_none())
-                .child("Reading older commits…")
-                .into_any_element(),
-        );
+        list.push(commit_placeholder().into_any_element());
     } else if !q.is_empty() && shown >= commits.len() && !older.is_empty() {
         let older: Vec<String> = older.iter().filter_map(|n| w.project(n)).map(|p| p.path.clone()).collect();
         list.push(
@@ -5281,46 +5385,7 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
                 .into_any_element(),
         );
     } else if !commits.is_empty() && (shown < commits.len() || !older.is_empty()) {
-        list.push(
-            div()
-                .id("commit-loading")
-                .flex_none()
-                .px(px(14.))
-                .py(px(10.))
-                .border_1()
-                .border_color(gpui::transparent_black())
-                .flex()
-                .flex_col()
-                .gap(px(4.))
-                // A commit row's parts and colors, its text changing, its size squares gray.
-                .child(scramble(34, 1).text_size(px(13.5)).line_height(px(19.)).font_weight(FontWeight::MEDIUM).text_color(theme::text()))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(6.))
-                        .text_size(px(12.))
-                        .child(icon("commit", 13., theme::muted()))
-                        .child(scramble(9, 2).text_color(theme::body()))
-                        .child(dot_sep())
-                        .child(scramble(7, 3).text_color(theme::muted()))
-                        .child(dot_sep())
-                        .child(scramble(5, 4).text_color(theme::muted()))
-                        .child(div().flex_1())
-                        .child(
-                            div()
-                                .flex()
-                                .flex_none()
-                                .items_center()
-                                .gap(px(7.))
-                                .font_weight(FontWeight::MEDIUM)
-                                .child(div().flex().text_color(theme::success()).child("+").child(scramble(2, 5).text_color(theme::success())))
-                                .child(div().flex().text_color(theme::danger()).child("−").child(scramble(2, 6).text_color(theme::danger())))
-                                .child(blocks(0, 0)),
-                        ),
-                )
-                .into_any_element(),
-        );
+        list.push(commit_placeholder().into_any_element());
     }
 
     let detail = landing_detail(shell, w, detail_width, cx);
@@ -5362,6 +5427,20 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
 mod shipped_tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn a_commit_row_knows_its_task_and_size_from_the_history_only() {
+        let mut w = World::default();
+        let p = Project { name: "app".into(), ..Default::default() };
+        w.history.push(Shipped { added: 3, removed: 1, ..commit("app", "abc", 5, "t1") });
+        w.history.push(commit("app", "def", 9, ""));
+        // A task the project no longer lists is named by its id.
+        assert_eq!(commit_known(&w, &p, "abc"), (Some("t1".into()), Some((3, 1))));
+        assert_eq!(commit_known(&w, &p, "def"), (None, Some((1, 0))));
+        // A commit the history lacks, or another project's, says nothing.
+        assert_eq!(commit_known(&w, &p, "zzz"), (None, None));
+        assert_eq!(commit_known(&w, &Project { name: "other".into(), ..Default::default() }, "abc"), (None, None));
+    }
 
     #[test]
     fn a_sideways_wheel_moves_one_file_within_its_widest_line() {

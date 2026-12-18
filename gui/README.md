@@ -553,7 +553,11 @@ The Review page follows work from a fork to the remote:
    The branch opens next with the result: "Merged into main on this Mac. Push it so others and CI
    get it.", a filled **Push** (or **Sign and push**) and **Later**. A branch with no remote reads
    only that it is merged. The note stays until you push, press **Later** or open something else.
-4. **Not pushed.** Select the branch to see commits its upstream lacks.
+4. **Not pushed.** Select the branch to see commits its upstream lacks. The arrow at the end of
+   a branch's row hides or shows its commits in the list. Every commit row, in the list and in
+   the detail pane, reads the same way: its subject, then its id, its time, its signing and its size.
+   Signing shows only for a person who signs commits: the list marks a commit still unsigned, the
+   detail pane says Signed or Unsigned.
    To take back the latest local commit, choose **Uncommit** in the branch's
    action menu or in that commit's header, or hover over its row in either list
    and click the arrow in place of the timestamp. This moves the branch back one
