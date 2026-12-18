@@ -1575,6 +1575,13 @@ fn main() {
                             // "checkout=<project>": Uncommitted changes for that project, over the open
                             // fork's page (after merge-dirty, the simulated files that stopped its merge).
                             ("checkout", project) => shell.open_checkout(project, cx),
+                            // "merged=<project>/<fork>": that fork's merge has just finished, and
+                            // its project's branch is open with what to do next.
+                            ("merged", at) => {
+                                let (project, fork) = at.split_once('/').unwrap_or((at, ""));
+                                shell.shared().update(|w| demo::op_apply(w, model::OpKind::Merge, project, fork, &[]));
+                                shell.after_merge(project, fork, cx);
+                            }
                             ("merge-dirty", at) => {
                                 let (at, exit) = at.split_once(':').unwrap_or((at, "3"));
                                 let (project, fork) = at.split_once('/').unwrap_or((at, ""));

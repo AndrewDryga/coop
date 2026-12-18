@@ -511,6 +511,9 @@ The Review page follows work from a fork to the remote:
 3. **Merge** asks first, then runs `coop fork merge <name> --yes`. coop rebases the commits, runs
    the checks, signs the commits if you sign commits, moves your branch forward and deletes the
    fork. `--yes` answers both of coop's questions, which is why the window asks its own.
+   The branch opens next with the result: "Merged into main on this Mac. Push it so others and CI
+   get it.", a filled **Push** (or **Sign and push**) and **Later**. A branch with no remote reads
+   only that it is merged. The note stays until you push, press **Later** or open something else.
 4. **Not pushed.** Select the branch to see commits its upstream lacks.
    To take back the latest local commit, choose **Uncommit** in the branch's
    action menu or in that commit's header, or hover over its row in either list
@@ -1091,7 +1094,8 @@ the comment field on one. `signing=off` or `signing=key` in `COOP_GUI_TASKS` sta
 Git does not sign commits, without or with a signing key. `checkout=<project>` opens that project's
 Uncommitted changes over the open fork; after `merge-dirty=<project>/<fork>` it holds the simulated
 files that stopped the merge. `no-checks` stages a project that names no checks
-on the open fork's Checks tab, where **Ask the agent to set up checks** files a task for it.
+on the open fork's Checks tab, where **Ask the agent to set up checks** files a task for it. `merged=<project>/<fork>`
+finishes that fork's merge and opens the branch with the note that offers the push.
 In `COOP_GUI_TASKS`, `queue=|<text>|<text>` sends each text in the open task while its agent
 works (after `thread=working`; an empty one sends what is typed), `queue-stop` presses Stop and
 `queue-edit=<n>` opens a queued message for editing. `thread=failed` (a sign-in) and `thread=crashed`

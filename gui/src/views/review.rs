@@ -229,6 +229,53 @@ fn branch_word(shell: &Shell, project: &str, b: &Branch) -> Div {
     }
 }
 
+/// What a merge that just finished left on the branch: on this Mac only, and the push that sends
+/// it out, or only that it is merged when the branch has no remote.
+pub(super) fn merged_line(branch: &str, push: bool) -> String {
+    match push {
+        true => format!("Merged into {branch} on this Mac. Push it so others and CI get it."),
+        false => format!("Merged into {branch} on this Mac."),
+    }
+}
+
+/// The note under a branch's heading after a merge into it, with the push and Later.
+fn merged_note(shell: &Shell, project: &Project, b: &Branch, push: bool, held: Option<&'static str>, cx: &mut Context<Shell>) -> Div {
+    let label = if b.unsigned() > 0 { "Sign and push" } else { "Push" };
+    let name = project.name.clone();
+    let face = if shell.running_on(OpKind::Push, &project.name) {
+        busy_button("merged-push", push_busy(shell))
+    } else if let Some(why) = held {
+        idle_button("merged-push", label, why)
+    } else {
+        button("merged-push", label, true).on_click(cx.listener(move |this, _, _, cx| this.ask_push(vec![name.clone()], false, cx)))
+    };
+    div()
+        .flex()
+        .items_center()
+        .gap(px(theme::SPACE_12))
+        .px(px(theme::SPACE_12))
+        .py(px(theme::SPACE_8))
+        .rounded(px(theme::RADIUS_10))
+        .bg(theme::raised())
+        .border_1()
+        .border_color(theme::rule())
+        .child(icon("check-circle", theme::ICON_MD, theme::success()))
+        .child(div().flex_1().min_w_0().text_size(px(theme::TEXT_BASE)).text_color(theme::text()).child(merged_line(&b.name, push)))
+        .when(push, |d| {
+            d.child(
+                comment_link("merged-later", "Later", theme::cyan())
+                    .text_size(px(theme::TEXT_BASE))
+                    .font_weight(FontWeight::MEDIUM)
+                    .tooltip(tip("Hides this note. The branch stays under Not pushed."))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.just_merged = None;
+                        cx.notify();
+                    })),
+            )
+            .child(face)
+        })
+}
+
 fn to_push(n: usize) -> String {
     format!("{n} to push")
 }
@@ -4051,6 +4098,11 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
     } else {
         None
     };
+    // A merge that just finished here: its result, and the push as the next step when there is a
+    // remote to push to. The note's button is then the page's one filled button.
+    let merged_here = shell.just_merged.as_ref().is_some_and(|(p, _)| *p == project.name);
+    let offers_push = merged_here && !b.upstream.is_empty() && !b.ahead.is_empty();
+    let merged_note = merged_here.then(|| merged_note(shell, project, b, offers_push, held, cx));
     let remove_hold = if !worktree {
         None
     } else if busy || shell.pulling.contains(&project.name) {
@@ -4084,11 +4136,11 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
         } else if let Some(why) = held {
             idle_button("branch-idle", if unsigned > 0 { "Sign" } else { "Push" }, why)
         } else if unsigned > 0 {
-            button("branch-sign", "Sign", true)
+            button("branch-sign", "Sign", !offers_push)
                 .tooltip(tip("Signs unsigned commits and their descendants with your key. Their IDs change. Nothing is pushed."))
                 .on_click(cx.listener(|this, _, _, cx| this.start_op(OpKind::Sign, cx)))
         } else {
-            button("branch-push", "Push", true).on_click(cx.listener(move |this, _, _, cx| this.ask_push(vec![name.clone()], false, cx)))
+            button("branch-push", "Push", !offers_push).on_click(cx.listener(move |this, _, _, cx| this.ask_push(vec![name.clone()], false, cx)))
         };
         let choices = (shell.run_menu == Some("push")).then(|| {
             let (fetch, pull, terminal) = (project.name.clone(), project.name.clone(), project.name.clone());
@@ -4151,7 +4203,7 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
                     ))
                 })
         });
-        let primary = held.is_none() || (linked.is_some() && cleanup.is_none()) || offer.is_some_and(|(_, w)| !w.failed && !w.checking());
+        let primary = !offers_push && (held.is_none() || (linked.is_some() && cleanup.is_none()) || offer.is_some_and(|(_, w)| !w.failed && !w.checking()));
         split_action(face, "push", choices, primary, "More branch actions", cx)
     });
     let failure = push_error(shell, &project.name, b);
@@ -4219,6 +4271,7 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
         .gap(px(10.))
         .child(heading)
         .children(notice)
+        .children(merged_note)
         .when(total > 0 || underneath.is_some(), |d| {
             d.child(
                 div()
@@ -5356,6 +5409,13 @@ mod shipped_tests {
             assert_eq!(busy, matches!(*standing, "Running" | "Merging"), "{standing}");
             assert_eq!(tone == theme::cyan(), busy, "{standing}");
         }
+    }
+
+    #[test]
+    fn a_merge_says_where_the_work_is_and_offers_the_push_only_with_a_remote() {
+        assert_eq!(merged_line("main", true), "Merged into main on this Mac. Push it so others and CI get it.");
+        assert_eq!(merged_line("trunk", false), "Merged into trunk on this Mac.");
+        assert!(!merged_line("main", false).contains("Push"), "no remote, no push to ask for");
     }
 
     #[test]

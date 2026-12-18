@@ -1081,6 +1081,9 @@ pub struct Shell {
     /// The projects a push was asked for and waits for its second press,
     /// and whether it was asked for every branch on the page.
     pub confirm_push: Option<(Vec<String>, bool)>,
+    /// The project and fork of the merge that just finished here. Its branch says so and offers
+    /// the push until the person pushes, presses Later or opens something else.
+    pub just_merged: Option<(String, String)>,
     /// The projects Fetch and rebase is pulling now. Its button says so until their pulls end.
     pub pulling: Vec<String>,
     /// The last check or merge run on each fork, by (simulated, project, fork).
@@ -1717,6 +1720,7 @@ impl Shell {
             pulling_pr: None,
             confirm_merge: false,
             confirm_push: None,
+            just_merged: None,
             pulling: Vec::new(),
             check_runs: HashMap::new(),
             step: None,
@@ -2096,6 +2100,9 @@ impl Shell {
         self.dismiss_transient_controls();
         // Going anywhere leaves a project's setup. Opening the folder again resumes it.
         self.setup = None;
+        if page != Page::Review {
+            self.just_merged = None;
+        }
         if page != Page::Network || self.activity.open {
             self.clear_network_panel();
         }
@@ -8398,6 +8405,7 @@ impl Shell {
         self.close_pr_preview();
         self.stash_checkout_notes(cx);
         if self.landing.as_ref() != Some(&want) {
+            self.just_merged = None;
             self.stash_drafts(cx);
             self.folded.clear();
             self.fork_commit = None;
@@ -10150,9 +10158,7 @@ impl Shell {
                 if self.page == Page::Review
                     && matches!(&self.landing, Some(Landing::Fork {project, name}) if project == &op.project && name == &op.target)
                 {
-                    self.select_landing(Landing::Branch { project: op.project.clone() }, cx);
-                    self.review = None;
-                    self.tab = Tab::Summary;
+                    self.after_merge(&op.project, &op.target, cx);
                 }
                 self.say(format!("Merged {}. Its commits are on the branch.", op.target), cx);
             }
@@ -10171,6 +10177,7 @@ impl Shell {
                 self.warn("coop could not sign. The output says why.", cx);
             }
             (OpKind::Push, 0) => {
+                self.just_merged = self.just_merged.take().filter(|(p, _)| !op.projects.contains(p));
                 let signed = op.state.lock().map(|s| s.lines.iter().any(|l| l.trim_start().starts_with("Signing"))).unwrap_or(false);
                 let did = if signed { "Signed and pushed" } else { "Pushed" };
                 if self.mode != Mode::Demo {
@@ -10194,6 +10201,15 @@ impl Shell {
                 }
             }
         }
+    }
+
+    /// Opens the branch a fork was just merged into, with the merge's result and the push.
+    pub fn after_merge(&mut self, project: &str, fork: &str, cx: &mut Context<Self>) {
+        self.select_landing(Landing::Branch { project: project.to_string() }, cx);
+        self.review = None;
+        self.tab = Tab::Summary;
+        self.just_merged = Some((project.to_string(), fork.to_string()));
+        cx.notify();
     }
 
     /// Signs what is unsigned and pushes, at once: the button is the decision. `listed` is true
