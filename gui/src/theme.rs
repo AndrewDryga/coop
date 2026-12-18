@@ -67,6 +67,10 @@ pub fn attention() -> Hsla {
 pub fn danger() -> Hsla {
     hex(0xFDA4AF)
 }
+/// A danger button under the pointer: lighter, as the amber button lightens.
+pub fn danger_hover() -> Hsla {
+    hex(0xFEB8C1)
+}
 pub fn on_accent() -> Hsla {
     hex(0x0E1014)
 }

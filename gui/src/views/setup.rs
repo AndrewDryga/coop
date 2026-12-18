@@ -428,34 +428,18 @@ fn account_row(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Part {
         .map(|(i, agent)| {
             let name = setup::agent_name(&agent);
             let (done, on) = (signed_in.contains(&agent), running.as_deref() == Some(agent.as_str()));
-            let frame = action_if(("setup-connect", i), !done && !waits)
-                .h(px(28.))
-                .px(px(10.))
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap(px(6.))
-                .rounded(px(8.))
-                .border_1()
-                .text_size(px(12.5))
-                .font_weight(FontWeight::SEMIBOLD)
-                .tooltip_show_delay(std::time::Duration::from_millis(120));
+            let id = ("setup-connect", i);
             if done {
-                return frame
-                    .border_color(theme::white(0.08))
-                    .text_color(theme::body())
-                    .tooltip(tip(format!("{name} is signed in.")))
-                    .child(icon("check-circle", 13., theme::success()))
-                    .child(name)
+                let why = format!("{name} is signed in.");
+                return ButtonSize::REGULAR
+                    .icon(icon("check-circle", theme::ICON_SM, theme::success()))
+                    .idle(id, name, why)
                     .into_any_element();
             }
             if waits {
-                return frame
-                    .border_color(theme::white(0.08))
-                    .text_color(theme::white(0.36))
-                    .tooltip(tip("The sign-in runs in the sandbox, which is being built."))
-                    .child(agent_icon(&agent, RunKind::Run, 13., theme::white(0.36)))
-                    .child(name)
+                return ButtonSize::REGULAR
+                    .icon(agent_icon(&agent, RunKind::Run, theme::ICON_SM, theme::text_disabled()))
+                    .idle(id, name, "The sign-in runs in the sandbox, which is being built.")
                     .into_any_element();
             }
             let why = match &running {
@@ -463,14 +447,12 @@ fn account_row(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Part {
                 Some(other) => format!("Stops the sign-in to {} and starts this one.", setup::agent_name(other)),
                 None => format!("Signs in to {name} in a panel below."),
             };
-            frame
-                .bg(if on { alpha(theme::cyan(), 0.14) } else { theme::white(0.06) })
-                .border_color(if on { alpha(theme::cyan(), 0.55) } else { theme::white(0.10) })
-                .text_color(theme::text())
-                .hover(|s| s.bg(theme::white(0.10)))
+            ButtonSize::REGULAR
+                .icon(agent_icon(&agent, RunKind::Run, theme::ICON_SM, if on { theme::cyan() } else { theme::text() }))
+                .button(id, name, false)
+                // The sign-in running now is lit in the color of work.
+                .when(on, |d| d.bg(alpha(theme::cyan(), 0.14)).border_color(alpha(theme::cyan(), 0.55)))
                 .tooltip(tip(why))
-                .child(agent_icon(&agent, RunKind::Run, 13., if on { theme::cyan() } else { theme::text() }))
-                .child(name)
                 .on_click(cx.listener(move |this, _, _, cx| this.setup_connect(&agent, cx)))
                 .into_any_element()
         })

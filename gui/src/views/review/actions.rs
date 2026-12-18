@@ -474,25 +474,14 @@ pub(crate) fn panel(shell: &Shell, cx: &mut Context<Shell>) -> Option<gpui::AnyE
     let summary = &panel.checks;
     let target = summary.pr.map_or_else(|| summary.sha.chars().take(8).collect::<String>(), |n| format!("PR #{n}"));
     let ready = panel.loading.is_none();
-    let ask = action_if("ask-about-checks", ready)
-        .flex_none()
-        .flex()
-        .items_center()
-        .gap(px(5.))
-        .rounded(px(5.))
-        .px(px(7.))
-        .h(px(26.))
-        .text_size(px(12.))
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(theme::body())
-        .child(icon("sparkles", 14., if ready { theme::amber() } else { theme::text_disabled() }))
-        .child("Ask Super Agent")
-        .map(|d| if ready { d } else { disabled(d, "Wait for the checks to load") })
-        .when(ready, |d| {
-            d.hover(|s| s.bg(theme::white(0.07)).text_color(theme::text()))
-                .tooltip(tip("Send these checks to the project Super Agent"))
-                .on_click(cx.listener(|this, _, _, cx| this.ask_about_checks(cx)))
-        });
+    let ask = ButtonSize::SMALL.icon(icon("sparkles", theme::ICON_SM, theme::amber()));
+    let ask = if ready {
+        ask.ghost("ask-about-checks", "Ask Super Agent", false)
+            .tooltip(tip("Send these checks to the project Super Agent"))
+            .on_click(cx.listener(|this, _, _, cx| this.ask_about_checks(cx)))
+    } else {
+        ask.ghost_idle("ask-about-checks", "Ask Super Agent", "Wait for the checks to load")
+    };
     let heading = div()
         .flex_none()
         .px(px(9.))

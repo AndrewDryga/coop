@@ -394,23 +394,9 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
 /// What a page shows in place of accounts when there are none: a way to sign in to each agent.
 pub fn sign_in_offer(cx: &mut Context<Shell>) -> Div {
     let buttons = ["claude", "codex", "antigravity", "grok"].into_iter().enumerate().map(|(i, agent)| {
-        crate::controls::action(("sign-in", i))
-            .h(px(30.))
-            .px(px(11.))
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(6.))
-            .rounded(px(8.))
-            .bg(theme::white(0.06))
-            .border_1()
-            .border_color(theme::white(0.10))
-            .text_size(px(12.5))
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(theme::text())
-            .hover(|s| s.bg(theme::white(0.10)))
-            .child(agent_icon(agent, RunKind::Run, 13., theme::text()))
-            .child(crate::setup::agent_name(agent))
+        ButtonSize::REGULAR
+            .icon(agent_icon(agent, RunKind::Run, theme::ICON_SM, theme::text()))
+            .button(("sign-in", i), crate::setup::agent_name(agent), false)
             .on_click(cx.listener(move |this, _, _, cx| this.sign_in(agent, cx)))
     });
     empty_state("key", "No account is signed in", "Agents run on a subscription you already have. Coop keeps the sign-in on this Mac.")

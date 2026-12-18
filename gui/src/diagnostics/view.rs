@@ -325,19 +325,9 @@ fn event_row(position: usize, row: &Row, events: &VecDeque<Entry>, peak: f64, vi
                     let oldest = if order == Order::Oldest { event.id } else { events[i + row.repeats - 1].id };
                     let open = row.expanded;
                     d.child(
-                        action(("readings", id))
-                            .flex_none()
-                            .flex()
-                            .items_center()
-                            .gap(px(3.))
-                            .rounded(px(5.))
-                            .px(px(5.))
-                            .h(px(22.))
-                            .bg(theme::white(0.055))
-                            .text_size(px(12.))
-                            .hover(|s| s.bg(theme::white(0.10)))
-                            .child(num(format!("×{}", row.repeats)))
-                            .child(icon(if open { "chevron-up" } else { "chevron-down" }, 12., theme::body()))
+                        ButtonSize::SMALL
+                            .ghost(("readings", id), num(format!("×{}", row.repeats)), open)
+                            .child(icon(if open { "chevron-up" } else { "chevron-down" }, theme::ICON_SM, theme::muted()))
                             .tooltip(tip(if open { "Collapse readings" } else { "Show each reading" }))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();

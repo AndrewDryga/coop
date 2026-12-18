@@ -348,31 +348,149 @@ impl ButtonSize {
             .whitespace_nowrap()
     }
 
+    fn face(self) -> Face {
+        Face { size: self, lead: None, chevron: false }
+    }
+
+    /// The button with an icon before its label, colored by the caller.
+    pub fn icon(self, lead: gpui::Svg) -> Face {
+        self.face().icon(lead)
+    }
+
+    /// The button with a chevron after its label: it opens a menu.
+    pub fn chevron(self) -> Face {
+        self.face().chevron()
+    }
+
     pub fn button(self, id: impl Into<ElementId>, label: impl Into<SharedString>, primary: bool) -> Stateful<Div> {
-        let base = self.frame(action(id)).child(label.into());
-        if primary {
-            base.bg(theme::amber()).text_color(theme::on_accent()).hover(|s| s.bg(theme::amber_hover()))
+        self.face().button(id, label, primary)
+    }
+
+    pub fn danger(self, id: impl Into<ElementId>, label: impl Into<SharedString>) -> Stateful<Div> {
+        self.face().danger(id, label)
+    }
+
+    pub fn idle(self, id: impl Into<ElementId>, label: impl Into<SharedString>, why: impl Into<SharedString>) -> Stateful<Div> {
+        self.face().idle(id, label, why)
+    }
+
+    pub fn busy(self, id: impl Into<ElementId>, doing: impl Into<SharedString>) -> Stateful<Div> {
+        self.face().busy(id, doing)
+    }
+
+    pub fn ghost(self, id: impl Into<ElementId>, label: impl IntoElement, on: bool) -> Stateful<Div> {
+        self.face().ghost(id, label, on)
+    }
+
+    /// A ghost button with nothing in it yet, for a face the caller builds: a picker's icon,
+    /// clipped name and chevron.
+    pub fn ghost_frame(self, id: impl Into<ElementId>, on: bool) -> Stateful<Div> {
+        let base = self.frame(action(id)).gap(px(theme::SPACE_6)).font_weight(FontWeight::MEDIUM);
+        if on {
+            base.bg(theme::wash_selected()).text_color(theme::text())
         } else {
-            base.bg(theme::fill_control())
+            base.text_color(theme::body()).hover(|s| s.bg(theme::wash_hover()).text_color(theme::text()))
+        }
+    }
+
+    pub fn ghost_idle(self, id: impl Into<ElementId>, label: impl IntoElement, why: impl Into<SharedString>) -> Stateful<Div> {
+        self.face().ghost_idle(id, label, why)
+    }
+
+    pub fn ghost_danger(self, id: impl Into<ElementId>, label: impl IntoElement) -> Stateful<Div> {
+        self.face().ghost_danger(id, label)
+    }
+
+    fn arrow_frame(self, base: Stateful<Div>) -> Stateful<Div> {
+        base.h(px(self.height)).w(px(self.height - theme::SPACE_4)).flex().flex_none().items_center().justify_center().rounded_r(px(self.radius))
+    }
+
+    /// The arrow half of a `split_button`: it opens the menu of the actions related to the main
+    /// one, in the main one's tone, and stays lit while the menu is open.
+    pub fn arrow(self, id: impl Into<ElementId>, primary: bool, open: bool) -> Stateful<Div> {
+        let base = self.arrow_frame(action(id));
+        if primary {
+            base.bg(if open { theme::amber_hover() } else { theme::amber() })
+                .hover(|s| s.bg(theme::amber_hover()))
+                .child(icon("chevron-down", theme::ICON_SM, theme::on_accent()))
+        } else {
+            base.bg(if open { theme::wash_control_hover() } else { theme::fill_control() })
+                .border_1()
+                .border_color(theme::border_control())
+                .hover(|s| s.bg(theme::wash_control_hover()))
+                .child(icon("chevron-down", theme::ICON_SM, theme::text()))
+        }
+    }
+
+    /// A split button's arrow when its menu has nothing to offer now.
+    pub fn arrow_idle(self, id: impl Into<ElementId>, why: impl Into<SharedString>) -> Stateful<Div> {
+        disabled(self.arrow_frame(div().id(id)).border_1().border_color(theme::ring()), why)
+            .child(icon("chevron-down", theme::ICON_SM, theme::text_disabled()))
+    }
+}
+
+/// A button's face beyond its size: an icon before the label, and a chevron after it when the
+/// button opens a menu. Each kind of button keeps its colors; the icon is colored by the caller,
+/// except in the disabled forms, which give it the disabled ink.
+pub struct Face {
+    size: ButtonSize,
+    lead: Option<gpui::Svg>,
+    chevron: bool,
+}
+
+impl Face {
+    pub fn icon(mut self, lead: gpui::Svg) -> Self {
+        self.lead = Some(lead);
+        self
+    }
+
+    pub fn chevron(mut self) -> Self {
+        self.chevron = true;
+        self
+    }
+
+    /// The icon, the label and the chevron, in that order. `ink` recolors the icon.
+    fn dress(self, base: Stateful<Div>, label: impl IntoElement, ink: Option<gpui::Hsla>, chevron: gpui::Hsla) -> Stateful<Div> {
+        base.when(self.lead.is_some() || self.chevron, |d| d.gap(px(theme::SPACE_6)))
+            .children(self.lead.map(|lead| match ink {
+                Some(ink) => lead.text_color(ink),
+                None => lead,
+            }))
+            .child(label)
+            .when(self.chevron, |d| d.child(icon("chevron-down", theme::ICON_SM, chevron)))
+    }
+
+    pub fn button(self, id: impl Into<ElementId>, label: impl Into<SharedString>, primary: bool) -> Stateful<Div> {
+        let base = self.size.frame(action(id));
+        if primary {
+            let base = base.bg(theme::amber()).text_color(theme::on_accent()).hover(|s| s.bg(theme::amber_hover()));
+            self.dress(base, label.into(), None, theme::on_accent())
+        } else {
+            let base = base
+                .bg(theme::fill_control())
                 .border_1()
                 .border_color(theme::border_control())
                 .text_color(theme::text())
-                .hover(|s| s.bg(theme::wash_control_hover()))
+                .hover(|s| s.bg(theme::wash_control_hover()));
+            self.dress(base, label.into(), None, theme::muted())
         }
     }
 
     pub fn danger(self, id: impl Into<ElementId>, label: impl Into<SharedString>) -> Stateful<Div> {
-        self.frame(action(id)).child(label.into()).bg(theme::danger()).text_color(theme::on_accent()).hover(|s| s.bg(alpha(theme::danger(), 0.85)))
+        let base = self.size.frame(action(id)).bg(theme::danger()).text_color(theme::on_accent()).hover(|s| s.bg(theme::danger_hover()));
+        self.dress(base, label.into(), None, theme::on_accent())
     }
 
     pub fn idle(self, id: impl Into<ElementId>, label: impl Into<SharedString>, why: impl Into<SharedString>) -> Stateful<Div> {
-        disabled(self.frame(div().id(id)).child(label.into()).border_1().border_color(theme::ring()), why)
+        let base = disabled(self.size.frame(div().id(id)).border_1().border_color(theme::ring()), why);
+        self.dress(base, label.into(), Some(theme::text_disabled()), theme::text_disabled())
     }
 
     /// A button whose command is running: a dot that breathes, and what it is doing. It takes no
     /// press until the command ends.
     pub fn busy(self, id: impl Into<ElementId>, doing: impl Into<SharedString>) -> Stateful<Div> {
-        self.frame(div().id(id))
+        self.size
+            .frame(div().id(id))
             .gap(px(theme::SPACE_6))
             .border_1()
             .border_color(theme::border_control())
@@ -381,6 +499,53 @@ impl ButtonSize {
             .child(crate::charts::pulse(theme::working(), 0.0).size(px(10.)).flex_none())
             .child(doing.into())
     }
+
+    /// A quiet button: no fill until the pointer is on it, a fill while `on` (chosen, or its menu
+    /// open). For the many small actions of a toolbar or a row, beside at most one loud button.
+    pub fn ghost(self, id: impl Into<ElementId>, label: impl IntoElement, on: bool) -> Stateful<Div> {
+        let base = self.size.ghost_frame(id, on);
+        self.dress(base, label, None, theme::muted())
+    }
+
+    pub fn ghost_idle(self, id: impl Into<ElementId>, label: impl IntoElement, why: impl Into<SharedString>) -> Stateful<Div> {
+        let base = disabled(self.size.frame(div().id(id)).font_weight(FontWeight::MEDIUM), why);
+        self.dress(base, label, Some(theme::text_disabled()), theme::text_disabled())
+    }
+
+    /// A quiet button that destroys work, for a row that holds several actions.
+    pub fn ghost_danger(self, id: impl Into<ElementId>, label: impl IntoElement) -> Stateful<Div> {
+        let base = self.size.frame(action(id)).font_weight(FontWeight::MEDIUM).text_color(theme::danger()).hover(|s| s.bg(theme::tint_bg(theme::danger())));
+        self.dress(base, label, None, theme::danger())
+    }
+}
+
+/// An action with an arrow beside it that opens a menu of related actions. `face` is one of
+/// the shared buttons, of the same size as `arrow` (`ButtonSize::arrow` or `arrow_idle`). Only the
+/// face is disabled while its action cannot run: the menu still opens.
+pub fn split_button(face: Stateful<Div>, arrow: Stateful<Div>) -> Div {
+    div().relative().flex().flex_none().items_center().gap(px(theme::SPACE_1)).child(face.rounded_r(px(0.))).child(arrow)
+}
+
+/// A file heading's toggle (Viewed, Stage file): a Small ghost button in a frame, with a box that
+/// shows its state before the word. `on` gives it the chosen fill.
+pub fn header_toggle(
+    id: impl Into<ElementId>,
+    mark: Div,
+    label: impl Into<SharedString>,
+    on: bool,
+    enabled: bool,
+    why: impl Into<SharedString>,
+) -> Stateful<Div> {
+    let face = div().flex().items_center().gap(px(theme::SPACE_6)).child(mark).child(label.into());
+    if enabled {
+        ButtonSize::SMALL.ghost(id, face, on).border_1().border_color(theme::border_control())
+    } else {
+        ButtonSize::SMALL.ghost_idle(id, face, why).border_1().border_color(theme::ring())
+    }
+}
+
+pub fn ghost_button(id: impl Into<ElementId>, label: impl IntoElement, on: bool) -> Stateful<Div> {
+    ButtonSize::REGULAR.ghost(id, label, on)
 }
 
 pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>, primary: bool) -> Stateful<Div> {
@@ -598,6 +763,11 @@ mod tests {
                         .child(size.danger("b", "Discard").debug_selector(tag("danger")))
                         .child(size.idle("c", "Push", "Waits").debug_selector(tag("idle")))
                         .child(size.busy("d", "Pushing").debug_selector(tag("busy")))
+                        .child(size.ghost("e", "Show more", false).debug_selector(tag("ghost")))
+                        .child(size.ghost_idle("f", "Show more", "Waits").debug_selector(tag("ghost_idle")))
+                        .child(size.arrow("g", true, false).debug_selector(tag("arrow")))
+                        .child(size.arrow_idle("h", "Waits").debug_selector(tag("arrow_idle")))
+                        .child(size.icon(icon("x", theme::ICON_SM, theme::text())).chevron().button("i", "Pick", false).debug_selector(tag("dressed")))
                 }))
             }
         }
@@ -605,7 +775,7 @@ mod tests {
         let (_, cx) = app.add_window_view(|_, _| Forms);
         cx.update(|window, cx| window.draw(cx).clear(cx));
         for (name, size) in [("small", ButtonSize::SMALL), ("regular", ButtonSize::REGULAR), ("large", ButtonSize::LARGE)] {
-            for form in ["button", "danger", "idle", "busy"] {
+            for form in ["button", "danger", "idle", "busy", "ghost", "ghost_idle", "arrow", "arrow_idle", "dressed"] {
                 let bounds = cx.debug_bounds(Box::leak(format!("{name}-{form}").into_boxed_str())).unwrap();
                 assert_eq!(bounds.size.height, px(size.height), "{name} {form}");
             }

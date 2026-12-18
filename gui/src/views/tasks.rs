@@ -3957,49 +3957,21 @@ fn create_button(shell: &Shell, placed: bool, titled: bool, cx: &mut Context<She
         None
     };
     let open = shell.run_menu == Some("create") && why_not.is_none();
-    let split = div().relative().flex().flex_none().items_center().gap(px(1.));
     if let Some(why) = why_not {
-        return split.child(idle_button("create-go", main, why).rounded_r(px(0.))).child(
-            div()
-                .h(px(28.))
-                .w(px(24.))
-                .flex()
-                .flex_none()
-                .items_center()
-                .justify_center()
-                .rounded_r(px(8.))
-                .border_1()
-                .border_color(theme::white(0.08))
-                .child(icon("chevron-down", 13., theme::white(0.36))),
-        );
+        return split_button(idle_button("create-go", main, why), ButtonSize::REGULAR.arrow_idle("create-more", why));
     }
-    split
-        .child(
-            button("create-go", main, true)
-                .rounded_r(px(0.))
-                .when(investigate, |d| {
-                    d.tooltip(tip(if shell.create_backlog {
-                        "Saves the idea and starts an agent that reads the code and describes it."
-                    } else {
-                        "Starts an agent that reads the code and describes the task. The task waits in the backlog and moves to Todo once it is described."
-                    }))
-                })
-                .on_click(cx.listener(move |this, _, _, cx| file(this, investigate, cx))),
-        )
-        .child(
-            action("create-more")
-                .h(px(28.))
-                .w(px(24.))
-                .flex()
-                .flex_none()
-                .items_center()
-                .justify_center()
-                .rounded_r(px(8.))
-                .bg(if open { theme::amber_hover() } else { theme::amber() })
-                .hover(|s| s.bg(theme::amber_hover()))
-                .on_click(cx.listener(|this, _, _, cx| this.toggle_run_menu("create", "", cx)))
-                .child(icon("chevron-down", 13., theme::on_accent())),
-        )
+    split_button(
+        button("create-go", main, true)
+            .when(investigate, |d| {
+                d.tooltip(tip(if shell.create_backlog {
+                    "Saves the idea and starts an agent that reads the code and describes it."
+                } else {
+                    "Starts an agent that reads the code and describes the task. The task waits in the backlog and moves to Todo once it is described."
+                }))
+            })
+            .on_click(cx.listener(move |this, _, _, cx| file(this, investigate, cx))),
+        ButtonSize::REGULAR.arrow("create-more", true, open).on_click(cx.listener(|this, _, _, cx| this.toggle_run_menu("create", "", cx))),
+    )
         .when(open, |d| {
             d.child(
                 gpui::deferred(
@@ -4685,19 +4657,8 @@ pub(super) fn menu_head(text: impl Into<SharedString>) -> Div {
 
 /// A control that opens a menu: quiet until hovered, lit while its menu is open.
 pub(super) fn picker(id: &'static str, open: bool) -> gpui::Stateful<Div> {
-    action(id)
-        .h(px(28.))
-        .px(px(8.))
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap(px(6.))
-        .rounded(px(7.))
-        .text_size(px(12.5))
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(if open { theme::text() } else { theme::body() })
-        .when(open, |d| d.bg(theme::white(0.08)))
-        .when(!open, |d| d.hover(|s| s.bg(theme::white(0.06)).text_color(theme::text())))
+    // A toolbar of several pickers: the tighter side padding keeps them on one line.
+    ButtonSize::REGULAR.ghost_frame(id, open).justify_start().px(px(theme::SPACE_8))
 }
 
 fn model_label(models: &ModelList, choice: Option<&str>) -> Div {
@@ -5238,34 +5199,12 @@ fn run_bar(shell: &Shell, w: &World, p: &Project, t: &Task, cx: &mut Context<She
     let (name_e, id_e) = (p.name.clone(), t.id.clone());
     let open = shell.run_menu == Some("task-run");
     Some(
-        div()
-            .relative()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(1.))
-            .child(
-                button("run-fork", "Run in a fork", true)
-                    .rounded_r(px(0.))
-                    .tooltip(tip(
-                        "Starts a fork on this task in the background. It stops when the task passes review, ready for you to merge.",
-                    ))
-                    .on_click(cx.listener(move |this, _, _, cx| this.run_task(&name_c, &id_c, true, cx))),
-            )
-            .child(
-                action("run-more")
-                    .h(px(28.))
-                    .w(px(24.))
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .justify_center()
-                    .rounded_r(px(8.))
-                    .bg(if open { theme::amber_hover() } else { theme::amber() })
-                    .hover(|s| s.bg(theme::amber_hover()))
-                    .on_click(cx.listener(|this, _, _, cx| this.toggle_run_menu("task-run", "", cx)))
-                    .child(icon("chevron-down", 13., theme::on_accent())),
-            )
+        split_button(
+            button("run-fork", "Run in a fork", true)
+                .tooltip(tip("Starts a fork on this task in the background. It stops when the task passes review, ready for you to merge."))
+                .on_click(cx.listener(move |this, _, _, cx| this.run_task(&name_c, &id_c, true, cx))),
+            ButtonSize::REGULAR.arrow("run-more", true, open).on_click(cx.listener(|this, _, _, cx| this.toggle_run_menu("task-run", "", cx))),
+        )
             .when(open, |d| {
                 d.child(
                     gpui::deferred(
@@ -5343,35 +5282,13 @@ fn picked_actions(shell: &Shell, tasks: &[(&Project, &Task)], why_not: Option<&'
             .tooltip(tip("Starts one fork in the background. It works these tasks one at a time, in the order picked, and nothing else."))
             .on_click(cx.listener(|this, _, _, cx| this.run_picked(true, cx))),
     };
-    div()
-        .relative()
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap(px(1.))
-        .child(lead.rounded_r(px(0.)))
-        .child(
-            action("picked-more")
-                .h(px(28.))
-                .w(px(24.))
-                .flex()
-                .flex_none()
-                .items_center()
-                .justify_center()
-                .rounded_r(px(8.))
-                .map(|d| {
-                    if why_not.is_some() {
-                        d.border_1()
-                            .border_color(theme::white(0.10))
-                            .bg(if open { theme::white(0.10) } else { theme::white(0.04) })
-                            .hover(|s| s.bg(theme::white(0.10)))
-                    } else {
-                        d.bg(if open { theme::amber_hover() } else { theme::amber() }).hover(|s| s.bg(theme::amber_hover()))
-                    }
-                })
-                .on_click(cx.listener(|this, _, _, cx| this.toggle_run_menu("picked-run", "", cx)))
-                .child(icon("chevron-down", 13., if why_not.is_some() { theme::body() } else { theme::on_accent() })),
-        )
+    // While the fork cannot start, the other actions in the menu still can: the arrow stays.
+    split_button(
+        lead,
+        ButtonSize::REGULAR
+            .arrow("picked-more", why_not.is_none(), open)
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_run_menu("picked-run", "", cx))),
+    )
         .when(open, |d| {
             d.child(
                 gpui::deferred(

@@ -419,19 +419,9 @@ fn row(cols: Columns, shell: &Shell, w: &World, b: &BoxStat, place: Place, cx: &
                 let choice = |name: &'static str, kill: bool, about: String, cx: &mut Context<Shell>| {
                     let (project, how, ids) = (b.group.clone(), how.clone(), ids.clone());
                     let confirm = format!("box:{}", b.container);
-                    action(if kill { "box-kill" } else { "box-halt" })
-                        .h(px(24.))
-                        .px(px(9.))
-                        .flex()
-                        .items_center()
-                        .rounded(px(6.))
-                        .text_size(px(12.))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(if kill { theme::danger() } else { theme::text() })
-                        .bg(if kill { theme::alpha(theme::danger(), 0.14) } else { theme::white(0.08) })
-                        .hover(|s| s.bg(if kill { theme::alpha(theme::danger(), 0.26) } else { theme::white(0.16) }))
+                    let id = if kill { "box-kill" } else { "box-halt" };
+                    if kill { ButtonSize::SMALL.ghost_danger(id, name) } else { ButtonSize::SMALL.button(id, name, false) }
                         .tooltip(tip(about))
-                        .child(name)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
                             if this.delete_waits(&confirm) {

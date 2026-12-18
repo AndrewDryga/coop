@@ -308,23 +308,12 @@ fn file_heading_frame(base: Stateful<Div>, folded: bool) -> Stateful<Div> {
 }
 
 pub(super) fn review_button(open: bool, count: usize) -> Stateful<Div> {
-    action("review-open")
-        .h(px(26.))
-        .pl(px(10.))
-        .pr(px(7.))
-        .flex()
-        .items_center()
-        .gap(px(6.))
-        .rounded(px(7.))
-        .text_size(px(12.5))
-        .font_weight(FontWeight::SEMIBOLD)
-        // Neutral even with comments waiting: the page header holds the one filled button.
-        .bg(theme::white(if open { 0.10 } else { 0.06 }))
-        .border_1()
-        .border_color(theme::white(0.10))
-        .text_color(theme::text())
-        .hover(|s| s.bg(theme::white(0.10)))
-        .child("Review")
+    // Neutral even with comments waiting: the page header holds the one filled button. The count
+    // sits between the word and the chevron, so the chevron is added here.
+    ButtonSize::REGULAR
+        .button("review-open", "Review", false)
+        .gap(px(theme::SPACE_6))
+        .when(open, |d| d.bg(theme::wash_control_hover()))
         .when(count > 0, |d| {
             d.child(
                 div()
@@ -341,7 +330,7 @@ pub(super) fn review_button(open: bool, count: usize) -> Stateful<Div> {
                     .child(count.to_string()),
             )
         })
-        .child(icon("chevron-down", 13., theme::muted()))
+        .child(icon("chevron-down", theme::ICON_SM, theme::muted()))
 }
 
 pub(super) fn wrap_button(shell: &Shell, cx: &mut Context<Shell>) -> Stateful<Div> {
@@ -357,35 +346,16 @@ pub(super) fn wrap_button(shell: &Shell, cx: &mut Context<Shell>) -> Stateful<Di
 }
 
 pub(super) fn viewed_button(ix: usize, viewed: bool) -> Stateful<Div> {
-    action(("viewed", ix))
-        .h(px(22.))
-        .ml(px(6.))
-        .pl(px(6.))
-        .pr(px(8.))
+    let mark = div()
+        .size(px(13.))
         .flex()
         .flex_none()
         .items_center()
-        .gap(px(6.))
-        .rounded(px(6.))
-        .border_1()
-        .border_color(if viewed { alpha(theme::success(), 0.35) } else { theme::white(0.10) })
-        .when(viewed, |d| d.bg(alpha(theme::success(), 0.10)))
-        .hover(|s| s.bg(theme::white(0.09)))
-        .text_size(px(12.))
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(if viewed { theme::text() } else { theme::body() })
-        .child(
-            div()
-                .size(px(13.))
-                .flex()
-                .flex_none()
-                .items_center()
-                .justify_center()
-                .rounded(px(3.))
-                .when(viewed, |d| d.bg(theme::success()).child(icon("check", 10., theme::on_accent())))
-                .when(!viewed, |d| d.border_1().border_color(theme::white(0.30))),
-        )
-        .child("Viewed")
+        .justify_center()
+        .rounded(px(3.))
+        .when(viewed, |d| d.bg(theme::success()).child(icon("check", 10., theme::on_accent())))
+        .when(!viewed, |d| d.border_1().border_color(theme::white(0.30)));
+    header_toggle(("viewed", ix), mark, "Viewed", viewed, true, "").ml(px(theme::SPACE_6))
 }
 
 /// The header of one file of a diff: fold it, open it in the editor, mark
@@ -1535,16 +1505,10 @@ fn review_bar(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
             let next = next_step(shell, &files, current_file(shell, &files));
             let open = shell.run_menu == Some("files");
             // The count opens the list of files; the arrow beside it goes to the next one to read.
-            let progress = action("diff-files")
-                .h(px(26.))
-                .px(px(6.))
+            let progress = ButtonSize::REGULAR
+                .ghost_frame("diff-files", open)
+                .px(px(theme::SPACE_6))
                 .min_w_0()
-                .flex()
-                .items_center()
-                .gap(px(7.))
-                .rounded(px(6.))
-                .when(open, |d| d.bg(theme::white(0.07)))
-                .hover(|s| s.bg(theme::white(0.07)))
                 .when(!open, |d| d.tooltip(tip("List the changed files")))
                 .when(shell.round.is_none() && pending == 0 && went.is_none(), |d| {
                     d.child(div().w(px(48.)).min_w_0().child(meter(viewed as f32 / files.len() as f32, theme::success())))
@@ -1593,24 +1557,11 @@ fn review_bar(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                     .relative()
                     .flex_none()
                     .child(
-                        action("fork-first-read")
-                            .h(px(30.))
-                            .pl(px(12.))
-                            .pr(px(8.))
-                            .flex()
-                            .items_center()
-                            .gap(px(6.))
-                            .rounded(px(7.))
-                            .text_size(px(12.5))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(theme::text())
-                            .bg(theme::white(if open { 0.10 } else { 0.06 }))
-                            .border_1()
-                            .border_color(theme::white(0.10))
-                            .hover(|s| s.bg(theme::white(0.10)))
+                        ButtonSize::REGULAR
+                            .chevron()
+                            .button("fork-first-read", "Auto review", false)
+                            .when(open, |d| d.bg(theme::wash_control_hover()))
                             .when(!open, |d| d.tooltip(tip("Has the super agent review this before you do. Its findings appear as comments on the lines they are about. You choose which to keep as your comments and which to dismiss. It changes nothing.")))
-                            .child("Auto review")
-                            .child(icon("chevron-down", 13., theme::muted()))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.run_menu = None;
                                 // The press that just closed the card from outside is not a press to open it.
@@ -2725,20 +2676,9 @@ fn fork_activity(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut
                             let first =
                                 shell.open_comments().iter().find(|c| c.open()).or(shell.open_comments().first()).and_then(|c| c.row);
                             d.child(
-                                action(("event-open", i))
-                                    .flex()
-                                    .flex_none()
-                                    .items_center()
-                                    .gap(px(5.))
-                                    .h(px(24.))
-                                    .px(px(8.))
-                                    .rounded(px(6.))
-                                    .text_size(px(12.))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(theme::body())
-                                    .hover(|s| s.bg(theme::white(0.07)).text_color(theme::text()))
-                                    .child(label)
-                                    .child(icon("arrow", 12., theme::muted()))
+                                ButtonSize::SMALL
+                                    .ghost(("event-open", i), label, false)
+                                    .child(icon("arrow", theme::ICON_SM, theme::muted()))
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         match (tab, first) {
                                             (Tab::Activity, Some(row)) => show_row(this, row),
@@ -2817,35 +2757,11 @@ fn split_action(
     cx: &mut Context<Shell>,
 ) -> Div {
     let open = choices.is_some();
-    let arrow = action(menu)
-        .h(px(28.))
-        .w(px(24.))
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .rounded_r(px(8.))
-        .map(|d| {
-            if primary {
-                d.bg(if open { theme::amber_hover() } else { theme::amber() }).hover(|s| s.bg(theme::amber_hover()))
-            } else {
-                d.bg(theme::white(if open { 0.10 } else { 0.06 }))
-                    .border_1()
-                    .border_color(theme::white(0.10))
-                    .hover(|s| s.bg(theme::white(0.10)))
-            }
-        })
+    let arrow = ButtonSize::REGULAR
+        .arrow(menu, primary, open)
         .when(!open, |d| d.tooltip(tip(hint)))
-        .on_click(cx.listener(move |this, _, _, cx| this.toggle_run_menu(menu, "", cx)))
-        .child(icon("chevron-down", 13., if primary { theme::on_accent() } else { theme::text() }));
-    div()
-        .relative()
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap(px(1.))
-        .child(face.rounded_r(px(0.)))
-        .child(arrow)
+        .on_click(cx.listener(move |this, _, _, cx| this.toggle_run_menu(menu, "", cx)));
+    split_button(face, arrow)
         .when_some(choices, |d, choices| d.child(gpui::deferred(choices.top(relative(1.)).right_0().mt(px(6.))).with_priority(2)))
 }
 
@@ -4538,17 +4454,11 @@ fn commit_detail(shell: &Shell, w: &World, project: &str, sha: &str, cx: &mut Co
                     let to = from.clone();
                     let branch = w.project(&from).and_then(|p| p.branch.as_ref()).map_or("", |b| b.name.as_str());
                     d.child(
-                        action("commit-back")
-                            .flex()
-                            .flex_none()
-                            .items_center()
-                            .gap(px(6.))
-                            .h(px(28.))
-                            .px(px(6.))
+                        // Tight at the left, so its arrow lines up with the heading under it.
+                        ButtonSize::REGULAR
+                            .ghost_frame("commit-back", false)
+                            .px(px(theme::SPACE_6))
                             .max_w_full()
-                            .rounded(px(6.))
-                            .text_color(theme::body())
-                            .hover(|s| s.bg(theme::white(0.06)).text_color(theme::text()))
                             .on_click(cx.listener(move |this, _, _, cx| this.open_branch(&to, cx)))
                             .child(icon("left", 13., theme::muted()))
                             .child(project_branch(&from, branch, cx)),
@@ -5156,19 +5066,12 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
         if found.is_none() && !folded && rows < b.ahead.len() {
             let more = p.name.clone();
             list.push(
-                action(("branch-more", i))
-                    .flex_none()
-                    .h(px(28.))
+                // Its words start under the commits' subjects.
+                ghost_button(("branch-more", i), format!("Show {} more", b.ahead.len() - rows), false)
+                    .justify_start()
                     .ml(px(28.))
                     .pl(px(31.))
-                    .flex()
-                    .items_center()
-                    .rounded(px(8.))
-                    .text_size(px(12.))
-                    .text_color(theme::muted())
-                    .hover(|s| s.bg(theme::white(0.035)).text_color(theme::text()))
                     .on_click(cx.listener(move |this, _, _, cx| this.show_branch_rows(&more, Some(usize::MAX), cx)))
-                    .child(format!("Show {} more", b.ahead.len() - rows))
                     .into_any_element(),
             );
         }
@@ -5278,23 +5181,15 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
     } else if !q.is_empty() && shown >= commits.len() && !older.is_empty() {
         let older: Vec<String> = older.iter().filter_map(|n| w.project(n)).map(|p| p.path.clone()).collect();
         list.push(
-            action("commit-search-older")
-                .flex_none()
-                .h(px(30.))
-                .px(px(14.))
-                .flex()
-                .items_center()
-                .rounded(px(8.))
-                .text_size(px(12.5))
-                .text_color(theme::muted())
-                .hover(|s| s.bg(theme::white(0.035)).text_color(theme::text()))
+            ghost_button("commit-search-older", "Search older commits", false)
+                .justify_start()
+                .px(px(theme::SPACE_16))
                 .on_click(cx.listener(move |_, _, _, cx| {
                     for path in &older {
                         live::more_history(path);
                     }
                     cx.notify();
                 }))
-                .child("Search older commits")
                 .into_any_element(),
         );
     } else if !commits.is_empty() && (shown < commits.len() || !older.is_empty()) {
