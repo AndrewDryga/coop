@@ -3185,7 +3185,16 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     // where the simulation's loop would take it at once.
     hold(cx, true);
     let closed = window.update(cx, |shell, _, cx| {
-        let found = shell.shared().world.lock().ok().and_then(|w| w.shipped.iter().filter(|c| c.project == "ledger" && !c.task.is_empty()).nth(1).map(|c| (c.sha.clone(), c.task.clone())));
+        // One whose task is still there, finished: the simulation files a used title again once
+        // every title was used, and the new task replaces the finished one the commit names.
+        let found = shell.shared().world.lock().ok().and_then(|w| {
+            w.shipped
+                .iter()
+                .filter(|c| c.project == "ledger" && !c.task.is_empty())
+                .skip(1)
+                .find(|c| w.project("ledger").and_then(|p| p.find_task(&c.task)).is_some_and(|t| t.state == model::TaskState::Done))
+                .map(|c| (c.sha.clone(), c.task.clone()))
+        });
         if let Some((sha, _)) = &found {
             shell.open_commit("ledger", sha, cx);
         }
@@ -3710,6 +3719,15 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     .await;
     snap(cx, "commit-tip");
     let card = commit_card(cx);
+    if card.is_none() {
+        // What the pointer found instead: a shared card means the mark stood in a run of marks.
+        let seen = window.update(cx, |shell, _, _| {
+            let row = shell.timeline_marks.borrow().iter().find(waited).map(|m| m.0);
+            let marks: Vec<_> = shell.timeline_marks.borrow().iter().filter(|m| Some(m.0) == row).copied().collect();
+            (shell.stack_card.borrow().is_some(), marks)
+        });
+        println!("      shared card open, marks in its row: {seen:?}");
+    }
     let alone = window.update(cx, |shell, _, _| shell.timeline_marks.borrow().iter().any(|m| m.1.is_some() && m.2.is_none()));
     let alone = alone.unwrap_or(false);
     // A fork's commit that has not landed: a ring alone, whose tooltip names the fork.
