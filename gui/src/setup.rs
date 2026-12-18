@@ -561,27 +561,117 @@ fn changed_lines<'a>(before: &[&'a str], after: &[&'a str], ops: &mut Vec<(char,
     }
 }
 
-/// One tool of the check as a sentence: what the box has, or what adds it. A tool the setup page
-/// adds by itself names its lines; any other names the commands coop gave.
+/// One tool of the check as a sentence: what the box has, or what adds it. The commands coop
+/// names for it are never in the sentence: the line's buttons run them (`next_actions`).
 pub fn tool_line(t: &Tool) -> String {
-    let run = if t.next.is_empty() { String::new() } else { format!(" Run {}.", t.next.join(", then ")) };
     match t.state.as_str() {
         "found" => format!("{}: {}", t.name, if t.output.is_empty() { "found" } else { &t.output }),
         "missing" if t.option == "--pin-tools" => {
             format!("{}: missing. Fix missing tools adds {} to .tool-versions and rebuilds the box.", t.name, list(&t.pins))
         }
-        "missing" if !t.dockerfile.is_empty() => format!("{}: missing. Add it to {}.{run}", t.name, t.dockerfile),
+        "missing" if !t.dockerfile.is_empty() => format!("{}: missing. Add it to {}, then build the box again.", t.name, t.dockerfile),
         "missing" if t.reason.contains("COOP_IMAGE") => {
             format!("{}: missing. {} Update the custom image or select one that has this tool.", t.name, t.reason)
         }
         "missing" if t.pins.iter().any(|p| p.contains("<version>")) => {
-            format!("{}: missing. Choose a version for {} in .tool-versions.{run}", t.name, list(&t.pins))
+            format!("{}: missing. Choose a version for {} in .tool-versions, then check again.", t.name, list(&t.pins))
         }
-        "missing" if !t.reason.is_empty() => format!("{}: missing. {}{run}", t.name, t.reason),
-        "missing" => format!("{}: missing.{run}", t.name),
-        "failed" => format!("{}: the version command failed. {}{run}", t.name, if t.reason.is_empty() { &t.output } else { &t.reason }),
-        _ => format!("{}: not checked. {}{run}", t.name, t.reason),
+        "missing" if !t.reason.is_empty() => format!("{}: missing. {}", t.name, t.reason),
+        "missing" => format!("{}: missing.", t.name),
+        "failed" => format!("{}: the version command failed. {}", t.name, if t.reason.is_empty() { &t.output } else { &t.reason }),
+        _ => format!("{}: not checked. {}", t.name, t.reason).trim_end().to_string(),
     }
+}
+
+/// What a button on a setup line does for the commands coop names under `next`.
+#[derive(Clone, Debug, PartialEq)]
+pub enum NextAction {
+    /// `coop build …`: the page's own build of the project's sandbox.
+    Build,
+    /// `coop init --check-tools`: the line's Check again.
+    CheckTools,
+    /// `container system start`: Start Apple Container.
+    StartApple,
+    /// Commands the app has no button of its own for: run one after another in a tab of the
+    /// app, each as its own argument list.
+    Run(Vec<Vec<String>>),
+}
+
+/// The buttons for coop's `next` commands. Commands the page has a button for map to it, but only
+/// when every command does: a list with any other command runs whole and in order, so a build
+/// never starts before the step it follows. A command written for a shell (a redirect, a pipe, a
+/// variable or a placeholder such as `<version>`) is never run: then nothing is offered.
+pub fn next_actions(next: &[String]) -> Vec<NextAction> {
+    let mut steps = Vec::new();
+    for command in next {
+        let Some(parts) = command_steps(command) else { return Vec::new() };
+        steps.extend(parts);
+    }
+    let known = |argv: &[String]| match argv.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+        ["coop", "build", ..] => Some(NextAction::Build),
+        ["coop", "init", "--check-tools", ..] => Some(NextAction::CheckTools),
+        ["container", "system", "start"] => Some(NextAction::StartApple),
+        _ => None,
+    };
+    let mapped: Option<Vec<NextAction>> = steps.iter().map(|s| known(s)).collect();
+    match mapped {
+        Some(mut actions) => {
+            actions.dedup();
+            actions
+        }
+        None => vec![NextAction::Run(steps)],
+    }
+}
+
+/// One command as coop prints it, split into argument lists at `&&`. Quotes group words; any
+/// other character a shell reads makes it `None`.
+fn command_steps(command: &str) -> Option<Vec<Vec<String>>> {
+    let (mut steps, mut argv, mut word, mut quoted) = (Vec::new(), Vec::new(), String::new(), false);
+    let mut chars = command.trim().chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' | '\'' => {
+                quoted = true;
+                loop {
+                    match chars.next() {
+                        Some(q) if q == c => break,
+                        Some('$' | '`' | '\\') if c == '"' => return None,
+                        // A placeholder such as <version> is for a person to fill in.
+                        Some('<' | '>') => return None,
+                        Some(q) => word.push(q),
+                        None => return None,
+                    }
+                }
+            }
+            '&' if chars.peek() == Some(&'&') => {
+                chars.next();
+                if !word.is_empty() || quoted {
+                    argv.push(std::mem::take(&mut word));
+                }
+                quoted = false;
+                if argv.is_empty() {
+                    return None;
+                }
+                steps.push(std::mem::take(&mut argv));
+            }
+            '|' | ';' | '<' | '>' | '$' | '`' | '&' | '\\' | '(' | ')' | '*' | '?' | '~' | '#' | '\n' => return None,
+            c if c.is_whitespace() => {
+                if !word.is_empty() || quoted {
+                    argv.push(std::mem::take(&mut word));
+                }
+                quoted = false;
+            }
+            c => word.push(c),
+        }
+    }
+    if !word.is_empty() || quoted {
+        argv.push(word);
+    }
+    if argv.is_empty() {
+        return None;
+    }
+    steps.push(argv);
+    Some(steps)
 }
 
 /// The sentence under the page's title: what coop found, from files that are there.
@@ -821,18 +911,46 @@ mod tests {
         .unwrap();
         assert_eq!(check.fixable().iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["cargo"]);
         assert!(tool_line(&check.tools[2]).contains("ruby <version>"));
+        // A line names what to do in words; the commands are the line's buttons.
         let java = tool_line(&check.tools[3]);
-        assert!(java.contains(".agent/Dockerfile") && java.contains("coop build"));
+        assert!(java.contains(".agent/Dockerfile") && !java.contains("coop build"));
+        assert_eq!(next_actions(&check.tools[3].next), [NextAction::Build]);
         let custom = Tool { state: "missing".into(), reason: "COOP_IMAGE names this image.".into(), ..Tool::default() };
         assert!(tool_line(&custom).contains("Update the custom image"));
         for state in ["failed", "unchecked"] {
             let row = Tool { state: state.into(), next: vec!["coop build".into()], ..Tool::default() };
-            assert!(tool_line(&row).contains("coop build"));
+            assert!(!tool_line(&row).contains("coop build"));
         }
         // A row that is not missing is never fixed, whatever it names.
         let failed = json!({"ok": false, "tools": [{"name": "go", "state": "failed", "option": "--pin-tools"}]});
         let failed = parse_tool_check(&failed).unwrap();
         assert!(failed.fixable().is_empty());
+    }
+
+    /// Commands the page has a button for map to it; a list with any other runs whole, in order,
+    /// as argument lists; one written for a shell is never run.
+    #[test]
+    fn next_commands_become_buttons_and_shell_text_is_never_run() {
+        let next = |cmds: &[&str]| next_actions(&cmds.iter().map(|c| c.to_string()).collect::<Vec<_>>());
+        let argv = |words: &[&str]| words.iter().map(|w| w.to_string()).collect::<Vec<_>>();
+        assert_eq!(next(&["coop build", "coop build --egress filtered"]), [NextAction::Build]);
+        assert_eq!(next(&["container system start"]), [NextAction::StartApple]);
+        assert_eq!(next(&["coop init --check-tools --json"]), [NextAction::CheckTools]);
+        assert_eq!(
+            next(&["git add .tool-versions && git commit -m \"Add .tool-versions\" -- .tool-versions"]),
+            [NextAction::Run(vec![argv(&["git", "add", ".tool-versions"]), argv(&["git", "commit", "-m", "Add .tool-versions", "--", ".tool-versions"])])]
+        );
+        // A known command after an unknown one runs in the same order, not on its own button.
+        assert_eq!(
+            next(&["coop init --stack asdf", "coop build"]),
+            [NextAction::Run(vec![argv(&["coop", "init", "--stack", "asdf"]), argv(&["coop", "build"])])]
+        );
+        for shell in ["echo \"rust 1.90.0\" >> .tool-versions", "echo \"ruby <version>\"", "a | b", "a; b", "echo $HOME", "rm -rf *", "a & b", "\"open"] {
+            assert_eq!(next(&[shell, "coop build"]), [], "{shell}");
+        }
+        assert_eq!(next(&[]), []);
+        assert_eq!(next(&["  "]), []);
+        assert_eq!(next(&["&& coop build"]), []);
     }
 
     #[test]

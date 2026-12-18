@@ -230,11 +230,45 @@ fn git_row(s: &Setup, cx: &mut Context<Shell>) -> Div {
     )
 }
 
+/// The page that offers each runtime's download, opened in the browser.
+fn get_runtime(id: &'static str, label: &'static str, url: &'static str, cx: &mut Context<Shell>) -> AnyElement {
+    button(id, label, false).on_click(cx.listener(move |_, _, _, cx| cx.open_url(url))).into_any_element()
+}
+
+fn get_apple(cx: &mut Context<Shell>) -> AnyElement {
+    get_runtime("setup-get-apple", "Get Apple Container", "https://github.com/apple/container/releases", cx)
+}
+
+/// One button per runtime Coop works with, each opening its download page.
+fn get_runtimes(cx: &mut Context<Shell>) -> Vec<AnyElement> {
+    vec![
+        get_apple(cx),
+        get_runtime("setup-get-orbstack", "Get OrbStack", "https://orbstack.dev/download", cx),
+        get_runtime("setup-get-docker", "Get Docker Desktop", "https://www.docker.com/products/docker-desktop/", cx),
+    ]
+}
+
+fn start_apple(cx: &mut Context<Shell>) -> AnyElement {
+    button("setup-apple-start", "Start Apple Container", false)
+        .on_click(cx.listener(|this, _, _, cx| this.setup_start_apple(cx)))
+        .into_any_element()
+}
+
 fn runtime_row(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
     let Some(check) = &s.check else {
         return match &s.check_error {
             // The page asks again every few seconds, so this line clears itself.
-            Some(why) => row(Mark::Problem, "Coop could not check this Mac", why.clone(), Vec::new()),
+            Some(why) => row(
+                Mark::Problem,
+                "Coop could not check this Mac",
+                why.clone(),
+                vec![
+                    button("setup-runtime-recheck", "Check again", false)
+                        .tooltip(tip("Asks Coop about Git and the container runtime again."))
+                        .on_click(cx.listener(|this, _, _, cx| this.setup_recheck(cx)))
+                        .into_any_element(),
+                ],
+            ),
             None => row(Mark::Busy, "Container runtime", "Looking for one…", Vec::new()),
         };
     };
@@ -249,16 +283,9 @@ fn runtime_row(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
             };
             row(Mark::Done, "Container runtime", format!("{name} is running."), Vec::new())
         }
-        Runtime::Stopped if check.runtime_name == "container" => row(
-            Mark::Problem,
-            "Apple Container is stopped",
-            "This page continues when Apple Container starts.",
-            vec![
-                button("setup-apple-start", "Start Apple Container", false)
-                    .on_click(cx.listener(|this, _, _, cx| this.setup_start_apple(cx)))
-                    .into_any_element(),
-            ],
-        ),
+        Runtime::Stopped if check.runtime_name == "container" => {
+            row(Mark::Problem, "Apple Container is stopped", "This page continues when Apple Container starts.", vec![start_apple(cx)])
+        }
         Runtime::Stopped => match app {
             Some((name, _)) => row(
                 Mark::Problem,
@@ -270,35 +297,31 @@ fn runtime_row(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
                         .into_any_element(),
                 ],
             ),
-            None => row(Mark::Problem, "Docker is not running", "Start Docker. This page continues by itself once it is up.", Vec::new()),
+            // No app to open: Docker runs some other way here, or not at all.
+            None => row(
+                Mark::Problem,
+                "Docker is not running",
+                "Start Docker, or get an app that runs it. This page continues by itself once it is up.",
+                get_runtimes(cx),
+            ),
         },
         Runtime::Missing if check.runtime_name == "container" => row(
             Mark::Problem,
             "Apple Container needs an update",
-            "Use Apple Container 1.7.1 or later in the 1.x series, then run container system start.",
-            Vec::new(),
+            "Coop needs Apple Container 1.7.1 or later in the 1.x series. Start it once the update is installed.",
+            vec![get_apple(cx), start_apple(cx)],
         ),
         Runtime::Missing if w.runtime_issue == Some(RuntimeIssue::MissingContainer) => row(
             Mark::Problem,
             "Apple Container was not found",
             "Install Apple Container to continue with your selected runtime.",
-            Vec::new(),
+            vec![get_apple(cx)],
         ),
         Runtime::Missing => row(
             Mark::Todo,
             "A container runtime is needed",
             "Install Apple Container on macOS 26 or later, or open OrbStack or Docker Desktop. This page continues by itself.",
-            vec![
-                button("setup-get-apple", "Get Apple Container", false)
-                    .on_click(cx.listener(|_, _, _, cx| cx.open_url("https://github.com/apple/container/releases")))
-                    .into_any_element(),
-                button("setup-get-orbstack", "Get OrbStack", false)
-                    .on_click(cx.listener(|_, _, _, cx| cx.open_url("https://orbstack.dev/download")))
-                    .into_any_element(),
-                button("setup-get-docker", "Get Docker Desktop", false)
-                    .on_click(cx.listener(|_, _, _, cx| cx.open_url("https://www.docker.com/products/docker-desktop/")))
-                    .into_any_element(),
-            ],
+            get_runtimes(cx),
         ),
     }
 }
@@ -435,7 +458,10 @@ fn tools_row(s: &Setup, cx: &mut Context<Shell>) -> Option<Div> {
     let Some((title, detail)) = plan.tools_question.clone() else {
         // Coop will not guess a version the project does not name, so it says what to write.
         let (title, detail) = plan.notices.iter().find(|(title, _)| title.starts_with("Agents cannot build"))?.clone();
-        return Some(row(Mark::Problem, title, detail, Vec::new()));
+        let again = button("setup-tools-replan", "Check again", false)
+            .tooltip(tip("Reads the project again, after .tool-versions names the version."))
+            .on_click(cx.listener(|this, _, _, cx| this.setup_replan(cx)));
+        return Some(row(Mark::Problem, title, detail, vec![again.into_any_element()]));
     };
     let add = button("setup-pin-tools", "Add to the box", false).on_click(cx.listener(|this, _, _, cx| this.setup_pin_tools(cx)));
     Some(row(Mark::Todo, title, detail, vec![add.into_any_element()]))
@@ -543,7 +569,12 @@ fn in_fork(s: &Setup) -> bool {
 fn commit_row(s: &Setup, cx: &mut Context<Shell>) -> Option<Div> {
     let plan = s.plan.as_ref().filter(|p| p.set_up())?;
     if plan.uncommitted.is_empty() {
-        return s.commit_error.as_ref().map(|why| row(Mark::Problem, "Check the setup commit", why.clone(), Vec::new()));
+        return s.commit_error.as_ref().map(|why| {
+            let again = button("setup-commit-replan", "Check again", false)
+                .tooltip(tip("Reads the project and its last commit again."))
+                .on_click(cx.listener(|this, _, _, cx| this.setup_replan(cx)));
+            row(Mark::Problem, "Check the setup commit", why.clone(), vec![again.into_any_element()])
+        });
     }
     let n = plan.uncommitted.len();
     let title = if n == 1 { "1 setup file is not committed".to_string() } else { format!("{n} setup files are not committed") };
@@ -568,15 +599,58 @@ fn commit_row(s: &Setup, cx: &mut Context<Shell>) -> Option<Div> {
     Some(row(mark, title, lines.join("\n"), vec![commit]))
 }
 
+/// The buttons for the commands coop names next on a line (`setup::next_actions`). `which` keeps
+/// the ids of two lines apart. A command never shows in a sentence: only in the tooltip of Run the
+/// fix, which runs it in a tab of the app.
+fn next_buttons(which: usize, next: &[setup::NextAction], s: &Setup, w: &World, cx: &mut Context<Shell>) -> Vec<AnyElement> {
+    let stopped = matches!(s.step(w), Step::GetRuntime | Step::StartRuntime);
+    next.iter()
+        .filter_map(|action| match action {
+            setup::NextAction::CheckTools => None,
+            setup::NextAction::StartApple => Some(start_apple(cx)),
+            setup::NextAction::Build => {
+                let why = match () {
+                    _ if in_fork(s) => Some(IN_FORK),
+                    _ if stopped => Some("Needs the container runtime to be running."),
+                    _ if s.prepare.is_some() || s.base.is_some() => Some("Waits for the sandbox build that is running."),
+                    _ => None,
+                };
+                Some(match why {
+                    Some(why) => idle_button(("setup-next-build", which), "Build the sandbox again", why).into_any_element(),
+                    None => button(("setup-next-build", which), "Build the sandbox again", false)
+                        .tooltip(tip("Builds the project's sandbox with its current files, then checks the tools in it."))
+                        .on_click(cx.listener(|this, _, _, cx| this.setup_prepare(cx)))
+                        .into_any_element(),
+                })
+            }
+            setup::NextAction::Run(steps) => {
+                let line = steps.iter().map(|argv| crate::model::shell_line(argv)).collect::<Vec<_>>().join(", then ");
+                Some(match in_fork(s) {
+                    true => idle_button(("setup-run-fix", which), "Run the fix", IN_FORK).into_any_element(),
+                    false => {
+                        let steps = steps.clone();
+                        button(("setup-run-fix", which), "Run the fix", false)
+                            .tooltip(tip(format!("Runs  {line}  in a tab below, in this project's folder.")))
+                            .on_click(cx.listener(move |this, _, _, cx| this.setup_run_fix(steps.clone(), cx)))
+                            .into_any_element()
+                    }
+                })
+            }
+        })
+        .collect()
+}
+
 /// A file the box Dockerfile copies that the last commit lacks and setup did not write, in coop's
 /// own words. Where coop can commit that file alone, the press shows it first and its preview
 /// commits it; otherwise the words keep the command that commits it.
-fn fork_box_row(shell: &Shell, s: &Setup, cx: &mut Context<Shell>) -> Option<Div> {
+fn fork_box_row(shell: &Shell, s: &Setup, w: &World, cx: &mut Context<Shell>) -> Option<Div> {
     let plan = s.plan.as_ref().filter(|p| p.set_up())?;
     let (title, detail) = plan.notices.iter().find(|(title, _)| title.starts_with("A fork's box cannot be built"))?.clone();
     let offered = plan.uncommitted_tool_versions.is_some();
-    // The page commits the file itself, so the command for a terminal is left out.
-    let mut detail = if offered { detail.split(" Commit it: ").next().unwrap_or_default().to_string() } else { detail };
+    // The command coop names is a button: the page's own commit, or Run the fix.
+    let (said, command) = detail.split_once(" Commit it: ").unwrap_or((detail.as_str(), ""));
+    let mut detail = said.to_string();
+    let next = if offered || command.is_empty() { Vec::new() } else { setup::next_actions(&[command.to_string()]) };
     if let Some(why) = &s.tool_versions_error {
         detail = format!("{detail}\n{why}");
     }
@@ -588,6 +662,18 @@ fn fork_box_row(shell: &Shell, s: &Setup, cx: &mut Context<Shell>) -> Option<Div
                 .on_click(cx.listener(|this, _, _, cx| this.setup_preview_tool_versions(cx)))
                 .into_any_element(),
         ],
+        (false, _) => {
+            let mut actions = next_buttons(1, &next, s, w, cx);
+            if actions.is_empty() {
+                actions.push(
+                    button("setup-fork-box-replan", "Check again", false)
+                        .tooltip(tip("Reads the project and its last commit again."))
+                        .on_click(cx.listener(|this, _, _, cx| this.setup_replan(cx)))
+                        .into_any_element(),
+                );
+            }
+            actions
+        }
         _ => Vec::new(),
     };
     let line = row(Mark::Problem, title, detail, actions);
@@ -694,16 +780,32 @@ fn tool_check_row(shell: &Shell, s: &Setup, w: &World, cx: &mut Context<Shell>) 
         return Some(row(Mark::Todo, title, "Coop checks the tools automatically when the sandbox is ready.", Vec::new()));
     };
     let lines: Vec<String> = check.tools.iter().map(setup::tool_line).collect();
-    if check.unchecked() {
-        let tool = &check.tools[0];
-        let mut detail = tool.reason.clone();
-        if !tool.next.is_empty() {
-            detail.push_str(&format!(" Run {}.", tool.next.join(", then ")));
+    // What coop names next for the tools the page does not fix by itself, as buttons.
+    let mut next: Vec<setup::NextAction> = Vec::new();
+    for tool in check.tools.iter().filter(|t| t.state != "found" && !(t.state == "missing" && t.option == "--pin-tools")) {
+        for action in setup::next_actions(&tool.next) {
+            // One Run the fix runs every tool's commands, in the order the tools are listed.
+            if let (setup::NextAction::Run(steps), Some(setup::NextAction::Run(all))) =
+                (&action, next.iter_mut().find(|a| matches!(a, setup::NextAction::Run(_))))
+            {
+                for step in steps {
+                    if !all.contains(step) {
+                        all.push(step.clone());
+                    }
+                }
+                continue;
+            }
+            if !next.contains(&action) {
+                next.push(action);
+            }
         }
-        return Some(row(Mark::Todo, title, detail, vec![press]));
+    }
+    let mut actions = next_buttons(0, &next, s, w, cx);
+    actions.push(press);
+    if check.unchecked() {
+        return Some(row(Mark::Todo, title, check.tools[0].reason.clone(), actions));
     }
     let (mark, title) = if check.ok { (Mark::Done, title) } else { (Mark::Problem, "The agents' box lacks a tool this project uses") };
-    let mut actions = vec![press];
     if !check.fixable().is_empty() {
         let fix = match (stopped, s.prepare.is_some() || s.base.is_some()) {
             _ if in_fork(s) => idle_button("setup-fix-tools", "Fix missing tools", IN_FORK).into_any_element(),
@@ -738,12 +840,11 @@ fn fix_rows(shell: &Shell, s: &Setup, fix: &ToolFix, check: Option<&setup::ToolC
         FixStage::Applying => row(Mark::Busy, format!("Adding {names} to the agents' box"), "Changing the files…", Vec::new()),
         FixStage::Building => {
             let step = s.prepare_progress();
-            let command = crate::model::shell_line(&s.prepare_cmd);
             let waits = "A sandbox build that started earlier is running. When it ends, Coop builds again with the changed files.";
             let detail = match step {
                 _ if fix.waits => waits.to_string(),
-                Some((n, of)) => format!("Running  {command}: step {n} of {of}. Then Coop checks the tools in the box."),
-                None => format!("Running  {command}. Then Coop checks the tools in the box."),
+                Some((n, of)) => format!("Step {n} of {of}. Then Coop checks the tools in the box."),
+                None => "Starting. Then Coop checks the tools in the box.".to_string(),
             };
             let show = button("setup-show-prepare", "Show the build", false)
                 .on_click(cx.listener(|this, _, _, cx| this.setup_show_prepare(cx)))
@@ -784,7 +885,8 @@ fn fix_rows(shell: &Shell, s: &Setup, fix: &ToolFix, check: Option<&setup::ToolC
                 None => "the build Coop names for its network mode, which Coop has not reported yet".into(),
             };
             let image = format!("Then the project's sandbox image is rebuilt{from} with {mode}, and the tools are checked in it.");
-            let line = row(Mark::Problem, format!("Add {names} to the agents' box"), lines.join("\n"), Vec::new());
+            // A change waiting for the answer below the list, not a problem of its own.
+            let line = row(Mark::Todo, format!("Add {names} to the agents' box"), lines.join("\n"), Vec::new());
             let says = "These files change. Your other files stay as they are.";
             let panel = div()
                 .px(px(18.))
@@ -844,7 +946,14 @@ fn sandbox_row(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
     if let Some(missing) = missing.filter(|m| !m.is_empty() && s.sandbox_ready()) {
         let mut lines: Vec<String> = missing.iter().map(|(service, path)| format!("Service {service} needs {path}.")).collect();
         lines.push("Create them on this Mac. No box that uses the service starts until then.".into());
-        return row(Mark::Problem, "Files of the project's services are missing", lines.join("\n"), Vec::new());
+        let show = button("setup-show-folder", "Show the folder", false)
+            .tooltip(tip("Shows the project's folder in Finder. Coop does not create the files."))
+            .on_click(cx.listener(|this, _, _, cx| {
+                if let Some(dir) = this.setup.as_ref().map(|s| s.dir.clone()) {
+                    this.reveal(&dir, cx);
+                }
+            }));
+        return row(Mark::Problem, "Files of the project's services are missing", lines.join("\n"), vec![show.into_any_element()]);
     }
     if s.sandbox_ready() {
         // The image alone does not start a task: a shallow clone is refused before any agent runs.
@@ -1312,7 +1421,7 @@ fn page(shell: &Shell, s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
                 .children(tools_row(s, cx).map(|r| div().flex().flex_col().child(divider()).child(r)))
                 .when(!wide, |d| d.children(instructions_row(shell, s, cx).map(|r| div().flex().flex_col().child(divider()).child(r))))
                 .children(commit_row(s, cx).map(|r| div().flex().flex_col().child(divider()).child(r)))
-                .children(fork_box_row(shell, s, cx).map(|r| div().flex().flex_col().child(divider()).child(r)))
+                .children(fork_box_row(shell, s, w, cx).map(|r| div().flex().flex_col().child(divider()).child(r)))
                 .child(divider())
                 .child(sandbox_row(s, w, cx))
                 .children(tool_check_row(shell, s, w, cx).map(|r| div().flex().flex_col().child(divider()).child(r))),

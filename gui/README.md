@@ -175,6 +175,15 @@ for it, then runs its own. The fix leaves any pending AGENTS.md change to the se
 coop cannot pin, a custom image, a failed build, and a tool still missing after it each stop the
 fix with what to do next.
 
+No setup line tells you to run a command: each problem has a button. The commands coop names
+next for a tool become buttons: **Build the sandbox again** for a build, **Start Apple
+Container** for its start, and **Run the fix** for any other list. Run the fix runs the commands
+in order, each as its own argument list, in a tab below, and stops at the first that fails; its
+tooltip names them. A command written for a shell (a redirect, a pipe, a variable or a
+placeholder such as `<version>`) is never run; the line says in words what to change. A runtime
+that is missing, too old or not running offers its download page or its start, and a check of
+the Mac that failed offers **Check again**.
+
 When you open a project after first setup, look in **Tasks** for **Verify this project
 in the Coop box**. Run it when ready. Its [coop-setup skill](../.agent/skills/coop-setup/SKILL.md)
 guides the agent through the project's own checks and a smoke test for each component.
@@ -988,7 +997,9 @@ open -n target/co-op.app --args --notify-test
 
 `COOP_GUI_SETUP=welcome`, `first`, `stopped`, `building`, `connect`, `review`, `prepare`, `ready` or `add`
 shows that stage of a first launch for `--demo --shot`, from a plan saved from a real project in
-`fixtures/setup-plan.json`. `--setup-test <folder>` sets a real folder up the way the page does
+`fixtures/setup-plan.json`. `apple-update` (Apple Container too old), `check-failed` (coop could
+not check the Mac) and `tools-other` (missing tools the page does not add by itself, with their
+buttons) show those problem lines. `--setup-test <folder>` sets a real folder up the way the page does
 and checks coop then has nothing left to write. Give it a scratch folder and throwaway
 `XDG_CONFIG_HOME` and `XDG_STATE_HOME`.
 

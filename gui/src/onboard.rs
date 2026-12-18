@@ -861,6 +861,8 @@ impl Shell {
             }
             "first" => check.runtime = Runtime::Missing,
             "stopped" => check.runtime = Runtime::Stopped,
+            // Apple Container is selected, and too old for coop.
+            "apple-update" => (check.runtime, check.runtime_name) = (Runtime::Missing, "container".into()),
             "tools" => {
                 let detail = "The box has no Go toolchain. Coop can add golang 1.27.0 to .tool-versions and write the box's Dockerfile, \
                               which coop build then builds.";
@@ -902,7 +904,7 @@ impl Shell {
                 staged_change = Some(change);
             }
             "prepare" | "ready" | "shallow" | "shallow-fork" | "uncommitted" | "tool-versions" | "tool-versions-preview" | "tools-unchecked"
-            | "tools-found" | "tools-missing" | "tools-fix" | "tools-fix-building" | "tools-fix-failed" => {
+            | "tools-found" | "tools-missing" | "tools-other" | "tools-fix" | "tools-fix-building" | "tools-fix-failed" => {
                 if stage.starts_with("tool-versions") {
                     let text = "golang 1.27.5\nnodejs 26.2.0\n".to_string();
                     plan.uncommitted_tool_versions = Some(setup::ToolVersions { text, digest: "shown".into() });
@@ -931,7 +933,18 @@ impl Shell {
                     let next = ["echo \"rust 1.90.0\" >> .tool-versions", "coop init --stack asdf", "coop build"];
                     let (pins, next) = (vec!["rust 1.90.0".into()], next.map(String::from).to_vec());
                     let missing = setup::Tool { pins, next, option: "--pin-tools".into(), ..tool("Cargo", "missing", "") };
-                    plan.tool_check = Some(setup::ToolCheck { ok: false, tools: vec![go, missing] });
+                    plan.tool_check = Some(setup::ToolCheck { ok: false, tools: vec![go.clone(), missing] });
+                }
+                // Tools the page does not add by itself: their commands are the line's buttons.
+                if stage == "tools-other" {
+                    let next = |cmds: &[&str]| cmds.iter().map(|c| c.to_string()).collect::<Vec<_>>();
+                    let java = setup::Tool { dockerfile: ".agent/Dockerfile".into(), next: next(&["coop build"]), ..tool("Java", "missing", "") };
+                    let zig = setup::Tool {
+                        reason: "No asdf plugin is set up for it.".into(),
+                        next: next(&["coop init --stack asdf", "coop build"]),
+                        ..tool("Zig", "missing", "")
+                    };
+                    plan.tool_check = Some(setup::ToolCheck { ok: false, tools: vec![go, java, zig] });
                 }
                 plan.history_unreadable = stage.starts_with("shallow");
                 if stage == "shallow-fork" {
@@ -984,11 +997,14 @@ impl Shell {
             }
             let prepared = [
                 "ready", "shallow", "shallow-fork", "uncommitted", "tool-versions", "tool-versions-preview",
-                "tools-unchecked", "tools-found", "tools-missing",
+                "tools-unchecked", "tools-found", "tools-missing", "tools-other",
             ];
             let built = prepared.contains(&stage);
             s.built = built.then(|| s.check.as_ref().map(|c| c.prepare.clone())).flatten();
             s.staged_signed_out = matches!(stage, "first" | "stopped" | "building" | "connect");
+            if stage == "check-failed" {
+                (s.check, s.check_error) = (None, Some("The container runtime did not answer within 20 seconds.".into()));
+            }
             if stage == "building" {
                 let lines = ["#5 [stage-1  1/21] FROM docker.io/library/node:26-trixie-slim", "#9 [stage-1  8/21] RUN apt-get install"];
                 s.base = Some(Console::canned("Build the sandbox", &lines));
@@ -1723,6 +1739,57 @@ impl Shell {
         let dir = s.dir.clone();
         let argv = ["git", "fetch", "--unshallow"].map(String::from);
         self.console("Fetch the full history", &dir, &argv, false, cx);
+    }
+
+    /// Shows the runtime's line as checking again at once. The page asks coop every few seconds,
+    /// and a failed answer puts the line back with coop's reason.
+    pub fn setup_recheck(&mut self, cx: &mut Context<Self>) {
+        if let Some(s) = self.setup.as_mut() {
+            s.check_error = None;
+        }
+        cx.notify();
+    }
+
+    /// Runs the commands coop named as the fix, one after another, each in a tab of the app and
+    /// as its own argument list. A step that fails keeps its tab open and runs nothing after it;
+    /// when the last one worked the page reads the project again.
+    pub fn setup_run_fix(&mut self, steps: Vec<Vec<String>>, cx: &mut Context<Self>) {
+        let Some(dir) = self.setup.as_ref().map(|s| s.dir.clone()) else { return };
+        if self.mode == Mode::Demo {
+            let line = steps.iter().map(|argv| crate::model::shell_line(argv)).collect::<Vec<_>>().join(", then ");
+            return self.say(format!("Simulated data. On this Mac it would run  {line}"), cx);
+        }
+        let mut steps = steps.into_iter();
+        let Some(first) = steps.next() else { return };
+        let Some(mut console) = self.start_console("Run the fix", &dir, &first, false, cx) else { return };
+        self.show_console(console.clone(), cx);
+        let mut rest: Vec<Vec<String>> = steps.collect();
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_millis(400)).await;
+                let Some(code) = console.text.lock().unwrap_or_else(|e| e.into_inner()).exit else { continue };
+                let next = this.update(cx, |this, cx| {
+                    // A tab closed by hand stopped the fix.
+                    if code != 0 || !this.consoles.iter().any(|c| Arc::ptr_eq(c, &console)) {
+                        return None;
+                    }
+                    if rest.is_empty() {
+                        this.say("The fix ran", cx);
+                        this.setup_replan(cx);
+                        return None;
+                    }
+                    this.remove_console(&console);
+                    let started = this.start_console("Run the fix", &dir, &rest.remove(0), false, cx)?;
+                    this.show_console(started.clone(), cx);
+                    Some(started)
+                });
+                match next {
+                    Ok(Some(started)) => console = started,
+                    _ => return,
+                }
+            }
+        })
+        .detach();
     }
 
     /// Asks macOS to install Apple's command line tools, which include Git.
