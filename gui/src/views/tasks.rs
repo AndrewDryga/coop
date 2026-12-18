@@ -534,19 +534,12 @@ fn section_title(
             None | Some(false) => d.border_t_1(),
             Some(true) => d.border_b_1(),
         })
-        .when(edge.is_some(), |d| interactive(d).bg(theme::rail()).hover(|s| s.bg(theme::surface())))
+        // Pinned, the whole row goes to its section. No arrow: none of the sections folds.
+        .when(edge.is_some(), |d| interactive(d).bg(theme::rail()).hover(|s| s.bg(theme::surface())).tooltip(tip(format!("Go to {title}"))))
         .child(icon(glyph, 13., theme::muted()))
-        .child(
-            div()
-                .text_size(px(12.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(if edge == Some(false) { theme::muted() } else { theme::body() })
-                .child(title),
-        )
+        .child(div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::body()).child(title))
         .child(div().flex_1())
         .children(right)
-        .when(edge == Some(true), |d| d.child(icon("up", 12., theme::faint())))
-        .when(edge == Some(false), |d| d.child(icon("down", 12., theme::faint())))
 }
 
 /// The task panel's body: its sections one under another, a line between them. While a
@@ -910,7 +903,7 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
             .pb(px(theme::SPACE_4))
             .when(t.more.backlog && shell.investigating(&project.name, t).is_some(), |d| {
                 let says = "No loop takes this task while it is in the backlog. \
-                            Move to todo sends it to the loop as it is described now.";
+                            Move to Todo sends it to the loop as it is described now.";
                 d.child(div().mt(px(6.)).text_size(px(12.)).line_height(px(17.)).text_color(theme::muted()).child(says))
             })
             .child(detail_extras(shell, w, project, t, cx)),
@@ -4407,7 +4400,6 @@ fn detail_extras(shell: &Shell, w: &World, p: &Project, t: &Task, cx: &mut Conte
             )
         })
         .children(delivery(shell, w, p, t, cx))
-        .when(t.more.backlog, |d| d.child(promote_button("promote-open", p, t, cx)))
 }
 
 fn promote_button(key: &'static str, p: &Project, t: &Task, cx: &mut Context<Shell>) -> Div {
@@ -4415,7 +4407,7 @@ fn promote_button(key: &'static str, p: &Project, t: &Task, cx: &mut Context<She
     div()
         .flex()
         .flex_none()
-        .child(button(key, "Move to todo", true).on_click(cx.listener(move |this, _, _, cx| this.promote(&name, &id, cx))))
+        .child(button(key, "Move to Todo", true).on_click(cx.listener(move |this, _, _, cx| this.promote(&name, &id, cx))))
 }
 
 /// How tall a row of the Changes list is, and how many rows a long list shows before it scrolls.
@@ -4978,6 +4970,9 @@ fn picked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
     projects.sort();
     projects.dedup();
     // One run takes them all only when they sit in one project's queue and none has started.
+    // Ideas picked with tasks: the footer offers their moves, as buttons (`picked_actions`).
+    let ideas = tasks.iter().filter(|(p, t)| t.more.backlog && !shell.held_for_todo(&p.name, t)).count();
+    let mixed = ideas > 0 && ideas < tasks.len();
     let why_not = if projects.len() > 1 {
         Some("These tasks are in different projects. One run works one project.")
     } else if tasks.iter().any(|(p, t)| shell.held_for_todo(&p.name, t)) {
@@ -5104,11 +5099,12 @@ fn picked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                         .flex()
                         .items_center()
                         .gap(px(8.))
-                        .child(pickers_label("Run with", "The agent the button starts on these tasks. It is not a conversation."))
+                        .child(pickers_label("Agent", "The agent the button starts on these tasks. It is not a conversation."))
                         .child(run_pickers(shell, w, 3, tasks.first().map(|(p, _)| p.path.clone()).unwrap_or_default(), cx))
-                        .child(div().flex_1())
-                        .child(picked_actions(shell, &tasks, why_not, cx)),
-                ),
+                        .when(!mixed, |d| d.child(div().flex_1()).child(picked_actions(shell, &tasks, why_not, cx))),
+                )
+                // Two move buttons beside the pickers would squeeze the model's name away: they get a row.
+                .when(mixed, |d| d.child(div().flex().justify_end().child(picked_actions(shell, &tasks, why_not, cx)))),
         )
 }
 
@@ -5277,7 +5273,7 @@ fn run_bar(shell: &Shell, w: &World, p: &Project, t: &Task, cx: &mut Context<She
 }
 
 /// What can be done with the picked tasks: one button, with the rest in its menu. Ideas alone
-/// have one thing to do, which is to go to todo.
+/// have one thing to do, which is to go to Todo; ideas picked with tasks show their moves.
 fn picked_actions(shell: &Shell, tasks: &[(&Project, &Task)], why_not: Option<&'static str>, cx: &mut Context<Shell>) -> Div {
     // A task under investigation is in the backlog while its card is in Todo: it can be sent
     // to the backlog, where it then stays, and nothing else moves it to todo.
@@ -5289,7 +5285,21 @@ fn picked_actions(shell: &Shell, tasks: &[(&Project, &Task)], why_not: Option<&'
         return div()
             .flex()
             .flex_none()
-            .child(button("picked-todo", "Move to todo", true).on_click(cx.listener(|this, _, _, cx| this.move_picked(false, cx))));
+            .child(button("picked-todo", "Move to Todo", true).on_click(cx.listener(|this, _, _, cx| this.move_picked(false, cx))));
+    }
+    // Ideas picked with tasks cannot run together; what they can do is move, so the moves show.
+    if why_not.is_some() && ideas > 0 {
+        return div()
+            .flex()
+            .flex_none()
+            .gap(px(theme::SPACE_8))
+            .child(button("picked-to-todo", "Move to Todo", false).on_click(cx.listener(|this, _, _, cx| this.move_picked(false, cx))))
+            .when(parkable > 0, |d| {
+                d.child(crate::controls::placed(
+                    button("picked-to-backlog", "Move to backlog", false).on_click(cx.listener(|this, _, _, cx| this.move_picked(true, cx))),
+                    "picked to backlog",
+                ))
+            });
     }
     let open = shell.run_menu == Some("picked-run");
     let lead = match why_not {
@@ -5322,7 +5332,7 @@ fn picked_actions(shell: &Shell, tasks: &[(&Project, &Task)], why_not: Option<&'
                             .child(div().my(px(4.)).h(px(1.)).flex_none().bg(theme::rule()))
                         })
                         .when(ideas > 0, |d| {
-                            d.child(menu_row("picked-to-todo", None, "Move to todo".into(), None, false).on_click(cx.listener(
+                            d.child(menu_row("picked-to-todo", None, "Move to Todo".into(), None, false).on_click(cx.listener(
                                 |this, _, _, cx| {
                                     this.run_menu = None;
                                     this.move_picked(false, cx)
@@ -6115,8 +6125,8 @@ fn rich_view(
                         ("reopen", true) => format!("Reopened {about_s}"),
                         ("rework", false) => format!("Rework fork {about_s}"),
                         ("rework", true) => format!("Sent to fork {about_s}"),
-                        ("promote", false) => format!("Move {about_s} to todo"),
-                        ("promote", true) => format!("Moved {about_s} to todo"),
+                        ("promote", false) => format!("Move {about_s} to Todo"),
+                        ("promote", true) => format!("Moved {about_s} to Todo"),
                         ("decide", false) => format!("Answer {about_s}"),
                         ("decide", true) => format!("Answered {about_s}"),
                         (_, false) => format!("File task: {about_s}"),

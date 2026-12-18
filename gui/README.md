@@ -405,6 +405,11 @@ Under All projects it opens a menu of the projects with Todo tasks; one whose ag
 says Working and cannot be chosen. While agents work, the button reads **Stop after this task**,
 at the same size. Work started outside the app shows that button disabled, with the reason.
 
+Picked tasks that cannot run together because ideas are among them show **Move to Todo** and
+**Move to backlog** as buttons. A backlog idea's panel has one **Move to Todo**, at its foot. In a
+task's panel the titles of the sections out of view stay at the top or bottom edge; a press on
+one goes to that section.
+
 Search covers the whole task archive, including cards beyond the first page. When two
 queues use the same task ID, the cards show their queue and actions use that queue.
 If a selection would still be ambiguous, run the queues separately.

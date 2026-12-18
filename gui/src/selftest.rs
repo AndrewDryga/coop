@@ -1057,6 +1057,29 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
             shell.drop_card(&todo[0].0, &todo[0].1, false, cx);
         });
         check("a picked card dropped on todo takes the selection with it", places(&window, cx) == vec![(false, true); 2]);
+        // A task picked with an idea cannot run, so the footer shows the moves themselves: Move to
+        // backlog is pressed where it is drawn, with no menu opened.
+        let _ = window.update(cx, |shell, _, cx| {
+            shell.park(&todo[0].0, &todo[0].1, cx);
+            shell.open_task(&todo[0].0, &todo[0].1, cx);
+            shell.pick_task(&todo[1].0, &todo[1].1, cx);
+        });
+        let _ = crate::controls::take_place("picked to backlog");
+        send(cx, Vec::new());
+        match crate::controls::take_place("picked to backlog").map(|b| b.center()) {
+            Some(at) => click(cx, f32::from(at.x), f32::from(at.y)),
+            None => println!("      the mixed selection's Move to backlog was not drawn"),
+        }
+        let mixed = places(&window, cx) == vec![(true, false); 2];
+        if !mixed {
+            println!("      after Move to backlog: {:?}", places(&window, cx));
+        }
+        check("a task picked with an idea shows Move to backlog as a button, which moves both", mixed);
+        let _ = window.update(cx, |shell, _, cx| {
+            shell.pick_task(&todo[0].0, &todo[0].1, cx);
+            shell.pick_task(&todo[1].0, &todo[1].1, cx);
+            shell.drop_card(&todo[0].0, &todo[0].1, false, cx);
+        });
         let _ = window.update(cx, |shell, _, cx| {
             shell.pick_task(&todo[0].0, &todo[0].1, cx);
             shell.pick_task(&todo[1].0, &todo[1].1, cx);
