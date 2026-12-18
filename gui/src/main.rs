@@ -799,7 +799,7 @@ const TASK_STEPS: &[&str] = &[
     "no-checks", "offline", "away", "idle", "disk", "stalled", "quiet", "conflict", "changed", "checkout",
     "actions-jobs", "merged", "merge-dirty", "host", "ask-fork", "empty", "no-needs", "fresh", "labels", "bare",
     "labels-menu", "needs", "projects", "switch", "review-search", "long-project", "big-commits",
-    "project-menu", "queue-menu", "missing", "worktree-wait", "long-queues", "net-loading",
+    "project-menu", "queue-menu", "missing", "worktree-wait", "long-queues", "fork-queue", "net-loading",
     "unread-destination", "service-rules", "approval", "blocked", "approval-wait", "approval-saving",
     "approval-refused", "approval-unread", "approval-range", "approval-rules", "unapproved", "signing",
     "approval-mcp", "approval-fork", "approval-ssh", "approval-ssh-keys", "services", "services-files",
@@ -2099,6 +2099,13 @@ fn main() {
                                     .chain(LONG_QUEUES.iter().map(|q| format!("terraform/environments/{q}/.agent/tasks")))
                                     .map(|q| (q, true))
                                     .collect();
+                            }),
+                            // "fork-queue=<project>": the queue of a fork started with its own tasks folder.
+                            ("fork-queue", project) => shell.shared().update(|w| {
+                                let Some(p) = w.projects.iter_mut().find(|p| p.name == project) else { return };
+                                let queue = ".agent/tmp/pr-preview-discard-history/tasks".to_string();
+                                p.queues.push((queue.clone(), true));
+                                p.queue_forks.insert(queue, vec!["polish-discard-history".into()]);
                             }),
                             // "net-loading=<project>": its network details not read yet, as while a record loads.
                             ("net-loading", project) => shell.demo.update(|w| {

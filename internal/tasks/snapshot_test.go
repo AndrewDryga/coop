@@ -59,8 +59,13 @@ func TestProjectSnapshotIncludesExternalCanonicalQueueAndExactSandbox(t *testing
 	t.Cleanup(func() { _ = forkspace.EndExecution(repo, record) })
 
 	snapshot := ReadProjectSnapshot(repo, nil)
-	if len(snapshot.Queues) != 1 || snapshot.Queues[0].Root != external || snapshot.Queues[0].ID == "" {
+	if len(snapshot.Queues) != 1 || snapshot.Queues[0].Root != external || snapshot.Queues[0].ID == "" ||
+		!slices.Equal(snapshot.Queues[0].Forks, []string{"worker"}) {
 		t.Fatalf("external queue was not discovered from the reverse index: %+v", snapshot.Queues)
+	}
+	// A configured queue names no fork, whichever forks work it.
+	if configured := ReadProjectSnapshot(repo, []string{external}); len(configured.Queues) != 1 || configured.Queues[0].Forks != nil {
+		t.Fatalf("configured queue = %+v", configured.Queues)
 	}
 	if len(snapshot.Tasks) != 1 || snapshot.Tasks[0].Fork == nil || *snapshot.Tasks[0].Fork != identity ||
 		snapshot.Tasks[0].AssignmentID != assignment.Owner.AssignmentID || len(snapshot.Tasks[0].Executions) != 1 ||
@@ -119,6 +124,10 @@ func TestProjectSnapshotKeysQueuesByFolder(t *testing.T) {
 		}
 		if roots != nil && snapshot.Queues[0].Root != root {
 			t.Errorf("queue is named %s, want the configured %s", snapshot.Queues[0].Root, root)
+		}
+		// Two spellings of one queue name each fork once, in order; a configured queue names none.
+		if want := map[bool][]string{true: {"new", "old"}}[roots == nil]; !slices.Equal(snapshot.Queues[0].Forks, want) {
+			t.Errorf("queue forks with queues %v = %q, want %q", roots, snapshot.Queues[0].Forks, want)
 		}
 		for _, task := range snapshot.Tasks {
 			if task.Fork == nil || *task.Fork != forks[task.ID] {

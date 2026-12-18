@@ -452,6 +452,9 @@ of every project with a filter field. Projects with multiple queues show the des
 Subprojects follow the same rule: up to five destinations, Root included, are buttons; with more,
 the subproject button opens a list of every queue with a filter field, and an unavailable one is
 listed but cannot be chosen.
+The queue of a fork started with its own tasks folder is named by the fork coop's status reports
+for it ("Fork polish-discard-history"), with its folder on hover, and the heading then reads Queue.
+`fork-queue=<project>` in `COOP_GUI_TASKS` adds such a queue to the project.
 A menu longer than it can show draws a scrollbar beside its rows, and a filter field stays at its
 top while the rows scroll under it.
 The window remembers the last queue for each checkout, including when filing a backlog

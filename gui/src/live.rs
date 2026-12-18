@@ -2,7 +2,7 @@
 //! the selected container engine) and reading what they print.
 //! Project status comes from coop's watchers. Slower sources refresh separately.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -1721,9 +1721,11 @@ fn open_decision(task: &Value) -> Option<OpenDecision> {
     Some(open)
 }
 
-// Status can also report queues outside this checkout for assigned work.
-fn destinations(project: &str, queues: &[Value]) -> Vec<(String, bool)> {
-    queues
+// Status can also report queues outside this checkout for assigned work. A queue coop says
+// belongs to forks keeps their names, so the New task form names it by them, never by its path.
+fn destinations(project: &str, queues: &[Value]) -> (Vec<(String, bool)>, BTreeMap<String, Vec<String>>) {
+    let mut forks = BTreeMap::new();
+    let listed = queues
         .iter()
         .filter_map(|q| {
             let label = q["label"].as_str()?;
@@ -1734,9 +1736,14 @@ fn destinations(project: &str, queues: &[Value]) -> Vec<(String, bool)> {
             {
                 return None;
             }
+            let names: Vec<String> = list(q, "forks").iter().filter_map(|f| f.as_str().filter(|f| !f.is_empty()).map(str::to_owned)).collect();
+            if !names.is_empty() {
+                forks.insert(label.to_owned(), names);
+            }
             Some((label.to_owned(), text(q, "error").is_empty() && q["counts"].is_object()))
         })
-        .collect()
+        .collect();
+    (listed, forks)
 }
 
 pub(crate) fn tasks_from(v: &Value) -> (Vec<Task>, [u32; 4]) {
@@ -4847,7 +4854,7 @@ fn document(path: &str, v: Value) -> Option<Document> {
             p.project.tasks = tasks.into();
             p.project.counts = counts;
         }
-        p.project.queues = destination;
+        (p.project.queues, p.project.queue_forks) = destination;
         p.project.task_warning = if unavailable {
             Some("Tasks unavailable. Any cards shown are from the previous read.".into())
         } else if missing > 0 {
@@ -6319,10 +6326,14 @@ mod tests {
             {"root":"/p/web/.agent/tasks", "label":"web/.agent/tasks", "counts":{}},
             {"root":"/p/api/.agent/tasks","label":"api/.agent/tasks","error":"missing"},
             {"root":"/other/.agent/tasks","label":"other/.agent/tasks","counts":{}},
-            {"root":"/p/../outside","label":"../outside","counts":{}}
+            {"root":"/p/../outside","label":"../outside","counts":{}},
+            {"root":"/p/.agent/tmp/x/tasks","label":".agent/tmp/x/tasks","counts":{},"forks":["polish-x"]}
         ]);
-        let p = Project { queues: destinations("/p", list.as_array().unwrap()), ..Default::default() };
-        assert_eq!(p.queues.len(), 3);
+        let (queues, queue_forks) = destinations("/p", list.as_array().unwrap());
+        let p = Project { queues, queue_forks, ..Default::default() };
+        assert_eq!(p.queues.len(), 4);
+        assert_eq!(p.queue_forks.len(), 1, "only the queue coop names forks for: {:?}", p.queue_forks);
+        assert_eq!(p.queue_forks[".agent/tmp/x/tasks"], ["polish-x"]);
         assert_eq!(p.preferred_queue(Some(&"web/.agent/tasks".into())).as_deref(), Some("web/.agent/tasks"));
         assert_eq!(p.preferred_queue(Some(&"api/.agent/tasks".into())).as_deref(), Some(".agent/tasks"));
     }

@@ -1045,6 +1045,9 @@ pub struct Project {
     pub scheduled: u32,
     /// Relative queue paths, including empty queues. False for unreadable roots.
     pub queues: Vec<(String, bool)>,
+    /// The forks a queue of `queues` belongs to, by its path, for a fork started with its own
+    /// tasks folder (coop's `queues[].forks`). A subproject's queue and Root have none.
+    pub queue_forks: BTreeMap<String, Vec<String>>,
     pub task_warning: Option<String>,
     pub status_problems: Vec<String>,
     pub background_loop: Option<bool>,

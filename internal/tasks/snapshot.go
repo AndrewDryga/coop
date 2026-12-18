@@ -25,6 +25,11 @@ type ProjectQueueSnapshot struct {
 	Counts TaskCounts `json:"counts"`
 	// Error is why the queue could not be read; its Counts are then zero, not empty.
 	Error string `json:"error,omitempty"`
+	// Forks names, sorted, the forks whose assignments bring in a queue that is not among the roots
+	// the snapshot was asked to read: a fork started with its own tasks folder. A queue that is
+	// among them has none, whichever forks work it, so a reader names it by its folder and this
+	// queue by its forks.
+	Forks []string `json:"forks,omitempty"`
 }
 
 // QueueError reports every queue the snapshot could not read. Zero counts from an unreadable
@@ -320,25 +325,28 @@ func readProjectSnapshot(repo string, roots []string) (snapshot ProjectSnapshot,
 	// Queues are keyed by folder: an assignment made while the retired COOP_REPO reached the project
 	// through a link above it recorded its queue in that spelling. A configured queue's spelling wins.
 	var queueRoots []string
-	spellings := map[string]bool{}
-	addQueueRoot := func(root string) {
+	spellings := map[string]string{} // a spelling seen, and the queue root it reaches
+	addQueueRoot := func(root string) string {
 		root = filepath.Clean(root)
-		if spellings[root] {
-			return
+		if known, seen := spellings[root]; seen {
+			return known
 		}
-		spellings[root] = true
-		for _, known := range queueRoots {
-			if box.SameFolder(known, root) {
-				return
-			}
+		known := root
+		if i := slices.IndexFunc(queueRoots, func(queue string) bool { return box.SameFolder(queue, root) }); i >= 0 {
+			known = queueRoots[i]
+		} else {
+			queueRoots = append(queueRoots, root)
 		}
-		queueRoots = append(queueRoots, root)
+		spellings[root] = known
+		return known
 	}
+	configured := map[string]bool{}
 	for _, root := range roots {
 		if root != "" {
-			addQueueRoot(root)
+			configured[addQueueRoot(root)] = true
 		}
 	}
+	forksOf := map[string][]string{} // a queue only forks bring in, and their names
 	for _, index := range indexes {
 		if previous, exists := indexByID[index.AssignmentID]; exists && previous != index {
 			appendSnapshotProblem(&snapshot, "assignment "+index.AssignmentID, errors.New("identity collision across generation indexes"))
@@ -346,7 +354,9 @@ func readProjectSnapshot(repo string, roots []string) (snapshot ProjectSnapshot,
 		}
 		indexByID[index.AssignmentID] = index
 		identitySet[index.Fork] = true
-		addQueueRoot(index.CanonicalRoot)
+		if root := addQueueRoot(index.CanonicalRoot); !configured[root] && !slices.Contains(forksOf[root], index.Fork.Name) {
+			forksOf[root] = append(forksOf[root], index.Fork.Name)
+		}
 	}
 
 	observations, executionProblems := forkspace.Executions(repo)
@@ -399,7 +409,9 @@ func readProjectSnapshot(repo string, roots []string) (snapshot ProjectSnapshot,
 		} else if !errors.Is(identityErr, os.ErrNotExist) {
 			appendSnapshotProblem(&snapshot, "queue "+root+" identity", identityErr)
 		}
-		snapshot.Queues = append(snapshot.Queues, ProjectQueueSnapshot{Root: root, Label: label, ID: queueID, Counts: counts, Error: queueError})
+		forks := forksOf[root]
+		slices.Sort(forks)
+		snapshot.Queues = append(snapshot.Queues, ProjectQueueSnapshot{Root: root, Label: label, ID: queueID, Counts: counts, Error: queueError, Forks: forks})
 		// A cold snapshot reads a log for every archived task. Overlap that
 		// work with the registry reads, keeping each result in queue order.
 		type history struct {

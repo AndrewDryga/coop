@@ -3538,25 +3538,38 @@ fn unreadable_queue(path: &str) -> String {
     format!("co:op cannot read the task folder {path}")
 }
 
-/// How the New task form names a queue: Root for the project's own, else the subproject's folder.
-fn queue_label(path: &str) -> &str {
-    if path == ".agent/tasks" { "Root" } else { path.strip_suffix("/.agent/tasks").unwrap_or(path) }
+/// How the New task form names a queue: Root for the project's own, the fork for a fork's own
+/// tasks folder (as coop reports it, never guessed from the path), else the subproject's folder.
+fn queue_label(p: &Project, path: &str) -> String {
+    match p.queue_forks.get(path).map(Vec::as_slice) {
+        Some([fork]) => format!("Fork {fork}"),
+        Some(forks) if !forks.is_empty() => format!("Forks {}", forks.join(", ")),
+        _ if path == ".agent/tasks" => "Root".to_string(),
+        _ => path.strip_suffix("/.agent/tasks").unwrap_or(path).to_string(),
+    }
+}
+
+/// The heading over a project's queues: Subproject while every one is Root or a subproject, and a
+/// word that fits a fork's queue too otherwise.
+fn queue_heading(p: &Project) -> &'static str {
+    if p.queue_forks.is_empty() { "Subproject" } else { "Queue" }
 }
 
 /// The New task form's subproject when there are too many for chips: a button that opens every
 /// queue under a filter field. An unavailable queue is listed but takes no press.
 fn queue_picker(shell: &Shell, p: &Project, chosen: Option<&str>, cx: &mut Context<Shell>) -> Div {
     let open = shell.run_menu == Some("create-queue");
-    let found = matching(p.queues.iter().map(|(path, _)| queue_label(path)), &shell.menu_filter.read(cx).text());
+    let labels: Vec<String> = p.queues.iter().map(|(path, _)| queue_label(p, path)).collect();
+    let found = matching(labels.iter().map(String::as_str), &shell.menu_filter.read(cx).text());
     let menu = menu_card("menu-create-queue", theme::MENU_LIST, cx)
         .top(relative(1.))
         .left_0()
         .below_gap(theme::SPACE_6)
         .child(search_field("menu-filter-clear", &shell.menu_filter, cx).mb(px(theme::SPACE_4)))
-        .when(found.is_empty(), |d| d.child(menu_head("No subproject matches")))
+        .when(found.is_empty(), |d| d.child(menu_head(format!("No {} matches", queue_heading(p).to_lowercase()))))
         .child(menu_rows("create-queue-rows").children(found.into_iter().map(|i| {
             let (path, ok) = p.queues[i].clone();
-            let label = queue_label(&path).to_owned();
+            let label = labels[i].clone();
             // Out of the Tab order, as it takes no press.
             if !ok {
                 return disabled_menu_row(("create-queue", i), label, unreadable_queue(&path))
@@ -3585,7 +3598,7 @@ fn queue_picker(shell: &Shell, p: &Project, chosen: Option<&str>, cx: &mut Conte
                 .border_color(theme::border_field())
                 .bg(theme::inset())
                 .when_some(chosen.filter(|_| !open), |d, path| d.tooltip(tip(path.to_owned())))
-                .child(div().min_w_0().clipped(chosen.map_or("Choose a subproject", queue_label).to_string()))
+                .child(div().min_w_0().clipped(chosen.map_or_else(|| format!("Choose a {}", queue_heading(p).to_lowercase()), |path| queue_label(p, path))))
                 .child(icon("chevron-down", theme::ICON_SM, theme::muted()))
                 .on_click(cx.listener(|this, _, window, cx| this.toggle_filter_menu("create-queue", window, cx))),
         )
@@ -3659,12 +3672,12 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
                     }))))
                 })
                 .when_some(project.filter(|p| p.queues.len() > PROJECT_CHIPS), |d, p| {
-                    d.child(form_part("folder", "Subproject", queue_picker(shell, p, queue, cx)))
+                    d.child(form_part("folder", queue_heading(p), queue_picker(shell, p, queue, cx)))
                 })
                 .when_some(project.filter(|p| (p.queues.len() > 1 || queue.is_none()) && p.queues.len() <= PROJECT_CHIPS), |d, p| {
                     d.child(form_part(
                         "folder",
-                        "Subproject",
+                        queue_heading(p),
                         div()
                             .flex()
                             .flex_wrap()
@@ -3672,11 +3685,11 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
                             .gap(px(theme::SPACE_6))
                             .children(p.queues.iter().enumerate().map(|(i, (path, ok))| {
                                 let (path, name, dir) = (path.clone(), p.name.clone(), p.path.clone());
-                                let label = queue_label(&path);
+                                let label = queue_label(p, &path);
                                 if !ok {
                                     return idle_button(("queue", i), "Unavailable", unreadable_queue(&path)).child(format!(" · {label}"));
                                 }
-                                toggle_chip(("queue", i), label.to_owned(), None, queue == Some(path.as_str()), theme::cyan())
+                                toggle_chip(("queue", i), label, None, queue == Some(path.as_str()), theme::cyan())
                                     .tooltip(tip(path.clone()))
                                     .on_click(
                                         cx.listener(move |this, _, _, cx| this.choose_destination(&name, Some(&dir), Some(&path), cx)),
@@ -7844,11 +7857,29 @@ mod board_tests {
     fn the_subproject_menu_names_each_queue_by_its_whole_folder() {
         let queues =
             [".agent/tasks", "terraform/environments/va1/.agent/tasks", "terraform/environments/va1/immersive-apps-prod/.agent/tasks"];
-        let labels: Vec<&str> = queues.iter().map(|q| queue_label(q)).collect();
+        let p = Project::default();
+        let labels: Vec<String> = queues.iter().map(|q| queue_label(&p, q)).collect();
+        let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
         assert_eq!(labels, ["Root", "terraform/environments/va1", "terraform/environments/va1/immersive-apps-prod"]);
         assert_eq!(matching(labels.iter().copied(), "ROOT"), vec![0]);
         assert_eq!(matching(labels.iter().copied(), "va1"), vec![1, 2], "a shared prefix finds both");
         assert!(matching(labels.iter().copied(), "staging").is_empty());
+        assert_eq!(queue_heading(&p), "Subproject");
+    }
+
+    #[test]
+    fn a_forks_own_queue_is_named_by_the_fork_coop_reports() {
+        let fork = ".agent/tmp/pr-preview-discard-history/tasks";
+        let mut p = Project::default();
+        p.queue_forks.insert(fork.into(), vec!["polish-discard-history".into()]);
+        p.queue_forks.insert("shared/tasks".into(), vec!["a".into(), "b".into()]);
+        assert_eq!(queue_label(&p, ".agent/tasks"), "Root");
+        assert_eq!(queue_label(&p, "billing/.agent/tasks"), "billing");
+        assert_eq!(queue_label(&p, fork), "Fork polish-discard-history");
+        assert_eq!(queue_label(&p, "shared/tasks"), "Forks a, b");
+        // A path alone names no fork, however it looks.
+        assert_eq!(queue_label(&Project::default(), fork), fork);
+        assert_eq!(queue_heading(&p), "Queue");
     }
 
     #[test]
