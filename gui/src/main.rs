@@ -1951,7 +1951,7 @@ fn main() {
                                     let world = shell.shared().world.lock().unwrap_or_else(|e| e.into_inner());
                                     demo::refused_merge(&world, project, fork, exit.parse().unwrap_or(3))
                                 };
-                                shell.check_runs.insert((true, project.to_string(), fork.to_string()), std::sync::Arc::new(op));
+                                shell.stage_ended_run(project, fork, op);
                             }
                             // "host=<project>:build|approve|continue": the project's first todo
                             // task waits for the host, with that step still to do.
@@ -2611,9 +2611,12 @@ fn main() {
                 // "key=<name>" presses one key and lets it go, as a hand does: "tab", "shift-tab",
                 // "escape", "enter", "up", "down", "settings" (Command-comma: a comma would end the step),
                 // or a shortcut for a daily action: "cmd-n", "cmd-shift-n", "cmd-f", "cmd-k", "cmd-r", "cmd-w", "cmd-/",
-                // "cmd-enter". Tab lights the focus ring for a picture.
+                // "cmd-enter", "cmd-up" and "cmd-down" (the viewer's changes). Tab lights the focus ring for a picture.
                 if mode == Mode::Demo && kind == "key" {
-                    let keys = ["tab", "shift-tab", "escape", "enter", "up", "down", "settings", "cmd-n", "cmd-shift-n", "cmd-f", "cmd-k", "cmd-r", "cmd-w", "cmd-/", "cmd-enter"];
+                    let keys = [
+                        "tab", "shift-tab", "escape", "enter", "up", "down", "settings", "cmd-n", "cmd-shift-n", "cmd-f", "cmd-k", "cmd-r",
+                        "cmd-w", "cmd-/", "cmd-enter", "cmd-up", "cmd-down",
+                    ];
                     let Some(name) = keys.into_iter().find(|k| *k == at) else { continue };
                     let Ok(keystroke) = gpui::Keystroke::parse(if name == "settings" { "cmd-," } else { name }) else { continue };
                     let _ = cx.update_window(any, |_, window, cx| {
@@ -2689,6 +2692,22 @@ fn main() {
                         window.dispatch_event(gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent { position: at, pressed_button: None, modifiers: Default::default() }), cx);
                     });
                 }
+            // A key can open the viewer after the last draw: its pictures start loading in the next
+            // one. Draw until they are loaded, or name the ones that did not load in time.
+            let begun = std::time::Instant::now();
+            let late = loop {
+                let _ = cx.update_window(any, |_, window, cx| window.draw(cx).clear(cx));
+                let late = window.update(cx, |shell, _, cx| loading_pictures(shell, cx)).unwrap_or_default();
+                if late.is_empty() || begun.elapsed() > Duration::from_secs(10) {
+                    break late;
+                }
+                cx.background_executor().timer(Duration::from_millis(50)).await;
+            };
+            if !late.is_empty() {
+                eprintln!("coop-gui: no shot: the viewer's {} did not load in 10 s", late.join(", "));
+                cx.update(|cx| cx.quit());
+                return;
+            }
             let result = cx.update_window(any, |_, window, cx| {
                 window.draw(cx).clear(cx);
                 capture(window)
@@ -2705,6 +2724,21 @@ fn main() {
         })
         .detach();
     });
+}
+
+/// What the open viewer still waits for: the one or two pictures it shows, their comparison, and
+/// the picture that marks their differences. Asking for a picture starts its load.
+fn loading_pictures(shell: &Shell, cx: &mut gpui::App) -> Vec<String> {
+    let Some(view) = shell.lightbox.as_ref() else { return Vec::new() };
+    let marks = view.diff.as_ref().filter(|_| view.marks && view.pair().is_some());
+    let mut late: Vec<String> = [Some(view.at), view.other].into_iter().flatten().filter_map(|i| view.shots.get(i).cloned()).collect();
+    match marks.map(|d| d.result.as_ref()) {
+        Some(None) => return vec!["comparison".to_string()],
+        Some(Some(Ok(m))) => late.push(m.mask.to_string_lossy().into_owned()),
+        _ => {}
+    }
+    late.retain(|p| cx.fetch_asset::<gpui::ImgResourceLoader>(&gpui::Resource::Path(std::path::Path::new(p).into())).is_none());
+    late
 }
 
 #[cfg(feature = "shots")]

@@ -3975,6 +3975,14 @@ impl Shell {
         }
     }
 
+    /// A demo stage's branch action that ended before the window opened, as the person saw it end:
+    /// the page the stage opens shows how it ended, so the bottom bar does not count it as unseen.
+    pub fn stage_ended_run(&mut self, project: &str, fork: &str, op: Op) {
+        let op = Arc::new(op);
+        self.ops_seen.insert(Arc::as_ptr(&op) as usize);
+        self.check_runs.insert((true, project.to_string(), fork.to_string()), op);
+    }
+
     /// A failure toast whose Show output opens `work`'s output. Diagnostics already has the event.
     fn say_failed_with(&mut self, text: String, work: Work, cx: &mut Context<Self>) {
         (self.toast_held, self.toast_copied, self.toast_confirm) = (false, false, false);

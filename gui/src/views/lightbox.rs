@@ -1106,10 +1106,12 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                 let note_button = view.note_place().map(|(_, add, _)| add).unwrap_or("Add the comment  ⏎");
                 let typed = !shell.shot_input.read(cx).content.trim().is_empty();
                 // The same card a message to an agent is written in.
+                // Above the pictures' names, which a comparison shows at the bottom of each pane.
+                let bottom = if comparing { EDGE + 10. + 30. + theme::SPACE_8 } else { EDGE + 14. };
                 d.child(
                     div()
                         .absolute()
-                        .bottom(px(EDGE + 14.))
+                        .bottom(px(bottom))
                         .left(px((vw - 520.0).max(0.0) / 2.0))
                         .w(px(520.0f32.min(vw)))
                         .occlude()

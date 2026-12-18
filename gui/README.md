@@ -1420,11 +1420,13 @@ The pointer and key steps in `COOP_GUI_TASKS` run in their order, in window poin
 `wheel=<x>x<y>x<dy>` (or `wheel=<x>x<y>x<dy>x<dx>`, which also turns it sideways), `file-over=<x>x<y>` (a file from Finder held
 there and not let go, as the system reports a real drag, so the area that would take it lights), `type=<text>` and `key=<name>`. `key=` presses and releases one key:
 `tab`, `shift-tab`, `escape`, `enter`, `up`, `down` or `settings` (presses Command-comma, which opens Settings), or a
-daily shortcut: `cmd-n`, `cmd-shift-n`, `cmd-f`, `cmd-k` (opens the switcher), `cmd-r`, `cmd-w`, `cmd-/` or `cmd-enter`. After `settings`, `updates=off`, `checks` or `on`
+daily shortcut: `cmd-n`, `cmd-shift-n`, `cmd-f`, `cmd-k` (opens the switcher), `cmd-r`, `cmd-w`, `cmd-/`, `cmd-enter`, or `cmd-up` and `cmd-down` (the viewer's previous and next change). After `settings`, `updates=off`, `checks` or `on`
 stands in for the updater the demo lacks, so the sheet shows its update options in that state. A `key=tab` after a click shows that
 control's focus ring in the shot. After those steps `wait=<seconds>` (at most 900) lets what they started go on that long
 before the shot; then `then-say=<text>` sends that text in the open task's conversation, `then-as=<agent>` first changes
-its agent, and `then-wait=<seconds>` gives the answer that long. A comma ends a step, so a typed text cannot hold one.
+its agent, and `then-wait=<seconds>` gives the answer that long. Before the frame is saved, a run whose steps left the
+picture viewer open draws until its pictures and their comparison are loaded; after 10 s it saves nothing and names the
+pictures that did not load. A comma ends a step, so a typed text cannot hold one.
 A step name that `COOP_GUI_TASKS` or `COOP_GUI_DO` does not know stops the run before a window opens, in screenshot
 and self-test mode alike: one line names the variable and the step (never its value), and the app exits with status 2.
 `COOP_GUI_DO=settings` opens the Settings sheet; `settings:configuration` or `settings:reader`
