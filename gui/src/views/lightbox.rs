@@ -384,9 +384,10 @@ pub fn compare(a: &str, b: &str) -> Result<Marks, String> {
     Ok(Marks { mask: file, regions: diff.regions, area: diff.area, share: diff.share, same_size: ia.dimensions() == ib.dimensions() })
 }
 
-/// An icon button as a part of a `segmented` group: the group draws the corners.
+/// An icon button as a part of a `segmented` group: the group draws the corners, and the part
+/// fills the height inside its border.
 fn icon_part(id: &'static str, glyph: &str, label: &'static str) -> gpui::Stateful<Div> {
-    icon_button(id, glyph, label).rounded_none()
+    icon_button(id, glyph, label).rounded_none().h_full()
 }
 
 /// A change number's height, in points.

@@ -1661,14 +1661,14 @@ fn review_bar(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
         .when_some(shell.round.as_ref().map(|r| r.1), |d, newer| {
             let on = shell.round_on;
             d.child(
-                segmented([
+                segmented_small([
                     segment("round-new", format!("Since your review · {newer} {}", if newer == 1 { "commit" } else { "commits" }), on)
                         .tooltip(tip("Only what the fork changed after you sent your last review."))
                         .on_click(cx.listener(|this, _, _, cx| this.show_round(true, cx))),
                     segment("round-all", "All changes", !on)
                         .tooltip(tip("Everything the fork changed."))
                         .on_click(cx.listener(|this, _, _, cx| this.show_round(false, cx))),
-                ]).h(px(26.)),
+                ]),
             )
         })
         .when(!files.is_empty(), |d| {

@@ -361,12 +361,22 @@ pub fn side_panel_head(
         )
 }
 
-/// A choice between a few views: its parts sit in one frame with a line between them.
+/// A choice between a few views: its parts sit in one frame with a line between them. Regular
+/// (28), as high as the fields, chips and buttons beside it.
 pub fn segmented(parts: impl IntoIterator<Item = Stateful<Div>, IntoIter: ExactSizeIterator>) -> Div {
+    segmented_at(false, parts)
+}
+
+/// The Small (24) segmented control, for one inside a panel, a menu or a toolbar of Small buttons.
+pub fn segmented_small(parts: impl IntoIterator<Item = Stateful<Div>, IntoIter: ExactSizeIterator>) -> Div {
+    segmented_at(true, parts)
+}
+
+fn segmented_at(small: bool, parts: impl IntoIterator<Item = Stateful<Div>, IntoIter: ExactSizeIterator>) -> Div {
     let parts = parts.into_iter();
     let count = parts.len();
     div()
-        .h(px(theme::HEIGHT_REGULAR))
+        .h(px(if small { theme::HEIGHT_SMALL } else { theme::HEIGHT_REGULAR }))
         .flex()
         .flex_none()
         .items_stretch()
@@ -376,25 +386,44 @@ pub fn segmented(parts: impl IntoIterator<Item = Stateful<Div>, IntoIter: ExactS
         .border_color(theme::border_float())
         .overflow_hidden()
         .children(parts.enumerate().map(|(i, part)| {
-            part.when(i == 0, |d| d.rounded_l(px(theme::RADIUS_INNER)))
+            part.when(small, |d| d.px(px(theme::SPACE_8)).text_size(px(theme::TEXT_SM)))
+                .when(i == 0, |d| d.rounded_l(px(theme::RADIUS_INNER)))
                 .when(i > 0, |d| d.border_l_1().border_color(theme::border_control()))
                 .when(i + 1 == count, |d| d.rounded_r(px(theme::RADIUS_INNER)))
         }))
 }
 
-pub fn segment(id: impl Into<ElementId>, label: impl Into<SharedString>, on: bool) -> Stateful<Div> {
-    action(id)
-        .px(px(theme::SPACE_12))
+fn segment_frame(base: Stateful<Div>, on: bool) -> Stateful<Div> {
+    base.px(px(theme::SPACE_12))
         .flex()
         .flex_none()
         .items_center()
         .text_size(px(theme::TEXT_BASE))
         .font_weight(FontWeight::MEDIUM)
         .whitespace_nowrap()
-        .text_color(if on { theme::text() } else { theme::muted() })
         .when(on, |d| d.bg(theme::wash_selected()))
+}
+
+pub fn segment(id: impl Into<ElementId>, label: impl Into<SharedString>, on: bool) -> Stateful<Div> {
+    segment_frame(action(id), on)
+        .text_color(if on { theme::text() } else { theme::muted() })
         .when(!on, |d| d.hover(|s| s.bg(theme::wash_hover()).text_color(theme::text())))
         .child(label.into())
+}
+
+/// A segment that may not be pressable now: then it shows `why` on hover, keeps its selected
+/// fill when it is the chosen one, and takes no hover.
+pub fn segment_if(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    on: bool,
+    enabled: bool,
+    why: impl Into<SharedString>,
+) -> Stateful<Div> {
+    if enabled {
+        return segment(id, label, on);
+    }
+    disabled(segment_frame(action_if(id, false), on), why).child(label.into())
 }
 
 /// How big a button is. Small sits in a section heading or a dense row, Regular in a toolbar,
@@ -863,6 +892,28 @@ mod tests {
 
     #[test]
     #[cfg(debug_assertions)]
+    fn a_segmented_control_is_as_high_as_its_size_with_a_disabled_part() {
+        struct Forms;
+        impl Render for Forms {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let parts = || [segment("a", "State", true), segment_if("b", "Label", false, false, "Waits")];
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_start()
+                    .child(segmented(parts()).debug_selector(|| "regular".into()))
+                    .child(segmented_small(parts()).debug_selector(|| "small".into()))
+            }
+        }
+        let mut app = gpui::TestAppContext::single();
+        let (_, cx) = app.add_window_view(|_, _| Forms);
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert_eq!(cx.debug_bounds("regular").unwrap().size.height, px(theme::HEIGHT_REGULAR));
+        assert_eq!(cx.debug_bounds("small").unwrap().size.height, px(theme::HEIGHT_SMALL));
+    }
+
+    #[test]
+    #[cfg(debug_assertions)]
     fn icon_buttons_come_in_three_square_sizes_and_removers_keep_a_small_target() {
         struct Forms;
         impl Render for Forms {
@@ -911,12 +962,17 @@ mod tests {
                     .items_start()
                     .child(icon_button_if("next", "right", "Next file", on, "This is the last file"))
                     .child(checkbox_if("pick", "Download updates", false, on, "Needs Check for updates"))
+                    .child(segmented([segment_if("fast", "Fast", false, on, "Unavailable for this model")]).mt(px(theme::SPACE_8)))
             }
         }
         let mut app = gpui::TestAppContext::single();
         let (view, cx) = app.add_window_view(|_, _| Controls(false));
-        // The icon button, then the checkbox under it.
-        for (at, label, why) in [(point(px(14.), px(14.)), "tip-Next file", "tip-This is the last file"), (point(px(8.), px(36.)), "", "tip-Needs Check for updates")] {
+        // The icon button, the checkbox under it, then the segment.
+        for (at, label, why) in [
+            (point(px(14.), px(14.)), "tip-Next file", "tip-This is the last file"),
+            (point(px(8.), px(36.)), "", "tip-Needs Check for updates"),
+            (point(px(14.), px(66.)), "", "tip-Unavailable for this model"),
+        ] {
             for enabled in [false, true] {
                 view.update(cx, |v, cx| {
                     v.0 = enabled;

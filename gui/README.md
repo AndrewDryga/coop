@@ -1182,7 +1182,7 @@ the Release menu.
 | `src/live.rs` | The real machine: the commands above, parsed |
 | `src/demo.rs` | The simulated machine |
 | `src/ui.rs` | The window shell, the rail and shared pieces |
-| `src/controls.rs` | Buttons in three sizes (`ButtonSize`) with ghost, split and disabled forms, icon buttons in three sizes (`IconSize`) with a quiet form, 24-point remove marks, keyboard focus, menus, filters and side panels |
+| `src/controls.rs` | Buttons in three sizes (`ButtonSize`) with ghost, split and disabled forms, icon buttons in three sizes (`IconSize`) with a quiet form, 24-point remove marks, segmented controls in two sizes with a disabled segment, keyboard focus, menus, filters and side panels |
 | `src/input.rs` | Editing, selection, clipboard, links and selectable output |
 | `src/files.rs` | Project attachments and replacing saved files |
 | `src/queue.rs` | Messages queued while an agent answers, by conversation |

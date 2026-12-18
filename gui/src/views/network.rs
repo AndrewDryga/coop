@@ -1210,23 +1210,7 @@ fn network_settings(mode: &str, services: bool, locked: Option<&'static str>, cx
     let offline = mode == "offline";
     let modes = segmented([("filtered", "Filtered"), ("open", "Open"), ("offline", "Offline")].map(|(id, label)| {
         let selected = mode == id;
-        if !enabled {
-            // The segment's look, without its hover or press.
-            return div()
-                .id(id)
-                .px(px(12.))
-                .flex()
-                .flex_none()
-                .items_center()
-                .text_size(px(12.5))
-                .font_weight(FontWeight::MEDIUM)
-                .whitespace_nowrap()
-                .text_color(theme::muted())
-                .when(selected, |d| d.bg(theme::white(0.07)))
-                .when_some(locked, |d, why| d.tooltip(tip(why)))
-                .child(label);
-        }
-        segment(id, label, selected).when(!selected, |d| {
+        segment_if(id, label, selected, enabled, locked.unwrap_or_default()).when(enabled && !selected, |d| {
             d.on_click(cx.listener(move |this, _, _, cx| {
                 if let Some(session) = &this.approve {
                     session.preview_settings(id.to_string(), services);

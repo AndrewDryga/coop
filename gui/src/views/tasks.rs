@@ -3539,47 +3539,21 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
     let queue = project.and_then(|p| shell.draft_queue(p));
     let files: Vec<String> = shell.create_files.iter().map(|f| f.to_string_lossy().into_owned()).collect();
     let pictures: Vec<String> = files.iter().filter(|f| is_image(f)).cloned().collect();
-    let seg = |cx: &mut Context<Shell>, id: &'static str, label: &'static str, on: bool, set: fn(&mut Shell)| {
-        action(id)
-            .h(px(22.))
-            .px(px(9.))
-            .flex()
-            .items_center()
-            .rounded(px(6.))
-            .text_size(px(12.))
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(if on { theme::text() } else { theme::muted() })
-            .when(on, |d| d.bg(theme::raised()).border_1().border_color(theme::ring()))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                set(this);
-                cx.notify();
-            }))
-            .child(label)
+    let choice = |cx: &mut Context<Shell>, id: &'static str, label: &'static str, on: bool, set: fn(&mut Shell)| {
+        segment(id, label, on).on_click(cx.listener(move |this, _, _, cx| {
+            set(this);
+            cx.notify();
+        }))
     };
-    let switch = |a: gpui::Stateful<Div>, b: gpui::Stateful<Div>| {
-        div()
-            .h(px(28.))
-            .p(px(2.))
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(2.))
-            .rounded(px(8.))
-            .bg(theme::inset())
-            .border_1()
-            .border_color(theme::rule())
-            .child(a)
-            .child(b)
-    };
-    let kind = switch(
-        seg(cx, "create-queue", "Queue", !shell.create_backlog, |s| s.create_backlog = false),
-        seg(cx, "create-backlog", "Backlog", shell.create_backlog, |s| s.create_backlog = true),
-    );
-    let priority = switch(
-        seg(cx, "create-low", "Low", shell.create_priority == "low", |s| s.create_priority = "low"),
-        seg(cx, "create-normal", "Normal", shell.create_priority.is_empty(), |s| s.create_priority = ""),
-    )
-    .child(seg(cx, "create-high", "High", shell.create_priority == "high", |s| s.create_priority = "high"));
+    let kind = segmented([
+        choice(cx, "create-queue", "Queue", !shell.create_backlog, |s| s.create_backlog = false),
+        choice(cx, "create-backlog", "Backlog", shell.create_backlog, |s| s.create_backlog = true),
+    ]);
+    let priority = segmented([
+        choice(cx, "create-low", "Low", shell.create_priority == "low", |s| s.create_priority = "low"),
+        choice(cx, "create-normal", "Normal", shell.create_priority.is_empty(), |s| s.create_priority = ""),
+        choice(cx, "create-high", "High", shell.create_priority == "high", |s| s.create_priority = "high"),
+    ]);
     div()
         .w(px(PANEL_WIDTH))
         .flex_none()
@@ -4622,26 +4596,19 @@ fn pickers_label(text: &'static str, says: &'static str) -> gpui::Stateful<Div> 
 
 fn speed_picker(codex: bool, chosen: Speed, offered: Option<Speeds>, cx: &mut Context<Shell>) -> Div {
     let choices = [Speed::Standard, Speed::Fast, Speed::Ultrafast];
-    let row = segmented(choices.into_iter().take(if codex { 3 } else { 2 }).enumerate().map(|(i, speed)| {
-        let id = ("agent-speed", i);
-        let part = if offered.is_some_and(|s| !s.supports(speed)) {
-            div()
-                .id(id)
-                .flex()
-                .items_center()
-                .text_color(theme::white(0.36))
-                .tooltip(tip("Unavailable for this model and account"))
-                .child(speed.name())
-        } else {
-            segment(id, speed.name(), chosen == speed)
-                .tooltip(tip(match speed {
+    let row = segmented_small(choices.into_iter().take(if codex { 3 } else { 2 }).enumerate().map(|(i, speed)| {
+        let able = !offered.is_some_and(|s| !s.supports(speed));
+        segment_if(("agent-speed", i), speed.name(), chosen == speed, able, "Unavailable for this model and account")
+            .when(able, |d| {
+                d.tooltip(tip(match speed {
                     Speed::Standard => "Standard speed and usage",
                     Speed::Fast => "Faster responses with higher usage",
                     Speed::Ultrafast => "Fastest responses with the highest usage. Requires an eligible model and account.",
                 }))
                 .on_click(cx.listener(move |this, _, _, cx| this.pick_run("speed", Some(speed.name().into()), cx)))
-        };
-        part.flex_1().justify_center().px(px(2.)).text_size(px(12.))
+            })
+            .flex_1()
+            .justify_center()
     }));
     div().flex_none().px(px(4.)).pb(px(4.)).child(row)
 }
