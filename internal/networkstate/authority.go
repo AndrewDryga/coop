@@ -458,8 +458,8 @@ func (s *Store) checkDirectory(a *Approval, canonical string) *PendingApproval {
 		if _, err := fsidentity.ReadMarker(canonical, ProjectApprovalMarker); err == nil {
 			return markerWithoutApproval()
 		} else if !errors.Is(err, os.ErrNotExist) {
-			return &PendingApproval{Reason: "Coop could not read this checkout's network approval marker",
-				Cause: "Coop could not read this checkout's network approval marker."}
+			return &PendingApproval{Reason: "co:op could not read this checkout's network approval marker",
+				Cause: "co:op could not read this checkout's network approval marker."}
 		}
 		return nil
 	}

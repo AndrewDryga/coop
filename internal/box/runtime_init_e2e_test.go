@@ -435,7 +435,7 @@ func runtimeInitTestRuntime(t *testing.T) runtime.Runtime {
 		t.Fatal(err)
 	}
 	if !rt.SupportsInit() {
-		t.Fatalf("runtime %q does not have Coop's verified init contract", name)
+		t.Fatalf("runtime %q does not have co:op's verified init contract", name)
 	}
 	if err := rt.EnsureDaemon(); err != nil {
 		t.Fatal(err)

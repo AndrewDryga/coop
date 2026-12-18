@@ -129,7 +129,7 @@ func TestForkACPFixedHooksForceModeAndHandlePermissions(t *testing.T) {
 	}
 	reply, forward := hooks.AutoReply([]byte(`{"jsonrpc":"2.0","id":9,"method":"session/request_permission","params":{"options":[{"optionId":"allow_once","kind":"allow_once"}]}}`))
 	if forward || !strings.Contains(string(reply), `"optionId":"allow_once"`) {
-		t.Fatalf("permission request was not handled by Coop: forward=%v reply=%s", forward, reply)
+		t.Fatalf("permission request was not handled by co:op: forward=%v reply=%s", forward, reply)
 	}
 }
 

@@ -14,6 +14,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/AndrewDryga/coop/internal/prose"
 	"github.com/AndrewDryga/coop/internal/ui"
 )
 
@@ -387,7 +388,7 @@ func editWaitsOn(root string, t Item, e editArgs) (string, string, int, error) {
 	if err != nil {
 		cause := err.Error()
 		if !strings.HasPrefix(cause, t.ID) && (on == "" || !strings.HasPrefix(cause, on)) { // an id keeps its letters
-			cause = strings.ToUpper(cause[:1]) + cause[1:]
+			cause = prose.Start(cause)
 		}
 		return "", "", 1, ui.CommandFailed("Could not edit "+ui.SafeInline(t.ID), ui.SafeInline(cause)+".")
 	}

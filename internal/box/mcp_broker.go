@@ -112,20 +112,20 @@ func mcpRouteFor(server mcp.SecretServer, values map[string]string, envFile stri
 	// prefix; one it would reject is named HERE, so a filtered run refuses by server name instead
 	// of failing the whole launch configuration later, and an open run keeps that server as it is.
 	if !networkgateway.MCPSecretHeader(server.Header, server.Prefix) {
-		return nil, fmt.Sprintf("MCP server %q's %s header cannot carry its secret through Coop: that header, or the text before the secret, is one the broker itself controls", server.Name, server.HeaderKey), nil
+		return nil, fmt.Sprintf("MCP server %q's %s header cannot carry its secret through co:op: that header, or the text before the secret, is one the broker itself controls", server.Name, server.HeaderKey), nil
 	}
 	parsed, err := url.Parse(server.URL)
 	if err != nil || parsed.Scheme != "https" || parsed.Hostname() == "" || parsed.User != nil || parsed.RawQuery != "" ||
 		parsed.Fragment != "" || parsed.Port() != "" && parsed.Port() != "443" {
-		return nil, fmt.Sprintf("MCP server %q's URL must be plain https:// on port 443 for Coop to keep its secret outside the box", server.Name), nil
+		return nil, fmt.Sprintf("MCP server %q's URL must be plain https:// on port 443 for co:op to keep its secret outside the box", server.Name), nil
 	}
 	// The broker admits only a clean path; one it would refuse must fail here, by name.
 	if clean := path.Clean(parsed.Path); parsed.Path != "" && clean != parsed.Path && clean+"/" != parsed.Path {
-		return nil, fmt.Sprintf("MCP server %q's URL path must be plain — no dot segments or doubled slashes — for Coop to keep its secret outside the box", server.Name), nil
+		return nil, fmt.Sprintf("MCP server %q's URL path must be plain — no dot segments or doubled slashes — for co:op to keep its secret outside the box", server.Name), nil
 	}
 	token := values[server.Variable]
 	if strings.TrimSpace(token) == "" || strings.ContainsAny(token, "\x00\r\n") {
-		return nil, "", fmt.Errorf("MCP server %q needs %s, which has no usable value; set it in %s, since Coop does not read MCP tokens from your shell", server.Name, server.Variable, envFile)
+		return nil, "", fmt.Errorf("MCP server %q needs %s, which has no usable value; set it in %s, since co:op does not read MCP tokens from your shell", server.Name, server.Variable, envFile)
 	}
 	escaped := parsed.EscapedPath()
 	if escaped == "" {
@@ -223,7 +223,7 @@ func mcpScrubNames(cfg *config.Config, spec RunSpec) ([]string, error) {
 		}
 		found, err := mcp.ReferencedCredentialNames(source)
 		if err != nil {
-			return nil, fmt.Errorf("mcp.json: %w; Coop reads this file to keep the MCP tokens it names out of the box", err)
+			return nil, fmt.Errorf("mcp.json: %w; co:op reads this file to keep the MCP tokens it names out of the box", err)
 		}
 		names = append(names, found...)
 	}

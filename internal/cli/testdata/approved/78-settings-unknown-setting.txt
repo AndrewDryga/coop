@@ -1,5 +1,5 @@
 
-✗ Could not load Coop settings
+✗ Could not load co:op settings
 
       /Users/example/.config/coop/config:12
       Unknown setting "COOP_PIDD".

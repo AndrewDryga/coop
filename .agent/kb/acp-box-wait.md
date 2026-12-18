@@ -3,7 +3,7 @@ name: acp-box-wait
 description: how an editor session stays connected while its project box cannot start, and why no turn runs meanwhile
 subsystem: acp
 sources: [internal/box/service_launch_wait.go, internal/box/service_start_locks.go, internal/box/filtered_services.go, internal/box/service_observation.go, internal/runtime/service_observation.go, internal/cli/acp_box_wait.go, internal/cli/acp_build_command.go, internal/cli/acp_cmd.go, internal/cli/fork_cmd.go, internal/cli/acp_box_wait_test.go, internal/cli/acp_refresh.go, internal/cli/fork_acp.go, internal/acpproxy/proxy.go, internal/acpproxy/first_answer.go, internal/acpproxy/restarter.go, internal/acpproxy/holding_handoff.go, internal/acpproxy/holding_handoff_test.go, internal/acpctl/start_notice.go, internal/box/project_preparation.go, internal/box/run.go, internal/box/network_admission.go, internal/box/filtered.go, internal/box/filtered_launch.go, internal/box/authority_mounts.go, internal/cli/acp_serve.go, internal/cli/acp_serve_watch.go, internal/acpctl/control.go, internal/box/editor_box_wait_live_test.go, internal/cli/cli.go, internal/forkspace/execution.go, internal/forkspace/launch_wait.go, internal/forkctl/status.go, internal/cli/net_approve.go, internal/box/network_approval.go, internal/box/services.go, internal/cli/services_cmd.go]
-updated: 2026-12-14
+updated: 2026-12-18
 ---
 
 A filtered `coop acp` no longer exits when its project box cannot start. Admission runs with
@@ -51,7 +51,7 @@ an escape sequence in the error, and the whole file can be a megabyte. The agent
 reason through `safeErrorText`.
 
 A build miss is one of three. Files a person approved before rebuild by themselves. Others wait for a review,
-which a filtered thread offers as `/build` (`acp_build_command.go`). The third, `Refused`, is files Coop will
+which a filtered thread offers as `/build` (`acp_build_command.go`). The third, `Refused`, is files co:op will
 not build, such as a linked Dockerfile or ignore file, or an image that failed a proof. The reason is the one
 `coop run` gives: `checkFilteredProjectReadiness` finds a linked ignore file itself, and reads the rest from what
 `RememberRefusedProjectBuild` or `rememberRefusal` saved. A refusal can come from the thread's own `/build`, as
@@ -227,7 +227,7 @@ A box that hangs goes the same way. `watchFirstAnswer` (one per child, from `sta
 `ChildFailed` set) stops a child that does not answer the first thing it is asked, and the run loop then
 treats it like one that exited: `ChildFailed` hears `ChildSilent` or `ChildNotReady`, the next child holds
 prompts, and its answer becomes the editor's. A hung child wrote no reason anywhere, so these two texts say
-what Coop saw. A replay that goes quiet after its first answer (`replayIdleTimeout`) counts as `ChildSilent`
+what co:op saw. A replay that goes quiet after its first answer (`replayIdleTimeout`) counts as `ChildSilent`
 too; open and offline sessions still end there, and their first box is still not watched.
 
 The minute (`childAnswerWindow`) opens at `RunSpec.OnRuntimeLaunch`, the boundary the loop's provider
@@ -251,7 +251,7 @@ A switches cold and is told to wait for B's holding child, and A's parked box ne
 So a box that holds the lock says so (`noteLaunchHeld`, an empty file in `launch-holders/` beside the records, named
 by the record), and `serviceLaunchHolders` counts only those. It is a file and not a field because the supervisor
 rewrites the record from another process to change its role, and a running older build refuses a record it cannot
-fully read. A box of an older build holds without saying so, so it reads as "another Coop command" until it stops.
+fully read. A box of an older build holds without saying so, so it reads as "another co:op command" until it stops.
 A box that has to wait before it starts its services says so the same way in `launch-waiters/`
 (`NoteServiceLaunchWaiting`, from `lockServiceLaunch`'s first wait until it returns); `Executions` reports it as
 `WaitingForServices` on a running record, and `coop tasks watch` reads it as `waiting to start its services`.
@@ -314,10 +314,10 @@ a file that no longer loads too, since nothing can read that request.
 - 2026-11-26 — at a terminal, `coop up` offers to restart the editor sessions it waits for (`RestartableLaunchHolders`).
 - 2026-11-26 — `coop up` no longer waits behind open boxes for a stack that already runs (`ServicesUpBehindBoxes`).
 - 2026-11-17 — added the files where the card's named symbols live to sources (audit K1-5; checked with grep).
-- 2026-11-06 — a `/build` Coop refuses while saving the files for review is remembered as a host build's refusal is, and
+- 2026-11-06 — a `/build` co:op refuses while saving the files for review is remembered as a host build's refusal is, and
   its answer names the reason; a Dockerfile that is a link reads "is a symbolic link" there as in `coop build`.
   Covered by tests of the real saving and of the record, and of the thread's answer.
-- 2026-11-06 — a build Coop refused says why in the thread and offers no `/build`; before, the thread said "needs a build" for it,
+- 2026-11-06 — a build co:op refused says why in the thread and offers no `/build`; before, the thread said "needs a build" for it,
   and `/build` refused the same files. Covered by a test against the refusal a linked Dockerfile really gets.
 - 2026-11-06 — a fork box that waits for the launch lock leaves a `fork-launch-waits/` note, so `coop fork ls` shows
   the fork as waiting, with what for, instead of a running loop.

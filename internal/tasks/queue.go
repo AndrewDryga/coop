@@ -598,7 +598,7 @@ func projectFolder(cfg *config.Config, repo string) (string, error) {
 // noProject refuses a task command in a folder that is no project.
 func noProject(dir string) error {
 	return ui.CommandFailed("No project here",
-		dir+" is not inside a Git repository.\nRun Coop in your project folder, or set one up here.",
+		dir+" is not inside a Git repository.\nRun co:op in your project folder, or set one up here.",
 		[2]string{"Set up a project here:", "coop init"})
 }
 
@@ -1076,7 +1076,7 @@ func tasksDecisionsRollup(repo string, rels []string, merges []readyMerge) (int,
 func noQueueConfigured(command string) error {
 	return &ui.UsageError{
 		Headline: fmt.Sprintf("No task queue configured for %q", command),
-		Cause:    "Coop needs to know which queue to work.",
+		Cause:    "co:op needs to know which queue to work.",
 		Rows: [][2]string{
 			{"Usage:", command + " --tasks <path>"},
 			{"Help:", ui.HelpCommand(command)},

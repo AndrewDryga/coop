@@ -400,7 +400,7 @@ func (b *bench) caseCancelledStop(ctx context.Context, extra []string) (sample, 
 	}
 	for !p.ended(0) {
 		if time.Since(signalled) >= cancelTimeout {
-			return failed(fmt.Sprintf("coop did not exit within %gs of ^C", cancelTimeout.Seconds())), nil
+			return failed(fmt.Sprintf("co:op did not exit within %gs of ^C", cancelTimeout.Seconds())), nil
 		}
 		if ctx.Err() != nil {
 			return sample{}, errInterrupted

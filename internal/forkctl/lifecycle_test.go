@@ -51,7 +51,7 @@ func TestDestroyForkKeepsAForkWhoseApprovalsCannotBeRetired(t *testing.T) {
 	}
 
 	err = DestroyFork(runtime.Runtime{}, repo, "held", pinnedWorkspace(t, repo, "held"), false)
-	if err == nil || !strings.Contains(err.Error(), "fork held was kept: Coop could not retire its approvals") || !pathExists(ws) {
+	if err == nil || !strings.Contains(err.Error(), "fork held was kept: co:op could not retire its approvals") || !pathExists(ws) {
 		t.Fatalf("DestroyFork = %v, workspace kept %v; want the fork kept for a retry", err, pathExists(ws))
 	}
 	if err := DestroyFork(runtime.Runtime{}, repo, "held", pinnedWorkspace(t, repo, "held"), true); err != nil || pathExists(ws) {
@@ -439,7 +439,7 @@ func TestForkRmPrintsOneBlankLineBetweenSections(t *testing.T) {
 			"\n" +
 			"  <ws>\n" +
 			"\n" +
-			"Coop will:\n" +
+			"co:op will:\n" +
 			"  - Stop its running worker.\n" +
 			"\n" +
 			"Will be permanently deleted:\n" +
@@ -466,7 +466,7 @@ func TestForkRmPrintsOneBlankLineBetweenSections(t *testing.T) {
 			"\n" +
 			"  <ws>\n" +
 			"\n" +
-			"Coop will:\n" +
+			"co:op will:\n" +
 			"  - Stop its running worker.\n" +
 			"\n" +
 			"Will be permanently deleted:\n" +

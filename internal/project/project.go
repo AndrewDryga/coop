@@ -39,10 +39,12 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/AndrewDryga/coop/internal/egress"
-	"github.com/AndrewDryga/coop/internal/yamltext"
 	"go.yaml.in/yaml/v3"
 	"golang.org/x/sys/unix"
+
+	"github.com/AndrewDryga/coop/internal/egress"
+	"github.com/AndrewDryga/coop/internal/prose"
+	"github.com/AndrewDryga/coop/internal/yamltext"
 )
 
 // File is the repo-relative path of the project config.
@@ -314,7 +316,7 @@ func fileReason(err error) string {
 	if msg == "" {
 		return "It could not be read."
 	}
-	msg = strings.ToUpper(msg[:1]) + msg[1:]
+	msg = prose.Start(msg)
 	if !strings.HasSuffix(msg, ".") {
 		msg += "."
 	}
@@ -395,7 +397,7 @@ func readProject(repo string) ([]byte, error) {
 		return nil, readError(fileReason(err))
 	}
 	if dirInfo.Mode()&os.ModeSymlink != 0 {
-		return nil, readError("Its " + filepath.Base(agentDir) + " folder is a symbolic link. Coop reads project config without following links.")
+		return nil, readError("Its " + filepath.Base(agentDir) + " folder is a symbolic link. co:op reads project config without following links.")
 	}
 	if !dirInfo.IsDir() {
 		return nil, readError("Its " + filepath.Base(agentDir) + " path is not a folder.")
@@ -408,10 +410,10 @@ func readProject(repo string) ([]byte, error) {
 		return nil, readError(fileReason(err))
 	}
 	if info.Mode()&os.ModeSymlink != 0 {
-		return nil, readError("The file is a symbolic link. Coop requires a regular project file.")
+		return nil, readError("The file is a symbolic link. co:op requires a regular project file.")
 	}
 	if !info.Mode().IsRegular() {
-		return nil, readError("The path is not a regular file. Coop requires a regular project file.")
+		return nil, readError("The path is not a regular file. co:op requires a regular project file.")
 	}
 	data, err := readProjectFile(path, dirInfo, info)
 	if err != nil {
@@ -719,9 +721,9 @@ func CheckSecretName(name string) error {
 	case len(name) > 64:
 		return errors.New("is longer than 64 characters")
 	case strings.HasPrefix(name, "COOP_"):
-		return errors.New("uses Coop's reserved COOP_ namespace")
+		return errors.New("uses co:op's reserved COOP_ namespace")
 	case slices.Contains(boxPlumbingNames, strings.ToUpper(name)):
-		return errors.New("is a variable Coop sets in the box to reach its broker")
+		return errors.New("is a variable co:op sets in the box to reach its broker")
 	}
 	return nil
 }
@@ -732,7 +734,7 @@ func validateLiteralEnv(field string, values map[string]string) error {
 		case !validEnvName(key):
 			return fmt.Errorf("%s: %s key %q must be a POSIX environment name", File, field, key)
 		case strings.HasPrefix(key, "COOP_"):
-			return fmt.Errorf("%s: %s key %q uses Coop's reserved COOP_ namespace", File, field, key)
+			return fmt.Errorf("%s: %s key %q uses co:op's reserved COOP_ namespace", File, field, key)
 		case strings.ContainsAny(value, "\r\n\x00"):
 			return fmt.Errorf("%s: %s value for %s must be a single literal line", File, field, key)
 		}
@@ -781,7 +783,7 @@ func normalizePrivate(folders []string) error {
 		case slices.ContainsFunc(segments, func(s string) bool { return strings.EqualFold(s, ".git") }):
 			return fmt.Errorf("%s: box.private %q is Git's folder or inside it; list the folders your build writes, such as node_modules", File, folder)
 		case strings.EqualFold(segments[0], ".agent"):
-			return fmt.Errorf("%s: box.private %q is in .agent, which holds Coop's own files, such as the task queue the box reads", File, folder)
+			return fmt.Errorf("%s: box.private %q is in .agent, which holds co:op's own files, such as the task queue the box reads", File, folder)
 		}
 		for _, earlier := range folders[:i] {
 			a, b := strings.ToLower(earlier), strings.ToLower(clean)

@@ -180,7 +180,7 @@ func TestCredentialScope(t *testing.T) {
 // box, a sign-in, a raw command and an ACP or maintenance command. Run refuses presets and peers.
 func TestSignInNeedsHomes(t *testing.T) {
 	agent := RunSpec{Agent: "claude", AgentCommand: true, Cmd: []string{"claude"}}
-	want := "Claude Code cannot sign in with COOP_HOMES=0 — Coop connects the agent's account through its home in the box, and COOP_HOMES=0 keeps that home out. — Run it with COOP_HOMES=1, the default."
+	want := "Claude Code cannot sign in with COOP_HOMES=0 — co:op connects the agent's account through its home in the box, and COOP_HOMES=0 keeps that home out. — Run it with COOP_HOMES=1, the default."
 	for _, mode := range []string{"filtered", "open"} {
 		var refusal *ui.UsageError
 		if err := SignInNeedsHomes(&config.Config{Egress: mode}, agent); !errors.As(err, &refusal) || refusal.ExitCode != 1 || refusal.Error() != want {

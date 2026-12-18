@@ -85,7 +85,7 @@ func TestApprovalReviewShowsTheModeChange(t *testing.T) {
 func TestApprovalReviewExplainsIdentityOnlyReapproval(t *testing.T) {
 	t.Setenv("NO_COLOR", "1")
 	for name, cause := range map[string]string{
-		"older approval":  "This project's network access was approved by an older Coop.",
+		"older approval":  "This project's network access was approved by an older co:op.",
 		"replaced folder": "This project folder was replaced after its network access was approved.",
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -472,7 +472,7 @@ func TestApproveAddsTheServiceRulesItShowed(t *testing.T) {
 		t.Fatalf("code=%d err=%v asked=%q out=%s", code, err, asked, out)
 	}
 	const want = "⚠ This project's box cannot start because filtered boxes reach project services only through approved network rules\n\n" +
-		"  Coop can add rules for these services to .agent/project.yaml and approve them:\n" +
+		"  co:op can add rules for these services to .agent/project.yaml and approve them:\n" +
 		"    api  TCP 3000, 9229\n" +
 		"    db   TCP 5432\n\n" +
 		"✓ " + serviceRulesApproved + "\n"
@@ -611,7 +611,7 @@ func TestApproveNeverGuessesAPort(t *testing.T) {
 	if code != 0 || err != nil || len(asked) != 1 {
 		t.Fatalf("code=%d err=%v asked=%q out=%s", code, err, asked, out)
 	}
-	if !strings.Contains(out, "Coop cannot tell these services' ports") || !strings.Contains(out, "{service: \"web\"}") || !strings.Contains(out, "<port>") {
+	if !strings.Contains(out, "co:op cannot tell these services' ports") || !strings.Contains(out, "{service: \"web\"}") || !strings.Contains(out, "<port>") {
 		t.Errorf("web's rule is not left to the person:\n%s", out)
 	}
 	got, err := os.ReadFile(filepath.Join(repo, ".agent", "project.yaml"))
@@ -741,7 +741,7 @@ func TestApproveServiceRulesNeverSaveASecretsOrSSHEdit(t *testing.T) {
 				return
 			}
 			want := "\n✗ " + test.changed + " changed after that question, so nothing was approved\n\n" +
-				"      The rules Coop added stay in .agent/project.yaml.\n\n" +
+				"      The rules co:op added stay in .agent/project.yaml.\n\n" +
 				"  Review it: coop approve\n"
 			if code != 1 || err == nil || usageBlock(t, err) != want {
 				t.Fatalf("code=%d err=%v, want\n%s", code, err, want)

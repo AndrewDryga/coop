@@ -3,10 +3,10 @@ name: sign-in-again-is-actionable
 description: refreshable OAuth stays usable; "Sign in again" means the stored login cannot recover (a provider-refused grant included) and every command words it the same — run the coop login it names
 subsystem: credentials
 sources: [internal/agent/agent.go, internal/agent/target.go, internal/agent/claude.go, internal/agent/codex.go, internal/agent/grok.go, internal/box/profiles.go, internal/box/account_renewal.go, internal/box/native_account.go, internal/box/native_broker.go, internal/cli/profiles.go, internal/cli/commands.go, internal/cli/modelscache.go, internal/cli/usage.go, internal/cli/rotation.go, internal/sessionsvc/acp.go, internal/agent/native_credentials.go]
-updated: 2026-11-21
+updated: 2026-12-18
 ---
 `coop credentials` lists an account whose OAuth access token has expired but whose refresh authority
-is valid as healthy: Coop renews it on use, so the row carries no warning. A marker or canonical
+is valid as healthy: co:op renews it on use, so the row carries no warning. A marker or canonical
 record that is malformed, stripped, missing required scopes or routing metadata, or both expired and
 nonrenewable reads `⚠ Sign in again`, as does an account whose grant the provider refused at its last
 renewal (an account that never signed in reads `⚠ Not signed in`), with the

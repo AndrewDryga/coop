@@ -416,7 +416,7 @@ task</li>
 host:</p>
 <div class="reference-code-frame reference-example"><p class="code-file-name">Shell examples</p><pre class="code" role="region" aria-label="Tasks that wait code example" tabindex="0"><code class="language-sh">coop tasks resume 2026-12-01-describe-the-build
 </code></pre></div>
-<p>Coop removes the <code>needs_host</code> line, changes nothing else in <code>task.md</code>, and prints the path of each
+<p>co:op removes the <code>needs_host</code> line, changes nothing else in <code>task.md</code>, and prints the path of each
 file it changed. It refuses, and changes nothing, while a box works on the task, while a running
 agent session other than yours holds its claim, and for a task with no <code>needs_host</code> line. A box
 has no <code>coop</code>, and its task tools cannot remove the line, so only the host ends the wait.</p>
@@ -554,7 +554,7 @@ case, co:op ends that process&#39;s <code>coop tasks lease</code>. From then on 
 block, release or lease the task, on the host or in a box, and can claim it back only with
 <code>--force</code>.</p>
 <p>If you delete a claimed task&#39;s folder, or the whole task queue, and add a task with the same ID
-again, the old claim still holds that ID, and Coop treats it as the task&#39;s claim. Loops skip the
+again, the old claim still holds that ID, and co:op treats it as the task&#39;s claim. Loops skip the
 task, and <code>coop tasks claim &lt;id&gt;</code> replaces the claim and names it in the task&#39;s <code>log.md</code>. Release,
 block, unblock, done, <code>coop tasks rm</code> and <code>coop loop --preflight</code> clear it by the same rules as any
 other claim.</p>

@@ -4,7 +4,7 @@ description: "an inspection leads with what happened and prints exceptions only;
 scope: cli-output
 sources: [internal/networkreport/report.go, internal/cli/net_cmd.go, internal/box/network_summary.go, internal/box/network_setup.go, internal/cli/doctor.go, internal/cli/net_approved_test.go]
 check: "go test ./internal/cli -run 'TestInspectCleanRunIsDestinationFirstAndSilentAboutHealth|TestInspectLifecycleExceptionsAppearOnlyWhenPresent|TestInspectCleanupIsReportedOnlyWhenStillOwed'"
-updated: 2026-09-11
+updated: 2026-12-18
 ---
 
 # An inspection reports what happened and what went wrong — never that things were fine
@@ -37,7 +37,7 @@ printing image hashes and timings and show the five security properties its smok
   continuation on its own line indented by exactly two ASCII spaces. No placeholder for an absent
   section.
 - Expected states are not exceptions: a live run's open resources, a terminal run's stopped
-  gateway, a supervisor still cleaning up. Coop tries its own bounded remedy (recovery) BEFORE
+  gateway, a supervisor still cleaning up. co:op tries its own bounded remedy (recovery) BEFORE
   reporting a problem and reports only the external blocker that remains — never an instruction to
   run the routine thing itself.
 - Style the finished plain text: bold heading, yellow `⚠` and headline, dim supporting actions;

@@ -4,7 +4,7 @@ description: "every unrecoverable delete routes through the one shared `ui.Destr
 scope: security
 sources: [internal/ui/confirm.go, internal/box/reclaim.go, internal/box/derived_image.go, internal/box/sweep.go, internal/box/network_recover.go, internal/networkstate/execution_retention.go, internal/networkstate/snapshot_retention.go, internal/box/image.go, internal/box/network_setup.go]
 check: "none"
-updated: 2026-11-06
+updated: 2026-12-18
 ---
 
 # Every unrecoverable delete goes through the one shared confirmation gate
@@ -46,29 +46,29 @@ human action" with nothing mechanical enforcing it, and `fork merge` had already
   decision the networking contract says only a human makes. It is stricter where it counts — no
   `--yes` at all, a terminal required, default No. Reach for the gate whenever redoing the thing
   needs anything more than one command.
-- Narrow exception: an image Coop built for itself is not user state. A build — including an explicit
+- Narrow exception: an image co:op built for itself is not user state. A build — including an explicit
   filtered project build (`internal/box/derived_image.go`) — reclaims the images it
   superseded (`internal/box/reclaim.go`) with no prompt, because the thing removed is rebuilt by the
   same command that removed it and nothing the user authored is in it. It earns that by being narrow:
-  only a repository Coop tags by definition (a project's own also carrying the label Coop's build
+  only a repository co:op tags by definition (a project's own also carrying the label co:op's build
   applies), only after 14 days with no recorded use, never on first sight, never one a container
   still references, and never `-f`. An image of the user's own — whatever it is tagged — stays. This
   one runs unattended, in a `coop loop` iteration with no human present, which is exactly why every
   clause above is a precondition rather than a prompt. A same-tag rebuild's predecessor
   (`removeReplacedImages`) is the same exception on a shorter clock, and narrower for it: only the ID
   the tag named just before the rebuild of a managed base or a derived image, read only where
-  Coop's ownership is proven (the managed base tag, the derived label), only once the rebuild left it
+  co:op's ownership is proven (the managed base tag, the derived label), only once the rebuild left it
   with no tag at all (an image anyone tagged since stays), never one a container still references,
   never `-f`. Network setup never removes its predecessor pair: earlier captures run it by ID.
 - Narrow exception: a loop's or editor session's private Compose project is that run's scratch copy
   of the project's services, not user state. The loop removes it with its volumes at a clean exit,
   and the loop/fork/build start sweep (`ReapOrphanServices`, `internal/box/sweep.go`) and `coop fork
   rm` remove a killed run's, unattended. It earns that by being narrow: only this workspace's exact
-  per-run project names, only services carrying the supervisor label Coop's own override wrote, only
+  per-run project names, only services carrying the supervisor label co:op's own override wrote, only
   once the kernel proves that supervisor gone, volumes only by that project's label, and Docker still
   refuses a volume a container uses. The development project `coop up` runs is never this exception:
   its volumes go only through `coop down --delete-volumes` and its gate.
-- Narrow exception: Coop's network records are its own bookkeeping, kept for a window. The settle
+- Narrow exception: co:op's network records are its own bookkeeping, kept for a window. The settle
   pass every filtered launch, loop or fork start and `coop net recover` runs
   (`internal/box/network_recover.go`) removes, unattended, a finished run's record 90 days after the
   run ended, and an unused policy snapshot with its `admitted-` marker (a launch's is compiled from
@@ -122,7 +122,7 @@ See also [[destructive-verb-rm]] (the verb is named `rm`) and [[bare-subcommand-
   base and derived builds began removing it (network setup does not: captures pin its pair by ID).
   Swept the other new unattended removals: a dead supervisor's broker helper, and a stopped
   container carrying the image-proof label, over an hour old and in no Compose project, removed by
-  the daemon's own prune through a launch-allowed binding, are Coop's own containers, not user
+  the daemon's own prune through a launch-allowed binding, are co:op's own containers, not user
   state; neither prune nor sweep ever forces an image.
 - 2026-10-16 — named a killed run's private Compose project as a narrow exception when the
   loop/fork/build start sweep and `coop fork rm` began removing it with its volumes. Swept the other
@@ -132,7 +132,7 @@ See also [[destructive-verb-rm]] (the verb is named `rm`) and [[bare-subcommand-
   existing narrow exception stays on the explicit build path; swept derived_image.go and reclaim.go.
 - 2026-09-20 — the exception now covers a filtered LAUNCH that builds a project's own box image, so
   an unattended loop iteration may remove one; the preconditions are unchanged and are the reason.
-- 2026-09-20 — named Coop's own superseded images as a narrow exception when the build-time reclaim
+- 2026-09-20 — named co:op's own superseded images as a narrow exception when the build-time reclaim
   landed. Swept the tree for other unprompted deletes: the rest are this rule's declared exceptions
   (`<task>/tmp/`, `coop net forget`) or already gated.
 - 2026-09-13 — updated the recoverable approval path to `coop approve`; the confirmation boundary

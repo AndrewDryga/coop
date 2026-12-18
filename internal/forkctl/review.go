@@ -40,7 +40,7 @@ func requireForkBranch(ws, name string) error {
 	}
 	return ui.CommandFailed(
 		fmt.Sprintf("Fork %q has no branch named %s", name, name),
-		"Its folder is in an older fork format, so Coop cannot read its commits.",
+		"Its folder is in an older fork format, so co:op cannot read its commits.",
 		[2]string{"Its commits:", ForkGitCommand(ws, "log", "--oneline", "-5")},
 		[2]string{"Keep its work on a branch:", ForkGitCommand(ws, "switch", "-c", name)},
 		[2]string{"Or delete the fork:", "coop fork rm " + name},
@@ -240,7 +240,7 @@ func (c *Control) ForkReview(args []string) (int, error) {
 	}
 	if gate && open {
 		conflict := ui.ConflictingOptions("--gate", "--open", "coop fork review")
-		conflict.Cause = "Use --gate with --stat or --tool, so Coop can remove the review's temporary copy reliably."
+		conflict.Cause = "Use --gate with --stat or --tool, so co:op can remove the review's temporary copy reliably."
 		return 2, conflict
 	}
 	for _, option := range []struct {
@@ -619,7 +619,7 @@ func readForkBrief(repo, authority, into, commits, name, ref string, gate forkRe
 		// advisory, and calling it blocked would send a reviewer to --force it never needed.
 		warns, scanErr := PolicyScan(repo, ref)
 		if scanErr != nil {
-			warns = append(warns, "Coop could not check these changes: "+scanErr.Error())
+			warns = append(warns, "co:op could not check these changes: "+scanErr.Error())
 		}
 		b.blocked = warns
 		for _, f := range configuredSurfaces(repo).Findings(changes) {

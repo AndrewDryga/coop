@@ -150,7 +150,7 @@ func validateTaskOwnerRecord(record TaskOwnerRecord, id string) error {
 	case 1:
 		// A claim made by Coop v8.1.0 or earlier, never tied to the exact task folder. It stays a
 		// claim until released, so it is not read as no owner, and Coop leaves it unchanged.
-		return fmt.Errorf("task %s has a version 1 owner record from Coop v8.1.0 or earlier, which this Coop no longer reads — Coop left it unchanged; release the claim with Coop v12.1.0 (coop tasks release %s)", id, id)
+		return fmt.Errorf("task %s has a version 1 owner record from co:op v8.1.0 or earlier, which this co:op no longer reads — co:op left it unchanged; release the claim with co:op v12.1.0 (coop tasks release %s)", id, id)
 	case taskOwnershipRecordVersion:
 		if record.Task == nil || record.Task.Ref.ID != id ||
 			!durableIdentityRE.MatchString(record.Task.Ref.QueueID) ||
@@ -166,7 +166,7 @@ func validateTaskOwnerRecord(record TaskOwnerRecord, id string) error {
 				return errors.New("invalid human task owner record")
 			}
 			if processidentity.OldLinuxToken(record.ActorStart) {
-				return fmt.Errorf("task %s was claimed by a Coop build that recorded the claiming process in a Linux format this Coop no longer reads — Coop left the claim as it is; release it with Coop v12.1.0 (coop tasks release %s), or, if no agent still works on it, delete its owner record from ~/.local/state/coop/task-leases/v1", id, id)
+				return fmt.Errorf("task %s was claimed by a co:op build that recorded the claiming process in a Linux format this co:op no longer reads — co:op left the claim as it is; release it with co:op v12.1.0 (coop tasks release %s), or, if no agent still works on it, delete its owner record from ~/.local/state/coop/task-leases/v1", id, id)
 			}
 			if record.Actor != claimActorLabel(record.Actor) ||
 				(record.ActorPID != 0) != (record.ActorStart != "") ||

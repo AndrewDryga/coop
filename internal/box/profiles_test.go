@@ -208,7 +208,7 @@ func TestProfileCredentialReady(t *testing.T) {
 	}
 	seedAPIKeyAccount(t, cfg, "antigravity", "portable", "portable-key")
 	if !ProfileCredentialReady(cfg, "antigravity", "portable", now) {
-		t.Fatal("Coop-owned Antigravity key was not runnable")
+		t.Fatal("co:op-owned Antigravity key was not runnable")
 	}
 	if err := os.WriteFile(cfg.EnvFile(), []byte("ANTHROPIC_API_KEY=token\n"), 0o600); err != nil {
 		t.Fatal(err)

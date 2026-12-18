@@ -46,7 +46,7 @@ type APIError struct {
 }
 
 func (e *APIError) Error() string {
-	return fmt.Sprintf("private Coop API returned %d %s: %s", e.Status, e.Code, e.Detail)
+	return fmt.Sprintf("private co:op API returned %d %s: %s", e.Status, e.Code, e.Detail)
 }
 
 type ExecutorConfig struct {
@@ -230,7 +230,7 @@ func resultFromCall(command workerproto.Command, resource json.RawMessage, err e
 	if errors.Is(err, ErrRequestRejected) {
 		return failureResult(command, "invalid_command", err.Error()) // nothing was sent: not uncertain
 	}
-	detail := "private Coop API response was not proven"
+	detail := "private co:op API response was not proven"
 	if err != nil {
 		detail = err.Error()
 	}

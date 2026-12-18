@@ -4,7 +4,7 @@ description: agent-controlled services obey network restrictions while ordinary 
 scope: security
 sources: [internal/box/filtered.go, internal/box/filtered_services.go, internal/box/filtered_launch.go, internal/box/repo.go, internal/box/serviceapproval.go, internal/box/serviceimages.go, internal/networkgateway/controller.go, internal/networkgateway/events.go, internal/networkgateway/guard.go, internal/networkview/records.go, internal/networkreport/report.go]
 check: none
-updated: 2026-09-23
+updated: 2026-12-18
 ---
 
 # Enforce network restrictions for agent-controlled services too
@@ -26,7 +26,7 @@ setting must leave the service offline, not unrestricted. Do not assume every se
 offline; application APIs, workers, auth, storage and webhook integrations commonly need approved
 outbound TLS.
 Do not treat an existing unrestricted service as filtered or silently affect unrelated services.
-Carry the exact prepared Compose service name through allowed and denied external traffic in Coop's
+Carry the exact prepared Compose service name through allowed and denied external traffic in co:op's
 existing event, human-view and JSON paths. Internal service-to-service traffic stays direct and is
 not external network evidence. Observation must not grant access or create a second tracing system.
 Use the separately approved unified permission flow in [[project-edits-request-access]]; it does

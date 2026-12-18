@@ -3,7 +3,7 @@
 
 ⚠ One network rule still needs to be added
 
-      .agent/project.yaml uses an egress_rules layout Coop could not update safely.
+      .agent/project.yaml uses an egress_rules layout co:op could not update safely.
 
   Add this under box.egress_rules, then run coop approve:
     - to: {service: "db"}

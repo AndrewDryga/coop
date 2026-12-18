@@ -1556,14 +1556,14 @@ esac
 
     #[test]
     fn host_keys_coop_could_not_read_say_why() {
-        let mut keys = json!({"digest": "k1", "known_hosts_problem": "Coop could not read your ~/.ssh/known_hosts, so no host key can be trusted: denied", // name: coop's own words in its JSON
+        let mut keys = json!({"digest": "k1", "known_hosts_problem": "co:op could not read your ~/.ssh/known_hosts, so no host key can be trusted: denied",
             "hosts": [{"host": "a.example.com", "port": 22, "keys": []},
                 {"host": "b.example.com", "port": 22, "keys": [], "problem": "could not read the host keys of b.example.com:22: refused"},
                 {"host": "c.example.com", "port": 22, "keys": [{"type": "ED25519", "fingerprint": "SHA256:m", "known": "match", "via": "192.0.2.1"},
                     {"type": "RSA", "fingerprint": "SHA256:r", "known": "other_type"}]}]});
         let rows: Vec<(char, usize, String)> = host_keys_part(&keys).rows.into_iter().map(|r| (r.mark, r.depth, r.text)).collect();
         assert_eq!(rows, [
-            ('!', 0, "Coop could not read your ~/.ssh/known_hosts, so no host key can be trusted: denied".to_string()), // name: coop's own words in its JSON
+            ('!', 0, "co:op could not read your ~/.ssh/known_hosts, so no host key can be trusted: denied".to_string()),
             (' ', 0, "a.example.com:22".to_string()),
             (' ', 0, "b.example.com:22".to_string()),
             ('!', 1, "could not read the host keys of b.example.com:22: refused".to_string()),

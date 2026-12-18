@@ -29,7 +29,7 @@ func RefuseShallowFork(ws, name string) error {
 		return nil
 	}
 	return ui.CommandFailed("Fork "+name+"'s repository is shallow",
-		"It was made from a shallow clone, or something wrote a shallow file into it. Git treats a commit its shallow file names as having no parents, so Coop cannot tell what the fork's commits change, and neither merges nor reviews it.",
+		"It was made from a shallow clone, or something wrote a shallow file into it. Git treats a commit its shallow file names as having no parents, so co:op cannot tell what the fork's commits change, and neither merges nor reviews it.",
 		[2]string{"Fetch the full history into your checkout, if it is shallow too:", "git fetch --unshallow"},
 		[2]string{"", "Then start a new fork from your checkout, or from a full clone if the fetch leaves it shallow."},
 		[2]string{"Its commits stay in fork " + name + ". Copy one to your branch, in your checkout:", "git cherry-pick <commit>"},
@@ -44,8 +44,8 @@ func isolatedShallowRefusal(repo, ws, name string, err error) error {
 	if err == nil || errors.As(err, &refusal) || (!tasks.ShallowCheckout(repo) && !tasks.ShallowCheckout(ws)) {
 		return err
 	}
-	return ui.CommandFailed("Coop cannot read fork "+name+"'s whole history",
-		"Your checkout is a shallow clone, or the fork made from one is, and Coop reads every commit it merges or reviews from an isolated fork. Nothing was merged. An isolated fork has no origin to fetch the rest from.",
+	return ui.CommandFailed("co:op cannot read fork "+name+"'s whole history",
+		"Your checkout is a shallow clone, or the fork made from one is, and co:op reads every commit it merges or reviews from an isolated fork. Nothing was merged. An isolated fork has no origin to fetch the rest from.",
 		[2]string{"Fetch the full history into your checkout:", "git fetch --unshallow"},
 		[2]string{"Then discard this fork and start a new isolated fork from it:", "coop fork rm " + name + " --force"})
 }
@@ -163,7 +163,7 @@ func skippedCommitError(ws, name, branch, detail, tail, back string) error {
 	}
 	// A revert does not help: git rebase skips a commit whose change is anywhere in the branch's
 	// history since the fork started, even one a later commit reverted.
-	cause += " Coop merges only each task's own reviewed commits, so no rebase or review can fix this, and reverting the change on " +
+	cause += " co:op merges only each task's own reviewed commits, so no rebase or review can fix this, and reverting the change on " +
 		words + " does not either: a rebase still skips the commit." + tail
 	// The second way out is a sentence on its own row, and the go-back command too: as a label they
 	// would pad every command past 200 columns, and the command already carries a path and a full SHA.

@@ -350,7 +350,7 @@ func TestSignUnpushed(t *testing.T) {
 		}
 		hookErr = forkspace.GitRun(repo, "update-ref", ref, competing, oldHead)
 	}
-	if _, err := a.signUnpushed(repo, base); err == nil || !strings.Contains(err.Error(), "The branch changed while Coop was signing") {
+	if _, err := a.signUnpushed(repo, base); err == nil || !strings.Contains(err.Error(), "The branch changed while co:op was signing") {
 		t.Fatalf("concurrent ref move error = %v", err)
 	}
 	if hookErr != nil {

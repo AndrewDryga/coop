@@ -22,7 +22,7 @@ func TestImportingASignInThatWroteNoLoginIsRecognizedAndWritesNothing(t *testing
 		{"codex wrote only its config and log", "codex", map[string]string{"config.toml": "model = 'x'\n", "log/codex-login.log": "starting device code login flow\n"}, true},
 		{"claude wrote its identity file but no credentials", "claude", map[string]string{".claude.json": `{"numStartups":1}`}, true},
 		{"grok wrote nothing", "grok", nil, true},
-		{"codex wrote a login Coop cannot use", "codex", map[string]string{"auth.json": "{not json"}, false},
+		{"codex wrote a login co:op cannot use", "codex", map[string]string{"auth.json": "{not json"}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg, stage := &config.Config{ConfigDir: t.TempDir()}, t.TempDir()

@@ -20,7 +20,7 @@ func TestComposeRefusalNamesTheExposedFolder(t *testing.T) {
 		want, not  string
 	}{
 		{true, "The temporary directory /work/tmp is inside a folder exposed to an agent.", "Keep that folder"},
-		{false, "Coop's private folder /work/run is inside a folder exposed to an agent.", "TMPDIR"},
+		{false, "co:op's private folder /work/run is inside a folder exposed to an agent.", "TMPDIR"},
 	} {
 		dir := "/work/run"
 		if tc.fromTMPDIR {

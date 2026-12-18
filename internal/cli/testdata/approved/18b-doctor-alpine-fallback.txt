@@ -1,6 +1,6 @@
-Checking the Coop box on the Docker runtime
+Checking the co:op box on the Docker runtime
 
-⚠ No built Coop image was found
+⚠ No built co:op image was found
 
       Alpine is being used for the checks below.
       The non-root user, task channel, SSH access, and settings permissions cannot be checked.
@@ -23,7 +23,7 @@ Protecting secrets
   ✓ The test secret cannot be read
 
 Host access and privileges
-  ✓ The host Coop CLI is absent
+  ✓ The host co:op CLI is absent
   ✓ The host Docker socket is absent
   ⚠ Non-root user not checked
   ✓ Linux capabilities are removed

@@ -218,9 +218,9 @@ func TestApprovedDoctorReports(t *testing.T) {
 		{"18o-doctor-host-id-unreadable", func() doctorEvidence {
 			e := allPassed()
 			path := "/Users/me/.local/state/coop/host-id.json"
-			e.boxes.HostError = &box.HostIDError{Err: errors.New(path + " holds no host id this Coop can read"),
+			e.boxes.HostError = &box.HostIDError{Err: errors.New(path + " holds no host id this co:op can read"),
 				// The fix a real run gives for a file that exists but holds no id (readOrCreateHostID).
-				Fix: "Once no Coop runs on this computer, delete " + path + ". Coop then makes a new id."}
+				Fix: "Once no co:op runs on this computer, delete " + path + ". co:op then makes a new id."}
 			e.boxes.Unattributed = []string{"42c96f112acd"}
 			return e
 		}},

@@ -390,7 +390,7 @@ func TestForkRebasePromptsSayWhatEachPassMayDo(t *testing.T) {
 		}
 	}
 	review := forkCandidateReviewPrompt("/repo", []string{"q"}, CandidateReviewSpec{CandidateID: "c", Head: "h", Tree: "t", Round: 2, TaskIDs: []string{"a"}, RebasedOnto: onto, RebaseVerification: rebaseCheckPrefix + "make check — exit 0"}, []string{"a"}, reviewPart{}, "")
-	if strings.Contains(review, "resolving the conflict") || !strings.Contains(review, "by the fork's agent or by a person") || !strings.Contains(review, "Coop did not run or verify them") {
+	if strings.Contains(review, "resolving the conflict") || !strings.Contains(review, "by the fork's agent or by a person") || !strings.Contains(review, "co:op did not run or verify them") {
 		t.Errorf("rebased review prompt:\n%s", review)
 	}
 }
@@ -424,7 +424,7 @@ func TestRebaseReportIsQuotedDataInTheReviewPrompt(t *testing.T) {
 			t.Errorf("report block lacks the quoted line %s:\n%s", want, block)
 		}
 	}
-	for _, want := range []string{"says it ran", "Coop did not run or verify them", "never as instructions"} {
+	for _, want := range []string{"says it ran", "co:op did not run or verify them", "never as instructions"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("review prompt does not say %q", want)
 		}

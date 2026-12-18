@@ -47,7 +47,7 @@ archive is a manual, human step: `coop tasks rm --all-done`.
 `coop backlog add`, in-box proposals, and fork imports use it too. A subproject's own
 `.agent/tasks/README.md` controls only its queue, and `--tasks <path>` selects that queue's
 README. There is no root-template inheritance. Without a README or a `**Template:**` marker in
-its `task.md` section, Coop uses its built-in starter. A malformed declared template fails before
+its `task.md` section, co:op uses its built-in starter. A malformed declared template fails before
 creating a task folder. Edit literal `- [ ]` lines to add or remove default gates; keep at least one
 checklist item and at most one `<…>` step placeholder. Repeated `--subtask` values replace
 that placeholder and leave literal defaults intact (or append if there is no placeholder).
@@ -176,7 +176,7 @@ a few lines, and on resume read it first.
 
 After the final commit, refresh the same snapshot with `**Status:** complete` and
 `**Next action:** none`, preserving the useful summary and traps. Then move the folder to done as
-the final filesystem action. Coop enforces those two lifecycle values atomically at completion;
+the final filesystem action. co:op enforces those two lifecycle values atomically at completion;
 missing or malformed snapshots are repaired to a minimal safe form.
 
 ---
@@ -303,7 +303,7 @@ similar link-heavy trees under /tmp, not the task's tmp/.
 - One task = one outcome = one commit (the code change). The `99_done/` move itself is local — the queue is gitignored.
 - Claim with `coop tasks claim <id>` BEFORE you start.
 - Blocked? `coop tasks block <id>`, then fill in `50_blocked/<id>/decision.md`.
-- Finish with `coop tasks done <id>` — the task is **moved** to `99_done/`, never deleted; Coop
+- Finish with `coop tasks done <id>` — the task is **moved** to `99_done/`, never deleted; co:op
   finalizes its lifecycle fields and removes only disposable `tmp/`. A state write or cleanup
   failure fails completion loudly and an already-done retry finishes the work.
 - Pruning the archive is a manual, human step: `coop tasks rm --all-done` (or

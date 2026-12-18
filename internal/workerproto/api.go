@@ -50,7 +50,7 @@ func (r APIRequest) Validate() error {
 	if err != nil || parsed.IsAbs() || parsed.Host != "" || parsed.User != nil || parsed.Fragment != "" ||
 		!strings.HasPrefix(parsed.Path, "/v1/") || path.Clean(parsed.Path) != parsed.Path ||
 		strings.ContainsAny(parsed.Path, "\\\x00\r\n") {
-		return errors.New("API path must be a relative Coop /v1 path")
+		return errors.New("API path must be a relative co:op /v1 path")
 	}
 	if parsed.Path == "/v1/model-access" || strings.HasPrefix(parsed.Path, "/v1/model-access/") {
 		return errors.New("model credentials use the private host relay")

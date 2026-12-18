@@ -3,7 +3,7 @@ name: acp-child-exit-diagnostics
 description: stdout EOF can precede stderr collection, and a fast-failing child can exit before its first frame is written; both wait briefly for the exit before rendering safe setup guidance
 subsystem: acp
 sources: [internal/sessionsvc/acp.go, internal/processidentity/group_linux.go, internal/sessionsvc/acp_test.go]
-updated: 2026-11-30
+updated: 2026-12-18
 ---
 
 An ACP child's stdout and stderr are read independently. At unexpected stdout EOF,
@@ -33,7 +33,7 @@ child's stdin (a warm child in use is out of the pool, see `takeWarmExecution`; 
 always means the child's side is gone.
 
 After the child exits, `stopProcess` proves its process group gone. A worker container started
-without an init runs Coop as PID 1, which inherits every orphan and reaps only what it started,
+without an init runs co:op as PID 1, which inherits every orphan and reaps only what it started,
 so a member the child left behind stays a zombie for good, and `kill(-pgid, 0)` still finds it.
 `processidentity.GroupAlive` therefore ignores zombies on Linux (`group_linux.go`, via `/proc`);
 counting one failed the turn cleanup, every janitor retry and every close of that session.

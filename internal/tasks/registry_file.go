@@ -67,7 +67,7 @@ func publishRegistryRecord(root *os.Root, prefix, name string, body []byte) erro
 func renameToFreeName(root *os.Root, tmp, name string) error {
 	beforeRegistryRecordPublished()
 	if _, err := root.Lstat(name); err == nil {
-		return fmt.Errorf("%s was created while Coop was writing it", name)
+		return fmt.Errorf("%s was created while co:op was writing it", name)
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}

@@ -130,7 +130,7 @@ func TestReclaimNeverRemovesWhatIsNotCoopsToRemove(t *testing.T) {
 		"another repository":      "postgres:16",
 	} {
 		if reclaimable(image) {
-			t.Errorf("%s reads as Coop's to remove", name)
+			t.Errorf("%s reads as co:op's to remove", name)
 		}
 		removed, err := reclaimSupersededImages(context.Background(), runtime.Runtime{Name: "false"}, cfg, image)
 		if removed != nil || err != nil {
@@ -272,7 +272,7 @@ func TestBuiltImageTagsNameTheImagesCoopBuilt(t *testing.T) {
 	}
 	entries, err := os.ReadDir(filepath.Join(cfg.BoxHome, imageUseDirName))
 	if err != nil || len(entries) != 2 {
-		t.Errorf("the launch recorded %d images, want the two Coop built: %v", len(entries), err)
+		t.Errorf("the launch recorded %d images, want the two co:op built: %v", len(entries), err)
 	}
 }
 
@@ -371,7 +371,7 @@ func TestReclaimTakesOnlyThisProjectsOwnDerivedImages(t *testing.T) {
 	}
 	recorded := string(mustReadFile(t, calls))
 	if !strings.Contains(recorded, "--filter label=coop.derived=coop-app") {
-		t.Errorf("the scan did not ask for Coop's own images:\n%s", recorded)
+		t.Errorf("the scan did not ask for co:op's own images:\n%s", recorded)
 	}
 	if strings.Contains(recorded, "image rm "+other) {
 		t.Errorf("another project's image was removed:\n%s", recorded)
@@ -438,7 +438,7 @@ func TestDerivedImagesCarryTheLabelTheReclaimAsksFor(t *testing.T) {
 	// The tag comes only after the image's proofs (TestARefusedProjectBuildLeavesNoImageAndTheRunSaysWhy).
 	// The checkout label is what the daily pass removes the image by once the checkout is gone.
 	if built := string(mustReadFile(t, calls)); !strings.Contains(built, "--label coop.derived="+project+" --label "+LabelImageCheckout+"="+canonicalWorkspace(repo)+" -f ") || strings.Contains(built, " -t ") {
-		t.Errorf("the build does not mark the image as Coop's, or names it before its proofs: %q", built)
+		t.Errorf("the build does not mark the image as co:op's, or names it before its proofs: %q", built)
 	}
 	// A filtered launch runs this image by ID, so the tag is what it records — and a recorded use
 	// is the only thing that spares an image from the next build.

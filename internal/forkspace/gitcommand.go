@@ -32,7 +32,7 @@ func GitStalled(cmd *exec.Cmd, err error) error {
 	if !stalled || err == nil {
 		return err
 	}
-	return fmt.Errorf("git did not finish in %s within %s, so Coop stopped it: a file in its .git may be a FIFO or on a disk that does not answer: %w", dir, gitStallLimit, err)
+	return fmt.Errorf("git did not finish in %s within %s, so co:op stopped it: a file in its .git may be a FIFO or on a disk that does not answer: %w", dir, gitStallLimit, err)
 }
 
 // GitOut runs `git -C dir <args>` under the trusted view of dir's repository and returns its

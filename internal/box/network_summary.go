@@ -263,7 +263,7 @@ func networkInstructionNote(policy egress.Snapshot, controllerJob bool) string {
 	if !slices.ContainsFunc(policy.Grants, func(grant egress.Grant) bool {
 		return slices.ContainsFunc(grant.Origins, func(origin egress.Origin) bool { return origin.Kind == "provider" })
 	}) {
-		destinations = append([]string{"the agent's own provider, which Coop reaches for it"}, destinations...)
+		destinations = append([]string{"the agent's own provider, which co:op reaches for it"}, destinations...)
 	}
 	for _, line := range destinations {
 		b.WriteString("- " + line + "\n")

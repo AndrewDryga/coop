@@ -81,7 +81,7 @@ func releaseCheckReason(err error) (reason, fix string) {
 	var missing *releaseSourceMissing
 	if errors.As(err, &missing) {
 		return "The release source was not found (GitHub returned 404 Not Found):\n" + missing.url,
-			"Reinstall Coop with: " + reinstallCommand
+			"Reinstall co:op with: " + reinstallCommand
 	}
 	return sentence(firstLine(err)), ""
 }
@@ -93,7 +93,7 @@ func releaseCheckFailure(err error, retry string) error {
 	if fix == "" {
 		fix = "Try " + retry + " again later."
 	}
-	return reported("Could not check for a Coop update", reason, fix)
+	return reported("Could not check for a co:op update", reason, fix)
 }
 
 // normalizeVersion drops a leading "v" and surrounding space so the ldflags
@@ -207,13 +207,13 @@ func selfUpdate() (selfUpdateResult, error) {
 
 	exe, err := executablePath()
 	if err != nil {
-		return result, &installFailure{reason: "Could not locate the running Coop binary: " + err.Error() + ".", unchanged: true, err: err}
+		return result, &installFailure{reason: "Could not locate the running co:op binary: " + err.Error() + ".", unchanged: true, err: err}
 	}
 	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
 		exe = resolved
 	}
 	if exe, err = filepath.Abs(exe); err != nil {
-		return result, &installFailure{reason: "Could not resolve the running Coop binary: " + err.Error() + ".", unchanged: true, err: err}
+		return result, &installFailure{reason: "Could not resolve the running co:op binary: " + err.Error() + ".", unchanged: true, err: err}
 	}
 	// The command-line tools the app installs are a link to its own coop, resolved above.
 	if app := appBundle(exe); app != "" {
@@ -411,18 +411,18 @@ func releaseBinary(archive []byte) ([]byte, error) {
 			return nil, errors.New("the release archive's coop entry is not a regular file")
 		}
 		if binary != nil {
-			return nil, errors.New("the release archive contains more than one Coop binary")
+			return nil, errors.New("the release archive contains more than one co:op binary")
 		}
 		binary, err = io.ReadAll(io.LimitReader(tr, maxReleaseBinaryBytes+1))
 		if err != nil {
 			return nil, fmt.Errorf("the downloaded release archive could not be read: %w", err)
 		}
 		if int64(len(binary)) > maxReleaseBinaryBytes {
-			return nil, errors.New("the release archive's Coop binary exceeds the supported size")
+			return nil, errors.New("the release archive's co:op binary exceeds the supported size")
 		}
 	}
 	if binary == nil {
-		return nil, errors.New("the release archive contains no Coop binary")
+		return nil, errors.New("the release archive contains no co:op binary")
 	}
 	return binary, nil
 }
@@ -432,7 +432,7 @@ func replaceExecutable(exe string, binary []byte) (retErr error) {
 	// one that was there before. Cleanup AFTER a successful rename cannot take that back, so its
 	// failure is reported without the "unchanged" claim.
 	prepare := func(err error) error {
-		return &installFailure{reason: "Could not prepare the new Coop binary: " + osCause(err) + ".", unchanged: true, err: err}
+		return &installFailure{reason: "Could not prepare the new co:op binary: " + osCause(err) + ".", unchanged: true, err: err}
 	}
 	f, err := os.CreateTemp(filepath.Dir(exe), ".coop-new-*")
 	if err != nil {
@@ -442,7 +442,7 @@ func replaceExecutable(exe string, binary []byte) (retErr error) {
 	installed := false
 	defer func() {
 		if err := os.Remove(name); err != nil && !os.IsNotExist(err) && retErr == nil {
-			retErr = &installFailure{reason: "Could not clean up the staged Coop binary: " + osCause(err) + ".", unchanged: !installed, err: err}
+			retErr = &installFailure{reason: "Could not clean up the staged co:op binary: " + osCause(err) + ".", unchanged: !installed, err: err}
 		}
 	}()
 	if _, err := f.Write(binary); err != nil {

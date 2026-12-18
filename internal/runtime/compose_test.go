@@ -91,7 +91,7 @@ func TestComposeRegistryConfigStaysUnderProtectedCoopHome(t *testing.T) {
 		t.Fatal(err)
 	}
 	if relative, err := filepath.Rel(protected, root); err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
-		t.Fatalf("Compose registry config escaped protected Coop home: %s (%v)", root, err)
+		t.Fatalf("Compose registry config escaped protected co:op home: %s (%v)", root, err)
 	}
 }
 

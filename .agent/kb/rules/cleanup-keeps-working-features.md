@@ -4,7 +4,7 @@ description: a cleanup removes only what nothing can reach or run; a feature tha
 scope: agent-workflow
 sources: [AGENTS.md, .agent/kb/mcp-authority-projection.md]
 check: none
-updated: 2026-11-04
+updated: 2026-12-18
 ---
 
 # A cleanup removes what nothing can use, never a working feature
@@ -29,7 +29,7 @@ and three of the scan's reviewers said keep. The owner stopped the work before a
 - Removal needs proof that nothing can reach it: no production caller, no stored data, no option a
   person can set. A working path with few users is not dead code.
 - A path for a third party's format or transport is a feature for as long as someone could still be
-  on it. State only Coop wrote follows [[one-upgrade-for-old-state]].
+  on it. State only co:op wrote follows [[one-upgrade-for-old-state]].
 - A command or target a person can still type is a feature, even when no script calls it. A
   tombstone that only says where something went is not.
 - Before offering a removal, look for an earlier decision in the rule and KB cards and in the

@@ -453,7 +453,7 @@ func TestJobSpecEnforcesExistingSessionBounds(t *testing.T) {
 			spec := validJobSpec()
 			change(&spec)
 			if err := spec.Validate(); err == nil {
-				t.Fatal("accepted job beyond Coop's existing session bounds")
+				t.Fatal("accepted job beyond co:op's existing session bounds")
 			}
 		})
 	}

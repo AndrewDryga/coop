@@ -15,12 +15,12 @@ import (
 	"sync"
 	"syscall"
 	"time"
-	"unicode"
 	"unicode/utf8"
 
 	agents "github.com/AndrewDryga/coop/internal/agent"
 	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/config"
+	"github.com/AndrewDryga/coop/internal/prose"
 	"github.com/AndrewDryga/coop/internal/session"
 	"github.com/AndrewDryga/coop/internal/ui"
 )
@@ -625,21 +625,20 @@ func renderUsage(w io.Writer, pal ui.Palette, width int, now time.Time, names []
 				}
 			}
 			if note != "" {
-				r, size := utf8.DecodeRuneInString(note)
-				line("    ", string(unicode.ToUpper(r))+note[size:])
+				line("    ", prose.Start(note))
 			}
 			if details {
 				fact("30-day API estimate", usageValueLabel(row, true))
-				coverage := "Coop history on this computer"
+				coverage := "co:op history on this computer"
 				if row.local {
-					coverage = "Coop and native CLI history on this computer"
+					coverage = "co:op and native CLI history on this computer"
 				}
 				fact("History", coverage)
 				if row.shared {
 					fact("Credential", "unknown · excluded from credential totals")
 				}
 				if row.unpricedTurns > 0 {
-					fact("Coop records", ui.Count(row.unpricedTurns, "retained turn")+" · unpriced aggregates, not added")
+					fact("co:op records", ui.Count(row.unpricedTurns, "retained turn")+" · unpriced aggregates, not added")
 				}
 				continue
 			}
@@ -740,7 +739,7 @@ func usageLayout(rows []usageCredential, details bool, width int) usageColumns {
 				labels = append(labels, "Credential")
 			}
 			if row.unpricedTurns > 0 {
-				labels = append(labels, "Coop records")
+				labels = append(labels, "co:op records")
 			}
 		}
 		for _, label := range labels {
@@ -942,7 +941,7 @@ func usageValueLabel(row usageCredential, details bool) string {
 	if row.unpricedTurns > 0 {
 		value = "unpriced"
 		if details {
-			value += " · retained Coop turn aggregates only"
+			value += " · retained co:op turn aggregates only"
 		}
 	}
 	if row.ambiguous {
@@ -1009,10 +1008,10 @@ func usageFooter(details bool, retained session.UsageSnapshot, unattributed int,
 		footer = append(footer, ui.Count(unattributed, "saved turn")+" across this installation cannot be matched to a credential.")
 	}
 	if retained.Truncated {
-		footer = append(footer, "Only part of the saved Coop turn history was read (read limit reached).")
+		footer = append(footer, "Only part of the saved co:op turn history was read (read limit reached).")
 	}
 	if retainedErr != nil && !errors.Is(retainedErr, os.ErrNotExist) {
-		footer = append(footer, "Saved Coop turn history could not be read.")
+		footer = append(footer, "Saved co:op turn history could not be read.")
 	}
 	return footer
 }

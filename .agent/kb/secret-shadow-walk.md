@@ -3,7 +3,7 @@ name: secret-shadow-walk
 description: every launch walks the whole checkout from a real-folder root (a linked root is refused, though a box that writes the root's parent can still swap it), gitignored task folders included, to hide secrets; its cost grows with local clutter, so the decider remembers directory verdicts, lstats for .coopignore and pre-filters its globs; the .coopignore files above the repository, short of home, apply too
 subsystem: box
 sources: [internal/box/filesystem_walk.go, internal/box/filesystem_snapshot.go, internal/box/mounts.go, internal/box/hidden_files.go, internal/box/hidden_files_linux.go, internal/box/fork_approvals.go, internal/box/gone_checkout_sweep.go, internal/shadowpath/shadowpath.go, internal/shadowpath/homepath_darwin.go, internal/shadowpath/homepath_linux.go, internal/shadowpath/shadowpath_test.go, internal/box/run.go, internal/box/repo.go, internal/box/sourcecopies.go, internal/forkctl/merge.go, internal/sessionsvc/review_scan.go, internal/cli/desktop_commit.go, tools/lifecyclebench]
-updated: 2026-12-17
+updated: 2026-12-18
 ---
 
 The mount backend uses `box.ComputeMounts`; qualified eBPF launches capture the same semantic
@@ -42,7 +42,7 @@ the new record names at another path (a hard link to a file this walk hid), at i
 **The root must be a real folder.** `filepath.WalkDir` lstats its root and never follows a link,
 so a repository path that is itself a link was walked as one entry and bound whole: no decoy, no
 `.coopignore`, every secret readable in the box. A `COOP_REPO` (retired since) naming a link did
-exactly that until 2026-10-16. `box.ResolveRepo` follows a linked override, which only Coop's own
+exactly that until 2026-10-16. `box.ResolveRepo` follows a linked override, which only co:op's own
 code sets now, to its folder (an unresolvable one is kept as given), and `ComputeMounts` refuses a
 root that is still a link or a file. For the walk,
 a link in a parent folder (macOS `/var` → `/private/var`) is harmless: only the last component
@@ -69,17 +69,17 @@ folders would read fewer `.coopignore` files. `TestHomeOrAboveCountsTheMacOSData
 pin it.
 
 **The limit: the root guard does not protect a root whose parent a box can write.** The guards
-check the root by path, and the runtime binds that path later: Coop hands `docker run -v` a path,
+check the root by path, and the runtime binds that path later: co:op hands `docker run -v` a path,
 never a folder it holds open, so nothing binds what was checked. A box that can write the folder
 above the root, as one working in a project can for a repository nested in it, a
 `.claude/worktrees/*` checkout or a task's `tmp/` clone, can swap the root for a link just after
-the walk, and the runtime binds whatever the path names then. Coop no longer reads `COOP_REPO`, a
+the walk, and the runtime binds whatever the path names then. co:op no longer reads `COOP_REPO`, a
 path it looked up again on every run, which a box could swap for a link to any other folder,
 `~/.config` say, before the next launch (task
 2026-10-17-decide-how-coop-treats-a-coop-repo-whose-parent). A shell that enters such a swapped
 folder has the folder the link leads to as its kernel working directory: with no `.git` at or
 above it the working-directory fallback uses that folder, unless it is the home folder or above
-(`ErrHomeProject`), and a launch still refuses one that is or holds Coop's settings or state
+(`ErrHomeProject`), and a launch still refuses one that is or holds co:op's settings or state
 (`CheckCoopFolders`).
 
 **Cost follows local clutter, not the repo.** On 2026-10-04 this checkout held 44k files in 12k

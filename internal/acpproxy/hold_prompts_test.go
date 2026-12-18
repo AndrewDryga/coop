@@ -422,7 +422,7 @@ func TestHeldCommandIsAnsweredBesideAWaitingMessage(t *testing.T) {
 	h.expectEditor("waiting for the box")
 	writeLine(t, h.clientIn, `{"jsonrpc":"2.0","id":7,"method":"session/prompt","params":{"sessionId":"S1","prompt":[{"type":"text","text":"/build"}]}}`)
 	if line := h.expectEditor(`"id":7`); !strings.Contains(line, "end_turn") {
-		t.Fatalf("the command got %s, want Coop's answer", line)
+		t.Fatalf("the command got %s, want co:op's answer", line)
 	}
 	if len(asked) != 1 || asked[0] != "S1" {
 		t.Fatalf("the hook was asked for %q", asked)

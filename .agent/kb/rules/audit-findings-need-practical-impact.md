@@ -4,7 +4,7 @@ description: audit realistic agent access and practical impact; avoid speculativ
 scope: agent-workflow
 sources: [AGENTS.md]
 check: none
-updated: 2026-10-28
+updated: 2026-12-18
 ---
 
 # Require a realistic actor, reachable path, and meaningful impact for audit work
@@ -66,7 +66,7 @@ requested verification. Neither a low change count nor a large one establishes c
   audit inventory reconciles 1,842 complexity findings, 343 duplicate pairs and 60,726 generated
   mutation candidates. Practical judgment remains review-only (`check: none`).
 
-- 2026-09-28 — the user corrected a Fable campaign that reported 94/111 Coop commits inspected
+- 2026-09-28 — the user corrected a Fable campaign that reported 94/111 co:op commits inspected
   without asking Fable to assess all six requested review lenses. Swept the earlier review prompts
   and coverage ledger: those reports are source evidence, not six-lens acceptance. Added one fixed
   brief and a separate per-lens ledger; the first explicit review reported all six lenses and found

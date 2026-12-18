@@ -1,6 +1,6 @@
-Setting up Coop
+Setting up co:op
 
-✓ Coop project created
+✓ co:op project created
   Codex has instructions, skills, and one task queue.
   Formatting checked before every commit: go
 

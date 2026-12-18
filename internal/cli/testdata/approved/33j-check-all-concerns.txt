@@ -1,13 +1,13 @@
-Coop v9.0.1 is available; you have v9.0.0.
+co:op v9.0.1 is available; you have v9.0.0.
 Box image coop-atlas was last built 35 days ago.
 
 ⚠ The box's build inputs have changed
 
       The box Dockerfile or .tool-versions differs from the last build.
 
-⚠ The box was built for a different Coop version
+⚠ The box was built for a different co:op version
 
-      It was built by Coop v8.9.0 and uses a different box definition.
+      It was built by co:op v8.9.0 and uses a different box definition.
 
-Update Coop and rebuild the box
+Update co:op and rebuild the box
   → coop update

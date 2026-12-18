@@ -586,7 +586,7 @@ func (s *Service) measureForkRoot(
 		report.Totals.ControlBytes += usage.ExclusiveBytes()
 		report.Totals.BaselineSharedBytes += usage.SharedBytes
 		report.Forks = append(report.Forks, storageOwnEntry(repo, ".coop", usage,
-			StorageCategoryControl, "coop's own fork lifecycle, generation, reservation and execution records"))
+			StorageCategoryControl, "co:op's own fork lifecycle, generation, reservation and execution records"))
 	}
 
 	home := forkspace.Home(repo)

@@ -3,7 +3,7 @@ name: acp-thread-bindings
 description: an editor thread's native session moves with every provider/account switch; the binding is persisted per thread so a fresh coop acp reopens the transcript the conversation actually continued on
 subsystem: acp
 sources: [internal/acpproxy/bindings.go, internal/acpproxy/proxy.go, internal/acpctl/bindings.go, internal/acpctl/control.go, internal/cli/acp_cmd.go, internal/cli/session_tasks.go, internal/box/history.go, internal/agent/antigravity.go, internal/acpproxy/e2e_test.go]
-updated: 2026-12-14
+updated: 2026-12-18
 ---
 
 The editor knows a thread by one stable session id for its whole life. The box does not: every
@@ -78,7 +78,7 @@ metadata updates such as a command list. So a first turn that only hit a limit i
 fresh on the next account before its prompt is resent, and a closed thread whose first prompt failed
 silently still reopens on a fresh session.
 
-Not covered: stitching the earlier transcripts into the reopened thread. Coop only guarantees the
+Not covered: stitching the earlier transcripts into the reopened thread. co:op only guarantees the
 NEWEST native session comes back; the older fragments stay on disk under their own ids.
 
 ## Changelog

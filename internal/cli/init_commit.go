@@ -31,7 +31,7 @@ import (
 // person's yes: nothing else that is staged, changed or untracked. No commit hook runs.
 
 // setupCommitMessage is the subject of the commit coop init --commit makes.
-const setupCommitMessage = "Set up Coop"
+const setupCommitMessage = "Set up co:op"
 
 // setupFiles lists every path setup can write in repo, by slash-separated relative path. There
 // is no second list to keep in step with setup: the paths are the ones setup writes when it
@@ -249,7 +249,7 @@ func readPaths(root *os.Root, paths []string) ([]pathRead, error) {
 }
 
 var (
-	errLinkedFile = errors.New("is a link, and Coop commits only a regular file")
+	errLinkedFile = errors.New("is a link, and co:op commits only a regular file")
 	errIrregular  = errors.New("is not a regular file")
 )
 
@@ -448,7 +448,7 @@ func toolVersionsCommit(repo string) (uncommittedSetup, error) {
 	}
 	for n, line := range strings.Split(string(text), "\n") {
 		if strings.ContainsFunc(line, toolVersionsHiddenRune) {
-			return out, fmt.Errorf(".tool-versions has a control or invisible character on line %d, and Coop commits only plain text", n+1)
+			return out, fmt.Errorf(".tool-versions has a control or invisible character on line %d, and co:op commits only plain text", n+1)
 		}
 	}
 	if head := forkspace.GitOut(repo, "rev-parse", "--quiet", "--verify", "HEAD^{commit}"); head != "" {

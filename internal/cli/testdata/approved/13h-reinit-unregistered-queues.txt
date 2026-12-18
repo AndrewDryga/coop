@@ -1,8 +1,8 @@
-✓ Coop project updated
+✓ co:op project updated
   /work/atlas: existing files kept, missing files added
 
 ⚠ Two task queues still need to be registered
 
-      .agent/project.yaml uses a subprojects list Coop could not update safely.
+      .agent/project.yaml uses a subprojects list co:op could not update safely.
 
   Add api and web to subprojects in .agent/project.yaml.

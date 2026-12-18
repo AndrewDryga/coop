@@ -3,14 +3,14 @@ name: credential-presence-is-adapter-declared
 description: adapters own credential presence, selected env authority, and inspectable stored readiness
 subsystem: credentials
 sources: [internal/agent/agent.go, internal/agent/claude.go, internal/agent/codex.go, internal/agent/antigravity.go, internal/agent/antigravity_credentials.go, internal/agent/grok.go, internal/acpctl/control.go, internal/box/auth.go, internal/box/credential_broker.go, internal/box/profiles.go, internal/cli/rotation.go, internal/cli/profiles.go, internal/cli/target.go, internal/cli/cli.go, internal/cli/acp_cmd.go, internal/cli/acp_network.go, internal/cli/fork_cmd.go, internal/cli/commands.go, internal/cli/loop_cmd.go, internal/loop/loop.go, internal/loop/review.go, internal/testutil/liveprovider/credentials.go, internal/box/account_renewal.go, internal/box/native_account.go, internal/config/private.go, internal/box/account_authority.go]
-updated: 2026-12-05
+updated: 2026-12-18
 ---
 
 Adapters own the credential facts: `AuthMarker` names their login file and canonical primary env
 key; `CredentialEnvKeys` is the complete set of token keys they accept;
 `ActiveCredentialEnvKeys` selects the env family authoritative for one profile; and
 `NativeCredentials().Inspect` judges whether a canonical account record is ready.
-`CredentialBroker` declares the one pinned API-key route Coop has actually qualified. (A login
+`CredentialBroker` declares the one pinned API-key route co:op has actually qualified. (A login
 only builds before v11 saved in `profiles/<account>` is refused before any launch reads it, so no
 adapter inspects a marker file for a stored API key any more.) Presence
 callers never reconstruct provider-specific precedence or OAuth schemas. `ProfileAuthed` and
@@ -88,7 +88,7 @@ ignores them while its ladder still has an account to run.
 The host privacy boundary is deliberately above provider-owned state. Configuration load tightens
 the shared credential root to a real `0700` directory before reading it. Box home preparation
 creates each level above a native home owner-only, refuses a link at any of them, and refuses to
-serve a home others can read. Shared `env`, `defaults`, and the default MCP file are `0600`. Coop
+serve a home others can read. Shared `env`, `defaults`, and the default MCP file are `0600`. co:op
 does not recursively chmod provider transcripts or state; the private ancestors protect those
 descendants without taking ownership of their formats.
 
@@ -134,7 +134,7 @@ descendants without taking ownership of their formats.
   verified every recognized env key is either brokered in its qualified direct filtered shape or
   refused before runtime, while OAuth/access-token projection remains separate
 - 2026-09-13 - corrected the native Gemini API-key assumption after fresh-box reproduction and
-  documented exact-account filtered admission for Coop-owned/API-key authority
+  documented exact-account filtered admission for co:op-owned/API-key authority
 - 2026-09-13 - allowed adapters to declare a native marker alongside selected env authority;
   verified Gemini native API-key presence, default env precedence, named-account isolation,
   Vertex denial, credential listing, and host-bound live preflight

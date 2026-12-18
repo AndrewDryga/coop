@@ -330,7 +330,7 @@ func TestRunSecretsMayNotNameARefusedHost(t *testing.T) {
 		t.Fatal(err)
 	}
 	err = checkRunSecrets(&config.Config{}, RunSpec{native: run}, []nativeRunSecret{{name: "TELEMETRY_TOKEN", lines: []egress.RequestLine{parsed}}})
-	if err == nil || !strings.Contains(err.Error(), "play.googleapis.com, a host Coop never lets Antigravity CLI reach") {
+	if err == nil || !strings.Contains(err.Error(), "play.googleapis.com, a host co:op never lets Antigravity CLI reach") {
 		t.Fatalf("a secret on a refused host = %v", err)
 	}
 }
@@ -363,9 +363,9 @@ func TestGitHubCredentialPicksTheOneSecretThatOwnsGit(t *testing.T) {
 		"another host":            {[]nativeRunSecret{secret("GL_TOKEN", "GET https://gitlab.com/acme/app.git/info/refs")}, nil, "", nil},
 		"a subdomain":             {[]nativeRunSecret{secret("GH_TOKEN", "GET https://gist.github.com/acme/app.git/info/refs")}, nil, "", nil},
 		"no secrets":              {nil, plugins, "", nil},
-		"two owners":              {[]nativeRunSecret{secret("GH_BOT", "GET https://github.com/acme/bot.git/info/refs"), push}, nil, "", []string{"Git over HTTPS to github.com could use GH_BOT or GH_TOKEN, so Coop set no credential for it. Keep git lines for github.com under one secret."}},
-		"rewritten repo":          {[]nativeRunSecret{secret("GH_TOKEN", "GET https://github.com/openai/plugins.git/info/refs")}, plugins, "GH_TOKEN", []string{"github.com/openai/plugins.git is fetched through Coop's download route, so GH_TOKEN is not used for it."}},
-		"wildcard over a rewrite": {[]nativeRunSecret{secret("GH_TOKEN", "POST https://github.com/*/*/git-upload-pack")}, plugins, "GH_TOKEN", []string{"github.com/openai/plugins.git is fetched through Coop's download route, so GH_TOKEN is not used for it."}},
+		"two owners":              {[]nativeRunSecret{secret("GH_BOT", "GET https://github.com/acme/bot.git/info/refs"), push}, nil, "", []string{"Git over HTTPS to github.com could use GH_BOT or GH_TOKEN, so co:op set no credential for it. Keep git lines for github.com under one secret."}},
+		"rewritten repo":          {[]nativeRunSecret{secret("GH_TOKEN", "GET https://github.com/openai/plugins.git/info/refs")}, plugins, "GH_TOKEN", []string{"github.com/openai/plugins.git is fetched through co:op's download route, so GH_TOKEN is not used for it."}},
+		"wildcard over a rewrite": {[]nativeRunSecret{secret("GH_TOKEN", "POST https://github.com/*/*/git-upload-pack")}, plugins, "GH_TOKEN", []string{"github.com/openai/plugins.git is fetched through co:op's download route, so GH_TOKEN is not used for it."}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			owner, notes := (&nativeRun{secrets: c.secrets}).gitHubCredential(c.rewrites)

@@ -261,7 +261,7 @@ func (s *Store) Qualification(id string) (Qualification, error) {
 		return Qualification{}, err
 	}
 	if q.Version != qualificationVersion {
-		return Qualification{}, errors.New("this host's network setup was made by an older coop — run 'coop net setup'")
+		return Qualification{}, errors.New("this host's network setup was made by an older co:op — run 'coop net setup'")
 	}
 	canonical, err := canonicalQualification(q)
 	if err != nil || q.ID != id || !equalJSON(canonical, q) || qualificationID(q) != id {
@@ -488,7 +488,7 @@ func (s *Store) removeUnusedQualification(ctx context.Context, id string, now ti
 // the image it will launch contains that provider's selected client at all.
 func (q Qualification) RequireLaunch(policy egress.Snapshot) error {
 	if q.Contract != QualificationContract {
-		return errors.New("this host's network setup was made by an older coop")
+		return errors.New("this host's network setup was made by an older co:op")
 	}
 	if err := policy.RequireSupported(); err != nil {
 		return err

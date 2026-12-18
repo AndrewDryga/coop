@@ -61,7 +61,7 @@ func (a *app) accountTransfer(provider, account, action string) (int, error) {
 	if err != nil {
 		return 1, err
 	}
-	fmt.Fprintf(os.Stderr, "On the signed-in Coop, run coop credentials %s <source-account> export and paste this receive code. Keep this importer open.\n", provider)
+	fmt.Fprintf(os.Stderr, "On the signed-in co:op, run coop credentials %s <source-account> export and paste this receive code. Keep this importer open.\n", provider)
 	if _, err = fmt.Fprintln(os.Stdout, receiver.Code); err != nil {
 		return 1, err
 	}

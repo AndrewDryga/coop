@@ -892,7 +892,7 @@ func TestDockerClientDirectoryLivesInPrivateRunfiles(t *testing.T) {
 		t.Fatal("an unqualified daemon was bound for launch")
 	}
 	if _, err := os.Lstat(filepath.Dir(runfiles)); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("a refused binding created Coop state: %v", err)
+		t.Fatalf("a refused binding created co:op state: %v", err)
 	}
 }
 
@@ -908,7 +908,7 @@ func TestDockerClientDirectoryFollowsALinkedCoopHome(t *testing.T) {
 	}
 	d, err := BindDocker(context.Background(), rt, fixtureSock(), "")
 	if err != nil {
-		t.Fatalf("a linked Coop home broke the Docker binding: %v", err)
+		t.Fatalf("a linked co:op home broke the Docker binding: %v", err)
 	}
 	defer d.Close()
 	swept, exists, err := coopconfig.ExistingRunfiles(nil)

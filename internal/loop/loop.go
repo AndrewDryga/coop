@@ -1470,7 +1470,7 @@ reviewAgain:
 				stop := terminalCorrectionStop(terminalCorrectionErr, refusal)
 				noteTaskStop(assigned, "loop stopped: "+stop)
 				ui.Failure("Task terminal correction stopped",
-					wrappedLoopText(stop, 6)+"\n"+fmt.Sprintf("%s is still preserved in progress. Coop did not start a fresh worker.", active),
+					wrappedLoopText(stop, 6)+"\n"+fmt.Sprintf("%s is still preserved in progress. co:op did not start a fresh worker.", active),
 					[2]string{"Task:", "coop tasks path " + assigned.Item.ID},
 					[2]string{"Continue:", continueCmd})
 				return 1, ui.Reported(errors.Join(terminalCorrectionErr, restoreErr, departureErr, unownedErr, windowErr, releaseErr))
@@ -1639,7 +1639,7 @@ reviewAgain:
 						refRelease()
 						stopErr := errors.Join(fmt.Errorf("task %s exited before confirming completion; its work is preserved in progress — inspect its task notes before retrying", assigned.Item.ID), checkErr, releaseErr)
 						if checkErr == nil && releaseErr == nil {
-							message := fmt.Sprintf("%s has a commit, but its completion was not confirmed.\nIts work is preserved in progress; Coop cannot safely advance to another task.", active)
+							message := fmt.Sprintf("%s has a commit, but its completion was not confirmed.\nIts work is preserved in progress; co:op cannot safely advance to another task.", active)
 							note := "loop stopped: the task has a commit, but its completion was not confirmed."
 							if checklistErr := tasks.RequireCompletedChecklist(current); checklistErr != nil {
 								message += "\n" + checklistErr.Error()
@@ -1902,7 +1902,7 @@ reviewAgain:
 					}
 					if unlisted != nil {
 						ui.Failure("Could not list the files this task changed",
-							fmt.Sprintf("%v\nCoop cannot tell whether “%s” changed the project checks, so it stopped before starting another task.\nRepair the repository, then continue: that run reviews this task before any other work.",
+							fmt.Sprintf("%v\nco:op cannot tell whether “%s” changed the project checks, so it stopped before starting another task.\nRepair the repository, then continue: that run reviews this task before any other work.",
 								unlisted, cleanDiagnosticLine(assignedCompletion.Item.Title)),
 							[2]string{"Continue:", continueCmd})
 						return 1, ui.Reported(fmt.Errorf("list the files task %s changed: %w", assignedCompletion.Item.ID, unlisted))
@@ -2894,7 +2894,7 @@ func (e *progressReadError) Unwrap() error { return e.err }
 func stallNotice(stop error, active string) (headline, cause string) {
 	if unread := (*progressReadError)(nil); errors.As(stop, &unread) {
 		return "The loop could not check its progress",
-			fmt.Sprintf("Coop could not read %s after the attempt: %s.\nFix that, then run coop loop again; in-progress work resumes.", ui.SafeInline(unread.what), ui.SafeInline(firstLine(unread.err.Error())))
+			fmt.Sprintf("co:op could not read %s after the attempt: %s.\nFix that, then run coop loop again; in-progress work resumes.", ui.SafeInline(unread.what), ui.SafeInline(firstLine(unread.err.Error())))
 	}
 	return "The loop stopped making progress",
 		fmt.Sprintf("No task finished, became blocked or produced a commit in %s.\nCurrent task: %s.", ui.Count(maxStalls, "attempt"), active)

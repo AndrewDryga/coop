@@ -75,13 +75,13 @@ func SecretServers(snapshot []byte) (servers []SecretServer, unbrokerable []Unbr
 			variables = append(variables, references...)
 			prefix, _, _ := strings.Cut(value, "${")
 			if len(references) != 1 || value != prefix+"${"+references[0]+"}" {
-				reason = fmt.Sprintf("MCP server %q's %s header must be literal text then one ${VARIABLE}, so Coop can keep the secret outside the box", name, key)
+				reason = fmt.Sprintf("MCP server %q's %s header must be literal text then one ${VARIABLE}, so co:op can keep the secret outside the box", name, key)
 				continue
 			}
 			secrets = append(secrets, SecretServer{Header: strings.ToLower(key), HeaderKey: key, Prefix: prefix, Variable: references[0]})
 		}
 		if reason == "" && len(secrets) > 1 {
-			reason = fmt.Sprintf("MCP server %q carries %d secrets; Coop can keep one per server outside the box", name, len(secrets))
+			reason = fmt.Sprintf("MCP server %q carries %d secrets; co:op can keep one per server outside the box", name, len(secrets))
 		}
 		if reason != "" {
 			slices.Sort(variables)

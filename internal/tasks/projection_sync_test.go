@@ -403,7 +403,7 @@ func TestSyncProjectionTreeKeepsTheProjectsOwnLogLines(t *testing.T) {
 			want:    given + stateRewriteLogLine("log.md has no room for 2 old lines.") + forkWork + stateRewriteLogLine("log.md has no room for 3 old lines."),
 		},
 		// The one line that does come back: a note of Coop's that the fork's agent took out.
-		"a Coop note the fork removed comes back after the fork's own": {
+		"a co:op note the fork removed comes back after the fork's own": {
 			project: given,
 			fork:    "# Log — task\n" + forkWork,
 			want:    "# Log — task\n" + forkWork + "\n- Claimed by a worker.\n",

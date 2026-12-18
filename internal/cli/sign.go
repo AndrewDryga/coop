@@ -237,7 +237,7 @@ func (a *app) signRange(repo, base string, allowMerges bool) (int, error) {
 		a.beforeSignRefUpdate(repo, branchRef, oldHead, newHead)
 	}
 	if currentRef := forkspace.GitOut(repo, "symbolic-ref", "--quiet", "HEAD"); currentRef != branchRef {
-		return 0, ui.CommandFailed("Could not apply the signed commits", "The branch changed while Coop was signing.",
+		return 0, ui.CommandFailed("Could not apply the signed commits", "The branch changed while co:op was signing.",
 			[2]string{"", "Review the current branch before running coop sign again."})
 	}
 	// Signing took seconds, or minutes at a pinentry prompt, and a push in that window must not
@@ -246,7 +246,7 @@ func (a *app) signRange(repo, base string, allowMerges bool) (int, error) {
 		return 0, err
 	}
 	if err := forkspace.GitRefCommand(context.Background(), repo, "update-ref", "-m", forkspace.ResignReflogMessage, branchRef, newHead, oldHead).Run(); err != nil {
-		return 0, ui.CommandFailed("Could not apply the signed commits", "The branch changed while Coop was signing.\n"+err.Error(),
+		return 0, ui.CommandFailed("Could not apply the signed commits", "The branch changed while co:op was signing.\n"+err.Error(),
 			[2]string{"", "Review the current branch before running coop sign again."})
 	}
 	// A task the final review reopened records by ID the commits its rework must keep, and this pass

@@ -3,7 +3,7 @@ name: uses
 description: how uses: resolves another project's dev server on the host, where its per-machine state lives, what coop approve records for it, how a project's other boxes reach its own serve box, and how a producer learns its consumers' URLs
 subsystem: box/services
 sources: [internal/cli/desktop_services.go, internal/box/desktop_services.go, internal/runtime/service_observation.go, gui/src/live.rs, internal/box/own_serve.go, internal/cli/acp_serve.go, internal/box/gone_checkouts.go, internal/box/filtered_cleanup.go, internal/project/uses.go, internal/box/uses.go, internal/box/known_projects.go, internal/cli/uses_cmd.go, internal/cli/uses_start.go, internal/cli/services_cmd.go, internal/cli/up_review_json.go, internal/cli/status.go, gui/src/views/boxes.rs, gui/src/start.rs, internal/cli/net_approve.go, internal/box/uses_env.go, internal/box/run.go, internal/box/services.go, internal/forkctl/ls.go, internal/box/uses_network.go, internal/networkgateway/uses_routes.go, internal/box/filtered.go, internal/box/filtered_launch.go, internal/box/filesystem_execution.go, internal/box/project_mcp.go, internal/box/fork_approvals.go, internal/box/uses_consumers.go]
-updated: 2026-12-15
+updated: 2026-12-18
 ---
 `uses:` (consumer) and named `serve.ports` / `provides:` (producer) are parsed in
 `internal/project/uses.go`. `Serve` has a hand-written `UnmarshalYAML` because a port is an int or a
@@ -35,7 +35,7 @@ is returned after the network review so it never blocks that one. `coop approve 
 Starting (`internal/cli/uses_start.go`): `cmdUp` calls `startUses` before either branch. It
 refuses pending approval and a `start: auto` cycle (`box.StartCycle`, a DFS that re-resolves each
 producer's own uses), then runs `usesProducerCommand` = this binary's `up --serve` in the
-producer's checkout (`cmd.Dir`; Coop works on the project of the folder it runs in),
+producer's checkout (`cmd.Dir`; co:op works on the project of the folder it runs in),
 `Setsid` so it outlives the consumer and its terminal, stdin `/dev/null`, output truncated into
 `$XDG_STATE_HOME/coop/uses/logs/<hash>.log`. The child's own `cmdUp` starts its dependencies, so
 starts are depth-first for free. The PID and its `processidentity.StartToken` go into `started`;
@@ -93,7 +93,7 @@ session's private binds) reads every approval in `$XDG_STATE_HOME/coop/uses/*.js
 maps: a served port counts only when the grant holds both its host port and the port itself
 (`UseGrant.ServePorts`), since two ports can share a crc32 host port. A network it can't plan is a
 warning. `COOP_FORWARD` gets `<host port>:<producer address>:<container port>` for exactly the
-ports `routes()` grants (no 53, at most `egress.MaxConstraints` per producer); Coop dials the
+ports `routes()` grants (no 53, at most `egress.MaxConstraints` per producer); co:op dials the
 address, since a filtered box resolves names only through its gateway (the `coop-producer` alias is
 for people). Who joins: the filtered controller after `waitReady` (rules first), the native open
 owner after it starts, the kernel-filesystem box between create and start, and a plain `docker
@@ -137,7 +137,7 @@ when unnamed, back to a dynamic address. It never moves on a network it is not o
 and never takes an address another member holds. Consumers dial the fixed address per connection,
 so they follow on their next request; a consumer that started while nothing held still gets the
 "not running … no restart" note. When the host port answers with no serve box on the network (a
-serve box an older Coop started, or a session box not yet moved), `answering` (`ownServeAnswers`, a
+serve box an older co:op started, or a session box not yet moved), `answering` (`ownServeAnswers`, a
 host dial) makes the note say "answers on the host … can't reach it" and the launch warn with the
 restart.
 The note lists `ownForwarded()` (route-granted ports, no 53), not every declared port. It rides `planUsesLinks` as a nameless

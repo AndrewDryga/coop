@@ -212,8 +212,8 @@ func TestForkStopRejectsInvalidStateWithoutSideEffects(t *testing.T) {
 		{name: "no start token", raw: testOwnerHeader + "2147483646\n", want: malformed, guarded: true},
 		// Written by Coop v8.1.0 and earlier for a worker with no generation. Its worker may still run,
 		// so it is refused by name with the guarded recovery, never read as no worker.
-		{name: "owner-v1 record", raw: "owner-v1\n" + stable, want: []string{"owner-v1", "from Coop v8.1.0 or earlier", "left it unchanged"}, guarded: true},
-		{name: "future owner", raw: "owner-v3\nopaque\n", want: []string{"unsupported detached-worker state version", "use the Coop version that wrote it", "do not edit its header"}},
+		{name: "owner-v1 record", raw: "owner-v1\n" + stable, want: []string{"owner-v1", "from co:op v8.1.0 or earlier", "left it unchanged"}, guarded: true},
+		{name: "future owner", raw: "owner-v3\nopaque\n", want: []string{"unsupported detached-worker state version", "use the co:op version that wrote it", "do not edit its header"}},
 	}
 	oldSignal := forkspace.SignalPID
 	signalCalls := 0
@@ -577,7 +577,7 @@ func TestForkStopAndLsRefuseStateThatIsNotARecord(t *testing.T) {
 				remove = "rmdir" // rm refuses a folder
 			}
 			steps := []string{
-				fmt.Sprintf("fork perf state: %s is %s — Coop left it unchanged", path, tc.found),
+				fmt.Sprintf("fork perf state: %s is %s — co:op left it unchanged", path, tc.found),
 				"inspect it with: " + ui.ShellLine([]string{"ls", "-ld", path}),
 				"pgrep -fl -- '[f]ork perf .*--_detached'",
 				"stop only one whose working directory is this repository",
@@ -786,7 +786,7 @@ func TestForkStopKeepsARecordFromAnotherSystem(t *testing.T) {
 			}
 			var code int
 			stderr := captureStderr(t, func() { code, err = a.ForkStop([]string{"perf"}) })
-			want := fmt.Sprintf("fork perf's background loop (pid %d) was started on %s, so Coop cannot tell from here whether it is still running and keeps its record — stop it on %s: coop fork stop perf. "+
+			want := fmt.Sprintf("fork perf's background loop (pid %d) was started on %s, so co:op cannot tell from here whether it is still running and keeps its record — stop it on %s: coop fork stop perf. "+
 				"If no coop on %s can reach this folder any more, check that no box of this fork is running, then remove the record: %s; then run: coop fork stop perf",
 				pid, system, system, system, removeCommand(forkspace.PidPath(repo, "perf")))
 			if code != 1 || err == nil || err.Error() != want {
@@ -1321,7 +1321,7 @@ func TestDetachForkLoopRefusesAnExistingRecord(t *testing.T) {
 		}, unverifiable: true, want: "still has a background loop record — clean it up first: coop fork stop perf"},
 		{name: "another system's record", write: func(repo string) error {
 			return forkspace.WriteWorkerState(repo, "perf", forkspace.WorkerState{Pid: os.Getpid(), Token: starttoken.Foreign(), Generation: bindTestFork(t, repo, "perf").Generation})
-		}, want: "was started on " + forkspace.ProcTokenSystem(starttoken.Foreign()) + ", so Coop cannot tell from here whether it is still running and keeps its record"},
+		}, want: "was started on " + forkspace.ProcTokenSystem(starttoken.Foreign()) + ", so co:op cannot tell from here whether it is still running and keeps its record"},
 		{name: "malformed record", write: func(repo string) error {
 			return os.WriteFile(forkspace.PidPath(repo, "perf"), []byte("garbage\n"), 0o600)
 		}, want: "malformed"},
@@ -1813,8 +1813,8 @@ func TestForkStopRefusesAnOldGenerationRecord(t *testing.T) {
 		}},
 	}
 	code, err := c.ForkStop([]string{"perf"})
-	if code != 1 || err == nil || !strings.Contains(err.Error(), "version 1 generation record from Coop v10.1.2 or earlier") ||
-		!strings.Contains(err.Error(), "coop fork stop perf") || !strings.Contains(err.Error(), "Coop v12.1.0") {
+	if code != 1 || err == nil || !strings.Contains(err.Error(), "version 1 generation record from co:op v10.1.2 or earlier") ||
+		!strings.Contains(err.Error(), "coop fork stop perf") || !strings.Contains(err.Error(), "co:op v12.1.0") {
 		t.Fatalf("ForkStop = (%d, %v); want a refusal naming the record and the way to convert it", code, err)
 	}
 	if got, readErr := os.ReadFile(forkspace.GenerationPath(repo, "perf")); readErr != nil || string(got) != record {

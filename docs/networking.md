@@ -92,7 +92,7 @@ Choose the mode and whether to **Let agents use this project's databases and ser
 rules the change removes. When the mode change is the only permission to review,
 **Save and approve** updates `.agent/project.yaml` and approves the change for
 new runs and running editor sessions. **Save only** and **Save settings** just
-update the file. If the permissions change or include other requests, Coop
+update the file. If the permissions change or include other requests, co:op
 shows a separate review. Declining leaves the saved file in place.
 
 For a project without extra destinations or services, Filtered works without
@@ -148,44 +148,44 @@ Where you set the mode decides which runs it applies to:
 ## Apple Container
 
 On [Apple silicon](install.md#container-runtimes), `coop net setup` builds the managed client
-image and a Linux kernel with the BPF filesystem hooks Coop needs. The first build takes
-several minutes. Coop verifies the kernel digest and the client and init images before use.
-Run `coop doctor` to check the installation. In a Coop source checkout,
+image and a Linux kernel with the BPF filesystem hooks co:op needs. The first build takes
+several minutes. co:op verifies the kernel digest and the client and init images before use.
+Run `coop doctor` to check the installation. In a co:op source checkout,
 `make apple-runtime-e2e` runs the service, lifecycle, filesystem, SSH, task and
 client probes in real VMs. It needs the managed images from setup. The probes
 use temporary projects and test keys. They need internet access to fetch images and
 check HTTPS, and make no calls to language models. For a report that fails on unexpected
 skips, run `COOP_RUNTIME=container make live-qualification OUT=/tmp/coop-apple-check`.
 
-Each box boots its own VM. Before the entry point runs, Coop installs the filesystem policy,
+Each box boots its own VM. Before the entry point runs, co:op installs the filesystem policy,
 checks the mounted sources again and applies the process limit. This also protects files
 created after startup. The Mac keeps provider credentials, the task server and the SSH
 signing agent. A private socket carries requests to them.
 
-With filtered access, Coop checks the TLS server name even when a client ignores
+With filtered access, co:op checks the TLS server name even when a client ignores
 `HTTPS_PROXY`. The guest redirects direct connections on approved TLS ports to
-the host over a private socket. Coop checks the original port and the name,
+the host over a private socket. co:op checks the original port and the name,
 resolves the name over HTTPS and refuses private addresses and host interfaces.
 Try `coop run --allow-domain example.com -- curl --noproxy '*' -fsS https://example.com`.
 
 A packet filter inside each VM blocks other traffic unless a rule grants a specific
 address, protocol and port. Service names resolve to the project's running instances.
-Coop reads the project's Compose file and starts those services with Apple Container.
+co:op reads the project's Compose file and starts those services with Apple Container.
 Use `coop up` and `coop down` as usual.
 
 Each filtered run starts its approved services on a private network. A service can
 reach approved HTTPS destinations directly or through its own proxy. The network
 log names the service that made the request. Services have no access to the
-agent's credentials. Coop tracks each launch separately so recovery can remove
+agent's credentials. co:op tracks each launch separately so recovery can remove
 an interrupted run's services and network while preserving session data.
 
 Use `coop net runs` and `coop net inspect` to see host proxy activity and guest packet
-counts. If a VM exits before the final counters arrive, Coop keeps the measured totals
+counts. If a VM exits before the final counters arrive, co:op keeps the measured totals
 and marks the record partial. `coop net recover` checks the installation, supervisor and
 run identity before removing an interrupted run.
 
 A project Dockerfile needs an explicit `coop build`. Review its context first. Builds
-have network access. Coop checks the resulting layers and refuses changes to the locked
+have network access. co:op checks the resulting layers and refuses changes to the locked
 client paths. Changed inputs require a new build.
 
 ## Setting up a host
@@ -638,7 +638,7 @@ A project that [uses another project's dev server](box.md#using-another-projects
 reaches it over a private network, not through your computer, and needs no rule for it: the
 dependencies you approved with `coop approve` are the grant.
 
-On Apple Container, Coop checks each approved project pair and port before connecting to the producer.
+On Apple Container, co:op checks each approved project pair and port before connecting to the producer.
 On Docker, co:op makes one internal network for each pair of projects, the consumer and the producer.
 Docker gives your computer no address on it, and it has no route to the internet and no IPv6, so
 it needs Docker Engine 28 or later. Only two kinds of box join it: the consumer's boxes, and the
@@ -924,7 +924,7 @@ omits these sections. Each list shows its first 10 rows, then a `+N more` row fo
 
 At the end of an interactive filtered run, co:op saves the final network record and prints the same
 report on stderr under `Networking stats:`. Before the report, co:op prints why the box stopped, as
-in `The Coop box has stopped: main process exited with status 0.` When Ctrl-C reached `coop`, the
+in `The co:op box has stopped: main process exited with status 0.` When Ctrl-C reached `coop`, the
 reason is `interrupted by Ctrl-C`.
 
 A run you stop with Ctrl-C before the box starts has no network report.
@@ -952,7 +952,7 @@ What the report shows depends on what co:op could record:
   `Allowed   raw traffic only`. Individual hosts within a CIDR aren't recorded or shown.
 - For other blocked packets, the filter counts how many it drops but doesn't record their
   destinations, so the report shows only a count
-  (`N packets were blocked, and Coop did not record where they were going`). `coop net blocked`
+  (`N packets were blocked, and co:op did not record where they were going`). `coop net blocked`
   has no destination record to open, so check the program's own error for the address it wanted.
   When the report also lists a direct connection, whose packets are part of that count, the line
   reads `N packets were dropped in all, direct connections included`.
@@ -1006,7 +1006,7 @@ lookup, so its attempt has no host name. `coop net blocked 93.184.216.34:5432` f
 address. For a public address it shows a rule for TCP to that one address on the ports it tried,
 except 443 and 53, which the gateway uses itself. A filtered box can reach a host name only over
 TLS. To reach a service without TLS, connect by address. A rule for an address allows every service
-at that address on its ports. Coop cannot check a name or what is sent. A private address gets no
+at that address on its ports. co:op cannot check a name or what is sent. A private address gets no
 suggested rule. Add one to `.agent/project.yaml` yourself if the box should reach it.
 
 `coop net settings --json --add-rule <host> <yaml>` previews adding the suggested rule, with the

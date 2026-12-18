@@ -3,7 +3,7 @@ name: acp-warm-pool-identity
 description: coop acp parks one box per signed-in provider the session is not using, replaces a parked box that exits, and lends one to a switch only on an identical identity — plain target at the default model/effort, same account, box image and network policy; prove a hit from the trace, never from timing
 subsystem: acp
 sources: [internal/cli/desktop_budget.go, internal/cli/desktop_warm.go, internal/cli/desktop_pressure_darwin.go, internal/cli/desktop_pressure_linux.go, internal/acpctl/warm.go, internal/box/apple.go, internal/box/filtered_launch.go, internal/cli/acp_refresh.go, internal/cli/fork_cmd.go, internal/acpctl/resume.go, internal/acpctl/control.go, internal/cli/acp_cmd.go, internal/acpproxy/proxy.go, internal/runtime/runtime.go, internal/box/derived_image.go, tools/lifecyclebench/acp.go, internal/box/image.go, internal/acpctl/network.go, internal/cli/acp_box_wait.go, internal/acpproxy/scripted_e2e_test.go]
-updated: 2026-12-16
+updated: 2026-12-18
 ---
 Ordinary editor sessions under `coop acp` keep a parked box (`acpctl.WarmPool`) for each signed-in provider the session is not
 using. Once warming starts, after each factory spawn
@@ -86,7 +86,7 @@ start would otherwise be replaced forever. A box
 whose `WaitDone` already closed when a switch asks (its watch has not run yet) is stopped by `Checkout`,
 and nothing replaces it: the switch makes that provider the active one. A box `Checkout` lends is marked
 `Child.Warm`. If it ends by itself before it serves, the proxy respawns it like an open session's child
-and never calls `RunOpts.ChildFailed`, so a filtered session shows no "Coop could not start this
+and never calls `RunOpts.ChildFailed`, so a filtered session shows no "co:op could not start this
 project's box", starts no child that holds prompts and waits no 30 s; the slot is empty, so the
 factory's next spawn is cold. A lent box the proxy stops for not answering (`ChildSilent`,
 `ChildNotReady`) is still reported: a hang is news, not a box that died while parked. A cold box that

@@ -1306,7 +1306,7 @@ func TestFilteredServiceEnvNamesTheServicesTheRulesAllow(t *testing.T) {
 		t.Fatalf("filtered service env = %q, want %q", got, want)
 	}
 	if got := filteredServiceEnv(filepath.Join(repo, "missing.yml"), repo, false, grants); got != nil {
-		t.Fatalf("a Compose file Coop cannot read gave %q", got)
+		t.Fatalf("a Compose file co:op cannot read gave %q", got)
 	}
 }
 

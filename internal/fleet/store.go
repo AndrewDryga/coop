@@ -117,7 +117,7 @@ func (c *Controller) initialize() error {
 			return e
 		}
 		now := time.Now()
-		template := &x509.Certificate{Subject: pkix.Name{CommonName: "Coop fleet workers"}, NotBefore: now.Add(-time.Minute), NotAfter: now.AddDate(10, 0, 0), KeyUsage: x509.KeyUsageCertSign, IsCA: true, BasicConstraintsValid: true, MaxPathLenZero: true}
+		template := &x509.Certificate{Subject: pkix.Name{CommonName: "co:op fleet workers"}, NotBefore: now.Add(-time.Minute), NotAfter: now.AddDate(10, 0, 0), KeyUsage: x509.KeyUsageCertSign, IsCA: true, BasicConstraintsValid: true, MaxPathLenZero: true}
 		cert, e = x509.CreateCertificate(rand.Reader, template, template, &signer.PublicKey, signer)
 		if e != nil {
 			return e

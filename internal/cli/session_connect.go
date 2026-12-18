@@ -101,7 +101,7 @@ func parseSessionConnectFlags(args []string) (sessionConnectOptions, error) {
 // tokenFileRefusal is the block for a token file the worker cannot use: the check it failed, and
 // what fixes it, as a command when one does.
 func tokenFileRefusal(err error) error {
-	cause := "Coop found: " + err.Error() + "."
+	cause := "co:op found: " + err.Error() + "."
 	var rows [][2]string
 	var unusable *workerconnector.TokenFileError
 	if errors.As(err, &unusable) {
@@ -135,7 +135,7 @@ func savedIdentityRefusal(saved *workerconnector.SavedIdentityError, options ses
 	case !saved.Expired.IsZero():
 		return ui.CommandFailed("The saved worker identity has expired",
 			"Its certificate expired on "+saved.Expired.UTC().Format("2006-01-02 15:04 UTC")+".\n"+
-				"Coop will not replace it, even with a new token.\n"+
+				"co:op will not replace it, even with a new token.\n"+
 				"If this machine's clock is right, ask the controller's operator how to recover this worker.", help)
 	case saved.Mode != 0:
 		cause := fmt.Sprintf("%s has mode %04o.", file, saved.Mode)
@@ -149,7 +149,7 @@ func savedIdentityRefusal(saved *workerconnector.SavedIdentityError, options ses
 	}
 	return ui.CommandFailed("The saved worker identity is damaged",
 		file+" cannot be read as a worker identity.\n"+
-			"Coop will not replace it, even with a new token.\n"+
+			"co:op will not replace it, even with a new token.\n"+
 			"Restore it from a backup, or ask the controller's operator how to recover this worker.", help)
 }
 

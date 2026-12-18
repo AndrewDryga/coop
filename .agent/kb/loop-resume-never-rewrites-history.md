@@ -3,7 +3,7 @@ name: loop-resume-never-rewrites-history
 description: a leaked box descendant un-completes committed work; resuming it later must never amend a non-HEAD commit, because that reparents the whole branch and cannot pass validation
 subsystem: loop
 sources: [internal/tasks/audit.go, internal/tasks/feedback.go, internal/tasks/committed_block.go, internal/taskmcp/tools.go, internal/tasks/completion_recovery.go, internal/tasks/completion_fingerprint.go, internal/loop/completion.go, internal/loop/iteration.go, internal/loop/prompts.go, internal/loop/ratelimit.go, internal/loop/loop.go, internal/box/supervisor/main.go, internal/box/run.go]
-updated: 2026-12-12
+updated: 2026-12-18
 ---
 A completed, committed task can land back in the queue with its work already in history. The chain,
 observed twice in emisar on 2026-08-01:
@@ -71,7 +71,7 @@ HEAD's history, not base's: an attempt refused for two bound commits ("make the 
 unbound") whose next attempt amends the follow-up unbound has one left in HEAD but two in base,
 and the fold is its way on too (N1 of the 2026-11-20 live pass; `countProblem` names it as well).
 Neither message offers the fold for a bound commit a remote-tracking or parent branch already has,
-or when Coop cannot tell (`tasks.BoundCommitPublished`): the advice is then to block for a person,
+or when co:op cannot tell (`tasks.BoundCommitPublished`): the advice is then to block for a person,
 since the fold would rewrite shared history ([[loop-range-rejects-outside-commits]]).
 
 **Committed, then blocked for a person.** A worker that commits and then blocks (a required gate
@@ -182,7 +182,7 @@ parent (a root commit, an unreadable log) leaves the variable unset rather than 
   September task was blocked again after every answer (task
   2026-12-11-let-a-person-s-answer-close-a-task-whose-commit).
 - 2026-11-20 — the fold advice blocks for a person instead when the bound commit is published or
-  Coop cannot tell (task 2026-11-20-make-the-fold-advice-for-a-task-s-bound-commit-s).
+  co:op cannot tell (task 2026-11-20-make-the-fold-advice-for-a-task-s-bound-commit-s).
 - 2026-11-20 — following "make the follow-up unbound" in the next attempt was refused with no way
   on; the bound-rework fold now also answers it (counted in HEAD), with a test that follows the
   printed advice (task 2026-11-20-fix-four-rough-edges-found-by-the-live-isolated).

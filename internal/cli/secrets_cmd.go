@@ -209,7 +209,7 @@ func (a *app) removeSecret(args []string) (int, error) {
 	// Coop never shows a saved value, so getting it back means finding the value again. --yes has
 	// already answered, so it prints no question.
 	if !yes {
-		ui.Note("Permanently delete the saved secret %s? Coop cannot show or restore its value.\n", ui.SafeInline(name))
+		ui.Note("Permanently delete the saved secret %s? co:op cannot show or restore its value.\n", ui.SafeInline(name))
 	}
 	if err := ui.DestroyGate("Continue", yes); err != nil {
 		if errors.Is(err, ui.ErrNeedsConfirmation) {

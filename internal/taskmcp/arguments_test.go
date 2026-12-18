@@ -68,7 +68,7 @@ func TestTaskArgumentSchemasDescribeRuntimeBoundsAndExamples(t *testing.T) {
 				// Reopened workers sent outcome already_satisfied first and were refused for the binding.
 				"A task the review reopened, whose existing commit already meets the finding, re-closes with a normal completion, without outcome.",
 				"Refused while state.md's Done so far or Traps still holds the template's <…> text", "or while log.md has no entry saying what changed and why",
-				"Coop's own notes do not count", "a no-change outcome's reason and evidence become its entry",
+				"co:op's own notes do not count", "a no-change outcome's reason and evidence become its entry",
 			} {
 				if !strings.Contains(descriptor["description"].(string), want) {
 					t.Fatalf("completion descriptor lacks %q", want)

@@ -75,7 +75,7 @@ func (r doctorSSHRun) record(s *doctorSection) {
 	version := fmt.Sprintf("OpenSSH %d.%d", major, minor)
 	if major < 8 || major == 8 && minor < 9 {
 		s.fail("The box's OpenSSH client is older than 8.9 ("+version+")",
-			"It does not bind a sign-in to its server, so Coop refuses every sign-in it asks for.", "Run coop build, then coop doctor.")
+			"It does not bind a sign-in to its server, so co:op refuses every sign-in it asks for.", "Run coop build, then coop doctor.")
 	} else {
 		s.pass("The box's OpenSSH client binds each sign-in to its server (" + version + ")")
 	}
@@ -89,17 +89,17 @@ func (r doctorSSHRun) record(s *doctorSection) {
 	}
 	switch {
 	case slices.Contains(r.listed, r.hidden):
-		s.fail("A box sees a key Coop's SSH agent must hide", "ssh-add -l listed a key no grant allows.", "")
+		s.fail("A box sees a key co:op's SSH agent must hide", "ssh-add -l listed a key no grant allows.", "")
 	case !slices.Equal(r.listed, []string{r.allowed}):
-		s.fail("A box does not see the key Coop's SSH agent allows", fmt.Sprintf("ssh-add -l listed %s.", ui.Count(len(r.listed), "key")), "")
+		s.fail("A box does not see the key co:op's SSH agent allows", fmt.Sprintf("ssh-add -l listed %s.", ui.Count(len(r.listed), "key")), "")
 	default:
-		s.pass("A box sees only the keys Coop's SSH agent allows")
+		s.pass("A box sees only the keys co:op's SSH agent allows")
 	}
 	switch {
 	case r.removed || !r.kept:
 		s.fail("A box could remove keys from the SSH agent", "ssh-add -D reached the agent.", "")
 	case !r.refused:
-		s.fail("Coop's SSH agent did not record refusing ssh-add -D", "", "")
+		s.fail("co:op's SSH agent did not record refusing ssh-add -D", "", "")
 	default:
 		s.pass("A box cannot remove keys from your SSH agent")
 	}
@@ -231,7 +231,7 @@ func reportSSHHost(s *doctorSection, keys []sshagent.AgentKey, keysErr error, gr
 			reason: "SSH_AUTH_SOCK is not set, so ssh in a box finds no key.",
 			footer: "SSH access is optional. To use it, start ssh-agent and add your key with ssh-add."})
 	case keysErr != nil:
-		s.add(doctorRow{outcome: doctorNote, label: "Coop could not reach your SSH agent",
+		s.add(doctorRow{outcome: doctorNote, label: "co:op could not reach your SSH agent",
 			reason: "The agent at SSH_AUTH_SOCK did not answer: " + strings.TrimSuffix(ui.SafeInline(firstLine(keysErr)), ".") + "."})
 	case len(keys) == 0:
 		s.add(doctorRow{outcome: doctorNote, label: "Your SSH agent holds no keys",

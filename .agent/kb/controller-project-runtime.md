@@ -3,7 +3,7 @@ name: controller-project-runtime
 description: frozen controller selectors provide project toolchains and workspace-owned test services
 subsystem: worker
 sources: [internal/workerproto/job.go, internal/box/controller_runtime.go, internal/box/run.go, internal/box/services.go, internal/sessionsvc/job.go, internal/sessionsvc/service.go, docs/session-api.md, internal/workerconnector/capabilities.go]
-updated: 2026-11-27
+updated: 2026-12-18
 ---
 
 # Project tools and services in controller jobs
@@ -24,7 +24,7 @@ retained jobs without it keep their original authority and digest. A controller 
 carrying runtime only on workers advertising `project-runtime:1`, proven by the local daemon's
 `project_runtime_versions: [1]` response. Job setup remains version 2.
 
-Project toolchain images build from the private frozen source using Coop's sanitized build context.
+Project toolchain images build from the private frozen source using co:op's sanitized build context.
 The cache identity includes that source, Dockerfile and worker base image. Work and its review use
 the same granted toolchain. Project builds require open networking; filtered controller toolchains
 are refused explicitly. Services require an open, Compose-capable runtime.

@@ -177,14 +177,14 @@ func TestNetCommandsRefuseOlderBuildsRecordsByName(t *testing.T) {
 			}
 			name := plant(t, root, repo, kind)
 			code, err := a.approveProject(t.Context(), repo, false, func(string) bool {
-				t.Error("asked to approve a project whose records an older coop wrote")
+				t.Error("asked to approve a project whose records an older co:op wrote")
 				return false
 			})
 			if code == 0 || err == nil || !strings.Contains(err.Error(), name) {
 				t.Fatalf("coop approve = %d, %v; want a refusal that names %s", code, err, name)
 			}
 			if kind == "run record" {
-				if !strings.Contains(err.Error(), "Coop v12.1.0") {
+				if !strings.Contains(err.Error(), "co:op v12.1.0") {
 					t.Fatalf("refusal names no fix: %v", err)
 				}
 				return

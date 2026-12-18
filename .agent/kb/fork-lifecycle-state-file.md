@@ -3,14 +3,14 @@ name: fork-lifecycle-state-file
 description: one generation-bound owner-v2 file names a fork's detached worker by pid+start token; the parent writes it under the lock its child must take first; unreadable bytes stay held and only pid+start-token — never file age — may decide that worker is gone
 subsystem: fork
 sources: [internal/forkspace/state_root.go, internal/forkspace/request.go, internal/cli/fork_rework.go, internal/forkspace/loop_background.go, internal/forkspace/log_attempts.go, internal/forkctl/task_log.go, internal/cli/loop_background.go, internal/forkspace/reservation.go, internal/box/authority_mounts.go, internal/forkspace/forkspace.go, internal/forkspace/create.go, internal/forkspace/state.go, internal/forkspace/generation.go, internal/forkspace/execution.go, internal/forkspace/gitcommand.go, internal/forkspace/gitview.go, internal/forkctl/supervise.go, internal/box/network_recover.go, internal/forkctl/meta.go, internal/forkctl/ls.go, internal/forkctl/merge.go, internal/forkctl/status.go, internal/tasks/snapshot.go, internal/tasks/watch.go, internal/cli/cli.go, internal/cli/fork_cmd.go, internal/cli/fork_loop_report.go, internal/sessionsvc/workspace.go, internal/processidentity/identity.go, internal/forkctl/rm.go, internal/forkctl/worktree_clean.go, internal/forkspace/discard_stage.go, internal/forkspace/linked_worktree.go, internal/ui/confirm.go, internal/forkspace/gone_records.go, internal/forkspace/lock_sweep.go, internal/forkctl/gone_records.go, internal/forkspace/record_read.go, internal/tasks/pending_review.go, internal/tasks/pending_review_registry_test.go, internal/tasks/owner.go, internal/tasks/assignment_registry.go, internal/tasks/projection.go, internal/tasks/candidate.go]
-updated: 2026-12-14
+updated: 2026-12-18
 ---
 A fork's detached loop is recorded in ONE small file, `<name>.pid` in the project's fork records
 folder (`forkspace.StateDir`, `~/.local/state/coop/forks/<key>/`), read and
 written only through `forkspace.WorkerState` (`internal/forkspace/state.go`). It has one shape:
 `owner-v2\ngeneration=<id>\n<pid>\n<token>\n` — the worker's pid, its kernel start token (a pid
 reused after a crash or a reboot belongs to another process) and the fork generation it serves.
-`owner-v1` (no generation, Coop v8.1.0 and earlier) is refused by name (`ErrOldWorkerState`): stop
+`owner-v1` (no generation, co:op v8.1.0 and earlier) is refused by name (`ErrOldWorkerState`): stop
 and start print the guarded recovery below, and the file is never changed. The file exists only
 while a worker runs or after one died; there is no start or cleanup state, because the per-fork
 flock already covers both windows.
@@ -25,19 +25,19 @@ the name. The private folder is not box-writable, but `OpenStateFile` still open
 `O_NOFOLLOW|O_NONBLOCK`: a
 link fails with ELOOP, a socket with ENXIO (Linux) or EOPNOTSUPP (macOS), and fstat must say
 regular. The record read then stops past 4 KiB (a real record is about 150 bytes). Each refusal
-matches `ErrNotAStateFile` and names what Coop found ("… is a named pipe", "… is 1048576 bytes,
+matches `ErrNotAStateFile` and names what co:op found ("… is a named pipe", "… is 1048576 bytes,
 larger than any record"); it is deliberately not an `*os.PathError`. The fork stays held
 (`RunningPid` is 0, `StateOwner` and `NeedsStop` hold it), and commands print the guarded recovery
 below with `ls -ld` as the inspection: `sed` would wait on a FIFO, and `ls -l` lists a folder's
 contents. Its remove step is `rmdir` for a folder, `rm` otherwise. An I/O failure stays an
 `*os.PathError`, which is how `CheckWorkerStateFormat`, `requireNoWorkerLocked` and `ForkStop` tell
-it from a record Coop cannot own.
+it from a record co:op cannot own.
 
 ## Start: the parent writes, the child confirms
 
 `DetachForkLoop` (`internal/forkctl/supervise.go`) holds the flock from its check until the child's
 record exists. `requireNoWorkerLocked` refuses while any record is present: a live worker "already
-has a loop running"; any other record (a dead worker's, or one Coop cannot verify) goes through
+has a loop running"; any other record (a dead worker's, or one co:op cannot verify) goes through
 `coop fork stop` first. Then it
 starts `coop fork <name> <who> --loop --_detached`, writes the child's pid, token and generation
 (`forkspace.WritePid`) and only then unlocks; a failed write kills and reaps the child. The child's
@@ -84,7 +84,7 @@ agent writes, may supply it. The start writes it under the lock right after the 
 the last start's note or, when it cannot, removing it, so a stop never repeats another run's
 command. Stop reads it before its cleanup removes the record, removes it, and prints it as the
 Continue line (with `-d`: only a background loop has a record to stop); a worker with no note,
-started by an older Coop, gets `coop fork <name> --loop -d`, which runs the fork's saved target (see
+started by an older co:op, gets `coop fork <name> --loop -d`, which runs the fork's saved target (see
 below), never the bare agent. `ReadWorkerContinue` returns only one plain line that begins
 `coop fork <name> `. A worker that ends by itself leaves its note for the next start or stop to
 replace or remove: only a stop that finds the record prints it.
@@ -162,7 +162,7 @@ malformed rather than a worker stop could prove gone. An unknown `owner-*` heade
 unsupported-version error. Neither becomes a `WorkerState`.
 `forkctl.CheckWorkerStateFormat` refuses before start, recreate, merge, removal or stop probes the
 runtime or changes workspace metadata, and the locked start and stop parse again. `RunningPid`
-returns 0 for such bytes while `NeedsStop` and `StateOwner` stay held; Coop never infers or signals
+returns 0 for such bytes while `NeedsStop` and `StateOwner` stay held; co:op never infers or signals
 a pid from invalid bytes. The start reservations and cleanup markers earlier builds wrote
 (`start-claim`, `start-launched`, `reap-pending`; last released in 11.3.0) now read as malformed,
 and there is no reader for them. A `reap-pending` record can name a worker that still runs, so the
@@ -212,7 +212,7 @@ to a process or a container, or prints, it is supervision.
 
 ## Around the file
 
-- Fork records live in Coop's private folder, `~/.local/state/coop/forks/<key>/` (`StateDir`;
+- Fork records live in co:op's private folder, `~/.local/state/coop/forks/<key>/` (`StateDir`;
   `<key>` is the SHA-256 of the project's real path in the spelling the disk stores,
   `fsidentity.StoredPath`, so `~/projects/APP` and `~/Projects/app` on a Mac share one folder),
   which no box can mount. `<repo>-forks` holds
@@ -341,7 +341,7 @@ tree, its `.pid` or `.lock`, or a record that `RemoveLeftoverRecordsLocked` remo
 one `leftoverRecordSuffixes` list (log, attempt marks, continue note, last check run), so a new
 per-fork record added there is both removed and found. Things write into a fork's `.git` without its
 lifecycle lock: a box's bind mount can make a removed path again, and a `coop status` or `coop
-fork ls` read could create `index.lock` until Coop's reads through the git view stopped refreshing
+fork ls` read could create `index.lock` until co:op's reads through the git view stopped refreshing
 the index ([[trusted-git-view]]). A delete in place that such a writer stopped partway left a
 folder at the name (an owner's case: one empty `.git`) with every record kept, which no command
 could finish. `WorkspaceShell` is a bounded no-follow walk that accepts folders only;
@@ -386,7 +386,7 @@ through the root stays there even if a box swaps the name afterwards. `CreateTem
 root. A record's file is synced before its rename; no folder is: directory fsyncs and their
 "visible but not yet synced" retries guarded only against power loss, which coop's threat model
 leaves out (owner decision, 2026-10-15). `folderChecked` is the tests' scheduling point where a
-box could swap a folder Coop just checked. Generation records, the reservation and execution registries, forkctl's land
+box could swap a folder co:op just checked. Generation records, the reservation and execution registries, forkctl's land
 journal, isolated records and candidate folders, and tasks' assignment, proposal and candidate
 registries, discard intent and projection snapshots all use it (tasks' `openStateRoot` takes a
 path under `StateDir`). `.discarding`, in the forks folder, is opened the same way from that
@@ -632,7 +632,7 @@ The checkout lock (`loop.CheckCheckoutFree`, `lockLoopCheckout`) stays the autho
   supervise.go and fork_cmd.go (task 2026-10-16-create-fork-lock-files-without-following-a-plant).
 - 2026-10-17 — the record and the fork log open through `forkspace.OpenStateFile` (no link
   followed, no FIFO waited on, a regular file only), and the record read stops past 4 KiB; anything
-  else is `ErrNotAStateFile`, named by what Coop found. forkctl stopped reading the record's bytes
+  else is `ErrNotAStateFile`, named by what co:op found. forkctl stopped reading the record's bytes
   itself, so "read only through `WorkerState`" holds. The refusal's inspection is `ls -ld`, never
   `sed`. Re-verified against state.go and supervise.go
   (task 2026-10-16-read-a-fork-s-worker-pidfile-without-waiting-on).

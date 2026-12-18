@@ -52,7 +52,7 @@ var doctorKernelChecks = []doctorCheckDef{
 // measurements that complete this section are interpreted on the host (they depend on the image
 // and the runtime), so they are not table-driven.
 var doctorHostChecks = []doctorCheckDef{
-	{"host.coop_cli", "The host Coop CLI is absent", "The host Coop CLI is available in the box", "command -v coop resolved in the box"},
+	{"host.coop_cli", "The host co:op CLI is absent", "The host co:op CLI is available in the box", "command -v coop resolved in the box"},
 	{"host.docker_socket", "The host Docker socket is absent", "The host Docker socket is available in the box", "/var/run/docker.sock"},
 }
 

@@ -4,7 +4,7 @@ description: "in a sectioned report a reason or remedy block is its own paragrap
 scope: cli-output
 sources: [internal/cli/doctor_report.go, internal/cli/doctor.go, internal/cli/approved_doctor_test.go, internal/ui/section.go]
 check: "go test ./internal/cli -run TestApprovedDoctorReports"
-updated: 2026-11-30
+updated: 2026-12-18
 ---
 
 # Keep a report's blocks apart: one paragraph per block, context under its line, side notes last
@@ -17,7 +17,7 @@ In a report made of sections and rows (`coop doctor`):
 - Context that explains a line, such as why the sandbox used mount protection, sits directly under
   that line, two spaces further in, with no blank lines. It is not a finding, so it does not get
   the finding's blank-line block.
-- A note about something other than the command's subject (where Coop's settings sync) goes in its
+- A note about something other than the command's subject (where co:op's settings sync) goes in its
   own section after the results, never between the header and the first section.
 - Name a thing once. The Alpine stand-in is named by its warning, not also by an `Image:` line.
 - Never two blank lines in a row, and a column-zero line always follows a blank line.

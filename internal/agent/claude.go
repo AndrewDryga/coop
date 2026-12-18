@@ -68,7 +68,7 @@ type claudeNativeIdentity struct {
 func (claudeAgent) NativeCredentials() NativeCredentialSpec {
 	return NativeCredentialSpec{ControllerImport: func(state NativeCredentialState, _ map[string][]byte) error {
 		if !state.APIKey || !controllerToken(state.AccessToken) {
-			return errors.New("use an Anthropic API key for Ryker or move this Claude subscription to another Coop")
+			return errors.New("use an Anthropic API key for Ryker or move this Claude subscription to another co:op")
 		}
 		return nil
 	}, APIKeyFiles: func(key string) (map[string][]byte, error) { return map[string][]byte{"api-key": []byte(key)}, nil }, Environment: nativeAPIEnvironment("apikey", "ANTHROPIC_API_KEY"), Artifacts: []NativeCredentialArtifact{

@@ -84,7 +84,7 @@ func validateWorkspaceReservation(record WorkspaceReservation) error {
 	if record.Version == 1 {
 		// A version 1 record has no store owner, so no session may claim it; it keeps the fork name
 		// and every reservation read refused until a build that converts it has handled it.
-		return errors.New("a version 1 fork workspace reservation from Coop v10.1.2 or earlier, which this Coop no longer reads — Coop left it unchanged and the fork name stays blocked; inspect it, recover it offline, or end its session with Coop v12.1.0")
+		return errors.New("a version 1 fork workspace reservation from co:op v10.1.2 or earlier, which this co:op no longer reads — co:op left it unchanged and the fork name stays blocked; inspect it, recover it offline, or end its session with co:op v12.1.0")
 	}
 	if record.Version != workspaceReservationVersion || !ValidExistingName(record.Fork.Name) ||
 		!ValidGeneration(record.Fork.Generation) || record.Kind != WorkspaceReservationRemoteSession ||

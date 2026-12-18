@@ -8,7 +8,7 @@ Older upgrade notes are in
 ### Name the recommended option when blocking a task
 
 Update scripts that call `coop tasks block` and clients of the `tasks_block` tool.
-Coop labels options in order starting with A. Begin each recommendation with the
+co:op labels options in order starting with A. Begin each recommendation with the
 chosen letter, for example `--recommendation "B. It works across machines."` for the
 second option. A free-text recommendation without a choice now leaves the task in
 place and returns an error. Existing open decisions need no edits.

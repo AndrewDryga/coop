@@ -117,14 +117,14 @@ func (l *reviewGateLog) finish(result ReviewGateResult, openErr error) *ReviewGa
 	switch {
 	case openErr != nil:
 		output.Bytes = 0
-		output.Lost = "Coop could not keep the check's output: " + SanitizeReviewText(openErr.Error(), MaxReviewErrorBytes)
+		output.Lost = "co:op could not keep the check's output: " + SanitizeReviewText(openErr.Error(), MaxReviewErrorBytes)
 	case l.err != nil && l.written == 0:
-		output.Lost = "Coop could not keep the check's output: " + SanitizeReviewText(l.err.Error(), MaxReviewErrorBytes)
+		output.Lost = "co:op could not keep the check's output: " + SanitizeReviewText(l.err.Error(), MaxReviewErrorBytes)
 	case l.err != nil:
-		output.Incomplete = fmt.Sprintf("Coop kept the first %d bytes of the check's output, then could not write more: %s",
+		output.Incomplete = fmt.Sprintf("co:op kept the first %d bytes of the check's output, then could not write more: %s",
 			l.written, SanitizeReviewText(l.err.Error(), MaxReviewErrorBytes))
 	case l.cut:
-		output.Incomplete = fmt.Sprintf("The check printed more than %s; Coop kept the first %s.",
+		output.Incomplete = fmt.Sprintf("The check printed more than %s; co:op kept the first %s.",
 			reviewByteSize(maxReviewGateOutputBytes), reviewByteSize(maxReviewGateOutputBytes))
 	default:
 		output.Complete = true
@@ -157,7 +157,7 @@ func (s *Service) ReadReviewGateOutput(ctx context.Context, sessionID, operation
 	case output == nil && dossier.Gate == ReviewGateNotRun:
 		return ReviewGateOutputPage{Lost: "This review ran no check."}, nil
 	case output == nil:
-		return ReviewGateOutputPage{Lost: "Coop kept no output for this review: it ran before Coop kept check output."}, nil
+		return ReviewGateOutputPage{Lost: "co:op kept no output for this review: it ran before co:op kept check output."}, nil
 	case output.Lost != "":
 		return ReviewGateOutputPage{Lost: output.Lost}, nil
 	}
@@ -185,7 +185,7 @@ func (s *Service) ReadReviewGateOutput(ctx context.Context, sessionID, operation
 		return ReviewGateOutputPage{}, err
 	}
 	if !info.Mode().IsRegular() || info.Size() != output.Bytes {
-		return ReviewGateOutputPage{Lost: "The check's kept output changed after its review, so Coop no longer serves it."}, nil
+		return ReviewGateOutputPage{Lost: "The check's kept output changed after its review, so co:op no longer serves it."}, nil
 	}
 	page := make([]byte, min(int64(reviewGateOutputPageBytes), output.Bytes-offset))
 	if _, err := file.ReadAt(page, offset); err != nil && !errors.Is(err, io.EOF) {

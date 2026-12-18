@@ -272,7 +272,7 @@ func StalenessNudges(cfg *config.Config, repo, img string) []string {
 		out = append(out, "box image is stale — the box Dockerfile/.tool-versions changed since it was built; run 'coop build --egress open'")
 	}
 	if builtBy, skewed := BaseImageSkew(cfg, img); skewed {
-		out = append(out, fmt.Sprintf("box image was built by coop %s and this coop expects a different box — run 'coop build --egress open' to realign them", builtBy))
+		out = append(out, fmt.Sprintf("box image was built by co:op %s and this co:op expects a different box — run 'coop build --egress open' to realign them", builtBy))
 	}
 	if at, ok := ImageBuildAge(cfg, img); ok {
 		if age := time.Since(at); age >= ImageAgeNudge {

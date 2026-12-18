@@ -1,4 +1,4 @@
-✗ Could not check for a Coop update
+✗ Could not check for a co:op update
 
       GitHub returned 403 Forbidden.
 

@@ -115,7 +115,7 @@ func TestDoctorRunsWithoutAProject(t *testing.T) {
 	report := &doctorReport{}
 	a.doctorReportOrphanBoxes(report, repo, withoutProject)
 	out := captureStderr(t, func() { report.print() })
-	if !strings.Contains(out, "Not run in a project, so Coop did not look for its abandoned boxes") || !strings.Contains(out, "at your home folder") {
+	if !strings.Contains(out, "Not run in a project, so co:op did not look for its abandoned boxes") || !strings.Contains(out, "at your home folder") {
 		t.Fatalf("doctor did not say it skipped the box survey:\n%s", out)
 	}
 	if got := sweepEvents(t, events); got != "" {

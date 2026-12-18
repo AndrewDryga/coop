@@ -40,7 +40,7 @@ func TestStateTestBinariesRunUnderTeststate(t *testing.T) {
 		t.Fatalf("scanned only %d packages; the walk lost the tree", len(pkgs))
 	}
 	for _, dir := range missingTeststate(pkgs) {
-		t.Errorf("%s: its test binary links Coop's per-user state roots, but no test file calls "+
+		t.Errorf("%s: its test binary links co:op's per-user state roots, but no test file calls "+
 			"teststate.Isolate. Add `func TestMain(m *testing.M) { os.Exit(teststate.Isolate(m.Run)) }` "+
 			"(see %s)", dir, isolationCard)
 	}

@@ -794,7 +794,7 @@ func stateRewriteLogNote(lines ...string) string {
 // stateRewriteLogLine is the first line of a log.md note about a rewritten state.md that goes on to
 // say rest, as appending it writes it.
 func stateRewriteLogLine(rest string) string {
-	return "\n- Coop rewrote state.md because it did not have Status, Done so far, Next action and Traps once each, in that order. " + rest + "\n"
+	return "\n- co:op rewrote state.md because it did not have Status, Done so far, Next action and Traps once each, in that order. " + rest + "\n"
 }
 
 // A state.md without each of the four fields once is rewritten, and the rewrite loses nothing its
@@ -895,7 +895,7 @@ func TestNormalizeCompletedTaskStateRepairsMissingAndMalformed(t *testing.T) {
 				t.Fatalf("log.md:\n%s\nwant:\n%s", log, wantLog)
 			}
 			if LogHasEntry(log) {
-				t.Errorf("Coop's note reads as a worker's entry:\n%s", log)
+				t.Errorf("co:op's note reads as a worker's entry:\n%s", log)
 			}
 			if _, err := ReadTaskState(taskDir); err != nil {
 				t.Errorf("rewritten state.md does not read back: %v\n%s", err, state)

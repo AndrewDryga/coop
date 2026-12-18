@@ -11,6 +11,7 @@ import (
 
 	"github.com/AndrewDryga/coop/internal/egress"
 	"github.com/AndrewDryga/coop/internal/project"
+	"github.com/AndrewDryga/coop/internal/prose"
 )
 
 // Admission separates presence from defaults and authority from requests. Only
@@ -84,11 +85,11 @@ func (p *PendingApproval) Sentence() string {
 	case p.Reason == "":
 		return ""
 	}
-	sentence := strings.ToUpper(p.Reason[:1]) + p.Reason[1:]
-	if !strings.HasSuffix(sentence, ".") {
-		sentence += "."
+	text := prose.Start(p.Reason)
+	if !strings.HasSuffix(text, ".") {
+		text += "."
 	}
-	return sentence
+	return text
 }
 
 // pendingApproval compares the exact request — the mode the project names, its
@@ -296,7 +297,7 @@ func orphanedProjectMarker(project string) (bool, error) {
 	if staleOwnMarker(project) {
 		return true, nil
 	}
-	return false, errors.New("this project has a network approval marker but Coop's private authority store is missing, as after its state folder was deleted; " + markerRecovery)
+	return false, errors.New("this project has a network approval marker but co:op's private authority store is missing, as after its state folder was deleted; " + markerRecovery)
 }
 
 // admissionPreview is preparation only: it lets the host resolve posture before

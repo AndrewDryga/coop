@@ -169,13 +169,13 @@ func checkSecretValue(name string, value []byte) error {
 	case len(value) == 0:
 		return fmt.Errorf("no value was entered for %s", name)
 	case len(value) < minSecretValueBytes:
-		return fmt.Errorf("%s is shorter than %d characters; Coop replaces the value wherever a response repeats it, so a short one would change ordinary text", name, minSecretValueBytes)
+		return fmt.Errorf("%s is shorter than %d characters; co:op replaces the value wherever a response repeats it, so a short one would change ordinary text", name, minSecretValueBytes)
 	case len(value) > maxSecretValueBytes:
 		return fmt.Errorf("%s is longer than %d KiB", name, maxSecretValueBytes>>10)
 	case bytes.ContainsFunc(value, func(r rune) bool { return r < ' ' && r != '\t' || r == 0x7f }):
 		return fmt.Errorf("%s contains a line break or control character, which a request header cannot carry", name)
 	case bytes.Contains(value, []byte(secretDecoyPrefix)):
-		return fmt.Errorf("%s holds the fake value Coop gives the box, not the secret; paste the real value", name)
+		return fmt.Errorf("%s holds the fake value co:op gives the box, not the secret; paste the real value", name)
 	}
 	return nil
 }
@@ -222,7 +222,7 @@ func readSecretStore(path string) (*secretStore, error) {
 
 func (s *secretStore) validate() error {
 	if s.Version != secretStoreVersion {
-		return fmt.Errorf("version %d is not one this Coop reads", s.Version)
+		return fmt.Errorf("version %d is not one this co:op reads", s.Version)
 	}
 	if key, err := hex.DecodeString(s.DecoyKey); err != nil || len(key) != 32 {
 		return errors.New("its decoy key is invalid")

@@ -133,7 +133,7 @@ func approveHostKeysDocument(ctx context.Context, review approveReviewJSON) (app
 	}
 	doc := approveHostKeysJSON{Version: approveDocumentVersion, Project: review.Project, Review: review.Digest, Hosts: []approveHostKeysHostJSON{}}
 	if knownErr != nil {
-		doc.KnownHostsProblem = fmt.Sprintf("Coop could not read your %s, so no host key can be trusted: %s",
+		doc.KnownHostsProblem = fmt.Sprintf("co:op could not read your %s, so no host key can be trusted: %s",
 			knownHostsShown, ui.SafeInline(knownErr.Error()))
 		for _, entry := range entries {
 			doc.Hosts = append(doc.Hosts, approveHostKeysHostJSON{Host: entry.Request.Host, Port: entry.Request.Port, Keys: []approveHostKeyJSON{}})

@@ -95,7 +95,7 @@ func (w *acpBoxWait) offerBuild(command string) string {
 			refused := &box.ProjectBuildRequired{Reason: reason, Refused: true, Command: command}
 			return acpBoxWaitText(refused, refused, false)
 		}
-		return acpctl.ProblemText(acpctl.Problem{Title: "Coop could not save this project's build files for review.",
+		return acpctl.ProblemText(acpctl.Problem{Title: "co:op could not save this project's build files for review.",
 			Detail:  "The reason is in the agent log. Your messages go out once the box is ready.",
 			Command: command, Purpose: "in this project, on the host"})
 	}
@@ -103,7 +103,7 @@ func (w *acpBoxWait) offerBuild(command string) string {
 	if strings.Contains(dir+dockerfile, "`") || acpproxy.Visible(dir+dockerfile) != dir+dockerfile {
 		_ = prepared.Close()
 		return acpctl.ProblemText(acpctl.Problem{Title: "Build this project's box on the host.",
-			Detail:  "Coop cannot show where its saved build files are in this thread.",
+			Detail:  "co:op cannot show where its saved build files are in this thread.",
 			Command: command, Purpose: "in this project, on the host"})
 	}
 	code := strings.ToLower(rand.Text()[:8])
@@ -123,7 +123,7 @@ func (w *acpBoxWait) offerBuild(command string) string {
 		_ = previous.prepared.Close()
 	}
 	return "**Review this project's box build.**\n\n" +
-		"Coop saved the build files as they are now. The Dockerfile is here, on this computer, beside the files it copies:\n\n" +
+		"co:op saved the build files as they are now. The Dockerfile is here, on this computer, beside the files it copies:\n\n" +
 		acpctl.CodeBlock(filepath.Join(dir, dockerfile)) + "\n\n" +
 		"The build runs them with open networking, and your agent then runs in the box they make. " +
 		"Read them there. To build exactly these saved files, send this within 10 minutes:\n\n" +
@@ -150,7 +150,7 @@ func (w *acpBoxWait) buildOffered(code string) string {
 		_ = offer.prepared.Close()
 	}
 	if !valid {
-		return "**Nothing was built.**\n\nThat code does not match the build files Coop saved for this thread, or it is more than 10 minutes old. " +
+		return "**Nothing was built.**\n\nThat code does not match the build files co:op saved for this thread, or it is more than 10 minutes old. " +
 			"Send " + acpBuildCommand + " to save them again and get a new code."
 	}
 	go w.runReviewedBuild(offer.prepared)
@@ -162,7 +162,7 @@ func (w *acpBoxWait) buildOffered(code string) string {
 func acpBuildableWaitText(failed bool, command string) string {
 	const waits = "Your messages go out once it is ready."
 	if failed {
-		return acpctl.ProblemText(acpctl.Problem{Title: "Coop could not build this project's box.",
+		return acpctl.ProblemText(acpctl.Problem{Title: "co:op could not build this project's box.",
 			Detail: "The reason is in the agent log. Fix it, then send " + acpBuildCommand + " to review the files again and build them. " + waits})
 	}
 	return acpctl.ProblemText(acpctl.Problem{Title: "This project's box needs a build.",

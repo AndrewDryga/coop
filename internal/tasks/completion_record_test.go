@@ -150,10 +150,10 @@ func TestLogHasEntry(t *testing.T) {
 		{"template-only log.md", template, false},
 		{"title without the comment", "# Log — Fix the parser\n", false},
 		{"missing log.md", "", false},
-		{"only Coop's own notes", template + coopNotes, false},
+		{"only co:op's own notes", template + coopNotes, false},
 		{"only a concurrent host completion note", template + "\n- Concurrent task(s) external-task completed by another host session; this attempt continues.\n", false},
 		{"log.md with one entry", template + "\n## 2026-11-05 — one parse site\n- The fallback has one home now.\n", true},
-		{"an entry under Coop's notes", template + coopNotes + "\n- 2026-11-05: moved the fallback into the parser.\n", true},
+		{"an entry under co:op's notes", template + coopNotes + "\n- 2026-11-05: moved the fallback into the parser.\n", true},
 		{"a bullet right after a note", template + "\n- Claimed by claude (PID 101)\n- Checks: go test ./internal/parser passed.\n", true},
 		{"a bullet right after the old text of a rewritten state.md", template + stateRewriteLogNote("Tagged and pushed.") + "- Checks: go test ./internal/parser passed.\n", true},
 		{"plain prose", "# Log — Account recovery\n\nVerified the marker and committed it.\n", true},
@@ -179,7 +179,7 @@ func TestWorkerNotes(t *testing.T) {
 		n               int
 	}{
 		{"template only", template, "", 12},
-		{"Coop's own notes only", template + "\n- Claimed by claude (PID 101)\n", "", 12},
+		{"co:op's own notes only", template + "\n- Claimed by claude (PID 101)\n", "", 12},
 		{"empty log", "", "", 12},
 		{"worker entries", template + "\n- Claimed by claude (PID 101)\n- Fixed the fallback.\n", "- Claimed by claude (PID 101)\n- Fixed the fallback.", 12},
 		{"an entry among comments", "<!-- one -->\n# Log — T\n\nNote.\n<!-- two -->\n", "Note.", 12},

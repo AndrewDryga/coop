@@ -3,7 +3,7 @@ name: provider-client-qualification
 description: locked clients, conformance rows, on-demand live suites and the client bump procedure
 subsystem: agent
 sources: [internal/agent/locked_clients.go, internal/agent/model_catalog_test.go, internal/agent/codex.go, internal/agent/antigravity.go, internal/agent/grok.go, internal/networkgateway/native_client_requests_test.go, internal/agent/locked-clients/package.json, internal/agent/locked-clients/package-lock.json, internal/box/locked_image.go, internal/box/image.go, internal/box/gitenv.go, Makefile, internal/cli/provider_live_e2e_test.go, internal/cli/provider_loop_live_e2e_test.go, internal/cli/provider_resume_live_e2e_test.go, internal/cli/provider_network_live_e2e_test.go, internal/cli/provider_consult_live_e2e_test.go, internal/loop/provider_accounts_live_e2e_test.go, internal/acpproxy/e2e_test.go, internal/box/credential_broker_test.go, internal/box/locked_client_fixture_e2e_test.go, internal/box/skills_runtime_e2e_test.go, internal/box/native_roles_runtime_e2e_test.go, internal/box/mcp_runtime_e2e_test.go, internal/testutil/liveprovider/contract.go, internal/testutil/liveprovider/credentials.go, internal/acpctl/network.go, internal/acpctl/control.go, internal/acpctl/visible_selects.go, internal/box/mcp_broker_test.go, internal/ladder/limit_test.go, internal/cli/scripted_skills_process_e2e_test.go, internal/cli/scripted_mcp_process_e2e_test.go, internal/box/testdata/mcpprobe/main.go]
-updated: 2026-12-12
+updated: 2026-12-18
 ---
 
 **One manifest.** `locked-clients/package.json` + `package-lock.json` (embedded) and each adapter's
@@ -16,7 +16,7 @@ filtered, login, loop, preset, consult/delegate and ACP boxes run the same bytes
 `agents.LauncherDir` (`/opt/coop/bin`), first on PATH, so an asdf shim cannot shadow a client; they
 exec absolute paths on the image's own Node. Each adapter's `UpdateControls` switch its updater
 off in every image; the environment ones (Claude, Grok) also ride BoxEnv, and the home overlay
-covers Codex in images Coop did not build. Antigravity has no switch: its read-only install is what
+covers Codex in images co:op did not build. Antigravity has no switch: its read-only install is what
 stops agy's updater, and its `UpdateControls` carries only the launcher's family setup
 (`/etc/coop/antigravity-family.sh`). A project image built on
 `COOP_BASE_IMAGE` inherits all of it; one on another base brings its own, unqualified clients.
@@ -120,7 +120,7 @@ read-only and the client unprivileged. A Mac pass at umask 022 does not prove Li
   shared MCP file reaches every client, read-only, at a path that client reads. Asserted on the
   SERVER NAMES the generated config carries, which the provider fixture captures at launch time —
   coop deletes those files when the run ends, so a test that looked afterwards would find nothing.
-  L `provider-loop-live-e2e-all` (Coop's task tools) and `provider-network-live-e2e-all` (mandatory
+  L `provider-loop-live-e2e-all` (co:op's task tools) and `provider-network-live-e2e-all` (mandatory
   controlled shared stdio tool call, all providers). R `mcp-e2e` proves the client then REACHES the
   server, for codex and grok (Antigravity has no offline row yet): a stdio server is a child
   process, not a network peer, so this
@@ -130,15 +130,15 @@ read-only and the client unprivileged. A Mac pass at umask 022 does not prove Li
   it; a concurrent reader timestamps receipt, so a pipelined `notifications/initialized` lands
   before that line and fails. This proves response ordering, not the client's private read state.
   Presence alone proves nothing — a client could write both back to back, which is
-  what the codex driver here does deliberately. The configs come from Coop's own adapters
+  what the codex driver here does deliberately. The configs come from co:op's own adapters
   (`agents.Agent.MCP`), not hand-written, and codex connects from NO `codex mcp` subcommand — `mcp
   list` prints config without launching anything; its app-server's `mcpServerStatus/list` launches
   them. The failure path is IN the suite: each row re-runs with an empty `mcpServers` and nothing may
   start.
-  **Claude's connection is still LIVE-only and cannot be probed offline: Coop hands it servers with
+  **Claude's connection is still LIVE-only and cannot be probed offline: co:op hands it servers with
   `--mcp-config` on the main invocation; `claude mcp list` rejects that flag outright, accepts and
   ignores it before the subcommand, and otherwise reads the `mcpServers` key of its own user config.
-  Coop DOES write that file (onboarding, bypass and trust keys, under CLAUDE_CONFIG_DIR) but never
+  co:op DOES write that file (onboarding, bypass and trust keys, under CLAUDE_CONFIG_DIR) but never
   writes servers into it.** Its actual shared-tool call is required by the live network suite.
   That witness sits in the isolated provider profile and is cooperative compatibility evidence,
   not model-resistant attestation. Missing, wrong-tool, duplicate and cross-process witnesses fail.
@@ -194,7 +194,7 @@ captured offline with synthetic API keys; recapture it on a bump so
 `TestPinnedClientCatalogsReachTheLaunch` reads the catalog the new client offers.
 A bump also re-reads how each client runs its shell tool: a client that resets
 `GIT_CONFIG_GLOBAL`, the system file or `core.hooksPath` for its commands hides the box identity or
-skips Coop's `prepare-commit-msg` hook.
+skips co:op's `prepare-commit-msg` hook.
 
 A brokered client's request shape is pinned too: `TestCredentialBrokerRoutesAdmitWhatThePinnedClientsSend`
 holds the request line each client version really sends (a synthetic fixture once hid that Claude
@@ -209,7 +209,7 @@ broker's Codex provider rides that file, and so does `[features] daemon_auto_sta
 that key still exists (`codex-rs/features/src/lib.rs`): on 0.159.2 and 0.166.0 it defaults on, and the first
 interactive start in a home without `-c` or `--profile` copies the whole client package (382 MB)
 into it under `packages/app-server-daemon` and runs a self-updater beside it; later starts reuse
-the copy. Any `-c` (Coop's effort flag, the API-key setup) or `--profile` already skips the server,
+the copy. Any `-c` (co:op's effort flag, the API-key setup) or `--profile` already skips the server,
 so a live check needs a plain ChatGPT-login start with no effort, or it passes for the wrong
 reason. A sign-in client's native routes are captured the same way, through its own proxy: run
 it in the locked image with `--network none`, its broker seed home (the adapter's
@@ -226,8 +226,8 @@ Authorization shape — claude `--mcp-config` with `headers.Authorization: "Bear
 `bearer_token_env_var`), codex `config.toml`, agy `config/mcp_config.json`, grok `config.toml` — and move
 the pins. 2026-09-19: every client sends POST (initialize, notifications, tools) and GET (the stream)
 to the exact path with the bearer. Header secrets are pinned beside them: servers with
-`X-Api-Key: ${VAR}` and `X-Auth: Token ${VAR}` rendered by Coop's own renderers (Codex takes only the
-first; Coop refuses text before a reference for it), and every client sends the header's text with
+`X-Api-Key: ${VAR}` and `X-Auth: Token ${VAR}` rendered by co:op's own renderers (Codex takes only the
+first; co:op refuses text before a reference for it), and every client sends the header's text with
 the value in place. Capture grok with a fake `XAI_API_KEY` and `-p`, not `grok mcp doctor`, which
 probes OAuth discovery paths and GETs the endpoint without the configured headers.
 
@@ -235,12 +235,12 @@ Traps: the strict suites fail on any skip, so every provider needs a signed-in d
 access token outlives the run (a Claude or Grok token hours old is skipped as refresh-required —
 one real prompt refreshes it); open-network suites run whatever image `COOP_IMAGE` (shell or
 coop.conf) or a custom `COOP_BASE_IMAGE` names, while filtered suites refuse `COOP_IMAGE`, so
-clear both to check Coop's own pinned clients; a changed client layer makes every
+clear both to check co:op's own pinned clients; a changed client layer makes every
 host re-run filtered setup once — a filtered launch does it itself, an editor session refuses until
 `coop net setup`.
 
 The live loop verifier snapshots Git administrative state before the box commits. A different
-box umask can change permissions on Git's rewritten ref and index files; Coop's
+box umask can change permissions on Git's rewritten ref and index files; co:op's
 `prepare-commit-msg` hook must preserve `COMMIT_EDITMSG`'s original private mode too. The
 verifier tolerates safe permission-bit drift on allowlisted mutable Git files but rejects
 executable or world-writable modes, retaining their paths/types and exact semantic commit,
@@ -255,7 +255,7 @@ reflog and index checks.
   identity in the shell tool. Changed: the models query carries 0.177.3, and `plugin/list` no
   longer reads `plugins/featured`. codex-acp now lists gpt-6.3-astra first and makes it the default.
   It accepts that model over `session/set_config_option` (2.14.0 refused it), and the next prompt
-  sends it. Its effort option adds `persistent`, which Coop passes through like the other levels.
+  sends it. Its effort option adds `persistent`, which co:op passes through like the other levels.
   R `native-roles-e2e`, `skills-e2e` and `mcp-e2e` pass. The codex `session/new` fixture was
   recaptured.
 - 2026-12-12 — the Node base moved to node:26-trixie-slim (Node 26.15.0, Debian 13.8, OpenSSH
@@ -313,7 +313,7 @@ reflog and index checks.
   mints a token and stays refused); Claude 2.1.319's rejected-key result became "Invalid API key · Fix
   external API key" (new AuthSignal; login fixtures re-taken). claude-agent-acp 0.101.0 starts in
   mode `auto` and validates model values against its list (aliases and current full IDs pass,
-  `claude-haiku-4-5` is refused); Coop's `bypassPermissions` and effort settings still apply. API-key
+  `claude-haiku-4-5` is refused); co:op's `bypassPermissions` and effort settings still apply. API-key
   request lines, MCP lines and header secrets, Grok's streaming-json tool events and the three offline
   R suites are unchanged/green. No live model call.
 - 2026-11-08 — claude-agent-acp bumped 0.84.0 → 0.90.0 (SDK claude 2.1.296, ACP SDK 1.8.0) to drop
@@ -333,7 +333,7 @@ reflog and index checks.
 - 2026-11-06 — recorded the native sign-in capture recipe and its trap (a 403-everything listener
   hides follow-up requests) after it found Codex's catalog page and Grok's probe (task
   2026-11-06-find-and-fix-the-provider-request-codex-and-grok).
-- 2026-10-16 — the Codex bump check now covers `features.daemon_auto_start`, which Coop's managed
+- 2026-10-16 — the Codex bump check now covers `features.daemon_auto_start`, which co:op's managed
   layer turns off: read in rust-v0.159.2 (`tui/src/startup_orchestration.rs`,
   `tui/src/daemon_startup.rs`, `app-server-daemon/src/prepare_install.rs`), it is why seven native
   homes on one Mac held a 382 MB client copy each, made once per home by a launch without `-c`.

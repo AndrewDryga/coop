@@ -1,2 +1,2 @@
-✓ Coop project updated
+✓ co:op project updated
   /work/atlas: existing files kept, missing files added

@@ -123,7 +123,7 @@ func TestDoneStillRefusesATaskSomeoneWrote(t *testing.T) {
 		"a checked real item":                {StateTodo, "- [x] Read the code\n" + unwrittenChecklist, templateState, false, false, ""},
 		"no checklist":                       {StateTodo, "", templateState, false, false, ""},
 		"a filled state.md":                  {StateInProgress, unwrittenChecklist, filledState, false, false, ""},
-		"a state.md Coop cannot read":        {StateInProgress, unwrittenChecklist, "notes someone kept\n", false, false, ""},
+		"a state.md co:op cannot read":       {StateInProgress, unwrittenChecklist, "notes someone kept\n", false, false, ""},
 		"a commit carrying its trailer":      {StateInProgress, unwrittenChecklist, templateState, true, false, ""},
 		"an open decision":                   {StateBlocked, unwrittenChecklist, templateState, false, true, "Its decision is waiting for a person's answer."},
 	} {

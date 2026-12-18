@@ -21,7 +21,7 @@ import (
 // commands/verbs — it reads them from the same code the dispatch and help do. All candidate lookups
 // are local filesystem reads (fork dirs, task ids, credential profiles); nothing hits a container.
 
-const bashCompletion = `# Coop Bash completion.
+const bashCompletion = `# co:op Bash completion.
 # Candidate lookup is best-effort; a failed lookup must not block the shell.
 # Generate: coop completion bash > ~/.config/coop/completion.bash
 # Source this file from ~/.bashrc.
@@ -56,7 +56,7 @@ complete -o default -F _coop coop
 `
 
 const zshCompletion = `#compdef coop
-# Coop Zsh integration.
+# co:op Zsh integration.
 # Generate: coop completion zsh > ~/.config/coop/completion.zsh
 # Source this file after compinit in ~/.zshrc.
 _coop() {

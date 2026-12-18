@@ -333,7 +333,7 @@ func (a *app) cmdInit(args []string) (int, error) {
 	// terminal, ask rather than guess — coop never imposes a check the repo doesn't use.
 	langs := scaffold.DetectStacks(repo)
 	if !already {
-		ui.Note("Setting up Coop")
+		ui.Note("Setting up co:op")
 	}
 	// Git first, and only with an explicit yes: the tracked hooks below need a repo to point
 	// core.hooksPath at, and a piped or declining run must never have one created behind its back.
@@ -367,7 +367,7 @@ func (a *app) cmdInit(args []string) (int, error) {
 	}
 	done, err := a.scaffoldProject(repo, initChoices{stack: stack, langs: langs, agentDirs: agentDirs, services: services, instructions: instructions})
 	if errors.Is(err, scaffold.ErrInstructionsChanged) {
-		return 1, initFailed("Could not add Coop's instructions to AGENTS.md", "AGENTS.md changed after the preview.",
+		return 1, initFailed("Could not add co:op's instructions to AGENTS.md", "AGENTS.md changed after the preview.",
 			"Run coop init --add-instructions again to preview the file as it is now.", "AGENTS.md was not changed.")
 	}
 	if err != nil {
@@ -384,7 +384,7 @@ func (a *app) cmdInit(args []string) (int, error) {
 			// Git was just created at the question above, and the result is a paragraph of its own.
 			ui.Note("")
 		}
-		ui.OK("Coop project updated")
+		ui.OK("co:op project updated")
 		ui.Note("  %s: existing files kept, missing files added", repo)
 		if len(registered) > 0 {
 			// A box can name the member folders, so anything in a name that would act on the
@@ -396,7 +396,7 @@ func (a *app) cmdInit(args []string) (int, error) {
 		// One blank line between the questions (or the header, when nobody was asked) and the
 		// result, so a first run reads as two paragraphs rather than one wall.
 		ui.Note("")
-		ui.OK("Coop project created")
+		ui.OK("co:op project created")
 		ui.Note("  %s", initSharedLine(agentDirs, len(subs) > 0))
 		if len(subs) > 0 {
 			// A box can name the member folders, so they are shown escaped.
@@ -427,7 +427,7 @@ func (a *app) cmdInit(args []string) (int, error) {
 			verb = "needs"
 		}
 		warnBlock(fmt.Sprintf("%s still %s to be registered", countWord(len(unregistered), "task queue"), verb),
-			project.File+" uses a subprojects list Coop could not update safely.",
+			project.File+" uses a subprojects list co:op could not update safely.",
 			fmt.Sprintf("Add %s to subprojects in %s.", ui.SafeInline(ui.List(unregistered, "and")), project.File))
 	}
 	for _, notice := range notices {
@@ -455,10 +455,10 @@ func (a *app) cmdInit(args []string) (int, error) {
 func confirmInstructions(ask *bufio.Scanner, p scaffold.InstructionsProposal) bool {
 	lines := strings.Split(strings.TrimRight(p.Text, "\n"), "\n")
 	ui.Note("")
-	ui.Note("%s", ui.Bold("Coop's instructions for AGENTS.md"))
+	ui.Note("%s", ui.Bold("co:op's instructions for AGENTS.md"))
 	if p.Replaces != "" {
 		diff, removed, added := lineDiff(strings.Split(p.Replaces, "\n"), lines)
-		ui.Note("  Placement: in place of the section another Coop version added")
+		ui.Note("  Placement: in place of the section another co:op version added")
 		ui.Note("  Your text: unchanged")
 		ui.Note("  Lines: %d removed (-), %d added (+)", removed, added)
 		ui.Note("")
@@ -518,13 +518,13 @@ func lineDiff(was, now []string) (out []string, removed, added int) {
 func reportInstructions(asked, offered, added, replaced bool) {
 	switch {
 	case added && replaced:
-		ui.Note("  AGENTS.md: Coop's instructions updated")
+		ui.Note("  AGENTS.md: co:op's instructions updated")
 	case added:
-		ui.Note("  AGENTS.md: Coop's instructions added after your text")
+		ui.Note("  AGENTS.md: co:op's instructions added after your text")
 	case offered:
 		ui.Note("  AGENTS.md: not changed")
 	case asked:
-		ui.Note("  AGENTS.md: Coop's instructions already present")
+		ui.Note("  AGENTS.md: co:op's instructions already present")
 	}
 }
 
@@ -534,7 +534,7 @@ func instructionsRefused(p scaffold.InstructionsProposal) error {
 	actions := []string{"No files were changed.", "", "Text to review and add to AGENTS.md yourself:", ""}
 	actions = append(actions, strings.Split(strings.TrimRight(p.Text, "\n"), "\n")...)
 	// A reason can name a path .coopignore hides, which a box can choose.
-	return initFailed("Could not add Coop's instructions to AGENTS.md", ui.SafeInline(p.Reason), actions...)
+	return initFailed("Could not add co:op's instructions to AGENTS.md", ui.SafeInline(p.Reason), actions...)
 }
 
 // reportUnfilteredRuntime says up front when this machine's runtime cannot run the project's
@@ -570,7 +570,7 @@ func setupFailure(repo string, err error) error {
 	}
 	// The reason can name a folder a box created, so anything in it that would act on the terminal
 	// is shown escaped.
-	return initFailed("Could not finish Coop setup", sentence(ui.SafeInline(pathReason(repo, "create", err))),
+	return initFailed("Could not finish co:op setup", sentence(ui.SafeInline(pathReason(repo, "create", err))),
 		initFix(err), "Files already created have been kept.")
 }
 
@@ -719,7 +719,7 @@ func (a *app) addServices(repo string, services []string, chooser bool) (int, er
 		}
 		ui.Note("")
 		warnBlock(fmt.Sprintf("%s still %s to be added", countWord(len(rules.Unplaced), "network rule"), verb),
-			project.File+" uses an egress_rules layout Coop could not update safely.", draft...)
+			project.File+" uses an egress_rules layout co:op could not update safely.", draft...)
 	}
 	approve, start := len(rules.Added) > 0, len(added.Added) > 0
 	var heading string
@@ -977,7 +977,7 @@ func (a *app) writeMCPStub() error {
 func askGitInit(ask *bufio.Scanner, repo string) error {
 	ui.Note("")
 	ui.Note("This folder is not a Git repository.")
-	ui.Note("Coop uses Git for tasks, forks, and commit checks.")
+	ui.Note("co:op uses Git for tasks, forks, and commit checks.")
 	ui.Note("")
 	answer, ok := askOneOK(ask, "Initialize Git here? [Y/n]: ")
 	if !ok || !ui.ConfirmationResponse(answer, true) {
@@ -994,7 +994,7 @@ func askGitInit(ask *bufio.Scanner, repo string) error {
 // the repository or the person said no. It comes before any write, so it says nothing changed.
 func notAGitRepository() error {
 	return initFailed("This folder is not a Git repository",
-		"Coop uses Git for tasks, forks, and commit checks.",
+		"co:op uses Git for tasks, forks, and commit checks.",
 		"Run git init, then coop init again.",
 		"No files were changed.")
 }
@@ -1025,7 +1025,7 @@ func lastLine(out string, err error) string {
 // Blank → none (coop adds no db/redis you didn't ask for).
 func promptServices(ask *bufio.Scanner) []string {
 	return promptExactTokens(ask, []string{
-		"Coop can run services alongside your agents.",
+		"co:op can run services alongside your agents.",
 		"Choose any this project needs, or press Enter for none.",
 	}, scaffold.ComposeServices, "Services", "service")
 }
@@ -1034,8 +1034,8 @@ func promptServices(ask *bufio.Scanner) []string {
 // a stack — the commit format checks follow from the answer. Blank → no formatting check.
 func promptGateLangs(ask *bufio.Scanner) []string {
 	return promptExactTokens(ask, []string{
-		"Coop couldn't detect which languages this project will use.",
-		"Choose one or more. Coop will check their formatting before every commit.",
+		"co:op couldn't detect which languages this project will use.",
+		"Choose one or more. co:op will check their formatting before every commit.",
 	}, scaffold.GateLangs, "Languages", "language")
 }
 

@@ -3,7 +3,7 @@ name: box-private-folders
 description: box.private volumes are per checkout, chowned by a root helper, mounted after secret protection plans its mounts, and refused on hidden folders under both backends
 subsystem: box
 sources: [internal/box/private_folders.go, internal/box/gone_checkouts.go, internal/cli/doctor.go, internal/box/run.go, internal/box/mounts.go, internal/box/authority_mounts.go, internal/project/project.go, internal/forkctl/rm.go, internal/box/private_folders_live_test.go]
-updated: 2026-12-14
+updated: 2026-12-18
 ---
 
 `box.private` (normalized by `normalizePrivate` in project.go) names checkout folders that each box
@@ -30,7 +30,7 @@ Traps behind the shape:
   the box image to chown them to the box user; a failed chown removes what it created. A coop killed
   between the two leaves a root-owned volume: removing it is the fix the docs give.
 - **Mount order.** Docker sorts mounts by target depth, so the volume lands over the repo bind. Any
-  Coop mount at or under a private target (decoys, hidden-file covers, policy files, read-only task
+  co:op mount at or under a private target (decoys, hidden-file covers, policy files, read-only task
   snapshots) must be dropped by `withPrivateFolders`, or Docker makes root-owned mountpoints inside
   the volume or reports a duplicate mount point. The walks themselves are unchanged.
 - **Hidden folders are refused under both backends.** With eBPF protection runc cannot `fstatat` a

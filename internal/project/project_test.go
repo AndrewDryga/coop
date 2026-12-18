@@ -103,7 +103,7 @@ func TestLoadRejectsPresentUnsafeEntries(t *testing.T) {
 			t.Fatal(err)
 		}
 		assertPolicyError(t, repo)
-		assertSymlinkRemedy(t, repo, "Coop requires a regular project file.")
+		assertSymlinkRemedy(t, repo, "co:op requires a regular project file.")
 	})
 
 	t.Run("dangling symlink", func(t *testing.T) {
@@ -127,7 +127,7 @@ func TestLoadRejectsPresentUnsafeEntries(t *testing.T) {
 			t.Fatal(err)
 		}
 		assertPolicyError(t, repo)
-		assertSymlinkRemedy(t, repo, "Coop reads project config without following links.")
+		assertSymlinkRemedy(t, repo, "co:op reads project config without following links.")
 	})
 
 	t.Run("directory", func(t *testing.T) {

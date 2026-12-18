@@ -3,7 +3,7 @@ name: acp-target-commit
 description: ACP model and effort choices become controller truth only from the effective provider response
 subsystem: acp
 sources: [gui/src/acp/switch.rs, internal/acpctl/visible_selects.go, internal/acpctl/control.go, internal/acpctl/control_test.go, internal/cli/fork_acp.go, internal/cli/fork_acp_test.go, internal/agent/grok.go, internal/acpproxy/proxy.go, internal/acpproxy/scripted_matrix_e2e_test.go]
-updated: 2026-12-15
+updated: 2026-12-18
 ---
 
 Native and synthesized target requests carry a monotonic provider/field sequence. A provider success
@@ -16,7 +16,7 @@ response path, so a reused JSON-RPC id cannot commit stale target intent. The lo
 native `session/set_model` requests, plus their adapter responses. Accepted choices feed the same
 target commit path before `SessionReady` reapplies them after a child restart; rejected choices do
 not change the target. An adapter request with the same numeric ID in the opposite RPC direction is
-not an acknowledgment. The supervisor leaves native toolbar frames unchanged and never enables Coop
+not an acknowledgment. The supervisor leaves native toolbar frames unchanged and never enables co:op
 provider/account/preset selection. A fork made from a preset instead runs the full control of
 `coop acp <preset>` (ladder rotation, the Preset menu with its live rung), and refuses a change to
 another preset, to none, or to a plain provider or account (`presetForkACPHooks`).
@@ -34,7 +34,7 @@ complete option list, and when the last setting succeeds the proxy sends that li
 a `config_option_update` through `ToEditor`, before a prompt held behind the settings reaches the box
 (`handleInjectedResponseControlled` and `settledConfigLine` in internal/acpproxy/proxy.go). An answer
 without options, such as `session/set_model`'s `{}`, sends nothing. The fork supervisor passes it on
-unchanged, so a fork's editor also sees the mode Coop sets. The older `models` field, which ACP
+unchanged, so a fork's editor also sees the mode co:op sets. The older `models` field, which ACP
 dropped in 0.13.5 but codex-acp 2 still sends, changes only in a session answer, so `retargetModels`
 points its `currentModelId` at the model `SessionReady` applies; codex-acp ids name the effort too
 (`gpt-6-luna[high]`). `TestScriptedACPEditorSeesTheTargetTheBoxRuns` compares what the editor shows
@@ -55,7 +55,7 @@ Ultrafast choice lives in the plain provider preference and is reapplied by `ses
 after the model and effort on session recreation.
 
 Live conformance changes a model only when the installed adapter advertises a distinct option. Grok
-0.2.101 can truthfully expose only its current agent model. Coop must not merge the illustrative
+0.2.101 can truthfully expose only its current agent model. co:op must not merge the illustrative
 `Agent.Models()` list into native ACP choices: scripted E2E owns the cross-agent migration contract,
 while live E2E still requires a nonempty current model, reload, and a second successful prompt.
 
@@ -77,7 +77,7 @@ partially switched binding on disconnect. Other editors still omit inert selecto
   (`retargetSettings`), so an editor that ignores the settled update does not show the adapter's
   default; verified against each agent's `ACPSessionSettings` and the option ids the 2026-11-06
   re-test saw in session/new answers (`reasoning_effort`, `effort`).
-- 2026-11-06 — the editor now gets the adapter's options after Coop's settings, and the legacy
+- 2026-11-06 — the editor now gets the adapter's options after co:op's settings, and the legacy
   `models.currentModelId` names the target; verified against codex-acp 2.0.1's `ModelId` and
   `setSessionConfigOption`, and the ACP config-options spec.
 - 2026-10-17 — named `registerNativeTarget`, `commitNativeTarget`, `modelRestartSuggested` and

@@ -385,7 +385,7 @@ func TestBoxSectionCarriesImageNudgesAsCautions(t *testing.T) {
 	got := captureStderr(t, func() {
 		s.box([]string{"box image is 40 days old — 'coop update' rebuilds it on the newest OS packages and Node"})
 	})
-	want := "Checking the Coop box\n  ⚠ box image is 40 days old — 'coop update' rebuilds it on the newest OS packages and Node\n"
+	want := "Checking the co:op box\n  ⚠ box image is 40 days old — 'coop update' rebuilds it on the newest OS packages and Node\n"
 	if got != want {
 		t.Fatalf("nudges rendered %q, want %q", got, want)
 	}
@@ -485,7 +485,7 @@ func TestLaunchStoppingImmediatelyPrecedesCleanup(t *testing.T) {
 		ui.Note("CLEANUP")
 		s.stopped("main process exited with status 0")
 	})
-	want := "\nStopping Claude Code\nCLEANUP\n\nThe Coop box has stopped: main process exited with status 0.\n"
+	want := "\nStopping Claude Code\nCLEANUP\n\nThe co:op box has stopped: main process exited with status 0.\n"
 	if got != want {
 		t.Fatalf("shutdown feedback = %q, want %q", got, want)
 	}
@@ -662,7 +662,7 @@ func TestLoginStartingNoticeRunOrdering(t *testing.T) {
 	if code != 0 || err != nil {
 		t.Fatalf("Run = %d, %v", code, err)
 	}
-	want := "Protecting secrets\n  ✓ No secret paths to hide\n" + mountProtectionLine + "\nConfiguring network access\n  ⚠ Unrestricted: nothing is blocked\n\nStarting Grok · setup took 0s\nFollow Grok's sign-in instructions below\nPROVIDER OUTPUT\n\nThe Coop box has stopped: main process exited with status 0.\n"
+	want := "Protecting secrets\n  ✓ No secret paths to hide\n" + mountProtectionLine + "\nConfiguring network access\n  ⚠ Unrestricted: nothing is blocked\n\nStarting Grok · setup took 0s\nFollow Grok's sign-in instructions below\nPROVIDER OUTPUT\n\nThe co:op box has stopped: main process exited with status 0.\n"
 	if got != want {
 		t.Fatalf("login launch = %q, want %q", got, want)
 	}
@@ -1036,7 +1036,7 @@ func TestRunNarratesAnInteractiveOpenLaunchAndItsStop(t *testing.T) {
 	want := "Protecting secrets\n  ✓ No secret paths to hide\n" + mountProtectionLine +
 		"\nConfiguring network access\n  ⚠ Unrestricted: nothing is blocked\n" +
 		"\nStarting sh · setup took 0s\n" +
-		"\nThe Coop box has stopped: main process exited with status 3.\n"
+		"\nThe co:op box has stopped: main process exited with status 3.\n"
 	if got != want {
 		t.Fatalf("interactive open run narrated:\n%q\nwant:\n%q", got, want)
 	}
@@ -1062,7 +1062,7 @@ func TestRunNarratesAnInteractiveOpenLaunchAndItsStop(t *testing.T) {
 		t.Fatal(err)
 	}
 	got = captureStderr(t, func() { _, _ = Run(cfg, runtime.Runtime{Name: shim}, spec) })
-	if !strings.HasPrefix(got, "Checking the Coop box\n  ⚠ box image is 40 days old — 'coop update' rebuilds it on the newest OS packages and Node\n\nProtecting secrets\n") {
+	if !strings.HasPrefix(got, "Checking the co:op box\n  ⚠ box image is 40 days old — 'coop update' rebuilds it on the newest OS packages and Node\n\nProtecting secrets\n") {
 		t.Fatalf("an old image narrated:\n%q", got)
 	}
 }
@@ -1092,7 +1092,7 @@ func TestRunNarratesAnInteractiveOfflineLaunchAndItsStop(t *testing.T) {
 			want := "Protecting secrets\n  ✓ No secret paths to hide\n" + mountProtectionLine +
 				"\nConfiguring network access\n  " + test.network + "\n" +
 				"\nStarting sh · setup took 0s\n" +
-				"\nThe Coop box has stopped: main process exited with status 3.\n"
+				"\nThe co:op box has stopped: main process exited with status 3.\n"
 			if got != want {
 				t.Fatalf("interactive %s run narrated:\n%q\nwant:\n%q", test.egress, got, want)
 			}
@@ -1106,8 +1106,8 @@ func TestRunNarratesAnInteractiveOfflineLaunchAndItsStop(t *testing.T) {
 // one warning and a true stop; any other failure is the run's, and no stop is claimed over it. A run
 // whose main process never started has no stop to name.
 func TestAnOpenOrOfflineBoxCoopRemovesNamesItsStopOnlyOnceItIsGone(t *testing.T) {
-	const stop = "\nThe Coop box has stopped: main process exited with status 0.\n"
-	const kept = "⚠ Coop could not check every Docker container in time, so this box's filesystem protection stays until the next run in this project removes it\n"
+	const stop = "\nThe co:op box has stopped: main process exited with status 0.\n"
+	const kept = "⚠ co:op could not check every Docker container in time, so this box's filesystem protection stays until the next run in this project removes it\n"
 	failed := errors.New("filesystem consumer still present")
 	for _, test := range []struct {
 		name        string

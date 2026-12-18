@@ -3,7 +3,7 @@ name: lifecycle-latency-measurement
 description: how to measure a box/editor start or stop change without fooling yourself — pair the two builds and alternate them, never bisect a noisy metric single-shot, build the comparison binary where its version stamp is honest, and know why an old binary cannot run in an approved project
 subsystem: testing
 sources: [tools/lifecyclebench, tools/servicesbench, Makefile, internal/box/run.go, internal/cli/acp_cmd.go, internal/cli/cli.go, internal/runtime/docker_lifecycle.go, internal/runtime/apple_resources.go]
-updated: 2026-12-14
+updated: 2026-12-18
 ---
 
 `make lifecycle-bench` (`go run ./tools/lifecyclebench`) is the instrument for every start/stop
@@ -121,7 +121,7 @@ an approved project is unobtainable at acceptable cost — use the bare control 
 
 ## Traps that cost more than the numbers
 
-- **Cancellation must go through a real terminal.** Coop runs the client in its own foreground
+- **Cancellation must go through a real terminal.** co:op runs the client in its own foreground
   process group so the tty delivers `^C`; a script-delivered SIGINT hits coop, not the workload, and
   the case then reports that cancellation never happens. The bench opens that terminal with
   `golang.org/x/sys/unix` (`tools/lifecyclebench/pty_*.go`). On macOS it names the far side
@@ -168,7 +168,7 @@ don't write an unmeasured performance claim in its place.
 ## Changelog
 
 - 2026-12-14 — Clarified engine-specific stop probes and paired service checks.
-- 2026-12-12 — the bench runs every call in the project; it no longer pins `COOP_REPO`, which Coop retired (task 2026-10-17-decide-how-coop-treats-a-coop-repo-whose-parent).
+- 2026-12-12 — the bench runs every call in the project; it no longer pins `COOP_REPO`, which co:op retired (task 2026-10-17-decide-how-coop-treats-a-coop-repo-whose-parent).
 - 2026-11-17 — the +0.23 s `acp_initialize` cause is no longer open: 887b4d55 traced it to the warm
   fan-out starting beside the lead and gated it on the editor's answer (`acpFanOut`,
   `leadAnswerGrace`). The comment section no longer points at comments that are gone.

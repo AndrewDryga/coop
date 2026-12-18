@@ -515,7 +515,7 @@ func reportSessionCheck(state string, store session.StoreCheck, records []worker
 		return 0, nil
 	}
 	ui.Note("")
-	ui.Note("  Coop builds with an older session schema can't open it afterwards.")
+	ui.Note("  co:op builds with an older session schema can't open it afterwards.")
 	ui.Note("  To keep a way back, back up the data directory while the service is stopped.")
 	return sessionCheckConverts, nil
 }

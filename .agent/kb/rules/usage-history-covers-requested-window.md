@@ -4,7 +4,7 @@ description: Lifetime scan budgets must not omit recent usage; caches preserve r
 scope: architecture
 sources: [internal/agent/usage.go, internal/agent/usage_cache.go, internal/cli/usage.go]
 check: "go test ./internal/agent -run 'TestUsageHistoryBeyondFormerByteLimits|TestUsageHistoryCacheReuseAndInvalidation'"
-updated: 2026-10-14
+updated: 2026-12-18
 ---
 
 # Scan the requested usage window without lifetime truncation
@@ -16,7 +16,7 @@ Keep prices and window filtering live, reevaluate dependent inclusion filters, a
 sources when the provider decoder needs cumulative baselines or message revisions.
 
 **Why:** The owner's OpenUsage comparison revealed about a tenfold Claude and 115-fold Codex
-gap. Coop's 256 MiB root budget read only 42/801 Claude and 121/1880 Codex files on that host;
+gap. co:op's 256 MiB root budget read only 42/801 Claude and 121/1880 Codex files on that host;
 its latest parsed Codex usage was ten days old. The owner requested: "Get it fixed, maybe also
 use cache so we do not read large files all the time".
 

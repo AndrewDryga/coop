@@ -379,7 +379,7 @@ func TestQualificationsSkipARecordFromARetiredContract(t *testing.T) {
 	}
 }
 
-// A setup record an older coop wrote (version 1, keyed with owner.key and pointing at an evidence
+// A setup record an older co:op wrote (version 1, keyed with owner.key and pointing at an evidence
 // file) is not this coop's: loading it names the fix, and the listing skips it instead of failing.
 func TestAnOlderSetupRecordIsRefusedByName(t *testing.T) {
 	store := openStore(t)
@@ -389,7 +389,7 @@ func TestAnOlderSetupRecordIsRefusedByName(t *testing.T) {
 	if err := store.publish("qualification-"+id+".json", older, false); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.Qualification(id); err == nil || !strings.Contains(err.Error(), "older coop") || !strings.Contains(err.Error(), "coop net setup") {
+	if _, err := store.Qualification(id); err == nil || !strings.Contains(err.Error(), "older co:op") || !strings.Contains(err.Error(), "coop net setup") {
 		t.Fatalf("an older setup record = %v; want it refused, naming coop net setup", err)
 	}
 	if records, err := store.Qualifications(context.Background()); err != nil || len(records) != 0 {

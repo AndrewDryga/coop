@@ -398,13 +398,13 @@ var doctorSections = []struct {
 		"Custom .coopignore paths are hidden", "Secret directories cannot be read", "Links cannot reveal hidden secrets",
 		"Hidden secret files cannot be written", "Environment templates stay readable", "Source files stay readable",
 		"The test secret cannot be read"}},
-	{"Host access and privileges", []string{"The host Coop CLI is absent", "The host Docker socket is absent", "The box runs as a non-root user",
+	{"Host access and privileges", []string{"The host co:op CLI is absent", "The host Docker socket is absent", "The box runs as a non-root user",
 		"Linux capabilities are removed", "The process limit is enforced (4096)"}},
 	{"Offline access", []string{"Offline mode leaves only the loopback interface"}},
 	{"Task access", []string{"The task channel exposes only its 8 task tools", "Calls outside the task tools are refused",
 		"Changes to a task held by another process are refused", "The assigned task can be updated"}},
 	{"SSH access", []string{"The box's OpenSSH client binds each sign-in to its server (OpenSSH 9.2)",
-		"A box sees only the keys Coop's SSH agent allows", "A box cannot remove keys from your SSH agent"}},
+		"A box sees only the keys co:op's SSH agent allows", "A box cannot remove keys from your SSH agent"}},
 	{"Credentials and settings", []string{"Claude's native home is available", "Host account grants stay outside Claude's home",
 		"Codex's native home is hidden from Claude", "Antigravity's native home is hidden from Claude",
 		"Grok's native home is hidden from Claude", "Claude's saved login takes priority over its environment key",
@@ -416,7 +416,7 @@ var doctorSections = []struct {
 }
 
 var doctorScene = func() string {
-	beats := []beat{{nil, []termLine{atShop("coop doctor")}}, {nil, plain("Checking the Coop box on the Docker runtime")}}
+	beats := []beat{{nil, []termLine{atShop("coop doctor")}}, {nil, plain("Checking the co:op box on the Docker runtime")}}
 	checks := 0
 	for _, section := range doctorSections {
 		lines := []termLine{blank, {"strong", section.title}}
@@ -458,7 +458,7 @@ var claudeRunScene = `<figure class="window" aria-label="coop claude hides two s
 // one column width across every agent, and the default marked by a dim word in the last column.
 var credentialsScene = `<figure class="window" aria-label="coop credentials lists two Claude accounts and one Codex account, marks ` +
 	`each agent's default, and says how to sign in to Antigravity and Grok">` + windowBar("coop credentials") +
-	term(atShopCopy("coop credentials"), termLine{"strong", "Accounts available to Coop"},
+	term(atShopCopy("coop credentials"), termLine{"strong", "Accounts available to co:op"},
 		blank, termLine{"strong", "Antigravity"}, termLine{"", "  No accounts. Sign in: coop login antigravity"},
 		blank, termLine{"strong", "Claude"},
 		termLine{"", `  work       refreshed 2 hours ago  <span class="dim">default</span>`},

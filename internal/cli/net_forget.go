@@ -132,7 +132,7 @@ const (
 	netForgetCancelled = "Cancelled. Network approvals were kept."
 	netForgetNothing   = "No network approval is saved for this project."
 	netForgetRestore   = "To restore approval:"
-	netForgetOld       = "These records, filed by an older coop, are removed with it:"
+	netForgetOld       = "These records, filed by an older co:op, are removed with it:"
 	netForgetGone      = "The project folder no longer exists."
 	netForgetEffect    = "It does not change .agent/project.yaml."
 )

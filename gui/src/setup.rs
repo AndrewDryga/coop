@@ -986,9 +986,9 @@ mod tests {
             "detected": {"stacks": ["go", "rust"], "tool_versions": true, "subprojects": ["web"]},
             "choices": {"agents": {"available": ["claude", "codex"], "selected": ["claude"]}, "services": {"available": ["postgres", "redis"], "selected": []}},
             "questions": [
-                {"id": "tools", "headline": "Agents cannot build Go", "detail": "Coop can add `golang 1.27.0`.", "option": "--pin-tools"} // name: coop's own words in its JSON
+                {"id": "tools", "headline": "Agents cannot build Go", "detail": "co:op can add `golang 1.27.0`.", "option": "--pin-tools"}
             ],
-            "notices": [{"headline": "Coop kept your AGENTS.md", "reason": "It already existed.", "action": "Move it aside."}], // name: coop's own words in its JSON
+            "notices": [{"headline": "co:op kept your AGENTS.md", "reason": "It already existed.", "action": "Move it aside."}],
             "changes": [
                 {"path": ".agent", "action": "create", "kind": "folder"},
                 {"path": ".gitignore", "action": "change", "kind": "file", "mode": "0644", "before": "bin/\n", "after": "bin/\n\n# coop\n.agent/tasks/\n"},
@@ -1067,9 +1067,9 @@ mod tests {
         assert_eq!((plan.root.as_str(), plan.ready, plan.initialized, plan.digest.as_str()), ("/work/atlas", true, false, "abc"));
         assert_eq!(plan.files().map(|c| c.path.as_str()).collect::<Vec<_>>(), [".gitignore", "CLAUDE.md", "AGENTS.md"]);
         assert!(plan.changes[1].changes && !plan.changes[3].changes);
-        assert_eq!(plan.notices, [("Coop kept your AGENTS.md".to_string(), "It already existed. Move it aside.".to_string())]); // name: coop's own words
+        assert_eq!(plan.notices, [("co:op kept your AGENTS.md".to_string(), "It already existed. Move it aside.".to_string())]);
         assert_eq!(plan.effects, [Effect { kind: "git_config".into(), detail: "Set core.hooksPath".into() }]);
-        assert_eq!(plan.tools_question, Some(("Agents cannot build Go".to_string(), "Coop can add golang 1.27.0.".to_string()))); // name: coop's own words
+        assert_eq!(plan.tools_question, Some(("Agents cannot build Go".to_string(), "co:op can add golang 1.27.0.".to_string())));
         assert_eq!(found(&plan), "co:op found a project with Go and Rust with 1 subproject.");
         assert!(!plan.done());
         // A project set up before is set up whatever a newer Coop would still add to it.

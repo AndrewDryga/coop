@@ -96,11 +96,11 @@ func forkBusyBlock(activity *forkspace.ForkActivityError) *ui.UsageError {
 			[2]string{"", "Exit its agent or run coop fork stop " + name + ", then merge again."})
 	case forkspace.ActivityCleanupPending:
 		return ui.CommandFailed("Fork "+name+" has a stopped box left to clean up",
-			"Merging waits until Coop has removed it.",
+			"Merging waits until co:op has removed it.",
 			[2]string{"", "Run coop fork stop " + name + ", then merge again."})
 	}
-	return ui.CommandFailed("Coop cannot tell whether fork "+name+" is still running",
-		"It has a box Coop cannot check.",
+	return ui.CommandFailed("co:op cannot tell whether fork "+name+" is still running",
+		"It has a box co:op cannot check.",
 		[2]string{"", "Run coop fork ls to see why, then merge again."})
 }
 

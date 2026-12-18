@@ -255,7 +255,7 @@ func (a *app) cmdACP(args []string) (int, error) {
 			// The environment can carry tokens, so this never echoes the value.
 			return 2, &ui.UsageError{
 				Headline: "Invalid COOP_ACP_PRESET for \"coop acp\"",
-				Cause:    "Coop could not load the preset it names.",
+				Cause:    "co:op could not load the preset it names.",
 				Rows:     [][2]string{{"Help:", "coop help acp"}},
 			}
 		}
@@ -604,10 +604,10 @@ func (a *app) ensureACPImage() error {
 	// probe the daemon before blaming the image — otherwise a stopped Docker is reported as a
 	// build the editor should wait through.
 	if err := a.rt.EnsureDaemon(); err != nil {
-		return ui.CommandFailed("Could not prepare the Coop box", runtimeUnavailableReason(a.rt.Name),
+		return ui.CommandFailed("Could not prepare the co:op box", runtimeUnavailableReason(a.rt.Name),
 			[2]string{"", "Start " + runtimeTitle(a.rt.Name) + ", then reconnect your editor."})
 	}
-	ui.Heading("Checking the Coop box")
+	ui.Heading("Checking the co:op box")
 	ui.Note("  The box image is missing.")
 	if a.cfg.Egress == "" || a.cfg.Egress == "open" {
 		ui.Note("  Building it now…")
@@ -618,7 +618,7 @@ func (a *app) ensureACPImage() error {
 	}
 	defer release()
 	if err := box.BuildWith(a.rt, a.cfg, repo, false, resolveVersion(), strings.NewReader(""), os.Stderr); err != nil {
-		return ui.CommandFailed("Could not prepare the Coop box", err.Error(),
+		return ui.CommandFailed("Could not prepare the co:op box", err.Error(),
 			[2]string{"", "Fix what the build reported above, then reconnect your editor."})
 	}
 	ui.Pass("Box ready")

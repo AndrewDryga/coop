@@ -268,13 +268,13 @@ func TestReapRunfilesJudgesARunFolderByItsOwnerAndDaemon(t *testing.T) {
 		{name: "a killed run whose box was on an unnamed daemon", owner: gone, started: true, age: sinceBoot},
 		{name: "a killed run whose box was on another daemon before the last boot", owner: gone, started: true, daemon: "daemon-b", age: beforeBoot, boot: bootedRecently, removed: true},
 		{name: "another host's run", owner: elsewhere, age: beforeBoot, boot: bootedRecently},
-		{name: "an earlier Coop's run whose box was on this daemon", started: true, daemon: "daemon-a", age: sinceBoot, removed: true},
-		{name: "an earlier Coop's run on another daemon", started: true, daemon: "daemon-b", age: sinceBoot},
-		{name: "an earlier Coop's run with no daemon record", age: sinceBoot},
-		{name: "an earlier Coop's run with no daemon record before the last boot", age: beforeBoot, boot: bootedRecently, removed: true},
-		{name: "an earlier Coop's run on another daemon before the last boot", started: true, daemon: "daemon-b", age: beforeBoot, boot: bootedRecently, removed: true},
-		{name: "an earlier Coop's run from within a day of the last boot", age: 25 * time.Hour, boot: bootedRecently},
-		{name: "an earlier Coop's run when the boot time is unknown", age: beforeBoot},
+		{name: "an earlier co:op's run whose box was on this daemon", started: true, daemon: "daemon-a", age: sinceBoot, removed: true},
+		{name: "an earlier co:op's run on another daemon", started: true, daemon: "daemon-b", age: sinceBoot},
+		{name: "an earlier co:op's run with no daemon record", age: sinceBoot},
+		{name: "an earlier co:op's run with no daemon record before the last boot", age: beforeBoot, boot: bootedRecently, removed: true},
+		{name: "an earlier co:op's run on another daemon before the last boot", started: true, daemon: "daemon-b", age: beforeBoot, boot: bootedRecently, removed: true},
+		{name: "an earlier co:op's run from within a day of the last boot", age: 25 * time.Hour, boot: bootedRecently},
+		{name: "an earlier co:op's run when the boot time is unknown", age: beforeBoot},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg, root := newRunfiles(t)
@@ -310,8 +310,8 @@ func TestReapRunfilesJudgesAnEditorHandoffFolderByItsOwner(t *testing.T) {
 		{name: "a killed editor session's", owner: goneSupervisorLabel(t, workspace), age: 3 * time.Hour, removed: true},
 		{name: "a killed editor session's from within the hour", owner: goneSupervisorLabel(t, workspace), age: 30 * time.Minute},
 		{name: "another host's", owner: supervisorLabelOn(otherHost, workspace, os.Getpid()), age: 72 * time.Hour},
-		{name: "an earlier Coop's since the last boot", age: 3 * time.Hour},
-		{name: "an earlier Coop's before the last boot", age: 72 * time.Hour, removed: true},
+		{name: "an earlier co:op's since the last boot", age: 3 * time.Hour},
+		{name: "an earlier co:op's before the last boot", age: 72 * time.Hour, removed: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg, root := newRunfiles(t)

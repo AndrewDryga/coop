@@ -35,7 +35,7 @@ func reviewPacket(repo string, p *project.Project, subjects []string, cs loopCha
 	}
 	tail.WriteString("Exact implementation identity and changed paths follow in the loop change block. Verification in task state is worker-reported, not host-attested; missing, failed, or stale verification must be requested from the worker through a reopen.\n")
 	if resigned := resignedCommits(repo); len(resigned) > 0 {
-		tail.WriteString("Coop re-signed these commits on the host after they were made. Each signed copy has the same tree, so verification recorded at the old id covers the new one:\n")
+		tail.WriteString("co:op re-signed these commits on the host after they were made. Each signed copy has the same tree, so verification recorded at the old id covers the new one:\n")
 		for _, c := range resigned {
 			fmt.Fprintf(&tail, "  %s → %s (tree %s)\n", c.old[:min(12, len(c.old))], c.signed[:min(12, len(c.signed))], c.tree[:min(12, len(c.tree))])
 		}

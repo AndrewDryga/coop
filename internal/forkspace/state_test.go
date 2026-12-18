@@ -302,7 +302,7 @@ func TestWorkerStateReadersRefuseWhatIsNotARecord(t *testing.T) {
 					t.Errorf("StateOwner = (%d, %v), want (0, true)", pid, held)
 				}
 				if !NeedsStop(repo, "perf") {
-					t.Error("a record Coop cannot read must keep the destructive-operation guard held")
+					t.Error("a record co:op cannot read must keep the destructive-operation guard held")
 				}
 				if _, err := ConfirmWorker(repo, "perf"); !errors.Is(err, ErrNotAStateFile) {
 					t.Errorf("ConfirmWorker = %v, want %s is %s", err, path, tc.found)

@@ -175,18 +175,18 @@ coop net setup
 coop doctor
 coop codex
 </code></pre></div>
-<p>The first setup builds Coop&#39;s Linux kernel and image, then checks filtered HTTPS access. Sign in to your
+<p>The first setup builds co:op&#39;s Linux kernel and image, then checks filtered HTTPS access. Sign in to your
 agent as usual. Each run gets a private VM. The Mac keeps the credentials and handles task
 requests. Concurrent boxes share a project cache. Each checkout has its own
-private folders. Apple stores both under <code>apple-cache</code> in Coop&#39;s local state folder.
+private folders. Apple stores both under <code>apple-cache</code> in co:op&#39;s local state folder.
 See <a href="networking.html#apple-container">Apple networking</a> for the supported rules.</p>
-<p>Docker works on both macOS and Linux. If both engines are present, Coop prefers a running
-Docker daemon. Set <code>COOP_RUNTIME=container</code> to select Apple explicitly. Coop reads the project&#39;s
+<p>Docker works on both macOS and Linux. If both engines are present, co:op prefers a running
+Docker daemon. Set <code>COOP_RUNTIME=container</code> to select Apple explicitly. co:op reads the project&#39;s
 Compose file directly on Apple Container. Run <code>coop up</code> to start the project&#39;s services.</p>
 <p>In the desktop app, choose <strong>Settings → Apple Container → Restart to apply</strong>.
-If Coop cannot find the CLI, choose <strong>Get Apple Container</strong>, install it and select it again.
+If co:op cannot find the CLI, choose <strong>Get Apple Container</strong>, install it and select it again.
 If the service is stopped, open <strong>Boxes → Start Apple Container</strong>. <strong>Default</strong> follows
-your Coop configuration, including <code>COOP_RUNTIME</code> in <code>~/.config/coop/coop.conf</code>.</p>
+your co:op configuration, including <code>COOP_RUNTIME</code> in <code>~/.config/coop/coop.conf</code>.</p>
 <p>On a Linux host with SELinux, such as Fedora or RHEL, co:op starts its containers with SELinux
 labels turned off (<code>label=disable</code>), so a box can read your project without relabeling your files.
 Capabilities, seccomp, the box&#39;s user, mounts and filesystem protection still confine it, but

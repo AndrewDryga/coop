@@ -74,7 +74,7 @@ func suiteName(dir string) string {
 	return "my-suite"
 }
 
-const scaffoldManifest = `# A custom Coop eval suite. Run it with:
+const scaffoldManifest = `# A custom co:op eval suite. Run it with:
 #   coop eval run ./suite.yaml codex --timeout 12m --dry-run
 #
 # Remove --dry-run to launch a real, paid evaluation. Each target after the suite
@@ -85,7 +85,7 @@ const scaffoldManifest = `# A custom Coop eval suite. Run it with:
 
 version: 1
 name: %s
-runner: agent            # "agent" (one headless attempt) or "loop" (the whole Coop loop)
+runner: agent            # "agent" (one headless attempt) or "loop" (the whole co:op loop)
 
 cases:
   - id: greeting
@@ -101,7 +101,7 @@ cases:
 # cases:
 #   - id: repository-evolution
 #     fixture: ./fixtures/app             # the initial repository the scenario starts from
-#     tasks: ./queues/repository-evolution # an ordinary Coop task queue template
+#     tasks: ./queues/repository-evolution # an ordinary co:op task queue template
 #     verifier: ./verifiers/repository-evolution
 #     timeout: 50m
 `
@@ -131,7 +131,7 @@ const scaffoldVerifierNote = `# Independent verifier
 
 This directory is the case's INDEPENDENT final grader. It is never mounted into the
 evaluated model's workspace — it must not appear in the candidate's files, Git history,
-images or tools. Coop runs it in a clean sandbox after the candidate has stopped.
+images or tools. co:op runs it in a clean sandbox after the candidate has stopped.
 
 ## Write one
 
@@ -161,7 +161,7 @@ build tool with its own exit codes: ` + "`make test`" + ` exits 2 on a missing t
 
 The workspace is a separate SNAPSHOT taken after the candidate exited, including
 its ` + "`.git`" + ` — so you can check whether it committed, and what. Writing into
-the workspace is fine: Coop measures the snapshot before grading and discards the
+the workspace is fine: co:op measures the snapshot before grading and discards the
 writable grading copy afterwards. Non-passing trials retain the candidate's original
 workspace, not verifier build artifacts. Files the candidate left as symlinks pointing
 outside the workspace are not carried into the grading snapshot.

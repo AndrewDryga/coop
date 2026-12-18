@@ -401,7 +401,7 @@ func TestCollectorCarriesTheSourceOfItsOwnRefusals(t *testing.T) {
 			t.Errorf("refusal %d source port = %v, want %d", i, denials[i].SourcePort, want)
 		}
 		if denials[i].Name != "" || denials[i].DestinationID != "" {
-			t.Errorf("a refusal at Coop's own listener named a destination: %+v", denials[i])
+			t.Errorf("a refusal at co:op's own listener named a destination: %+v", denials[i])
 		}
 	}
 	if denials[2].SourcePort != nil {

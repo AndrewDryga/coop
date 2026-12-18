@@ -113,7 +113,7 @@ func Create(binding Binding) (*os.Root, error) {
 		return nil, cleanup(err)
 	}
 	if err := linkNames(binding.AnchorRoot, binding.AnchorName, root, binding.MarkerName); err != nil {
-		return nil, cleanup(fmt.Errorf("link filesystem identity marker: %w (the project and Coop state must be on one filesystem with hard-link support)", err))
+		return nil, cleanup(fmt.Errorf("link filesystem identity marker: %w (the project and co:op state must be on one filesystem with hard-link support)", err))
 	}
 	createdMarker = true
 	if _, err := validateOpen(root, rootInfo, stateInfo, binding); err != nil {
@@ -363,7 +363,7 @@ func validateOpen(root *os.Root, rootInfo, stateInfo os.FileInfo, binding Bindin
 		markerOwner != uint32(os.Getuid()) || anchorOwner != uint32(os.Getuid()) ||
 		markerInfo.Mode().Perm() != 0o600 || anchorInfo.Mode().Perm() != 0o600 ||
 		!os.SameFile(markerInfo, anchorInfo) {
-		return nil, errors.New("the marker is not the file Coop made, as after a copy")
+		return nil, errors.New("the marker is not the file co:op made, as after a copy")
 	}
 	body, err := io.ReadAll(io.LimitReader(marker, maxAnchorBody+1))
 	if err != nil || !bytes.Equal(body, binding.Body) {

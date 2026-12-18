@@ -91,7 +91,7 @@ func TestProxySessionMCPStoresOnlyEditorParams(t *testing.T) {
 	if input.Len() != before || p.pending["2"] || parse(output.Bytes()).Error == nil {
 		t.Fatal("conflicting setup reached child, became pending, or failed without a response")
 	}
-	if !bytes.Contains(output.Bytes(), []byte(`"code":-32602`)) || !bytes.Contains(output.Bytes(), []byte("unique names in editor and Coop shared configuration")) {
+	if !bytes.Contains(output.Bytes(), []byte(`"code":-32602`)) || !bytes.Contains(output.Bytes(), []byte("unique names in editor and co:op shared configuration")) {
 		t.Fatalf("conflict lacks parameter classification or remedy: %s", output.Bytes())
 	}
 }

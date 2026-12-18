@@ -638,7 +638,7 @@ func TestProviderScriptedLoopRecoveryProcess(t *testing.T) {
 
 // unacceptedCompletionMarker is how coop tasks marks a done task a killed loop moved before Coop
 // accepted it.
-const unacceptedCompletionMarker = "Its loop stopped before Coop accepted it · finish it: coop loop"
+const unacceptedCompletionMarker = "Its loop stopped before co:op accepted it · finish it: coop loop"
 
 // taskExecutionIDs lists the execution records coop tasks watch --json binds to taskID.
 func taskExecutionIDs(t *testing.T, suite *directProcessSuite, taskID string) []string {

@@ -129,7 +129,7 @@ func (a *app) cmdDoctor(args []string) (int, error) {
 	a.cfg = doctorConfig(a.cfg)
 	defer func() { a.cfg = original }()
 	if err := a.rt.EnsureDaemon(); err != nil {
-		return 1, reported("Could not check the Coop box",
+		return 1, reported("Could not check the co:op box",
 			runtimeUnavailableReason(a.rt.Name),
 			fmt.Sprintf("Start %s, then run coop doctor again.", runtimeTitle(a.rt.Name)))
 	}
@@ -287,7 +287,7 @@ func reportGoneCheckoutVolumes(report *doctorReport, rtName string, gone []box.G
 			label:   project.Checkout + " has been missing for 30 days",
 			details: project.Volumes,
 			reason:  rtName + " volume rm " + strings.Join(project.Volumes, " "),
-			footer:  "Coop never removes a project's data volumes."})
+			footer:  "co:op never removes a project's data volumes."})
 	}
 }
 
@@ -339,13 +339,13 @@ func reportUnretainedNetworkRecords(report *doctorReport, root string, kinds []n
 // so those are named. The stand-in is named by its notice above the report instead, because a
 // partial bill of health must not read as a full one.
 func doctorHeader(runtimeName, image, baseImage string, usingReal bool) {
-	ui.Note("Checking the Coop box on the %s runtime", runtimeTitle(runtimeName))
+	ui.Note("Checking the co:op box on the %s runtime", runtimeTitle(runtimeName))
 	if usingReal && image != baseImage {
 		ui.Note("  Image: %s", image)
 	}
 	if !usingReal {
 		ui.Note("")
-		warnBlock("No built Coop image was found",
+		warnBlock("No built co:op image was found",
 			"Alpine is being used for the checks below.\nThe non-root user, task channel, SSH access, and settings permissions cannot be checked.",
 			"Run coop build --egress open, then coop doctor.")
 	}
@@ -432,7 +432,7 @@ func doctorProject(override string) (repo, withoutProject string, err error) {
 func (a *app) doctorReportOrphanBoxes(report *doctorReport, repo, withoutProject string) {
 	if repo == "" {
 		report.section("Running boxes").add(doctorRow{outcome: doctorNote,
-			label: "Not run in a project, so Coop did not look for its abandoned boxes", reason: withoutProject})
+			label: "Not run in a project, so co:op did not look for its abandoned boxes", reason: withoutProject})
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), orphanSweepTimeout)
@@ -458,12 +458,12 @@ func reportOrphanSurvey(report *doctorReport, rtName string, survey box.OrphanSu
 		report.section("Abandoned boxes").add(doctorRow{outcome: doctorNote,
 			label:   fmt.Sprintf("%s no running supervisor", ui.Count(len(survey.Orphans), "box has", "boxes have")),
 			details: ids,
-			footer:  "They will be cleaned up when Coop next starts work or builds an image."})
+			footer:  "They will be cleaned up when co:op next starts work or builds an image."})
 	}
 	// Coop says nothing else when it cannot name this computer: its runs' boxes simply stay.
 	if err := survey.HostError; err != nil {
 		row := doctorRow{outcome: doctorNote,
-			label:  "Coop cannot tell which boxes this computer started, so it removes none of them",
+			label:  "co:op cannot tell which boxes this computer started, so it removes none of them",
 			reason: sentence(firstLine(err))}
 		var problem *box.HostIDError
 		if errors.As(err, &problem) {
@@ -488,10 +488,10 @@ func reportOrphanSurvey(report *doctorReport, rtName string, survey box.OrphanSu
 			them = "the commands above"
 		}
 		report.section("Boxes from other computers").add(doctorRow{outcome: doctorNote,
-			label:   fmt.Sprintf("%s started by Coop on another computer or in another container", ui.Count(n, "container was", "containers were")),
+			label:   fmt.Sprintf("%s started by co:op on another computer or in another container", ui.Count(n, "container was", "containers were")),
 			details: survey.OtherHost,
 			reason:  strings.Join(commands, "\n"),
-			footer:  "Coop never removes them. If the Coop that started them no longer runs, remove them with " + them + "."})
+			footer:  "co:op never removes them. If the co:op that started them no longer runs, remove them with " + them + "."})
 	}
 }
 
@@ -535,12 +535,12 @@ func reportLeftoverRunFolders(report *doctorReport, rtName, root string, leftove
 	case n == 1:
 		report.section("Leftover run folders").add(doctorRow{outcome: doctorNote,
 			label: "1 folder was left behind by a run that stopped before cleaning up", details: unexplained,
-			footer: "Coop's daily cleanup removes it once it can prove nothing still uses it."})
+			footer: "co:op's daily cleanup removes it once it can prove nothing still uses it."})
 	case n > 1:
 		report.section("Leftover run folders").add(doctorRow{outcome: doctorNote,
 			label:   fmt.Sprintf("%d folders were left behind by runs that stopped before cleaning up", n),
 			details: leftoverRunFolderLines(root, unexplained),
-			footer:  "Coop's daily cleanup removes each one once it can prove nothing still uses it."})
+			footer:  "co:op's daily cleanup removes each one once it can prove nothing still uses it."})
 	}
 	for _, h := range holders {
 		label := "Box " + h.box
@@ -551,18 +551,18 @@ func reportLeftoverRunFolders(report *doctorReport, rtName, root string, leftove
 			label:   fmt.Sprintf("%s still uses %s", label, ui.Count(len(mounted[h]), "leftover run folder")),
 			details: leftoverRunFolderLines(root, mounted[h]),
 			reason:  rtName + " rm -f " + h.box,
-			footer:  "Coop's daily cleanup keeps a folder while a box uses it. If that box's run has stopped, remove the box with the command above, and the next cleanup removes the folder."})
+			footer:  "co:op's daily cleanup keeps a folder while a box uses it. If that box's run has stopped, remove the box with the command above, and the next cleanup removes the folder."})
 	}
 	if n := len(failed); n > 0 {
-		report.section("Run folders Coop could not remove").add(doctorRow{outcome: doctorNote,
-			label:   "Coop's daily cleanup could not remove " + ui.Count(n, "leftover run folder"),
+		report.section("Run folders co:op could not remove").add(doctorRow{outcome: doctorNote,
+			label:   "co:op's daily cleanup could not remove " + ui.Count(n, "leftover run folder"),
 			details: leftoverRunFolderLines(root, failed),
 			reason:  failure,
 			footer:  "It tries again each day. Fix what stops it, or remove the folder yourself."})
 	}
 	if n := len(unproven); n > 0 {
 		report.section("Run folders whose run may still be going").add(doctorRow{outcome: doctorNote,
-			label:   fmt.Sprintf("Coop's daily cleanup kept %s whose run may still be going", ui.Count(n, "leftover run folder")),
+			label:   fmt.Sprintf("co:op's daily cleanup kept %s whose run may still be going", ui.Count(n, "leftover run folder")),
 			details: leftoverRunFolderLines(root, unproven),
 			footer:  "It removes each one once it can prove the run has stopped."})
 	}
@@ -1256,11 +1256,11 @@ func reportSyncedSettings(report *doctorReport, home string) {
 	}
 	section := report.section("Settings folder")
 	if service == "Dropbox" && config.DropboxRules(home) {
-		section.add(doctorRow{outcome: doctorInfo, label: "Coop's settings sync through Dropbox, by the rules in its rules.dropboxignore"})
+		section.add(doctorRow{outcome: doctorInfo, label: "co:op's settings sync through Dropbox, by the rules in its rules.dropboxignore"})
 		return
 	}
 	section.add(doctorRow{outcome: doctorInfo,
-		label: fmt.Sprintf("Coop's settings and sign-ins sync through %s: %s", service, ui.SafeInline(home)),
+		label: fmt.Sprintf("co:op's settings and sign-ins sync through %s: %s", service, ui.SafeInline(home)),
 		details: []string{
 			"Of an account, only agents/<agent>/credentials/<account>/authority.json should sync;",
 			"its other files are journals and locks for one machine.",

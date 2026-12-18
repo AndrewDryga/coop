@@ -180,7 +180,7 @@ func (s *repositorySources) visibility(aliasRel, realRel string, real *shadowpat
 	_ = aliasDir.Close()
 	v.alias = alias
 	if v.Shadowed(realRel) {
-		return nil, fmt.Errorf("repository source %s is hidden by Coop's secret policy", aliasRel)
+		return nil, fmt.Errorf("repository source %s is hidden by co:op's secret policy", aliasRel)
 	}
 	return v, nil
 }
@@ -258,7 +258,7 @@ func (s *repositorySources) readFile(name string) ([]byte, error) {
 		return nil, err
 	}
 	if visibility.Shadowed(filepath.ToSlash(resolved)) {
-		return nil, fmt.Errorf("repository source %s is hidden by Coop's secret policy", name)
+		return nil, fmt.Errorf("repository source %s is hidden by co:op's secret policy", name)
 	}
 	return safefile.ReadRegular(parent, filepath.Base(resolved), maxFallbackFileBytes)
 }
@@ -284,7 +284,7 @@ type sourceCopyBudget struct {
 func copySourceTree(dst string, source *os.File, policy *sourceVisibility, skip func(string) bool) error {
 	sourceRel := filepath.FromSlash(policy.realRel)
 	if policy.Shadowed(filepath.ToSlash(sourceRel)) {
-		return fmt.Errorf("repository source %s is hidden by Coop's secret policy", filepath.ToSlash(sourceRel))
+		return fmt.Errorf("repository source %s is hidden by co:op's secret policy", filepath.ToSlash(sourceRel))
 	}
 	copySource, err := safefile.CloneDir(source)
 	if err != nil {

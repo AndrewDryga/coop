@@ -415,7 +415,7 @@ func (s forkStatus) driftLine() string {
 	case driftShallow:
 		return "Changed: its repository is shallow; coop fork merge " + s.Name + " says how to go on"
 	case driftBoundary:
-		return "Not mergeable: Coop cannot tell which of its commits your branch already has; coop fork merge " + s.Name + " says why"
+		return "Not mergeable: co:op cannot tell which of its commits your branch already has; coop fork merge " + s.Name + " says why"
 	case driftRebasing:
 		return "Rebase onto " + parentBranchWords(s.RebaseBranch) + " not finished; rebase and review: coop fork " + s.Name + " --loop"
 	case driftMerges:

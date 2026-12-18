@@ -281,7 +281,7 @@ func (a *app) checkTools(ctx context.Context, repo string, tb toolBox) *toolChec
 	}
 	// Which image the agents run is not known, so none is checked.
 	if accessErr != nil {
-		return unchecked("Coop cannot read this project's network access: " + sentence(firstLine(accessErr)))
+		return unchecked("co:op cannot read this project's network access: " + sentence(firstLine(accessErr)))
 	}
 	if err := tb.ready(ctx); err != nil {
 		return unchecked(sentence(firstLine(err)))
@@ -379,7 +379,7 @@ func isolationRefusal(err error) (string, []string) {
 	case errors.Is(err, box.ErrNetworkSetupRequired):
 		return "This host is not set up for filtered runs.", []string{"coop net setup"}
 	case errors.As(err, &required) && required.Refused:
-		return "Coop refused the last build of this project's box: " + sentence(firstLine(errors.New(required.Reason))), nil
+		return "co:op refused the last build of this project's box: " + sentence(firstLine(errors.New(required.Reason))), nil
 	case errors.As(err, &required):
 		return "This project's filtered box is not built: " + sentence(firstLine(errors.New(required.Reason))), []string{toolBuild}
 	case errors.As(err, &notBuilt):
@@ -437,7 +437,7 @@ func (v toolAdvice) fill(row *toolRowJSON) {
 	pins := v.pins[row.Name]
 	switch {
 	case v.override:
-		row.Reason = "COOP_IMAGE names this image, and Coop does not build it."
+		row.Reason = "COOP_IMAGE names this image, and co:op does not build it."
 	case v.ownsImage:
 		row.Dockerfile, row.Next = v.dockerfile, []string{v.build}
 	case len(pins) > 0:

@@ -1116,7 +1116,7 @@ func prepareForkProjection(authorityRepo, root, id string, expected ForkTaskOwne
 			restored,
 			"in progress — completion signoff interrupted",
 			"verify the accepted commit, then call tasks_complete without outcome and with no new commit",
-			"Coop accepted this task's commit, then stopped before its final review gave a verdict",
+			"co:op accepted this task's commit, then stopped before its final review gave a verdict",
 			"never amend the accepted commit; projected done is not canonical completion until exact fork landing",
 		)
 	}

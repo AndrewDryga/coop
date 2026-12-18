@@ -516,7 +516,7 @@ func composeRefusal(headline, rel string, err error, retry string) error {
 			return reported(headline, fmt.Sprintf("The temporary directory %s is inside a folder exposed to an agent.", ui.SafeInline(exposed.Dir)),
 				"Set TMPDIR to a directory outside those folders, then run "+retry+" again.")
 		}
-		return reported(headline, fmt.Sprintf("Coop's private folder %s is inside a folder exposed to an agent.", ui.SafeInline(exposed.Dir)),
+		return reported(headline, fmt.Sprintf("co:op's private folder %s is inside a folder exposed to an agent.", ui.SafeInline(exposed.Dir)),
 			"Move it out of the agent's view, then run "+retry+" again.")
 	}
 	// The Compose file is right and the host lacks what it binds: every missing source gets its own line.
@@ -611,7 +611,7 @@ func askSecretsAtTerminal(review *box.ServiceSecretReview, rel string, ask *bufi
 func reportServiceSecretApprovalFailure(err error) error {
 	if errors.Is(err, syscall.EXDEV) {
 		return reported("Could not save secret-file approval",
-			"The project and Coop's host state are on different filesystems.",
+			"The project and co:op's host state are on different filesystems.",
 			"Move the project to that filesystem, then run coop up again.",
 			"Services were not started.")
 	}
@@ -764,11 +764,11 @@ func (a *app) removeKilledRunServices(repo string) {
 		// Their filesystem helpers go under this budget, not the shorter one for stopping this file's.
 		_, recoverErr := box.RecoverFilesystemAdmissions(ctx, a.rt, repo)
 		err = errors.Join(err, recoverErr)
-		ui.Note("Removed %s whose Coop processes had stopped", ui.Count(removed, "project service container"))
+		ui.Note("Removed %s whose co:op processes had stopped", ui.Count(removed, "project service container"))
 		ui.Note("")
 	}
 	if err != nil {
-		ui.Warn("Could not remove everything stopped Coop runs left behind: %s", sentence(firstLine(err)))
+		ui.Warn("Could not remove everything stopped co:op runs left behind: %s", sentence(firstLine(err)))
 		ui.Note("")
 	}
 }

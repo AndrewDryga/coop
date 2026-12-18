@@ -3,7 +3,7 @@ name: eval-trial-isolation
 description: What isolates one coop eval trial from the next and from the grader — and why the obvious credential fix would break authentication
 subsystem: eval
 sources: [internal/cli/eval_cmd.go, internal/cli/eval_trial.go, internal/cli/eval_grade.go, internal/cli/eval_runtime_profile.go, internal/cli/eval_loop.go, internal/cli/eval_results.go, internal/loop/loop.go, internal/loop/host.go, internal/eval/compare.go, internal/eval/execute.go, internal/eval/fixtures.go, internal/eval/suite.go, internal/eval/stage.go, internal/eval/stage_copy.go, internal/eval/runtime_profile.go, internal/eval/stage_profile.go, internal/eval/workspace.go, internal/eval/snapshot.go, internal/eval/store.go, internal/eval/catalog.go, internal/eval/private_root.go, internal/runtime/runtime.go, internal/box/run.go, internal/box/mounts.go, internal/box/authority_mounts.go, internal/agent/codex.go, examples/evals/maintenance/suite.yaml, examples/evals/maintenance/qualification.sh, examples/evals/maintenance/runtime-qualification.sh, internal/agent/antigravity.go, internal/agent/antigravity_credentials.go, internal/box/native_broker.go]
-updated: 2026-12-12
+updated: 2026-12-18
 ---
 
 `coop eval` measures configurations against each other, so its whole value rests on two trials
@@ -27,7 +27,7 @@ the map, and the reasoning behind the one place the obvious fix is wrong.
   (`internal/eval/workspace.go`). Git uses a fresh HOME/XDG, so the operator's global ignore file
   cannot change that commit. An agent case without `files` starts empty, never from the suite
   directory (`internal/cli/eval_trial.go`).
-- **Host mount boundary** — those generated workspaces live under Coop's private state. Box admits
+- **Host mount boundary** — those generated workspaces live under co:op's private state. Box admits
   only the exact owner-private trial workspace for a candidate, and only its snapshot and selected
   read-only retained verifier for a credential-free grader. Sibling records, other trials and
   credentials remain fenced (`internal/box/authority_mounts.go`). Starter extraction and run
@@ -62,7 +62,7 @@ the map, and the reasoning behind the one place the obvious fix is wrong.
 - **MCP** — a trial runs with `MCPFile` cleared. Operator MCP servers are a route out of the trial and
   differ per machine, so a run using them would not be reproducible.
 - **Native web tools** — eval config clones disable ordinary search/fetch through each adapter's
-  native controls. The loop child pins the internal flag, and boxes carry it to Coop-managed fresh,
+  native controls. The loop child pins the internal flag, and boxes carry it to co:op-managed fresh,
   resumed and delegated roles. Claude, Codex and Grok honor `EvalDisableWebTools` through a client
   flag. agy has none (settings `permissions.deny` and a custom `--agent` were tried: the first does
   not stop `search_web`, the second replaces agy's system prompt), so its `search_web` routes are
@@ -74,7 +74,7 @@ the map, and the reasoning behind the one place the obvious fix is wrong.
   candidate; even harmless flags would alter a trial without appearing in its fingerprint.
 - **Loop trials** — a subprocess with a PINNED environment, not an inherited one, started in the
   trial's workspace, which names its repository (`internal/cli/eval_loop.go`). An operator's
-  `COOP_REPO` cannot point it at their own checkout: Coop no longer reads the setting, and refuses a
+  `COOP_REPO` cannot point it at their own checkout: co:op no longer reads the setting, and refuses a
   process that sets it. A small guardian pins its process-group ID until the final signal:
   a canceled loop gets cleanup time after TERM, but a surviving descendant cannot keep its output
   pipe and trial slot open indefinitely. The final group KILL occurs before releasing that ID.
@@ -221,7 +221,7 @@ also why it cannot be satisfied by a loop that moves folders without finishing a
   copy; the grader-only mount allowance follows the new retained verifier path.
 - 2026-09-25 — a real starter run reached Box but inherited the operator's private MCP bind from
   `COOP_RUN_ARGS` and returned three prelaunch errors. Traced candidate, grader and loop inheritance;
-  Eval now omits ambient runtime args on all three paths while ordinary Coop runs retain them.
+  Eval now omits ambient runtime args on all three paths while ordinary co:op runs retain them.
 - 2026-09-25 — documented the exact generated-state mount admission after real `core` runs
   failed before provider launch; the grader and candidate grants stay separate. Starter extraction
   had created 0755 roots, so creation now tightens both new and existing roots before use.

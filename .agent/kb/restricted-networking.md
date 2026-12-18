@@ -234,7 +234,7 @@ open until 2026-11-03 (owner's call, task
 says filtered too. When nothing chose the mode, `AdmissionPreview.Default` marks the capture
 (`CapturedEgress.Default`, display only) and the launch's network section opens with
 `Filtered by default. Use --egress open for unrestricted access.` On a runtime without the gateway
-that default is refused by `checkFilteredRuntime`, never downgraded to open. Coop's own boxes that
+that default is refused by `checkFilteredRuntime`, never downgraded to open. co:op's own boxes that
 run the ordinary image keep open networking unless `COOP_EGRESS` chose a mode: `coop doctor`'s
 probes and an ordinary `coop eval` trial skip admission (`doctorConfig`, `evalTrialConfig`), and a
 loop trial's child is handed the same choice as `COOP_EGRESS` (`evalCandidateEgress`, all in
@@ -298,7 +298,7 @@ else builds an image or installs tooling at launch.
 
 The locked client closure has two supply-chain arms with the same identity rule. npm clients come
 from the embedded exact package lock and registry SHA-512 integrity; a native artifact carries one
-versioned HTTPS object URL and a Coop-owned SHA-256 digest. The image downloads that object without
+versioned HTTPS object URL and a co:op-owned SHA-256 digest. The image downloads that object without
 following redirects, verifies the digest before decompression, and only then installs it. One
 physical executable may record both CLI and ACP coverage only when provider, package/artifact,
 launcher argv and environment controls are byte-for-byte identical. Codex and Claude use this
@@ -350,7 +350,7 @@ Traps:
   a separate process group, so terminal signals alone cannot clean it up. Cancellation stops the
   builder and its children, removes staged inputs, and never publishes an unfinished approval.
 - `coop net setup` also needs a signal-bound context while it builds the locked client and gateway
-  images. A bare `context.Background()` lets Coop exit on SIGTERM while Buildx continues in its
+  images. A bare `context.Background()` lets co:op exit on SIGTERM while Buildx continues in its
   separate process group; the build can fill a constrained host after the CLI is gone. Runtime
   process-group cleanup occurs only when the setup context is cancelled. A failed setup never
   publishes host qualification; leftover Docker cache may still need operator cleanup.
@@ -363,7 +363,7 @@ Traps:
   snapshot's digest in `buildPreparedFilteredProject` under the project's build lock. A rebuild never
   writes the review, so it cannot add files. The review record also lists each staged path's own
   digest (`contextDigestFiles`, `ProjectBuildReviewedFiles`; dropped above 2 MiB), only so a refusal
-  can name the changed files (`projectBuildChange`) or say that only settings or Coop's client image
+  can name the changed files (`projectBuildChange`) or say that only settings or co:op's client image
   changed; it grants nothing. A person's build warns when 100+ staged files are never copied
   (`uncopiedContextFiles`), since each still voids the approval when it changes. `filteredProjectImage` consumes only a version-2
   approval, never building on a miss. Legacy version-1 automatic-build memos are not authority. An
@@ -398,7 +398,7 @@ Traps:
 - Extra runtime arguments (`COOP_RUN_ARGS`, `coop … -- …`) are reduced to bind mounts,
   `-e KEY=VALUE` and `--label KEY=VALUE` (metadata: fleet accounting, a live test's reaping key — it
   changes neither what the box knows nor what it reaches, and `validateMountsContext` already admits it);
-  anything else is refused by name (`filteredExtraArgs` in box/filtered_mounts.go). Coop's ownership
+  anything else is refused by name (`filteredExtraArgs` in box/filtered_mounts.go). co:op's ownership
   labels take precedence if an operator uses the same key. The gateway, not the environment, is the
   boundary — and a bind that IS or CONTAINS the runtime's control surface (`/var/run`, `/run`,
   `/proc`, `/sys`, `/dev`, `/`, the bound endpoint's socket) is refused too (`runtimeControlPaths`
@@ -454,7 +454,7 @@ Traps:
   check and telemetry intake (`raw.githubusercontent.com`, `registry.npmjs.org`, `api.github.com`,
   Datadog, `ab.chatgpt.com`) are switched off box-only instead — Claude through `BoxEnv`, codex
   through the always-on `config.toml` overlay, grok through `BoxEnv` (`GROK_TELEMETRY_ENABLED=false`, which
-  also stops its `grok.com` and `api.x.ai` lookups, and `GROK_DISABLE_AUTOUPDATER=1`) — every Coop
+  also stops its `grok.com` and `api.x.ai` lookups, and `GROK_DISABLE_AUTOUPDATER=1`) — every co:op
   image also carries each client's update controls, homes mounted or not — so a hello-and-exit
   session retains no refusal, and a later deliberate request to one of those hosts is a real refusal
   nothing suppresses. Antigravity is the exception: agy has no switch for its updater (the read-only
@@ -512,7 +512,7 @@ Traps:
   listener on it (reproduced on OrbStack: plain reached a `--network host` listener, isolated refused).
   The box is unaffected (its nft protects every Docker gateway). Docker < 27.1 keeps the option without
   honoring it and 27.x knows only nat/routed, so `filteredServicesDocker` refuses below 28 by version; the final override's network must read
-  back `IsolatedGateway`. A non-isolated network an earlier Coop made is removed before the seed
+  back `IsolatedGateway`. A non-isolated network an earlier co:op made is removed before the seed
   (Docker refuses while anything is attached), because Compose's own recreate hits the trap above.
 
 [[network-gateway]] is the runtime that enforces the capture; [[network-consumers]] is how the loop,
@@ -599,7 +599,7 @@ rule in front of a wide one), since the approval takes the file whole.
   and separate approval locks against the new helpers and their happy/denial-path tests.
 - 2026-11-04 — `Store.projectIdentity` now refuses a project that has an old-format approval,
   withdrawal or execution record (networkstate/old_records.go); no old record is read.
-- 2026-11-04 — Coop's own project files left the build context, so a network rule edit keeps the
+- 2026-11-04 — co:op's own project files left the build context, so a network rule edit keeps the
   project build (task 2026-11-03-keep-a-network-rule-edit-from-asking-for-another).
 - 2026-11-03 — a one-off `--egress open` or `offline` sets the project's rules aside instead of
   refusing with `network_policy_conflict` (task
@@ -674,7 +674,7 @@ rule in front of a wide one), since the approval takes the file whole.
 - 2026-10-07 — the filtered services seed declares the existing network's subnet, so `coop up` then a
   filtered launch works and services keep their anonymous volumes; the container removal that
   7f80e02e used instead is gone (task 2026-10-07-filtered-launches-keep-services-anonymous-volume).
-- 2026-09-28 — checked both open run and filtered create option assembly: Coop ownership labels
+- 2026-09-28 — checked both open run and filtered create option assembly: co:op ownership labels
   now come after operator labels, so sweep and reap still see the box when keys collide.
 - 2026-09-28 — narrowed the open automatic-build note to the missing-image editor path after
   checking `ensureACPImage`, `BuildWith` and ordinary launch behavior.

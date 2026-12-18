@@ -1,4 +1,4 @@
-Checking the Coop box on the Docker runtime
+Checking the co:op box on the Docker runtime
 
 Protecting secrets
   Filesystem protection: kernel BPF
@@ -20,7 +20,7 @@ Protecting secrets
         clé.pem with a combining accent
 
 Host access and privileges
-  ✓ The host Coop CLI is absent
+  ✓ The host co:op CLI is absent
   ✓ The host Docker socket is absent
   ✓ The box runs as a non-root user
   ✓ Linux capabilities are removed
@@ -37,7 +37,7 @@ Task access
 
 SSH access
   ✓ The box's OpenSSH client binds each sign-in to its server (OpenSSH 9.2)
-  ✓ A box sees only the keys Coop's SSH agent allows
+  ✓ A box sees only the keys co:op's SSH agent allows
   ✓ A box cannot remove keys from your SSH agent
 
 Credentials and settings

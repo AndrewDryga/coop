@@ -1078,7 +1078,7 @@ func forkStopNext(fork, approve, build, resume, reason string) (state, failure, 
 	}
 	// box.ProjectBuildRequired for files Coop refused: the reason says what to change, on lines of its
 	// own since it quotes the files, and only then does a build go through.
-	if _, why, ok := strings.Cut(reason, " cannot start because Coop refused the last build of this project's box: "); ok && why != "" {
+	if _, why, ok := strings.Cut(reason, " cannot start because co:op refused the last build of this project's box: "); ok && why != "" {
 		return "project build refused", why, "fix", []string{build, resume}
 	}
 	if _, clause, ok := strings.Cut(reason, " cannot start because "); ok && clause != "" {

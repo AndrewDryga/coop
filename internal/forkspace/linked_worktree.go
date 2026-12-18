@@ -89,7 +89,7 @@ func (a linkedWorktreeAdmin) remove() error {
 		return err
 	}
 	if !os.SameFile(info, a.info) {
-		return fmt.Errorf("%s changed after Coop checked it, and Coop kept it; remove it with: git worktree prune", filepath.Join(a.worktrees, a.name))
+		return fmt.Errorf("%s changed after co:op checked it, and co:op kept it; remove it with: git worktree prune", filepath.Join(a.worktrees, a.name))
 	}
 	if err := root.RemoveAll(a.name); err != nil {
 		return fmt.Errorf("remove the fork's worktree entry %s: %w; remove it with: git worktree prune", filepath.Join(a.worktrees, a.name), err)

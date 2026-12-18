@@ -627,7 +627,7 @@ func markForkCandidateTerminalLocked(repo string, expected ForkCandidate, phase 
 		}
 		// Only a land transaction of Coop v10.1.2 or earlier removed the candidate pointer before
 		// its land journal. That journal is the only record of the candidate, so it is left alone.
-		return fmt.Errorf("fork %s has no candidate record, which a land interrupted by Coop v10.1.2 or earlier leaves — Coop left its land journal unchanged; finish the merge with Coop v12.1.0 (coop fork merge %s)", expected.Fork.Name, expected.Fork.Name)
+		return fmt.Errorf("fork %s has no candidate record, which a land interrupted by co:op v10.1.2 or earlier leaves — co:op left its land journal unchanged; finish the merge with co:op v12.1.0 (coop fork merge %s)", expected.Fork.Name, expected.Fork.Name)
 	}
 	manifest := *state.manifest
 	if manifest.Phase == phase {

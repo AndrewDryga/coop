@@ -8106,7 +8106,7 @@ pub fn fork_ask(shell: &Shell, cx: &mut Context<Shell>) -> Option<gpui::Stateful
     }
     let says = format!("A fork starts from the last commit of {}, so the task would run without these files:", ask.project);
     let waits = "Wait for the commit to finish.";
-    let commits = "One commit named \"Set up Coop\" with only these files, then the fork starts. No commit hook runs."; // name: the commit subject coop writes
+    let commits = "One commit named \"Set up co:op\" with only these files, then the fork starts. No commit hook runs.";
     let press = |id: &'static str, label: &'static str, primary: bool| match ask.busy {
         true => idle_button(id, label, waits),
         false => button(id, label, primary),

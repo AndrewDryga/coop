@@ -349,7 +349,7 @@ func clearWorkspaceName(repo, name string) error {
 	case info.IsDir() && WorkspaceShell(repo, name):
 		return removeShell(repo, name)
 	}
-	return fmt.Errorf("%s holds files made after the fork's folder moved away, and Coop kept them — check them, then delete them with: coop fork rm %s --force", ws, name)
+	return fmt.Errorf("%s holds files made after the fork's folder moved away, and co:op kept them — check them, then delete them with: coop fork rm %s --force", ws, name)
 }
 
 // RemoveRemainsLocked removes what is left of fork name once its workspace has left the name: a

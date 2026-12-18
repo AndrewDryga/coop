@@ -53,7 +53,7 @@ func (e *ProjectBuildRequired) Error() string {
 	}
 	reason := strings.TrimSuffix(e.Reason, ".")
 	if e.Refused {
-		return fmt.Sprintf("%s cannot start because Coop refused the last build of this project's box: %s\n\n  After you fix it, build it: %s", name, reason, e.BuildCommand())
+		return fmt.Sprintf("%s cannot start because co:op refused the last build of this project's box: %s\n\n  After you fix it, build it: %s", name, reason, e.BuildCommand())
 	}
 	return fmt.Sprintf("%s cannot start because this project's %s is not ready: %s\n\n  Review the Dockerfile and the files it copies, then build it: %s\n  The build uses ordinary networking, not the run's network restrictions.", name, e.Dockerfile, reason, e.BuildCommand())
 }
@@ -125,7 +125,7 @@ func checkFilteredProjectReadiness(ctx context.Context, docker filteredDocker, s
 			return ctx.Err()
 		}
 		if errors.Is(err, runtime.ErrDockerImageMissing) {
-			return required("Coop's current client image has not been prepared")
+			return required("co:op's current client image has not been prepared")
 		}
 		return err
 	}
@@ -699,7 +699,7 @@ func rebuildForLaunch(cfg *config.Config, rt runtime.Runtime, spec RunSpec, dfRe
 	if !spec.Quiet {
 		starting = func() {
 			ui.Heading("Project box")
-			ui.Note("  Rebuilding %s from the files you approved: Coop's image changed or the last one is gone.", ui.SafeInline(dfRel))
+			ui.Note("  Rebuilding %s from the files you approved: co:op's image changed or the last one is gone.", ui.SafeInline(dfRel))
 		}
 	}
 	stderr := networkLaunchStderr(spec)

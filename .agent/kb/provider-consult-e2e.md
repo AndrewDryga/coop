@@ -3,10 +3,10 @@ name: provider-consult-e2e
 description: Verify generated coop-consult behavior through all provider arms, fallback pairs, and a four-edge live ring
 subsystem: testing
 sources: [Makefile, internal/box/image.go, internal/consult/wrapper.go, internal/consult/instructions.go, internal/preset/contract.go, internal/agent/claude.go, internal/agent/codex.go, internal/agent/antigravity.go, internal/agent/antigravity_usage.go, internal/agent/grok.go, internal/agent/consult_shell.go, internal/consult/capture_ownership_test.go, internal/agent/role_health.go, internal/agent/testdata/login-failures/README.md, internal/preset/wrapper.go, internal/preset/wrapper_test.go, internal/loop/telemetry.go, internal/loop/iteration.go, internal/loop/streamjson_providers.go, internal/cli/scripted_consult_process_e2e_test.go, internal/cli/provider_consult_live_e2e_test.go, internal/cli/testdata/providerfixture/main.go, internal/testutil/liveprovider/contract.go, internal/testutil/liveprovider/cleanup.go, docs/agents.md, internal/loop/host.go]
-updated: 2026-12-14
+updated: 2026-12-18
 ---
 
-`make provider-scripted-e2e` is the blocking consult contract. A strict external Coop binary mounts
+`make provider-scripted-e2e` is the blocking consult contract. A strict external co:op binary mounts
 the production-generated wrapper into the fixture box, which validates its exact bytes and invokes
 only fixed semantic provider aliases. The registry-derived suite covers all four fresh/resume arms
 and all 12 ordered distinct fallback pairs. Independent whole-argv expectations cover every
@@ -64,7 +64,7 @@ Grok lead and consult decoding also retain older separate-reasoning streams: a p
 total equal to input plus output identifies inclusive output; otherwise its legacy
 reasoning addition remains. Optional malformed cost is ignored without losing a terminal
 event or valid token usage. No version guessed from the selected model name.
-Same-target calls serialize on a private lock. The Coop image uses `flock`, so the kernel releases
+Same-target calls serialize on a private lock. The co:op image uses `flock`, so the kernel releases
 ownership after an unclean exit. A custom image without `flock` uses a fail-closed `mkdir` fallback;
 after confirming no consult is active, remove its private `.lock.d` directory.
 

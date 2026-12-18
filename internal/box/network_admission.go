@@ -686,7 +686,7 @@ func checkFilteredRuntime(rt runtime.Runtime) error {
 // turn an unrelated image into the one this host set up.
 func checkFilteredSupport(cfg *config.Config) error {
 	if cfg.ImageOverride != "" {
-		return errors.New("a filtered box runs coop's own image — unset COOP_IMAGE to start one")
+		return errors.New("a filtered box runs co:op's own image — unset COOP_IMAGE to start one")
 	}
 	return nil
 }

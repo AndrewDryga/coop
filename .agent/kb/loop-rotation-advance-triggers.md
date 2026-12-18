@@ -3,13 +3,13 @@ name: loop-rotation-advance-triggers
 description: the loop rotation advances on rate limits (time-keyed, self-healing) and auth failures (sticky for the run); known-invalid credentials never become rungs
 subsystem: loop
 sources: [internal/ladder/ladder.go, internal/ladder/limit.go, internal/ladder/acp.go, internal/cli/rotation.go, internal/loop/rotation.go, internal/loop/ratelimit.go, internal/loop/loop.go, internal/loop/streamjson_providers.go, internal/acpctl/control.go, internal/agent/agent.go, internal/agent/claude.go, internal/agent/codex.go, internal/agent/grok.go, internal/agent/ratelimit.go, internal/agent/role_health.go, internal/agent/testdata/login-failures/README.md, internal/box/auth.go, internal/box/profiles.go, docs/agents.md, docs/loop.md]
-updated: 2026-12-05
+updated: 2026-12-18
 ---
 A loop's rotation starts from credential presence and then applies
 `box.ProfileCredentialReady`. A canonical record that its adapter's `NativeCredentials().Inspect`
 does not call ready is omitted before the provider launches, and so is an account
 whose grant the provider refused at an earlier renewal (its recorded refusal); ready or refreshable
-records remain eligible. Env-backed credentials retain presence behavior because Coop cannot
+records remain eligible. Env-backed credentials retain presence behavior because co:op cannot
 safely prove them dead. `coop credentials` uses the same
 predicate, so a credential it flags `Sign in again` cannot simultaneously become a rotation rung,
 and an empty ladder's repair advice classifies its accounts with the same `box.ProfileSignIn`.
@@ -40,7 +40,7 @@ burns the whole retry budget on a rung no retry can fix. That is exactly how an 
 then-current signals) killed a 133-task overnight run while a signed-in second account sat idle in
 the same rotation. When a provider's auth wording changes, the signal list is the thing to update —
 from evidence: `internal/agent/testdata/login-failures/` holds each pinned client's real refusal (no
-login, a rejected key) in the structured mode Coop runs it, and `TestPinnedClientsRefusedLoginsAreAuthenticationFailures`
+login, a rejected key) in the structured mode co:op runs it, and `TestPinnedClientsRefusedLoginsAreAuthenticationFailures`
 replays them through the real decoders. On 2026-09-19 three of four clients' refusals fell through
 (for example claude "Not logged in · Please run /login" and codex "unexpected status 401
 Unauthorized: …"). Antigravity's rejected key is `antigravity-rejected-key` in the same testdata. The role wrappers read the same signals (see

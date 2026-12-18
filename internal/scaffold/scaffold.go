@@ -121,24 +121,24 @@ func Init(repo, stack string, gateLangs, agentDirs []string, services ...string)
 		// A file that lacks the sections is said once, on the first init: an addition made in
 		// this run, or the file init wrote, says nothing. A section another Coop version added
 		// is said on every init until it is updated, since no other run reports it.
-		lacks := "It already existed, so it lacks Coop's instructions for agents: the task queue and one commit per task."
+		lacks := "It already existed, so it lacks co:op's instructions for agents: the task queue and one commit per task."
 		switch p := ProposeInstructions(repo); {
 		case p.Replaces != "":
 			s.notices = append(s.notices, Notice{
-				Headline: "Coop kept your AGENTS.md",
-				Reason:   "Its Coop instructions section was added by another Coop version, and this version's text differs.",
+				Headline: "co:op kept your AGENTS.md",
+				Reason:   "Its co:op instructions section was added by another co:op version, and this version's text differs.",
 				Action:   "To see the changed lines and update the section, run coop init --add-instructions.",
 			})
 		case !ownInstructions:
 		case p.Add:
 			s.notices = append(s.notices, Notice{
-				Headline: "Coop kept your AGENTS.md",
+				Headline: "co:op kept your AGENTS.md",
 				Reason:   lacks,
 				Action:   "To see them and add them below your own text, run coop init --add-instructions.",
 			})
 		case p.Reason != "":
 			s.notices = append(s.notices, Notice{
-				Headline: "Coop kept your AGENTS.md",
+				Headline: "co:op kept your AGENTS.md",
 				Reason:   lacks + " " + p.Reason,
 				Action:   "To see the text to add yourself, run coop init --add-instructions.",
 			})
@@ -590,14 +590,14 @@ func (s *scaffolder) installGitHooks(langs, agentDirs []string) error {
 		// user can finish the composition. Everything else it did is routine and stays silent.
 		if prepareExists && !prepareIsStock {
 			s.notices = append(s.notices, Notice{
-				Headline: "Coop kept your prepare-commit-msg hook",
+				Headline: "co:op kept your prepare-commit-msg hook",
 				Reason:   ".githooks/prepare-commit-msg already contains a custom hook.",
 				Action:   "Chain $HOME/.coop-git-hooks/prepare-commit-msg from it for box attribution.",
 			})
 		}
 	default:
 		s.notices = append(s.notices, Notice{
-			Headline: "Coop kept your Git hooks",
+			Headline: "co:op kept your Git hooks",
 			Reason:   "core.hooksPath points to " + current + ".",
 			Action:   "Add or chain .githooks/pre-commit and .githooks/prepare-commit-msg there.",
 		})

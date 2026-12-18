@@ -138,7 +138,7 @@ func TestBaseImageSkew(t *testing.T) {
 	cfg := &config.Config{BoxHome: t.TempDir()}
 	const img = "coop-box"
 
-	// No stamp (image built by an older coop, or elsewhere) → never a skew guess.
+	// No stamp (image built by an older co:op, or elsewhere) → never a skew guess.
 	if by, skewed := BaseImageSkew(cfg, img); skewed {
 		t.Fatalf("unstamped image must not report skew (builtBy=%q)", by)
 	}
@@ -204,7 +204,7 @@ func TestImageBuildAgeAndNudges(t *testing.T) {
 		t.Fatal(err)
 	}
 	n = StalenessNudges(cfg, repo, img)
-	if len(n) != 2 || !strings.Contains(n[0], "built by coop v2.0.0") {
+	if len(n) != 2 || !strings.Contains(n[0], "built by co:op v2.0.0") {
 		t.Fatalf("skewed + old: want skew then age, got %v", n)
 	}
 
@@ -255,7 +255,7 @@ func TestEarlierManagedBaseFindsTheLatestCoopBuiltBase(t *testing.T) {
 	}
 	stamp("mybase:1", "v9.9.9", 0)
 	if _, ok := EarlierManagedBase(cfg); ok {
-		t.Fatal("an operator's base counted as Coop's")
+		t.Fatal("an operator's base counted as co:op's")
 	}
 	stamp(ManagedBaseRepository, "v9.0.0-100-gaaaaaaa", 2*time.Hour)
 	stamp(managedBaseImage(strings.Repeat("d", 64)), "v9.0.0-226-g87e5d13", time.Hour)

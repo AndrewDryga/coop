@@ -112,7 +112,7 @@ func classify(status, relPath string, includeCI bool) (reason string, automatic 
 		case base == "dockerfile" || strings.HasPrefix(base, "dockerfile."):
 			return dockerfileReason, true
 		case base == "project.yaml" || base == "loop.yaml":
-			return "Changes Coop settings used on your machine.", true
+			return "Changes co:op settings used on your machine.", true
 		}
 	case hasSegment(p, ".vscode") && (base == "tasks.json" || base == "launch.json" || base == "settings.json"):
 		return "Can run commands in your VS Code session.", true

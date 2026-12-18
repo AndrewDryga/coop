@@ -13,9 +13,9 @@ import (
 func TestACPNotifyRidesTheNextSessionUpdateOnce(t *testing.T) {
 	c := newTestControl(t)
 	c.Notify("an older notice")
-	c.Notify("Coop could not apply the newly approved network rules.")
+	c.Notify("co:op could not apply the newly approved network rules.")
 	c.Notify("an older notice")
-	if out := toEd(c, []byte(`{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}`+"\n")); bytes.Contains(out, []byte("Coop could not")) {
+	if out := toEd(c, []byte(`{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}`+"\n")); bytes.Contains(out, []byte("co:op could not")) {
 		t.Fatalf("a notice rode a line that names no session: %s", out)
 	}
 	chunk := []byte(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"S","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"hello"}}}}` + "\n")
@@ -40,10 +40,10 @@ func TestACPNotifyRidesTheNextSessionUpdateOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	if notice.Method != "session/update" || notice.Params.SessionID != "S" || notice.Params.Update.SessionUpdate != "agent_message_chunk" ||
-		notice.Params.Update.Content.Text != "\n\nCoop could not apply the newly approved network rules.\n\nan older notice\n\n" {
+		notice.Params.Update.Content.Text != "\n\nco:op could not apply the newly approved network rules.\n\nan older notice\n\n" {
 		t.Fatalf("the notices are not each queued text once, in the order they last happened, in the update's session: %s", lines[0])
 	}
-	if again := toEd(c, chunk); bytes.Count(again, []byte("\n")) != 1 || bytes.Contains(again, []byte("Coop could not")) {
+	if again := toEd(c, chunk); bytes.Count(again, []byte("\n")) != 1 || bytes.Contains(again, []byte("co:op could not")) {
 		t.Fatalf("a notice was shown twice: %s", again)
 	}
 }

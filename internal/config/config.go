@@ -16,6 +16,8 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+
+	"github.com/AndrewDryga/coop/internal/prose"
 )
 
 // Config is the fully-resolved settings for one invocation. It is computed once
@@ -1205,7 +1207,7 @@ func settingsError(path string, line int, problem, action string) error {
 	if line > 0 {
 		where = fmt.Sprintf("%s:%d", path, line)
 	}
-	return &Failure{Headline: "Could not load Coop settings", Where: where, Problem: problem, Action: action}
+	return &Failure{Headline: "Could not load co:op settings", Where: where, Problem: problem, Action: action}
 }
 
 func mainConfFileError(path string, explicit bool, err error) error {
@@ -1232,7 +1234,7 @@ func fileReason(err error) string {
 	if msg == "" {
 		return "It could not be read."
 	}
-	msg = strings.ToUpper(msg[:1]) + msg[1:]
+	msg = prose.Start(msg)
 	if !strings.HasSuffix(msg, ".") {
 		msg += "."
 	}
@@ -1245,7 +1247,7 @@ func fileReason(err error) string {
 // A real setting that this file cannot hold says where it goes instead.
 func validateMainConfigKey(key string) (problem, action string) {
 	if _, retired := retiredMainConfigKeys[key]; retired {
-		return fmt.Sprintf("Setting %q was retired.", key), "Delete this line — Coop no longer reads it."
+		return fmt.Sprintf("Setting %q was retired.", key), "Delete this line — co:op no longer reads it."
 	}
 	if _, ok := environmentOnlyKeys[key]; ok {
 		return key + " can only be set in the environment, not in coop.conf.", "Delete this line, and set it in the environment instead."
@@ -1539,7 +1541,7 @@ func SyncService(path string) string {
 
 // settingsGitignore keeps a settings folder that lives in a dotfiles repository to the files meant to
 // be shared. Accounts, tokens (agents/env), history and per-machine records never reach Git.
-const settingsGitignore = `# Written by Coop if missing; edit it freely. Only shared settings reach Git.
+const settingsGitignore = `# Written by co:op if missing; edit it freely. Only shared settings reach Git.
 *
 !.gitignore
 !coop.conf

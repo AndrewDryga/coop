@@ -72,7 +72,7 @@ type server struct {
 // (developers.openai.com/codex/config-reference: the update check "set to false only when updates
 // are centrally managed", the metrics exporter otherwise defaulting to statsig). Leading, because
 // a bare top-level key has to precede every table header; dotted, so one block covers all three.
-const CodexManagedDefaults = `# Coop box defaults: a managed client neither self-updates nor exports analytics or telemetry.
+const CodexManagedDefaults = `# co:op box defaults: a managed client neither self-updates nor exports analytics or telemetry.
 check_for_update_on_startup = false
 analytics.enabled = false
 otel.exporter = "none"
@@ -806,11 +806,11 @@ func topLevelLineOf(s string, keys []string) bool {
 }
 
 func unsupportedNativeMCP(path string) error {
-	return fmt.Errorf("native MCP config %s uses an mcp_servers form Coop cannot safely remove — move those servers to the active shared MCP file (COOP_MCP_FILE) and remove the native declaration", path)
+	return fmt.Errorf("native MCP config %s uses an mcp_servers form co:op cannot safely remove — move those servers to the active shared MCP file (COOP_MCP_FILE) and remove the native declaration", path)
 }
 
 func unsupportedManagedKey(path, key string) error {
-	return fmt.Errorf("native codex config %s sets %s in a form Coop cannot safely replace — a Coop box sets its own update, analytics and telemetry values; spell it as a bare key or [table] on the host, or remove it", path, key)
+	return fmt.Errorf("native codex config %s sets %s in a form co:op cannot safely replace — a co:op box sets its own update, analytics and telemetry values; spell it as a bare key or [table] on the host, or remove it", path, key)
 }
 
 func tomlSemanticEqual(a, b any) bool {
@@ -889,7 +889,7 @@ func ReadValidatedSnapshot(path string) ([]byte, bool, error) {
 		}
 		for _, reference := range references {
 			if strings.HasPrefix(reference, BrokerTokenPrefix) {
-				return nil, false, fmt.Errorf("MCP server %q refers to %s, but Coop reserves the %s prefix", name, reference, BrokerTokenPrefix)
+				return nil, false, fmt.Errorf("MCP server %q refers to %s, but co:op reserves the %s prefix", name, reference, BrokerTokenPrefix)
 			}
 		}
 	}

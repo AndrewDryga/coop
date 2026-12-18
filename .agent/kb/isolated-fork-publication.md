@@ -3,7 +3,7 @@ name: isolated-fork-publication
 description: optional independent execution, exact private review, semantic parent preconditions and durable forward-only publication
 subsystem: forkspace
 sources: [internal/cli/fork_isolated.go, internal/forkspace/generation.go, internal/forkspace/state.go, internal/forkspace/isolated.go, internal/forkspace/isolated_admission_test.go, internal/forkspace/gitobserve.go, internal/forkspace/gitview_config.go, internal/forkspace/independent_tree.go, internal/forkspace/lfs.go, internal/forkspace/lfs_storage.go, internal/box/isolated_launch.go, internal/box/isolated_services.go, internal/forkctl/isolated_candidate.go, internal/forkctl/isolated_parent.go, internal/forkctl/isolated_land.go, internal/forkctl/isolated_commands.go, internal/forkctl/isolated_dirty.go, internal/forkctl/testhelpers_test.go, internal/forkspace/create.go, internal/ui/usage.go]
-updated: 2026-11-27
+updated: 2026-12-18
 ---
 
 `--isolated` is opt-in; ordinary shared-write behavior stays trusted collaboration. Host-private
@@ -22,7 +22,7 @@ Execution owns objects, initialized unchanged submodules and verified offline LF
 Creation drops the clone's `remote.origin` section (it named the parent checkout), keeping the
 `origin/*` refs as the parent's branches at creation, which `origin/HEAD` readers
 (`WorkspaceChanges`, `SetWorkspaceBase`) need; submodule copies drop the whole remote. A fork made
-before 2026-11-19 keeps the section: no Coop path reads or fetches it, and the box can write its own
+before 2026-11-19 keeps the section: no co:op path reads or fetches it, and the box can write its own
 config anyway, so the boundary is that the parent is never mounted, not the config.
 Parent checkout/admin/common paths cannot enter through aliases, shared inodes, volume backing
 paths or services. Operator/service binds and existing volumes require inspectable contents: a daemon-only

@@ -313,7 +313,7 @@ func (r *ResolvedUse) find(ctx context.Context, consumer string, known []string)
 		return nil
 	case len(matches) > 1:
 		return &ui.UsageError{ExitCode: 1,
-			Headline: fmt.Sprintf("uses.%s: Coop knows %d checkouts of %s", r.Name, len(matches), r.Repo),
+			Headline: fmt.Sprintf("uses.%s: co:op knows %d checkouts of %s", r.Name, len(matches), r.Repo),
 			Choices:  matches,
 			Rows:     [][2]string{{"Choose one:", "coop uses set " + r.Name + " <folder>"}}}
 	case r.Optional:
@@ -532,7 +532,7 @@ func (r UsesReview) Approve() error {
 func UsesNotApproved() error {
 	return &ui.UsageError{ExitCode: 1,
 		Headline: "This project's uses: dependencies have not been approved",
-		Cause:    "Coop starts them and passes their values only after you review them.",
+		Cause:    "co:op starts them and passes their values only after you review them.",
 		Rows:     [][2]string{{"Review them:", "coop approve"}, {"See them:", "coop uses"}}}
 }
 

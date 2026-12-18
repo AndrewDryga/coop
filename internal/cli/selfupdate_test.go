@@ -633,7 +633,7 @@ func TestSelfUpdateKeepsHomebrewsCoop(t *testing.T) {
 			t.Fatalf("started as %s: result=%+v err=%v, want the Homebrew outcome naming coop", started, result, err)
 		}
 		report := captureStderr(t, func() { reportSelfUpdate(result) })
-		if want := "Coop v2.7.2 was installed by Homebrew.\nRun brew upgrade coop to update Coop.\n"; !strings.HasPrefix(report, want) {
+		if want := "co:op v2.7.2 was installed by Homebrew.\nRun brew upgrade coop to update co:op.\n"; !strings.HasPrefix(report, want) {
 			t.Errorf("report = %q, want it to start with %q", report, want)
 		}
 	}

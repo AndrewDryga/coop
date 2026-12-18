@@ -55,7 +55,7 @@ func TestOperatorLabelsCannotReplaceCoopTrackingLabels(t *testing.T) {
 		}
 	}
 	if labels[LabelKey] != LabelBox || labels[LabelRun] != spec.RunID {
-		t.Errorf("Coop tracking labels were replaced by operator extras: %v", labels)
+		t.Errorf("co:op tracking labels were replaced by operator extras: %v", labels)
 	}
 }
 

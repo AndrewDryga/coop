@@ -4,7 +4,7 @@ description: "every rotation and fallback surface uses the same target grammar; 
 scope: architecture
 sources: [internal/agent/target.go, internal/cli/target.go, internal/cli/rotation.go, internal/cli/presetflag.go, internal/config/config.go, internal/preset/preset.go, internal/loopcfg/loopcfg.go, internal/sessionsvc/job.go, internal/workerproto/job.go]
 check: "none"
-updated: 2026-09-27
+updated: 2026-12-18
 ---
 
 # Use targets as the one rotation and fallback grammar
@@ -25,9 +25,9 @@ list, or surface-specific target shape.
   target-or-preset ladders; `between.agent`, `signoff.agent`, and `verify.agent` select target
   ladders for their review passes. Preflight intentionally uses the work rotation and has no
   separate `agent:` field.
-- Coop's launch grammar is positional (`coop claude:opus@work`), not Coop-level `--model` or
+- co:op's launch grammar is positional (`coop claude:opus@work`), not co:op-level `--model` or
   `--credential` flags. Provider adapters may still emit their provider CLI's native model flag;
-  that is an implementation detail, not another Coop grammar.
+  that is an implementation detail, not another co:op grammar.
 - There is no persistent rotation pool. On rotating surfaces, a bare target expresses “all
   runnable accounts,” and ladder order expresses fallback.
 

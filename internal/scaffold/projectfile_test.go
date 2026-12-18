@@ -183,7 +183,7 @@ func TestRegisterSubprojectsEditsInPlace(t *testing.T) {
 			t.Errorf("placeholder left behind next to the real block:\n%s", out)
 		}
 		// The rest of the commented template must survive a surgical edit.
-		for _, keep := range []string{"# Coop project settings.", "#   ports: [5173]", "# gate:", "# gate_sources:"} {
+		for _, keep := range []string{"# co:op project settings.", "#   ports: [5173]", "# gate:", "# gate_sources:"} {
 			if !strings.Contains(out, keep) {
 				t.Errorf("edit destroyed %q — project.yaml documents every key:\n%s", keep, out)
 			}
@@ -523,23 +523,23 @@ func TestInPlaceEditsRefuseHiddenFiles(t *testing.T) {
 		want  string            // the refusal
 	}{
 		{"compose at a secret name", map[string]string{"config/database.yml": secret}, nil, "config/database.yml",
-			"coop will not edit config/database.yml because it is hidden from the box"},
+			"co:op will not edit config/database.yml because it is hidden from the box"},
 		{"compose hidden by .coopignore", hiddenByRule, nil, "config/prod.yml",
-			"coop will not edit config/prod.yml because it is hidden from the box"},
+			"co:op will not edit config/prod.yml because it is hidden from the box"},
 		{"compose through a link to a .coopignore-hidden file", hiddenByRule, map[string]string{"deploy": "config"}, "deploy/prod.yml",
-			"coop will not edit deploy/prod.yml because it leads to config/prod.yml, which is hidden from the box"},
+			"co:op will not edit deploy/prod.yml because it leads to config/prod.yml, which is hidden from the box"},
 		{"compose hidden by a nested .coopignore", hiddenNested, nil, "config/prod.yml",
-			"coop will not edit config/prod.yml because it is hidden from the box"},
+			"co:op will not edit config/prod.yml because it is hidden from the box"},
 		{"compose through a link to a file a nested .coopignore hides", hiddenNested, map[string]string{"deploy": "config"}, "deploy/prod.yml",
-			"coop will not edit deploy/prod.yml because it leads to config/prod.yml, which is hidden from the box"},
+			"co:op will not edit deploy/prod.yml because it leads to config/prod.yml, which is hidden from the box"},
 		{"compose not created at a hidden path", map[string]string{".coopignore": "config/*.yml\n", "config/app.json": "{}\n"}, nil, "config/prod.yml",
-			"coop will not edit config/prod.yml because it is hidden from the box"},
+			"co:op will not edit config/prod.yml because it is hidden from the box"},
 		{"project.yaml hidden by .coopignore", map[string]string{".coopignore": ".agent/project.yaml\n", ".agent/project.yaml": "subprojects:\n  - portal\n"}, nil, project.File,
-			"coop will not edit .agent/project.yaml because it is hidden from the box"},
+			"co:op will not edit .agent/project.yaml because it is hidden from the box"},
 		{"project.yaml through .agent linked into a secret folder", map[string]string{"secrets/project.yaml": "subprojects:\n  - portal\n"}, map[string]string{".agent": "secrets"}, project.File,
-			"coop will not edit .agent/project.yaml because it leads to secrets/project.yaml, which is hidden from the box"},
+			"co:op will not edit .agent/project.yaml because it leads to secrets/project.yaml, which is hidden from the box"},
 		{".gitignore hidden by .coopignore", map[string]string{".coopignore": ".gitignore\n", ".gitignore": "node_modules/\n"}, nil, ".gitignore",
-			"coop will not edit .gitignore because it is hidden from the box"},
+			"co:op will not edit .gitignore because it is hidden from the box"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			repo := t.TempDir()
@@ -660,7 +660,7 @@ func TestInPlaceEditsRefuseAFileOverOneMiB(t *testing.T) {
 }
 
 // The rules come from every .coopignore on the way to the file, and coop reads only a regular file
-// of at most 1 MiB. Any other .coopignore stops the edit, since coop cannot tell what it hides, and
+// of at most 1 MiB. Any other .coopignore stops the edit, since co:op cannot tell what it hides, and
 // the refusal names that .coopignore and why, not the file being edited, as the box's own refusal
 // of the same file does.
 func TestInPlaceEditsRefuseAnUnreadableCoopignore(t *testing.T) {
@@ -668,27 +668,27 @@ func TestInPlaceEditsRefuseAnUnreadableCoopignore(t *testing.T) {
 		name, at, want string
 		plant          func(t *testing.T, path string)
 	}{
-		{"a link", ".coopignore", "coop cannot tell what .coopignore hides, because it is a link", func(t *testing.T, path string) {
+		{"a link", ".coopignore", "co:op cannot tell what .coopignore hides, because it is a link", func(t *testing.T, path string) {
 			// Followed, the link's rules would hide the Compose file and give a different refusal.
 			writeComposeFixture(t, filepath.Join(filepath.Dir(path), "rules"), "config/compose.yml\n")
 			if err := os.Symlink("rules", path); err != nil {
 				t.Fatal(err)
 			}
 		}},
-		{"a folder", "config/.coopignore", "coop cannot tell what config/.coopignore hides, because it is a folder", func(t *testing.T, path string) {
+		{"a folder", "config/.coopignore", "co:op cannot tell what config/.coopignore hides, because it is a folder", func(t *testing.T, path string) {
 			if err := os.Mkdir(path, 0o755); err != nil {
 				t.Fatal(err)
 			}
 		}},
-		{"a FIFO", "config/.coopignore", "coop cannot tell what config/.coopignore hides, because it is not a regular file", func(t *testing.T, path string) {
+		{"a FIFO", "config/.coopignore", "co:op cannot tell what config/.coopignore hides, because it is not a regular file", func(t *testing.T, path string) {
 			if err := syscall.Mkfifo(path, 0o600); err != nil {
 				t.Fatal(err)
 			}
 		}},
-		{"a file over 1 MiB", ".coopignore", "coop cannot tell what .coopignore hides, because it is larger than 1 MiB", func(t *testing.T, path string) {
+		{"a file over 1 MiB", ".coopignore", "co:op cannot tell what .coopignore hides, because it is larger than 1 MiB", func(t *testing.T, path string) {
 			writeComposeFixture(t, path, strings.Repeat("# padding\n", 1<<20/10+1))
 		}},
-		{"a file without read permission", "config/.coopignore", "coop cannot tell what config/.coopignore hides, because it cannot be read: permission denied", func(t *testing.T, path string) {
+		{"a file without read permission", "config/.coopignore", "co:op cannot tell what config/.coopignore hides, because it cannot be read: permission denied", func(t *testing.T, path string) {
 			if os.Geteuid() == 0 {
 				t.Skip("root reads a file without read permission")
 			}
@@ -791,7 +791,7 @@ func TestInPlaceEditsJudgeStoredNames(t *testing.T) {
 			before := repoTree(t, repo)
 			_, err := AddComposeServices(repo, edit, []string{"postgres"})
 			if statErr == nil {
-				want := "coop will not edit " + edit + " because it leads to config/prod.yml, which is hidden from the box"
+				want := "co:op will not edit " + edit + " because it leads to config/prod.yml, which is hidden from the box"
 				if !errors.As(err, new(HiddenFile)) || err.Error() != want {
 					t.Fatalf("edit = %v, want %q", err, want)
 				}

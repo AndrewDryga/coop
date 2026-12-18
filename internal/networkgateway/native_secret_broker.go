@@ -491,7 +491,7 @@ func (b *secretBroker) serveSecret(w http.ResponseWriter, request *http.Request)
 			}
 			if safeReason(err) == "secret_broker_encoding_refused" {
 				b.record(host, "secret_broker_encoding_refused", request)
-				http.Error(w, "coop: "+host+" sent a compressed response Coop cannot check for the secret", http.StatusBadGateway)
+				http.Error(w, "coop: "+host+" sent a compressed response co:op cannot check for the secret", http.StatusBadGateway)
 				return
 			}
 			b.record(host, "secret_broker_upstream_unavailable", request)

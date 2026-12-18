@@ -293,7 +293,7 @@ func composeSnapshot(workspace, file string, data []byte, inspect bool) ([]byte,
 			declared = map[string]any{}
 		}
 		if _, taken := declared[serviceWorkspaceVolume]; taken {
-			return nil, fmt.Errorf("the volume name %q is Coop's own", serviceWorkspaceVolume)
+			return nil, fmt.Errorf("the volume name %q is co:op's own", serviceWorkspaceVolume)
 		}
 		declared[serviceWorkspaceVolume] = map[string]any{"driver": "local", "driver_opts": map[string]any{"type": "none", "o": "bind", "device": composeLiteral(root)}}
 		doc["volumes"] = declared

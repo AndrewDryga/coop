@@ -454,7 +454,7 @@ func resolveGitDirs(workTree string, checkStores bool) (gitDir, commonDir string
 	if root != abs {
 		if home, above := shadowpath.HomeOrAbove(root); above {
 			return "", "", fmt.Errorf("%s has no .git of its own, and the nearest Git repository above it is %s, "+
-				"at your home folder %s or above it, where Coop does not run git for a folder inside it; "+
+				"at your home folder %s or above it, where co:op does not run git for a folder inside it; "+
 				"restore the folder's .git, or run git init in it", workTree, root, home)
 		}
 	}
@@ -511,7 +511,7 @@ func resolveGitDirs(workTree string, checkStores bool) (gitDir, commonDir string
 // every file in .git, and a reset or review through such a pointer would carry another
 // repository's files into the box.
 func redirectError(file, target, fix string) error {
-	return fmt.Errorf("%s points Git at %s, outside this repository. Coop's Git does not follow pointers a box "+
+	return fmt.Errorf("%s points Git at %s, outside this repository. co:op's Git does not follow pointers a box "+
 		"could have written there. %s", file, target, fix)
 }
 

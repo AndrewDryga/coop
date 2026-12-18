@@ -306,7 +306,7 @@ func DiscardForkTaskStateLocked(repo string, identity forkspace.Identity) error 
 			return errors.Join(problems...)
 		}
 		if len(unionForkAssignmentIndexes(intent.Assignments, indexes)) != len(intent.Assignments) {
-			return fmt.Errorf("fork %s holds an assignment its interrupted discard did not journal, which Coop v12.1.0 and earlier allowed — Coop left everything unchanged; finish the discard with Coop v12.1.0 (coop fork rm %s --force)", identity.Name, identity.Name)
+			return fmt.Errorf("fork %s holds an assignment its interrupted discard did not journal, which co:op v12.1.0 and earlier allowed — co:op left everything unchanged; finish the discard with co:op v12.1.0 (coop fork rm %s --force)", identity.Name, identity.Name)
 		}
 	}
 	if err := discardForkProposalsLocked(repo, identity); err != nil {
@@ -407,7 +407,7 @@ func untickDiscardedWork(taskDir, fork string) error {
 	if len(unticked) == 0 {
 		return nil
 	}
-	note := fmt.Sprintf("%s%s: its work for this task went with it, so Coop unticked %s: %s. Tick again any whose work is already on your branch.",
+	note := fmt.Sprintf("%s%s: its work for this task went with it, so co:op unticked %s: %s. Tick again any whose work is already on your branch.",
 		discardedWith, fork, ui.Count(len(unticked), "subtask"), strings.Join(unticked, "; "))
 	if err := appendTaskLogNoteIn(root, note); err != nil {
 		return err

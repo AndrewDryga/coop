@@ -100,7 +100,7 @@ func TestFirstNetworkApprovalCanCancelWhileWaitingForSandboxMounts(t *testing.T)
 // and an approval that does not wait says nothing.
 func TestApprovalSaysWhenItWaitsForABox(t *testing.T) {
 	noticeLaunchWaitAfter(t, 20*time.Millisecond)
-	const said = "Waiting for another Coop command in this project."
+	const said = "Waiting for another co:op command in this project."
 	cfg, repo, _ := postureFixture(t, requestFixtureYAML)
 	shared, err := forkspace.LockServiceLaunch(context.Background(), repo, false)
 	if err != nil {

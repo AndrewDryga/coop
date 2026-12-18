@@ -174,7 +174,7 @@ func fleetInputPathPolicy(source string) func(string) error {
 			return err
 		}
 		if h {
-			return fmt.Errorf("workspace input %q is hidden by Coop's file policy", path)
+			return fmt.Errorf("workspace input %q is hidden by co:op's file policy", path)
 		}
 		return nil
 	}

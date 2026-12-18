@@ -192,7 +192,7 @@ func readUsesNetwork(n runtime.DockerNetwork, labels map[string]string) (usesNet
 	if n.Driver != "bridge" || n.IPv6 || !n.Internal || !n.IsolatedGateway || len(n.Subnets) != 1 || n.Subnets[0].Bits() > 29 ||
 		!slices.Equal(n.IPRanges, []netip.Prefix{usesIPRange(n.Subnets[0])}) ||
 		n.Labels[labelUsesConsumer] != labels[labelUsesConsumer] || n.Labels[labelUsesProducer] != labels[labelUsesProducer] {
-		return usesNetwork{}, fmt.Errorf("network %s is not one Coop made for uses:; remove it with docker network rm %s", n.Name, n.Name)
+		return usesNetwork{}, fmt.Errorf("network %s is not one co:op made for uses:; remove it with docker network rm %s", n.Name, n.Name)
 	}
 	return usesNetwork{name: n.Name, subnet: n.Subnets[0]}, nil
 }
@@ -285,7 +285,7 @@ func planUsesLinks(ctx context.Context, d usesDocker, env UsesEnvironment, produ
 			case links.own.answering && own.filtered:
 				ui.Warn("serve: this project's dev server answers on this computer, but this filtered box can't reach it: only a dev server that runs filtered serves filtered boxes")
 			case links.own.answering:
-				ui.Warn("serve: this project's dev server answers on this computer, but this box can't reach it. If an older Coop started it, restart it once: coop up --serve")
+				ui.Warn("serve: this project's dev server answers on this computer, but this box can't reach it. If an older co:op started it, restart it once: coop up --serve")
 			}
 		}
 	}

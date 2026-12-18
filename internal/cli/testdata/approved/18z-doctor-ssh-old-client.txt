@@ -1,4 +1,4 @@
-Checking the Coop box on the Docker runtime
+Checking the co:op box on the Docker runtime
 
 Protecting secrets
   Filesystem protection: mounts
@@ -16,7 +16,7 @@ Protecting secrets
   ✓ The test secret cannot be read
 
 Host access and privileges
-  ✓ The host Coop CLI is absent
+  ✓ The host co:op CLI is absent
   ✓ The host Docker socket is absent
   ✓ The box runs as a non-root user
   ✓ Linux capabilities are removed
@@ -34,11 +34,11 @@ Task access
 SSH access
   ✗ The box's OpenSSH client is older than 8.9 (OpenSSH 8.4)
 
-        It does not bind a sign-in to its server, so Coop refuses every sign-in it asks for.
+        It does not bind a sign-in to its server, so co:op refuses every sign-in it asks for.
 
     Run coop build, then coop doctor.
 
-  ✓ A box sees only the keys Coop's SSH agent allows
+  ✓ A box sees only the keys co:op's SSH agent allows
   ✓ A box cannot remove keys from your SSH agent
   ⚠ Your SSH agent does not hold the key approved for github.com
     SHA256:gone

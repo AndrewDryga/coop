@@ -195,7 +195,7 @@ func TestInitPlanRefusesToPinThroughALinkedToolVersions(t *testing.T) {
 	projectGit(t, repo, "commit", "-qm", "Start")
 	want := initNoticeJSON{
 		Headline: "Agents cannot build Go in this project's box",
-		Reason:   "The box has no Go toolchain, and .tool-versions is a link, which Coop does not write through.",
+		Reason:   "The box has no Go toolchain, and .tool-versions is a link, which co:op does not write through.",
 		Action:   "Add `golang 1.26.5` to the file .tool-versions links to, then set the project up again.",
 	}
 	var pinned initPlanJSON

@@ -1873,7 +1873,7 @@ func TestForkMergeRefusesAForkItsPolicyScanCannotRead(t *testing.T) {
 	c := &Control{cfg: &config.Config{RepoOverride: repo, ConfigDir: t.TempDir()}}
 	var code int
 	stderr := captureStderr(t, func() { code, err = c.ForkMerge([]string{"orphan", "--yes"}) })
-	if code == 0 || !strings.Contains(stderr+fmt.Sprint(err), "Coop could not check the fork's changes against the merge policy") {
+	if code == 0 || !strings.Contains(stderr+fmt.Sprint(err), "co:op could not check the fork's changes against the merge policy") {
 		t.Fatalf("merge of an unreadable fork = (%d, %v)\n%s", code, err, stderr)
 	}
 	if !pathExists(ws) {
@@ -2384,7 +2384,7 @@ func TestPolicyScanNamesAnUnreadableCoopignore(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(repo, ".coopignore"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	want := "coop cannot tell what .coopignore hides, because it is a folder — remove it if you did not create it, " +
+	want := "co:op cannot tell what .coopignore hides, because it is a folder — remove it if you did not create it, " +
 		"or make it a readable regular file of at most 1 MiB, then merge again"
 	if got := strings.Join(mustPolicyScan(t, repo, "candidate"), "\n"); got != want {
 		t.Fatalf("PolicyScan = %q; want one warning naming the .coopignore", got)
@@ -2420,7 +2420,7 @@ func TestPolicyScanNamesASecretUnderAnUnreadableCoopignore(t *testing.T) {
 		if path, ok := strings.CutPrefix(warn, "secret-like file: "); ok {
 			named = append(named, path)
 		}
-		if strings.HasPrefix(warn, "coop cannot tell what config/.coopignore hides, because it is a folder") {
+		if strings.HasPrefix(warn, "co:op cannot tell what config/.coopignore hides, because it is a folder") {
 			unreadable++
 		}
 	}
@@ -2461,7 +2461,7 @@ func TestPolicyScanFlagsAForkThatLinksItsCoopignore(t *testing.T) {
 			git(t, repo, "add", "-A")
 			git(t, repo, "commit", "-qm", "move the rules away")
 			git(t, repo, "checkout", "-q", "main")
-			want := tc.flagged + " — the fork makes a .coopignore something other than a regular file, which Coop cannot read"
+			want := tc.flagged + " — the fork makes a .coopignore something other than a regular file, which co:op cannot read"
 			if got := mustPolicyScan(t, repo, "candidate"); !slices.Contains(got, want) {
 				t.Fatalf("PolicyScan = %q; want %q", got, want)
 			}
@@ -2478,7 +2478,7 @@ func TestPolicyScanFlagsARulesFolderInAnotherCase(t *testing.T) {
 	git(t, repo, "add", "-A")
 	git(t, repo, "commit", "-qm", "a rules folder")
 	git(t, repo, "checkout", "-q", "main")
-	want := "web/.COOPIGNORE/rules — the fork makes a .coopignore something other than a regular file, which Coop cannot read"
+	want := "web/.COOPIGNORE/rules — the fork makes a .coopignore something other than a regular file, which co:op cannot read"
 	if got := mustPolicyScan(t, repo, "candidate"); !slices.Contains(got, want) {
 		t.Fatalf("PolicyScan = %q; want %q", got, want)
 	}
@@ -2620,11 +2620,11 @@ func TestMergeGateBuildsCoopsBaseAfterAnUpgrade(t *testing.T) {
 	base := "coop-box:0123456789abcdef0123456789abcdef"
 	c := New(openConfig(&config.Config{Gate: []string{"true"}, BaseImage: base}), runtime.Runtime{Name: shim}, host)
 	if img, err := c.MergeGate(t.TempDir()); err != nil || img != base || calls != 1 {
-		t.Fatalf("MergeGate = %q, %v after %d base builds; want Coop's base, built once", img, err, calls)
+		t.Fatalf("MergeGate = %q, %v after %d base builds; want co:op's base, built once", img, err, calls)
 	}
 	operator := New(openConfig(&config.Config{Gate: []string{"true"}, BaseImage: base, ImageOverride: "mine:1"}), runtime.Runtime{Name: shim}, host)
 	if _, err := operator.MergeGate(t.TempDir()); calls != 1 {
-		t.Fatalf("an operator's image made the host build Coop's base (%v)", err)
+		t.Fatalf("an operator's image made the host build co:op's base (%v)", err)
 	}
 }
 

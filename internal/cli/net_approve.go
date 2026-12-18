@@ -335,7 +335,7 @@ func (a *app) addServiceRules(ctx context.Context, repo string, services *box.Se
 		return 1, fmt.Errorf("could not add the rules to %s, so nothing was approved: %w", project.File, err)
 	}
 	if len(added.Unplaced) != 0 {
-		return 1, fmt.Errorf("%s has a layout Coop could not update safely, so nothing changed\n\n  %s", project.File, services.PasteRemedy())
+		return 1, fmt.Errorf("%s has a layout co:op could not update safely, so nothing changed\n\n  %s", project.File, services.PasteRemedy())
 	}
 	review, err := box.ReviewProjectNetworkContext(ctx, a.cfg, repo)
 	if err != nil {
@@ -344,7 +344,7 @@ func (a *app) addServiceRules(ctx context.Context, repo string, services *box.Se
 	if changed := review.BeyondOffer(services); len(changed) != 0 {
 		// The answer covers what the question showed, so a yes never carries a later edit along.
 		refused := ui.CommandFailed(ui.List(changed, "and")+" changed after that question, so nothing was approved",
-			"The rules Coop added stay in "+project.File+".", [2]string{"Review it:", "coop approve"})
+			"The rules co:op added stay in "+project.File+".", [2]string{"Review it:", "coop approve"})
 		return 1, errors.Join(refused, review.Discard(context.WithoutCancel(ctx)), review.Close())
 	}
 	return reportNetChange(errors.Join(review.Commit(ctx), review.Close()), serviceRulesApproved)
@@ -356,7 +356,7 @@ func serviceRulesOfferText(offer, noPort []box.ServiceDraft) string {
 	for _, draft := range offer {
 		width = max(width, len(draft.Name))
 	}
-	lines := []string{"Coop can add rules for these services to " + project.File + " and approve them:"}
+	lines := []string{"co:op can add rules for these services to " + project.File + " and approve them:"}
 	for _, draft := range offer {
 		ports := make([]string, 0, len(draft.Ports))
 		for _, port := range draft.Ports {
@@ -365,7 +365,7 @@ func serviceRulesOfferText(offer, noPort []box.ServiceDraft) string {
 		lines = append(lines, fmt.Sprintf("    %-*s  TCP %s", width, draft.Name, strings.Join(ports, ", ")))
 	}
 	if len(noPort) != 0 {
-		lines = append(lines, "", "  Coop cannot tell these services' ports. To use one, add its rule with the port it listens on, then run coop approve:")
+		lines = append(lines, "", "  co:op cannot tell these services' ports. To use one, add its rule with the port it listens on, then run coop approve:")
 		for _, draft := range noPort {
 			lines = append(lines, draft.RuleText())
 		}

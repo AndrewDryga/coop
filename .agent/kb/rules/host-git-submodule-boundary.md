@@ -4,7 +4,7 @@ description: "host Git never descends under child config; deletion checks childr
 scope: security
 sources: [internal/forkspace/gitcommand.go, internal/forkspace/gitcommand_source_test.go, internal/forkspace/gitcommand_alias_test.go, internal/runtime/compose.go, tools/releasenotes/main.go, internal/forkctl/worktree_clean.go, internal/forkctl/rm.go, internal/cli/fork_cmd.go]
 check: "go test ./internal/forkspace -run 'TestHostGit'"
-updated: 2026-11-01
+updated: 2026-12-18
 ---
 
 Host Git on box-written workspaces goes through the shared non-recursive policy and a trusted
@@ -41,6 +41,6 @@ requires a real runtime or host socket.
 - 2026-10-17 — independent review found parent-only deletion checks and name-based constructor
   detection. Swept rm/fresh (four checks), landed cleanup and storage reclamation: fixed the four
   rm/fresh checks by sharing landed traversal; storage already inspected children. Audited 21
-  newly surfaced dynamic/alias sites: host runtime, Coop re-exec, explicit editor/lease commands,
+  newly surfaced dynamic/alias sites: host runtime, co:op re-exec, explicit editor/lease commands,
   fixed provider/system tools and benchmark metadata queries; exact exceptions record each reason.
   Added recursive dirty/untracked tests and generic-variable/alias/mixed-dot-import guard fixtures.

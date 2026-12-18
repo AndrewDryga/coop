@@ -1,9 +1,9 @@
 ---
 name: box-base-image-tags
-description: Coop's shared base is tagged by its box definition so two Coop versions on one host keep their own; why there is no :latest alias, how an upgrade is repaired, and what stays shared
+description: co:op's shared base is tagged by its box definition so two co:op versions on one host keep their own; why there is no :latest alias, how an upgrade is repaired, and what stays shared
 subsystem: box
 sources: [internal/box/reclaim.go, internal/box/derived_image.go, internal/box/network_setup.go, internal/runtime/docker.go, internal/runtime/runtime.go, internal/box/project_preparation.go, internal/box/network_admission.go, internal/box/network_qualification.go, internal/box/filtered.go, internal/box/image.go, internal/box/staleness.go, internal/box/locked_image.go, internal/cli/launch_box.go, internal/cli/commands.go, internal/cli/loop_cmd.go, internal/cli/cli.go, internal/cli/build_cmd.go, internal/cli/project_build.go, internal/cli/selfupdate.go, internal/runtime/project_build.go, internal/cli/eval_cmd.go, internal/cli/session_cmd.go, internal/forkctl/host.go, internal/forkctl/merge.go, internal/sessionsvc/service.go, internal/cli/tempreap.go, internal/box/run.go, internal/box/gone_checkouts.go]
-updated: 2026-12-14
+updated: 2026-12-18
 ---
 
 `COOP_BASE_IMAGE` defaults to the bare repository `coop-box`, which `box.ResolveBaseImage` (run
@@ -28,18 +28,18 @@ record: the next filtered launch sets the host up again, or, where a launch may 
 (`ExistingQualification`), asks for `coop net setup`. A filtered project image is keyed on the client
 image too (`filteredProjectTag`), so a project with its own box Dockerfile rebuilds on its next launch
 when its files still match what a person approved, and otherwise needs `coop build --egress filtered`. Both images compile static helpers in the
-shared pinned Go stage and copy them into the pinned Node runtime stage. Coop's Go gate analyzers
+shared pinned Go stage and copy them into the pinned Node runtime stage. co:op's Go gate analyzers
 are not in them, so bumping those independent analyzer pins moves neither tag.
 
-Why: with one shared `coop-box:latest`, two installed Coop versions (a checkout's and a deployment's)
+Why: with one shared `coop-box:latest`, two installed co:op versions (a checkout's and a deployment's)
 each saw the other's definition in the build record and rebuilt the tag on their next launch, running
 the other's clients in between (seen 2026-09-19: v9.0.0-372 and v9.0.0-226 on one Mac). There is
-deliberately NO `:latest` alias from a tagged Coop: an older Coop reads its own untagged record, so it
+deliberately NO `:latest` alias from a tagged co:op: an older co:op reads its own untagged record, so it
 would run a newer base under that name without noticing. Manual `docker build`s pass the tag instead.
 
 An upgrade is a new tag, so nothing is "skewed" any more for a managed base (`BaseImageSkew` returns
 false for one; the record-vs-definition check remains for an operator's base). Instead
-`box.ManagedBaseRepair` says when Coop builds its own base itself: managed, missing, the daemon
+`box.ManagedBaseRepair` says when co:op builds its own base itself: managed, missing, the daemon
 answers (a stopped daemon reads as a missing image and must stay the caller's to report), and some
 managed-base record exists on the host — an untagged `coop-box` one, another definition's, or this
 tag's own (then the image was removed, and the section says "The box image is missing"). A host
@@ -76,7 +76,7 @@ folder named `repository`, so `ImageForRepo` there names one `coop-repository` t
 repository, and nothing on a worker may build repository instructions. Under
 `COOP_CONTROLLER_JOB`, `resolveLaunchImage` picks `box.SharedImage` (the operator's `COOP_IMAGE`,
 else the worker's base) without parsing the job's project file: `project.Parse` rejects unknown
-keys, so a file written for a newer Coop would refuse every job on an older worker. A filtered
+keys, so a file written for a newer co:op would refuse every job on an older worker. A filtered
 job runs the locked client image (`filteredProjectImage` returns nothing for a job). The session
 review gate uses
 `forkctl.ReviewControllerJob`: it selects the worker image, runs with `ControllerJob`, and reopens
@@ -84,24 +84,24 @@ the session's saved filtered capture instead of consulting repository box policy
 `coop eval` selects the same shared-image family for its trials; invoking it from a checkout with
 its own Dockerfile never changes the trial image.
 
-Still shared across Coop versions for one user: a project image (`coop-<repo>`, from `.agent/Dockerfile`;
+Still shared across co:op versions for one user: a project image (`coop-<repo>`, from `.agent/Dockerfile`;
 on native Linux with a non-default UID/GID it has a user suffix) keeps one name per user, so two
 versions still take turns on it, and a project box built on an older base keeps those clients until
 `coop build` — `checkCoopBox` never replaces a project's image. A superseded base IS reclaimed now
 (`reclaim.go`), but only after 14 days with no recorded use and no container referencing it. A
 project's own derived image is reclaimed by the same rule, with one extra proof: that repository is
 the PROJECT's name, so only images carrying the `coop.derived=<project>` label the build applies are
-candidates — an image an operator built into the same name is never one, and neither is one Coop
+candidates — an image an operator built into the same name is never one, and neither is one co:op
 built before it started marking them (remove those by hand). Note WHAT supersedes one:
 `filteredProjectTag` hashes the LOCKED CLIENT IMAGE, not the Dockerfile, so editing
 `.agent/Dockerfile` rewrites the same tag (the old image goes untagged; see the next paragraph);
-a tagged predecessor appears when the client image changes — a Coop upgrade, or `coop net setup`
+a tagged predecessor appears when the client image changes — a co:op upgrade, or `coop net setup`
 again.
 
 **Same-tag rebuilds** leave the image they replaced untagged, out of the 14-day rule's sight:
 `coop update`'s fresh base, an edited project Dockerfile under its derived tag, a `coop net setup`
 after Docker pruned its build cache (a 3.46 GB untagged `coop-clients` image sat on one Mac for a
-week). So the base and derived builds first read the ID their tag names, only where Coop's
+week). So the base and derived builds first read the ID their tag names, only where co:op's
 ownership is proven: a managed base tag (`IsManagedBase`), a derived image carrying
 `coop.derived=<project>`, an open-mode `coop-<repo>` image carrying `coop.derived=coop-<repo>`
 (`ownedImageID`; open builds carry that label since 2026-12-14, so an earlier one is never weighed).
@@ -134,13 +134,13 @@ family, but a launch builds that image inside its filesystem admission, which ru
 the pass runs `ReclaimFilesystemImages`; a launch with filesystem protection records the image's use
 (`markLaunchImages` in run.go). It then drops image-use, image-meta and image-inputs records whose
 image the runtime no longer lists (`DropImageRecordsWithoutImages`; 228 of 234 use marks on one Mac
-named gone images, since only Coop's own reclaim removed a mark). A record is bookkeeping: one
+named gone images, since only co:op's own reclaim removed a mark). A record is bookkeeping: one
 dropped for an image another daemon holds only restarts that image's 14 days, because a missing
 record is seeded, never read as disuse. A runtime that cannot list drops nothing.
 
 Every project build (`buildStagedProjectOnBase` and the open build) also labels its image
 `coop.checkout=<canonical checkout>`. Once a checkout has been missing for 30 days the pass removes
-its images (`ReapGoneCheckouts`, gone_checkouts.go), but only when every tag is one Coop gives that
+its images (`ReapGoneCheckouts`, gone_checkouts.go), but only when every tag is one co:op gives that
 checkout: its `<project>-filtered:<16 hex>` tags, or its `coop-<folder>:latest` name while no
 checkout that is still there builds under the same folder name. A container created from it keeps it.
 
@@ -187,6 +187,6 @@ checkout that is still there builds under the same folder name. A container crea
   label their build now applies (never by the `-filtered` name alone).
 - 2026-09-20 — a build reclaims its family's superseded images (`box/reclaim.go`): 14 days without a
   recorded use and no container referencing it. Every launch records its image (`markImageUsed`,
-  through `markLaunchImages`), which is what keeps a second installed Coop's base alive; `:latest`,
+  through `markLaunchImages`), which is what keeps a second installed co:op's base alive; `:latest`,
   an operator's own image and any non-definition tag are never candidates.
 - 2026-09-19 — created with the per-definition base tag.

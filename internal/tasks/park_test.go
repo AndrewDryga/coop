@@ -311,7 +311,7 @@ func TestCoopsOwnNotesAreNotAWorkersEntry(t *testing.T) {
 		uncountedCloseNote(&ExtraBindingsError{TaskID: "t", Uncounted: "read commit abc: object not found"}),
 	} {
 		if !coopLogNote(note) || LogHasEntry("# Log\n\n- "+note+"\n") {
-			t.Errorf("Coop's note counts as a worker's entry: %q", note)
+			t.Errorf("co:op's note counts as a worker's entry: %q", note)
 		}
 	}
 	for _, entry := range []string{
@@ -319,14 +319,14 @@ func TestCoopsOwnNotesAreNotAWorkersEntry(t *testing.T) {
 		"waits for nothing now: the API landed",
 		"the migration is done, so this task no longer waits for it",
 		"blocked the unsafe path and added a test",
-		"Coop rewrote state.md because the parser dropped its Traps line; fixed in cmd.go",
+		"co:op rewrote state.md because the parser dropped its Traps line; fixed in cmd.go",
 		"The editor session restarted twice during the gate, so the claim was checked by hand",
 		"Closed with 2 commits: the fix and its test",
 		"Closed with two follow-up commits carrying its Coop-Task trailer (the fix and its test)",
 		"Closed without counting the retries: the flaky test passed on the third run",
 	} {
 		if coopLogNote(entry) || !LogHasEntry("# Log\n\n- "+entry+"\n") {
-			t.Errorf("a worker's entry reads as Coop's note: %q", entry)
+			t.Errorf("a worker's entry reads as co:op's note: %q", entry)
 		}
 	}
 }

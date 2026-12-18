@@ -105,7 +105,7 @@ func boundReworkRecovery(repo, id, bound string, unchanged bool) string {
 		return fmt.Sprintf("task %[1]s already has its bound commit %[2]s from before this attempt, below HEAD, so no new commit binds it and %[2]s must never be amended or rebased. This attempt committed nothing: when the work in %[2]s is verified, retry tasks_complete with outcome already_satisfied, naming that commit in reason and evidence. If it needs a change, block the task with tasks_block", id, bound)
 	}
 	if tasks.BoundCommitPublished(repo, bound) {
-		return fmt.Sprintf("task %[1]s already has its bound commit %[2]s from before this attempt, so outcome is refused and a commit after it does not bind. That commit is already on a remote-tracking or parent branch, or Coop could not tell, so it is shared history: never reset, amend or rebase it. Block the task with tasks_block, saying its rework needs a person to decide how to bind it", id, bound)
+		return fmt.Sprintf("task %[1]s already has its bound commit %[2]s from before this attempt, so outcome is refused and a commit after it does not bind. That commit is already on a remote-tracking or parent branch, or co:op could not tell, so it is shared history: never reset, amend or rebase it. Block the task with tasks_block, saying its rework needs a person to decide how to bind it", id, bound)
 	}
 	return fmt.Sprintf("task %[1]s already has its bound commit %[2]s from before this attempt, so outcome is refused and a commit after it does not bind: put this task's rework into that commit. If `git log %[2]s..HEAD` shows only this task's own rework, run `git reset --soft %[2]s` (your changes stay in the checkout), then `git commit --amend --no-edit --only -- <changed paths>`; when nothing needed changing, run `git commit --amend --only --no-edit --trailer \"Coop-Recovery: <current UTC timestamp>\"` instead. Then retry tasks_complete without outcome. If another task's commit sits after %[2]s, never rewrite it: block with tasks_block", id, bound)
 }
@@ -193,7 +193,7 @@ func failRejectedCompletion(active, id, continueCmd, cause string, problems []st
 		cause += "\n" + capitalize(problem) + "."
 	}
 	ui.Failure("Task completion rejected",
-		cause+fmt.Sprintf("\n%s is still in progress; its work and recovery notes are preserved.\nCoop cannot safely advance to another task.", active),
+		cause+fmt.Sprintf("\n%s is still in progress; its work and recovery notes are preserved.\nco:op cannot safely advance to another task.", active),
 		[2]string{"Inspect:", "coop tasks path " + id},
 		[2]string{"Retry this task:", continueCmd})
 }

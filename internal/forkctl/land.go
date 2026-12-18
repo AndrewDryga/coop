@@ -282,7 +282,7 @@ func (c *Control) advanceTaskLand(repo, ws, name, img string, intent landIntent)
 		}
 		if head := forkspace.GitOut(ws, "rev-parse", "HEAD"); head != intent.Candidate.Head {
 			if forkspace.ValidObjectID(head) {
-				ui.Warn("fork %s is at %s, not its reviewed commit; Coop puts the reviewed commit back to finish the merge, and the fork's reflog keeps %s", name, head, head[:12])
+				ui.Warn("fork %s is at %s, not its reviewed commit; co:op puts the reviewed commit back to finish the merge, and the fork's reflog keeps %s", name, head, head[:12])
 			}
 			if err := restoreCandidateWorkspace(repo, ws, name, intent.Candidate); err != nil {
 				return intent, false, err

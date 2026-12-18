@@ -30,7 +30,7 @@ var trustedGitConfigKeys = []*regexp.Regexp{
 
 // errRefStorageUnsupported names the one extension the view cannot host: reftable keeps refs in
 // a table the view's symlinked refs/ and packed-refs cannot stand in for.
-var errRefStorageUnsupported = errors.New("repository uses reftable ref storage, which coop's trusted git view does not support")
+var errRefStorageUnsupported = errors.New("repository uses reftable ref storage, which co:op's trusted git view does not support")
 
 // trustedGitConfig projects the repository's local config onto the allowlist. It reads a private
 // COPY of the file (git config --file, which follows no include), so the result is a snapshot: a

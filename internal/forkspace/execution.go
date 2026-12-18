@@ -230,7 +230,7 @@ func oldExecutionRecords(repo string) []error {
 			problems = append(problems, fmt.Errorf("%s: more than %d entries", dir, executionRecordCount))
 			break
 		}
-		problems = append(problems, fmt.Errorf("%s: an execution record of Coop v12.1.0 or earlier, which no longer reads this folder — Coop left it unchanged; if its process is gone remove the file, otherwise stop that process or use that build to end it", filepath.Join(dir, entry.Name())))
+		problems = append(problems, fmt.Errorf("%s: an execution record of co:op v12.1.0 or earlier, which no longer reads this folder — co:op left it unchanged; if its process is gone remove the file, otherwise stop that process or use that build to end it", filepath.Join(dir, entry.Name())))
 	}
 	return problems
 }
@@ -269,7 +269,7 @@ func validExecutionID(id string) bool {
 
 func validateExecutionRecord(record ExecutionRecord) error {
 	if processidentity.OldLinuxToken(record.Token) {
-		return fmt.Errorf("project execution record %s names its process in a Linux format from an older Coop, which this Coop no longer reads — it is left as it is; delete it from the project's execution folder once that process is gone", record.ID)
+		return fmt.Errorf("project execution record %s names its process in a Linux format from an older co:op, which this co:op no longer reads — it is left as it is; delete it from the project's execution folder once that process is gone", record.ID)
 	}
 	if record.Version != executionRecordVersion || !validExecutionID(record.ID) ||
 		!validExecutionKind(record.Kind) || !validExecutionRole(record.Role) || !filepath.IsAbs(record.Workspace) ||

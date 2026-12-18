@@ -507,8 +507,8 @@ func TestCmdPresetsInitRefusesNamesThatCanNeverRun(t *testing.T) {
 	}
 	for name, want := range map[string]string{
 		"claude":    `"claude" is also an agent, so coop claude starts that agent instead.`,
-		"tasks":     `"tasks" is also a Coop command, so coop tasks runs that command instead.`,
-		"init":      `"init" is also a Coop command, so coop init runs that command instead.`,
+		"tasks":     `"tasks" is also a co:op command, so coop tasks runs that command instead.`,
+		"init":      `"init" is also a co:op command, so coop init runs that command instead.`,
 		"ls":        `"ls" is also a presets command word, so coop presets ls never shows this preset.`,
 		"bad name!": preset.NameRule,
 	} {
@@ -536,7 +536,7 @@ func TestCmdPresetsFlagsPresetsThatCannotStart(t *testing.T) {
 	for _, want := range []string{
 		"PRESET  FIRST LEAD MODEL  ROLES  SOURCE\nreview  codex             none   project\n",
 		"claude\n  \u26A0 Rename this preset\n\n      .agent/presets/claude\n      \"claude\" is also an agent, so coop claude starts that agent instead.\n",
-		"tasks\n  \u26A0 Rename this preset\n\n      .agent/presets/tasks\n      \"tasks\" is also a Coop command, so coop tasks runs that command instead.\n",
+		"tasks\n  \u26A0 Rename this preset\n\n      .agent/presets/tasks\n      \"tasks\" is also a co:op command, so coop tasks runs that command instead.\n",
 		"Team\n  \u2717 Could not load this preset\n\n      \"Team\" is not a usable preset name.\n      " + preset.NameRule + "\n      Rename its folder to use this preset.\n",
 		"coop review          start the lead agent with its team",
 	} {

@@ -249,7 +249,7 @@ func ParkUncommittedCompletion(task QueuedTask) error {
 	}
 	if err := WriteDecision(dir, id, Decision{
 		Question: "Is this task already satisfied, or does it still need work?",
-		Why:      "Two attempts claimed completion without a task-bound commit or an accepted no-change outcome. Coop found no new uncommitted work or unaccepted commits, preserved the task as unfinished and continued the queue.",
+		Why:      "Two attempts claimed completion without a task-bound commit or an accepted no-change outcome. co:op found no new uncommitted work or unaccepted commits, preserved the task as unfinished and continued the queue.",
 		Options: []string{
 			"A — confirm an eligible no-change outcome: review the acceptance and required checks, then unblock for completion through tasks_complete with outcome, reason and evidence; create no commit.",
 			"B — clarify unfinished implementation or missing acceptance: update the task and unblock it for another attempt.",

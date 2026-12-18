@@ -501,8 +501,8 @@ func TestUsageFooterSaysOnlyWhatTheViewCouldNotShow(t *testing.T) {
 	got := usageFooter(true, session.UsageSnapshot{Turns: saved.Turns, Truncated: true}, 2, errors.New("locked"))
 	want := []string{
 		"2 saved turns across this installation cannot be matched to a credential.",
-		"Only part of the saved Coop turn history was read (read limit reached).",
-		"Saved Coop turn history could not be read.",
+		"Only part of the saved co:op turn history was read (read limit reached).",
+		"Saved co:op turn history could not be read.",
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("footer = %q, want %q", got, want)

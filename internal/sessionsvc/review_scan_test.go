@@ -144,7 +144,7 @@ func TestReviewScanNamesAnUnreadableCoopignore(t *testing.T) {
 	git("add", ".")
 	git("commit", "-qm", "candidate")
 	findings, err := scanReviewCandidate(context.Background(), repo, parent, gitOut(repo, "rev-parse", "HEAD"))
-	if want := "coop cannot tell what .coopignore hides, because it is a link"; err != nil || len(findings) != 1 || findings[0] != want {
+	if want := "co:op cannot tell what .coopignore hides, because it is a link"; err != nil || len(findings) != 1 || findings[0] != want {
 		t.Fatalf("findings = %q, %v; want only %q", findings, err, want)
 	}
 }
@@ -220,7 +220,7 @@ func TestReviewScanNamesASecretUnderAnUnreadableCoopignore(t *testing.T) {
 		if path, ok := strings.CutPrefix(finding, "secret-like file: "); ok {
 			named = append(named, path)
 		}
-		if finding == "coop cannot tell what config/.coopignore hides, because it is a link" {
+		if finding == "co:op cannot tell what config/.coopignore hides, because it is a link" {
 			unreadable++
 		}
 	}

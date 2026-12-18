@@ -573,7 +573,7 @@ func endpointReason(reason string) string {
 	case "unexpected_agent_connection":
 		return "an agent connection outside the gateway's capture"
 	case "unexpected_socket_owner":
-		return "opened by a process coop did not expect"
+		return "opened by a process co:op did not expect"
 	case "socket_inode_unavailable":
 		return "its owner could not be read"
 	case "socket_join_capacity":
@@ -832,7 +832,7 @@ func PacketTally(remote []networkview.Denial, packets uint64) (sentence, advice 
 	case packets == 0:
 		return "", ""
 	case len(remote) == 0:
-		return unrecordedPackets(packets, "packet"), "Coop only counts such packets. If a program failed because of this, check its own error for the address it wanted."
+		return unrecordedPackets(packets, "packet"), "co:op only counts such packets. If a program failed because of this, check its own error for the address it wanted."
 	case slices.ContainsFunc(remote, func(denial networkview.Denial) bool { return denial.Kind == "direct_tcp_attempt" }):
 		// The filter counted a direct connection's own packets too, so beside its row the count
 		// is a total: calling it packets with no address recorded would contradict the row above.
@@ -848,7 +848,7 @@ func unrecordedPackets(packets uint64, noun string) string {
 	if packets == 1 {
 		where = "where it was going"
 	}
-	return Plural(packets, noun) + " " + was(int(min(packets, 2))) + " blocked, and Coop did not record " + where
+	return Plural(packets, noun) + " " + was(int(min(packets, 2))) + " blocked, and co:op did not record " + where
 }
 
 // gatewayRefusalWarning is the local half of blockedWarning: what a client in the
@@ -875,7 +875,7 @@ func gatewayRefusalWarning(observed networkview.Snapshot) *warning {
 	if total == 0 {
 		return nil
 	}
-	out := &warning{headline: "Coop's own gateway refused " + ui.Count(total, "request") + " from inside the box"}
+	out := &warning{headline: "co:op's own gateway refused " + ui.Count(total, "request") + " from inside the box"}
 	if dialed != 0 {
 		out.rows = append(out.rows, times("TLS — a connection made straight to the gateway's own port", dialed))
 	}
@@ -973,7 +973,7 @@ func AlertText(alert networkview.Alert) string {
 		}
 		return row
 	default:
-		what, observed = "an alert this Coop version cannot explain ("+ui.SafeInline(alert.Category)+")",
+		what, observed = "an alert this co:op version cannot explain ("+ui.SafeInline(alert.Category)+")",
 			strconv.FormatUint(uint64(facts.Packets), 10)+" "+ui.SafeInline(alert.Threshold.Unit)
 	}
 	row := what + " (" + alert.Severity + ") — " + observed
@@ -1048,8 +1048,8 @@ func coverageGaps(coverage networkview.Coverage) []string {
 	}{
 		{"the byte totals", coverage.ProxyBytes}, {"the connection count", coverage.Connections},
 		{"the upstream failure count", coverage.UpstreamFailures}, {"the packet counts", coverage.KernelPackets},
-		{"the list of blocked attempts", coverage.GuardDenials}, {"coop's own maintenance counts", coverage.MaintenanceQueries},
-		{"coop's own maintenance bytes", coverage.MaintenanceBytes}, {"the socket sample", coverage.SocketInventory},
+		{"the list of blocked attempts", coverage.GuardDenials}, {"co:op's own maintenance counts", coverage.MaintenanceQueries},
+		{"co:op's own maintenance bytes", coverage.MaintenanceBytes}, {"the socket sample", coverage.SocketInventory},
 		{"connection ownership", coverage.BoundaryAttribution},
 	} {
 		var text string
@@ -1086,7 +1086,7 @@ func evidenceReasonText(reason string) string {
 	case "agent_attempt_unverified":
 		return "an agent connection attempt could not be verified"
 	case "unexpected_socket_owner":
-		return "a socket belonged to a process coop did not expect"
+		return "a socket belonged to a process co:op did not expect"
 	case "socket_inode_unavailable":
 		return "a socket's owner could not be read"
 	case "socket_inode_changed":
@@ -1096,7 +1096,7 @@ func evidenceReasonText(reason string) string {
 	case "socket_history_identity_capacity":
 		return "this run's socket history filled up"
 	case "refused_attempt_capacity":
-		return "connections were refused faster than Coop could record each one"
+		return "connections were refused faster than co:op could record each one"
 	case "socket_inventory_unavailable":
 		return "the socket table could not be read"
 	case "socket_inventory_truncated":
@@ -1132,7 +1132,7 @@ func evidenceReasonText(reason string) string {
 	case "gateway_connection_capacity":
 		return "it ran out of connection capacity"
 	case "additional_proxy_gaps":
-		return "the proxy's records had more gaps than Coop lists"
+		return "the proxy's records had more gaps than co:op lists"
 	case "connection_counter_saturated":
 		return "the connection counter reached its limit"
 	case "counter_saturated":
@@ -1146,13 +1146,13 @@ func evidenceReasonText(reason string) string {
 	case "kernel_counter_discontinuity":
 		return "the kernel counters jumped between readings"
 	case "last_lookup_answer_rejected":
-		return "its last lookup got an answer Coop refused"
+		return "its last lookup got an answer co:op refused"
 	case "last_lookup_exchange_failed":
 		return "its last lookup failed"
 	case "last_lookup_succeeded":
 		return "its last lookup worked"
 	case "maintenance_observation_gap":
-		return "part of Coop's own maintenance traffic was missed"
+		return "part of co:op's own maintenance traffic was missed"
 	case "observation_sequence_saturated":
 		return "the observer's event counter reached its limit"
 	case "owned_run_set_incomplete":
@@ -1260,7 +1260,7 @@ func cleanupWarning(view View, inspection networkstate.Inspection) *warning {
 	// made no attempt of its own still says who will.
 	remedy := view.Cleanup.Remedy
 	if remedy == "" {
-		remedy = "Coop will retry automatically"
+		remedy = "co:op will retry automatically"
 	}
 	out.rows = append(out.rows, remedy)
 	return out

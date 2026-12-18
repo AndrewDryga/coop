@@ -7,6 +7,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/AndrewDryga/coop/internal/prose"
 )
 
 // Target is coop's single addressing scheme — WHO runs on WHAT: a provider, optionally a
@@ -240,7 +242,7 @@ func ParseTarget(s string) (Target, error) {
 		}
 		if err := ValidateEffort(a, model, effort); err != nil {
 			cause := err.Error()
-			return invalid(strings.ToUpper(cause[:1]) + cause[1:] + ".")
+			return invalid(prose.Start(cause) + ".")
 		}
 	}
 	if fast {

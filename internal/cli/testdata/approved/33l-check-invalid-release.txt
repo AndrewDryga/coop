@@ -1,4 +1,4 @@
-✗ Could not check for a Coop update
+✗ Could not check for a co:op update
 
       GitHub did not return a valid release version.
 

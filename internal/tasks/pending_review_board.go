@@ -100,7 +100,7 @@ func pendingReviewActions(root string, items []Item) []string {
 		lines = append(lines, line)
 	}
 	if len(unreadable) > 0 {
-		lines = append(lines, "See why Coop cannot read the final review of "+ui.Count(len(unreadable), "task")+": coop tasks watch")
+		lines = append(lines, "See why co:op cannot read the final review of "+ui.Count(len(unreadable), "task")+": coop tasks watch")
 	}
 	return lines
 }

@@ -2630,10 +2630,10 @@ func TestCmdRunStopsReadingOptionsAtTheCommand(t *testing.T) {
 				t.Errorf("the box did not run %q:\n%s %v", tc.command, raw, err)
 			}
 			if got := a.network.Mode; (got == nil) != (tc.mode == nil) || (got != nil && *got != *tc.mode) {
-				t.Errorf("Coop took --egress %v, want %v", got, tc.mode)
+				t.Errorf("co:op took --egress %v, want %v", got, tc.mode)
 			}
 			if len(a.network.Domains) > 0 || a.network.RulesFile != "" {
-				t.Errorf("Coop took the command's network options: %+v", a.network)
+				t.Errorf("co:op took the command's network options: %+v", a.network)
 			}
 		})
 	}
@@ -2710,7 +2710,7 @@ func TestRawCommandsReadPipedStdin(t *testing.T) {
 // before its box starts, with the sign-in refusal. An offline one needs no sign-in and still starts.
 func TestAgentRunWithoutHomesIsRefusedBeforeTheBox(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
-	want := "Claude Code cannot sign in with COOP_HOMES=0 — Coop connects the agent's account through its home in the box, and COOP_HOMES=0 keeps that home out. — Run it with COOP_HOMES=1, the default."
+	want := "Claude Code cannot sign in with COOP_HOMES=0 — co:op connects the agent's account through its home in the box, and COOP_HOMES=0 keeps that home out. — Run it with COOP_HOMES=1, the default."
 	for _, tc := range []struct {
 		egress  string
 		refused bool

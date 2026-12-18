@@ -255,9 +255,9 @@ func noteDroppedFinalReviews(ids []string) {
 	if len(ids) == 0 {
 		return
 	}
-	cause := "This task left 99_done/ before its review finished. Coop dropped that review and returned it to the queue to be worked and reviewed again."
+	cause := "This task left 99_done/ before its review finished. co:op dropped that review and returned it to the queue to be worked and reviewed again."
 	if len(ids) > 1 {
-		cause = "These tasks left 99_done/ before their review finished. Coop dropped those reviews and returned them to the queue to be worked and reviewed again."
+		cause = "These tasks left 99_done/ before their review finished. co:op dropped those reviews and returned them to the queue to be worked and reviewed again."
 	}
 	rows := make([][2]string, 0, len(ids))
 	for _, id := range ids {
@@ -273,9 +273,9 @@ func (c *Control) noteHandedOverReviews(ids []string) {
 		return
 	}
 	c.markLog("")
-	cause := "A merge commit is in the history its final review covers, and Coop reviews only a straight line of commits. Coop dropped that review and blocked the task for your decision."
+	cause := "A merge commit is in the history its final review covers, and co:op reviews only a straight line of commits. co:op dropped that review and blocked the task for your decision."
 	if len(ids) > 1 {
-		cause = "A merge commit is in the history their final review covers, and Coop reviews only a straight line of commits. Coop dropped that review and blocked the tasks for your decision."
+		cause = "A merge commit is in the history their final review covers, and co:op reviews only a straight line of commits. co:op dropped that review and blocked the tasks for your decision."
 	}
 	rows := make([][2]string, 0, len(ids)+1)
 	for _, id := range ids {

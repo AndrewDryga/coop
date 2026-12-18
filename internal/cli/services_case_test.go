@@ -37,7 +37,7 @@ func TestUpRefusesAHiddenFileServicesCouldReadUnderAnotherCase(t *testing.T) {
 	a := secretServiceApp(t, repo)
 	var code int
 	out := captureTerminal(t, func() { code, _ = a.cmdUp(nil) })
-	refused := strings.Contains(out, "Coop cannot hide config/credentials.json from your services") &&
+	refused := strings.Contains(out, "co:op cannot hide config/credentials.json from your services") &&
 		strings.Contains(out, "COOP_ALLOW_CASE_EXPOSED_SECRETS=1")
 	if refused != folds || (code == 1) != folds {
 		t.Fatalf("coop up = %d (folds case: %v):\n%s", code, folds, out)

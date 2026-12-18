@@ -93,9 +93,9 @@ func preparePrivateFolder(repo, folder string, hidden func(string) (bool, error)
 		case err != nil:
 			return fmt.Errorf("%s: box.private %q: %w", project.File, folder, err)
 		case info.Mode()&os.ModeSymlink != 0:
-			return refuse(rel, "is a link; Coop mounts a private folder only over a real folder")
+			return refuse(rel, "is a link; co:op mounts a private folder only over a real folder")
 		case !info.IsDir():
-			return refuse(rel, "is a file; Coop mounts a private folder only over a real folder")
+			return refuse(rel, "is a file; co:op mounts a private folder only over a real folder")
 		}
 		if secret, err := hidden(rel); err != nil {
 			return fmt.Errorf("%s: box.private %q: %w", project.File, folder, err)

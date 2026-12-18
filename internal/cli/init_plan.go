@@ -678,7 +678,7 @@ func (a *app) initPlan(repo string, c initChoices) (*initPlanJSON, error) {
 		plan.Questions = append(plan.Questions, initQuestionJSON{
 			ID:       "git",
 			Headline: "This folder is not a Git repository",
-			Detail:   "Coop keeps each agent's work on Git branches, so the project has to be a Git repository.",
+			Detail:   "co:op keeps each agent's work on Git branches, so the project has to be a Git repository.",
 			Option:   "--git-init",
 		})
 		plan.Digest = plan.digest(c)
@@ -754,7 +754,7 @@ func (a *app) planToolchains(repo string, plan *initPlanJSON, c *initChoices) *i
 		// the link would change a file the project did not name.
 		return &initNoticeJSON{
 			Headline: "Agents cannot build " + ui.List(names, "or") + " in this project's box",
-			Reason:   "The box has no " + ui.List(names, "or") + " toolchain, and .tool-versions is a link, which Coop does not write through.",
+			Reason:   "The box has no " + ui.List(names, "or") + " toolchain, and .tool-versions is a link, which co:op does not write through.",
 			Action:   "Add " + lines + " to the file .tool-versions links to, then set the project up again.",
 		}
 	case c.pinTools:
@@ -763,7 +763,7 @@ func (a *app) planToolchains(repo string, plan *initPlanJSON, c *initChoices) *i
 		plan.Questions = append(plan.Questions, initQuestionJSON{
 			ID:       "tools",
 			Headline: "Agents cannot build " + ui.List(names, "or") + " in this project's box",
-			Detail:   "The box has no " + ui.List(names, "or") + " toolchain. Coop can add " + lines + " to .tool-versions and write the box's Dockerfile, which coop build then builds." + source,
+			Detail:   "The box has no " + ui.List(names, "or") + " toolchain. co:op can add " + lines + " to .tool-versions and write the box's Dockerfile, which coop build then builds." + source,
 			Option:   "--pin-tools",
 		})
 	}
@@ -866,7 +866,7 @@ func (a *app) planChanges(repo string, plan *initPlanJSON, c initChoices) error 
 				reason = strings.ReplaceAll(reason, at, repo)
 			}
 		}
-		return initFailed("Coop cannot set this project up as it is", sentence(ui.SafeInline(reason)), initFix(err), "No files were changed.")
+		return initFailed("co:op cannot set this project up as it is", sentence(ui.SafeInline(reason)), initFix(err), "No files were changed.")
 	}
 	after, err := scaffold.Tree(mirror)
 	if err != nil {

@@ -486,7 +486,7 @@ func TestFilteredRefusedAgentCreateIsAFailedLaunchCleanupFinishes(t *testing.T) 
 	_, err := f.launch(context.Background(), RunSpec{}, nil, nil, io.Discard, io.Discard)
 	if !errors.Is(err, runtime.ErrDockerCreateRefused) || strings.Contains(err.Error(), "unknown") ||
 		!strings.Contains(err.Error(), "Check COOP_MEMORY, COOP_CPUS, COOP_PIDS and COOP_RUN_ARGS, and the box section of .agent/project.yaml") {
-		t.Fatalf("launch = %v, want Docker's refusal in Coop's words with the settings to check", err)
+		t.Fatalf("launch = %v, want Docker's refusal in co:op's words with the settings to check", err)
 	}
 	if gone, err := f.cleanup(f.workloadOutcome(-1, err, false)); err != nil || !gone {
 		t.Fatalf("cleanup = %v, %v; want it finished", gone, err)

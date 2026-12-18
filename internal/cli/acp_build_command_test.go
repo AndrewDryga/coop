@@ -356,7 +356,7 @@ func TestBuildCommandSaysWhyTheBuildFilesWereRefused(t *testing.T) {
 	}
 	said := h.lastSaid()
 	for _, want := range []string{
-		"Coop refused the last build of this project's box.",
+		"co:op refused the last build of this project's box.",
 		"Dockerfile is a symbolic link. Replace it with the file it points to.",
 		"After you fix it, build it again.",
 		"go out once",
@@ -373,7 +373,7 @@ func TestBuildCommandSaysWhyTheBuildFilesWereRefused(t *testing.T) {
 	}
 	threadtext.Check(t, said)
 	if h.snapshots[0].closes() != 1 {
-		t.Error("the files saved for a review stayed open after Coop refused them")
+		t.Error("the files saved for a review stayed open after co:op refused them")
 	}
 	h.read(func() {
 		if len(h.logged) == 0 || h.logged[len(h.logged)-1].Error() != refused.Error() {
@@ -386,7 +386,7 @@ func TestBuildCommandSaysWhyTheBuildFilesWereRefused(t *testing.T) {
 		t.Fatalf("/build got %s, want the thread's own words", answer)
 	}
 	if len(h.snapshots) != 1 || len(h.builds()) != 0 {
-		t.Fatalf("%d snapshots saved and %d builds started for files Coop refused", len(h.snapshots), len(h.builds()))
+		t.Fatalf("%d snapshots saved and %d builds started for files co:op refused", len(h.snapshots), len(h.builds()))
 	}
 
 	// Fixing the files brings back the plain wait, and its offer.

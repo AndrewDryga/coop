@@ -29,7 +29,7 @@ func TestRememberProjectKeepsAProjectThatHoldsCoopsFolders(t *testing.T) {
 		t.Fatal(err)
 	}
 	if known := box.KnownProjects(); len(known) != 1 || known[0].Path != want {
-		t.Errorf("known projects = %+v; want only %s, which holds Coop's settings folder", known, want)
+		t.Errorf("known projects = %+v; want only %s, which holds co:op's settings folder", known, want)
 	}
 }
 

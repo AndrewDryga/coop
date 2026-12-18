@@ -215,7 +215,7 @@ func scanScope(includeIgnored, usedGit bool) string {
 	case !usedGit:
 		return "Checked project files using a directory scan."
 	default:
-		return "Checked commit-candidate files and Coop's task files and notes."
+		return "Checked commit-candidate files and co:op's task files and notes."
 	}
 }
 
@@ -373,9 +373,9 @@ func fileList(paths []string) string {
 // unchangedSetupFiles says how many of Coop's own setup files the review list left out.
 func unchangedSetupFiles(n int) string {
 	if n == 1 {
-		return "1 unchanged Coop setup file that runs commands is not listed."
+		return "1 unchanged co:op setup file that runs commands is not listed."
 	}
-	return fmt.Sprintf("%d unchanged Coop setup files that run commands are not listed.", n)
+	return fmt.Sprintf("%d unchanged co:op setup files that run commands are not listed.", n)
 }
 
 // scanVisibleTree scans the listing's candidates, skipping only hidden noncandidates. It shares

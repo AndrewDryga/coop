@@ -64,17 +64,17 @@ SECURITY & ISOLATION: control access, check isolation, and protect secrets
   coop secrets find                 check project files for exposed secrets
   coop sign                         sign unpushed commits with your host key
 
-SETUP & MAINTENANCE: set up projects and manage Coop on this machine
-  coop init                         set up Coop in this project
+SETUP & MAINTENANCE: set up projects and manage co:op on this machine
+  coop init                         set up co:op in this project
   coop build                        rebuild the box
-  coop update                       update Coop and the box
+  coop update                       update co:op and the box
   coop setup                        set up optional protection on this machine
-  coop version                      show the installed Coop version
+  coop version                      show the installed co:op version
 
-INTEGRATIONS: use Coop with other tools and your shell
-  coop help acp                     connect Coop to your editor
+INTEGRATIONS: use co:op with other tools and your shell
+  coop help acp                     connect co:op to your editor
   coop help sessions                let other apps start and manage agents
-  coop help prompt                  add Coop status to your shell prompt or tmux
+  coop help prompt                  add co:op status to the shell prompt or tmux
   coop help status                  read this project's state from a program
   coop help completion              enable tab completion in Bash or Zsh
 

@@ -7,6 +7,8 @@ import (
 	"os"
 	"regexp"
 	"strings"
+
+	"github.com/AndrewDryga/coop/internal/prose"
 )
 
 // .coopsecretsignore — the reviewed false positives for ONE check, named by the exact finding
@@ -111,7 +113,7 @@ func ParseExceptions(content string) (*Exceptions, error) {
 		id = strings.TrimSpace(id)
 		reason = strings.TrimSpace(reason)
 		if version := versionedRe.FindStringSubmatch(id); version != nil && version[1] != FingerprintVersion {
-			return nil, &ExceptionsError{Line: n, Problem: fmt.Sprintf("uses finding ID version %q, which this Coop does not support.", version[1])}
+			return nil, &ExceptionsError{Line: n, Problem: fmt.Sprintf("uses finding ID version %q, which this co:op does not support.", version[1])}
 		}
 		if !fingerprintRe.MatchString(id) {
 			return nil, &ExceptionsError{Line: n, Problem: "needs a finding ID followed by # and your reason."}
@@ -147,11 +149,7 @@ func sentenceOf(err error) string {
 	if msg == "" {
 		return ""
 	}
-	r := []rune(msg)
-	if r[0] >= 'a' && r[0] <= 'z' {
-		r[0] = r[0] - 'a' + 'A'
-	}
-	msg = string(r)
+	msg = prose.Start(msg)
 	if !strings.HasSuffix(msg, ".") {
 		msg += "."
 	}

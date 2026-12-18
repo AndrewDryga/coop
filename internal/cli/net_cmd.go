@@ -181,7 +181,7 @@ func (a *app) cmdNetRecover(args []string) (int, error) {
 		for i, path := range unreadable.Records {
 			paths[i] = ui.SafeInline(tildeify(path))
 		}
-		ui.Warning("Coop could not read "+ui.Count(len(paths), "network run record"),
+		ui.Warning("co:op could not read "+ui.Count(len(paths), "network run record"),
 			"So it could not check whether those runs need cleanup:\n"+strings.Join(paths, "\n"),
 			"Move each one out of that folder once you have checked it, then run coop net recover again.")
 		code = 1
@@ -197,10 +197,10 @@ func writeNetRecovery(w io.Writer, p ui.Palette, result box.NetworkRecovery) {
 	switch {
 	case result.Elsewhere:
 		fmt.Fprintf(w, "Network run %s was left alone.\n\n  %s\n", id,
-			"It was started on another computer or container. The Coop there cleans it up.")
+			"It was started on another computer or container. The co:op there cleans it up.")
 	case result.Live:
 		fmt.Fprintf(w, "Network run %s was left alone.\n\n  %s\n", id,
-			"Its supervising process is still running, or Coop could not verify that it stopped.")
+			"Its supervising process is still running, or co:op could not verify that it stopped.")
 	case result.Skipped != "":
 		writeNetCleanupIncomplete(w, p, id, []string{sentence(netCleanupBlocker(result.Skipped))}, netCleanupRemedy(result.Skipped))
 	case len(result.Failures) != 0:
@@ -238,7 +238,7 @@ func netCleanupCauses(result box.NetworkRecovery) []string {
 		return append(out, "Docker may still be creating a temporary "+result.StillCreating+" for this run. A later cleanup removes it.")
 	}
 	if result.Unverified != "" {
-		return append(out, "Coop could not verify ownership of a remaining "+result.Unverified+".")
+		return append(out, "co:op could not verify ownership of a remaining "+result.Unverified+".")
 	}
 	if n := result.PendingContainers; n != 0 {
 		out = append(out, netRemaining(n, "temporary container"))
@@ -283,7 +283,7 @@ func netCleanupRemedy(skipped string) string {
 	case strings.Contains(skipped, "different daemon"):
 		return "Reconnect to the original Docker daemon."
 	case strings.Contains(skipped, "unavailable"), strings.Contains(skipped, "not available"):
-		return "Start Docker; Coop will retry automatically."
+		return "Start Docker; co:op will retry automatically."
 	}
 	return netRetryRemedy + "."
 }
@@ -1386,14 +1386,14 @@ func (a *app) cmdNetRun(verb string, args []string) (int, error) {
 func (a *app) netSettleCleanup(id string, needsRuntime bool) networkreport.Cleanup {
 	if needsRuntime {
 		if err := a.ensureRuntime(); err != nil {
-			return networkreport.Cleanup{Blocker: err.Error(), Remedy: "Coop will retry automatically once a container runtime is available"}
+			return networkreport.Cleanup{Blocker: err.Error(), Remedy: "co:op will retry automatically once a container runtime is available"}
 		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), orphanSweepTimeout)
 	defer cancel()
 	results, err := box.RecoverNetworkRuns(ctx, a.rt, id)
 	if err != nil {
-		return networkreport.Cleanup{Blocker: err.Error(), Remedy: "Coop will retry automatically"}
+		return networkreport.Cleanup{Blocker: err.Error(), Remedy: "co:op will retry automatically"}
 	}
 	for _, result := range results {
 		if result.RunID == id {
@@ -1423,7 +1423,7 @@ func netCleanupOf(result box.NetworkRecovery) networkreport.Cleanup {
 	return networkreport.Cleanup{}
 }
 
-const netRetryRemedy = "Coop will retry automatically"
+const netRetryRemedy = "co:op will retry automatically"
 
 // netCleanupBlocker states an external blocker in the operator's words. The
 // recovery layer's text names the runtime it could not use; this is the one
@@ -1667,7 +1667,7 @@ func netWatchDelta(previous, current networkstate.Inspection, id string) []strin
 		blocked = append(blocked, line)
 	}
 	if local != 0 {
-		blocked = append(blocked, "Refused at Coop's own gateway · "+ui.Count(local, "request"))
+		blocked = append(blocked, "Refused at co:op's own gateway · "+ui.Count(local, "request"))
 	}
 	lines = append(lines, netWatchBound(blocked, "More events recorded", id)...)
 	for _, alert := range previous.Observed.Alerts {

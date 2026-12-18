@@ -159,7 +159,7 @@ func readLoopConfig(repo string) ([]byte, error) {
 	case err == nil, os.IsNotExist(err), errors.Is(err, safefile.ErrNotRegular), errors.Is(err, safefile.ErrTooLarge):
 		return data, err // absent, or a refusal that already names the file
 	case errors.Is(err, syscall.ELOOP), errors.Is(err, syscall.ENOTDIR):
-		return nil, fmt.Errorf("%s is a link, or sits under one. Coop reads it only as a regular file inside the project, so replace the link with the file itself", File)
+		return nil, fmt.Errorf("%s is a link, or sits under one. co:op reads it only as a regular file inside the project, so replace the link with the file itself", File)
 	default:
 		return nil, fmt.Errorf("read %s: %w", File, err)
 	}

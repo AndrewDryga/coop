@@ -308,7 +308,7 @@ func TestApproveHostKeysWithoutKnownHostsTrustsNoKey(t *testing.T) {
 	doc, _ := approveJSONRun(t, a)
 	keys, code, err := approveHostKeysRun(t, a, doc.Digest)
 	if code != 0 || err != nil || servers.scans != 0 || len(keys.Hosts) != 1 || len(keys.Hosts[0].Keys) != 0 ||
-		keys.KnownHostsProblem != "Coop could not read your ~/.ssh/known_hosts, so no host key can be trusted: permission denied" {
+		keys.KnownHostsProblem != "co:op could not read your ~/.ssh/known_hosts, so no host key can be trusted: permission denied" {
 		t.Fatalf("code=%d err=%v scans=%d keys %+v", code, err, servers.scans, keys)
 	}
 	code, out, err := approveYes(t, a, doc.Digest, "--host-keys-digest", keys.Digest, "--trust-host-keys")

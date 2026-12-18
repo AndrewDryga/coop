@@ -3,7 +3,7 @@ name: provider-session-history
 description: Native session layouts, lookup bounds, and the large-history regression contract; the pre-v11 import is gone
 subsystem: testing
 sources: [internal/agent/claude.go, internal/agent/codex.go, internal/agent/antigravity.go, internal/agent/antigravity_sessions.go, internal/agent/grok.go, internal/agent/session_history_large_test.go, internal/agent/session_watch.go, internal/box/native_home.go, internal/box/history.go, internal/cli/resume_note.go, internal/agent/agent.go, internal/box/usage.go, internal/box/home_sweep.go, internal/cli/tempreap.go]
-updated: 2026-12-14
+updated: 2026-12-18
 ---
 
 Resume is exact by provider, account, cwd, and canonical UUID. Claude checks one
@@ -17,7 +17,7 @@ live writer is never locked, plus the folder's last conversation from
 Grok scans cwd buckets and accepts only a regular `summary.json` under the exact session directory.
 
 Direct interactive launches compare session file metadata before starting and after shutdown.
-When one native ID changed, the CLI prints a final Coop resume command. It keeps the target or
+When one native ID changed, the CLI prints a final co:op resume command. It keeps the target or
 preset and pins the selected default account when it is addressable. Codex uses `resume <id>`,
 Antigravity `--conversation <id>`, and Claude and Grok `--resume <id>`. Codex accepts changed
 `source:cli` rollouts for the exact cwd. Antigravity compares its index before and after and adds
@@ -63,7 +63,7 @@ synced (docs/configuration.md); a synced home would let one machine delete anoth
   completion stamps and ACP binding migration (owner decision). A home an older build left with an
   unfinished import is refused at launch (`checkNativeHistorySettled`); history never imported stays
   in the old folders, unread. `history_json.go` stays for Gemini's live resume lookup only.
-- 2026-10-19 — fork records now live in `forkspace.StateDir` (Coop's private folder); a stamp
+- 2026-10-19 — fork records now live in `forkspace.StateDir` (co:op's private folder); a stamp
   taken before the move no longer matches, so the next launch plans the import once more.
 - 2026-10-15 — added completion stamps so launches stop re-planning finished pre-v11 imports
   (task 2026-10-15-stop-rescanning-pre-v11-history-on-every-launch); reverified the planners and

@@ -155,7 +155,7 @@ func SignInNeedsHomes(cfg *config.Config, spec RunSpec) error {
 		return nil
 	}
 	return ui.CommandFailed(ag.DisplayName()+" cannot sign in with COOP_HOMES=0",
-		"Coop connects the agent's account through its home in the box, and COOP_HOMES=0 keeps that home out.",
+		"co:op connects the agent's account through its home in the box, and COOP_HOMES=0 keeps that home out.",
 		homesFix)
 }
 

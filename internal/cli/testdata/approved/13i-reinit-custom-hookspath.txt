@@ -1,7 +1,7 @@
-✓ Coop project updated
+✓ co:op project updated
   /work/atlas: existing files kept, missing files added
 
-⚠ Coop kept your Git hooks
+⚠ co:op kept your Git hooks
 
       core.hooksPath points to hooks.
 

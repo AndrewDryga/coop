@@ -1,7 +1,7 @@
-Setting up Coop
+Setting up co:op
 
 This folder is not a Git repository.
-Coop uses Git for tasks, forks, and commit checks.
+co:op uses Git for tasks, forks, and commit checks.
 
 Initialize Git here? [Y/n]: y
 

@@ -244,7 +244,7 @@ func readForkCandidateState(repo string, identity forkspace.Identity) (forkCandi
 		// A bare version 1 candidate was adopted into round history by the next change of a build
 		// up to v12.1.0. Its file is not touched, and the fork has no candidate that may be
 		// published, merged or discarded until then.
-		return forkCandidateState{}, false, fmt.Errorf("fork %s has a version 1 review candidate from Coop v10.1.2 or earlier, which this Coop no longer adopts — Coop left %s unchanged; run the review or merge of the fork once with Coop v12.1.0 (coop fork merge %s), then retry", identity.Name, ForkCandidatePath(repo, identity), identity.Name)
+		return forkCandidateState{}, false, fmt.Errorf("fork %s has a version 1 review candidate from co:op v10.1.2 or earlier, which this co:op no longer adopts — co:op left %s unchanged; run the review or merge of the fork once with co:op v12.1.0 (coop fork merge %s), then retry", identity.Name, ForkCandidatePath(repo, identity), identity.Name)
 	case forkCandidateManifestVersion:
 		var manifest forkCandidateManifest
 		if err := decodeStrictTaskJSON(bytes.NewReader(data), &manifest, "fork candidate manifest"); err != nil {

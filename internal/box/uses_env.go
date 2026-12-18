@@ -139,7 +139,7 @@ func usesNote(env UsesEnvironment, links usesLinks) string {
 	}
 	if len(env.Private) > 0 {
 		fmt.Fprintf(&b, "\nThese projects in uses: ask for a dev server of their own for each loop or editor session (in_loops: private), "+
-			"which Coop does not start, so their variables are not set: %s.\n", strings.Join(env.Private, ", "))
+			"which co:op does not start, so their variables are not set: %s.\n", strings.Join(env.Private, ", "))
 	}
 	var unreached []string
 	for _, reach := range env.Reach {

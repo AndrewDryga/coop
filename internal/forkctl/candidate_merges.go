@@ -34,7 +34,7 @@ func mergeCommitsCause(merges []string) string {
 	}
 	return subject + " two lines of history. A merge lands the fork as a straight line of " +
 		"its commits, which can bring back changes that the merge's own diff, the one a review reads, does not show. " +
-		"Coop reviews and merges only a straight line of commits."
+		"co:op reviews and merges only a straight line of commits."
 }
 
 // refuseReviewedMergeCommits stops the land of an ordinary fork's reviewed candidate that holds a
@@ -125,7 +125,7 @@ func RefuseCandidateMergeCommits(repo string, identity forkspace.Identity, head 
 // the loop. A rebase flattens a merge, so a change a merge resolution dropped comes back, and the
 // review of the straight line sees it.
 func MergeCommitsError(ws, name, base string, merges []string, tail string) error {
-	cause := "They include a merge commit. Coop reviews and merges only a straight line of commits."
+	cause := "They include a merge commit. co:op reviews and merges only a straight line of commits."
 	if len(merges) > 0 {
 		cause = mergeCommitsCause(merges)
 	}

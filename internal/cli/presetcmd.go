@@ -298,7 +298,7 @@ func (a *app) presetsInit(repo string, args []string) (int, error) {
 func presetNameTaken(name string) string {
 	switch {
 	case slices.Contains(topLevelCommands, name):
-		return fmt.Sprintf("%q is also a Coop command, so coop %s runs that command instead.", name, name)
+		return fmt.Sprintf("%q is also a co:op command, so coop %s runs that command instead.", name, name)
 	case agents.Valid(name):
 		return fmt.Sprintf("%q is also an agent, so coop %s starts that agent instead.", name, name)
 	case name == "ls":

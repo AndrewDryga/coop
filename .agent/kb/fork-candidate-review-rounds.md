@@ -3,14 +3,14 @@ name: fork-candidate-review-rounds
 description: immutable reviewed fork snapshots, the replayable current manifest, fresh candidate-wide signoff, and zero-ahead merge bookkeeping
 subsystem: fork
 sources: [internal/forkctl/candidate_drift.go, internal/tasks/candidate.go, internal/tasks/fork_feedback.go, internal/tasks/candidate_rounds.go, internal/tasks/candidate_rework.go, internal/tasks/projection.go, internal/cli/fork_cmd.go, internal/forkctl/merge.go, internal/forkctl/land.go, internal/loop/prompts.go, internal/loop/rebase.go, internal/tasks/candidate_rebase.go, internal/tasks/candidate_merges.go, internal/forkctl/candidate_merges.go, internal/forkctl/land_check.go, internal/loop/headcause.go, internal/forkctl/status.go, internal/forkctl/isolated_candidate.go, internal/forkctl/isolated_commands.go, internal/cli/fork_loop_report.go, internal/forkspace/gitcommand.go, internal/forkctl/review.go, internal/forkctl/host_rebase.go]
-updated: 2026-12-14
+updated: 2026-12-18
 ---
 
 A task fork's land authority is one exact candidate ID, HEAD, tree, assignment set and projection
 digest set. The mutable generation manifest at the historical candidate path points at immutable
 round records under `.coop/candidate-history/<name>.<generation>/`; normal reads follow the current
 reference and its direct predecessor rather than scanning history. A bare version 1 candidate file,
-which Coop v12.1.0 adopted as round one at the next change, is refused by name and left as it is, as
+which co:op v12.1.0 adopted as round one at the next change, is refused by name and left as it is, as
 is a land whose candidate pointer is gone (v10.1.2 and earlier removed it before the land journal).
 Unknown, malformed, linked or inconsistent state refuses instead of falling back.
 
@@ -56,7 +56,7 @@ fork is skipped only when it has neither commits nor active candidate/task bookk
 
 A land journal in `preparing` restores the candidate before it rebases, which is right after a crash
 mid-rebase but would also throw away anything a person committed in the fork. So a rebase git refuses
-(a conflict, or signing) and Coop aborts back onto the exact candidate commit, tree and branch,
+(a conflict, or signing) and co:op aborts back onto the exact candidate commit, tree and branch,
 clean, retires the journal as a red gate does (`candidateWorkspaceIntact`, internal/forkctl/land.go);
 any other failure keeps it for replay. Unmerged paths left by the refused rebase tell a conflict from
 any other refusal (`rebaseFailedError.conflicts`); only a signing rebase's refusal says signing, and
@@ -96,9 +96,9 @@ check-only pass per tree per run (`RebaseSpec.CheckOnly`, `forkRebaseCheckPrompt
 `checkForkRebaseTree`): its agent runs the merge gate and `git diff --check` and changes nothing; the
 host refuses it if HEAD, the tree or a clean finished rebase moved (only dirty tracked files: the
 refusal blames a gate that writes them, since every rerun ends the same), and keeps its lines bound
-to that tree as above. Coop itself runs no gate on the host, so the check is an agent claim like the rebase
-pass's, never "Coop ran it". The review prompt quotes each line inside untrusted markers and says the
-agent claims them and Coop did not verify them. Then the usual supersession and review. The ancestry fence (`buildsOnReviewedRound`) accepts a HEAD that descends
+to that tree as above. co:op itself runs no gate on the host, so the check is an agent claim like the rebase
+pass's, never "co:op ran it". The review prompt quotes each line inside untrusted markers and says the
+agent claims them and co:op did not verify them. Then the usual supersession and review. The ancestry fence (`buildsOnReviewedRound`) accepts a HEAD that descends
 from the reviewed round or, while the request names the current round, from `onto` but is not `onto`
 itself; nothing else changes what may land, since the rebased HEAD is a new pending round that needs
 a full candidate review, whose prompt says to review the whole diff from `onto`
@@ -232,7 +232,7 @@ of it: a fork of a shallow clone keeps that clone's lines, which stand in for co
 fork, from a full clone if the checkout stays shallow; it never prints a fetch into the fork, which
 would run the fork's transport programs ([[trusted-git-view]]). Which shallow lines a walk may
 trust is an open decision (task 2026-11-21-let-a-loop-finish-a-task-in-a-shallow-clone-and). Write such a
-file in a test to `<ws>/.git/shallow`: `rev-parse --absolute-git-dir` answers Coop's view, and a
+file in a test to `<ws>/.git/shallow`: `rev-parse --absolute-git-dir` answers co:op's view, and a
 file written there tests nothing.
 
 A reviewed fork whose HEAD moved off its active candidate is not landable, so `coop fork ls` shows it
@@ -276,9 +276,9 @@ goes on. A later round with commits on top keeps the rows (`Round 2 is round 1 r
 round its projection digest is unchanged since, when that round is before the rebase's
 (`ForkRoundRebase.WrittenFor`, `notes[].written_for_round`), never from the log's text or a file
 time; the walk goes on past the rebase only while a task's digest still matches. A rework after the
-rebase changes that digest (Coop writes the finding into the log) and the tree, so both read as not
+rebase changes that digest (co:op writes the finding into the log) and the tree, so both read as not
 known. Rounds published before 2026-12-14 have no `rebase` and show no rebase rows; nothing
-converts them. The field is optional at version 1, but a Coop build older than it refuses a round
+converts them. The field is optional at version 1, but a co:op build older than it refuses a round
 that carries it (strict decoding).
 
 ## Changelog
@@ -327,7 +327,7 @@ that carries it (strict decoding).
 - 2026-11-21 — shallow forks: the ordinary refusal claimed a fork's clone is never shallow and told
   the person to delete `.git/shallow`, which breaks a fork of a shallow clone; an isolated fork of a
   shallow clone failed with "resolve raw audit commit". Same refusals, true reasons and safe ways on,
-  a loop refused at its start and a warning at creation; what Coop accepts is unchanged (task
+  a loop refused at its start and a warning at creation; what co:op accepts is unchanged (task
   2026-11-21-tell-the-truth-about-a-shallow-fork-and-never-ad).
 - 2026-11-20 — the skipped-commit refusal's ways out fit about 100 columns: the long way is a
   sentence row and the go-back command its own row (task 2026-11-20-tidy-three-notes-from-the-15-2-live-pass-wide-re).
@@ -352,7 +352,7 @@ that carries it (strict decoding).
   refusal now records the display-only `isolated-changed` cause, and ls reads isolated records only
   while the branch is where the merge met it (task 2026-11-20-show-in-coop-fork-ls-an-isolated-fork-whose-merg).
 - 2026-11-20 — proved a box-written `.git/shallow` in an isolated fork hides nothing from the scan
-  (the old test wrote it into Coop's view and tested nothing); a cut into the fork's commits now
+  (the old test wrote it into co:op's view and tested nothing); a cut into the fork's commits now
   gets a refusal naming the file instead of git's bare exit status (task
   2026-11-20-check-whether-a-box-written-git-shallow-in-an-is).
 - 2026-11-19 — wording from the live follow-up pass: merge of a shallow fork printed a "0 commits"

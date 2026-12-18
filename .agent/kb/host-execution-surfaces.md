@@ -3,11 +3,11 @@ name: host-execution-surfaces
 description: local execution classifications, fork protections and controller-authorized CI publication
 subsystem: hostsurface
 sources: [internal/hostsurface/hostsurface.go, internal/forkctl/merge.go, internal/forkctl/review.go, internal/forkctl/isolated_candidate.go, internal/cli/checksecrets.go, internal/sessionsvc/review_scan.go, internal/scaffold/stock.go]
-updated: 2026-11-29
+updated: 2026-12-18
 ---
 
 Shared-write boxes can plant metadata that native host tools execute even before a merge,
-including new nested Git repositories. Coop hardens its own host Git, not arbitrary native tools.
+including new nested Git repositories. co:op hardens its own host Git, not arbitrary native tools.
 Optional isolated forks add controlled publication ([[isolated-fork-publication]]). A tree can
 carry host execution: a hook fires on the reviewer's next
 `git commit`, `.envrc` on `cd`, `.claude/settings.json` hooks on the next Claude session, an MCP
@@ -54,7 +54,7 @@ The consumers:
   stays the secret scan's. `--include-ignored` adds the Git-ignored files the box can see
   (`boxWritableIgnored`: the full walk less commit candidates and shadowed files), which `git
   status` never reports, such as `.claude/settings.local.json`. A file whose bytes (or link
-  target) are exactly what this Coop's init writes at that path (`scaffold.Stock`: templates, the hook and gate for every language choice,
+  target) are exactly what this co:op's init writes at that path (`scaffold.Stock`: templates, the hook and gate for every language choice,
   project/Compose files for every service choice, the Dockerfile for the current .tool-versions,
   init's links) is counted in one line instead of listed: a fresh project's sixteen setup files
   buried its secret result. One changed byte lists it again; fork review/merge keep listing all.
@@ -69,7 +69,7 @@ The consumers:
 - 2026-11-17: check-secrets lists the box.dockerfile, box.compose and review.compose files that
   HEAD's project.yaml names, through the reader forkctl uses. Launches read box settings only from
   the repository root's project.yaml, so a subproject's own file names no box input.
-- 2026-11-16: `.grok/` is an automatic surface like the other three agents' folders. Coop
+- 2026-11-16: `.grok/` is an automatic surface like the other three agents' folders. co:op
   scaffolds it and the Grok client loads its skills, MCP, LSP and hooks from it, but the classifier
   predated Grok and a fork's change there was neither listed nor a merge blocker (2026-11-10 audit,
   find FS-7).
@@ -77,7 +77,7 @@ The consumers:
   read the tier from `Classify` directly; both still block as described above.
 - 2026-11-04: dropped the paragraph on the removed task-flags feature. The 2026-09-11 entry below
   records the removal, and MIGRATING.md tells a user that an old `flags.json` is left in place.
-- 2026-11-03: check-secrets counts Coop's unchanged setup files instead of listing them
+- 2026-11-03: check-secrets counts co:op's unchanged setup files instead of listing them
   (`scaffold.Stock`, proven against every file init writes by TestStockMatchesEveryFileInitWrites).
 - 2026-10-30: separated authorized remote CI publication from local fork execution policy;
   swept the classifier, session scanner, fork merge and isolated candidate consumers. Local

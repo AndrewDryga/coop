@@ -90,7 +90,7 @@ func TestAdoptSessionClaimsMovesAGonePredecessorsClaims(t *testing.T) {
 		// The change of hands is on record: the board names only the new process.
 		note := fmt.Sprintf("\n- The editor session restarted, so the claim by codex moved from its old process (PID %d) to its new one (PID %d)\n", old.PID, me.PID)
 		if log := taskLogOf(t, root, id); log != logs[id]+note || LogHasEntry(log) {
-			t.Fatalf("%s: log.md after the adoption = %q\nwant only Coop's note %q", id, log, note)
+			t.Fatalf("%s: log.md after the adoption = %q\nwant only co:op's note %q", id, log, note)
 		}
 	}
 	out := listing(t, root)

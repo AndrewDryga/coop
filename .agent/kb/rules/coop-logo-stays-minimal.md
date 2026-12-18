@@ -1,13 +1,13 @@
 ---
 name: coop-logo-stays-minimal
-description: preserve the approved Contained entrance logo and Coop palette across every brand surface
+description: preserve the approved Contained entrance logo and co:op palette across every brand surface
 scope: docs
 sources: [brand/DESIGN.md, brand/assets/coop-mark.svg, brand/assets/coop-wordmark.svg, brand/assets/coop-flat.svg, site/assets/img/coop-mark.svg, site/assets/img/coop-wordmark.svg]
 check: none
-updated: 2026-10-30
+updated: 2026-12-18
 ---
 
-# Keep the Coop logo minimal and in Coop colors
+# Keep the co:op logo minimal and in co:op colors
 
 Use the approved Contained entrance artwork: detached roof, enclosed round opening,
 amber structure and colon, thin cyan entrance rim, ivory lettering and graphite ground.
@@ -17,10 +17,10 @@ website, README, icons, social cards and sibling product cards.
 The owner rejected literal chickens, eggs, ramps, fences and sandbox illustrations as
 irrelevant detail. Suggest isolation through the enclosure and negative space. Do not add
 locks or shields. The Emisar/Ryker relationship comes from simple geometry; their mint
-does not replace Coop's amber/cyan branding.
+does not replace co:op's amber/cyan branding.
 
 Inspect the native vector against the approved raster and review small exports and actual
-page placement. In sibling product tiles, keep the visible Coop symbol near 63% of
+page placement. In sibling product tiles, keep the visible co:op symbol near 63% of
 the square canvas width to match the inset Ryker and Emisar marks. The concept raster's
 texture and label are not production artwork.
 

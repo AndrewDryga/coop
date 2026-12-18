@@ -21,7 +21,7 @@ func AppArmorPolicy() string {
 	return strings.ReplaceAll(appArmorTemplate, "@NAME@", AppArmorProfile)
 }
 
-const appArmorTemplate = `# Written by coop setup apparmor for Coop's filesystem protection helper. Coop rewrites it.
+const appArmorTemplate = `# Written by coop setup apparmor for co:op's filesystem protection helper. co:op rewrites it.
 #include <tunables/global>
 
 profile @NAME@ flags=(attach_disconnected,mediate_deleted) {

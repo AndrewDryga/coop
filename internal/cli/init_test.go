@@ -96,7 +96,7 @@ func TestAskGitInit(t *testing.T) {
 		if !c.want && (err == nil || err.Error() != refusal) {
 			t.Errorf("answer %q → %v, want the refusal %q", c.answer, err, refusal)
 		}
-		for _, want := range []string{"This folder is not a Git repository.", "Coop uses Git for tasks, forks, and commit checks.", "Initialize Git here? [Y/n]"} {
+		for _, want := range []string{"This folder is not a Git repository.", "co:op uses Git for tasks, forks, and commit checks.", "Initialize Git here? [Y/n]"} {
 			if !strings.Contains(out, want) {
 				t.Errorf("the Git question is missing %q:\n%s", want, out)
 			}
@@ -131,7 +131,7 @@ func TestInitAsksForGitAgainInAFolderAnEarlierRunFilled(t *testing.T) {
 	}
 	typedAnswers(t, "y")
 	out = captureTerminal(t, func() { code = reportExit(a.cmdInit(nil)) })
-	if code != 0 || !strings.Contains(out, "Initialize Git here? [Y/n]: y\n\n✓ Coop project updated\n") {
+	if code != 0 || !strings.Contains(out, "Initialize Git here? [Y/n]: y\n\n✓ co:op project updated\n") {
 		t.Fatalf("an accepted rerun = %d, want Git created and the project updated:\n%s", code, out)
 	}
 	hooks, err := exec.Command("git", "-C", repo, "config", "core.hooksPath").Output()
@@ -183,8 +183,8 @@ func TestInitWithoutTerminalAsksNothingAndNamesTheMissingStep(t *testing.T) {
 		}
 	})
 	for _, want := range []string{
-		"Setting up Coop",
-		"✓ Coop project created",
+		"Setting up co:op",
+		"✓ co:op project created",
 		"Claude and Codex share instructions, skills, and one task queue.",
 		"Network access is filtered.",
 		"Claude can reach Anthropic and Codex can reach OpenAI.",
@@ -217,10 +217,10 @@ func TestInitWithoutTerminalAsksNothingAndNamesTheMissingStep(t *testing.T) {
 	if data, err := os.ReadFile(filepath.Join(dir, "AGENTS.md")); err != nil || string(data) != "mine\n" {
 		t.Errorf("re-init clobbered AGENTS.md: %q, %v", data, err)
 	}
-	if !strings.Contains(out, "✓ Coop project updated") {
+	if !strings.Contains(out, "✓ co:op project updated") {
 		t.Errorf("re-init did not report the update:\n%s", out)
 	}
-	for _, absent := range []string{"Setting up Coop for", "Internet access is filtered.", "Start working", "Coop project created"} {
+	for _, absent := range []string{"Setting up co:op for", "Internet access is filtered.", "Start working", "co:op project created"} {
 		if strings.Contains(out, absent) {
 			t.Errorf("re-init repeated first-run output %q:\n%s", absent, out)
 		}
@@ -275,9 +275,9 @@ func TestInitOverOwnInstructionsSaysTheyWereKept(t *testing.T) {
 		t.Errorf("init clobbered AGENTS.md: %q, %v", data, err)
 	}
 	for _, want := range []string{
-		"✓ Coop project created",
+		"✓ co:op project created",
 		"Claude has instructions, skills, and one task queue.",
-		"Coop kept your AGENTS.md",
+		"co:op kept your AGENTS.md",
 		"run coop init --add-instructions.",
 	} {
 		if !strings.Contains(out, want) {
@@ -293,7 +293,7 @@ func TestInitOverOwnInstructionsSaysTheyWereKept(t *testing.T) {
 			t.Fatalf("re-init = (%d, %v)", code, err)
 		}
 	})
-	if strings.Contains(out, "Coop kept your AGENTS.md") {
+	if strings.Contains(out, "co:op kept your AGENTS.md") {
 		t.Errorf("re-init repeated the kept-instructions notice:\n%s", out)
 	}
 }
@@ -506,7 +506,7 @@ func TestInitStackPreflightPreservesTree(t *testing.T) {
 					} else if !strings.Contains(printed, "--stack") {
 						t.Errorf("the refusal did not name the flag it refused: %q", printed)
 					}
-					for _, leaked := range []string{"Coop project created", "Coop project updated", "Setting up Coop"} {
+					for _, leaked := range []string{"co:op project created", "co:op project updated", "Setting up co:op"} {
 						if strings.Contains(printed, leaked) {
 							t.Errorf("a denied init claimed setup work (%q): %q", leaked, printed)
 						}
@@ -664,7 +664,7 @@ func TestInitRefusesAHiddenGitignore(t *testing.T) {
 			}
 			for _, want := range []string{
 				"Could not update .gitignore",
-				"Coop will not edit .gitignore because it is hidden from the box.",
+				"co:op will not edit .gitignore because it is hidden from the box.",
 				"Stop hiding .gitignore in .coopignore, then run coop init again.",
 				"No files were changed.",
 			} {
@@ -672,7 +672,7 @@ func TestInitRefusesAHiddenGitignore(t *testing.T) {
 					t.Errorf("missing %q:\n%s", want, out)
 				}
 			}
-			if strings.Contains(out, "Setting up Coop") {
+			if strings.Contains(out, "Setting up co:op") {
 				t.Errorf("the refusal followed setup progress:\n%s", out)
 			}
 			if changed := initTreeChange(before, snapshotInitTree(t, repo)); changed != "" {
@@ -703,7 +703,7 @@ func TestInitNamesAnUnreadableCoopignore(t *testing.T) {
 			}
 		}, true, []string{
 			"Could not read .coopignore",
-			"Coop cannot tell what .coopignore hides, because it is a link.",
+			"co:op cannot tell what .coopignore hides, because it is a link.",
 			"Remove .coopignore if you did not create it; otherwise make it a readable regular file of at most 1 MiB. Then run coop init again.",
 			"No files were changed.",
 		}},
@@ -719,7 +719,7 @@ func TestInitNamesAnUnreadableCoopignore(t *testing.T) {
 			}
 		}, true, []string{
 			"Could not read config/.coopignore",
-			"Coop cannot tell what config/.coopignore hides, because it is not a regular file.",
+			"co:op cannot tell what config/.coopignore hides, because it is not a regular file.",
 			"Remove config/.coopignore if you did not create it; otherwise make it a readable regular file of at most 1 MiB. Then run coop init --services again.",
 			"No services were changed.",
 		}},
@@ -733,7 +733,7 @@ func TestInitNamesAnUnreadableCoopignore(t *testing.T) {
 			}
 		}, false, []string{
 			"Could not read .agent/.coopignore",
-			"Coop cannot tell what .agent/.coopignore hides, because it is larger than 1 MiB.",
+			"co:op cannot tell what .agent/.coopignore hides, because it is larger than 1 MiB.",
 			"Remove .agent/.coopignore if you did not create it; otherwise make it a readable regular file of at most 1 MiB. Then run coop init again.",
 			"Files already created have been kept.",
 		}},
@@ -889,7 +889,7 @@ func TestInitNamesTheSubprojectsItFound(t *testing.T) {
 			if code != 0 {
 				t.Fatalf("cmdInit = %d:\n%s", code, out)
 			}
-			if !strings.Contains(out, "✓ Coop project created\n  Codex has instructions, skills, and task queues.\n") || !strings.Contains(out, tc.want) {
+			if !strings.Contains(out, "✓ co:op project created\n  Codex has instructions, skills, and task queues.\n") || !strings.Contains(out, tc.want) {
 				t.Errorf("the result does not name the subprojects as %q:\n%s", tc.want, out)
 			}
 			if strings.Contains(out, "one task queue") || strings.Contains(out, "evil\x1b") {

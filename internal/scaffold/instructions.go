@@ -11,6 +11,8 @@ import (
 	"regexp"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/AndrewDryga/coop/internal/prose"
 )
 
 // The two lines that delimit what coop init --add-instructions adds to a project's own AGENTS.md.
@@ -127,7 +129,7 @@ func instructionsText() (string, []string) {
 			sections[current] = append(sections[current], line)
 		}
 	}
-	out := []string{"<!-- Coop's instructions for agents, added by coop init --add-instructions. Your own text stays outside this section. -->"}
+	out := []string{"<!-- co:op's instructions for agents, added by coop init --add-instructions. Your own text stays outside this section. -->"}
 	var headings []string
 	for _, want := range instructionSections {
 		lines := sections[want]
@@ -158,14 +160,14 @@ func ProposeInstructions(repo string) InstructionsProposal {
 	case errors.Is(err, os.ErrNotExist):
 		return p
 	case err == nil && info.Mode()&os.ModeSymlink != 0:
-		p.Reason = "AGENTS.md is a link, and Coop edits only a regular file."
+		p.Reason = "AGENTS.md is a link, and co:op edits only a regular file."
 		return p
 	}
 	before, present, err := readProjectFile(root, "AGENTS.md", "AGENTS.md")
 	if err != nil {
 		// The reader's own refusal: a file hidden from the box, one over 1 MiB, a FIFO.
 		reason := strings.TrimSuffix(err.Error(), ".") + "."
-		p.Reason = strings.ToUpper(reason[:1]) + reason[1:]
+		p.Reason = prose.Start(reason)
 		return p
 	}
 	if !present {
@@ -188,7 +190,7 @@ func ProposeInstructions(repo string) InstructionsProposal {
 		case unedited:
 			p.Add, p.Replaces, p.before, p.replaceAt = true, own[start:end], before.data, start
 		default:
-			p.Reason = "AGENTS.md already has a Coop instructions section, and its text differs from the one this Coop adds."
+			p.Reason = "AGENTS.md already has a co:op instructions section, and its text differs from the one this co:op adds."
 		}
 		return p
 	}

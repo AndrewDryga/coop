@@ -1305,7 +1305,7 @@ func TestProviderScriptedLoopReviewProcess(t *testing.T) {
 		result := runLoopReview(t, suite, work, loopReviewBudget(len(attempts)))
 		if result.Err != nil || result.ExitCode != 1 ||
 			!strings.Contains(result.Stderr, "Task completion rejected") ||
-			!strings.Contains(result.Stderr, "Coop cannot safely advance to another task") {
+			!strings.Contains(result.Stderr, "co:op cannot safely advance to another task") {
 			t.Fatalf("forged review authority = exit %d err %v\nstdout:\n%s\nstderr:\n%s",
 				result.ExitCode, result.Err, result.Stdout, result.Stderr)
 		}

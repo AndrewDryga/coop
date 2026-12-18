@@ -118,7 +118,7 @@ func TestAnUnknownReasonIsNamedNotGuessed(t *testing.T) {
 		"refusalReasonText": refusalReasonText, "endpointReason": endpointReason, "evidenceReasonText": evidenceReasonText,
 	} {
 		text := render("a_reason_from_the_future")
-		if text != "This Coop version cannot explain the recorded reason: a_reason_from_the_future" {
+		if text != "This co:op version cannot explain the recorded reason: a_reason_from_the_future" {
 			t.Errorf("%s = %q", name, text)
 		}
 		if hostile := render("bad\x1b[31mcode"); strings.Contains(hostile, "\x1b") {
@@ -131,8 +131,8 @@ func TestAnUnknownReasonIsNamedNotGuessed(t *testing.T) {
 // rows say "it", which here would read as the destination.
 func TestAGatewayFailureOnARefusalNamesTheGateway(t *testing.T) {
 	for reason, want := range map[string]string{
-		"gateway_unavailable":         "Coop's network gateway was unavailable",
-		"gateway_connection_capacity": "Coop's network gateway reached its connection limit",
+		"gateway_unavailable":         "co:op's network gateway was unavailable",
+		"gateway_connection_capacity": "co:op's network gateway reached its connection limit",
 		"enforcement_unavailable":     "Network enforcement became unavailable",
 	} {
 		if got := refusalReasonText(reason); got != want {

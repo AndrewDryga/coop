@@ -973,7 +973,7 @@ func checkReleaseCask(t *testing.T, release releaseWorkflow) {
 	cask := release.Jobs["cask"]
 	if cask.Needs != "publish" || cask.Environment != "release" || cask.Concurrency != "homebrew-cask" ||
 		!reflect.DeepEqual(cask.Permissions, map[string]string{"contents": "read"}) || len(cask.Steps) != 3 {
-		t.Fatal("cask must follow publication with read-only Coop access and the tag-only environment")
+		t.Fatal("cask must follow publication with read-only co:op access and the tag-only environment")
 	}
 	fetch, prepare, push := cask.Steps[0], cask.Steps[1], cask.Steps[2]
 	const endpoint = "repos/ProtectorateHQ/homebrew-tap/contents/Casks/coop-app.rb"

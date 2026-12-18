@@ -202,7 +202,7 @@ func ReopenTask(project, root string, t Item, feedback string, now time.Time) (T
 			err = errors.Join(err, fmt.Errorf("restore the feedback record: %w", restoreErr))
 		}
 		if errors.Is(err, errLeaseCandidateGone) {
-			return TaskReopen{}, refuse("It changed while Coop reopened it.", [2]string{"Try again:", again})
+			return TaskReopen{}, refuse("It changed while co:op reopened it.", [2]string{"Try again:", again})
 		}
 		return TaskReopen{}, fmt.Errorf("reopen task %s: %w", t.ID, err)
 	}

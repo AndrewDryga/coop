@@ -166,7 +166,7 @@ func (a *app) evalInspect(args []string) (int, error) {
 func renderEvalRuntimes(indent string, runtimes []eval.RunRuntime) {
 	for _, r := range runtimes {
 		printEvalText(indent+"Runtime: ", fmt.Sprintf("%s — %s, %s, %s, %s; %d CPU / %d GiB / %d PIDs", r.Case, r.Protocol, r.ImageID, r.Platform, r.Workdir, r.CPUs, r.MemoryBytes>>30, r.PIDs))
-		printEvalText(indent+"  Coop-adapted: ", fmt.Sprintf("declared storage %d GiB; storage limit unenforced and usage unmeasured", r.DeclaredStorageBytes>>30))
+		printEvalText(indent+"  co:op-adapted: ", fmt.Sprintf("declared storage %d GiB; storage limit unenforced and usage unmeasured", r.DeclaredStorageBytes>>30))
 	}
 }
 

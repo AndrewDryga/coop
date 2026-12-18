@@ -1,5 +1,5 @@
 
-✗ Could not finish Coop setup
+✗ Could not finish co:op setup
 
       Could not create .agent/skills/work/SKILL.md: permission denied.
 

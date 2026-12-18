@@ -102,7 +102,7 @@ updated: <YYYY-MM-DD>                # last edit
 - [acp-waits-and-switches-are-visible](acp-waits-and-switches-are-visible.md) — announce automatic quota fallback and every newly queued account wait
 - [login-guidance-at-provider-start](login-guidance-at-provider-start.md) — put sign-in guidance below Starting and separate success from shutdown
 - [help-output-style](help-output-style.md) — UPPERCASE help headings, aligned command rows, practical prose and numbered how-tos
-- [example-names-read-as-names](example-names-read-as-names.md) — an example fork name in help is never a Coop command, fork verb or provider name
+- [example-names-read-as-names](example-names-read-as-names.md) — an example fork name in help is never a co:op command, fork verb or provider name
 - [command-output-tiers](command-output-tiers.md) — unprefixed human output, truthful progress, useful results, and readable consequences
 - [loop-output-is-task-centered](loop-output-is-task-centered.md) — grouped loop setup, dim task banners, real queue counts and canonical per-attempt targets
 - [task-watch-shows-work-not-workspace-ownership](task-watch-shows-work-not-workspace-ownership.md) — tasks watch renders task-affecting activity, never an idle workspace reservation by itself
@@ -131,7 +131,7 @@ updated: <YYYY-MM-DD>                # last edit
 - [site-emisar-production-pitch](site-emisar-production-pitch.md) — connect unattended sandbox work to controlled access to real production environments when promoting Emisar
 - [site-product-cards-match-page](site-product-cards-match-page.md) — feature Emisar on sandbox and Ryker on orchestrator with original brand artwork and a useful example
 - [case-figures-outside-case-blocks](case-figures-outside-case-blocks.md) — a homepage figure sits above or below its case's block, never inside it; a chapter gives every case a figure or none
-- [coop-logo-stays-minimal](coop-logo-stays-minimal.md) — preserve the approved Contained entrance geometry and Coop amber/cyan palette across brand surfaces
+- [coop-logo-stays-minimal](coop-logo-stays-minimal.md) — preserve the approved Contained entrance geometry and co:op amber/cyan palette across brand surfaces
 - [site-stories-use-mobile-cards](site-stories-use-mobile-cards.md) — mobile landing stories pair their pinned animation with readable sticky cards
 
 **The box**
@@ -183,7 +183,7 @@ updated: <YYYY-MM-DD>                # last edit
 - [design-for-shared-checkout-not-forks](design-for-shared-checkout-not-forks.md) — outside agents and `coop loop` share one checkout; forks are optional, never the assumed context of a design
 - [host-git-submodule-boundary](host-git-submodule-boundary.md) — explicit per-child deletion checks and exact review of dynamic Git constructors
 - [hermetic-git-tests](hermetic-git-tests.md) — a test that runs git pins `GIT_CONFIG_GLOBAL` *and* `GIT_CONFIG_SYSTEM`; identity envs alone still let the host's config in
-- [test-binaries-isolate-coop-state](test-binaries-isolate-coop-state.md) — every test binary that links config, forkspace or tasks runs under `teststate.Isolate`; a test never points Coop at the developer's real folders
+- [test-binaries-isolate-coop-state](test-binaries-isolate-coop-state.md) — every test binary that links config, forkspace or tasks runs under `teststate.Isolate`; a test never points co:op at the developer's real folders
 - [one-upgrade-for-old-state](one-upgrade-for-old-state.md) — an old on-disk format is read for one upgrade step, then refused with the state version that converts it; check a worker with the new build before swapping it
 
 **Agent workflow** — how an agent works here, not what it ships

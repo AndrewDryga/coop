@@ -1,4 +1,4 @@
 
-⚠ Claude exited, but Coop could not confirm sign-in
+⚠ Claude exited, but co:op could not confirm sign-in
 
   Accounts: coop credentials claude

@@ -382,7 +382,7 @@ func TestSessionConnectExplainsASavedIdentityItCannotUse(t *testing.T) {
 			return &ui.UsageError{
 				Headline: "The saved worker identity is damaged",
 				Cause: file + " cannot be read as a worker identity.\n" +
-					"Coop will not replace it, even with a new token.\n" +
+					"co:op will not replace it, even with a new token.\n" +
 					"Restore it from a backup, or ask the controller's operator how to recover this worker.",
 				Rows: [][2]string{help}, ExitCode: 1,
 			}
@@ -391,7 +391,7 @@ func TestSessionConnectExplainsASavedIdentityItCannotUse(t *testing.T) {
 			return &ui.UsageError{
 				Headline: "The saved worker identity has expired",
 				Cause: "Its certificate expired on " + ended.Format("2006-01-02 15:04 UTC") + ".\n" +
-					"Coop will not replace it, even with a new token.\n" +
+					"co:op will not replace it, even with a new token.\n" +
 					"If this machine's clock is right, ask the controller's operator how to recover this worker.",
 				Rows: [][2]string{help}, ExitCode: 1,
 			}

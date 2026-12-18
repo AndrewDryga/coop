@@ -3,7 +3,7 @@ name: signoff-scope-is-run-anchored
 description: the signoff reviews a run-anchored folder-diff subject list — re-anchor the baseline ONLY on a receipt-consistent round, or reworked reopens silently escape the next review
 subsystem: loop
 sources: [internal/loop/loop.go, internal/cli/loop_cmd.go, internal/loop/signoff.go, internal/loop/pending_review.go, internal/tasks/pending_review.go, internal/tasks/pending_review_end.go, internal/tasks/completion.go, internal/cli/sign.go, internal/cli/cli.go, internal/loop/changes.go, internal/tasks/cmd.go, internal/tasks/review_dispute.go]
-updated: 2026-12-14
+updated: 2026-12-18
 ---
 
 The signoff pass does NOT review all of `99_done/` (that dir holds every prior run's history until a
@@ -158,7 +158,7 @@ Without this, a later attempt that amended an accepted commit and exited nonzero
 ran), a rewrite across a Ctrl-C, or a host completion during a review let verification clear code
 no reviewer saw (`TestPendingReviewRejectsArchiveAndHistoryMutation/history`, and end to end
 `TestProviderScriptedLoopPendingReviewReviewsAChangedAcceptedCommitAgain`).
-Version 1 records also pinned commit IDs. They are refused by name and left as they are (Coop
+Version 1 records also pinned commit IDs. They are refused by name and left as they are (co:op
 v12.1.0 read one without them and stored version 2). So is a task completion fingerprint with no
 `tree_format`, from before the device left the tree digest.
 Clearing only removes the record: a crash before that reviews the subject again, and

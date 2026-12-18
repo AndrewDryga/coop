@@ -114,7 +114,7 @@ func refuseCopiedProjectFile(dockerfile []byte, dfRel string) error {
 		return !copies
 	})
 	if copies {
-		return refusedImage("%s copies %s, and Coop leaves that file out of every project build so that changing a network rule needs no new image. Copy another file instead", dfRel, project.File)
+		return refusedImage("%s copies %s, and co:op leaves that file out of every project build so that changing a network rule needs no new image. Copy another file instead", dfRel, project.File)
 	}
 	return nil
 }
@@ -238,7 +238,7 @@ func uncopiedContextFiles(dockerfile []byte, entries []contextEntry, dfRel strin
 // on record.
 func projectBuildChange(store *networkstate.Store, project string, files map[string]string, approved bool) string {
 	if approved {
-		return "this project's files and settings are still the approved ones; only Coop's side changed, such as its client image"
+		return "this project's files and settings are still the approved ones; only co:op's side changed, such as its client image"
 	}
 	reviewed, ok := store.ProjectBuildReviewedFiles(project)
 	if !ok {

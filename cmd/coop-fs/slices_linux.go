@@ -30,7 +30,7 @@ func startSlice(name, path string) error {
 		return fmt.Errorf("systemd slice %s: %w", name, err)
 	}
 	defer bus.Close()
-	if err := bus.StartSlice(name, "Coop kernel filesystem protection"); err != nil {
+	if err := bus.StartSlice(name, "co:op kernel filesystem protection"); err != nil {
 		return err
 	}
 	deadline := time.Now().Add(10 * time.Second)

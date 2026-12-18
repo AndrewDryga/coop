@@ -272,7 +272,7 @@ func TestHoldingChildrenThatNeverAnswerEndTheSessionAndSayWhy(t *testing.T) {
 	case <-time.After(wait.Deadline):
 		t.Fatal("the session never gave up on holding children that do not answer")
 	}
-	h.expectEditor("Coop could not start any box for this project")
+	h.expectEditor("co:op could not start any box for this project")
 	if h.failed.Load() != 0 {
 		t.Fatalf("%d failed starts for children that only hold prompts", h.failed.Load())
 	}

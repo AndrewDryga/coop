@@ -4,7 +4,7 @@ description: "list output echoes the canonical shape and separates grouped secti
 scope: cli-output
 sources: [internal/tasks/cmd.go, internal/tasks/queue.go, internal/cli/profiles.go]
 check: "none"
-updated: 2026-11-03
+updated: 2026-12-18
 ---
 
 # Echo canonical list shapes and give groups room to breathe
@@ -20,7 +20,7 @@ into one wall.
   rather than inventing a second display-only form.
 
 **Why:** list output is scanned and often copied. When it echoes the source shape, a user can move
-between terminal output and disk without translating Coop-only notation; whitespace makes separate
+between terminal output and disk without translating co:op-only notation; whitespace makes separate
 authorities and states obvious.
 
 **How to apply:**

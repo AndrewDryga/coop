@@ -3,11 +3,11 @@ name: box-home-nested-mounts
 description: Avoid bind targets that make Docker create missing application-owned home parents as root
 subsystem: box
 sources: [internal/box/run.go, internal/box/gitenv.go, internal/cli/doctor.go, internal/box/config_publication.go, internal/box/config_publication.js, internal/agent/claude.go, internal/networkgateway/native_runtime.go, internal/networkgateway/native_document_test.go]
-updated: 2026-10-17
+updated: 2026-12-18
 ---
 
 Docker prepares bind targets before the image's non-root user starts. If a generated mount targets
-a nested path under a missing home directory, Docker creates the parent directories as root. Coop's
+a nested path under a missing home directory, Docker creates the parent directories as root. co:op's
 old Git mounts under `~/.config` therefore made that shared config directory non-writable and caused
 Chromium's crashpad handler to SIGTRAP before browser startup.
 
@@ -19,7 +19,7 @@ images. `coop doctor` guards the underlying contract by writing a throwaway dire
 
 A host atomic rename can briefly expose stale content and metadata through a VM bind mount.
 After defaults, normal launches carry a digest of the selected Claude `.claude.json`; the current
-Coop-managed entrypoint requires matching bounded bytes and stable descriptor metadata before
+co:op-managed entrypoint requires matching bounded bytes and stable descriptor metadata before
 starting any command, including ACP. Mismatches reopen at most three times, then fail by filename.
 The witness is removed before client startup; no bytes are restored or rewritten. Claude peers
 are covered too. `settings.json` is excluded because project fallbacks may legitimately overlay it.

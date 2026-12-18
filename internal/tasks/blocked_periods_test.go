@@ -253,7 +253,7 @@ func TestBlockedPeriodsReadOnlyTheExactNotes(t *testing.T) {
 		t.Error("an agent's own line that starts like a note must still count as its entry")
 	}
 	if LogHasEntry("# Log\n\n- Blocked at 2026-12-12T10:00:00Z on question 1\n- Unblocked at 2026-12-12T11:00:00Z\n") {
-		t.Error("Coop's notes must not count as the worker's entry")
+		t.Error("co:op's notes must not count as the worker's entry")
 	}
 
 	root := t.TempDir()

@@ -3,7 +3,7 @@ name: trusted-git-view
 description: host git runs under a coop-owned GIT_DIR view with an allowlisted config, so a repository's filter/textconv/merge drivers never execute on the host; what the view carries, what must run on the real git dir, and the recovery consequences
 subsystem: forkspace
 sources: [gui/src/git.rs, gui/src/git/pull_request/publish.rs, gui/src/git/pull_request/sync.rs, internal/forkctl/desktop.go, gui/src/git/pull_request/evidence.rs, internal/forkspace/gitcommand.go, internal/forkspace/gitindex.go, internal/cli/init_commit.go, internal/forkspace/gitview_redirect_test.go, internal/forkspace/gitcommand_source_test.go, internal/forkspace/gitcommand_alias_test.go, tools/releasenotes/main.go, internal/forkctl/landed_cleanup_test.go, internal/sessionsvc/tracked_snapshot.go, internal/sessionsvc/storage.go, internal/forkspace/gitview.go, internal/forkspace/gitview_sweep.go, internal/box/authority_mounts.go, internal/cli/tempreap.go, internal/forkspace/gitview_config.go, internal/forkspace/gitfsck.go, internal/forkspace/git.go, internal/cli/util.go, internal/forkctl/git.go, internal/forkctl/merge.go, internal/forkctl/worktree_clean.go, internal/forkctl/rm.go, internal/cli/fork_cmd.go, internal/forkctl/land.go, internal/cli/sign.go, internal/sessionsvc/workspace.go, internal/sessionsvc/companion.go, internal/tasks/git.go, internal/tasks/audit.go, internal/tasks/pending_review_test.go, internal/loop/changes.go, internal/loop/review_packet.go, internal/loop/git_test.go, internal/loop/changes_submodule_test.go, internal/box/repo.go, internal/cli/net_cmd.go, internal/forkspace/exclude_unix.go, internal/forkspace/gitobserve.go, internal/forkspace/gitview_metadata_test.go, internal/shadowpath/shadowpath.go, internal/testutil/teststate/teststate.go, internal/forkspace/independent_tree.go, internal/forkspace/gitview_headwrite_test.go, internal/forkctl/candidate_drift.go, internal/forkctl/land_check.go, internal/loop/headcause.go]
-updated: 2026-12-17
+updated: 2026-12-18
 ---
 
 Every repository coop touches on the host is agent-writable (the box binds `.git` read-write), and
@@ -70,7 +70,7 @@ projects remote URLs and the user's identity from the config into what host git 
 config linked to a host Git config handed host git, and `git remote get-url`, that file's values.
 Repository includes are never followed (`git config --file` reads one file; `include.*` is off the
 allowlist). `info/exclude` is still reached through a view link, and git follows a link there, but
-it only decides which paths are ignored and nothing Coop runs prints it. Limits: 64 KiB for pointers and HEAD, 4 MiB for the config (read on every refresh),
+it only decides which paths are ignored and nothing co:op runs prints it. Limits: 64 KiB for pointers and HEAD, 4 MiB for the config (read on every refresh),
 1 GiB for the `packed-refs`, `shallow` and index that only the fsck and observation snapshots copy
 (`gitFileTooLargeError` names the file and both sizes; an oversize index also gets
 `git update-index --index-version 4`, which git documents as 30-50% smaller). A plain
@@ -92,7 +92,7 @@ settings query (`includeTrustedCheckoutConfig`) gets `GIT_DIR` = the resolved gi
 into the folders above it when it refuses the worktree's `HEAD`. What git itself opens is not
 covered: the commands under a view or snapshot open the real index, refs and objects with blocking
 opens, and the checkout settings query opens the real `HEAD` and config. Such a stall hangs only
-that command, which holds no Coop lock.
+that command, which holds no co:op lock.
 
 **Linked worktree backlinks.** A git dir with its own `commondir`, reached through a `.git` file or
 link, is a linked worktree's: it must sit at `<common dir>/worktrees/<name>` and its `gitdir`
@@ -120,7 +120,7 @@ is enough. Still followed, since each yields an object only by its name: `object
 (refusing them broke shared-clone companion sources,
 `TestSessionServicePinsPersistsAndDiscardsCompanionRepositories`) and single loose-object files (too many to walk per command). A bare
 repository gets the same store check: a box can lay out its workspace like one (`HEAD` and
-`objects`, no `.git`) with linked `objects` or `refs`, and Coop's own bare snapshot and status
+`objects`, no `.git`) with linked `objects` or `refs`, and co:op's own bare snapshot and status
 stores share objects through alternates, never links. `config.worktree` wins over
 `config` for the backlink, since `git sparse-checkout init` moves `core.worktree` there. The
 superproject a submodule check resolves skips the store check (`resolveGitDirs(…, false)`): no git
@@ -184,14 +184,14 @@ workspace mount anywhere, the home folder included. The walk also refuses a repo
 user owns (the folder or its `.git`), and never climbs to one at the home folder or above it.
 Outside any repository the working directory is still the project. The nearest `.git` wins even
 when a box planted it inside the real project; the `.coopignore` rules of the folders above still
-apply there ([[secret-shadow-walk]]). `COOP_REPO` is retired; an override only Coop's own code sets
+apply there ([[secret-shadow-walk]]). `COOP_REPO` is retired; an override only co:op's own code sets
 is followed through links to its folder (`EvalSymlinks`), so a linked override and a walk from
 inside the folder give one path, and the secret walk looks inside it (see [[secret-shadow-walk]]);
 an override that cannot be resolved is kept as given, and one typed in another case takes the
 disk's spelling (`fsidentity.StoredPath`).
 
 A view refuses the same climb (in `gitDirsOf`, so `RunGitFsck` and the
-observation snapshots too): a box that deleted the `.git` of a folder Coop later runs host git for
+observation snapshots too): a box that deleted the `.git` of a folder co:op later runs host git for
 (a loop's commit, sign or review step, a fork merge, a session clone) moved the view, and host
 git's reads and writes, to a home folder kept in Git. Only a climb is refused. A folder holding the
 `.git` itself keeps its repository, so an override at the home folder still has views; the task
@@ -301,7 +301,7 @@ repository config is ever read: trust still starts only at the global file.
 person's yes, and it is no exception to the view: a hook is code in a folder a box can write
 (`.githooks`, which setup itself points `core.hooksPath` at), so `git commit` is never run on the
 host. `commitPaths` (`internal/cli/init_commit.go`) uses plumbing the view already allows:
-`read-tree`, `hash-object`, `update-index --add -z --index-info` and `write-tree` in an index file of Coop's own,
+`read-tree`, `hash-object`, `update-index --add -z --index-info` and `write-tree` in an index file of co:op's own,
 `commit-tree` with `-c user.useConfigOnly=true` (the identity the view's config and the global
 config name, refused when there is none), `update-ref HEAD <new> <old>` through
 `GitRefCommand`, then `update-index --index-info` on the person's index for the committed paths
@@ -321,7 +321,7 @@ working-tree-encoding) and no file swapped after the read can change them. Befor
 it reads the stored blobs back (`cat-file blob`) and refuses unless they have the digest
 (`stillShown`). A setup file over 1 MiB is refused (`setupFileLimit`): every plan reads them.
 The plan shows the person the setup files' names only, never their content or a link's target,
-so the digest binds the bytes Coop digested, not bytes a person saw. With a `.gitattributes`
+so the digest binds the bytes co:op digested, not bytes a person saw. With a `.gitattributes`
 `text`, `eol` or `ident` attribute the raw bytes are committed, so `git status` can show such a
 file modified right after the commit; that is deliberate, since the committed bytes must be the
 digested ones. `coop init --commit <digest> --tool-versions` is the same commit of the one path
@@ -332,16 +332,16 @@ version without a word.
 `commitPaths` moves the branch `symbolic-ref -q HEAD` named at the start (`--no-deref HEAD` when
 detached), so a branch switch during the commit cannot move another branch.
 
-**Git a person is told to run in a fork.** No Coop command runs a person's interactive Git (a
+**Git a person is told to run in a fork.** No co:op command runs a person's interactive Git (a
 conflict resolution, a go-back reset) through the view, so the advice cannot use it. Every such
 command comes from `forkctl.ForkGitCommand`: `git -C <fork>` plus `GitHardening`
 (`forkspace.PersonGitArgs`), and each block that prints one also prints `forkctl.ForkGitDrivers`,
 the fact that filter and merge drivers the fork's config names still run. A fetch in a fork also
 runs the transport programs its config names (`remote.<name>.uploadpack`, `core.gitProxy`,
-`core.askPass`, `credential.helper`), which `GitHardening` does not blank, so Coop never prints a
+`core.askPass`, `credential.helper`), which `GitHardening` does not blank, so co:op never prints a
 fetch for a fork: a shallow fork's refusal (`forkctl.RefuseShallowFork`,
 `loop.RefuseShallowHistory`) sends the person to `git fetch --unshallow` in their checkout and a
-new fork. Coop cannot do that fetch itself either: `fetch --unshallow` under the view succeeds but
+new fork. co:op cannot do that fetch itself either: `fetch --unshallow` under the view succeeds but
 unlinks the view's `shallow` link, not the fork's file, so the fork stays shallow (measured
 2026-12-14). Run inside a fork's own folder (`tasks.ForkFolder`, from
 `forkspace.ResolveProjectBinding`), the loop's start and `auditShallowRefusal` name the project's
@@ -362,7 +362,7 @@ inherits the `-c` values, and the policy is checked before any transport program
 the unpinned command runs the planted upload-pack). A remote helper with another name
 (`<name>::<url>`) needs a `git-remote-<name>` on the person's PATH; its protocol is refused only by
 `protocol.allow=never` unless the repository allows it by name. The pins are not in
-`GitHardening`: Coop's own fetches between its repositories use the file transport.
+`GitHardening`: co:op's own fetches between its repositories use the file transport.
 
 **The desktop app's counterpart** (`gui/src/git.rs`). The Rust app cannot call forkspace, so it
 lays out the same kind of view itself, in `app/` under the same root (`COOP_GITVIEW_ROOT` or
@@ -546,7 +546,7 @@ to hold the fork lifecycle lock for the duration of the write.
   git climbing past an emptied, objectless or empty-HEAD `.git` to the home repository (task
   2026-10-17-refuse-a-gitrefcommand-whose-git-would-climb-to). Swept its 40 production calls: all
   but the two `git init` calls, which skip the check, name a folder holding its own `.git` (a
-  project, a fork or session workspace, or a repository Coop just made); none relied on a climb.
+  project, a fork or session workspace, or a repository co:op just made); none relied on a climb.
 - 2026-10-17 — restored worker publication and identity/LFS diagnostics with reviewed narrow
   policies; exact worker argv table covers staging, refresh, LFS status callbacks and publication.
 - 2026-10-17 — removed the raw release-query exception: remote transport uses private metadata

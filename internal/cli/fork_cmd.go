@@ -408,10 +408,10 @@ func parseForkCreate(args []string) (forkArgs, error) {
 		return fa, ui.OptionNeedsAnother("--yes", "--fresh", "coop fork")
 	}
 	if fa.worker && (fa.fresh || fa.force || fa.yes || fa.detach || fa.cont || fa.newSession) {
-		return fa, ui.CommandFailed("Cannot start the detached fork worker", "It received an option only the parent command takes. Coop starts this worker itself, so this is a bug in Coop.")
+		return fa, ui.CommandFailed("Cannot start the detached fork worker", "It received an option only the parent command takes. co:op starts this worker itself, so this is a bug in co:op.")
 	}
 	if fa.worker && !fa.agentSet && fa.preset == "" {
-		return fa, ui.CommandFailed("Cannot start the detached fork worker", "It did not receive the parent's target or preset. Coop starts this worker itself, so this is a bug in Coop.")
+		return fa, ui.CommandFailed("Cannot start the detached fork worker", "It did not receive the parent's target or preset. co:op starts this worker itself, so this is a bug in co:op.")
 	}
 	// --continue/--new choose the interactive session; a loop starts its own sessions.
 	if fa.loop && !fa.worker && (fa.cont || fa.newSession) {
@@ -1201,7 +1201,7 @@ func (a *app) rememberNewDiscoveredForkSession(ws, provider string, discoverer a
 	id := uniquelyNewSessionID(before, discoverer.SessionIDs(home, box.Workdir(a.cfg, ws)))
 	if agents.ValidSessionID(id) {
 		if err := forkctl.SaveForkSession(ws, provider, a.cfg.ActiveProfile(provider), id); err != nil {
-			return fmt.Errorf("%s run finished and its work remains in fork %s, but Coop could not save the exact session for re-entry: %w — fix ownership or permissions of %s before re-entering", provider, filepath.Base(ws), err, filepath.Join(ws, ".coop"))
+			return fmt.Errorf("%s run finished and its work remains in fork %s, but co:op could not save the exact session for re-entry: %w — fix ownership or permissions of %s before re-entering", provider, filepath.Base(ws), err, filepath.Join(ws, ".coop"))
 		}
 	}
 	return nil
@@ -2172,7 +2172,7 @@ func rebaseForkOnHost(ws, name string, rebase tasks.ForkCandidateRebase, continu
 	}
 	_ = forkspace.SetWorkspaceBase(ws, rebase.Onto) // display only, as after a merge's own rebase
 	ui.Note("")
-	ui.Note("Fork %s's box hides files Git tracks, so Coop rebased it onto %s (%s) on the host; no agent ran.", name, branch, rebase.Onto[:12])
+	ui.Note("Fork %s's box hides files Git tracks, so co:op rebased it onto %s (%s) on the host; no agent ran.", name, branch, rebase.Onto[:12])
 	return 0, nil
 }
 
@@ -2222,7 +2222,7 @@ func (a *app) checkForkRebaseTree(repo, ws, name string, candidate tasks.ForkCan
 		if forkspace.GitOut(ws, "rev-parse", "HEAD") == head && forkspace.GitOut(ws, "symbolic-ref", "--quiet", "--short", "HEAD") == name {
 			// Only the work tree changed: most likely the gate itself writes to tracked files. Every
 			// rerun would end the same way, so say what to change.
-			cause = "The check pass left tracked files of " + name + " changed, which a gate that writes to files git tracks does. Coop keeps checks only of the exact, clean rebased tree, so every run ends here until the gate writes its output only to ignored paths (or the agent stops editing)."
+			cause = "The check pass left tracked files of " + name + " changed, which a gate that writes to files git tracks does. co:op keeps checks only of the exact, clean rebased tree, so every run ends here until the gate writes its output only to ignored paths (or the agent stops editing)."
 		}
 		return 1, ui.CommandFailed("Fork "+name+" changed during its rebase check", cause+" Nothing was reviewed or merged.",
 			[2]string{forkctl.GoBackLabel(ws, "Go back to the rebased commit:"), forkctl.GoBackCommand(ws, "checkout", "-f", "-B", name, head)}, forkctl.ForkGitDrivers,

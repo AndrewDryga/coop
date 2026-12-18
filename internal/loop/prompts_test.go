@@ -282,7 +282,7 @@ func TestLoopWorkPromptNamesUnrunChecksAtCompletion(t *testing.T) {
 			"run those checks, or record needs_host with tasks_update_state when they require host-only access",
 			"Use tasks_block only for a human decision",
 			// A review reopened tasks only for an empty log.md or a template Traps line.
-			"Completion also needs your own log.md entry saying what changed and why (Coop's notes do not count)",
+			"Completion also needs your own log.md entry saying what changed and why (co:op's notes do not count)",
 			// The desktop app shows these two lines first on a fork's Summary, by these exact labels.
 			"ending with a line that starts `What changes for your users:`",
 			"a line that starts `How to try it:`",
@@ -686,12 +686,12 @@ func TestForkCandidateReviewPromptReviewsARebaseInFull(t *testing.T) {
 // command that fails is not taken for a clean tree.
 func TestGitCheckPromptsPointAtTheHiddenTrackedFilesNote(t *testing.T) {
 	work := LoopWorkPrompt("/repo", ".agent/tasks", "task-42", "claude", nil, nil, false)
-	if want := "If your instructions have a \"Hidden tracked files\" section, use its commands for these checks: the paths it names are hidden by Coop and are not edits, and a Git command that fails is a failed check, never a clean result."; !strings.Contains(work, want) {
+	if want := "If your instructions have a \"Hidden tracked files\" section, use its commands for these checks: the paths it names are hidden by co:op and are not edits, and a Git command that fails is a failed check, never a clean result."; !strings.Contains(work, want) {
 		t.Errorf("work prompt missing %q", want)
 	}
 	for _, changed := range []bool{false, true} {
 		rebase := forkRebasePrompt(RebaseSpec{Branch: "beta", Onto: "abc", ParentBranch: "main", Changed: changed})
-		if want := "A path your instructions name under \"Hidden tracked files\" is hidden by Coop, not uncommitted work: leave it as it is."; !strings.Contains(rebase, want) {
+		if want := "A path your instructions name under \"Hidden tracked files\" is hidden by co:op, not uncommitted work: leave it as it is."; !strings.Contains(rebase, want) {
 			t.Errorf("changed=%v: rebase prompt missing %q", changed, want)
 		}
 	}

@@ -480,7 +480,7 @@ func TestEveryRetainedReasonHasItsOwnSentence(t *testing.T) {
 		seen[message] = reason
 	}
 	unknown := networkstate.DiagnosticReason("a_reason_from_the_future")
-	if unknown != "This Coop version cannot explain the recorded reason: a_reason_from_the_future." {
+	if unknown != "This co:op version cannot explain the recorded reason: a_reason_from_the_future." {
 		t.Errorf("unknown reason = %q", unknown)
 	}
 	if hostile := networkstate.DiagnosticReason("bad\x1b[31mcode"); strings.Contains(hostile, "\x1b") {
@@ -613,7 +613,7 @@ func TestApprovedNetRecover(t *testing.T) {
 			RemovedContainers: 2, PendingVolumes: 1},
 		"26h-net-recover-unverified": {RunID: netTestRun, Pending: []string{"ipc"}, PendingVolumes: 1, Unverified: "container"},
 		"26i-net-recover-elsewhere": {RunID: netTestRun, Live: true, Elsewhere: true,
-			Skipped: "it was started on another computer or container, and only the Coop there can tell whether it is still running"},
+			Skipped: "it was started on another computer or container, and only the co:op there can tell whether it is still running"},
 		// The volumes wait on the controller Docker may still create, which is why they are unverified.
 		"26j-net-recover-still-creating": {RunID: netTestRun, Removed: []string{"agent", "guard"}, RemovedContainers: 2,
 			Pending: []string{"controller (Docker may still be creating it)", "ipc", "observations"}, PendingVolumes: 2,

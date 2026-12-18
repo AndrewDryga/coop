@@ -47,25 +47,25 @@ func TestIsolatedRefusalsAreOneBlockThatNamesTheCauseAndTheAction(t *testing.T) 
 	}{
 		{"changed submodule file", func(t *testing.T, _, ws string) {
 			isolatedTestCommit(t, ws, ".gitmodules", "[submodule \"x\"]\n\tpath = x\n\turl = https://example.com/x\n")
-		}, true, []string{`The fork changes ".gitmodules", which Coop will not merge`, "submodules or nested Git repositories", "your own checkout"}},
+		}, true, []string{`The fork changes ".gitmodules", which co:op will not merge`, "submodules or nested Git repositories", "your own checkout"}},
 		{"git hook", func(t *testing.T, _, ws string) {
 			isolatedTestCommit(t, ws, ".githooks/pre-commit", "#!/bin/sh\n")
-		}, true, []string{`The fork changes ".githooks/pre-commit", which Coop will not merge`, "Runs during Git operations.", "your own checkout"}},
+		}, true, []string{`The fork changes ".githooks/pre-commit", which co:op will not merge`, "Runs during Git operations.", "your own checkout"}},
 		{"editor task", func(t *testing.T, _, ws string) {
 			isolatedTestCommit(t, ws, ".vscode/tasks.json", "{}\n")
-		}, true, []string{`The fork changes ".vscode/tasks.json", which Coop will not merge`, "Can run commands in your VS Code session.", "your own checkout"}},
+		}, true, []string{`The fork changes ".vscode/tasks.json", which co:op will not merge`, "Can run commands in your VS Code session.", "your own checkout"}},
 		{"install script", func(t *testing.T, _, ws string) {
 			isolatedTestCommit(t, ws, "package.json", `{"scripts":{"postinstall":"echo planted"}}`)
 		}, true, []string{`The fork adds or changes the postinstall script in "package.json"`, "npm runs it by itself", "your own checkout"}},
 		{"unreadable package file", func(t *testing.T, _, ws string) {
 			isolatedTestCommit(t, ws, "package.json", `{"scripts":`)
-		}, true, []string{`Coop cannot read the scripts in "package.json"`, "not valid JSON", "Make it a regular, valid package.json"}},
+		}, true, []string{`co:op cannot read the scripts in "package.json"`, "not valid JSON", "Make it a regular, valid package.json"}},
 		{"credential", func(t *testing.T, _, ws string) {
 			isolatedTestCommit(t, ws, "ordinary.txt", "github_token = ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghij\n")
 		}, true, []string{`The fork adds what looks like a credential to "ordinary.txt"`, "Deleting it in a later commit does not help", "Rewrite the fork's commits so none adds it, then merge again."}},
 		{"secret file name", func(t *testing.T, _, ws string) {
 			isolatedTestCommit(t, ws, "credentials.json", "{}\n")
-		}, true, []string{`The fork adds "credentials.json", a file Coop hides from boxes`, "Remove it from the fork's commits."}},
+		}, true, []string{`The fork adds "credentials.json", a file co:op hides from boxes`, "Remove it from the fork's commits."}},
 		{"large file", func(t *testing.T, _, ws string) {
 			isolatedTestCommit(t, ws, "big.bin", strings.Repeat("x", (5<<20)+1))
 		}, true, []string{`The fork adds "big.bin", a file over 5 MiB`, "5 MiB is the most it reads", "Keep it out of the fork's commits"}},
@@ -147,7 +147,7 @@ func TestIsolatedLockRefusalAfterAnInterruptedPublicationSaysTheJournalIsKept(t 
 		t.Fatalf("the finish of an interrupted publication under a lock = %v, want a block", err)
 	}
 	plain := block.Render(ui.Palette{})
-	for _, want := range []string{"Git has a lock file in your project", "Coop kept the journal of the interrupted merge. Do not reset your project."} {
+	for _, want := range []string{"Git has a lock file in your project", "co:op kept the journal of the interrupted merge. Do not reset your project."} {
 		if !strings.Contains(plain, want) {
 			t.Errorf("the refusal does not say %q:\n%s", want, plain)
 		}
@@ -173,7 +173,7 @@ func TestOrdinaryForkPolicyRefusalIsOneBlockWithItsActions(t *testing.T) {
 		t.Fatalf("merge of a fork that changes .envrc = (%d, %v), want exit 1 and a block", code, err)
 	}
 	plain := block.Render(ui.Palette{})
-	for _, want := range []string{"Fork risky changes files Coop flags as risky", ".envrc — Runs when you enter the folder with direnv.",
+	for _, want := range []string{"Fork risky changes files co:op flags as risky", ".envrc — Runs when you enter the folder with direnv.",
 		"Review it:", "coop fork review risky", "Merge anyway:", "coop fork merge risky --force"} {
 		if !strings.Contains(plain, want) {
 			t.Errorf("the refusal does not say %q:\n%s", want, plain)
@@ -190,7 +190,7 @@ func TestOrdinaryForkPolicyRefusalIsOneBlockWithItsActions(t *testing.T) {
 	if code != 1 || err == nil {
 		t.Fatalf("merge --all over that fork = (%d, %v), want exit 1", code, err)
 	}
-	for _, want := range []string{"Fork risky changes files Coop flags as risky", ".envrc — Runs when you enter the folder with direnv.",
+	for _, want := range []string{"Fork risky changes files co:op flags as risky", ".envrc — Runs when you enter the folder with direnv.",
 		"Merged: nothing.", "Review it:", "Merge anyway:"} {
 		if !strings.Contains(stderr, want) {
 			t.Errorf("merge --all does not say %q:\n%s", want, stderr)

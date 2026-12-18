@@ -180,7 +180,7 @@ func TestOneRunSSHRefusals(t *testing.T) {
 			"Stopped: SSH to github.com was not allowed.", "", 1, true},
 		"only a key that differs from known_hosts": {oneRunFlow{answer: true, keys: []sshagent.AgentKey{testSSHKeyA}, server: []ssh.PublicKey{differs},
 			known: knownhosts.Line([]string{"github.com"}, newHostKey(t)) + "\n"}, true,
-			"Stopped: SSH to github.com was not allowed.", "offered no host key Coop can pin for one run", 1, true},
+			"Stopped: SSH to github.com was not allowed.", "offered no host key co:op can pin for one run", 1, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := c.flow

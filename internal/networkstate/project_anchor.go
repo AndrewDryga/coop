@@ -91,7 +91,7 @@ func (s *Store) ensureProjectAnchor(project, projectID string, allowTransition b
 	case err == nil:
 		boundProject, anchor, parseErr := parseAnyProjectAnchorBody(body)
 		if parseErr != nil {
-			return "", errors.New("this folder's network approval marker is not in Coop's format; " + markerRecovery)
+			return "", errors.New("this folder's network approval marker is not in co:op's format; " + markerRecovery)
 		}
 		if prior == nil && s.anchorGone(boundProject, anchor) && staleOwnMarker(project) {
 			// The marker names an anchor this store does not hold, and the store holds no approval
@@ -127,7 +127,7 @@ func (s *Store) ensureProjectAnchor(project, projectID string, allowTransition b
 		} else {
 			root, openErr := fsidentity.Open(s.projectAnchorBinding(project, projectID, anchor))
 			if openErr != nil {
-				return "", errors.New("this folder's network approval marker is not the file Coop made for it, as after a copy; " + markerRecovery)
+				return "", errors.New("this folder's network approval marker is not the file co:op made for it, as after a copy; " + markerRecovery)
 			}
 			if closeErr := root.Close(); closeErr != nil {
 				return "", closeErr
@@ -167,7 +167,7 @@ func parseAnyProjectAnchorBody(body []byte) (string, string, error) {
 	lines := strings.Split(string(body), "\n")
 	if len(lines) != 4 || lines[0] != "coop-network-approval-v3" || !lowerHex(lines[1], 64) ||
 		lines[3] != "" || !projectAnchorRE.MatchString(lines[2]) {
-		return "", "", errors.New("reserved network approval marker does not have Coop's expected shape")
+		return "", "", errors.New("reserved network approval marker does not have co:op's expected shape")
 	}
 	return lines[1], lines[2], nil
 }

@@ -431,7 +431,7 @@ func TestTempReapRecordsWhyItKeptALeftoverRunFolder(t *testing.T) {
 	for _, want := range []string{
 		"Box coop-box-1 in /work/old-project still uses 1 leftover run folder\n    " + mounted + "\n",
 		"docker rm -f coop-box-1",
-		"Coop's daily cleanup could not remove 1 leftover run folder\n    " + stuck + "\n",
+		"co:op's daily cleanup could not remove 1 leftover run folder\n    " + stuck + "\n",
 		"permission denied",
 	} {
 		if !strings.Contains(out, want) {

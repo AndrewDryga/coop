@@ -56,8 +56,8 @@ type stateFolderGoneError struct {
 }
 
 func (e *stateFolderGoneError) Error() string {
-	return "Coop's fork records folder " + e.dir + " changed under Coop " + fmt.Sprint(stateFolderAttempts) +
-		" times while it wrote there. Other Coop runs that end at the same moment remove it when it is empty. Run the command again."
+	return "co:op's fork records folder " + e.dir + " changed under co:op " + fmt.Sprint(stateFolderAttempts) +
+		" times while it wrote there. Other co:op runs that end at the same moment remove it when it is empty. Run the command again."
 }
 
 func (e *stateFolderGoneError) Unwrap() error { return e.err }

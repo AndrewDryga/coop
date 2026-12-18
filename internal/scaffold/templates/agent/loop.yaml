@@ -34,7 +34,7 @@ between:
   # Changes to check-defining files always receive a protected review.
   #enabled: true
 
-  # tasks: read-only review; Coop applies validated task reopens.
+  # tasks: read-only review; co:op applies validated task reopens.
   # repo: the reviewer may also fix source code.
   # Default: tasks.
   #writes: repo
@@ -42,13 +42,13 @@ between:
   # Default: the signoff agent.
   #agent: [claude:sonnet]
 
-  # Required when enabled. Coop identifies the completed task.
+  # Required when enabled. co:op identifies the completed task.
   #prompt: |
   #  Check the task's completion criteria and failure-path tests.
   #  Report any unmet criterion with its task ID.
 
 signoff:
-  # tasks: read-only review; Coop applies validated task reopens.
+  # tasks: read-only review; co:op applies validated task reopens.
   # repo: the reviewer may also fix source code.
   # Default: tasks.
   #writes: repo
@@ -68,7 +68,7 @@ verify:
   # Run a final verification pass after signoff (default: false).
   #enabled: true
 
-  # tasks: read-only review; Coop applies validated task reopens.
+  # tasks: read-only review; co:op applies validated task reopens.
   # repo: the reviewer may also fix source code.
   # Default: tasks.
   #writes: repo
@@ -76,7 +76,7 @@ verify:
   # Default: the signoff agent.
   #agent: [codex:gpt-6-astra/xhigh]
 
-  # Required when enabled. Coop supplies the affected tasks and files.
+  # Required when enabled. co:op supplies the affected tasks and files.
   #prompt: |
   #  Test the affected features end to end.
   #  Report failures with the task IDs they affect.

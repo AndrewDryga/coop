@@ -4,18 +4,18 @@ description: "agent-facing instructions name in-box capabilities, never host-sid
 scope: agent-workflow
 sources: [AGENTS.md, internal/scaffold/templates/AGENTS.md, internal/scaffold/scaffold.go, .agent/skills/review-board/SKILL.md, .agent/skills/work/SKILL.md, .agent/skills/sweep/SKILL.md, internal/scaffold/templates/skills/review-board/SKILL.md, internal/scaffold/templates/skills/work/SKILL.md, internal/scaffold/templates/skills/sweep/SKILL.md]
 check: "none"
-updated: 2026-12-05
+updated: 2026-12-18
 ---
 
 # Agent-facing instructions use in-box capabilities only
 
 Instructions mounted into Antigravity, Claude, Codex and Grok run inside the coop box. They must
-not tell the agent to run host-side Coop lifecycle commands such as `coop fork`:
+not tell the agent to run host-side co:op lifecycle commands such as `coop fork`:
 those commands are operator controls outside the isolated container, not capabilities the
 boxed agent can rely on.
 
 **Why:** recommending unavailable commands wastes turns and can make the agent plan work
-it cannot execute. It also blurs the security boundary: Coop orchestration belongs to the
+it cannot execute. It also blurs the security boundary: co:op orchestration belongs to the
 human/operator layer; the boxed agent should use only its runtime's native tools.
 
 **How to apply:**

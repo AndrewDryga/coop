@@ -184,7 +184,7 @@ const hiddenTrackedGitRule = "\"git diff --quiet\" and \"git diff --exit-code\" 
 func hiddenTrackedNote(tracked []string, mountProtected bool, listErr error) string {
 	if listErr != nil {
 		return hiddenTrackedNoteHeading +
-			"Coop could not list the tracked paths that this box hides, so none are named here.\n" +
+			"co:op could not list the tracked paths that this box hides, so none are named here.\n" +
 			"A hidden tracked path shows as modified in \"git status\", and a Git command that reads it can stop\n" +
 			"with \"Permission denied\" and \"cannot hash\", exit 128. That is not an edit of yours.\n" +
 			hiddenTrackedGitRule

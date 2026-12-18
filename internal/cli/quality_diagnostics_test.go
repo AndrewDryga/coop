@@ -20,7 +20,7 @@ func TestSelfUpdateFailureGuidance(t *testing.T) {
 	}{
 		{"check", fmt.Errorf("check: %w", checkError{err: errors.New("offline")}), "again later", false},
 		{"missing release source", checkError{err: &releaseSourceMissing{url: "https://api.example/releases/latest"}},
-			"https://api.example/releases/latest\n\n  Reinstall Coop with: " + reinstallCommand, false},
+			"https://api.example/releases/latest\n\n  Reinstall co:op with: " + reinstallCommand, false},
 		{"download", &installFailure{reason: "download failed", unchanged: true}, "download a fresh copy", true},
 		{"replace", &installFailure{reason: "binary could not be replaced", unchanged: true}, "tool that installed it", false},
 		{"after replacement", &installFailure{reason: "rebuild failed"}, "tool that installed it", false},

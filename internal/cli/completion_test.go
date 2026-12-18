@@ -518,7 +518,7 @@ proc start_shell {zsh setup} {
   send -- "$setup\r"
 }
 
-# Prove the fixture reproduces the reported correction before installing Coop's integration.
+# Prove the fixture reproduces the reported correction before installing co:op's integration.
 start_shell $zsh "setopt correct_all"
 foreach agent {claude codex grok} {
   send -- "coop $agent\r"

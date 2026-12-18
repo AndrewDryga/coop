@@ -3,7 +3,7 @@ name: task-state-is-the-folder
 description: a task's state IS its directory; a bare `mv` to a missing state dir silently corrupts the queue
 subsystem: tasks
 sources: [internal/tasks/dir.go, internal/tasks/cmd.go, internal/tasks/queue.go, internal/tasks/projection.go, internal/cli/context.go, internal/cli/session_tasks.go, internal/tasks/wait.go, internal/tasks/audit.go, internal/tasks/session_claim.go, internal/tasks/completion_checklist.go, internal/loop/report.go, internal/loop/banners.go, internal/cli/fork_loop_report.go, .agent/skills/sweep/queue-guard.sh, internal/tasks/reopen.go, internal/tasks/blocked_periods.go]
-updated: 2026-12-12
+updated: 2026-12-18
 ---
 A task is a folder, and its STATE is which directory it sits in: `00_todo/` `10_in_progress/`
 `50_blocked/` `99_done/` (the numeric prefix only sorts `ls` in lifecycle order). Moving the folder
@@ -78,7 +78,7 @@ context --task` over several queues keeps the whole read (`FindTaskAcrossQueues`
 linked task.md of another task), and `coop tasks done` reads no archived task: its completion window
 watches only the task it closes (`OnlyTask`, see [[task-authority-registry-is-durable-state]]).
 Task commands work only queues inside a project: outside a Git repository (and without an
-override Coop's own code set) they refuse even an existing queue, and an absolute `--tasks` outside the repository is refused; only a fork loop takes
+override co:op's own code set) they refuse even an existing queue, and an absolute `--tasks` outside the repository is refused; only a fork loop takes
 one outside it. Release then uses the
 ordinary single-queue handler: it returns an in-progress task to todo and clears the caller's
 claim, preserving progress and handoff notes. It cannot clear a sandbox assignment or another live
@@ -108,7 +108,7 @@ Git status; task paths still append last so route reasons and scope ordering sta
 - 2026-12-12 — `MoveTaskDir` notes each move into or out of blocked with its time, read back as
   `blocked_periods` (task 2026-12-12-record-when-a-task-was-blocked-and-when-it-was-a). Checked
   against cmd.go, blocked_periods.go, snapshot.go and watch.go.
-- 2026-12-12 — `COOP_REPO` retired; only an override Coop's own code sets reaches a queue outside Git (task 2026-10-17-decide-how-coop-treats-a-coop-repo-whose-parent).
+- 2026-12-12 — `COOP_REPO` retired; only an override co:op's own code sets reaches a queue outside Git (task 2026-10-17-decide-how-coop-treats-a-coop-repo-whose-parent).
 - 2026-12-12 — a tolerated trailer is journaled only into the folder named exactly (task
   2026-12-12-resolve-a-commit-trailer-s-task-id-only-by-its-e).
 - 2026-12-11 — `coop tasks done` reads no archived task: a close's completion window watches only its

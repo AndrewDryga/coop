@@ -56,7 +56,7 @@ func TestRuntimeSharedSkillsAreCheckedByPinnedClients(t *testing.T) {
 				t.Fatalf("no adapter registered for %q", test.provider)
 			}
 			if !ag.SkillsCapable() {
-				t.Fatalf("%s no longer claims to discover skills, so Coop must stop mounting them; "+
+				t.Fatalf("%s no longer claims to discover skills, so co:op must stop mounting them; "+
 					"drop this row together with the mount", test.provider)
 			}
 			source := t.TempDir()
@@ -98,7 +98,7 @@ func TestRuntimeSharedSkillsAreCheckedByPinnedClients(t *testing.T) {
 				t.Fatalf("%s never reported the skill at %s:\n%s", test.provider, want, report)
 			}
 			if strings.Contains(report, "notskills") {
-				t.Fatalf("%s reports skills from outside the directory Coop mounts, so naming the mounted "+
+				t.Fatalf("%s reports skills from outside the directory co:op mounts, so naming the mounted "+
 					"one proves nothing about where it looks:\n%s", test.provider, report)
 			}
 		})

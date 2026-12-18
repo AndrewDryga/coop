@@ -41,12 +41,12 @@ var (
 	ErrUnsupportedWorkerStateVersion = errors.New("unsupported detached-worker state version")
 	// ErrOldWorkerState matches an owner-v1 record, written by Coop v8.1.0 and earlier for a worker
 	// that serves no fork generation. Coop no longer reads one, and never treats it as no worker.
-	ErrOldWorkerState = errors.New("detached-worker record owner-v1 from Coop v8.1.0 or earlier")
+	ErrOldWorkerState = errors.New("detached-worker record owner-v1 from co:op v8.1.0 or earlier")
 	// ErrNotAStateFile matches an error that says what Coop found at a fork state file's name in place
 	// of a file it wrote: a link, a named pipe, a folder, a socket, a device, or a lifecycle record
 	// larger than any Coop writes. The records folder is private, but a name in it can still hold
 	// anything, so reading one could wait forever or never end: the readers stay bounded and no-follow.
-	ErrNotAStateFile = errors.New("not a file Coop wrote")
+	ErrNotAStateFile = errors.New("not a file co:op wrote")
 	// folderChecked, swapped only by tests, runs where Coop has checked a folder of the forks tree
 	// and is about to work in it: the moment a box could swap that folder for a link. The work after
 	// it goes through the checked folder's descriptor, which the tests prove by swapping it here.
@@ -150,7 +150,7 @@ func RequireNoOldForkRecords(repo string) error {
 			return nil
 		}
 	}
-	return fmt.Errorf("fork records from a Coop build up to v11.3.0 are still in %s, and Coop no longer moves them — it left them unchanged; open this project once with Coop v12.1.0, which moves them into %s, then retry; if those forks are gone, delete %s instead", old, recordsPath(repo), old)
+	return fmt.Errorf("fork records from a co:op build up to v11.3.0 are still in %s, and co:op no longer moves them — it left them unchanged; open this project once with co:op v12.1.0, which moves them into %s, then retry; if those forks are gone, delete %s instead", old, recordsPath(repo), old)
 }
 
 func recordsPath(repo string) string {
@@ -279,7 +279,7 @@ func lockStateFile(repo, name string, lock func(*os.File) error) (*os.File, erro
 		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
 		_ = f.Close()
 	}
-	return nil, fmt.Errorf("lock fork %s: its lock file %s kept being removed while Coop waited for it", name, LockPath(repo, name))
+	return nil, fmt.Errorf("lock fork %s: its lock file %s kept being removed while co:op waited for it", name, LockPath(repo, name))
 }
 
 // lockStillLinked says whether fork name's lock path names the file f. Only a path that is gone or

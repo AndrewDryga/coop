@@ -123,7 +123,7 @@ func DetectSubprojects(repo string) ([]string, error) {
 			}
 			child, err := safefile.OpenDir(dir, e.Name())
 			if errors.Is(err, syscall.ENOTDIR) || errors.Is(err, syscall.ELOOP) {
-				return fmt.Errorf("the folder %s changed while coop was opening it", childRel)
+				return fmt.Errorf("the folder %s changed while co:op was opening it", childRel)
 			} else if err != nil {
 				continue
 			}
@@ -616,9 +616,9 @@ type HiddenFile struct{ File, LeadsTo string }
 
 func (e HiddenFile) Error() string {
 	if e.LeadsTo != "" {
-		return "coop will not edit " + e.File + " because it leads to " + e.LeadsTo + ", which is hidden from the box"
+		return "co:op will not edit " + e.File + " because it leads to " + e.LeadsTo + ", which is hidden from the box"
 	}
-	return "coop will not edit " + e.File + " because it is hidden from the box"
+	return "co:op will not edit " + e.File + " because it is hidden from the box"
 }
 
 // Injectable only in tests that swap a held directory before its .coopignore is read.
@@ -749,7 +749,7 @@ func openRealDir(dir *os.Root, name string) (*os.Root, string, error) {
 	case named.Mode()&os.ModeSymlink == 0:
 		return nil, "", fmt.Errorf("%s is not a folder", name)
 	}
-	return nil, "", fmt.Errorf("%s changed while coop was opening it", name)
+	return nil, "", fmt.Errorf("%s changed while co:op was opening it", name)
 }
 
 // storedName returns the name dir stores for the entry name finds, and that entry's Lstat. They
@@ -777,7 +777,7 @@ func storedName(dir *os.Root, name string) (string, os.FileInfo, error) {
 			return stored, named, nil
 		}
 	}
-	return "", nil, fmt.Errorf("%s changed while coop was opening it", name)
+	return "", nil, fmt.Errorf("%s changed while co:op was opening it", name)
 }
 
 // replaceProjectFile writes next beside the file it read and renames it into place, so a failed
@@ -842,7 +842,7 @@ func indexOfLine(lines []string, want string) int {
 // stale on its own schedule. A re-init never rewrites an existing file.
 func projectYAML(subprojectEntries []string, services ...string) string {
 	var b strings.Builder
-	b.WriteString("# Coop project settings. Commit this file with your project.\n")
+	b.WriteString("# co:op project settings. Commit this file with your project.\n")
 	b.WriteString("# Help: coop help init\n\n")
 	if len(subprojectEntries) > 0 {
 		b.WriteString("# Include each subproject's task queue.\n")
@@ -856,7 +856,7 @@ func projectYAML(subprojectEntries []string, services ...string) string {
 	}
 	b.WriteString(`
 # Open a server running in the box from your host browser.
-# The server must listen on 0.0.0.0. Coop prints the host URL when the box starts.
+# The server must listen on 0.0.0.0. co:op prints the host URL when the box starts.
 # serve:
 #   ports: [5173]
 
@@ -913,8 +913,8 @@ box:
 
 # Checks to run in the box before coop fork merge accepts the changes. If a wrapper or source file
 # implements that command, list each exact path so loop review treats edits as protected changes.
-# Built-in Makefiles, CI, hooks and Coop config remain protected automatically; this list adds only
-# the project-specific files Coop cannot infer safely.
+# Built-in Makefiles, CI, hooks and co:op config remain protected automatically; this list adds only
+# the project-specific files co:op cannot infer safely.
 # gate: <this project's check command>
 # gate_sources: [run, tools/internal/devtool/gates.go]
 `)

@@ -162,7 +162,7 @@ func (o oneRunSSH) approve(ctx context.Context, out io.Writer, p ui.Palette, sub
 	}
 	known, err := o.known()
 	if err != nil {
-		return nil, ui.CommandFailed(fmt.Sprintf("%s cannot start: Coop could not read your %s", subject, knownHostsShown), sentence(err.Error()))
+		return nil, ui.CommandFailed(fmt.Sprintf("%s cannot start: co:op could not read your %s", subject, knownHostsShown), sentence(err.Error()))
 	}
 	scanCtx, cancel := context.WithTimeout(ctx, oneRunScanTimeout)
 	defer cancel()
@@ -174,7 +174,7 @@ func (o oneRunSSH) approve(ctx context.Context, out io.Writer, p ui.Palette, sub
 			return nil, err
 		}
 		if err != nil {
-			return nil, ui.CommandFailed(fmt.Sprintf("Stopped: Coop could not read the host keys of %s", label), sentence(ui.SafeInline(err.Error())))
+			return nil, ui.CommandFailed(fmt.Sprintf("Stopped: co:op could not read the host keys of %s", label), sentence(ui.SafeInline(err.Error())))
 		}
 		var b strings.Builder
 		fmt.Fprintf(&b, "\n%s\n  %s\n", p.Bold(p.Cyan("SSH HOST KEYS")), host.Address())
@@ -207,7 +207,7 @@ func (o oneRunSSH) approve(ctx context.Context, out io.Writer, p ui.Palette, sub
 		}
 		if len(pins) == 0 {
 			return nil, ui.CommandFailed(fmt.Sprintf("Stopped: SSH to %s was not allowed.", label),
-				"Its server offered no host key Coop can pin for one run. Review it with box.ssh and coop approve.")
+				"Its server offered no host key co:op can pin for one run. Review it with box.ssh and coop approve.")
 		}
 		if !o.ask(fmt.Sprintf("Allow SSH sign-ins to %s for this run?", label)) {
 			if err := ctx.Err(); err != nil {

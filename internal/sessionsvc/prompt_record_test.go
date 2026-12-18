@@ -49,7 +49,7 @@ func TestEverySentPromptIsRecordedSoTheCallerCanRebuildItExactly(t *testing.T) {
 	}
 	if strings.Contains(string(records[1]), `"caller_prompt"`) ||
 		!strings.Contains(wire[1], "This is correction attempt 2") {
-		t.Fatalf("the correction is not recorded as Coop's own text: %s", records[1])
+		t.Fatalf("the correction is not recorded as co:op's own text: %s", records[1])
 	}
 	for _, payload := range records {
 		_, record := rebuildSentPrompt(t, payload, leased.Prompt, leased.OutputContract.JSONSchema)

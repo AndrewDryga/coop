@@ -89,7 +89,7 @@ func qualifyApple(ctx context.Context, rt runtime.Runtime, store *networkstate.S
 			return ref, nil
 		}
 	}
-	return "", errors.New("run 'coop net setup' to verify Apple Container and the current Coop image")
+	return "", errors.New("run 'coop net setup' to verify Apple Container and the current co:op image")
 }
 
 func appleInputs(ctx context.Context, repo, baseID string) (string, error) {
@@ -135,7 +135,7 @@ func appleProjectID(ctx context.Context, rt runtime.Runtime, store *networkstate
 // launch can approve a Dockerfile or refresh its source snapshot.
 func BuildAppleProject(ctx context.Context, rt runtime.Runtime, cfg *config.Config, repo string, plan BuildPlan, version string, out io.Writer) (ImageChange, error) {
 	if cfg.BaseImage != appleBase() {
-		return ImageChange{}, errors.New("filtered Apple builds require Coop's managed base image")
+		return ImageChange{}, errors.New("filtered Apple builds require co:op's managed base image")
 	}
 	if !plan.Project || plan.Toolchain {
 		if err := BuildManagedBase(ctx, rt, cfg, version, out); err != nil {
@@ -144,7 +144,7 @@ func BuildAppleProject(ctx context.Context, rt runtime.Runtime, cfg *config.Conf
 		return ImageChange{}, nil
 	}
 	if !plan.CarriesQualifiedClients() {
-		return ImageChange{}, errors.New("derive the project image from COOP_BASE_IMAGE to retain Coop's locked clients")
+		return ImageChange{}, errors.New("derive the project image from COOP_BASE_IMAGE to retain co:op's locked clients")
 	}
 	b, err := PrepareFilteredProjectBuild(ctx, cfg, RunSpec{Repo: repo})
 	if err != nil {
@@ -340,7 +340,7 @@ func proveAppleLayers(ctx context.Context, rt runtime.Runtime, tag, baseID, id s
 	n := len(a.RootFS.DiffIDs)
 	if n == 0 || len(b.RootFS.DiffIDs) < n || !slices.Equal(a.RootFS.DiffIDs, b.RootFS.DiffIDs[:n]) ||
 		a.Config.User != b.Config.User || !slices.Equal(a.Config.Entrypoint, b.Config.Entrypoint) {
-		return errors.New("the Apple project image must extend Coop's base and retain its non-root user and entrypoint")
+		return errors.New("the Apple project image must extend co:op's base and retain its non-root user and entrypoint")
 	}
 	if len(b.RootFS.DiffIDs) == n {
 		return nil
@@ -450,7 +450,7 @@ func checkAppleLayer(ctx context.Context, src io.Reader, digest string, protecte
 			if name == p || strings.HasPrefix(name, p+"/") ||
 				(whiteout || h.Typeflag != tar.TypeDir) && strings.HasPrefix(p, path.Clean(name+"/")+"/") ||
 				name == "/" && whiteout {
-				return fmt.Errorf("the project image changes a locked Coop path %q", p)
+				return fmt.Errorf("the project image changes a locked co:op path %q", p)
 			}
 		}
 	}

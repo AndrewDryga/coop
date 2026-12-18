@@ -34,7 +34,7 @@ func TestPinToolsRefusesALinkedToolVersions(t *testing.T) {
 			t.Errorf("%s: not reported as a link", tc.name)
 		}
 		err := PinTools(dir, []string{"golang 1.26.5"})
-		if err == nil || !errors.Is(err, ErrNotRegular) || err.Error() != ".tool-versions is a link, and Coop edits only a regular file" {
+		if err == nil || !errors.Is(err, ErrNotRegular) || err.Error() != ".tool-versions is a link, and co:op edits only a regular file" {
 			t.Errorf("%s: PinTools = %v, want the refusal of a link", tc.name, err)
 		}
 		if data, _ := os.ReadFile(target); string(data) != tc.target {

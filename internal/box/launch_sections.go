@@ -160,7 +160,7 @@ func (s *launchSections) box(nudges []string) {
 	if !s.on || len(nudges) == 0 {
 		return
 	}
-	s.section("Checking the Coop box")
+	s.section("Checking the co:op box")
 	for _, nudge := range nudges {
 		ui.Caution("%s", nudge)
 	}
@@ -384,7 +384,7 @@ func (s *launchSections) legacyMCP(servers []string) {
 // its sign-in are built from Coop's own gateway sources on first use.
 func (s *launchSections) brokerImage() {
 	if s.on {
-		ui.Note("  Building the image for Coop's credential broker; the first build takes a few minutes")
+		ui.Note("  Building the image for co:op's credential broker; the first build takes a few minutes")
 	}
 }
 
@@ -594,7 +594,7 @@ func (s *launchSections) stopped(reason string) {
 	if !s.interactive || reason == "" {
 		return
 	}
-	ui.Note("\nThe Coop box has stopped: %s.", reason)
+	ui.Note("\nThe co:op box has stopped: %s.", reason)
 }
 
 // stopping announces cleanup as soon as the provider exits. A Ctrl-C handled

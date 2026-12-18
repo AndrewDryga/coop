@@ -38,7 +38,7 @@ func gitFileTooLarge(path string, size, limit int64) error {
 }
 
 func (e *gitFileTooLargeError) Error() string {
-	return fmt.Sprintf("%s is %s, more than the %s Coop reads; if it should not be that large, it was damaged or replaced",
+	return fmt.Sprintf("%s is %s, more than the %s co:op reads; if it should not be that large, it was damaged or replaced",
 		e.path, byteSize(e.size), byteSize(e.limit))
 }
 
@@ -216,7 +216,7 @@ func readGitConfigNoFollow(path string) ([]byte, error) {
 func readGitFileNoFollow(path string, limit int64, fix string) ([]byte, error) {
 	data, _, err := openGitMetadata(path, limit, syscall.O_NOFOLLOW)
 	if errors.Is(err, syscall.ELOOP) {
-		return nil, fmt.Errorf("%s is a link, but Git writes it as a plain file, so Coop does not follow it; %s", path, fix)
+		return nil, fmt.Errorf("%s is a link, but Git writes it as a plain file, so co:op does not follow it; %s", path, fix)
 	}
 	return data, err
 }

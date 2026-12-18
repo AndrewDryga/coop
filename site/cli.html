@@ -6,13 +6,13 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
   <meta name="theme-color" content="#0e1014">
-  <title>Coop CLI reference · co:op</title>
+  <title>co:op CLI reference · co:op</title>
   <meta name="description" content="Find the co:op command for starting a sandbox, checking network access, reviewing a fork or running an agent through a task queue.">
   <link rel="canonical" href="https://coop.dryga.com/cli.html">
   <meta property="og:type" content="article">
   <meta property="og:site_name" content="co:op">
   <meta property="og:url" content="https://coop.dryga.com/cli.html">
-  <meta property="og:title" content="Coop CLI reference">
+  <meta property="og:title" content="co:op CLI reference">
   <meta property="og:description" content="Find the co:op command for starting a sandbox, checking network access, reviewing a fork or running an agent through a task queue.">
   <meta property="og:image" content="https://coop.dryga.com/assets/img/og-image.png">
   <meta property="og:image:width" content="1200">
@@ -98,7 +98,7 @@
     <header class="guide-hero">
       <div class="guide-intro">
         <p class="guide-eyebrow"><a href="docs.html">Documentation</a> / Reference</p>
-        <h1>Coop CLI reference</h1>
+        <h1>co:op CLI reference</h1>
         <p class="guide-lead">Find the co:op command for starting a sandbox, checking network access, reviewing a fork or running an agent through a task queue.</p>
       </div>
     </header>
@@ -279,17 +279,17 @@ SECURITY &amp; ISOLATION: control access, check isolation, and protect secrets
   coop secrets find                 check project files for exposed secrets
   coop sign                         sign unpushed commits with your host key
 
-SETUP &amp; MAINTENANCE: set up projects and manage Coop on this machine
-  coop init                         set up Coop in this project
+SETUP &amp; MAINTENANCE: set up projects and manage co:op on this machine
+  coop init                         set up co:op in this project
   coop build                        rebuild the box
-  coop update                       update Coop and the box
+  coop update                       update co:op and the box
   coop setup                        set up optional protection on this machine
-  coop version                      show the installed Coop version
+  coop version                      show the installed co:op version
 
-INTEGRATIONS: use Coop with other tools and your shell
-  coop help acp                     connect Coop to your editor
+INTEGRATIONS: use co:op with other tools and your shell
+  coop help acp                     connect co:op to your editor
   coop help sessions                let other apps start and manage agents
-  coop help prompt                  add Coop status to your shell prompt or tmux
+  coop help prompt                  add co:op status to the shell prompt or tmux
   coop help status                  read this project&#39;s state from a program
   coop help completion              enable tab completion in Bash or Zsh
 
@@ -305,8 +305,8 @@ OPTIONS
   --ssh &lt;host&gt;[:&lt;port&gt;]  let ssh sign in to this host with a key from your
                          SSH agent, after you confirm; repeatable
 
-  Put Coop options before --. Everything after it belongs to your command.
-  Without --, Coop options end where your command starts.
+  Put co:op options before --. Everything after it belongs to your command.
+  Without --, co:op options end where your command starts.
 
 EXAMPLES
   coop run -- npm test
@@ -332,7 +332,7 @@ RULES FILE
         ports: [443]
 
   Keep the file outside the project, where the agent cannot edit it.
-  Coop refuses a file inside the project.
+  co:op refuses a file inside the project.
 
 For more details see:
   coop help net</code></pre></div></section><section class="doc-section reference-section" id="coop-shell-open-a-shell-in-the-box"><h2>coop shell: open a shell in the box</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop shell: open a shell in the box code example" tabindex="0"><code>Usage:
@@ -535,7 +535,7 @@ EXAMPLES
 
 Use by default: coop help credentials default
 Remove account: coop help credentials rm</code></pre></div></section><section class="doc-section reference-section" id="coop-credentials-agent-account-importexport-copy-account-access-offline"><h2>coop credentials &lt;agent&gt; &lt;account&gt; import|export: copy account access offline</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop credentials &lt;agent&gt; &lt;account&gt; import|export: copy account access offline code example" tabindex="0"><code>  On the destination, start import and leave it open. On the signed-in
-  Coop, start export and paste the destination&#39;s receive code. Paste the
+  co:op, start export and paste the destination&#39;s receive code. Paste the
   encrypted result at the destination. Press Enter on an empty line to finish.
 
   API keys stay usable on both installations. A subscription moves after you
@@ -554,7 +554,7 @@ LIST MODELS
   coop models --json            print the lists and known efforts for scripts
 
 USE A MODEL
-  Put :model after the agent name. This works anywhere Coop accepts a target.
+  Put :model after the agent name. This works anywhere co:op accepts a target.
 
   coop claude:opus
   coop loop claude:haiku
@@ -589,7 +589,7 @@ SET A DEFAULT MODEL
 
 FAILOVER
   Loops and presets can try models in order when one is rate-limited.
-  Leave off @account to let Coop also try another signed-in account.
+  Leave off @account to let co:op also try another signed-in account.
   Add @account when you want to use only that account.
 
   coop loop claude:opus
@@ -601,7 +601,7 @@ For more details see:
 
   Shows your accounts&#39; limits, then a 30-day estimate (≈$.../30d) of what your
   recorded activity would cost at standard API prices, subscription use
-  included. The estimate reads Coop and native CLI history on this computer
+  included. The estimate reads co:op and native CLI history on this computer
   and is not a bill. Add @account, as in coop usage codex@work, to see all
   of that account&#39;s limits and the history its estimate reads. --json
   prints the same for a program.
@@ -613,7 +613,7 @@ EXAMPLES
 
 PROVIDER REPORTS
   To see the API spend your provider reports, add a billing source for it
-  to ~/.config/coop/usage-reports.json. Coop reads no billing API
+  to ~/.config/coop/usage-reports.json. co:op reads no billing API
   until you do. Keep reporting keys in host environment variables, never in
   that file, the project or agents/env.
 
@@ -629,7 +629,7 @@ Guide:       https://coop.dryga.com/usage-reports.html</code></pre></div></secti
   The default name is frontier. Existing presets are left unchanged.
 
   A name uses lowercase letters, digits, &#39;.&#39;, &#39;_&#39; and &#39;-&#39;, and starts with a
-  letter or digit. It cannot be a Coop command or an agent name, because
+  letter or digit. It cannot be a co:op command or an agent name, because
   coop &lt;name&gt; runs those instead.
 
 EXAMPLES
@@ -659,13 +659,13 @@ HOW TO DEFINE A PRESET
   - Optional roles for focused work.
   - Optional prompt extensions.
 
-  When you run a preset, Coop starts the lead and tells it which roles are
+  When you run a preset, co:op starts the lead and tells it which roles are
   available and when to use them. Each role runs with its configured agent,
   model, mode, and prompt. The lead combines their work into the final result.
 
   Syntax:
 
-    agent:   presets use Coop&#39;s standard model, effort, account, and
+    agent:   presets use co:op&#39;s standard model, effort, account, and
              failover syntax. For details, see:
                coop help models
 
@@ -676,11 +676,11 @@ HOW TO DEFINE A PRESET
 
     when:    tells the lead when to use a role
 
-    prompt:  adds custom instructions to Coop&#39;s generated instructions for the
+    prompt:  adds custom instructions to co:op&#39;s generated instructions for the
              lead or role
 
     Every lead in the preset must use a native role&#39;s provider. Otherwise
-    Coop stops before it starts and shows the role to change.
+    co:op stops before it starts and shows the role to change.
 
   Where presets live:
     Project  .agent/presets/&lt;name&gt;/preset.yaml
@@ -747,7 +747,7 @@ FOR AI AGENTS
   Before releasing a task, update its state.md with a complete handoff.
 
 PROJECTS
-  Coop includes queues listed in .agent/project.yaml.
+  co:op includes queues listed in .agent/project.yaml.
   Use --tasks &lt;path&gt; to select a queue. Repeat it to include several.
   A queue must be inside the project. Only a fork loop takes one outside it.
   With subprojects, coop tasks add uses the subproject you run it in.
@@ -794,7 +794,7 @@ OPTIONS
   New tasks use the task.md Template in the selected queue&#39;s README.md,
   including its checklist. Each subproject uses its own README.md.
   --subtask replaces the &lt;…&gt; step placeholder and keeps the default checklist
-  items. Without the text options, Coop creates a template for you to fill in.
+  items. Without the text options, co:op creates a template for you to fill in.
   If you use any text option, include --context, --acceptance and --approach.
   Repeat a text option to add another paragraph.
 
@@ -852,7 +852,7 @@ OPTIONS
   --            run a command and release the reservation when it exits
 
   Claim the task first. Other loops skip it while this reservation is held.
-  Without a command, Coop follows your agent&#39;s process or the task&#39;s claimant.
+  Without a command, co:op follows your agent&#39;s process or the task&#39;s claimant.
   With no process to follow, it waits until the task moves or you press Ctrl-C.
 
 EXAMPLES
@@ -897,7 +897,7 @@ OPTIONS
   While a question is open, an answer another question already holds needs
   --question, since it may be a retry or the answer to the open question.
   The task returns to todo once every question in decision.md has an answer.
-  Coop keeps the decision with the task so the next agent can continue.
+  co:op keeps the decision with the task so the next agent can continue.
   Without --tasks, it also looks in the queues your forks work from.
   In a fork&#39;s own checkout, it answers the task in the fork&#39;s project.
   On a fork&#39;s task in progress, it accepts the commit at the fork&#39;s HEAD as
@@ -933,7 +933,7 @@ OPTIONS
   Its state.md must not keep the template&#39;s &lt;…&gt; text in Done so far or Traps.
   Leave required checks open if they failed, could not run, or have not run.
   A blocked task waits until a person answers its decision.
-  Coop moves the task to done and removes its temporary files.
+  co:op moves the task to done and removes its temporary files.
   The task&#39;s instructions, progress and saved evidence stay in the archive.
 
   A task nobody ever wrote closes as it stands, and its log says so. That is
@@ -941,13 +941,13 @@ OPTIONS
   is missing or still holds the template&#39;s text, and no commit carries its
   Coop-Task trailer. A box&#39;s task tools and the loop still refuse it.
 
-  Follow-up commits may carry the task&#39;s trailer too. Coop closes it and
+  Follow-up commits may carry the task&#39;s trailer too. co:op closes it and
   lists them in its log, unless a loop is running in the checkout or a final
   review waits on the task itself. A final review that waits on an earlier
-  task does not hold the close back. Coop prints that task, and its review
+  task does not hold the close back. co:op prints that task, and its review
   can still reopen it.
 
-  --force is for a person at a terminal who has checked the work. Coop leaves
+  --force is for a person at a terminal who has checked the work. co:op leaves
   the checklist as it is and notes what was open in the task&#39;s log.
   It also closes a task with several commits carrying its trailer while a
   final review waits on it, for example when the commits are already
@@ -967,7 +967,7 @@ EXAMPLES
 OPTIONS
   --json  print the reopened task as JSON
 
-  Coop adds your feedback to task.md as the next round, quoted, with one
+  co:op adds your feedback to task.md as the next round, quoted, with one
   new checklist item for it. The next worker reads it before anything else.
   The task returns to todo, for whichever loop or agent takes it next.
 
@@ -977,7 +977,7 @@ OPTIONS
   both commits.
 
   A blocked task takes your answer instead: coop tasks unblock.
-  Coop refuses while a loop&#39;s final review is running, and for a task with
+  co:op refuses while a loop&#39;s final review is running, and for a task with
   several commits carrying its trailer.
 
 EXAMPLES
@@ -986,25 +986,25 @@ EXAMPLES
 
 EXIT STATUS
   0  the task is back in todo
-  1  Coop refused it, or could not read the queue or move the task
+  1  co:op refused it, or could not read the queue or move the task
   2  invalid arguments, or the ID matches no task or several
   3  the task has more than one commit</code></pre></div></section><section class="doc-section reference-section" id="coop-tasks-resume-end-a-tasks-wait-for-a-host-session"><h2>coop tasks resume: end a task&#39;s wait for a host session</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop tasks resume: end a task&#39;s wait for a host session code example" tabindex="0"><code>Usage: coop tasks resume &lt;id&gt; [--tasks &lt;path&gt;]... [--json]
 
 OPTIONS
-  --json  print the task&#39;s ID and each task.md Coop changed as JSON
+  --json  print the task&#39;s ID and each task.md co:op changed as JSON
 
   An agent in a box sets needs_host in a task&#39;s task.md when its next step
   needs access only the host has. The loop and forks skip the task until
   the line is gone.
 
-  Run this after the host step is done. Coop removes the needs_host line and
+  Run this after the host step is done. co:op removes the needs_host line and
   prints the path of each task.md it changed. No other line changes, and the
   task stays in todo or in progress.
 
   A task a fork holds has two task.md files: the project&#39;s, and the copy the
-  fork&#39;s agent reads. Coop removes the line from both.
+  fork&#39;s agent reads. co:op removes the line from both.
 
-  Coop refuses, and changes nothing, while a box works on the task, while a
+  co:op refuses, and changes nothing, while a box works on the task, while a
   running agent session other than yours holds its claim, and for a task
   with no needs_host line.
 
@@ -1104,7 +1104,7 @@ OPTIONS
 
   Problems that need attention show too.
   The live view closes when the queue is done and its activity has stopped.
-  Press Ctrl-C to leave the view. In a pipe, Coop prints one static snapshot.
+  Press Ctrl-C to leave the view. In a pipe, co:op prints one static snapshot.
 
 EXAMPLES
   coop tasks watch
@@ -1149,7 +1149,7 @@ OPTIONS
   --label &lt;name&gt;       add a label; repeat for more labels
   --json               print the new idea&#39;s id, path and state as JSON
 
-  Without the text options, Coop creates a template for you to fill in.
+  Without the text options, co:op creates a template for you to fill in.
   If you use any text option, include --context, --acceptance and --approach.
   Repeat a text option to add another paragraph.
 
@@ -1181,7 +1181,7 @@ OPTIONS
   --rendered      print the selected files&#39; contents
   --json          print the selection for scripts
 
-  Coop includes shared agent instructions and any matching context routes.
+  co:op includes shared agent instructions and any matching context routes.
   Use paths relative to the repository root, even inside a subproject.
   Inside a subproject, its path and its own AGENTS.md are included.
   You can combine explicit paths, --changed and --task.
@@ -1204,7 +1204,7 @@ CONFIGURE ROUTES: .agent/project.yaml
 
 HOW IT WORKS
   A fresh agent works on each task, then a final review checks the work and
-  can reopen tasks. Coop continues until it passes or needs your decision.
+  can reopen tasks. co:op continues until it passes or needs your decision.
   Tasks run in folder order. Setting priority: high or priority: low in a
   task.md&#39;s frontmatter moves the task ahead or back.
 
@@ -1270,7 +1270,7 @@ CONFIGURE STEPS: .agent/loop.yaml
 
   Set work.agent to choose the default when no target or preset is given.
   Review steps can each use their own agent and prompt. Signoff prompts add to
-  Coop&#39;s built-in review. Between and verify prompts define those checks and
+  co:op&#39;s built-in review. Between and verify prompts define those checks and
   are required when enabled.
   Changes to this file apply when you restart the loop.
 
@@ -1305,9 +1305,9 @@ EXIT STATUS
   characters or more is accepted when only one box has it. Without &lt;id&gt;,
   the running boxes are listed with their kind, role, age, fork and task.
 
-  The Coop process that runs the box gets SIGTERM and removes the box and
+  The co:op process that runs the box gets SIGTERM and removes the box and
   what it started. A process still running after 15 seconds gets SIGKILL.
-  Coop then removes the containers and the record a killed process left.
+  co:op then removes the containers and the record a killed process left.
   A box whose process had already ended is cleaned the same way.
 
   In an editor session each box has its own process, so stopping one box
@@ -1318,7 +1318,7 @@ OPTIONS
   --json  print the result: id, kind, role, pid, result (stopped, killed or
           already_gone) and containers_removed
 
-  A box started on another operating system, or a process Coop cannot
+  A box started on another operating system, or a process co:op cannot
   identify, is refused and gets no signal.
 
 Background loop: coop loop stop
@@ -1331,7 +1331,7 @@ Fork loop:       coop fork stop &lt;name&gt;</code></pre></div></section><sectio
 TRY IT
   1. Plan three small coding tasks with a dry run. Nothing starts:
      coop eval run core codex --timeout 35m --dry-run
-  2. Run them with your signed-in account and built Coop box:
+  2. Run them with your signed-in account and built co:op box:
      coop eval run core codex --timeout 35m
   3. Read the result, including any errors:
      coop eval inspect
@@ -1342,7 +1342,7 @@ RUN AND COMPARE
   coop eval inspect [&lt;run-id&gt;]              read a run&#39;s results and causes
   coop eval compare &lt;before-id&gt; &lt;after-id&gt;  compare two runs without spending
 
-  Change your model, preset, loop recipe or Coop build, run the same suite
+  Change your model, preset, loop recipe or co:op build, run the same suite
   again, then use the two IDs from coop eval runs. An error is a trial with
   no verdict. See its cause: coop eval inspect &lt;run-id&gt;
 
@@ -1377,7 +1377,7 @@ EXAMPLES
   coop eval run ./evals/my-suite/suite.yaml codex --repeat 3 --timeout 60m
 
 BEFORE A REAL RUN
-  Sign in with coop login &lt;agent&gt; and have the current Coop box image. If it
+  Sign in with coop login &lt;agent&gt; and have the current co:op box image. If it
   is missing, run coop build --egress open in a folder without a project
   Dockerfile. A dry run checks the plan, not your sign-in or image.
 
@@ -1447,7 +1447,7 @@ Find another run: coop eval runs</code></pre></div></section><section class="doc
 
 Investigate a result: coop eval inspect &lt;run-id&gt;</code></pre></div></section><section class="doc-section reference-section" id="coop-eval-ls-choose-a-shipped-starter-suite"><h2>coop eval ls: choose a shipped starter suite</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop eval ls: choose a shipped starter suite code example" tabindex="0"><code>Usage: coop eval ls
 
-  core runs three small single-agent tasks. queue exercises the real Coop loop
+  core runs three small single-agent tasks. queue exercises the real co:op loop
   over ten queued tasks, including its review steps. Both have independent
   verifiers checked against correct answers and plausible near misses.
 
@@ -1533,11 +1533,11 @@ OPTIONS
   --allow-domain &lt;host&gt;  allow TLS to this exact host on port 443; repeatable
   --egress-rules &lt;path&gt;  add the network rules in this file
 
-  Without a target, Coop starts the target the fork was made with or last
+  Without a target, co:op starts the target the fork was made with or last
   switched to. Choose another model or effort in your editor. A fork made
   from a preset runs that preset, with its roles and fallback models.
 
-  Open the parent project in your editor. Coop maps it to the fork. The fork,
+  Open the parent project in your editor. co:op maps it to the fork. The fork,
   provider and account stay fixed, or the preset does.
 
 EXAMPLES
@@ -1572,10 +1572,10 @@ OPTIONS
   --json, each check&#39;s output goes into the JSON and to stderr as it is
   printed. --json cannot be used with --tool or --open.
 
-  Coop reviews an isolated fork&#39;s saved private commits even when your main
+  co:op reviews an isolated fork&#39;s saved private commits even when your main
   checkout has uncommitted changes. --open and COOP_REVIEW_CMD use a private
   copy of the committed files, separate from the agent&#39;s workspace.
-  Edits to the copy are never merged. Coop prints the copy&#39;s folders. Delete
+  Edits to the copy are never merged. co:op prints the copy&#39;s folders. Delete
   them when you finish.
 
 EXAMPLES
@@ -1598,9 +1598,9 @@ OPTIONS
   working on no task gets a new project task made from the feedback, already
   assigned to it.
 
-  Coop adds your feedback to the task&#39;s task.md as the next round, quoted,
+  co:op adds your feedback to the task&#39;s task.md as the next round, quoted,
   with one new checklist item, then starts the fork&#39;s loop in the background
-  with its saved agent and options, limited to that task. Coop refuses while
+  with its saved agent and options, limited to that task. co:op refuses while
   the fork runs, after its branch changed since its review, and for a blocked
   task: coop tasks unblock takes your answer.
 
@@ -1616,17 +1616,17 @@ OPTIONS
 
   Review first: coop fork review &lt;name&gt;. Your checkout must have no
   uncommitted changes to tracked files, and the fork must be stopped.
-  Coop rebases the commits, runs configured project checks and merges the
+  co:op rebases the commits, runs configured project checks and merges the
   result. --force does not bypass those checks.
 
   For isolated forks, --force cannot bypass risky-file or nested-Git policy.
-  Coop saves the exact changes to merge before updating your checkout. If the
+  co:op saves the exact changes to merge before updating your checkout. If the
   merge is interrupted, keep its journal and saved private files, then rerun
   merge. If the checkout is only partly updated or changed by another process,
-  Coop stops for recovery. Do not reset, stash, delete an index.lock you
+  co:op stops for recovery. Do not reset, stash, delete an index.lock you
   cannot identify, or recreate or remove the fork.
 
-  After merging, Coop asks before deleting a clean fork. With --all, one prompt
+  After merging, co:op asks before deleting a clean fork. With --all, one prompt
   confirms every merge and deletion. Forks with uncommitted work are kept.
   Removing a fork also removes its service containers and Docker volumes.
 
@@ -1653,7 +1653,7 @@ OPTIONS
   command for each box. A fork folder that holds only empty folders counts as
   deleted, and rm removes it with the fork&#39;s records.
 
-  Coop keeps each project&#39;s fork records until you delete its forks. With
+  co:op keeps each project&#39;s fork records until you delete its forks. With
   --gone, run from anywhere at a terminal (--yes does not replace a person), it
   lists the repositories that no longer exist and asks before removing their
   records and any empty record folders. A repository counts as gone only when
@@ -1661,7 +1661,7 @@ OPTIONS
   other files and is on the same disk as the folder above it. Any other
   repository keeps its records. A repository you moved loses them. Records
   with no repository in them, such as those of a fork that never took a task,
-  stay too: Coop cannot tell whose they are.
+  stay too: co:op cannot tell whose they are.
 
 EXAMPLES
   coop fork rm myfork
@@ -1727,7 +1727,7 @@ OPTIONS
                         files, the Compose file or a file serve.watch matches
                         changes, and after it crashes: 1 second later, then
                         twice as long each time, up to 30 seconds. In an open
-                        project Coop first rebuilds the box or starts the
+                        project co:op first rebuilds the box or starts the
                         services again. The command reads no terminal input.
                         Ctrl-C stops it, with exit status 130.
   --json                print the approvals a start would ask about as JSON,
@@ -1761,7 +1761,7 @@ DEV SERVER: .agent/project.yaml
   {port: 5173, name: api, ready: /health, scheme: http}.
 
 APPROVALS
-  Coop asks at a terminal before a service may read a hidden secret file
+  co:op asks at a terminal before a service may read a hidden secret file
   through a read-only bind, or use an external or custom-named Docker volume.
   Declining a volume or a changed image stops startup. Declining a first
   secret-file approval starts the services with the file hidden.
@@ -1787,7 +1787,7 @@ OPTIONS
                     started, and run coop down in their checkouts
   -y, --yes         skip the volume-deletion confirmation
 
-  Coop lists the volumes before asking. Press Enter to cancel.
+  co:op lists the volumes before asking. Press Enter to cancel.
   Without a terminal, deletion requires --yes.
   External volumes and files mounted from the project are kept.
 
@@ -1802,8 +1802,8 @@ Start again: coop up</code></pre></div></section><section class="doc-section ref
   In a project with serve.ports, also lists the projects approved on this
   computer that use it, with the URLs in COOP_CONSUMER_URLS.
 
-  Coop looks for a dependency in the folder its path: names, when that
-  checkout has a remote that matches repo:, then among the projects Coop
+  co:op looks for a dependency in the folder its path: names, when that
+  checkout has a remote that matches repo:, then among the projects co:op
   has run in on this computer.
 
 COMMANDS
@@ -1837,7 +1837,7 @@ Guide:   https://coop.dryga.com/box.html#using-another-projects-dev-server</code
 
   Uses this project&#39;s ordinary built image, or the shared image if available.
   If neither exists, uses Alpine and lists the checks it cannot perform.
-  Run coop build --egress open, then coop doctor to test the Coop image.
+  Run coop build --egress open, then coop doctor to test the co:op image.
   Filtered images are separate and are verified when a filtered run starts.
 
   Requires Git and a running container runtime. Honors COOP_RUNTIME.
@@ -2068,16 +2068,16 @@ Restore approval:
   Prepares the network images and checks that allowed access works and
   blocked access stays blocked.
 
-  Coop does this automatically when a filtered run needs it.
+  co:op does this automatically when a filtered run needs it.
   Run it yourself to check or prepare the host ahead of time.
   Start Apple Container or Docker first.</code></pre></div></section><section class="doc-section reference-section" id="coop-net-recover-clean-up-interrupted-network-runs"><h2>coop net recover: clean up interrupted network runs</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop net recover: clean up interrupted network runs code example" tabindex="0"><code>Usage: coop net recover [&lt;run&gt;]
 
   Removes containers and temporary volumes left by an interrupted run.
   Without an ID, checks every run waiting for cleanup on this host and
   reports the ones it cleaned up or could not.
-  Running boxes and resources Coop cannot safely identify are not removed.
+  Running boxes and resources co:op cannot safely identify are not removed.
 
-  Coop normally retries this cleanup automatically.
+  co:op normally retries this cleanup automatically.
 
 EXAMPLES
   coop net recover e644f07a</code></pre></div></section><section class="doc-section reference-section" id="coop-secrets-keep-api-secrets-out-of-boxes-and-find-exposed-ones"><h2>coop secrets: keep API secrets out of boxes and find exposed ones</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop secrets: keep API secrets out of boxes and find exposed ones code example" tabindex="0"><code>Usage: coop secrets [&lt;command&gt;]
@@ -2088,7 +2088,7 @@ COMMANDS
   add &lt;NAME&gt; &lt;host&gt;...  save a secret for the hosts it may be sent to
   rm &lt;NAME&gt;             delete a saved secret
 
-  In the box, a saved secret&#39;s environment variable holds a fake value. Coop
+  In the box, a saved secret&#39;s environment variable holds a fake value. co:op
   replaces it with the real value only on requests that box.secrets lists in
   .agent/project.yaml and that you approved with coop approve.
 
@@ -2099,7 +2099,7 @@ EXAMPLES
 
 Command options: coop help secrets &lt;command&gt;</code></pre></div></section><section class="doc-section reference-section" id="coop-secrets-find-check-project-files-for-exposed-secrets"><h2>coop secrets find: check project files for exposed secrets</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop secrets find: check project files for exposed secrets code example" tabindex="0"><code>Usage: coop secrets find [--include-ignored]
 
-  Checks tracked and untracked files, plus Coop&#39;s task files and notes.
+  Checks tracked and untracked files, plus co:op&#39;s task files and notes.
   Possible secrets are reported by file and line. Their values stay hidden.
   Returns a nonzero status if possible secrets remain or the scan cannot finish.
 
@@ -2121,7 +2121,7 @@ OPTIONS
 
   Shows each secret&#39;s name, the hosts it may be sent to and how runs on this
   machine used it: how many requests carried it, when the last one did, and
-  any request Coop refused. Never its value. A secret with more than two
+  any request co:op refused. Never its value. A secret with more than two
   hosts shows the first two and how many more.
 
 EXAMPLES
@@ -2134,7 +2134,7 @@ EXAMPLES
 
   The hosts are a limit the project cannot widen: box.secrets can use the
   secret only on requests to them. *.example.com matches one label under
-  example.com. Secrets are kept in Coop&#39;s config folder, which no box reads.
+  example.com. Secrets are kept in co:op&#39;s config folder, which no box reads.
 
   To use it, list its requests under box.secrets in .agent/project.yaml,
   then run coop approve.
@@ -2145,7 +2145,7 @@ EXAMPLES
 OPTIONS
   -y, --yes  skip confirmation
 
-  Asks before deleting, because Coop cannot show or restore the value.
+  Asks before deleting, because co:op cannot show or restore the value.
   Running boxes keep the value until they stop. A project that still lists
   the secret under box.secrets as required cannot start until you save it
   again, or remove it from box.secrets and run coop approve. A box starts
@@ -2163,29 +2163,29 @@ EXAMPLES
   coop sign --from origin/main
 
 HOW IT WORKS
-  By default, Coop signs commits after the branch&#39;s upstream reference.
+  By default, co:op signs commits after the branch&#39;s upstream reference.
   Without an upstream, use --from with the last commit you pushed.
 
-  Coop signs unsigned commits, including merges. It signs their descendants
+  co:op signs unsigned commits, including merges. It signs their descendants
   again because the parent IDs change. It keeps the order of merge parents,
   all committed files and your working changes. It leaves upstream commits
   alone and stops if signing would remove an embedded tag signature.
 
-  Coop uses your host&#39;s Git signing settings.
+  co:op uses your host&#39;s Git signing settings.
 
 AUTOMATIC SIGNING
-  When commit.gpgsign is enabled, Coop signs commits after ordinary agent runs
+  When commit.gpgsign is enabled, co:op signs commits after ordinary agent runs
   and loop cycles. If that would rewrite a merge, review the branch and run
-  coop sign yourself. Fork commits are signed when you merge the fork.</code></pre></div></section><section class="doc-section reference-section" id="coop-init-set-up-coop-in-this-project"><h2>coop init: set up Coop in this project</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop init: set up Coop in this project code example" tabindex="0"><code>Usage: coop init [&lt;options&gt;]
+  coop sign yourself. Fork commits are signed when you merge the fork.</code></pre></div></section><section class="doc-section reference-section" id="coop-init-set-up-coop-in-this-project"><h2>coop init: set up co:op in this project</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop init: set up co:op in this project code example" tabindex="0"><code>Usage: coop init [&lt;options&gt;]
 
   You can run coop init again at any time.
-  Coop keeps your existing project files and adds anything missing.
+  co:op keeps your existing project files and adds anything missing.
 
 COOP SETS UP
   - Shared instructions and skills for all your AI agents.
   - A file-based task system. Agents can claim work, save progress, and pass
     it to another agent or session.
-  - Commit checks. Coop verifies formatting for the languages it detects or
+  - Commit checks. co:op verifies formatting for the languages it detects or
     you choose.
   - Project settings for sandboxed runs, including filtered internet access.
   - An optional starter Docker Compose file for project services.
@@ -2196,9 +2196,9 @@ OPTIONS
 
   --services [&lt;list&gt;]   add Postgres, Redis, or both
 
-  --stack asdf          install tools from .tool-versions in the Coop box
+  --stack asdf          install tools from .tool-versions in the co:op box
 
-  --add-instructions    show Coop&#39;s instructions for agents, then ask before
+  --add-instructions    show co:op&#39;s instructions for agents, then ask before
                         adding them after your own text in AGENTS.md, or
                         before updating the section another version added
 
@@ -2210,18 +2210,18 @@ OPTIONS
                         add --json to print the result as JSON
 
   --commit              list the setup files that are not committed, then ask
-                        before committing them as &#34;Set up Coop&#34;
+                        before committing them as &#34;Set up co:op&#34;
 
   --commit --tool-versions
                         show your own .tool-versions, then ask before
                         committing only that file as &#34;Add .tool-versions&#34;
 
-  Without options, Coop detects what it can and asks before initializing Git,
+  Without options, co:op detects what it can and asks before initializing Git,
   adding formatting checks, or adding Postgres or Redis.
 
   --commit commits only the setup files. Other staged changes stay staged.
   Git&#39;s own settings choose the author. Commit hooks do not run: a hook is
-  code in the project, and Coop runs none of that outside a box.
+  code in the project, and co:op runs none of that outside a box.
   A fork starts from your last commit, so it has the setup files after this.
   With --tool-versions it commits only .tool-versions, and refuses when the
   last commit has the file, it is a link, or another version is staged.
@@ -2243,7 +2243,7 @@ PREVIEW, FOR ANOTHER PROGRAM
   --git-init                with --plan or --apply: create the Git repository
   --pin-tools               with --plan or --apply: add the project&#39;s languages
                             to .tool-versions, for the box coop build builds
-  --add-instructions        with --plan or --apply: add Coop&#39;s instructions to
+  --add-instructions        with --plan or --apply: add co:op&#39;s instructions to
                             AGENTS.md, or update the section another version
                             added; the plan lists the change
   --check --json            print whether Git, the container runtime and the
@@ -2254,7 +2254,7 @@ PREVIEW, FOR ANOTHER PROGRAM
   If the project or the options changed since the plan, --apply writes
   nothing and prints the new plan.
   If a setup file changed since the plan, --commit commits nothing and
-  prints the files as they are now.</code></pre></div></section><section class="doc-section reference-section" id="coop-build-build-the-coop-box-image"><h2>coop build: build the Coop box image</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop build: build the Coop box image code example" tabindex="0"><code>Usage:
+  prints the files as they are now.</code></pre></div></section><section class="doc-section reference-section" id="coop-build-build-the-coop-box-image"><h2>coop build: build the co:op box image</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop build: build the co:op box image code example" tabindex="0"><code>Usage:
   coop build [--egress &lt;mode&gt;]
   coop build --approved-only
   coop build --setup-digest &lt;setup_build&gt;:&lt;target&gt;
@@ -2278,16 +2278,16 @@ OPTIONS
                    runtime.target from init --check. Changed inputs stop it.
 
   An explicit build approves the build files for filtered launches. If only
-  Coop&#39;s image changed, the same files rebuild without asking. If you edit them,
-  build again. The build itself uses ordinary networking in every mode: review
-  the Dockerfile and the files it copies first. New runs use the rebuilt image,
-  and editor sessions on the replaced image restart.
+  co:op&#39;s image changed, the same files rebuild without asking. If you edit
+  them, build again. The build itself uses ordinary networking in every mode:
+  review the Dockerfile and the files it copies first. New runs use the rebuilt
+  image, and editor sessions on the replaced image restart.
 
 Fresh rebuild: coop update --box-only
-Guide:         https://coop.dryga.com/box.html#builds-and-network-modes</code></pre></div></section><section class="doc-section reference-section" id="coop-update-update-coop-and-rebuild-the-box-image"><h2>coop update: update Coop and rebuild the box image</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop update: update Coop and rebuild the box image code example" tabindex="0"><code>Usage:
+Guide:         https://coop.dryga.com/box.html#builds-and-network-modes</code></pre></div></section><section class="doc-section reference-section" id="coop-update-update-coop-and-rebuild-the-box-image"><h2>coop update: update co:op and rebuild the box image</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop update: update co:op and rebuild the box image code example" tabindex="0"><code>Usage:
   coop update [--self-only | --box-only | --check]
 
-  Updates the Coop binary when a newer release is available, then prepares
+  Updates the co:op binary when a newer release is available, then prepares
   the image for this project&#39;s effective network mode using the installed
   version&#39;s image definitions. Filtered projects rebuild the files you
   approved with coop build. New or changed build files wait for coop build.
@@ -2297,7 +2297,7 @@ Guide:         https://coop.dryga.com/box.html#builds-and-network-modes</code></
   home folder, which is never a project, it prepares the shared image.
 
 OPTIONS
-  --self-only  update only the Coop binary; no container runtime needed
+  --self-only  update only the co:op binary; no container runtime needed
   --box-only   prepare only this project&#39;s effective box image
   --check      report available updates and local build records; change nothing
 
@@ -2315,7 +2315,7 @@ HOW IT WORKS
   replaced image restart and reconnect. Other running boxes use the old
   image until their next start. An unchanged image restarts nothing.
 
-  Coop checks for new releases once a day during terminal use, except for
+  co:op checks for new releases once a day during terminal use, except for
   the coop that the desktop app or Homebrew installed.
   Set COOP_NO_UPDATE_CHECK=1 to turn off those notices.</code></pre></div></section><section class="doc-section reference-section" id="coop-setup-set-up-optional-protection-on-this-machine"><h2>coop setup: set up optional protection on this machine</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop setup: set up optional protection on this machine code example" tabindex="0"><code>Usage: coop setup apparmor
 
@@ -2328,7 +2328,7 @@ See: coop help setup apparmor</code></pre></div></section><section class="doc-se
   On Linux with AppArmor and Docker&#39;s systemd cgroup driver, the helper
   behind kernel filesystem protection asks systemd for its cgroups over
   the system bus. Docker&#39;s default AppArmor profile blocks the bus, so the
-  helper runs without AppArmor until Coop&#39;s own profile is loaded. That
+  helper runs without AppArmor until co:op&#39;s own profile is loaded. That
   profile keeps Docker&#39;s default limits, such as denied mounts, and
   allows only the two systemd calls the helper makes. AppArmor cannot
   check their arguments, so it does not limit what the helper could do
@@ -2340,12 +2340,12 @@ See: coop help setup apparmor</code></pre></div></section><section class="doc-se
   Requires Docker to be running.
 
 EXAMPLES
-  coop setup apparmor</code></pre></div></section><section class="doc-section reference-section" id="coop-version-print-the-installed-coop-version"><h2>coop version: print the installed Coop version</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop version: print the installed Coop version code example" tabindex="0"><code>Usage:
+  coop setup apparmor</code></pre></div></section><section class="doc-section reference-section" id="coop-version-print-the-installed-coop-version"><h2>coop version: print the installed co:op version</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop version: print the installed co:op version code example" tabindex="0"><code>Usage:
   coop version
 
 ALIASES
   coop -v
-  coop --version</code></pre></div></section><section class="doc-section reference-section" id="coop-acp-connect-your-editor-to-an-agent-running-in-a-coop-box"><h2>coop acp: connect your editor to an agent running in a Coop box</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop acp: connect your editor to an agent running in a Coop box code example" tabindex="0"><code>Usage:
+  coop --version</code></pre></div></section><section class="doc-section reference-section" id="coop-acp-connect-your-editor-to-an-agent-running-in-a-coop-box"><h2>coop acp: connect your editor to an agent running in a co:op box</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop acp: connect your editor to an agent running in a co:op box code example" tabindex="0"><code>Usage:
   coop acp [&lt;target|preset&gt;] [&lt;options&gt;]
 
 EDITOR SETUP
@@ -2358,7 +2358,7 @@ EDITOR SETUP
 
   Your editor must support ACP, the Agent Client Protocol.
 
-  Without an agent or preset, Coop starts Claude when it is signed in, and
+  Without an agent or preset, co:op starts Claude when it is signed in, and
   otherwise the first signed-in provider in Antigravity, Codex, Grok order,
   using its default account. You can change the provider in the editor&#39;s
   Provider menu after connecting.
@@ -2390,9 +2390,9 @@ SWITCHING AGENTS
 PROJECT BOX
   With filtered networking the editor connects even when this project&#39;s box
   cannot start yet. Messages are held, the thread says why, and the session
-  moves onto the box once it is ready. Coop rebuilds approved build files
+  moves onto the box once it is ready. co:op rebuilds approved build files
   without asking. New or changed ones need coop build, or /build in the thread,
-  which shows where Coop saved them and gives a code that builds exactly
+  which shows where co:op saved them and gives a code that builds exactly
   those files. Unapproved network access needs coop approve, and a broken
   .agent/project.yaml needs fixing. A box that exits as it starts, or does
   not answer within a minute, is tried again every 30 seconds. The agent
@@ -2406,7 +2406,7 @@ TROUBLESHOOTING
   COOP_ACP_WARM=0 disables background boxes kept ready for provider switching.
   COOP_ACP_CARRY_TOKENS sets the conversation size carried between providers.
 
-  After replacing the Coop binary, send SIGHUP to the specific ACP process
+  After replacing the co:op binary, send SIGHUP to the specific ACP process
   to reload it. SIGINT and SIGTERM stop it.
 
 For more details see:
@@ -2517,7 +2517,7 @@ DEFAULT STORAGE
 RUNNING
   The controller supplies each session&#39;s code, context, and execution settings.
   No local policy file or worker configuration file is needed.
-  Coop exchanges the enrollment token for worker credentials it can renew,
+  co:op exchanges the enrollment token for worker credentials it can renew,
   then removes the token.
 
   Leave this command running. Connection failures are retried automatically.
@@ -2583,7 +2583,7 @@ OPTIONS
                   programs
   --watch         keep running: print the state as one line, then again each
                   time it changes, until stopped
-  --all-projects  print every project Coop was run in on this computer, not
+  --all-projects  print every project co:op was run in on this computer, not
                   only this one
 
   The state is the project&#39;s task queues and tasks, its forks, the boxes
@@ -2597,7 +2597,7 @@ OPTIONS
 
   With --all-projects the state is a list, projects, of each project&#39;s own
   state, the most recently used first. With --watch as well, each line is one
-  project&#39;s state, printed when that project changed. Coop records a project
+  project&#39;s state, printed when that project changed. co:op records a project
   when a command works on it there; a fork&#39;s folder is not one. COOP_TASKS
   is not used with --all-projects.
 
@@ -2625,7 +2625,7 @@ ZSH
   Add this after compinit in ~/.zshrc:
   source ~/.config/coop/completion.zsh
 
-  This also stops Zsh from suggesting corrections to Coop arguments such
+  This also stops Zsh from suggesting corrections to co:op arguments such
   as claude and codex.
 
 WHAT IT COMPLETES

@@ -3,7 +3,7 @@ name: usage-history-cache
 description: coop usage's per-transcript token cache; changed files invalidate entries, and a complete full check prunes each history folder's unused entries
 subsystem: usage
 sources: [internal/agent/usage.go, internal/agent/usage_cache.go, internal/cli/usage.go, internal/cli/target.go, internal/box/history.go, internal/box/profiles.go, internal/config/config.go]
-updated: 2026-12-14
+updated: 2026-12-18
 ---
 
 `ReadUsageHistory` caches normalized token records in private `LocalHome()/usage-cache`
@@ -38,7 +38,7 @@ private editor session) and the private session listing. `usageUnlisted` keeps e
 first failure, apart for accounts (`EffectiveProfiles` or a session store; a session store failure
 counts for every provider) and for history folders. A missing folder is no failure, and neither is
 a link or a file at `<key>/home` (ENOTDIR, or ELOOP for a link on some systems): it is skipped like
-a link at `<key>`. Coop only ever makes a real folder there (`prepareNativeHome`), a launch refuses
+a link at `<key>`. co:op only ever makes a real folder there (`prepareNativeHome`), a launch refuses
 or sets aside anything else, and no reader follows a link, so only tampering leaves one; reporting
 it would keep usage partial and the cache unpruned until someone removed it. Either kind of failure
 makes only that provider's rows partial and stops `Prune`, because a folder a failed listing hides

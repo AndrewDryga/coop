@@ -171,7 +171,7 @@ func removedAccountError(cfg *config.Config, ag agents.Agent, account string, fa
 	if len(keys) == 0 {
 		return fallback
 	}
-	return fmt.Errorf("%s account %q was removed, so Coop ignores %s in %s; run coop credentials %s %s rm to finish removing it, then add the key again to use it",
+	return fmt.Errorf("%s account %q was removed, so co:op ignores %s in %s; run coop credentials %s %s rm to finish removing it, then add the key again to use it",
 		ag.DisplayName(), account, strings.Join(keys, " and "), cfg.NativeAuthorityConfig().EnvFile(), ag.Name(), account)
 }
 
@@ -450,5 +450,5 @@ func refuseLegacyLogin(cfg *config.Config, ag agents.Agent, account string) erro
 	if !present {
 		return nil
 	}
-	return fmt.Errorf("%s account %q is still signed in the way Coop before v11 saved it, and this Coop no longer converts it; run coop login %s@%s (the old folder stays untouched), or open it once with Coop v12.1.0 or earlier", ag.DisplayName(), account, ag.Name(), account)
+	return fmt.Errorf("%s account %q is still signed in the way co:op before v11 saved it, and this co:op no longer converts it; run coop login %s@%s (the old folder stays untouched), or open it once with co:op v12.1.0 or earlier", ag.DisplayName(), account, ag.Name(), account)
 }

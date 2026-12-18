@@ -54,7 +54,7 @@ func readDefaultsFile(path string) ([]byte, bool, error) {
 		}
 		if errors.Is(err, syscall.ELOOP) {
 			// O_NOFOLLOW reports a symlink as ELOOP, which reads as a loop; name the real remedy.
-			return nil, false, fmt.Errorf("%s is a symbolic link; coop reads agent settings without following links — replace it with a regular file and retry", path)
+			return nil, false, fmt.Errorf("%s is a symbolic link; co:op reads agent settings without following links — replace it with a regular file and retry", path)
 		}
 		return nil, false, fmt.Errorf("read %s: %w", path, err)
 	}

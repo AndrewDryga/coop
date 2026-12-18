@@ -103,11 +103,11 @@ func forkCandidateDrift(ws, name string, candidate tasks.ForkCandidate, head str
 func droppedReviewedWork(ws, head, onto string) []string {
 	base := forkspace.GitOut(ws, "merge-base", onto, head)
 	if base == "" {
-		return []string{"(Coop could not tell where the reviewed commits start)"}
+		return []string{"(co:op could not tell where the reviewed commits start)"}
 	}
 	diff, err := forkspace.GitOutErr(ws, "diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", base, head)
 	if err != nil {
-		return []string{"(Coop could not read the reviewed changes)"}
+		return []string{"(co:op could not read the reviewed changes)"}
 	}
 	var missing []string
 	path, deleted := "", false
@@ -179,7 +179,7 @@ func emptyRebaseError(ws, name string, candidate tasks.ForkCandidate, onto strin
 	// Completing the tasks of work that is already on the branch would need a review of nothing,
 	// so this stays a person's call.
 	return ui.CommandFailed("Fork "+name+"'s rebase left no commits",
-		"Its branch is now "+onto[:12]+" itself: the parent branch already has every change of the reviewed commits, so there is nothing to review or merge. Coop does not complete tasks without reviewed work of their own."+tail,
+		"Its branch is now "+onto[:12]+" itself: the parent branch already has every change of the reviewed commits, so there is nothing to review or merge. co:op does not complete tasks without reviewed work of their own."+tail,
 		[2]string{"Discard its work and return its tasks to the queue:", "coop fork rm " + name + " --force"},
 		[2]string{GoBackLabel(ws, "Or go back to the reviewed commit:"), back}, ForkGitDrivers)
 }
@@ -212,12 +212,12 @@ func candidateDriftError(ws, name string, candidate tasks.ForkCandidate, head st
 	switch drift {
 	case driftAhead:
 		return ui.CommandFailed("Fork "+name+" has new commits since its final review",
-			"Coop merges only the reviewed commit, so the new commits need a review first."+tail,
+			"co:op merges only the reviewed commit, so the new commits need a review first."+tail,
 			[2]string{"Review them:", loop},
 			[2]string{GoBackLabel(ws, "Or go back to the reviewed commit:"), back}, ForkGitDrivers, discard)
 	case driftRebased:
 		return ui.CommandFailed("Fork "+name+" is rebased but not reviewed again yet",
-			"Coop merges only reviewed commits, so the rebased branch needs its review first."+tail,
+			"co:op merges only reviewed commits, so the rebased branch needs its review first."+tail,
 			[2]string{"Review it:", loop},
 			[2]string{"Then merge it:", "coop fork merge " + name}, discard)
 	case driftEmpty:
@@ -248,7 +248,7 @@ func candidateDriftError(ws, name string, candidate tasks.ForkCandidate, head st
 	}
 	return ui.CommandFailed("Fork "+name+" changed after its final review",
 		"Its branch is at "+head[:12]+", which does not build on the reviewed commit "+candidate.Head[:12]+
-			", so Coop can neither merge it nor review it again."+tail+
+			", so co:op can neither merge it nor review it again."+tail+
 			" Going back keeps "+head[:12]+" in the fork's reflog.",
 		[2]string{GoBackLabel(ws, "Go back to the reviewed commit:"), back}, ForkGitDrivers,
 		[2]string{"Then merge it:", "coop fork merge " + name},

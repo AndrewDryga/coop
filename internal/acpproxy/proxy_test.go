@@ -1108,7 +1108,7 @@ func TestCoopErrorResponsesUseInternalErrorCodeAndPreserveRequestIDs(t *testing.
 		{
 			name:    "no box",
 			respond: noBoxResponse,
-			message: "Coop could not start this project's box, so this request has nowhere to go. The reason is in the agent log.",
+			message: "co:op could not start this project's box, so this request has nowhere to go. The reason is in the agent log.",
 		},
 	}
 	ids := []struct {

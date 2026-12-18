@@ -3,7 +3,7 @@ name: coop-repo-box-go
 description: coop's own boxes are filtered, so Go and the gate tools come from .agent/Dockerfile and the requested Go/npm domains, the module proxy's storage.googleapis.com redirect included; module downloads and the gate slots sit in this project's own cache volume, shared with its forks
 subsystem: box
 sources: [.agent/Dockerfile, .agent/project.yaml, internal/box/run.go, internal/box/gateslot.go, internal/box/apple.go, internal/box/apple_gate.js, tools/staticcheck.mod, tools/installshellcheck/checksums.txt, tools/gateslot/main.go, Makefile, .tool-versions, agent_config_test.go, internal/box/filtered_mounts.go]
-updated: 2026-12-14
+updated: 2026-12-18
 ---
 
 A filtered box runs the locked client image, which carries the asdf binary but installs nothing on
@@ -14,7 +14,7 @@ blocked with `go: not found` before it could run `make check`.
 `.agent/Dockerfile` (from `coop init --stack asdf`) installs `.tool-versions` (Go) at build time and
 adds the gate's tools at the Makefile's pins (staticcheck, deadcode, govulncheck, npm, and ShellCheck from its
 release archive with the digests in `tools/installshellcheck/checksums.txt`), plus git-lfs and make. Changing it, or anything it copies, makes launches refuse until `coop build` runs. It is the
-only source of the Go analyzers in coop's box: since 2026-10-16 Coop's own box images carry none, so
+only source of the Go analyzers in coop's box: since 2026-10-16 co:op's own box images carry none, so
 an analyzer bump moves no user's box tag or network setup, only this project's image.
 
 Staticcheck's alternate module (`tools/staticcheck.mod` and `.sum`) pins its importer as
@@ -114,7 +114,7 @@ doesn't use them, so they were removed after running it.
   since 21e0fb08, so a box fetches the large zips itself and the host fill is only the fallback.
   Rewrote that paragraph, the description and the index line against `.agent/project.yaml` and
   21e0fb08; the matching .agent/Dockerfile comment waits for the Dockerfile's next real change.
-- 2026-10-16 — the analyzer module moved to `tools/staticcheck.mod` when Coop's box images dropped
+- 2026-10-16 — the analyzer module moved to `tools/staticcheck.mod` when co:op's box images dropped
   their Go tools stage; a root test now holds this Dockerfile's pins to the Makefile's. The
   storage.googleapis.com paragraph is left to the queued stale-cards task: `.agent/project.yaml`
   allows that host since 21e0fb08.

@@ -201,7 +201,7 @@ func TestForkBusyBlockWordsEachState(t *testing.T) {
 	}{
 		{forkspace.ActivityRunning, "Fork perf is still running", "Exit its agent or run coop fork stop perf, then merge again."},
 		{forkspace.ActivityCleanupPending, "Fork perf has a stopped box left to clean up", "Run coop fork stop perf, then merge again."},
-		{forkspace.ActivityUnverified, "Coop cannot tell whether fork perf is still running", "Run coop fork ls to see why, then merge again."},
+		{forkspace.ActivityUnverified, "co:op cannot tell whether fork perf is still running", "Run coop fork ls to see why, then merge again."},
 	} {
 		activity := &forkspace.ForkActivityError{Fork: "perf", State: tc.state, Role: forkspace.ExecutionRoleSandbox, ID: strings.Repeat("ab", 16)}
 		block := mergeRefusal(activity)

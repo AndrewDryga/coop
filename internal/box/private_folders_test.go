@@ -99,7 +99,7 @@ func TestPrivateFolderMountsRefuseALinkAFileOrAHiddenFolder(t *testing.T) {
 		}
 	}
 	if entries, _ := os.ReadDir(outside); len(entries) != 0 {
-		t.Fatalf("Coop made a folder through a link: %v", entries)
+		t.Fatalf("co:op made a folder through a link: %v", entries)
 	}
 }
 
@@ -118,7 +118,7 @@ func TestPrivateVolumeNamesAreStableDistinctAndValid(t *testing.T) {
 		}
 		names[name] = folder
 		if !strings.HasPrefix(name, "coop-private-") || len(name) > 128 || strings.Trim(strings.ToLower(name), "abcdefghijklmnopqrstuvwxyz0123456789_.-") != "" {
-			t.Fatalf("%s: %q is not a volume name Coop can inspect", folder, name)
+			t.Fatalf("%s: %q is not a volume name co:op can inspect", folder, name)
 		}
 	}
 	if privateVolume(repo, "node_modules") == privateVolume(other, "node_modules") {
@@ -238,7 +238,7 @@ func TestEnsurePrivateVolumesRemovesWhatItMadeWhenTheOwnerCannotBeSet(t *testing
 	}
 	// A volume left root-owned would refuse every later box's writes, so it goes.
 	if _, err := os.Stat(filepath.Join(volumes, "vol-nm")); !os.IsNotExist(err) {
-		t.Fatalf("the volume Coop could not give to the box's user is still there: %v", err)
+		t.Fatalf("the volume co:op could not give to the box's user is still there: %v", err)
 	}
 }
 
@@ -256,10 +256,10 @@ func TestEnsurePrivateVolumesRemovesWhatItMadeWhenALaterOneCannotBeMade(t *testi
 	}
 	// vol-nm was made but never given to the box's user, so it goes too.
 	if _, err := os.Stat(filepath.Join(volumes, "vol-nm")); !os.IsNotExist(err) {
-		t.Fatalf("a volume Coop made but did not give to the box's user is still there: %v", err)
+		t.Fatalf("a volume co:op made but did not give to the box's user is still there: %v", err)
 	}
 	if log, _ := os.ReadFile(events); strings.Contains(string(log), "run --rm") {
-		t.Fatalf("Coop set an owner after a volume could not be made:\n%s", log)
+		t.Fatalf("co:op set an owner after a volume could not be made:\n%s", log)
 	}
 }
 

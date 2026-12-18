@@ -40,7 +40,7 @@ left_alone() {
 }
 
 # not_due_yet succeeds only when the task.md at $1 opens with front matter whose last `not_before:`
-# line is an RFC 3339 time still ahead. Coop holds back nothing for a value it cannot read as such a
+# line is an RFC 3339 time still ahead. co:op holds back nothing for a value it cannot read as such a
 # time, so a value of another shape counts even where `date -d` would read it ("next tuesday").
 not_due_yet() {
   local line value="" opened="" closed="" at now

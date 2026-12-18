@@ -1,16 +1,16 @@
 ---
 name: example-names-read-as-names
-description: an example fork name in help is never a Coop command, fork verb or provider name
+description: an example fork name in help is never a co:op command, fork verb or provider name
 scope: cli-output
 sources: [internal/cli/fork_cmd.go, internal/cli/help.go, internal/forkctl/ls.go, internal/cli/workflow_help_approved_test.go]
 check: go test ./internal/cli -run TestForkHelpExampleNamesAreNotCoopWords
-updated: 2026-10-04
+updated: 2026-12-18
 ---
 
-# Pick example names that cannot be read as Coop words
+# Pick example names that cannot be read as co:op words
 
 An example value in help sits in a slot whose grammar the reader is still learning. When a fork
-name in an example is also a Coop command, fork verb or provider name, the example reads as syntax
+name in an example is also a co:op command, fork verb or provider name, the example reads as syntax
 instead of a name. Use a name that is plainly the reader's own: the fork pages use `myfork`.
 
 **Why:** the fork pages showed `coop fork login claude`, `coop fork review login` and

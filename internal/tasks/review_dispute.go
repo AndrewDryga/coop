@@ -106,7 +106,7 @@ func HandOverUnreadableReviews(repo string, hosts, ids []string) (handed []strin
 	moves := make([]TrustedTaskMove, 0, len(found))
 	for _, subject := range found {
 		id, title := subject.task.Item.ID, subject.task.Item.Title
-		cause := fmt.Sprintf("final review could not run: merge commit %s is in the history it covers, after %s, and Coop reviews only a straight line of commits",
+		cause := fmt.Sprintf("final review could not run: merge commit %s is in the history it covers, after %s, and co:op reviews only a straight line of commits",
 			shortCommit(subject.merge), shortCommit(pendingReviewSubjectBase(subject.record)))
 		// Review authority lets an unblock send the task back to work that leaves the later commits
 		// alone. A commit it cannot capture, such as a task commit that is itself a merge, still goes
@@ -119,14 +119,14 @@ func HandOverUnreadableReviews(repo string, hosts, ids []string) (handed []strin
 			audit.Finding, audit.DisputedReceipt = cause, prior.Fingerprint.Receipt
 			reopen, pending = &audit, prior
 		}
-		boundary := "This review has no proven common recorded run end, so Coop cannot tell whether the merge was inside the run."
+		boundary := "This review has no proven common recorded run end, so co:op cannot tell whether the merge was inside the run."
 		if recordedEnd {
 			boundary = "The merge is inside the recorded run range, ending at " + shortCommit(end) + "."
 		}
 		decision := Decision{
 			Question: "Close this task as it stands, or have it worked again?",
 			Why: "Its final review could not run. Merge commit " + shortCommit(subject.merge) + " is in the history the review covers, " +
-				"and Coop reviews only a straight line of commits. " + boundary + " Coop dropped that review instead " +
+				"and co:op reviews only a straight line of commits. " + boundary + " co:op dropped that review instead " +
 				"of stopping every later loop at it, and leaves the call to you.",
 			Options: []string{
 				"If you have checked the work, close it: coop tasks done " + id + " --force",
@@ -144,7 +144,7 @@ func HandOverUnreadableReviews(repo string, hosts, ids []string) (handed []strin
 					return err
 				}
 				return errors.Join(
-					AppendTaskLogStrict(dir, cause+"; Coop dropped that review and blocked this task for a person (decision.md)"),
+					AppendTaskLogStrict(dir, cause+"; co:op dropped that review and blocked this task for a person (decision.md)"),
 					NormalizeTaskState(id, dir, "blocked — final review could not run", "human decision required; see decision.md",
 						"its final review met a merge commit it cannot review", "—"))
 			},

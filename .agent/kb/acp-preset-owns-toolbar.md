@@ -3,7 +3,7 @@ name: acp-preset-owns-toolbar
 description: Active ACP presets own the whole lead target and refuse stale Provider/Account editor replays; the box's own wire messages are the only truth the controller may cache
 subsystem: acp
 sources: [internal/agent/agent.go, internal/acpctl/control.go, internal/acpproxy/proxy.go, internal/acpproxy/scripted_e2e_test.go, internal/acpproxy/e2e_test.go, internal/cli/help.go, internal/acpctl/visible_selects.go, internal/agent/antigravity.go]
-updated: 2026-12-05
+updated: 2026-12-18
 ---
 
 ACP selection is tagged: `Preset != ""` means Provider and Account are empty. A preset's ladder
@@ -22,7 +22,7 @@ only for the same effective provider: the account name alone cannot identify the
 The pin lives in `Selection.Account`, so later spawns use it and rate-limit recovery waits on that
 account instead of rotating. A different account still restarts; refused account writes stay no-ops.
 A no-op Auto replay keeps its resolved account, so a following pin still recognizes the running box.
-Only `session/set_config_option` can dispatch a Coop selector; matching `configId`/`value` fields
+Only `session/set_config_option` can dispatch a co:op selector; matching `configId`/`value` fields
 on another method are not a setting change and must pass through without restart or acknowledgement.
 
 Editor-facing select options with one already-selected value are omitted, including a sole

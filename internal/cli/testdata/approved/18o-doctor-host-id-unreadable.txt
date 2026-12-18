@@ -1,4 +1,4 @@
-Checking the Coop box on the Docker runtime
+Checking the co:op box on the Docker runtime
 
 Protecting secrets
   Filesystem protection: mounts
@@ -16,7 +16,7 @@ Protecting secrets
   ✓ The test secret cannot be read
 
 Host access and privileges
-  ✓ The host Coop CLI is absent
+  ✓ The host co:op CLI is absent
   ✓ The host Docker socket is absent
   ✓ The box runs as a non-root user
   ✓ Linux capabilities are removed
@@ -33,7 +33,7 @@ Task access
 
 SSH access
   ✓ The box's OpenSSH client binds each sign-in to its server (OpenSSH 9.2)
-  ✓ A box sees only the keys Coop's SSH agent allows
+  ✓ A box sees only the keys co:op's SSH agent allows
   ✓ A box cannot remove keys from your SSH agent
 
 Credentials and settings
@@ -57,11 +57,11 @@ Fork handoff
   ✓ The clone's origin is a local path
 
 Box cleanup
-  ⚠ Coop cannot tell which boxes this computer started, so it removes none of them
+  ⚠ co:op cannot tell which boxes this computer started, so it removes none of them
 
-        /Users/me/.local/state/coop/host-id.json holds no host id this Coop can read.
+        /Users/me/.local/state/coop/host-id.json holds no host id this co:op can read.
 
-  Once no Coop runs on this computer, delete /Users/me/.local/state/coop/host-id.json. Coop then makes a new id.
+  Once no co:op runs on this computer, delete /Users/me/.local/state/coop/host-id.json. co:op then makes a new id.
 
 Running boxes
   ⚠ Could not identify the supervisor for 1 box

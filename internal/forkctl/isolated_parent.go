@@ -59,7 +59,7 @@ func (e *parentLockedError) Error() string { return "Git has a lock file at " + 
 func parentRefusal(err error, journaled bool) *ui.UsageError {
 	kept := ""
 	if journaled {
-		kept = "\nCoop kept the journal of the interrupted merge. Do not reset your project. Fix this, then run the merge again."
+		kept = "\nco:op kept the journal of the interrupted merge. Do not reset your project. Fix this, then run the merge again."
 	}
 	var locked *parentLockedError
 	var dirty *parentDirtyError
@@ -76,9 +76,9 @@ func parentRefusal(err error, journaled bool) *ui.UsageError {
 			rows = append(rows, [2]string{"Remove it:", "rm " + quoted})
 		}
 		return ui.CommandFailed("Git has a lock file in your project",
-			locked.lock+" exists, so Coop cannot tell whether a Git command is still changing your project.\n"+
+			locked.lock+" exists, so co:op cannot tell whether a Git command is still changing your project.\n"+
 				"If one is running, wait for it to finish. If none is, the lock is left over and safe to remove.\n"+
-				"Coop never removes it for you."+kept, rows...)
+				"co:op never removes it for you."+kept, rows...)
 	}
 	return nil
 }

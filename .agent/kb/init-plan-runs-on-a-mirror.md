@@ -3,7 +3,7 @@ name: init-plan-runs-on-a-mirror
 description: coop init --plan runs the real setup on a mirror of the project and reports the difference; what the mirror holds, why a recording dry run was rejected, what the digest binds, and what --apply checks afterwards
 subsystem: cli
 sources: [gui/src/model.rs, internal/scaffold/stock.go, internal/scaffold/templates/skills/coop-setup/SKILL.md, internal/cli/build_cmd.go, internal/box/project_preparation.go, skills/coop/SKILL.md, skills/coop/references/setup.md, gui/src/onboard.rs, gui/src/views/setup.rs, gui/src/setup.rs, internal/cli/init_plan.go, internal/cli/init_commit.go, internal/forkspace/gitindex.go, internal/cli/init_cmd.go, internal/scaffold/mirror.go, internal/scaffold/scaffold.go, internal/scaffold/instructions.go, internal/cli/init_plan_test.go, internal/cli/init_instructions_test.go, internal/cli/init_tools.go, internal/scaffold/toolprobe.go, internal/scaffold/gates.go, internal/box/network_admission.go, internal/box/derived_image.go, internal/box/filtered.go, internal/box/run.go]
-updated: 2026-12-17
+updated: 2026-12-18
 ---
 
 `coop init --plan --json` shows what setup would change, for a program that shows it to a person
@@ -44,7 +44,7 @@ would drift from the real code. So the plan copies what setup reads into a tempo
 after (`scaffold.Tree`). `TestInitPlanMatchesInit` holds the two together: for each fixture the
 planned paths must equal what a plain `coop init` changed, and applying must leave the same tree.
 
-**What the mirror holds.** The project folder's own files and links; the folders Coop and the
+**What the mirror holds.** The project folder's own files and links; the folders co:op and the
 agents own (`.agent`, `.githooks`, and each agent's folders from its `Scaffold()` spec), whole,
 except a task queue's task folders and `tmp`; and from every other folder only what a detector
 reads (a member's `.agent`, and one level down the Dockerfiles, Compose files and `*.tf`). Links
@@ -98,10 +98,10 @@ change. The mirror omits text above 64 KiB. If either side is omitted or the row
 the person can copy the section. Long lines scroll horizontally. The comparison skips matching
 ends before allocating the table, since even 64 KiB can contain thousands of short lines.
 
-**A section from another Coop version.** The section's first line is
+**A section from another co:op version.** The section's first line is
 `<!-- coop:instructions:start sha256:<hex> -->`, the hash of the lines between the two delimiter
 lines. `uneditedSection` accepts exactly one section whose delimiters are whole lines and whose
-lines give that hash. Equal to this Coop's text, there is nothing to do. Different, the proposal
+lines give that hash. Equal to this co:op's text, there is nothing to do. Different, the proposal
 has `Add` with `Replaces` (the old section, without its last line end), `After()` puts the new
 text in its place, and the plan's choice carries `replaces`. The write is the same
 `AddInstructions`, with the same consent and the same `ErrInstructionsChanged` check. An edited
@@ -135,8 +135,8 @@ capture's qualification, and the run pins the ID as `ExpectedImageID`. The captu
 file, and skips `box.ssh`, `box.secrets` and `uses:` resolution; `prepareFilteredExecution` refuses
 a run that still asks for a way out (`asksToReach`, before Docker) and a gateway configuration that
 reaches anything (`reachableFrom`). Any failure leaves every row unchecked; there is no fallback to
-the offline image. After the probe, Coop verifies the image name, image ID and requirements again.
-If they changed, the immediate result is unchecked and no result is saved. Otherwise Coop saves
+the offline image. After the probe, co:op verifies the image name, image ID and requirements again.
+If they changed, the immediate result is unchecked and no result is saved. Otherwise co:op saves
 the result in the project's private state
 (`forkspace.OpenStateRoot(repo, "tool-check")`) with the image name, the image ID and
 `scaffold.ToolRequirements`. The plan reads a filtered image's name with `box.FilteredImageName`
@@ -152,7 +152,7 @@ apply or any files left over, `git.uncommitted` lists the setup files the last c
 `git.uncommitted_digest` over their paths and content; `--apply` prints both again with the
 `commit` command. Neither is part of the plan's digest. "Setup files" has no list of its own
 (`setupFiles` in `init_commit.go`): it is every path `scaffoldProject` writes in two runs in one
-scratch repository. The first is on `scaffold.MirrorInputs` (the mirror without what Coop's
+scratch repository. The first is on `scaffold.MirrorInputs` (the mirror without what co:op's
 folders hold) with no agent chosen, for the box Dockerfile, members' queues and the files an
 agent gets when it is not chosen. The second is in an empty folder with every agent and service,
 for the files a choice decides and the ones at the top of a project (`AGENTS.md`, `CLAUDE.md`,
@@ -204,7 +204,7 @@ such path, and `git.uncommitted` does not list it. The action is a command for t
 changes staged. A committed file that was edited gets no notice: the fork's box still builds.
 Only the plan carries the notice. `--apply` and a plain `coop init` do not. With the notice the
 plan carries `git.tool_versions` (`path`, `text`, `digest`, outside the plan's digest) when the
-file is one Coop commits: a regular UTF-8 file the last commit lacks, of at most 64 KiB and 500
+file is one co:op commits: a regular UTF-8 file the last commit lacks, of at most 64 KiB and 500
 lines, with no control character but tab and line feed and no bidirectional or zero-width one, so
 a preview shows every byte of it. It is committed as mode 100644 whatever its mode.
 `coop init --commit <digest> --tool-versions --json` commits that path alone as "Add
@@ -215,7 +215,7 @@ operation runs to completion. After moving the ref, a two-tree `read-tree -i -m`
 addition into the index under Git's own lock. A different version staged during the commit
 survives and the error names the commit that landed. The working tree stays untouched.
 
-**A linked `.tool-versions`.** `PinTools` refuses it (`ErrNotRegular`, "is a link, and Coop edits
+**A linked `.tool-versions`.** `PinTools` refuses it (`ErrNotRegular`, "is a link, and co:op edits
 only a regular file") and checks again after the open, since `os.Root` follows a link that stays
 inside the project. The plan does not get that far: `planToolchains` sees the link
 (`scaffold.ToolVersionsLinked`), asks no `tools` question, pins nothing even with `--pin-tools`,

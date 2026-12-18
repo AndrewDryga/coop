@@ -4,7 +4,7 @@ description: "`coop init` generates for the detected stack and stays neutral whe
 scope: scaffold
 sources: [internal/scaffold/scaffold.go, internal/scaffold/gates.go, internal/scaffold/projectfile.go, internal/scaffold/gates_test.go, internal/scaffold/scaffold_test.go, gui/src/model.rs, internal/scaffold/templates/skills/coop-setup/SKILL.md]
 check: "go test ./internal/scaffold -run 'TestElixirRustGateListBased|TestGateWarnsWhenTheFormatterIsMissing|TestPreCommitHookStopsWhenTheFormatterFails|TestToolchains|TestInitSkillsSource|TestSkillsTemplatesMatchCanonical'"
-updated: 2026-12-16
+updated: 2026-12-18
 ---
 
 # coop init scaffolds what the repo uses — it never imposes a stack
@@ -19,7 +19,7 @@ Go check is dead weight and the language actually in use gets no gate at all. An
 (go.mod, `*.tf`, mix.exs, Cargo.toml) and `.tool-versions` — into `command -v`-guarded
 format checks (gofmt / terraform fmt / mix format / rustfmt). The guard means a check
 runs where the toolchain is installed and, where it is not, skips with a warning naming the
-missing tool, never in silence: Coop's default box carries none of these toolchains, so a
+missing tool, never in silence: co:op's default box carries none of these toolchains, so a
 silent skip passed every commit in a box unchecked. Where the tool is there but fails, gofmt and
 terraform fmt stop the commit on one line naming the tool and its first complaint: they read no
 project settings, so a failure (a shim with no version set, a file they cannot parse) means
@@ -33,11 +33,11 @@ so the tracked hook directory also carries `.githooks/prepare-commit-msg`: a no-
 chains `$HOME/.coop-git-hooks/prepare-commit-msg` inside a box. Never overwrite an existing
 hook or a custom hooksPath. When a repo uses another hooks directory, init must tell the user to
 copy or chain both tracked hooks there. When the active directory already owns a prepare hook, tell
-the user to add the Coop-hook call to it; forcing the box path would silently discard repo hooks.
+the user to add the co:op-hook call to it; forcing the box path would silently discard repo hooks.
 
 **Keep one established skills source.** Prefer an existing `.agent/skills`; otherwise adopt a real
 `.claude/skills` before scaffolding `.agent/skills`. Point new agent links at that source, but do not
-seed Coop templates into an adopted project-owned directory, and preserve any existing link that
+seed co:op templates into an adopted project-owned directory, and preserve any existing link that
 already resolves to a directory. Box-time synthesis must use the same source priority so an agent
 omitted during init still sees the repo's skills.
 

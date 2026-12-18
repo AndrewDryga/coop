@@ -1006,15 +1006,15 @@ impl Shell {
             // Apple Container is selected, and too old for coop.
             "apple-update" => (check.runtime, check.runtime_name) = (Runtime::Missing, "container".into()),
             "tools" => {
-                let detail = "The box has no Go toolchain. Coop can add golang 1.27.0 to .tool-versions and write the box's Dockerfile, \
-                              which coop build then builds."; // name: coop's own plan text, simulated
+                let detail = "The box has no Go toolchain. co:op can add golang 1.27.0 to .tool-versions and write the box's Dockerfile, \
+                              which coop build then builds.";
                 plan.tools_question = Some(("Agents cannot build Go in this project's box".into(), detail.into()));
             }
             // A project that had its own AGENTS.md, which coop kept.
             "instructions" | "instructions-added" | "instructions-refused" | "instructions-update" | "instructions-preview" => {
-                let why = "It already existed, so it lacks Coop's instructions for agents: the task queue and one commit per task. \
-                           To see them and add them below your own text, run coop init --add-instructions."; // name: coop's own plan text, simulated
-                plan.notices.push(("Coop kept your AGENTS.md".into(), why.into())); // name: coop's own notice, simulated
+                let why = "It already existed, so it lacks co:op's instructions for agents: the task queue and one commit per task. \
+                           To see them and add them below your own text, run coop init --add-instructions.";
+                plan.notices.push(("co:op kept your AGENTS.md".into(), why.into()));
                 let section = "<!-- coop:instructions:start sha256:5d41402a -->\n## BOOT\n\
                                On a fresh start, read this file, then .agent/tasks/.\n\n\
                                ## The contract\nA task is a folder under .agent/tasks/. One implemented task is one commit.\n\
@@ -1468,7 +1468,7 @@ impl Shell {
                 s.committing = false;
                 match done {
                     Ok(setup::Committed::Done(n)) => {
-                        this.say(format!("Committed {n} setup file{} as \"Set up Coop\".", if n == 1 { "" } else { "s" }), cx); // name: the commit subject coop writes
+                        this.say(format!("Committed {n} setup file{} as \"Set up co:op\".", if n == 1 { "" } else { "s" }), cx);
                         this.setup_replan(cx);
                     }
                     Ok(setup::Committed::Stale) => {

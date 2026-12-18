@@ -87,7 +87,7 @@ func TestAHiddenFileStaysHiddenAfterABoxMovesIt(t *testing.T) {
 			t.Fatalf("the moved file was shown to the next launch: %+v", m)
 		}
 		if hidden, err := NewShadowDecider(repo)("cfg/prod.yml"); err != nil || !hidden {
-			t.Fatalf("Coop's host tools read the moved file as visible: %v, %v", hidden, err)
+			t.Fatalf("co:op's host tools read the moved file as visible: %v, %v", hidden, err)
 		}
 		// Still hidden on every launch after, not only the first one after the move.
 		if m := find(launch(t, repo), "/workspace/cfg/prod.yml"); m == nil || m.Kind != Decoy {
@@ -107,7 +107,7 @@ func TestAHiddenFileStaysHiddenAfterABoxMovesIt(t *testing.T) {
 			t.Fatalf("the moved folder was shown to the next launch: %+v", m)
 		}
 		if hidden, err := NewShadowDecider(repo)("other/secrets/token"); err != nil || !hidden {
-			t.Fatalf("Coop's host tools read a file in the moved folder as visible: %v, %v", hidden, err)
+			t.Fatalf("co:op's host tools read a file in the moved folder as visible: %v, %v", hidden, err)
 		}
 	})
 }
@@ -198,7 +198,7 @@ func TestAMovedHiddenFileStaysHiddenAfterTheDeviceIsRenumbered(t *testing.T) {
 	}
 	live := renumberHiddenRecord(t, repo, 1<<40+7)
 	if hidden, err := NewShadowDecider(repo)("cfg/prod.yml"); err != nil || !hidden {
-		t.Fatalf("Coop's host tools read the moved file as visible after a renumbering: %v, %v", hidden, err)
+		t.Fatalf("co:op's host tools read the moved file as visible after a renumbering: %v, %v", hidden, err)
 	}
 	inventory, err := filesystemObjects(repo)
 	if err != nil {
@@ -278,7 +278,7 @@ func TestAReusedInodeDoesNotHideAnOrdinaryFile(t *testing.T) {
 		}
 		hiddenFileProof = func(string, fs.FileInfo) string { return tc.now }
 		if hidden, err := NewShadowDecider(repo)("notes.txt"); err != nil || hidden != tc.hidden {
-			t.Fatalf("proof %s: Coop's host tools read notes.txt hidden=%v, %v; want %v", tc.now, hidden, err, tc.hidden)
+			t.Fatalf("proof %s: co:op's host tools read notes.txt hidden=%v, %v; want %v", tc.now, hidden, err, tc.hidden)
 		}
 		inventory, err := filesystemObjects(repo)
 		if err != nil {

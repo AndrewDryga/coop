@@ -3,7 +3,7 @@ name: task-host-handoff
 description: host-required tasks keep their lifecycle and evidence while box scheduling leaves them for a host session
 subsystem: tasks
 sources: [internal/cli/fork_cmd.go, internal/tasks/host_resume.go, internal/tasks/task_text.go, internal/loop/report.go, internal/cli/fork_loop_report.go, internal/cli/fork_loop_report_test.go, internal/tasks/wait.go, internal/tasks/audit.go, internal/tasks/channel.go, internal/tasks/assignment.go, internal/tasks/projection.go, internal/tasks/watch.go, internal/taskmcp/tools.go, internal/loop/loop.go, internal/loop/banners.go, internal/tasks/needs_host_test.go, internal/taskmcp/needs_host_test.go, internal/loop/needs_host_test.go]
-updated: 2026-12-14
+updated: 2026-12-18
 ---
 
 `needs_host: <reason>` in task.md keeps Todo and InProgress tasks out of box assignment.
@@ -50,7 +50,7 @@ hand-back replaced the canonical file. Text changed differently in both stops th
 same two paths (`forkctl.PrintForkTaskCopiesDiffer`, from `ProjectionResult.TaskCopiesDiffer`), whichever command made
 that hand-back: `coop fork`, `coop fork stop` or `coop fork rework`. A feedback round sent while the
 task waits is no such change: `AddFeedbackToForkTask` moves the recorded digests with the round, so
-the resume still clears an accepted marker and copies a project-only edit. An assignment paused before Coop recorded
+the resume still clears an accepted marker and copies a project-only edit. An assignment paused before co:op recorded
 `TaskTextDigest` takes the accepted copy's text as the base. Those writes use the already-open
 projection/task handles, never the path returned by validation.
 

@@ -444,7 +444,7 @@ func TestSSHRouteRefusalsAreExplainable(t *testing.T) {
 			t.Fatalf("%s: %+v %v", denial.Reason, got, err)
 		}
 	}
-	if got := DiagnosticReason("ssh_host_unapproved"); got != "Coop refused SSH to this host because box.ssh does not list it." {
+	if got := DiagnosticReason("ssh_host_unapproved"); got != "co:op refused SSH to this host because box.ssh does not list it." {
 		t.Fatalf("unapproved host sentence = %q", got)
 	}
 	for name, change := range map[string]func(*networkview.Denial){

@@ -1,9 +1,9 @@
 ---
 name: review-host-owned-verdicts
-description: reviews report bounded evidence; Coop alone applies validated task lifecycle changes
+description: reviews report bounded evidence; co:op alone applies validated task lifecycle changes
 subsystem: box
 sources: [internal/tasks/reopen.go, internal/tasks/feedback.go, internal/loop/prompts.go, internal/loop/changes_test.go, internal/tasks/tagged_repair.go, internal/tasks/tagged_repair_review_test.go, internal/tasks/review_dispute.go, internal/box/run.go, internal/loop/review.go, internal/loop/receipt.go, internal/loop/pending_review.go, internal/loop/loop.go, internal/tasks/audit.go, internal/tasks/pending_review.go, internal/loop/changes.go, internal/loop/streamjson.go, internal/loop/streamjson_providers.go, internal/agent/agent.go, internal/agent/codex.go, internal/tasks/cmd.go, internal/tasks/lease.go, internal/tasks/queue.go, internal/loopcfg/loopcfg.go]
-updated: 2026-12-12
+updated: 2026-12-18
 ---
 
 `between`, `signoff`, and `verify` default to `writes: tasks`. The name is retained for
@@ -22,7 +22,7 @@ Reviews emit exactly one bounded `AUDIT EVIDENCE` line per named subject and a t
 token, and the old literal-`none` comparison voided benign PASS verdicts. Anything looser stays a
 finding on purpose: punctuation-led continuations ("none — flaky test fails", "none-critical
 issues found") read as real defects, and a first-rune-boundary heuristic was refuted in review for
-exactly those shapes. Coop treats this output as an untrusted proposal: it validates every
+exactly those shapes. co:op treats this output as an untrusted proposal: it validates every
 subject and finding first, then acquires every host-side completion authority lock and applies all
 exact-subject reopens as one transaction. A later lock, move, or metadata failure restores every
 folder, metadata snapshot, and completion receipt. Findings are written only inside a delimited
@@ -42,7 +42,7 @@ the finding. Blocked subjects are neither accepted nor scheduled for another rev
 A missing-evidence finding requires the evidence even for a zero-commit re-close.
 
 A successful review process whose structured proposal is malformed gets one immediate format-only
-correction in the same native provider session. Coop returns the exact validator errors and a
+correction in the same native provider session. co:op returns the exact validator errors and a
 subject-specific response skeleton without remounting the repository, restarting services, or
 rerunning its gate. Harmless blank separators are normalized locally. The first proposal is never
 partially trusted; a second malformed proposal, lifecycle/ownership/source churn, an interrupt, or
@@ -142,7 +142,7 @@ rewritten copy, never further. Commits after the baseline get the strict check a
 straight line, so a merge landing after the baseline parks the task until the next unblock moves
 past it. A lease never moves a record by itself; a stale lease parks the task with advice to try
 the unblock first. When a task of the History is bound again after the review (a follow-up commit
-for a later task, which Coop allows outside a loop), the record cannot move and could never hold
+for a later task, which co:op allows outside a loop), the record cannot move and could never hold
 again: before 2026-11-28 the unblock refused, `coop tasks done` refused even with `--force`, and
 only a history rewrite moved the task on. The unblock now pins the task's commit alone and sets
 every commit after it aside (`subjectAloneAuditReopen`), the record a review capturing then would

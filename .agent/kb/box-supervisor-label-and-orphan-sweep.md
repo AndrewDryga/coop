@@ -3,7 +3,7 @@ name: box-supervisor-label-and-orphan-sweep
 description: Every box records the host process supervising it, and only a provably dead one authorizes a reap — scoped to the workspace that launched it
 subsystem: box
 sources: [internal/box/gone_checkouts.go, internal/cli/acp_cmd.go, internal/cli/build_cmd.go, internal/cli/modelscache.go, internal/config/runfiles.go, internal/testutil/dockersock/dockersock.go, internal/box/sweep.go, internal/box/services_owner.go, internal/box/services.go, internal/box/filtered_services.go, internal/forkctl/rm.go, internal/box/run.go, internal/box/open_broker.go, internal/box/reap.go, internal/box/mcp_broker.go, internal/cli/boxsweep.go, internal/cli/tempreap.go, internal/cli/doctor.go, internal/runtime/runtime.go, internal/runtime/mounts.go, internal/runtime/docker.go, internal/box/native_open.go, internal/cli/testdata/providerfixture/main.go, internal/runtime/compose.go, internal/box/hostid.go, internal/box/main_test.go, internal/processidentity/identity.go, internal/box/network_recover.go, internal/box/lifeline.go, main.go]
-updated: 2026-12-14
+updated: 2026-12-18
 ---
 A box outlives the coop that started it whenever that coop dies by SIGKILL: `--rm` is the docker
 CLIENT's promise, no Go `defer` runs, and no PID 1 inside the box can help (that limit, and why a
@@ -75,7 +75,7 @@ an empty one, and coop builds that image itself.
 
 A v1 label (`v1:<scope>:<pid>:<token>`, written before labels named their host) is no longer read.
 It names no host, so it parses as no label: REPORTED as unattributed, never reaped, and never
-rewritten. Every Coop that shared this Mac's and mac-server's Docker daemons wrote v2 (checked
+rewritten. Every co:op that shared this Mac's and mac-server's Docker daemons wrote v2 (checked
 2026-11-04), which is what the "Box supervisor label" row of [[one-upgrade-for-old-state]] waited
 for. `legacyLabelsAreLocal` stays: network recovery still judges a run record that names no host
 with it (`supervisorRecordedHere`).
@@ -176,7 +176,7 @@ daemons, all with native credentials), and nothing removed them.
 goes only when that owner is provably gone from this host (`supervisorProvablyDead`) AND its run
 started no container (no daemon record), started its box on the pinned daemon, or ended at least a
 day before this host's last boot (`processidentity.BootTime`; the day covers a clock set forward
-after boot). An owner-less folder, as every earlier Coop made, goes when it names the pinned daemon
+after boot). An owner-less folder, as every earlier co:op made, goes when it names the pinned daemon
 or ended a day before the last boot. No process outlives a reboot, nor does a box on a daemon that
 can mount this host's files. A live owner, another host's, an incomplete or unreadable record, or a
 box on another or an unnamed daemon keeps the folder.
@@ -195,7 +195,7 @@ whatever the context says meanwhile, and fails (`ErrMountsUnknown`) unless that 
 answers there at the end; reading the ID before and after an unpinned listing missed a switch and
 back. Only the frozen daemon's listing can prove a box gone, so with no pinned daemon a run folder
 goes only on its owner and boot evidence, though the rest is still swept: `bindDocker` binds only a
-local unix socket, so Docker over TCP or SSH never pins, and a `COOP_RUNTIME` Coop does not
+local unix socket, so Docker over TCP or SSH never pins, and a `COOP_RUNTIME` co:op does not
 recognize names no daemon.
 Apple's container sweeps nothing at all: `FreezeCompose` returns it unchanged, its
 `MountSourcesByLabel` fails, and the TMPDIR pass stops on `ErrMountsUnknown` before it removes or
@@ -227,7 +227,7 @@ mounted. It lives in the runfiles root beside the run files and `coop-compose-cl
 once the daemon qualifies. One helper owns that root: `config.PrivateRunfiles` creates it for runs
 and, with a nil Config, for the runtime (which has none; Load sets BoxHome to RootDir), and
 `config.ExistingRunfiles` finds it for the sweep. Either refuses a runfiles that is a link or
-someone else's; the Coop home above it may be a link. Removing a live client folder there is
+someone else's; the co:op home above it may be a link. Removing a live client folder there is
 harmless (Docker reads a missing one as empty; `Docker.Close` accepts it) and no other user can
 recreate it, so only `ReapOrphanRunfiles` looks for the prefix. A TMPDIR sweep never does, not even
 for earlier versions' leftovers: on a shared /tmp another user could recreate a live run's Docker
@@ -246,7 +246,7 @@ kernel's ESRCH), after a box sweep that failed, or for an empty id, the developm
 budget: once the containers are gone no sweep finds the project again. A model probe
 (`fetchACPModelCatalog`) starts no services in open mode (`autoUpServices` skips the probe role),
 and a filtered probe, whose admitted grants it must start, removes its own project afterwards
-(`cleanupModelProbe`). Coop's own override (`runServiceLabels`; the filtered path's override
+(`cleanupModelProbe`). co:op's own override (`runServiceLabels`; the filtered path's override
 carries the same block) now gives every service `coop=service` and a `coop.host` label naming the
 process whose exit ends the run, scoped to the workspace that names the project
 (`serviceSupervisor`): the loop itself, or an editor session's supervisor, the parent of the inner
@@ -262,9 +262,9 @@ Each sweep step has its own time budget. `coop fork rm` runs the same reap for t
 The daily pass runs it for every workspace (`ReapDeadRunServices`, gone_checkouts.go): it cannot
 name the workspace, so a project counts as the label's workspace when its 8-hex digest is the first
 8 hex of the label's scope (`runProjectOfScope`; both come from the same sha256), and it also keeps
-a project any of whose containers still runs. Coop never labels the development project `coop up` runs, and the
+a project any of whose containers still runs. co:op never labels the development project `coop up` runs, and the
 sweep never takes it, whatever its file plants, even when a checkout's name makes its project name
-look like a run's. Coop never puts a Compose label on a box, so `SurveyOrphanBoxes` reports a
+look like a run's. co:op never puts a Compose label on a box, so `SurveyOrphanBoxes` reports a
 `coop=box` container that carries one instead of reaping it: a development service whose file
 planted a dead supervisor, or a box whose image carries the label. Removal still matches by the
 exact `coop.host` value, so it also relies on a box being unable to learn its own supervisor's host
@@ -279,7 +279,7 @@ already-built image called out explicitly. Do not reintroduce best-effort count/
 Traps:
 - "Inside a container" means any Linux PID namespace but the initial one (`pid:[4026531836]`).
   OrbStack's Docker engine itself runs in a child namespace, so even a `--pid=host` container there
-  reads another; Coop on OrbStack machines, WSL2 or LXC counts as containerized, so
+  reads another; co:op on OrbStack machines, WSL2 or LXC counts as containerized, so
   `legacyLabelsAreLocal` lets it judge no host-less network-recovery record
   (`supervisorRecordedHere`). No box label is host-less any more.
 - The sweep adds TWO runtime `ps` listings to loop/fork/build and to every launch that runs
@@ -388,7 +388,7 @@ Traps:
   per-container inspect (task 2026-10-15-sweep-orphan-helper-containers-and-superseded-im).
 - 2026-10-16 — Docker client folders moved from TMPDIR to the private runfiles root; the private-TMPDIR
   special case is gone and only ReapOrphanRunfiles reaps them; the root's one helper is
-  internal/config/runfiles.go (a linked Coop home is fine, a linked or foreign runfiles is refused);
+  internal/config/runfiles.go (a linked co:op home is fine, a linked or foreign runfiles is refused);
   fake-daemon tests get their own XDG_CONFIG_HOME.
 - 2026-10-16 — the box survey skips Compose containers, so labels a development project's file plants
   never reach the box sweep (task 2026-10-16-keep-planted-coop-labels-on-development-services).

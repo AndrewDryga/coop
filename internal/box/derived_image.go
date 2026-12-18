@@ -438,7 +438,7 @@ func proveDerivedImage(ctx context.Context, docker filteredDocker, store *networ
 // carries its base's layers, in order, before its own.
 func proveDerivedLayers(ctx context.Context, docker filteredDocker, locked, built, dfRel string) error {
 	unreadable := ui.CommandFailed("Cannot check this project's image",
-		fmt.Sprintf("Coop could not compare the image this project's %s built with its own client image.", dfRel),
+		fmt.Sprintf("co:op could not compare the image this project's %s built with its own client image.", dfRel),
 		[2]string{"", "Run it again, or run with --egress open."})
 	lockedID, base, err := docker.ImageLayers(ctx, locked)
 	if err != nil || lockedID != locked {
@@ -528,7 +528,7 @@ func provePinnedClients(ctx context.Context, docker filteredDocker, store *netwo
 	}
 	pinned, err := imageFileDigests(ctx, docker, store, locked, files)
 	if err != nil {
-		return fmt.Errorf("coop's own client image cannot be checked: %w — run 'coop net setup' again", err)
+		return fmt.Errorf("co:op's own client image cannot be checked: %w — run 'coop net setup' again", err)
 	}
 	// A pinned entry point that cannot be read is a changed client, not a missing
 	// answer: deleting one, or replacing it with a symlink or a directory, lands
@@ -551,7 +551,7 @@ func provePinnedClients(ctx context.Context, docker filteredDocker, store *netwo
 		return refusedImage("the image this project's %s built cannot check the locked JavaScript clients: %w — add tools outside %s", dfRel, err, closure.ClientRoot)
 	}
 	if observedTree != pinnedTree {
-		return refusedImage("this project's %s changes the locked JavaScript clients below %s — add tools outside Coop's client installation", dfRel, closure.ClientRoot)
+		return refusedImage("this project's %s changes the locked JavaScript clients below %s — add tools outside co:op's client installation", dfRel, closure.ClientRoot)
 	}
 	return nil
 }

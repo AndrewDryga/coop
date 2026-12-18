@@ -176,7 +176,7 @@ func acceptForkHeadCommit(project, root string, task Item, owner ForkTaskOwner) 
 	}
 	unlock, locked := forkspace.TryLockState(project, name)
 	if !locked {
-		return "", refused("Another Coop command is using the fork.", [2]string{"Try again when it finishes:", "coop tasks unblock " + id})
+		return "", refused("Another co:op command is using the fork.", [2]string{"Try again when it finishes:", "coop tasks unblock " + id})
 	}
 	defer unlock()
 	if _, err := landedForkAssignment(project, owner, refused); err != nil {
@@ -189,7 +189,7 @@ func acceptForkHeadCommit(project, root string, task Item, owner ForkTaskOwner) 
 	authority, err := lockLeaseAuthorityExclusive(queue, task.ID, false)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
-		return "", refused("Coop has no record of fork " + name + " working on the task.")
+		return "", refused("co:op has no record of fork " + name + " working on the task.")
 	case errors.Is(err, syscall.EWOULDBLOCK) || errors.Is(err, syscall.EAGAIN):
 		return "", refused("A worker holds the fork's copy of the task.")
 	case err != nil:
@@ -217,17 +217,17 @@ func acceptForkHeadLocked(project, root, queue, id string, owner ForkTaskOwner, 
 	if review, ok, err := readPendingReviewRecord(queue, id); err != nil {
 		return "", err
 	} else if ok && review.Accepted != nil {
-		return "", refused("Coop recorded the commit it accepted for the task, and the fork's loop closes over that commit.",
+		return "", refused("co:op recorded the commit it accepted for the task, and the fork's loop closes over that commit.",
 			[2]string{"Resume it:", "coop fork " + owner.Fork.Name + " --loop -d"})
 	}
 	workspace := forkspace.Workspace(project, owner.Fork.Name)
 	head := forkspace.GitOut(workspace, "rev-parse", "--verify", "HEAD^{commit}")
 	if !validAuditReopenHead(head) {
-		return "", refused("Coop could not read the fork's HEAD.")
+		return "", refused("co:op could not read the fork's HEAD.")
 	}
 	bindings, ok := rawTaskBindings(workspace, head)
 	if !ok {
-		return "", refused("Coop could not read the fork's history.")
+		return "", refused("co:op could not read the fork's history.")
 	}
 	trailer := CoopTaskTrailer + ": " + id
 	if shas := bindings[id]; len(shas) != 1 || shas[0] != head {
@@ -235,7 +235,7 @@ func acceptForkHeadLocked(project, root, queue, id string, owner ForkTaskOwner, 
 	}
 	// A commit the fork was handed with the task is not one this task made in the fork.
 	if started, ok := reachableCommits(workspace, owner.BaselineHead); !ok {
-		return "", refused("Coop could not read the fork's history.")
+		return "", refused("co:op could not read the fork's history.")
 	} else if started[head] {
 		return "", refused(fmt.Sprintf("The fork's HEAD %s was already there when the fork took the task.", shortCommit(head)))
 	}

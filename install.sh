@@ -91,7 +91,7 @@ case "$arch" in
 esac
 case "$os" in
   linux | darwin) ;;
-  *) echo "Unsupported operating system: $os. Coop supports Linux and macOS." >&2; exit 1 ;;
+  *) echo "Unsupported operating system: $os. co:op supports Linux and macOS." >&2; exit 1 ;;
 esac
 
 ver="${COOP_VERSION:-}"
@@ -114,14 +114,14 @@ trap 'rm -rf "$tmp"' EXIT
 # dash, sh on Debian and Ubuntu, skips the EXIT trap when a signal ends it; exiting runs it.
 trap 'exit 130' INT
 trap 'exit 143' TERM
-printf 'Installing Coop %s\n' "${ver#v}"
+printf 'Installing co:op %s\n' "${ver#v}"
 printf '  Downloading %s…\n\n' "$asset"
 # Every release ships this archive for each supported system, so a 404 means there is no such
 # release. Say that plainly: curl's own error reads like a network problem. Any other failure keeps
 # curl's error.
 http_code=$(curl -fsSL -w '%{http_code}' -o "$tmp/coop.tar.gz" "$url" 2>"$tmp/curl.err") || {
   if [ "$http_code" = 404 ]; then
-    echo "No Coop release $ver. Release tags look like v12.1.0." >&2
+    echo "No co:op release $ver. Release tags look like v12.1.0." >&2
   else
     cat "$tmp/curl.err" >&2
     echo "Download failed: $url" >&2
@@ -187,16 +187,16 @@ esac
 case "${SHELL:-}" in
   *zsh)
     printf "\nZsh completion (optional)\n\n"
-    printf "  Coop does not edit your shell files. Run once:\n\n"
+    printf "  co:op does not edit your shell files. Run once:\n\n"
     printf "    mkdir -p ~/.config/coop\n"
     printf "    coop completion zsh > ~/.config/coop/completion.zsh\n"
     printf "\n  Then add this to ~/.zshrc, after your compinit line:\n\n"
     printf "    source ~/.config/coop/completion.zsh\n\n"
-    printf "  Spelling correction stays on everywhere; only Coop's own arguments are exempt.\n"
+    printf "  Spelling correction stays on everywhere; only co:op's own arguments are exempt.\n"
     ;;
   *bash)
     printf "\nBash completion (optional)\n\n"
-    printf "  Coop does not edit your shell files. Run once:\n\n"
+    printf "  co:op does not edit your shell files. Run once:\n\n"
     printf "    mkdir -p ~/.config/coop\n"
     printf "    coop completion bash > ~/.config/coop/completion.bash\n"
     printf "\n  Then add this to ~/.bashrc:\n\n"
@@ -210,13 +210,13 @@ if [ "${COOP_NO_BUILD:-0}" = 1 ]; then
   echo "Image build skipped (COOP_NO_BUILD=1). Next: coop build --egress open && coop doctor"
 elif command -v docker >/dev/null 2>&1 || command -v container >/dev/null 2>&1; then
   if ! "$bindir/coop" build --egress open; then
-    echo "Image build failed. The Coop binary is installed, but setup is incomplete." >&2
+    echo "Image build failed. The co:op binary is installed, but setup is incomplete." >&2
     echo "Retry: coop build --egress open && coop doctor" >&2
     exit 1
   fi
   printf '\n'
   if ! "$bindir/coop" doctor; then
-    echo "Setup checks failed. The Coop binary is installed, but setup is incomplete." >&2
+    echo "Setup checks failed. The co:op binary is installed, but setup is incomplete." >&2
     echo "After fixing the reported problem, run: coop doctor" >&2
     exit 1
   fi

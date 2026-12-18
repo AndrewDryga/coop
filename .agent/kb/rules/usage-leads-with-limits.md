@@ -4,7 +4,7 @@ description: Usage keeps quota bars first and an estimate last; account details 
 scope: cli-output
 sources: [internal/cli/usage.go, internal/cli/usage_reports.go, internal/cli/usage_test.go, internal/cli/help.go, internal/cli/profiles.go, internal/agent/usage.go, internal/agent/claude.go, internal/agent/codex.go]
 check: "go test ./internal/cli -run TestUsage"
-updated: 2026-10-13
+updated: 2026-12-18
 ---
 
 # Usage answers how much capacity remains
@@ -31,7 +31,7 @@ inspection never redeems a reset. Missing usage must never
 become zero; failed lookups and sign-in remedies remain visible.
 
 Each provider measures its own columns, so one long label never spreads another provider's
-rows: its labels (quota buckets and the fixed `Limits`, `Credential`, `Coop records`,
+rows: its labels (quota buckets and the fixed `Limits`, `Credential`, `co:op records`,
 `30-day API estimate`) pad to its longest label, bars follow two spaces later and align across
 its accounts, and every value (percentage, balance, reason, sign-in hint and Σ total) starts
 in one column, two spaces after the bar, where `100% used` starts. Percentages right-align to the
@@ -106,7 +106,7 @@ organization reports. A successful fetch time does not imply complete provider f
   gemini, grok: 6 sentences became Auth labels; Claude's token-scope note stays a note) and both
   render paths; the two usage fixtures fail on the previous renderer and pass now.
 - 2026-10-02 — the user asked to fix spacing and make the 30-day cost less prominent. Swept every
-  row renderUsage prints: Limits, the sign-in hint, Credential, Coop records and the labeled
+  row renderUsage prints: Limits, the sign-in hint, Credential, co:op records and the labeled
   estimate used hard-coded 16- and 19-column labels (Grok's `unpriced` sat one column left), the
   Grok `shared credit pool` note printed as an orphan line, and a blank line trailed the output.
   All now share the measured gutter; the Σ total and account notes are dim; the details footer

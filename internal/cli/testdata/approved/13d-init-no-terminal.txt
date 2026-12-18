@@ -1,7 +1,7 @@
 
 ✗ This folder is not a Git repository
 
-      Coop uses Git for tasks, forks, and commit checks.
+      co:op uses Git for tasks, forks, and commit checks.
 
   Run git init, then coop init again.
   No files were changed.

@@ -1556,7 +1556,7 @@ func TestACPControlHidesProviderAuthenticationMethods(t *testing.T) {
 		t.Fatal("initialize response must not restart")
 	}
 	if !bytes.Contains(out, []byte(`"authMethods":[]`)) || bytes.Contains(out, []byte("grok-login")) || bytes.Contains(out, []byte(`"logout"`)) {
-		t.Fatalf("provider auth methods leaked into Coop's immutable editor contract: %s", out)
+		t.Fatalf("provider auth methods leaked into co:op's immutable editor contract: %s", out)
 	}
 	if !bytes.Contains(out, []byte(`"name":"Grok"`)) || !bytes.Contains(out, []byte(`"loadSession":true`)) {
 		t.Fatalf("hiding auth methods lost unrelated initialize capabilities: %s", out)
@@ -1571,7 +1571,7 @@ func TestACPControlRejectsEditorAuthenticationAndLogout(t *testing.T) {
 			`{"jsonrpc":"2.0","id":9,"method":%q,"params":{"methodId":"claude-login"}}`+"\n", method,
 		)))
 		if !handled || restart || toAdapter != nil || !bytes.Contains(response, []byte("coop login claude@personal")) {
-			t.Fatalf("%s was not owned by Coop: handled=%v restart=%v adapter=%s response=%s", method, handled, restart, toAdapter, response)
+			t.Fatalf("%s was not owned by co:op: handled=%v restart=%v adapter=%s response=%s", method, handled, restart, toAdapter, response)
 		}
 	}
 }
@@ -1762,7 +1762,7 @@ func TestACPControlAuthenticationAutoSkipsRateLimitedFallback(t *testing.T) {
 	c.limited[accountLimitKey("claude", "work")] = time.Now().Add(time.Hour)
 	authError := []byte(`{"jsonrpc":"2.0","id":7,"error":{"code":-32000,"message":"Authentication required"}}` + "\n")
 	out, restart := c.toEditor(authError)
-	if !restart || !bytes.Contains(out, []byte("Coop switched this session to claude@backup")) {
+	if !restart || !bytes.Contains(out, []byte("co:op switched this session to claude@backup")) {
 		t.Fatalf("automatic auth fallback should skip cooling work: out=%s restart=%v", out, restart)
 	}
 	if c.autoAccount != "backup" {

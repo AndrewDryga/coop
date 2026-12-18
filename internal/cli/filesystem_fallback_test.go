@@ -18,7 +18,7 @@ func TestFilesystemFallbackRefusalRetainsQualification(t *testing.T) {
 		Err:    &box.UncoveredSpellings{Paths: []string{"credentials.json"}},
 	}
 	out := usageBlock(t, err)
-	for _, want := range []string{"Coop cannot hide credentials.json", err.Reason, "another spelling", "coop approve"} {
+	for _, want := range []string{"co:op cannot hide credentials.json", err.Reason, "another spelling", "coop approve"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("missing %q in refusal:\n%s", want, out)
 		}

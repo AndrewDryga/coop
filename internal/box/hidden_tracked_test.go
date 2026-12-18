@@ -165,7 +165,7 @@ In your report, list the hidden paths as not checked in this box.
 	}
 
 	failed := hiddenTrackedNote([]string{".npmrc"}, false, errors.New("git ls-files: exit status 128"))
-	if !strings.Contains(failed, "Coop could not list the tracked paths that this box hides") ||
+	if !strings.Contains(failed, "co:op could not list the tracked paths that this box hides") ||
 		!strings.Contains(failed, "Any other exit status is a failed check") || strings.Contains(failed, ".npmrc") {
 		t.Errorf("a failed listing must say so and name no path:\n%s", failed)
 	}

@@ -1,11 +1,11 @@
 ---
 name: coop-setup
-description: Configure and verify a repository inside a Coop box after onboarding. Use for the initial setup task, missing tools or services, or resuming setup after a host rebuild or approval.
+description: Configure and verify a repository inside a co:op box after onboarding. Use for the initial setup task, missing tools or services, or resuming setup after a host rebuild or approval.
 ---
 
 # Verify the project in its box
 
-Coop runs you in a Linux container with the checkout mounted. The host owns the
+co:op runs you in a Linux container with the checkout mounted. The host owns the
 runtime, builds, credentials and approvals. Work in the current checkout or fork.
 Use the `coop-tasks` tools here. The `coop` commands below are for the host.
 
@@ -16,7 +16,7 @@ and pending checks. In an interactive session claim the task with `tasks_claim`
 before working. A loop assigns it to you. Check Git status and preserve unrelated
 staged and unstaged work.
 
-Read the README, CI jobs, version pins, manifests, lockfiles and existing Coop
+Read the README, CI jobs, version pins, manifests, lockfiles and existing co:op
 settings. Identify the working directory, actual check command and deliverables of
 each independent component. Use the project's install and test commands. Check
 installed versions and try the existing setup before changing it. If it passes
@@ -51,7 +51,7 @@ startup dependencies and a bounded `healthcheck` that probes readiness. Test a
 real connection from the box. A running container alone proves little.
 
 Use images, inline nonsecret `environment`, named volumes or necessary repo
-binds relative to the Compose file. Coop rejects `build`, `env_file`, privileged
+binds relative to the Compose file. co:op rejects `build`, `env_file`, privileged
 mode, host networking, Docker sockets and non-loopback publishing. A filtered
 box reaches approved services by service name and internal port. For example,
 even if the host uses port 15432, a Postgres service named `db` listens at
@@ -73,7 +73,7 @@ box:
 For external HTTPS use the exact domain, `protocol: tls` and `ports: [443]`.
 Explain the purpose of each destination. Keep the existing network policy.
 Filtered runs start only services covered by approved rules. Offline runs start
-none. Use `uses` for a dev server supplied by another Coop project.
+none. Use `uses` for a dev server supplied by another co:op project.
 
 Infer variable **names** from code, schemas, CI and docs. Keep nonsecret defaults
 in `box.env`. Never read, log or commit credentials or copy host environment files.

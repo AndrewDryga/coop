@@ -37,6 +37,6 @@ func (a *app) cmdSetupAppArmor() (int, error) {
 	if err := box.InstallAppArmorProfile(context.Background(), a.rt, os.Stderr); err != nil {
 		return 1, err
 	}
-	ui.OK("The filesystem protection helper now runs under Coop's AppArmor profile")
+	ui.OK("The filesystem protection helper now runs under co:op's AppArmor profile")
 	return 0, nil
 }

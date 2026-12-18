@@ -3,7 +3,7 @@ name: doctor-report-accounting
 description: how `coop doctor` counts — the 40 or 43 checks, the outcomes a row can have, and why a failed probe adds one failure plus the checks it was carrying
 subsystem: doctor
 sources: [internal/cli/doctor.go, internal/networkstate/unretained.go, internal/cli/doctor_report.go, internal/cli/doctor_checks.go, internal/cli/doctor_ssh.go, internal/box/ssh_doctor.go, internal/cli/doctor_test.go, internal/cli/approved_doctor_test.go, tools/gendocs/scenes.go, Makefile]
-updated: 2026-12-14
+updated: 2026-12-18
 ---
 
 `coop doctor` is the one command whose point IS the ledger: the person asked coop to perform
@@ -41,7 +41,7 @@ Row outcomes (doctor_report.go), because the easy version lies:
   a "Could not count" note), outside the tally entirely.
 - `doctorInfo` — neutral context, also uncounted: the filesystem backend (`filesystemRow`, with a
   mount fallback's cause on the line under it) and the `Settings folder` section that says when
-  Coop's settings sync through Dropbox or another service. Selection is not a successful isolation
+  co:op's settings sync through Dropbox or another service. Selection is not a successful isolation
   check and does not earn a warning icon.
 
 Layout ([[report-blocks-stand-apart]]): `doctorRow.print` reports whether a row ended in a block

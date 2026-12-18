@@ -504,7 +504,7 @@ apple-runtime-e2e: export COOP_RUNTIME := container
 apple-runtime-e2e: export COOP_TEST_SERVICE_RELAY := 1
 apple-runtime-e2e: export COOP_TEST_APPLE_BOOT := $(if $(COOP_TEST_APPLE_BOOT),$(COOP_TEST_APPLE_BOOT),$(if $(XDG_STATE_HOME),$(XDG_STATE_HOME),$(HOME)/.local/state)/coop)
 apple-runtime-e2e: ## Exercise real Apple VMs after coop net setup, without live model calls
-	@test -d "$$COOP_TEST_APPLE_BOOT/apple-vm" || { echo 'Run COOP_RUNTIME=container coop net setup first or set COOP_TEST_APPLE_BOOT to the Coop state directory'; exit 2; }
+	@test -d "$$COOP_TEST_APPLE_BOOT/apple-vm" || { echo 'Run COOP_RUNTIME=container coop net setup first or set COOP_TEST_APPLE_BOOT to the co:op state directory'; exit 2; }
 	@$(MAKE) --no-print-directory box-runtime-e2e
 	@go test -tags networkruntimee2e -run '^TestRestrictedNetworkRuntime$$' -count=1 -v -timeout 5m $(LIVE_TEST_FLAGS) ./internal/box/
 	@$(MAKE) --no-print-directory review-writes-e2e task-channel-e2e private-folders-e2e ssh-channel-e2e

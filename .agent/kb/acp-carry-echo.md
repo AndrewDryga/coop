@@ -3,7 +3,7 @@ name: acp-carry-echo
 description: Best-effort cross-provider context is injected once, and hidden from the editor both in its live echo (exact text) and in a later replay (fixed format)
 subsystem: acp
 sources: [internal/acpctl/control.go, internal/acpctl/replay.go, internal/acpproxy/proxy.go, internal/acpctl/control_test.go, internal/acpctl/carry_queue_test.go, internal/acpctl/replay_test.go, internal/acpproxy/scripted_matrix_e2e_test.go, internal/acpproxy/scripted_reopen_e2e_test.go, internal/acpproxy/e2e_test.go]
-updated: 2026-11-04
+updated: 2026-12-18
 ---
 
 `SessionRecreated` arms one budgeted plain-text history block for the next admitted prompt; tool
@@ -12,7 +12,7 @@ flag is consumed only when the next prompt enters the ordinary admission path, s
 replacements do not lose context (`internal/acpctl/control.go`).
 
 Adapters expose submitted prompts through three observed paths: ACP `user_message_chunk` content,
-Codex `session_info_update.title`, and Grok `_x.ai/queue/changed` prompt entries plus `runningText`. Coop records the
+Codex `session_info_update.title`, and Grok `_x.ai/queue/changed` prompt entries plus `runningText`. co:op records the
 exact injected first block at admission and removes only that block. Codex collapses title whitespace,
 so its path matches the complete whitespace-canonical form; message and Grok queue content remain
 byte-exact. Surrounding real text, sibling queue entries, and unknown JSON fields survive. Empty

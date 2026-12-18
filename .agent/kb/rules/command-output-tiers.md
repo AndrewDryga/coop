@@ -4,7 +4,7 @@ description: "Unprefixed human output, truthful progress, useful results, and re
 scope: cli-output
 sources: [internal/ui/ui.go, internal/ui/usage.go, internal/ui/section.go, internal/box/launch_sections.go, internal/box/run.go, internal/cli/launch_box.go, internal/cli/commands.go, internal/cli/session_cmd.go, internal/cli/models.go, internal/cli/eval_cmd.go, internal/forkctl/merge.go, internal/forkctl/rm.go]
 check: "go test ./internal -run TestRefusalsUseTheSharedBlock"
-updated: 2026-12-15
+updated: 2026-12-18
 ---
 
 # Command output: no prefixes, useful results, truthful progress
@@ -17,7 +17,7 @@ updated: 2026-12-15
 - Active setup/launch work uses sentence-case sections with indented results. Reserve ✓ for
   a proved success, ⚠ for an actual caution, and ✗ for failure. `Starting Codex` has no success
   icon: the provider session has not yet completed.
-- State what has actually happened. `The Coop box has stopped` follows confirmed stop, never
+- State what has actually happened. `The co:op box has stopped` follows confirmed stop, never
   the event that merely begins cleanup. Immediately after the provider exits, say
   `Stopping Claude Code` (using the selected product name) before waiting for owned cleanup.
   A Ctrl-C that only cancels a provider prompt must not announce shutdown.
@@ -25,8 +25,8 @@ updated: 2026-12-15
 - Announce a catalog fetch before waiting for it. A current cached list is a passive read and
   needs no progress line; a due or forced refresh is active work, even when it succeeds.
 - Output states facts and the next command. Do not print a sentence that explains what the figures
-  already show, gives general advice, or says what Coop does not do. Cut "An error means no graded
-  verdict was obtained", "Check the recorded cause before starting another paid run" and "Coop does
+  already show, gives general advice, or says what co:op does not do. Cut "An error means no graded
+  verdict was obtained", "Check the recorded cause before starting another paid run" and "co:op does
   not pick a winner"; keep `For sign-in or quota errors: coop credentials <agent>`. Never mention a
   capability that does not exist: "no preregistered decision rule is recorded" implied one.
 - Passive inspection shows useful facts and only-present issues, not ten healthy statuses.
@@ -105,7 +105,7 @@ See also [[help-output-style]] and [[no-color-in-width-fields]].
   cause (`TestUsageRefusalHasOneRenderer`).
 - 2026-12-01 — added "facts and the next command" after the owner called the notes under
   `coop eval compare` slop. Swept `coop eval run`, `inspect` and `compare`: removed seven
-  explanatory sentences and the line about a decision rule Coop cannot record. Other commands are
+  explanatory sentences and the line about a decision rule co:op cannot record. Other commands are
   not swept yet.
 - 2026-11-03 — converted the last 62 counted refusals (`coop fork`, forkctl, the `coop tasks` claim,
   lease, block and decisions parsers, `coop net` outside a project, `coop context`), so the check has
@@ -190,8 +190,8 @@ See also [[help-output-style]] and [[no-color-in-width-fields]].
   `ui.Section` without the leading blank, for the FIRST section of a command's output — a narration
   tracks "have I opened one yet" itself (`launchSections.section`) instead of every command starting
   with a stray empty line. The box-stop rule is implemented: `launchSections.stopped` prints
-  `The Coop box has stopped — <reason>.` only after the teardown this process owns confirms removal,
-  and `stopping()` says `Stopping the Coop box…` only when that teardown outlasts its threshold.
+  `The co:op box has stopped — <reason>.` only after the teardown this process owns confirms removal,
+  and `stopping()` says `Stopping the co:op box…` only when that teardown outlasts its threshold.
   Swept: the launch narration, the ACP trace/session-restore copy (which writes the same bytes by
   hand — `internal/acpproxy` may not import `internal/ui`), sessions doctor/compact/policies, sign,
   and the serve-port and services adjuncts. Remaining `coop:`-era text: none in human output.

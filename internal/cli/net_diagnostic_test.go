@@ -292,7 +292,7 @@ func TestExplainNeverFabricatesARuleFromThinEvidence(t *testing.T) {
 		{kind: "tls_denied", reason: "unsupported_capability", want: networkstate.DiagnosticReason("unsupported_capability")},
 		{kind: "tls_denied", reason: "tls_name_missing", want: networkstate.DiagnosticReason("tls_name_missing")},
 		{kind: "tls_denied", reason: "upstream_unreachable", want: notRefused},
-		{kind: "tls_denied", reason: "observation_unavailable", want: "Coop could not record enough information to explain this attempt."},
+		{kind: "tls_denied", reason: "observation_unavailable", want: "co:op could not record enough information to explain this attempt."},
 		{kind: "dns_denied", reason: "dns_name_invalid", want: networkstate.DiagnosticReason("dns_name_invalid"), thin: true},
 	} {
 		got := render(tc.kind, tc.reason, false)
@@ -356,7 +356,7 @@ func TestExplainNamesTheRequestASignInBrokerRefused(t *testing.T) {
 	}
 	page, probe := "GET /backend-api/ps/plugins/list?limit&pageToken&scope", "GET /"
 	one := render(refusal(page))
-	if !strings.Contains(one, " · request "+page+"\n\nCoop refused this request to the agent's provider because it was not one the sign-in may carry.\n") {
+	if !strings.Contains(one, " · request "+page+"\n\nco:op refused this request to the agent's provider because it was not one the sign-in may carry.\n") {
 		t.Errorf("the refused request is not named:\n%s", one)
 	}
 	two := render(refusal(page), refusal(probe))
@@ -388,7 +388,7 @@ func TestExplainNamesTheSecretLineToAdd(t *testing.T) {
 		return b.String()
 	}
 	got := render(refusal("secret_request_refused", "GET /bearer"))
-	want := "\nCoop refused to use a project secret on this request because box.secrets does not list it.\n" +
+	want := "\nco:op refused to use a project secret on this request because box.secrets does not list it.\n" +
 		"\nTo use the secret on this request, add this line under the secret's name in box.secrets in .agent/project.yaml:\n\n" +
 		"  - GET https://httpbin.org/bearer\n" +
 		"\nThen run:\n  coop approve\n"
@@ -867,7 +867,7 @@ func TestExplainOffersABoxSSHEntryForAnUnlistedSSHHost(t *testing.T) {
 	want := "deploy.example.com:2222 was blocked\n" +
 		"  Run cb375d22 · today at 16:03\n" +
 		"\n" +
-		"Coop refused SSH to this host because box.ssh does not list it.\n" +
+		"co:op refused SSH to this host because box.ssh does not list it.\n" +
 		"\n" +
 		"Add this host under box.ssh in .agent/project.yaml:\n" +
 		"\n" +
@@ -994,7 +994,7 @@ func TestBlockedFindsAndDraftsAnUnnamedAddress(t *testing.T) {
 	}
 	// Each address that gets no rule says why: once, where its cause does not already say it.
 	for peer, reason := range map[string]string{
-		"192.168.1.10":  "Coop offers rules for public addresses only.",
+		"192.168.1.10":  "co:op offers rules for public addresses only.",
 		"93.184.216.35": "",
 		"172.17.0.1":    "",
 		"93.184.216.36": "No rule is offered for ports 443 and 53. The gateway uses them itself.",

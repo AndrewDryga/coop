@@ -16,7 +16,7 @@ func TestInterruptedCompletionResumePrompt(t *testing.T) {
 	accepted := strings.Repeat("ab", 20)
 	reopen := tasks.AuditReopenRecord{TaskID: "cover-parsing", BaselineHead: accepted, Interrupted: true}
 	pre := tasks.ResumePrefixFor(t.TempDir(), "cover-parsing", tasks.StateInProgress, &reopen)
-	want := "Task cover-parsing: Coop accepted this task's commit " + accepted[:12] + " and was interrupted before handing it back. " +
+	want := "Task cover-parsing: co:op accepted this task's commit " + accepted[:12] + " and was interrupted before handing it back. " +
 		"Verify it, then call tasks_complete without outcome and with no new commit; never amend it."
 	if !strings.HasPrefix(pre, want) {
 		t.Fatalf("resume line = %q, want it to open with %q", pre, want)

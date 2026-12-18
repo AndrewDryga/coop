@@ -4,12 +4,12 @@ description: A thread message has its title alone on a line, short paragraphs, a
 scope: cli-output
 sources: [internal/acpctl/start_notice.go, internal/acpctl/control.go, internal/acpproxy/proxy.go, internal/acpproxy/thread_tail.go, internal/cli/acp_box_wait.go, internal/cli/acp_refresh.go, internal/cli/acp_start_notice.go, internal/testutil/threadtext/threadtext.go]
 check: make thread-messages-check
-updated: 2026-11-05
+updated: 2026-12-18
 ---
 
 # Thread messages read top down, and their commands can be copied
 
-An editor renders what Coop writes into a thread as Markdown. Write for that:
+An editor renders what co:op writes into a thread as Markdown. Write for that:
 
 - A title goes alone on its line, then a blank line: `⚠ **Title.**` for something to fix, `**Title.**` for a
   state. Never run a sentence on after it.
@@ -43,7 +43,7 @@ literally and still reads.
   another site") and a closing "Open threads pick it up on their own": rules now only set sections apart, and the
   sentence is gone. Sweep: the network text was the only one ruling inside a section.
 - 2026-11-04 — the owner saw a notice right under the last reply with nothing between: a message after agent text
-  now opens with a rule. Sweep: Coop's two line builders are one now, so every notice goes through it.
+  now opens with a rule. Sweep: co:op's two line builders are one now, so every notice goes through it.
 - 2026-11-04 — the owner saw a title closer to the list above it than to its own text: sections now take a `---` rule.
 - 2026-11-03 — created after the owner asked for this. Sweep: every text in `internal/acpctl`, the session texts in
   `internal/cli/acp_box_wait.go`, `acp_refresh.go` and `acp_start_notice.go`, and `internal/acpproxy/proxy.go`.

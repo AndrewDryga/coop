@@ -387,7 +387,7 @@ func linked(root *os.Root, name string) bool {
 // errors.Is(err, ErrNotRegular), so coop init gives the remedy it gives any entry in the way.
 type linkedFile struct{ file string }
 
-func (e linkedFile) Error() string        { return e.file + " is a link, and Coop edits only a regular file" }
+func (e linkedFile) Error() string        { return e.file + " is a link, and co:op edits only a regular file" }
 func (e linkedFile) Is(target error) bool { return target == ErrNotRegular }
 
 // BoxCopiesToolVersions reports whether the project's box Dockerfile has a COPY or ADD line that
@@ -702,7 +702,7 @@ fi`,
 
 // neutralNote is the body of a gate when no stack is detected: intentionally inert, with
 // commented examples, so coop never imposes checks a repo doesn't use.
-const neutralNote = `# No language was auto-detected, so this gate is intentionally empty — coop won't impose
+const neutralNote = `# No language was auto-detected, so this gate is intentionally empty — co:op won't impose
 # checks your repo doesn't use. Add fast checks below, or, after adding a go.mod / *.tf /
 # mix.exs / Cargo.toml or a .tool-versions, delete this file and re-run 'coop init' to get
 # them generated (it never replaces a gate that exists):

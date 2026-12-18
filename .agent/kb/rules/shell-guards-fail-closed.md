@@ -4,7 +4,7 @@ description: "a shell guard checks every command's status and fails CLOSED on am
 scope: agent-workflow
 sources: [.agent/skills/sweep/queue-guard.sh, internal/scaffold/templates/skills/sweep/queue-guard.sh, internal/scaffold/queue_guard_test.go, internal/tasks/sweep_guard_test.go, .claude/hooks/commit-gate.sh, install.sh, install_test.go, Makefile]
 check: "go test ./internal/scaffold -run TestSweepQueueGuard"
-updated: 2026-11-28
+updated: 2026-12-18
 ---
 
 # A shell guard fails closed, and says which way it fails
@@ -57,7 +57,7 @@ loosening it) and [[static-bounded-supervision]].
   stop. Where coop cannot print the waiting list, the guard now reads the task.md front matter
   itself, which replaces "never reads task.md itself" below, and fails closed at every step: it
   skips a task only for a closed front matter whose `not_before:` is RFC 3339 in shape (so "next
-  tuesday", which GNU `date -d` reads but Coop does not, counts) and that `date -d` reads as later
+  tuesday", which GNU `date -d` reads but co:op does not, counts) and that `date -d` reads as later
   than `date +%s`. A missing `date`, a failed parse or a non-number counts the task, and `waits_on`
   always counts. Both copies stay byte-identical. TestSweepQueueGuard's "no coop reads not_before
   itself" subtest runs the guard with coop off PATH, against a stub `date` and, where one exists,

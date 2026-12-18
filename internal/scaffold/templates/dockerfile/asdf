@@ -1,10 +1,10 @@
 # Tools are installed at the versions in .tool-versions.
 # After changing that file, run coop build to rebuild this project's box.
-# Coop's box image brings the agent CLIs and editor adapters, at the versions Coop qualifies.
+# co:op's box image brings the agent CLIs and editor adapters, at the versions co:op qualifies.
 ARG COOP_BASE_IMAGE=coop-box
 FROM ${COOP_BASE_IMAGE}
 @SYSTEM_PACKAGES@
-# Coop's filtered client image keeps asdf's shims off PATH, so put them back — after the client
+# co:op's filtered client image keeps asdf's shims off PATH, so put them back — after the client
 # launchers, which nothing may shadow.
 ENV PATH="/opt/coop/bin:/home/node/.asdf/shims:${PATH}"@TOOLCHAIN_ENV@
 
@@ -17,7 +17,7 @@ RUN cd /home/node \
  && asdf reshim@TOOLCHAIN_SEED@
 
 # Login shells reset PATH, so restore the same order after /etc/profile runs (this drop-in sorts
-# after Coop's own, which leaves the shims out in a filtered box).
+# after co:op's own, which leaves the shims out in a filtered box).
 USER root
 RUN printf 'export PATH="/opt/coop/bin:/home/node/.asdf/shims:$PATH"\n' > /etc/profile.d/zz-asdf.sh
 USER node

@@ -92,7 +92,7 @@ execution record). It is a key of its own on purpose: `RemoveByLabel` and `Agent
 act on `coop.execution` and `coop.network.run`, and would then match the helper as the box. No
 cleanup reads `coop.serves`.
 
-On filtered ACP runs with the stock client image and no SSH channel, Coop registers the
+On filtered ACP runs with the stock client image and no SSH channel, co:op registers the
 execution before starting the task socket alongside the filesystem and gateway helpers.
 The socket uses the bound Docker endpoint. The host rejects task connections until setup
 reaches the ordinary channel start and checks that the helper and serving loop are alive.
@@ -227,9 +227,9 @@ This checks task structure, not whether the agent actually ran a claimed verific
 not run after its final edits: `[]` completes, and any entry refuses after the checklist check and
 before binding validation, pointing at `tasks_block`. An omitted list is a missing field and null is
 refused, so neither reads as "every check ran". It is a report, not proof.
-Completion also refuses Coop's scaffold in the record: state.md's Done so far or Traps still
+Completion also refuses co:op's scaffold in the record: state.md's Done so far or Traps still
 holding the template's `<…>` text (`tasks.StateTemplateFields`), or a log.md with no entry past
-the template and Coop's own notes (`tasks.LogHasEntry`; a new host note's opening words go in
+the template and co:op's own notes (`tasks.LogHasEntry`; a new host note's opening words go in
 `coopLogNotes`). A no-change outcome needs no entry first, since its closure writes one.
 `tasks_update_state` refuses a complete status with such a field, and `coop tasks lint` names done
 tasks whose state.md does. Lint skips empty logs: the archive held 170 from before the refusal,
@@ -271,7 +271,7 @@ section, skipped when doctor falls back to its alpine stand-in (CI's doctor job 
 and `make task-channel-e2e` (`TestTaskChannelLiveInARealBox`: completes its own task, is refused a
 held one, finds no coop binary), which fails, never skips, without a runtime or this checkout's
 `coop-box:<definition>` image ([[box-base-image-tags]]). CI runs it once a day on main
-(`.github/workflows/task-channel.yml`, also by hand): it builds Coop, builds the shared image from
+(`.github/workflows/task-channel.yml`, also by hand): it builds co:op, builds the shared image from
 an empty folder so the repository's own Dockerfile is not picked, then runs the target. The owner
 chose daily over every push, since the image takes minutes and many downloads to build.
 
@@ -303,7 +303,7 @@ chose daily over every push, since the image takes minutes and many downloads to
   `AddDecision`, and `tasks_unblock` takes an optional `question` number and returns the task to
   Todo only with its last answer. A `# Decision:` line in a decision's text is refused, like a
   Resolution line. After review: decision text with a Markdown heading line or an HTML comment
-  marker is refused too (`CheckDecision`; Coop's own writers quote untrusted text through
+  marker is refused too (`CheckDecision`; co:op's own writers quote untrusted text through
   `EscapeDecisionMarkup`), and a repeated answer without a number is refused while a question is open.
 - 2026-12-11 — the task channel now starts after the box's execution record (and so after the SSH
   channel), and its helper carries `coop.serves=<execution id>`.

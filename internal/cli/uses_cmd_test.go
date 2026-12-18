@@ -148,7 +148,7 @@ func TestUsesFindsAKnownCheckoutAndRefusesTwo(t *testing.T) {
 	second := initRepo(t)
 	git(t, second, "remote", "add", "origin", "https://github.com/acme/api")
 	box.RememberProject(second)
-	if _, err := resolveUses(t, consumer); err == nil || !strings.Contains(err.Error(), "Coop knows 2 checkouts") {
+	if _, err := resolveUses(t, consumer); err == nil || !strings.Contains(err.Error(), "co:op knows 2 checkouts") {
 		t.Fatalf("two known checkouts: %v", err)
 	}
 	// coop uses set settles it.

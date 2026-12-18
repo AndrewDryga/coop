@@ -3,7 +3,7 @@ name: provider-live-e2e
 description: Probe installed upstream CLIs with isolated read-only, native-resume, and task-completion workflows
 subsystem: testing
 sources: [Makefile, internal/agent/agent.go, internal/agent/claude.go, internal/agent/codex.go, internal/agent/antigravity.go, internal/agent/antigravity_usage.go, internal/agent/antigravity_credentials.go, internal/agent/grok.go, internal/box/image.go, internal/box/run.go, internal/testutil/liveprovider/credentials.go, internal/testutil/liveprovider/contract.go, internal/testutil/liveprovider/copytree.go, internal/testutil/liveprovider/orchestration.go, internal/testutil/liveprovider/cleanup.go, internal/cli/provider_live_e2e_test.go, internal/cli/provider_consult_live_e2e_test.go, internal/cli/provider_resume_live_e2e_test.go, internal/cli/provider_loop_live_e2e_test.go, internal/cli/provider_network_live_e2e_test.go, internal/loop/live_stream_probe.go, internal/loop/provider_accounts_live_e2e_test.go, internal/loop/provider_accounts_live_credentials_test.go, internal/cli/provider_loop_task_channel_live_test.go, internal/cli/provider_loop_task_observation_live_test.go, internal/acpproxy/e2e_test.go, internal/acpproxy/rpcclient_test.go, live_selection_test.go, internal/box/provider_network_live.go, internal/box/apple_acp_live.go, internal/applevm/seed.go]
-updated: 2026-12-14
+updated: 2026-12-18
 ---
 
 `make provider-live-e2e COOP_LIVE_TARGETS='...'` is the permissive prerequisite probe;
@@ -109,7 +109,7 @@ The cleanup supervisor label does not imply ACP behavior: `ShareACPSessions` is 
 launch path, so supervised prompt/loop/consult/resume probes keep native history in their selected
 profile instead of shadowing it with the credential-independent ACP store.
 
-The parent reads resolved Coop config only to select credential inputs and the host-runtime
+The parent reads resolved co:op config only to select credential inputs and the host-runtime
 capability. `internal/testutil/liveprovider` writes one selected account's adapter-declared auth
 artifacts into new `0600` single-link files. Canonical accounts take precedence over retired
 profiles, even when revoked or incomplete. A pinned read-only authority snapshot never creates
@@ -121,7 +121,7 @@ access token; Codex retains exactly one API-key or ChatGPT access-token branch a
 required refresh field as an empty string. Grok retains an access key, expiry, and the current CLI's
 required auth-mode/OIDC/principal/user/team/create-time routing fields; it drops refresh authority
 and user-facing profile metadata. A key/expiry-only Grok record parses but is treated as logged out.
-Refresh authority never enters staging. Selected Coop-owned host-vault keys are copied into the
+Refresh authority never enters staging. Selected co:op-owned host-vault keys are copied into the
 isolated host vault (never the mounted profile) and included in readiness and source fingerprints;
 an explicit default env key wins without reading an unused vault. An Antigravity sign-in exports
 its token file with the access token and expiry and no refresh token (`projectAntigravityToken`,

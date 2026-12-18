@@ -3,7 +3,7 @@ name: native-credential-custody
 description: canonical credential custody is read plainly under a flock; a login only the pre-v11 folders hold is refused by name; launch mounts that overlap protected state are refused
 subsystem: credentials
 sources: [internal/box/account_authority.go, internal/box/account_renewal.go, internal/box/authority_mounts.go, internal/box/native_account.go]
-updated: 2026-12-05
+updated: 2026-12-18
 ---
 
 Canonical credential custody (authority.json, the renewal journal) sits in folders no box mounts,
@@ -18,7 +18,7 @@ A login only the old `profiles/<account>` folder holds is not read
 or moved (`refuseLegacyLogin`): the launch, `coop usage` and `coop credentials` name
 `coop login <provider>@<account>`, and the old folders are left alone.
 
-A launch's mount sources are checked against Coop's protected host state (`authority_mounts.go`).
+A launch's mount sources are checked against co:op's protected host state (`authority_mounts.go`).
 `resolveAuthorityPath` resolves each source, rebuilding only a missing tail and refusing an existing
 dangling alias, and `authorityPathsOverlap` compares the results by path and by inode, so a mount
 that reaches protected state through another name is refused even read-only. Unknown paths,

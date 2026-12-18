@@ -373,7 +373,7 @@ func TestAnUnreadablePendingReviewIsAProblemNotAFailure(t *testing.T) {
 				t.Errorf("problems = %q, want one starting %q", snapshot.Problems, tc.want)
 			}
 			want := "\nFinish the final review of 1 task from a loop started an hour ago: coop loop --review-only\n" +
-				"See why Coop cannot read the final review of 1 task: coop tasks watch\n"
+				"See why co:op cannot read the final review of 1 task: coop tasks watch\n"
 			if got := taskListing(t, root); !strings.HasSuffix(got, want) {
 				t.Errorf("listing =\n%s\nwant it to end with:%s", got, want)
 			}

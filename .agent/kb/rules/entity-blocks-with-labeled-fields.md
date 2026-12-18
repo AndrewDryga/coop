@@ -4,7 +4,7 @@ description: "useful facts first; compact tables for comparisons, labeled blocks
 scope: cli-output
 sources: [internal/cli/profiles.go, internal/cli/presetcmd.go, internal/cli/session_cmd.go, internal/cli/models.go, internal/ui/ui.go]
 check: "none"
-updated: 2026-10-17
+updated: 2026-12-18
 ---
 
 # List useful facts, not implementation bookkeeping
@@ -52,7 +52,7 @@ See also [[command-output-tiers]], [[list-output-echoes-source]].
   leads, then `Mode:`/`Agent:`/`When:`/`Prompt:`. Two things the card had not said, learned from
   the approved transcript: the LABELS align on one gutter measured across every entity, not just
   within a block, and an optional field costs no line at all — an absent prompt prints nothing,
-  never "Coop default" or an empty label.
+  never "co:op default" or an empty label.
 - 2026-09-11 — `coop models` left this form: its menu is now a header plus width-wrapped ids
   (freshness became automatic upkeep, so `Models:`/`Last refreshed:` had nothing to label), and
   `sources` moved to the surface that still exemplifies the rule, `internal/cli/profiles.go`'s

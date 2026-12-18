@@ -850,7 +850,7 @@ func sessionOutputContractInitialPrompt(prompt string, contract *session.OutputC
 <coop-output-contract sha256="%s">
 Your final assistant response must be exactly one JSON value that matches this schema.
 Do not wrap the candidate in Markdown.
-Coop validates the final bytes and returns any validation errors for correction.
+co:op validates the final bytes and returns any validation errors for correction.
 Do not write files or call tools merely to check JSON Schema conformance. Caller-required semantic validation tools remain mandatory; complete those checks before returning the exact approved candidate. Use other tools when the task itself requires them.
 
 <json-schema>%s</json-schema>
@@ -880,7 +880,7 @@ func sessionOutputContractCorrectionPrompt(contract *session.OutputContract, att
 %s
 Apply the corrections above. Preserve the parts of the answer that still satisfy the task.
 Return exactly one JSON value. Do not include explanation or Markdown.
-Coop validates the final bytes and returns any validation errors for correction.
+co:op validates the final bytes and returns any validation errors for correction.
 Do not write files or call tools merely to check JSON Schema conformance. Caller-required semantic validation tools remain mandatory; complete those checks before returning the exact approved candidate. Use other tools when the task itself requires them.
 This is correction attempt %d of %d.
 
@@ -2154,7 +2154,7 @@ func (r *sessionTurnRunner) startChildWithRunID(ctx context.Context, bound sessi
 		var err error
 		executable, err = os.Executable()
 		if err != nil || executable == "" {
-			return nil, acpFailure(sessionACPProcessError, "Coop executable is unavailable")
+			return nil, acpFailure(sessionACPProcessError, "co:op executable is unavailable")
 		}
 	}
 	// A row stored in a removed execution mode never starts, least of all as a writable session.
@@ -2269,7 +2269,7 @@ func (r *sessionTurnRunner) startChildWithRunID(ctx context.Context, bound sessi
 		cmd = exec.Command(executable, "fork", bound.ForkName, "acp", bound.Target)
 	}
 	if cmd == nil {
-		return nil, acpFailure(sessionACPProcessError, "Coop child could not be constructed")
+		return nil, acpFailure(sessionACPProcessError, "co:op child could not be constructed")
 	}
 	// The child works on the project of the folder it runs in: the session's repository, whose fork
 	// it opens.
@@ -2722,13 +2722,13 @@ func safeSessionACPExitDetail(stderr string) string {
 	text := strings.ToLower(stderr)
 	switch {
 	case strings.Contains(text, "image \"") && strings.Contains(text, "not built") && strings.Contains(text, "coop build"):
-		return "Coop box image is not built; run 'coop build'"
+		return "co:op box image is not built; run 'coop build'"
 	case strings.Contains(text, "no space left on device"):
-		return "Coop runtime storage is full"
+		return "co:op runtime storage is full"
 	case strings.Contains(text, "cannot connect to the docker daemon") || strings.Contains(text, "is the docker daemon running"):
-		return "Coop cannot reach the Docker runtime"
+		return "co:op cannot reach the Docker runtime"
 	case strings.Contains(text, "not authenticated") && strings.Contains(text, "coop login"):
-		return "the configured Coop account is not authenticated; run 'coop login'"
+		return "the configured co:op account is not authenticated; run 'coop login'"
 	default:
 		return ""
 	}

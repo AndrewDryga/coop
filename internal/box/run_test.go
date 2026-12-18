@@ -710,7 +710,7 @@ done
 		t.Fatalf("Homes=false project env did not reach the runtime:\n%s", gotArgs)
 	}
 	if i, j := strings.Index(gotArgs, "COOP_BOX=0"), strings.LastIndex(gotArgs, "COOP_BOX=1"); i < 0 || j < 0 || i >= j {
-		t.Fatalf("Coop-owned box identity must override invocation args:\n%s", gotArgs)
+		t.Fatalf("co:op-owned box identity must override invocation args:\n%s", gotArgs)
 	}
 	env, err := os.ReadFile(envCopy)
 	if err != nil {
@@ -737,7 +737,7 @@ func TestRunRejectsExtraEnvironmentFileThatRestoresOutOfScopeCredentials(t *test
 		AgentCommand: true, Homes: true, Batch: true, Quiet: true,
 	}
 	code, err := Run(cfg, recorderRuntime(t, recorder), spec)
-	if code != -1 || err == nil || !strings.Contains(err.Error(), "not the scoped environment Coop prepared") {
+	if code != -1 || err == nil || !strings.Contains(err.Error(), "not the scoped environment co:op prepared") {
 		t.Fatalf("Run = (%d, %v), want the extra environment file refused", code, err)
 	}
 	if _, statErr := os.Stat(recorder); !errors.Is(statErr, os.ErrNotExist) {

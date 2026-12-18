@@ -126,7 +126,7 @@ func PolicyScan(repo, ref string) ([]string, error) {
 		}
 		// The fork's own policy file must stay one coop can read, or every later launch refuses.
 		if notRegularCoopignore(path, entries[path].mode) {
-			warns = append(warns, label+" — the fork makes a .coopignore something other than a regular file, which Coop cannot read")
+			warns = append(warns, label+" — the fork makes a .coopignore something other than a regular file, which co:op cannot read")
 		}
 		// Files that change what runs on the HOST the moment a human touches the merged tree — a
 		// hook on their next commit, a settings file their editor session runs, a compose file
@@ -134,7 +134,7 @@ func PolicyScan(repo, ref string) ([]string, error) {
 		// .coop is Coop's private fork state, hidden from git status by the fork's exclude file. A file
 		// there reached a commit only through a forced add, and it is never project source.
 		if rel := hostsurface.Key(filepath.ToSlash(path)); rel == ".coop" || strings.HasPrefix(rel, ".coop/") {
-			warns = append(warns, label+" — this is Coop's private fork folder, not project source")
+			warns = append(warns, label+" — this is co:op's private fork folder, not project source")
 		}
 		if reason, automatic := surfaces.Classify(change.Status, path); automatic {
 			warns = append(warns, label+" — "+reason) // runs by itself: blocks the merge unless forced
@@ -698,7 +698,7 @@ func destroyLandedFork(rt runtime.Runtime, repo, name string, approval *landedFo
 		return err
 	}
 	if err := box.RetireForkApprovals(context.Background(), repo, forkspace.Workspace(repo, name), exposedRoots...); err != nil {
-		return fmt.Errorf("kept the merged fork: Coop could not retire its approvals (%w) — fix what this names, then run coop fork rm %s", err, name)
+		return fmt.Errorf("kept the merged fork: co:op could not retire its approvals (%w) — fix what this names, then run coop fork rm %s", err, name)
 	}
 	if err := forkspace.Destroy(repo, name, approval.info); err != nil {
 		return err
@@ -809,12 +809,12 @@ func (c *Control) mergeOneMode(repo, img, name string, force, skipEmpty bool) (o
 	warns, scanErr := PolicyScan(repo, ref)
 	reviewIt := [2]string{"Review it:", "coop fork review " + name}
 	if scanErr != nil && !force {
-		return mergeOutcome{}, ui.CommandFailed(fmt.Sprintf("Coop could not check fork %s", name),
-			"Coop could not check the fork's changes against the merge policy, so it did not merge them.\n"+scanErr.Error(),
+		return mergeOutcome{}, ui.CommandFailed(fmt.Sprintf("co:op could not check fork %s", name),
+			"co:op could not check the fork's changes against the merge policy, so it did not merge them.\n"+scanErr.Error(),
 			reviewIt, [2]string{"Merge without the check:", "coop fork merge " + name + " --force"})
 	}
 	if len(warns) > 0 && !force {
-		return mergeOutcome{}, ui.CommandFailed(fmt.Sprintf("Fork %s changes files Coop flags as risky", name),
+		return mergeOutcome{}, ui.CommandFailed(fmt.Sprintf("Fork %s changes files co:op flags as risky", name),
 			strings.Join(warns, "\n"), reviewIt, [2]string{"Merge anyway:", "coop fork merge " + name + " --force"})
 	}
 	// A rebase refuses over uncommitted changes to tracked files. Say so before "Rebasing onto", which
@@ -1082,14 +1082,14 @@ func untrustedRebaseState(ws string) string {
 // outcomes are loud: what was found and what was done, or who owns it and how to stop them.
 func recoverInterruptedRebase(repo, ws, name string) error {
 	if dir := untrustedRebaseState(ws); dir != "" {
-		return fmt.Errorf("%s: could not abort the unfinished rebase in %s: its state (%s) is in the fork's own git dir, which coop does not run checkouts against — finish it by hand (%s; %s), then re-run the merge. %s", name, ws, filepath.Base(dir), ForkGitCommand(ws, "status"), ForkGitCommand(ws, "rebase", "--abort"), forkGitDrivers)
+		return fmt.Errorf("%s: could not abort the unfinished rebase in %s: its state (%s) is in the fork's own git dir, which co:op does not run checkouts against — finish it by hand (%s; %s), then re-run the merge. %s", name, ws, filepath.Base(dir), ForkGitCommand(ws, "status"), ForkGitCommand(ws, "rebase", "--abort"), forkGitDrivers)
 	}
 	dir := leftoverRebaseState(ws)
 	if dir == "" {
 		return nil
 	}
 	if pid, held := forkspace.StateOwner(repo, name); held {
-		owner := "an owner coop cannot verify"
+		owner := "an owner co:op cannot verify"
 		if pid > 0 {
 			owner = fmt.Sprintf("pid %d", pid)
 		}

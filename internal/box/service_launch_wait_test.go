@@ -58,7 +58,7 @@ func recordHolder(t *testing.T, repo string, spec forkspace.ExecutionSpec) forks
 	return record
 }
 
-const waitSaysABox = "Coop goes on by itself once it stops. Close it to go on sooner."
+const waitSaysABox = "co:op goes on by itself once it stops. Close it to go on sooner."
 
 // A box that has to wait says what for and what to do about it, wherever a person is looking, and says
 // when the wait ends. It really waits: the lock is never dropped or shortened to say so.
@@ -171,7 +171,7 @@ func TestTheSharedSideWaitsForACommandNotABox(t *testing.T) {
 		}
 		unlock()
 	})
-	want := "Waiting for another Coop command in this project.\nCoop goes on by itself once it finishes.\nThe wait is over.\n"
+	want := "Waiting for another co:op command in this project.\nco:op goes on by itself once it finishes.\nThe wait is over.\n"
 	if got != want {
 		t.Fatalf("said %q, want %q", got, want)
 	}
@@ -209,7 +209,7 @@ func TestAWaitNamesOnlyWhatClosingWouldEnd(t *testing.T) {
 		t.Fatalf("names %v, own %v, with nothing to close", busy.Boxes, own)
 	}
 	title, details := busy.Say()
-	if title != "Waiting for another Coop command in this project" || strings.Contains(strings.Join(details, " "), "Close") {
+	if title != "Waiting for another co:op command in this project" || strings.Contains(strings.Join(details, " "), "Close") {
 		t.Fatalf("with nothing to close it said %q %q", title, details)
 	}
 	recordHolder(t, repo, forkspace.ExecutionSpec{Kind: forkspace.ExecutionInteractive, SourceID: "another"})
@@ -379,7 +379,7 @@ func TestFilteredLaunchSaysWhenItsServicesWaitForAnotherBox(t *testing.T) {
 	if !Interrupted(err) {
 		t.Fatalf("the launch ended with %v", err)
 	}
-	if !strings.Contains(got, "Waiting for another Coop command in this project.") {
+	if !strings.Contains(got, "Waiting for another co:op command in this project.") {
 		t.Fatalf("said %q", got)
 	}
 }

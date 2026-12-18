@@ -851,7 +851,7 @@ func TestDoneRefusesSeveralBindingsBesideAnUnreadableReviewRecord(t *testing.T) 
 	registry.Close()
 	var extra *ExtraBindingsError
 	if _, err := completeTrustedTask(repo, root, item, completionOptions{}); !errors.As(err, &extra) ||
-		!strings.Contains(extra.Why, "Coop could not read the pending final reviews") {
+		!strings.Contains(extra.Why, "co:op could not read the pending final reviews") {
 		t.Fatalf("close beside an unreadable record = %v; want it refused", err)
 	}
 	if code, err := tasksFolderMoveWith(root, []string{id}, StateDone, "done", claimOptions{project: repo, forceClose: true}); code != 0 || err != nil {
@@ -1022,7 +1022,7 @@ func TestCloseOnAHistoryCoopCannotWalk(t *testing.T) {
 		t.Fatalf("host close on an unwalkable history = %d, %v; want the close", code, err)
 	}
 	done := mustTask(t, root, "host-task")
-	if log := readFileString(filepath.Join(done.Dir, "log.md")); !strings.Contains(log, "Closed without counting the commits carrying its Coop-Task trailer: Coop could not read the history (") {
+	if log := readFileString(filepath.Join(done.Dir, "log.md")); !strings.Contains(log, "Closed without counting the commits carrying its Coop-Task trailer: co:op could not read the history (") {
 		t.Fatalf("log.md does not say the commits were not counted:\n%s", log)
 	}
 }

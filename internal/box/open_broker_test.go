@@ -389,7 +389,7 @@ func TestOpenBrokerImageRecordsItsUse(t *testing.T) {
 				}
 				return
 			}
-			if err == nil || !strings.Contains(err.Error(), "Coop's credential broker") || strings.Contains(err.Error(), "MCP") {
+			if err == nil || !strings.Contains(err.Error(), "co:op's credential broker") || strings.Contains(err.Error(), "MCP") {
 				t.Fatalf("failed build error = %v", err)
 			}
 			if statErr == nil {

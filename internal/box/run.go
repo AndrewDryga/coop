@@ -648,7 +648,7 @@ func Run(cfg *config.Config, rt runtime.Runtime, spec RunSpec) (int, error) {
 
 func runChecked(cfg *config.Config, rt runtime.Runtime, spec RunSpec) (int, error) {
 	if !boxAgentIdentity().valid() {
-		return -1, fmt.Errorf("this Linux user ID cannot run Coop boxes: the box user must be non-root and distinct from the gateway user 65532")
+		return -1, fmt.Errorf("this Linux user ID cannot run co:op boxes: the box user must be non-root and distinct from the gateway user 65532")
 	}
 	// The one rail on GradeSnapshot: it disables secret shadowing, so it must never be combined with
 	// a box that carries model credentials. Enforced here, at the single public entry point, rather
@@ -1057,7 +1057,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	defer func() {
 		if sshChannel != nil {
 			if err := sshChannel.close(); err != nil {
-				ui.Warning("Coop could not remove the box's SSH agent socket", err.Error(), "")
+				ui.Warning("co:op could not remove the box's SSH agent socket", err.Error(), "")
 			}
 		}
 		if sshLog != nil {
@@ -1502,7 +1502,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	if policy != nil {
 		boxNotes = networkInstructionNote(*policy, spec.ControllerJob)
 		if len(brokerPlan.routesOrNil()) != 0 {
-			boxNotes += "\nYour provider API keys stay outside this box: each provider's API is reachable only through Coop's session-bound credential broker."
+			boxNotes += "\nYour provider API keys stay outside this box: each provider's API is reachable only through co:op's session-bound credential broker."
 		}
 	}
 	if spec.TaskTools != nil {
@@ -1993,7 +1993,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		// confirmed the workload is gone.
 		if execution.ID != "" && filtered == nil && filesystemCleanup == nil {
 			if cleanupErr := forkspace.EndExecution(spec.ActivityRepo, execution); cleanupErr != nil {
-				ui.Warning("Coop could not finish recording this box's activity", cleanupErr.Error(),
+				ui.Warning("co:op could not finish recording this box's activity", cleanupErr.Error(),
 					"Inspect what was recorded with coop tasks watch --json.")
 			}
 			execution = forkspace.ExecutionRecord{}
@@ -2270,7 +2270,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		// after every host artifact — and the box finds it through a hosts entry.
 		defer func() {
 			if err := open.stop(rt); err != nil {
-				ui.Warning("Coop could not remove this box's MCP credential broker", err.Error(),
+				ui.Warning("co:op could not remove this box's MCP credential broker", err.Error(),
 					"It holds this run's MCP secrets; remove it with: docker rm -f "+open.name())
 			}
 		}()
@@ -2779,7 +2779,7 @@ func prepareBoxEnvFileWithMarkers(cfg *config.Config, spec RunSpec, artifacts co
 			// Fail closed: if the peer keys can't be stripped, omit the env file
 			// entirely rather than leak them into a scoped box.
 			// Values are never echoed: the cause names the failure, not the keys it was filtering.
-			ui.Warning("Coop's env file was not loaded", err.Error(), "")
+			ui.Warning("co:op's env file was not loaded", err.Error(), "")
 			return "", "", nil
 		}
 		return p, p, nil

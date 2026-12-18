@@ -153,7 +153,7 @@ func OneRunSSHKey(host string, keys []sshagent.AgentKey, agentErr error) (sshage
 
 func keyProblem(subject, remedy, choose string, keys []sshagent.AgentKey, agentErr error) string {
 	if agentErr != nil {
-		return fmt.Sprintf("%s names no key, and Coop could not reach your SSH agent (%s) to choose one. Start your agent and add a key with ssh-add, or %s.",
+		return fmt.Sprintf("%s names no key, and co:op could not reach your SSH agent (%s) to choose one. Start your agent and add a key with ssh-add, or %s.",
 			subject, agentErr, remedy)
 	}
 	if len(keys) == 0 {

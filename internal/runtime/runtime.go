@@ -54,8 +54,8 @@ const (
 // would silently drive Podman with Docker's flags. Matched case-insensitively because a
 // case-insensitive filesystem resolves `Podman` on PATH just as happily as `podman`.
 var retiredRuntimes = map[string]string{
-	"podman":        "it cannot deliver Coop's Docker feature set (restricted filesystems, resource limits, Compose services)",
-	"podman-remote": "it cannot deliver Coop's Docker feature set (restricted filesystems, resource limits, Compose services)",
+	"podman":        "it cannot deliver co:op's Docker feature set (restricted filesystems, resource limits, Compose services)",
+	"podman-remote": "it cannot deliver co:op's Docker feature set (restricted filesystems, resource limits, Compose services)",
 }
 
 // daemonProbeTimeout bounds every "is this runtime actually usable?" question. A wedged daemon is

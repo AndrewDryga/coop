@@ -151,7 +151,7 @@ func TestOnlyChildrenThatHoldPromptsCountTowardTheCap(t *testing.T) {
 		}
 		h.children[i].outW.Close()
 	}
-	h.expectEditor("Coop could not start any box for this project")
+	h.expectEditor("co:op could not start any box for this project")
 	select {
 	case err := <-h.done:
 		if err == nil || !strings.Contains(err.Error(), "could not start 5 times") {

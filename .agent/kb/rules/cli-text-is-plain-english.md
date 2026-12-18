@@ -4,7 +4,7 @@ description: CLI docs, website copy and messages use direct English while preser
 scope: cli-output
 sources: [internal/cli/help.go, internal/cli/models.go, internal/cli/usage.go, internal/box/launch_sections.go, internal/tasks/cmd.go, docs, install.sh, tools/site, tools/gendocs/references.go, site/docs.html, README.md, CONTRIBUTING.md, MIGRATING.md, brand, site/README.md]
 check: none
-updated: 2026-12-02
+updated: 2026-12-18
 ---
 
 # Write public docs and messages in plain English
@@ -90,7 +90,7 @@ When describing Emisar approvals, say that the policy the reader sets determines
   [[docs-say-it-once]] now records the correction, and a second pass cuts instead of adding.
 - 2026-11-04 — the owner asked for simple English and Humanizer across the README and other
   Markdown files. Reviewed 17 files whole: README, CONTRIBUTING, MIGRATING, ten docs, the eval
-  example, site/README.md and both brand docs. Prose now says co:op, not Coop. Two independent reviews
+  example, site/README.md and both brand docs. Prose now says co:op, not co:op. Two independent reviews
   caught an overstated README sentence and a "box" that had to say "box or its Compose services",
   both fixed. Left CHANGELOG, release notes, generated docs/cli.md, agent instructions, scaffold
   templates and fsprobe records. "Qualified" in CLI help and errors is queued as

@@ -176,7 +176,7 @@ func TestInvalidStructuredResultIsRepairedBeforeTheTurnCompletes(t *testing.T) {
 		t.Fatalf("native session reloads = %d, want repair to retain logical session; methods=%v", got, methods)
 	}
 	wire := readFile(t, fixture.childLog)
-	if !strings.Contains(wire, "Coop validates the final bytes") ||
+	if !strings.Contains(wire, "co:op validates the final bytes") ||
 		!strings.Contains(wire, leased.OutputContract.SHA256) {
 		t.Fatalf("initial prompt did not retain the exact host-validated contract: %s", wire)
 	}
@@ -393,7 +393,7 @@ func TestStructuredResponsesDoNotRequireRedundantModelToolValidation(t *testing.
 		}
 		if !strings.Contains(prompt, contract.SHA256) ||
 			!strings.Contains(prompt, `<json-schema>{"type":"object"}</json-schema>`) ||
-			!strings.Contains(prompt, "Coop validates") {
+			!strings.Contains(prompt, "co:op validates") {
 			t.Fatalf("%s structured prompt lost the exact host-validated contract:\n%s", name, prompt)
 		}
 	}
@@ -2193,7 +2193,7 @@ func TestSessionTurnRunnerReportsSafeChildLaunchDiagnostic(t *testing.T) {
 			fixture := newSessionACPFixture(t, scenario)
 			turn := fixture.submit(t, "launch failure")
 			_, err := fixture.runner.Run(contextWithTurnDeadline(t), fixture.session, turn)
-			if err == nil || !strings.Contains(err.Error(), "Coop box image is not built; run 'coop build'") {
+			if err == nil || !strings.Contains(err.Error(), "co:op box image is not built; run 'coop build'") {
 				t.Fatalf("missing image failure = %v", err)
 			}
 			got, getErr := fixture.store.GetTurn(context.Background(), fixture.session.ID, turn.ID)
@@ -2201,7 +2201,7 @@ func TestSessionTurnRunnerReportsSafeChildLaunchDiagnostic(t *testing.T) {
 				t.Fatal(getErr)
 			}
 			if got.State != session.TurnFailed || got.ErrorCode != sessionACPProcessError ||
-				!strings.Contains(got.ErrorDetail, "Coop box image is not built") {
+				!strings.Contains(got.ErrorDetail, "co:op box image is not built") {
 				t.Fatalf("missing image turn = %+v", got)
 			}
 		})
@@ -2231,7 +2231,7 @@ func TestSessionACPChildExitBeforeFirstFrameKeepsLaunchDiagnostic(t *testing.T) 
 	_, _, _, _, err = fixture.runner.runACP(ctx, process, fixture.session, turn, turn.Prompt, false)
 	var failure *sessionACPFailure
 	if !errors.As(err, &failure) || failure.code != sessionACPProcessError ||
-		!strings.Contains(failure.detail, "Coop box image is not built; run 'coop build'") {
+		!strings.Contains(failure.detail, "co:op box image is not built; run 'coop build'") {
 		t.Fatalf("first frame to an exited child = %v", err)
 	}
 }
@@ -2325,7 +2325,7 @@ func TestSessionACPChildClosedFailureWaitsForExitStderr(t *testing.T) {
 		_, _ = process.stderr.Write([]byte("image \"coop-box\" not built - run 'coop build'\n"))
 		close(process.waitDone)
 	}()
-	if err := sessionACPChildClosedFailure(process); !strings.Contains(err.Error(), "Coop box image is not built; run 'coop build'") {
+	if err := sessionACPChildClosedFailure(process); !strings.Contains(err.Error(), "co:op box image is not built; run 'coop build'") {
 		t.Fatalf("exit diagnostic was lost before stderr collection: %v", err)
 	}
 }
@@ -2692,7 +2692,7 @@ func TestSessionACPProjectionHandsAKeyToTheBrokerNotTheBox(t *testing.T) {
 			return nil
 		})
 	}
-	t.Run("Coop-held key", func(t *testing.T) {
+	t.Run("co:op-held key", func(t *testing.T) {
 		fixture := newSessionACPFixture(t, "normal")
 		antigravity, _ := agents.Get("antigravity")
 		importSessionAPIKey(t, fixture.source, "antigravity", "studio", "vault-key")

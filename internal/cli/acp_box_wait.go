@@ -303,29 +303,29 @@ func (w *acpBoxWait) childFailedHook() func(acpproxy.ChildFailure) {
 // wrote nothing, so the thread hears what Coop saw, and since such a try costs up to the time it waited,
 // no number of seconds between tries.
 func acpBoxFailedText(how acpproxy.ChildFailure) string {
-	const keepsTrying = "Coop keeps trying, and retries right away when the project changes. Your messages go out once it is ready."
+	const keepsTrying = "co:op keeps trying, and retries right away when the project changes. Your messages go out once it is ready."
 	switch how {
 	case acpproxy.ChildSilent:
 		return acpctl.ProblemText(acpctl.Problem{Title: "This project's box did not answer.",
-			Detail: "It started, but the agent inside said nothing for a minute, so Coop stopped it. Anything it printed is in the agent log. " + keepsTrying})
+			Detail: "It started, but the agent inside said nothing for a minute, so co:op stopped it. Anything it printed is in the agent log. " + keepsTrying})
 	case acpproxy.ChildNotReady:
 		return acpctl.ProblemText(acpctl.Problem{Title: "This project's box took too long to start.",
-			Detail: "Coop stopped it after 5 minutes of getting ready. It may have been waiting for another box in this project, pulling images or starting services. " + keepsTrying})
+			Detail: "co:op stopped it after 5 minutes of getting ready. It may have been waiting for another box in this project, pulling images or starting services. " + keepsTrying})
 	}
-	return acpctl.ProblemText(acpctl.Problem{Title: "Coop could not start this project's box.",
-		Detail: "The reason is in the agent log. Coop tries again every 30 seconds and when the project changes. Your messages go out once it is ready."})
+	return acpctl.ProblemText(acpctl.Problem{Title: "co:op could not start this project's box.",
+		Detail: "The reason is in the agent log. co:op tries again every 30 seconds and when the project changes. Your messages go out once it is ready."})
 }
 
 // acpBoxFailedLog is what the agent log hears the first time.
 func acpBoxFailedLog(how acpproxy.ChildFailure) error {
-	const waits = "Messages are held while Coop keeps trying"
+	const waits = "Messages are held while co:op keeps trying"
 	switch how {
 	case acpproxy.ChildSilent:
 		return errors.New("this project's box started, but the agent inside did not answer the editor for a minute, so it was stopped. " + waits)
 	case acpproxy.ChildNotReady:
 		return errors.New("this project's box was still getting ready after 5 minutes, so it was stopped. It may have been waiting for another box in this project, pulling images or starting services. " + waits)
 	}
-	return errors.New("this project's box exited as it started; the reason should be above. Messages are held, and Coop tries again every 30 seconds and when the project changes")
+	return errors.New("this project's box exited as it started; the reason should be above. Messages are held, and co:op tries again every 30 seconds and when the project changes")
 }
 
 // retryFailedStart lets the next spawn be a real box again, if nothing else stands in its way.
@@ -589,11 +589,11 @@ func acpBoxWaitText(blocked error, required *box.ProjectBuildRequired, failed bo
 		// The reason `coop run` gives. It can quote the project's files: line breaks read as spaces
 		// here, and ProblemText makes the rest literal.
 		why := strings.TrimSuffix(strings.Join(strings.Fields(required.Reason), " "), ".")
-		return acpctl.ProblemText(acpctl.Problem{Title: "Coop refused the last build of this project's box.",
+		return acpctl.ProblemText(acpctl.Problem{Title: "co:op refused the last build of this project's box.",
 			Detail:  "Why: " + why + ". After you fix it, build it again. " + waits,
 			Command: required.BuildCommand(), Purpose: "in this project, on the host"})
 	case required != nil && failed:
-		return acpctl.ProblemText(acpctl.Problem{Title: "Coop could not rebuild this project's box.",
+		return acpctl.ProblemText(acpctl.Problem{Title: "co:op could not rebuild this project's box.",
 			Detail:  "The reason is in the agent log. Fix it, then build it. " + waits,
 			Command: required.BuildCommand(), Purpose: "in this project, on the host"})
 	case required != nil && required.Approved:

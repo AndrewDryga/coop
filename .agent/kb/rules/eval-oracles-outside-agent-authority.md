@@ -4,7 +4,7 @@ description: hidden eval material stays outside every candidate access path, inc
 scope: security
 sources: [internal/box/run.go, internal/box/authority_mounts.go, internal/box/network_exposure.go, internal/box/derived_image.go, internal/box/taskchannel.go, internal/mcp/mcp.go, internal/eval/fixtures.go, internal/eval/suite.go, internal/eval/stage.go, internal/eval/stage_copy.go, internal/cli/eval_trial.go]
 check: none
-updated: 2026-10-01
+updated: 2026-12-18
 ---
 
 # Keep hidden evaluation material outside candidate authority
@@ -14,7 +14,7 @@ full mock-response fixtures or grading records. This covers leads, delegates, re
 and their tools. Read-only mounts are exposure too. Only instructions, intended input data, visible
 development tests and deliberately returned scenario tool results are candidate inputs.
 
-**Why:** the user required that models never get evals through the Coop box, commit history or other
+**Why:** the user required that models never get evals through the co:op box, commit history or other
 access paths; otherwise an apparent pass can be answer retrieval instead of task performance.
 
 **How to apply:** validate the final mounts and services, including ancestor/companion mounts, homes,

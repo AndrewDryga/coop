@@ -151,7 +151,7 @@ func TestApprovedInitGitDeclined(t *testing.T) {
 	}
 }
 
-// A folder coop cannot write into stops the run with the operation that failed and the safe path
+// A folder co:op cannot write into stops the run with the operation that failed and the safe path
 // it was working on — and says the files already written are still there, because they are.
 func TestApprovedInitFailures(t *testing.T) {
 	// Git said no, so coop says what Git said and changes nothing else.

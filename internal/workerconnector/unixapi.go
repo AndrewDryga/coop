@@ -35,7 +35,7 @@ type UnixAPI struct {
 
 func (a *UnixAPI) ListEvents(ctx context.Context, sessionID string, after int64, limit int) ([]workerproto.SessionEvent, error) {
 	if !reference(sessionID, 1024) || after < 0 || limit <= 0 || limit > maximumEventPage {
-		return nil, errors.New("private Coop session event cursor is invalid")
+		return nil, errors.New("private co:op session event cursor is invalid")
 	}
 	query := url.Values{
 		"after": {strconv.FormatInt(after, 10)},
@@ -53,30 +53,30 @@ func (a *UnixAPI) ListEvents(ctx context.Context, sessionID string, after int64,
 	defer response.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(response.Body, maxPrivateResponseBytes+1))
 	if err != nil {
-		return nil, fmt.Errorf("read private Coop session events: %w", err)
+		return nil, fmt.Errorf("read private co:op session events: %w", err)
 	}
 	if len(body) > maxPrivateResponseBytes {
-		return nil, errors.New("private Coop session events are oversized")
+		return nil, errors.New("private co:op session events are oversized")
 	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		return nil, decodeAPIError(response.StatusCode, body)
 	}
 	mediaType, _, mediaErr := mime.ParseMediaType(response.Header.Get("Content-Type"))
 	if mediaErr != nil || mediaType != "application/json" {
-		return nil, errors.New("private Coop session events are not JSON")
+		return nil, errors.New("private co:op session events are not JSON")
 	}
 	decoder := json.NewDecoder(bytes.NewReader(body))
 	decoder.DisallowUnknownFields()
 	var events []workerproto.SessionEvent
 	if err := decoder.Decode(&events); err != nil || events == nil || len(events) > limit {
-		return nil, errors.New("private Coop session event page is invalid")
+		return nil, errors.New("private co:op session event page is invalid")
 	}
 	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
-		return nil, errors.New("private Coop session event page has trailing data")
+		return nil, errors.New("private co:op session event page has trailing data")
 	}
 	for index, event := range events {
 		if event.SessionID != sessionID || event.Sequence != after+int64(index)+1 || event.Validate() != nil {
-			return nil, errors.New("private Coop session event identity is invalid")
+			return nil, errors.New("private co:op session event identity is invalid")
 		}
 	}
 	return events, nil
@@ -91,10 +91,10 @@ const localCheckpointTimeout = 5 * time.Minute
 
 func NewUnixAPI(socket string, timeout time.Duration) (*UnixAPI, error) {
 	if socket == "" || !filepath.IsAbs(socket) || strings.ContainsRune(socket, 0) {
-		return nil, errors.New("private Coop API socket must be an absolute path")
+		return nil, errors.New("private co:op API socket must be an absolute path")
 	}
 	if timeout <= 0 || timeout > 5*time.Minute {
-		return nil, errors.New("private Coop API timeout must be positive and bounded")
+		return nil, errors.New("private co:op API timeout must be positive and bounded")
 	}
 	dialer := &net.Dialer{Timeout: timeout}
 	transport := &http.Transport{
@@ -116,7 +116,7 @@ func NewUnixAPI(socket string, timeout time.Duration) (*UnixAPI, error) {
 // ErrRequestRejected marks a private request the connector refused before sending anything: the
 // daemon never saw it, so the command's result is a definite failure, never an uncertain one a
 // controller would have to reconcile.
-var ErrRequestRejected = errors.New("private Coop API request was rejected before it was sent")
+var ErrRequestRejected = errors.New("private co:op API request was rejected before it was sent")
 
 func (a *UnixAPI) Forward(ctx context.Context, request Request, body io.Reader) (*http.Response, error) {
 	shape := workerproto.APIRequest{Method: request.Method, Path: request.Path, Headers: request.Headers}
@@ -189,14 +189,14 @@ func (a *UnixAPI) Do(ctx context.Context, request Request) (json.RawMessage, err
 		return nil, err
 	}
 	if len(body) > maxPrivateResponseBytes {
-		return nil, errors.New("private Coop API response is oversized")
+		return nil, errors.New("private co:op API response is oversized")
 	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		return nil, decodeAPIError(response.StatusCode, body)
 	}
 	mediaType, _, err := mime.ParseMediaType(response.Header.Get("Content-Type"))
 	if err != nil || mediaType != "application/json" || !json.Valid(body) {
-		return nil, errors.New("private Coop API response is not JSON")
+		return nil, errors.New("private co:op API response is not JSON")
 	}
 	return json.RawMessage(body), nil
 }

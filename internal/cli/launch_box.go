@@ -63,18 +63,18 @@ func (a *app) ensureManagedBase() error {
 // updatingNarration says which Coop built the image being replaced and which one it is updated for.
 func updatingNarration(builtBy string) [2]string {
 	if builtBy == "" {
-		builtBy = "an earlier Coop"
+		builtBy = "an earlier co:op"
 	} else {
-		builtBy = "Coop " + builtBy
+		builtBy = "co:op " + builtBy
 	}
-	return [2]string{"Current image was built by " + builtBy, "Updating it for Coop " + resolveVersion() + "…"}
+	return [2]string{"Current image was built by " + builtBy, "Updating it for co:op " + resolveVersion() + "…"}
 }
 
 // updateCoopBox is the one `Checking the Coop box` section a launch opens to bring Coop's own
 // image up to date before the box starts. The build can take many minutes, so Ctrl-C or a kill
 // while it runs ends the build with Coop, instead of leaving it running without its owner.
 func (a *app) updateCoopBox(narration [2]string, build func(context.Context) error) error {
-	ui.Section("Checking the Coop box")
+	ui.Section("Checking the co:op box")
 	ui.Note("  %s", narration[0])
 	ui.Note("  %s", narration[1])
 	again := "run '" + a.launchCommand() + "' again"
@@ -89,7 +89,7 @@ func (a *app) updateCoopBox(narration [2]string, build func(context.Context) err
 			ui.Fail("Stopped updating the box", "The build was stopped before it finished.", "Run '"+a.launchCommand()+"' again to build it.")
 			return ui.Reported(errors.Join(err, context.Canceled))
 		}
-		ui.Fail("Could not update the box", err.Error(), "Fix what the build reported above, then "+again+". Coop retries the update automatically.")
+		ui.Fail("Could not update the box", err.Error(), "Fix what the build reported above, then "+again+". co:op retries the update automatically.")
 		return ui.Reported(err)
 	}
 	ui.Pass("Box updated")

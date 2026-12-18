@@ -306,7 +306,7 @@ func (s *sshApproval) trustHostKeys(ctx context.Context, out io.Writer, p ui.Pal
 		return nil, err
 	}
 	if knownErr != nil {
-		fmt.Fprintf(out, "Coop could not read your %s, so it pinned no new host key: %v\n", knownHostsShown, knownErr)
+		fmt.Fprintf(out, "co:op could not read your %s, so it pinned no new host key: %v\n", knownHostsShown, knownErr)
 		return nil, nil
 	}
 	var b strings.Builder

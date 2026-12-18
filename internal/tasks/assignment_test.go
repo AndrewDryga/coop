@@ -935,7 +935,7 @@ func TestForkDiscardUnticksTheDiscardedWork(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if note := "- Discarded with fork discarded-worker: its work for this task went with it, so Coop unticked 2 subtasks: Create mu.txt; nested check."; !strings.Contains(string(log), note) {
+	if note := "- Discarded with fork discarded-worker: its work for this task went with it, so co:op unticked 2 subtasks: Create mu.txt; nested check."; !strings.Contains(string(log), note) {
 		t.Errorf("log.md does not say what the discard unticked:\n%s", log)
 	}
 	state, err := os.ReadFile(filepath.Join(item.Dir, "state.md"))

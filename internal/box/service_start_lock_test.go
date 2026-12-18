@@ -83,7 +83,7 @@ func TestStartsOfOneComposeProjectTakeTurns(t *testing.T) {
 			t.Errorf("a second start of the same project = %v, want it to wait", err)
 		}
 	})
-	if !strings.Contains(said, "Waiting for another Coop command in this project") {
+	if !strings.Contains(said, "Waiting for another co:op command in this project") {
 		t.Fatalf("the waiting start said %q", said)
 	}
 	if _, err := lockServiceJoin(briefly(t), repo, project, nil); !errors.Is(err, context.DeadlineExceeded) {

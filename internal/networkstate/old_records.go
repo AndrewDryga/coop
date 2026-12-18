@@ -44,14 +44,14 @@ type OldRecordsError struct {
 
 func (e *OldRecordsError) Error() string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "coop will not start network work for %s: %s holds records an older coop wrote, which this coop no longer reads", e.Project, e.Dir)
+	fmt.Fprintf(&b, "co:op will not start network work for %s: %s holds records an older co:op wrote, which this co:op no longer reads", e.Project, e.Dir)
 	if len(e.Files) > 0 {
 		fmt.Fprintf(&b, "\n  approval or withdrawal: %s", strings.Join(e.Files, ", "))
 		fmt.Fprintf(&b, "\n  fix: run 'coop net forget --project %s', which removes them and keeps this project's launches refused until you run 'coop approve' there; if the project no longer exists, delete those files from %s instead", e.Project, e.Dir)
 	}
 	if len(e.Runs) > 0 {
 		fmt.Fprintf(&b, "\n  run record: %s", strings.Join(e.Runs, ", "))
-		fmt.Fprintf(&b, "\n  fix: open this project once with Coop v12.1.0, which cleans that run up; if the run is long gone, delete the file from %s", e.Dir)
+		fmt.Fprintf(&b, "\n  fix: open this project once with co:op v12.1.0, which cleans that run up; if the run is long gone, delete the file from %s", e.Dir)
 	}
 	return b.String()
 }

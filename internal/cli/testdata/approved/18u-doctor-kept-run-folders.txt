@@ -1,4 +1,4 @@
-Checking the Coop box on the Docker runtime
+Checking the co:op box on the Docker runtime
 
 Protecting secrets
   Filesystem protection: mounts
@@ -16,7 +16,7 @@ Protecting secrets
   ✓ The test secret cannot be read
 
 Host access and privileges
-  ✓ The host Coop CLI is absent
+  ✓ The host co:op CLI is absent
   ✓ The host Docker socket is absent
   ✓ The box runs as a non-root user
   ✓ Linux capabilities are removed
@@ -33,7 +33,7 @@ Task access
 
 SSH access
   ✓ The box's OpenSSH client binds each sign-in to its server (OpenSSH 9.2)
-  ✓ A box sees only the keys Coop's SSH agent allows
+  ✓ A box sees only the keys co:op's SSH agent allows
   ✓ A box cannot remove keys from your SSH agent
 
 Credentials and settings
@@ -60,7 +60,7 @@ Leftover run folders
   ⚠ 1 folder was left behind by a run that stopped before cleaning up
     /Users/me/.config/coop/runfiles/coop-run-1003
 
-  Coop's daily cleanup removes it once it can prove nothing still uses it.
+  co:op's daily cleanup removes it once it can prove nothing still uses it.
 
 Run folders a box still uses
   ⚠ Box coop-box-1a2b in /Users/me/old-project still uses 1 leftover run folder
@@ -68,10 +68,10 @@ Run folders a box still uses
 
         docker rm -f coop-box-1a2b
 
-  Coop's daily cleanup keeps a folder while a box uses it. If that box's run has stopped, remove the box with the command above, and the next cleanup removes the folder.
+  co:op's daily cleanup keeps a folder while a box uses it. If that box's run has stopped, remove the box with the command above, and the next cleanup removes the folder.
 
-Run folders Coop could not remove
-  ⚠ Coop's daily cleanup could not remove 1 leftover run folder
+Run folders co:op could not remove
+  ⚠ co:op's daily cleanup could not remove 1 leftover run folder
     /Users/me/.config/coop/runfiles/coop-run-1001
 
         unlinkat /Users/me/.config/coop/runfiles/coop-run-1001/locked/file: permission denied
@@ -79,7 +79,7 @@ Run folders Coop could not remove
   It tries again each day. Fix what stops it, or remove the folder yourself.
 
 Run folders whose run may still be going
-  ⚠ Coop's daily cleanup kept 1 leftover run folder whose run may still be going
+  ⚠ co:op's daily cleanup kept 1 leftover run folder whose run may still be going
     /Users/me/.config/coop/runfiles/coop-run-1002
 
   It removes each one once it can prove the run has stopped.

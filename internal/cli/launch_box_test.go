@@ -109,9 +109,9 @@ func TestCheckCoopBoxRebuildsAMismatchedManagedImage(t *testing.T) {
 		t.Fatalf("checkCoopBox: %v", err)
 	}
 	for _, want := range []string{
-		"\nChecking the Coop box\n",
-		"  Current image was built by Coop v9.0.0-144-g091fdf9\n",
-		"  Updating it for Coop " + resolveVersion() + "…\n",
+		"\nChecking the co:op box\n",
+		"  Current image was built by co:op v9.0.0-144-g091fdf9\n",
+		"  Updating it for co:op " + resolveVersion() + "…\n",
 		"  ✓ Box updated\n",
 	} {
 		if !strings.Contains(got, want) {
@@ -169,7 +169,7 @@ func TestCheckCoopBoxFailureIsNestedAndReportedOnce(t *testing.T) {
 		"\n" +
 		"        rt build exited with status 1\n" +
 		"\n" +
-		"    Fix what the build reported above, then run 'coop codex' again. Coop retries the update automatically.\n"
+		"    Fix what the build reported above, then run 'coop codex' again. co:op retries the update automatically.\n"
 	if !strings.HasSuffix(got, want) {
 		t.Fatalf("build-failure section ended:\n%q\nwant:\n%q", got, want)
 	}
@@ -231,8 +231,8 @@ func TestEnsureManagedBaseBuildsThisDefinitionBesideAnEarlierOne(t *testing.T) {
 		t.Fatalf("ensureManagedBase: %v", err)
 	}
 	for _, want := range []string{
-		"\nChecking the Coop box\n",
-		"  Current image was built by Coop v9.0.0-226-g87e5d13\n",
+		"\nChecking the co:op box\n",
+		"  Current image was built by co:op v9.0.0-226-g87e5d13\n",
 		"  ✓ Box updated\n",
 	} {
 		if !strings.Contains(got, want) {
@@ -264,7 +264,7 @@ func TestEnsureManagedBaseLeavesAFirstBuildAndAnOperatorsBaseAlone(t *testing.T)
 		}
 	}
 	if builds(t, freshRecorder)+builds(t, operatorRecorder) != 0 {
-		t.Fatal("a base nobody asked Coop to build was built")
+		t.Fatal("a base nobody asked co:op to build was built")
 	}
 }
 
@@ -278,7 +278,7 @@ func TestTwoCoopVersionsKeepTheirOwnBases(t *testing.T) {
 	stampImage(t, older.cfg, olderBase, "coop v9.0.0-226-g87e5d13\ndef older\n")
 	stampImage(t, older.cfg, newerBase, "coop v9.0.0-375-gc0660cc\ndef newer\n")
 	stampImage(t, older.cfg, boxCheckImage, "coop v8.9.0\ndef untagged\n")
-	for name, a := range map[string]*app{"the older Coop": older, "the newer Coop": newer} {
+	for name, a := range map[string]*app{"the older co:op": older, "the newer co:op": newer} {
 		if got := captureStderr(t, func() {
 			if err := a.ensureManagedBase(); err != nil {
 				t.Errorf("%s: %v", name, err)
@@ -328,7 +328,7 @@ func TestLaunchesBuildThisCoopsBaseAfterAnUpgrade(t *testing.T) {
 		var err error
 		captureStderr(t, func() { img, err = tc.launch(a) })
 		if err != nil || img != newerBase || builds(t, recorder) != tc.builds {
-			t.Errorf("%s = %q, %v after %d builds; want this Coop's base and %d builds", tc.name, img, err, builds(t, recorder), tc.builds)
+			t.Errorf("%s = %q, %v after %d builds; want this co:op's base and %d builds", tc.name, img, err, builds(t, recorder), tc.builds)
 		}
 	}
 }
@@ -352,7 +352,7 @@ func TestEnsureManagedBaseLeavesAStoppedDaemonToTheLaunch(t *testing.T) {
 			err = a.requireLaunchImage(repo, img)
 		}
 	})
-	if err == nil || !strings.Contains(err.Error(), "Docker") || strings.Contains(got, "Checking the Coop box") || builds(t, recorder) != 0 {
+	if err == nil || !strings.Contains(err.Error(), "Docker") || strings.Contains(got, "Checking the co:op box") || builds(t, recorder) != 0 {
 		t.Fatalf("a stopped daemon = %v, narrated %q after %d builds; want the daemon named and nothing built", err, got, builds(t, recorder))
 	}
 }
@@ -420,7 +420,7 @@ func TestStoppingCoopWhileTheBoxUpdatesEndsTheBuild(t *testing.T) {
 			}
 			if !gone {
 				_ = syscall.Kill(child, syscall.SIGKILL)
-				t.Fatal("the runtime's build was still running after Coop stopped")
+				t.Fatal("the runtime's build was still running after co:op stopped")
 			}
 		})
 	}

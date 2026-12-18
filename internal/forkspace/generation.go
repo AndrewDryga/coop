@@ -122,7 +122,7 @@ func requireOneDisk(repo, name string) error {
 		return err
 	}
 	if !one {
-		return fmt.Errorf("forks need the fork's folder %s and Coop's fork records folder %s on one disk, and these are on different disks; keep the project on the disk that holds your home folder to use forks", Workspace(repo, name), StateDir(repo))
+		return fmt.Errorf("forks need the fork's folder %s and co:op's fork records folder %s on one disk, and these are on different disks; keep the project on the disk that holds your home folder to use forks", Workspace(repo, name), StateDir(repo))
 	}
 	return nil
 }
@@ -171,7 +171,7 @@ func refuseOldGenerationRecord(data []byte, name string) error {
 	if json.Unmarshal(data, &header) != nil || header.Version != 1 && header.Version != 2 {
 		return nil
 	}
-	return fmt.Errorf("fork %s has a version %d generation record from Coop v10.1.2 or earlier, which this Coop no longer converts — Coop left it unchanged; stop the fork (coop fork stop %s), then start it once with Coop v12.1.0, which anchors it as version 3, then retry", name, header.Version, name)
+	return fmt.Errorf("fork %s has a version %d generation record from co:op v10.1.2 or earlier, which this co:op no longer converts — co:op left it unchanged; stop the fork (coop fork stop %s), then start it once with co:op v12.1.0, which anchors it as version 3, then retry", name, header.Version, name)
 }
 
 // Stays bounded and no-follow, as every read of a record a box could once write.

@@ -150,7 +150,7 @@ func servicesNote(services serviceLaunchOutcome, ports []ServicePort, joined boo
 		}
 		lines = append(lines,
 			"- Sibling service startup failed: "+detail+".",
-			"  Coop could not confirm any available sibling service, so it injected no service URL or forwarder.",
+			"  co:op could not confirm any available sibling service, so it injected no service URL or forwarder.",
 			"  A human retries them with `coop up`.")
 	case services.state == servicesFailed:
 		detail := "service startup failed"
@@ -166,7 +166,7 @@ func servicesNote(services serviceLaunchOutcome, ports []ServicePort, joined boo
 		if services.err != nil {
 			detail += ": " + strings.TrimSpace(services.err.Error())
 		}
-		lines = append(lines, "- "+detail+"; Coop observed these existing services:")
+		lines = append(lines, "- "+detail+"; co:op observed these existing services:")
 		lines = append(lines, servicePortAvailabilityLines(ports, joined)...)
 	case services.state == servicesUnknown:
 		detail := "startup was not requested"

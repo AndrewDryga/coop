@@ -32,7 +32,7 @@ import (
 // Leave private credential subdirectories on their usual per-run mounts.
 func appleCacheRoot(cfg *config.Config, options []string) (string, error) {
 	if !filepath.IsAbs(cfg.LocalDir) {
-		return "", errors.New("using Apple Container requires a local Coop state directory")
+		return "", errors.New("using Apple Container requires a local co:op state directory")
 	}
 	root := filepath.Join(cfg.LocalDir, "apple-cache")
 	for _, dir := range []string{cfg.LocalDir, root} {
@@ -51,7 +51,7 @@ func appleCacheRoot(cfg *config.Config, options []string) (string, error) {
 			return "", err
 		}
 		if inside {
-			return "", errors.New("extra mounts cannot use Coop's private Apple caches")
+			return "", errors.New("extra mounts cannot use co:op's private Apple caches")
 		}
 	}
 	return root, nil
@@ -256,7 +256,7 @@ bridge=$!
 shift 4
 i=0
 while [ ! -f "$ready" ]; do
- kill -0 "$bridge" && [ "$i" -lt 600 ] || { echo "Coop socket bridge did not start" >&2; exit 1; }
+ kill -0 "$bridge" && [ "$i" -lt 600 ] || { echo "co:op socket bridge did not start" >&2; exit 1; }
  i=$((i+1))
  sleep .05
 done
@@ -441,7 +441,7 @@ func setupAppleNetwork(ctx context.Context, cfg *config.Config, rt runtime.Runti
 	}
 	baseID := appleStockID(ctx, rt, store)
 	if baseID == "" {
-		return errors.New("cannot verify Coop's managed image in Apple Container")
+		return errors.New("cannot verify co:op's managed image in Apple Container")
 	}
 	if _, err := applevm.Ensure(ctx, rt, cfg.LocalDir, out); err != nil {
 		return err

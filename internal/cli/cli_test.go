@@ -159,7 +159,7 @@ func TestBoxLaunchesRefuseTheHomeFolderBeforeRuntime(t *testing.T) {
 					t.Errorf("%s: %s exit = %d, want 1", route.name, command, code)
 				}
 			})
-			if want := "Coop never uses one of those as a project"; !strings.Contains(stderr, "home folder") ||
+			if want := "co:op never uses one of those as a project"; !strings.Contains(stderr, "home folder") ||
 				!strings.Contains(stderr, want) || strings.Count(stderr, "✗") != 1 {
 				t.Errorf("%s: %s said %q, want one refusal saying %q", route.name, command, stderr, want)
 			}
@@ -204,7 +204,7 @@ func TestMainRefusesCOOPREPO(t *testing.T) {
 		var code int
 		stderr := captureStderr(t, func() { code = Main(tc.argv) })
 		if code != 1 || !strings.Contains(stderr, "✗ COOP_REPO is no longer read\n") ||
-			!strings.Contains(stderr, "Coop works on the project of the folder it runs from.") ||
+			!strings.Contains(stderr, "co:op works on the project of the folder it runs from.") ||
 			!strings.Contains(stderr, "Run coop from the project folder:") || !strings.Contains(stderr, tc.want+"\n") ||
 			strings.Count(stderr, "✗") != 1 {
 			t.Errorf("%s: exit %d, said %q; want one refusal naming %q", tc.name, code, stderr, tc.want)
@@ -261,9 +261,9 @@ func TestBoxLaunchesRefuseAProjectThatHoldsCoopsFolders(t *testing.T) {
 		_ = os.Remove(asked)
 	}
 	for _, folder := range []struct{ repo, cause string }{
-		{configHome, "This folder holds Coop's settings folder, " + filepath.Join(configHome, "coop") + "."},
-		{stateHome, "This folder holds Coop's state folder, " + filepath.Join(stateHome, "coop") + "."},
-		{dotfiles, "This folder holds Coop's settings file, " + conf + "."},
+		{configHome, "This folder holds co:op's settings folder, " + filepath.Join(configHome, "coop") + "."},
+		{stateHome, "This folder holds co:op's state folder, " + filepath.Join(stateHome, "coop") + "."},
+		{dotfiles, "This folder holds co:op's settings file, " + conf + "."},
 	} {
 		t.Chdir(folder.repo)
 		for _, argv := range [][]string{{"run", "--", "true"}, {"shell"}, {"acp", "claude"}, {"loop", "claude"}, {"claude"}, {"fork", "feature", "claude"}, {"up"}} {
@@ -273,7 +273,7 @@ func TestBoxLaunchesRefuseAProjectThatHoldsCoopsFolders(t *testing.T) {
 					t.Errorf("%s in %s exit = %d, want 1", command, folder.repo, code)
 				}
 			})
-			want := "✗ Coop does not start a box or project services in " + folder.repo + "\n\n      " + folder.cause + "\n"
+			want := "✗ co:op does not start a box or project services in " + folder.repo + "\n\n      " + folder.cause + "\n"
 			if !strings.Contains(stderr, want) || strings.Count(stderr, "✗") != 1 {
 				t.Errorf("%s in %s said %q, want one refusal saying %q", command, folder.repo, stderr, want)
 			}
@@ -287,14 +287,14 @@ func TestBoxLaunchesRefuseAProjectThatHoldsCoopsFolders(t *testing.T) {
 		a := &app{cfg: cfg}
 		var refusal modelFetchError
 		if _, err := a.fetchACPModelCatalog("claude", "default", agents.ModelCatalogSpec{}); !errors.As(err, &refusal) || !refusal.refused ||
-			!strings.Contains(refusal.cause, "Coop does not start a box or project services in "+folder.repo) {
+			!strings.Contains(refusal.cause, "co:op does not start a box or project services in "+folder.repo) {
 			t.Errorf("the model list probe in %s = %v; want the refusal, kept out of the saved list", folder.repo, err)
 		}
 		noRuntimeCall(t, "the model list probe in "+folder.repo)
 	}
 	// Every box command passes here, an editor's session in an existing fork included.
 	a := &app{cfg: &config.Config{RepoOverride: stateHome, BaseImage: "base"}, rt: runtime.Runtime{Name: "must-not-execute"}, rtSet: true}
-	if _, _, err := a.resolveLaunchImage(); err == nil || !strings.Contains(err.Error(), "This folder holds Coop's state folder") {
+	if _, _, err := a.resolveLaunchImage(); err == nil || !strings.Contains(err.Error(), "This folder holds co:op's state folder") {
 		t.Errorf("resolveLaunchImage in %s = %v; want the refusal", stateHome, err)
 	}
 	gitInit(t, configHome) // a dotfiles repository at ~/.config
@@ -338,7 +338,7 @@ func TestMainDrawsSettingsErrorsAsABlock(t *testing.T) {
 			var code int
 			var stdout string
 			stderr := captureStderr(t, func() { stdout = captureStdout(t, func() { code = Main([]string{"run", "--", "true"}) }) })
-			want := "\n✗ Could not load Coop settings\n\n      " + path + tc.line + "\n      " + tc.problem + "\n\n  " + tc.action + "\n"
+			want := "\n✗ Could not load co:op settings\n\n      " + path + tc.line + "\n      " + tc.problem + "\n\n  " + tc.action + "\n"
 			if code != 1 || stdout != "" || stderr != want {
 				t.Errorf("coop run = %d, stdout %q\nstderr:\n%s\nwant:\n%s", code, stdout, stderr, want)
 			}
@@ -420,7 +420,7 @@ func TestMainRefusesRelativeConfigDirBeforeWritingOrAsking(t *testing.T) {
 			t.Errorf("coop credentials with an absolute COOP_CONFIG_DIR exit = %d, want 0", code)
 		}
 	})
-	if !strings.Contains(stdout, "Accounts available to Coop") {
+	if !strings.Contains(stdout, "Accounts available to co:op") {
 		t.Errorf("coop credentials with an absolute COOP_CONFIG_DIR printed %q", stdout)
 	}
 }
@@ -485,7 +485,7 @@ func TestMainCommandHelpArg(t *testing.T) {
 	if code != 0 {
 		t.Errorf("`coop build help` exit = %d, want 0", code)
 	}
-	if s := string(out); !strings.Contains(s, "coop build: build the Coop box image") || !strings.Contains(s, "Usage:\n  coop build") {
+	if s := string(out); !strings.Contains(s, "coop build: build the co:op box image") || !strings.Contains(s, "Usage:\n  coop build") {
 		t.Errorf("`coop build help` should print build's help; got:\n%s", s)
 	}
 }
@@ -759,7 +759,7 @@ func TestPendingReviewCommitsRefusalIsAFailureBlock(t *testing.T) {
 func TestUnrecordedCompletionRefusalIsAFailureBlock(t *testing.T) {
 	err := fmt.Errorf("import archived task for final review: %w", &tasks.UnrecordedCompletionError{TaskID: "fix-login"})
 	want := "\n✗ Final review cannot continue\n\n" +
-		"      Task fix-login is done, but Coop has no record of its completion.\n\n" +
+		"      Task fix-login is done, but co:op has no record of its completion.\n\n" +
 		"  Record it with coop tasks done fix-login, then run the loop again.\n"
 	if got := usageBlock(t, err); got != want {
 		t.Errorf("--- got ---\n%s\n--- want ---\n%s", got, want)

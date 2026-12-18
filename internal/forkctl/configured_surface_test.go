@@ -80,7 +80,7 @@ func TestIsolatedMergeRefusesTheBoxInputsTheParentConfigures(t *testing.T) {
 			if !errors.As(err, &block) {
 				t.Fatalf("merge = %v, want a refusal", err)
 			}
-			if plain := block.Render(ui.Palette{}); !strings.Contains(plain, `The fork changes "`+path+`", which Coop will not merge`) {
+			if plain := block.Render(ui.Palette{}); !strings.Contains(plain, `The fork changes "`+path+`", which co:op will not merge`) {
 				t.Errorf("the refusal does not name %s:\n%s", path, plain)
 			}
 		})

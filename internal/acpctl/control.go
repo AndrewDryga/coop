@@ -728,7 +728,7 @@ func (c *Control) maybeRecoverAuthentication(line []byte) (out []byte, restart, 
 				return c.configOptionUpdate(session), true, true
 			}
 			currentTarget, nextTarget := loginTarget(provider, currentAccount), loginTarget(provider, next)
-			msg := fmt.Sprintf("%s\n\nCoop switched this session to %s. Send your last message again.",
+			msg := fmt.Sprintf("%s\n\nco:op switched this session to %s. Send your last message again.",
 				signInText(currentTarget), agents.DisplayTarget(nextTarget))
 			return rewriteErrorMessage(line, msg), true, true
 		}
@@ -2870,7 +2870,7 @@ func (c *Control) injectedResponse(request, response []byte) []byte {
 	if req.Params.ModelID != "" {
 		setting = "model=" + req.Params.ModelID
 	}
-	return acpproxy.SessionMessageLine(req.Params.SessionID, ProblemText(Problem{Title: "Coop could not apply an ACP target setting.",
+	return acpproxy.SessionMessageLine(req.Params.SessionID, ProblemText(Problem{Title: "co:op could not apply an ACP target setting.",
 		Detail: fmt.Sprintf("%s: %s. The adapter may be running a different target.", setting, detail)}))
 }
 

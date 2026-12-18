@@ -270,7 +270,7 @@ exit 0
 		t.Logf("$ coop net blocked %s\n%s", host, out)
 		return string(out)
 	}
-	if out := blocked("gitlab.com"); !strings.Contains(out, "Coop refused SSH to this host because box.ssh does not list it.") ||
+	if out := blocked("gitlab.com"); !strings.Contains(out, "co:op refused SSH to this host because box.ssh does not list it.") ||
 		!strings.Contains(out, "Add this host under box.ssh in .agent/project.yaml:\n\n  - host: gitlab.com\n") || strings.Contains(out, "egress_rules") {
 		t.Errorf("coop net blocked gitlab.com:\n%s", out)
 	}

@@ -4,7 +4,7 @@ description: a decision.md says in plain English why the task is blocked and wha
 scope: agent-workflow
 sources: [.agent/tasks/README.md, internal/tasks/channel.go, internal/tasks/cmd.go, AGENTS.md]
 check: none
-updated: 2026-12-13
+updated: 2026-12-18
 ---
 
 # Write each blocked decision in plain English and recommend the long-term pick
@@ -18,7 +18,7 @@ so they can answer it in one pass:
   `coop tasks block --question … --why …` or the in-box `tasks_block` tool has no such line: its
   question is the heading.
 - **Options:** what each one means for the user or the product, cost included, as
-  `<short name>: <consequence>`. Coop letters them in order (`- **A.** …`); in a file you write by
+  `<short name>: <consequence>`. co:op letters them in order (`- **A.** …`); in a file you write by
   hand, letter them the same way. Drop an option the evidence has already ruled out instead of
   offering it.
 - **Recommendation:** one line that starts with the letter of the option that is best for the
@@ -40,20 +40,20 @@ finished.
 
 **How to apply:** keep the `**Blocks:**`, single-line `**Recommendation:**` and `**Resolution:**`
 lines that `coop tasks decisions` reads. The `**Resolution:**` line belongs to the person answering:
-leave its placeholder alone, even to say the task is still waiting. Coop asks again when the line
+leave its placeholder alone, even to say the task is still waiting. co:op asks again when the line
 opens with a word like pending, awaiting or TBD, but anything else there reads as the human's answer,
 and the loop's preflight can send the task back to work on it. Details an agent needs to resume go in
 log.md and state.md, not decision.md. Related: [[cli-text-is-plain-english]].
 
 ## Changelog
-- 2026-12-13 — Coop letters the options of every decision it writes (`- **A.** …`), and
+- 2026-12-13 — co:op letters the options of every decision it writes (`- **A.** …`), and
   `coop tasks block` and `tasks_block` refuse a recommendation that does not start with one of
   those letters: the desktop app offers the options and the recommended one as answers. Two
   decisions open that day had recommendations such as "Yes, once there is more free disk" that
-  named no option. Swept Coop's own decisions: the review, wait and stale-audit ones now name
+  named no option. Swept co:op's own decisions: the review, wait and stale-audit ones now name
   their option; the completion-repair and review-dispute ones recommend a check before either
   option and stay in free words.
-- 2026-11-04 — the Resolution line belongs to the person answering, and Coop now reads a pending
+- 2026-11-04 — the Resolution line belongs to the person answering, and co:op now reads a pending
   note on it as no answer, in every command. Swept the 108 decision.md files in this queue: 96 hold
   text on the line, and only one reads as a note (a done task's `Pending the user's answer.`), so no
   real answer changes meaning. The two blocked tasks that started this had been reset by hand.

@@ -34,7 +34,7 @@ type UncoveredSpellings struct {
 }
 
 func (e *UncoveredSpellings) Error() string {
-	return "a box could read " + strings.Join(e.Paths, ", ") + " under another letter case: Coop cannot cover every spelling"
+	return "a box could read " + strings.Join(e.Paths, ", ") + " under another letter case: co:op cannot cover every spelling"
 }
 
 // spellingBudget is one launch's covers so far.

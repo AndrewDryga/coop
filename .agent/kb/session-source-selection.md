@@ -3,7 +3,7 @@ name: session-source-selection
 description: controller jobs freeze exact source bindings; the worker verifies private staging and refreshes the default separately without changing the admitted checkout
 subsystem: sessions
 sources: [internal/workerproto/job.go, internal/box/image.go, internal/box/network_session.go, internal/workerconnector/job_sources.go, internal/forkspace/lfs.go, internal/forkctl/merge.go, internal/sessionsvc/job.go, internal/sessionsvc/job_resources.go, internal/sessionsvc/acp.go, internal/sessionsvc/job_tree.go, internal/sessionsvc/empty_source.go, internal/sessionsvc/source.go, internal/sessionsvc/service.go, internal/sessionsvc/review.go, internal/sessionsvc/workspace.go, internal/box/authority_mounts.go, internal/session/records.go]
-updated: 2026-10-17
+updated: 2026-12-18
 ---
 
 A create carries one canonical controller job and its digest, not a local policy name or a
@@ -43,14 +43,14 @@ including each companion's name, repository, workspace and selected commit. The 
 budget is extendable; source and execution authority are not. Historical rows without a job
 remain inspectable and eligible for exact-owned cleanup, never a fallback execution path.
 
-Job workspaces and companion snapshots live below Coop's otherwise protected session state.
+Job workspaces and companion snapshots live below co:op's otherwise protected session state.
 The box mount guard admits only the reserved fork and that session's companion checkouts beneath
 owner-private service directories;
 companions remain read-only. The source mirror, control socket, parent directories, symlinked
 roots and another session's files are never sandbox mounts. A host alias above the service state
 (such as `/var` on macOS) is canonicalized; an alias within its job-source tree is not trusted.
 The box image never comes from the job repository: an open or offline job runs the worker's
-base, a filtered one Coop's locked client image ([[box-base-image-tags]]).
+base, a filtered one co:op's locked client image ([[box-base-image-tags]]).
 
 Review revalidates the persisted v2 job and carries its saved network mode, capture reference,
 check argv, plain environment and resource caps to the host-owned gate. Neither `COOP_GATE` nor

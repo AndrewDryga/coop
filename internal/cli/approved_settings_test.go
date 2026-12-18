@@ -18,7 +18,7 @@ func TestApprovedSettingsFailures(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "config")
 		lines := make([]string, 11)
 		for i := range lines {
-			lines[i] = "# Coop settings"
+			lines[i] = "# co:op settings"
 		}
 		lines = append(lines, `COOP_PIDD=4096`)
 		if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {

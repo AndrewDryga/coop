@@ -179,7 +179,7 @@ func TestSSHAgentNotesSayWhyTheBoxHasNoKey(t *testing.T) {
 		t.Fatalf("no agent: %q", got)
 	}
 	fakeSSHAgent(t, nil, errors.New("connection refused"))
-	if got := sshAgentNotes("/tmp/agent.sock", grants); !slices.Equal(got, []string{"Coop could not reach your SSH agent at /tmp/agent.sock: connection refused."}) {
+	if got := sshAgentNotes("/tmp/agent.sock", grants); !slices.Equal(got, []string{"co:op could not reach your SSH agent at /tmp/agent.sock: connection refused."}) {
 		t.Fatalf("unreachable: %q", got)
 	}
 	fakeSSHAgent(t, []sshagent.AgentKey{sshKeyA}, nil)
@@ -205,7 +205,7 @@ func TestSSHKnownHostsAndConfig(t *testing.T) {
 	if want := "[deploy.example.com]:2222 " + deploy + "\ngithub.com " + github + "\n"; known != want {
 		t.Fatalf("known_hosts =\n%s\nwant\n%s", known, want)
 	}
-	open := "# Written by Coop for this run.\n" +
+	open := "# Written by co:op for this run.\n" +
 		"Host deploy.example.com github.com\n" +
 		"  StrictHostKeyChecking yes\n  UserKnownHostsFile /dev/null\n  UpdateHostKeys no\n" +
 		"Host *\n  ForwardAgent no\n  ServerAliveInterval 60\n"

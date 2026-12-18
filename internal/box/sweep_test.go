@@ -652,7 +652,7 @@ func TestSweepsWithoutAHostJudgeNothing(t *testing.T) {
 
 // Every box sets coop.host, empty when coop cannot name its supervisor: an agent can write
 // .agent/Dockerfile, and Docker keeps a label the image carries unless the run sets it. The native
-// broker runs coop's own image, so it takes only the owner labels that have a value; an exact
+// broker runs co:op's own image, so it takes only the owner labels that have a value; an exact
 // Docker reference refuses an empty one.
 func TestOwnerLabelsAlwaysSetTheSupervisorLabel(t *testing.T) {
 	owner := ownerLabels(RunSpec{Image: "i"})

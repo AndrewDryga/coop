@@ -300,12 +300,12 @@ func TestInitKeepsALinkedInstructionsFile(t *testing.T) {
 				}
 				var said []string
 				for _, n := range notices {
-					if n.Headline == "Coop kept your AGENTS.md" {
+					if n.Headline == "co:op kept your AGENTS.md" {
 						said = append(said, n.Reason)
 					}
 				}
 				// Said on the first setup only, like the notice for a regular file.
-				if run == "first" && (len(said) != 1 || !strings.HasSuffix(said[0], "AGENTS.md is a link, and Coop edits only a regular file.")) {
+				if run == "first" && (len(said) != 1 || !strings.HasSuffix(said[0], "AGENTS.md is a link, and co:op edits only a regular file.")) {
 					t.Errorf("the first init's notices do not give the reason: %q", said)
 				}
 				if run == "second" && len(said) != 0 {
@@ -380,7 +380,7 @@ func TestProposeInstructionsLeavesAnEditedOlderSection(t *testing.T) {
 		"a line added":                       "mine\n\n" + strings.Replace(old, "## BOOT\n", "## BOOT\nOur own rule.\n", 1),
 		"a line removed":                     "mine\n\n" + strings.Replace(old, "Read this file.\n", "", 1),
 		"line ends changed":                  "mine\n\n" + strings.ReplaceAll(old, "\n", "\r\n"),
-		"this Coop's lines, edited":          "mine\n\n" + strings.Replace(text, "One implemented task = one commit", "Commit as often as you like", 1),
+		"this co:op's lines, edited":         "mine\n\n" + strings.Replace(text, "One implemented task = one commit", "Commit as often as you like", 1),
 		"no hash on the first line":          "mine\n\n" + InstructionsStart + " -->\n" + current,
 		"a hash of other lines":              "mine\n\n" + InstructionsStart + " sha256:" + instructionsSum("other\n") + " -->\n" + body + InstructionsEnd + "\n",
 		"a hash in capitals":                 "mine\n\n" + InstructionsStart + " sha256:" + strings.ToUpper(instructionsSum(body)) + " -->\n" + body + InstructionsEnd + "\n",

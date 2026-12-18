@@ -91,7 +91,7 @@ func TestApprovalStoresSecretsCanonicallyAndRefusesATamperedRecord(t *testing.T)
 		t.Fatalf("stored secrets = %v, want %v", approval.Secrets, want)
 	}
 	if _, err := s.ReviewApproval(project, egress.Filtered, nil, nil, nil, required(map[string][]string{"GH_TOKEN": {"GET http://api.github.com/user"}}), nil); err == nil {
-		t.Fatal("a line Coop cannot read must not be reviewable")
+		t.Fatal("a line co:op cannot read must not be reviewable")
 	}
 
 	data, err := s.read(approvalRecord(approval.ProjectID))

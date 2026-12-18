@@ -21,7 +21,7 @@ import (
 const (
 	resumedSession = "6f1d2b3c-4a5e-4f60-8a7b-9c0d1e2f3a4b"
 	otherSession   = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
-	boxStopped     = "\nThe Coop box has stopped: main process exited with status 0.\n"
+	boxStopped     = "\nThe co:op box has stopped: main process exited with status 0.\n"
 )
 
 // resumeFixture is one project and account whose box is a runtime shim: when a box runs, the shim
@@ -185,13 +185,13 @@ func TestLaunchNamesTheCommandThatResumesTheSessionItWrote(t *testing.T) {
 			out := f.launch(f.app(tc.target, !tc.noHome), tc.target, tc.args...)
 			want := boxStopped
 			if tc.want != "" {
-				want += "\nResume this session with Coop:\n  " + tc.want + "\n"
+				want += "\nResume this session with co:op:\n  " + tc.want + "\n"
 			}
 			if !strings.HasSuffix(out, want) {
 				t.Errorf("output does not end with %q:\n%s", want, out)
 			}
 			if tc.want == "" && strings.Contains(out, "Resume this session") {
-				t.Errorf("a run Coop cannot tie to one session was told how to resume:\n%s", out)
+				t.Errorf("a run co:op cannot tie to one session was told how to resume:\n%s", out)
 			}
 		})
 	}
@@ -212,7 +212,7 @@ func TestPresetLaunchNamesThePresetToResume(t *testing.T) {
 	if code != 0 || err != nil {
 		t.Fatalf("coop solo = (%d, %v)\n%s", code, err, out)
 	}
-	if want := boxStopped + "\nResume this session with Coop:\n  coop solo --resume " + resumedSession + "\n"; !strings.HasSuffix(out, want) {
+	if want := boxStopped + "\nResume this session with co:op:\n  coop solo --resume " + resumedSession + "\n"; !strings.HasSuffix(out, want) {
 		t.Errorf("output does not end with %q:\n%s", want, out)
 	}
 }
@@ -238,7 +238,7 @@ func TestNothingIsSaidAfterACommandThatOpensNoSession(t *testing.T) {
 			f.session(resumedSession) // what the run leaves behind
 			want := ""
 			if tc.want {
-				want = "\nResume this session with Coop:\n  coop claude --resume " + resumedSession + "\n"
+				want = "\nResume this session with co:op:\n  coop claude --resume " + resumedSession + "\n"
 			}
 			if out := captureStderr(t, note); out != want {
 				t.Errorf("claude %v printed %q, want %q", tc.args, out, want)
@@ -262,7 +262,7 @@ func TestEveryProviderPrintsTheExactInteractiveResumeCommand(t *testing.T) {
 			case "antigravity":
 				verb = "--conversation"
 			}
-			want := "\nResume this session with Coop:\n  coop " + target + " " + verb + " " + resumedSession + "\n"
+			want := "\nResume this session with co:op:\n  coop " + target + " " + verb + " " + resumedSession + "\n"
 			a := f.app(provider, true)
 			a.cfg.PinDefaultProfile(provider, "work")
 			out := f.launch(a, provider)

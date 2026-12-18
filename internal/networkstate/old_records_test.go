@@ -15,7 +15,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/egress"
 )
 
-// plantOld files a record an older coop wrote and returns its name.
+// plantOld files a record an older co:op wrote and returns its name.
 func plantOld(t *testing.T, s *Store, name string, record any) string {
 	t.Helper()
 	data, err := json.Marshal(record)
@@ -58,7 +58,7 @@ func wantOldRecords(t *testing.T, err error, names ...string) *OldRecordsError {
 			t.Fatalf("refusal %q does not name %s", err, name)
 		}
 	}
-	if !strings.Contains(err.Error(), "coop net forget") && !strings.Contains(err.Error(), "Coop v12.1.0") {
+	if !strings.Contains(err.Error(), "coop net forget") && !strings.Contains(err.Error(), "co:op v12.1.0") {
 		t.Fatalf("refusal %q names no fix", err)
 	}
 	return refusal
@@ -212,7 +212,7 @@ func TestExecutionVersionOneRefusesItsProject(t *testing.T) {
 	if err := os.WriteFile(path, data, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Execution(record.ID); err == nil || !strings.Contains(err.Error(), "older coop") {
+	if _, err := s.Execution(record.ID); err == nil || !strings.Contains(err.Error(), "older co:op") {
 		t.Fatalf("Execution of a version 1 record = %v; want a refusal that says so", err)
 	}
 	mode := egress.Filtered
@@ -335,7 +335,7 @@ func TestOldRecordScanReadsEachRunOncePerProcess(t *testing.T) {
 		t.Fatalf("the run record was read %d times across one process's lookups; want once", total)
 	}
 
-	// A record an older coop rewrites afterwards is read again and refuses the project.
+	// A record an older co:op rewrites afterwards is read again and refuses the project.
 	path := filepath.Join(s.Path(), name)
 	data, err := os.ReadFile(path)
 	if err != nil {

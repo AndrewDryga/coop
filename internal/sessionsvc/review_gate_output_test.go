@@ -251,7 +251,7 @@ func TestReviewGateOutputOverHTTP(t *testing.T) {
 		page := read(tc.query)
 		next, present := page["next_cursor"]
 		if page["output"] != tc.output || !present || next != tc.next || page["bytes"] != float64(12) || page["complete"] != false ||
-			page["incomplete"] != "The check printed more than 12 bytes; Coop kept the first 12 bytes." {
+			page["incomplete"] != "The check printed more than 12 bytes; co:op kept the first 12 bytes." {
 			t.Fatalf("capped page %q = %v", tc.query, page)
 		}
 	}

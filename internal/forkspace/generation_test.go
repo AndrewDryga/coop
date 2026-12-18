@@ -174,7 +174,7 @@ func TestOldForkGenerationRecordsAreRefusedByName(t *testing.T) {
 			}
 			check := func(what string, err error) {
 				t.Helper()
-				if err == nil || !strings.Contains(err.Error(), "generation record from Coop v10.1.2 or earlier") ||
+				if err == nil || !strings.Contains(err.Error(), "generation record from co:op v10.1.2 or earlier") ||
 					!strings.Contains(err.Error(), "v12.1.0") || !strings.Contains(err.Error(), "coop fork stop old") {
 					t.Fatalf("%s = %v; want a refusal naming the version and the converting build", what, err)
 				}

@@ -75,7 +75,7 @@ execution tool yields a session handle, retain it and
 poll that same session to terminal exit, accumulating and reading its complete output.
 Default to --fresh — each hard call is best judged independently. Use --continue only
 to drill deeper into the SAME call you already asked about, sending just what changed.
-If it says "FRESH from the saved transcript", Coop already replayed that context; if it
+If it says "FRESH from the saved transcript", co:op already replayed that context; if it
 says plain "started FRESH, resend full context", give a full self-contained follow-up.
 
 Consulting more than one? Run them in parallel and read every reply:

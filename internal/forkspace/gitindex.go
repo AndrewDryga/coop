@@ -19,7 +19,7 @@ var privateIndexVerbs = []string{"read-tree", "update-index", "write-tree", "ls-
 // a file that does not exist yet is an empty index.
 func GitCommandWithIndex(ctx context.Context, dir, index string, args ...string) (*exec.Cmd, error) {
 	if len(args) == 0 || !slices.Contains(privateIndexVerbs, args[0]) {
-		return nil, fmt.Errorf("git %v is not a command Coop runs on a private index", args)
+		return nil, fmt.Errorf("git %v is not a command co:op runs on a private index", args)
 	}
 	if !filepath.IsAbs(index) {
 		return nil, fmt.Errorf("a private index needs an absolute path, not %q", index)

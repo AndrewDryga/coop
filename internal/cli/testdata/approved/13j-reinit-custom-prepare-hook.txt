@@ -1,7 +1,7 @@
-✓ Coop project updated
+✓ co:op project updated
   /work/atlas: existing files kept, missing files added
 
-⚠ Coop kept your prepare-commit-msg hook
+⚠ co:op kept your prepare-commit-msg hook
 
       .githooks/prepare-commit-msg already contains a custom hook.
 

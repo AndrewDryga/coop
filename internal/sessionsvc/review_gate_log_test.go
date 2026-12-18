@@ -26,7 +26,7 @@ func TestReviewGateLogKeepsTheExactPrefixAndReportsTheLimit(t *testing.T) {
 		t.Fatalf("later write = %d, %v", n, err)
 	}
 	output := log.finish(ReviewGateResult{}, nil)
-	if output.Bytes != 1024 || output.Complete || output.Lost != "" || output.Incomplete != "The check printed more than 1 KiB; Coop kept the first 1 KiB." {
+	if output.Bytes != 1024 || output.Complete || output.Lost != "" || output.Incomplete != "The check printed more than 1 KiB; co:op kept the first 1 KiB." {
 		t.Fatalf("limited output = %+v", output)
 	}
 	body, err := os.ReadFile(path)

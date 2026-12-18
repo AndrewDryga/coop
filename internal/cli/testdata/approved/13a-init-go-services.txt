@@ -1,6 +1,6 @@
-Setting up Coop
+Setting up co:op
 
-Coop can run services alongside your agents.
+co:op can run services alongside your agents.
 Choose any this project needs, or press Enter for none.
 
   postgres
@@ -8,7 +8,7 @@ Choose any this project needs, or press Enter for none.
 
 Services (space-separated, or press Enter for none): postgres redis
 
-✓ Coop project created
+✓ co:op project created
   Codex has instructions, skills, and one task queue.
   Formatting checked before every commit: go
   Services for agents to use: postgres, redis

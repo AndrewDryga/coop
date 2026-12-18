@@ -161,9 +161,9 @@ func TestCmdUpdateCheck(t *testing.T) {
 	}
 	joined := strings.Join(lines, "\n")
 	for _, want := range []string{
-		"Coop v9.0.0 is available; you have v2.9.0.", // the binary line
-		"was last built 40 days ago",                 // the box build age
-		"It was built by Coop v2.0.0",                // the definition skew
+		"co:op v9.0.0 is available; you have v2.9.0.", // the binary line
+		"was last built 40 days ago",                  // the box build age
+		"It was built by co:op v2.0.0",                // the definition skew
 	} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("--check output missing %q:\n%s", want, joined)
@@ -188,8 +188,8 @@ func TestCmdUpdateCheckNamesTheAppOrHomebrew(t *testing.T) {
 	defer stub(&Version, "2.9.0")()
 	root := t.TempDir()
 	for name, tc := range map[string]struct{ exe, want string }{
-		"desktop app": {filepath.Join(root, "co-op.app", "Contents", "MacOS", "coop"), "Update the app to update Coop."},
-		"Homebrew":    {filepath.Join(root, "Cellar", "coop", "2.9.0", "bin", "coop"), "Run brew upgrade coop to update Coop."},
+		"desktop app": {filepath.Join(root, "co-op.app", "Contents", "MacOS", "coop"), "Update the app to update co:op."},
+		"Homebrew":    {filepath.Join(root, "Cellar", "coop", "2.9.0", "bin", "coop"), "Run brew upgrade coop to update co:op."},
 	} {
 		t.Run(name, func(t *testing.T) {
 			defer stub(&executablePath, func() (string, error) { return tc.exe, nil })()
@@ -205,12 +205,12 @@ func TestCmdUpdateCheckNamesTheAppOrHomebrew(t *testing.T) {
 				t.Fatalf("cmdUpdateCheck: code=%d err=%v", code, err)
 			}
 			joined := strings.Join(lines, "\n")
-			for _, want := range []string{"Coop v9.0.0 is available; you have v2.9.0.", tc.want, "Rebuild with coop build."} {
+			for _, want := range []string{"co:op v9.0.0 is available; you have v2.9.0.", tc.want, "Rebuild with coop build."} {
 				if !strings.Contains(joined, want) {
 					t.Errorf("--check output missing %q:\n%s", want, joined)
 				}
 			}
-			if strings.Contains(joined, "Update Coop and") {
+			if strings.Contains(joined, "Update co:op and") {
 				t.Errorf("--check offered coop update for a coop it cannot update:\n%s", joined)
 			}
 		})
@@ -251,7 +251,7 @@ func TestCmdUpdateCheckVersionRelations(t *testing.T) {
 		want            string
 		wantErr         bool
 	}{
-		"equal":            {"3.0.0", "v3.0.0", "Coop v3.0.0 is up to date.", false},
+		"equal":            {"3.0.0", "v3.0.0", "co:op v3.0.0 is up to date.", false},
 		"ahead":            {"3.1.0", "v3.0.0", "is newer than the latest release, v3.0.0.", false},
 		"dev":              {"dev", "v3.0.0", "This is a development build: dev.", false},
 		"malformed latest": {"3.0.0", "latest", "GitHub did not return a valid release version.", true},

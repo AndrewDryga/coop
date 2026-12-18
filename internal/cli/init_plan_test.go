@@ -823,13 +823,13 @@ func TestInitPlanSaysWhereTheGoVersionComesFrom(t *testing.T) {
 		"the go directive alone": {
 			files:  map[string]string{"go.mod": "module x\n\ngo 1.12\n", "new_test.go": "//go:build go1.21\n\npackage x\n"},
 			source: "go_directive",
-			detail: "The box has no Go toolchain. Coop can add `golang 1.12` to .tool-versions and write the box's Dockerfile, which coop build then builds." +
+			detail: "The box has no Go toolchain. co:op can add `golang 1.12` to .tool-versions and write the box's Dockerfile, which coop build then builds." +
 				" Go 1.12 comes from the go directive in go.mod, the oldest release the module supports. A newer release also builds the files and runs the tests that require it." + another,
 		},
 		"a toolchain directive": {
 			files:  map[string]string{"go.mod": "module x\n\ngo 1.12\n\ntoolchain go1.27.1\n"},
 			source: "toolchain_directive",
-			detail: "The box has no Go toolchain. Coop can add `golang 1.27.1` to .tool-versions and write the box's Dockerfile, which coop build then builds." +
+			detail: "The box has no Go toolchain. co:op can add `golang 1.27.1` to .tool-versions and write the box's Dockerfile, which coop build then builds." +
 				" Go 1.27.1 comes from the toolchain directive in go.mod." + another,
 		},
 	} {

@@ -492,7 +492,7 @@ func TestGitObservationRefusesSpecialIndexPromptly(t *testing.T) {
 			if err == nil {
 				t.Fatalf("an observation read a %s index", kind)
 			}
-			if kind == "oversize" && (!strings.Contains(err.Error(), index+" is 1.0 GiB, more than the 1 GiB Coop reads") ||
+			if kind == "oversize" && (!strings.Contains(err.Error(), index+" is 1.0 GiB, more than the 1 GiB co:op reads") ||
 				!strings.Contains(err.Error(), "git update-index --index-version 4")) {
 				t.Fatalf("an oversize index = %v; want it named with its size and how to shrink it", err)
 			}

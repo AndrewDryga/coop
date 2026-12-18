@@ -104,11 +104,11 @@ func TestNetSSHSectionPutsRefusalsFirst(t *testing.T) {
 		"  SSH\n" +
 		"    ⚠ 4 requests refused\n" +
 		"      request remove_all_identities ×2\n" +
-		"        Coop's SSH agent refused to add or remove keys: a box may not change your SSH agent.\n" +
+		"        co:op's SSH agent refused to add or remove keys: a box may not change your SSH agent.\n" +
 		"      unknown server (host key " + netTestHostKey + ") · session binding\n" +
 		"        The server presented host key " + netTestHostKey + ", which no approved box.ssh host has. If its owner changed keys, set host_key: under box.ssh to the new fingerprint, then run coop approve.\n" +
 		"      sign-in\n" +
-		"        Coop's SSH agent refused this because the connection's session binding was refused earlier. Coop's SSH agent refused a session binding it had already seen, as a forwarded or replayed connection sends.\n" +
+		"        co:op's SSH agent refused this because the connection's session binding was refused earlier. co:op's SSH agent refused a session binding it had already seen, as a forwarded or replayed connection sends.\n" +
 		"    3 sign-ins\n" +
 		"      github.com:22 · sign-in as git · key SHA256:mine ×2\n" +
 		"      deploy.example.com:22 · sign-in as deploy · key SHA256:mine\n" +
@@ -256,7 +256,7 @@ func TestNetBlockedFindsSSHRefusals(t *testing.T) {
 	}
 
 	got := blocked(t, 0, "deploy.example.com")
-	if !strings.Contains(got, "box.ssh does not list it") || !strings.Contains(got, "\nCoop's SSH agent also refused this host:\n"+
+	if !strings.Contains(got, "box.ssh does not list it") || !strings.Contains(got, "\nco:op's SSH agent also refused this host:\n"+
 		"  SSH sign-in · 1 attempt\n    "+networkstate.DiagnosticReason(sshagent.ReasonUserNotApproved)+"\n") {
 		t.Errorf("blocked beside the gateway:\n%s", got)
 	}

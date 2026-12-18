@@ -187,7 +187,7 @@ func reworkForkCandidate(repo string, identity forkspace.Identity, candidateID s
 		if err != nil {
 			// A candidate may contain legitimate no-change work with no unique commit binding.
 			// Without audit authority the safe recovery is a decision, never a fabricated commit.
-			task.BlockReason = "Coop could not authorize automatic rework: " + err.Error()
+			task.BlockReason = "co:op could not authorize automatic rework: " + err.Error()
 		} else {
 			task.Reopen, task.Pending = &audit, pending
 			if audit.DisputedReceipt != "" {

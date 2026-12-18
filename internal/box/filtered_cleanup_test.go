@@ -163,7 +163,7 @@ func TestATeardownInventoryThatRunsOutOfTimeKeepsTheRunsStatus(t *testing.T) {
 		warning string
 	}{
 		{name: "out of time", retire: runtime.ErrConsumerInventoryUnfinished,
-			warning: "⚠ Coop could not check every Docker container in time, so this box's filesystem protection stays until the next run in this project removes it\n"},
+			warning: "⚠ co:op could not check every Docker container in time, so this box's filesystem protection stays until the next run in this project removes it\n"},
 		{name: "another failure", retire: errors.New("filesystem consumer still present"), failed: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

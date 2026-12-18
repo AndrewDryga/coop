@@ -1,4 +1,4 @@
-Checking the Coop box on the Docker runtime
+Checking the co:op box on the Docker runtime
 
 Protecting secrets
   Filesystem protection: mounts
@@ -16,7 +16,7 @@ Protecting secrets
   ✓ The test secret cannot be read
 
 Host access and privileges
-  ✓ The host Coop CLI is absent
+  ✓ The host co:op CLI is absent
   ✓ The host Docker socket is absent
   ✓ The box runs as a non-root user
   ✓ Linux capabilities are removed
@@ -33,7 +33,7 @@ Task access
 
 SSH access
   ✓ The box's OpenSSH client binds each sign-in to its server (OpenSSH 9.2)
-  ✗ A box sees a key Coop's SSH agent must hide
+  ✗ A box sees a key co:op's SSH agent must hide
 
         ssh-add -l listed a key no grant allows.
 
@@ -41,7 +41,7 @@ SSH access
 
         ssh-add -D reached the agent.
 
-  ⚠ Coop could not reach your SSH agent
+  ⚠ co:op could not reach your SSH agent
 
         The agent at SSH_AUTH_SOCK did not answer: dial unix /private/tmp/ssh-agent.sock: connect: connection refused.
 

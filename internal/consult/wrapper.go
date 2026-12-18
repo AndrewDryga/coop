@@ -337,7 +337,7 @@ load_target() {
 
 resolve_defaults() {
 	peerkey=$(printf '%s' "$peer" | tr 'a-z-' 'A-Z_')
-	# Role targets already carry their provider default when Coop configured one. A remaining
+	# Role targets already carry their provider default when co:op configured one. A remaining
 	# blank means that provider's own CLI default, never an unrelated ad-hoc peer override.
 	if [ -z "$role" ] && [ -z "$model" ]; then eval "model=\${COOP_PEER_MODEL_${peerkey}:-}"; fi
 	if [ -z "$role" ] && [ -z "$effort" ]; then eval "effort=\${COOP_PEER_EFFORT_${peerkey}:-}"; fi
@@ -378,7 +378,7 @@ for target do
 			if [ -n "$role" ]; then
 				echo "[coop-consult $name: skipping $target — credential is outside this run; ask the operator to run 'coop login $peer' and relaunch, or remove this preset rung]" >&2
 			else
-				die "peer not in this run's credential scope: $peer; ask the operator to relaunch Coop with '--peer $peer'"
+				die "peer not in this run's credential scope: $peer; ask the operator to relaunch co:op with '--peer $peer'"
 			fi
 		;;
 	esac
@@ -390,7 +390,7 @@ total=$#
 [ "$total" -gt 0 ] || die "consult role $name has no target with mounted credentials"
 
 # Serialize one target's complete continuation transaction. Each admitted fallback can consume one
-# provider timeout plus its termination grace. Coop's image provides flock, whose kernel-held lock
+# provider timeout plus its termination grace. co:op's image provides flock, whose kernel-held lock
 # is released even after SIGKILL/OOM. The mkdir fallback keeps custom images usable, but an unclean
 # kill there fails closed until its private lock directory is removed.
 # Derived from the per-attempt bound, so an unlimited consult waits for the lock indefinitely too:

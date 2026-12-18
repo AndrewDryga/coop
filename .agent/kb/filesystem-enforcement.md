@@ -3,7 +3,7 @@ name: filesystem-enforcement
 description: APFS (Mac) and ext4/xfs (Linux) Docker admissions enforce secret objects and Unicode path rules with packaged BPF hooks, guarded execution and durable cleanup custody; systemd slices under Docker's systemd cgroup driver
 subsystem: box
 sources: [internal/box/apple_services.go, internal/box/apple_admission.go, internal/box/service_observation.go, internal/cli/tempreap.go, internal/cli/net_approve.go, internal/box/caseapproval.go, internal/box/run.go, internal/box/filesystem.go, internal/box/filesystem_controller.go, internal/fsfilter/controller.go, internal/fsfilter/assets/shared.h, cmd/coop-fs/controller_linux.go, internal/box/filesystem_controller_live_test.go, internal/box/filesystem_diagnostics.go, internal/box/filesystem_snapshot.go, internal/box/mounts.go, internal/box/launch_sections.go, internal/box/filesystem_walk.go, internal/box/filesystem_execution.go, internal/box/filesystem_services.go, internal/box/filesystem_recover.go, internal/box/filesystem_probe.go, internal/box/hidden_files.go, internal/fsfilter/policy.go, internal/fsfilter/unicode.go, internal/fsfilter/protocol.go, internal/fsfilter/assets/filter.c, internal/fsfilter/assets/loader.c, internal/fsimage/image.go, internal/fsimage/Dockerfile, cmd/coop-fs/main_linux.go, cmd/coop-fs/admit_linux.go, internal/cli/doctor.go, internal/box/filesystem_live_test.go, internal/box/filesystem_partial_live_test.go, internal/box/filesystem_preload_live_test.go, internal/box/filesystem_normalizer_live_test.go, internal/box/testdata/filesystem_normalizer_fixture.c, internal/box/testdata/filesystem_late_modes.py, internal/box/testdata/filesystem_late_links.py, internal/runtime/docker_image.go, internal/runtime/docker_lifecycle.go, internal/runtime/docker_execution.go, internal/box/filesystem_cgroups.go, internal/box/filesystem_profile_linux.go, internal/systemdbus/systemdbus.go, cmd/coop-fs/slices_linux.go, internal/runtime/selinux.go, internal/box/filesystem_apparmor.go, internal/fsfilter/apparmor.go, cmd/coop-fs/apparmor_linux.go, internal/cli/setup_cmd.go]
-updated: 2026-12-15
+updated: 2026-12-18
 ---
 
 ## Selection and policy
@@ -42,12 +42,12 @@ does not limit what the helper can do through systemd; it adds Docker's default 
 controller's record (Docker refuses if it was unloaded, rather than run unconfined). Retiring an
 older profile version with `.remove` leaves helpers running under it unconfined until they end.
 The profile is used only when the daemon reports name=apparmor (the check reads this kernel).
-On SELinux hosts (2026-11-08) every container Coop creates runs with `label=disable`
+On SELinux hosts (2026-11-08) every container co:op creates runs with `label=disable`
 (`runtime.withSELinuxLabel` at the run/create choke points, and kernel-guarded Compose services via
 `security_opt`), detected from the host's `/sys/fs/selinux` so no extra Docker call is made; without
 it a box could not read the project at all. The host also checks the kernel BTF for every filter hook
 (`filesystemKernelReady`): RHEL 10's 6.12 lacks `inode_file_setattr`/`inode_file_getattr` and keeps
-mounts. Doctor's throwaway projects live in `<state>/coop-doctor`, beside Coop's state (never inside,
+mounts. Doctor's throwaway projects live in `<state>/coop-doctor`, beside co:op's state (never inside,
 which no box may mount), because `/tmp` is tmpfs on Fedora. On native Linux the image layers share
 the project's disk, so a dead owner denies the box's own programs too (fail closed). ext4 and xfs
 reuse inode numbers (APFS does not), which the (ino, dev) object keys could confuse; the owner keeps
@@ -70,7 +70,7 @@ If mount preparation also fails, `FilesystemFallbackError` retains the bounded b
 reason beside that refusal. The CLI preserves the mount remedy; joined cleanup failures use the
 complete generic error instead. Successful fallback stays quiet, and `FilesystemReport` still
 reports the selected backend to diagnostics.
-The helper image builds solely from sources embedded in the Coop binary; its compiler/libraries
+The helper image builds solely from sources embedded in the co:op binary; its compiler/libraries
 stay inside Docker. `make filesystem-sources-check` detects stale embedded sources.
 A failed helper build reports the failed step's own lines from its private log before cleanup
 deletes that log (`filesystemBuildDetail`). The log's end cannot be used: BuildKit's footer repeats
@@ -170,7 +170,7 @@ in-place writes through the mapping (no hook runs on a page fault; owner decisio
 (owner decision 2026-12-11): a box `chmod 644` turned a late 0600 host key 0644 on the Mac host
 (reproduced live). Sizes, times and the suid clearing on write (notify_change turns ATTR_KILL_SUID
 into a narrower ATTR_MODE before the hook; a guard that refused every ATTR_MODE failed that write
-live) still pass. The comparison assumes no idmapped mount; Coop refuses userns daemons and Docker
+live) still pass. The comparison assumes no idmapped mount; co:op refuses userns daemons and Docker
 binds are not idmapped. The loader refuses a kernel whose third `inode_setattr` argument is not a
 `struct iattr`. Measured (`TestFilesystemLateSecretModesRuntime`, rsync in a test image that adds it
 to coop-box): `install -m 644`, `cp -p` and `rsync --inplace` create 0600, then widen with chmod,
@@ -193,7 +193,7 @@ because the box can swap a folder for a link (rename it, then `ln -s`) to a host
 is no root: every `Kind: Bind` mount is a root, but the agent's native home, MCP, skill and Git
 config mounts are passed as plain `-v`/`--mount` and the name check never runs there (`walk_step`
 reaches the top with no ROOT label and allows). An absolute target is refused for the same reason.
-`..` stays inside the project or reaches its ancestors, which no mount covers; a file Coop or the
+`..` stays inside the project or reaches its ancestors, which no mount covers; a file co:op or the
 user mounts from an ancestor folder under a secret name is one gap, the open gaps below are the
 others. `secret_target` reads ctx[2]
 (a kernel string; `pointer_to` in loader.c accepts the `char` base type) into `s->name`, moves the
@@ -225,7 +225,7 @@ flags a non-ASCII name that `secretname.Hidden(fsfilter.NormalizeName(name, prof
 (`foldedSecretName`), as `name_key` does in the kernel; that hides such files and folders from the
 start, has links under them judged, and lets the APFS fast `revalidate` refuse one made in the
 window before the workload starts. Before 2026-12-11 such a link (made by an
-earlier box under mount-only protection, or by an older Coop) was never checked, and
+earlier box under mount-only protection, or by an older co:op) was never checked, and
 `.env -> notes.txt` sent the host's later `.env` into a readable notes.txt (reproduced live).
 
 Open gaps (task 2026-12-11-stop-a-box-from-swapping-a-project-folder-for-a). The owner accepted
@@ -513,13 +513,13 @@ Each function needs its own fault setting or the test loader fails to compile.
   the box's `-owner` container kept running until the next launch swept it. `Run` now listens
   from before the admission that starts the owner, keeps listening when the box is a
   filesystem-protected one, and hands the signals back for a plain `--rm` box, which has no
-  teardown of Coop's own (measured: that box goes by itself within a second). Proof:
+  teardown of co:op's own (measured: that box goes by itself within a second). Proof:
   `TestFilesystemBoxRunStopsOnAHostSignalRuntime` on real Docker, and the probe in task
   2026-11-27-stopping-a-terminal-box-with-sigterm-can-leave-i.
 - 2026-11-17 — `inode_rename` never passes BLIND: a rename onto a late secret name is refused, closing the map-then-rename read (audit FT-1). Not yet proven on a live kernel; `TestFilesystemLateSecretsRuntime` carries the check.
 - 2026-11-08 — Unix socket peers get the file rules (a security review reached a socket under a hidden folder from an offline box); `TestFilesystemHiddenSocketsRuntime` fails against the old filter and passes with the hooks.
 - 2026-11-08 — `coop setup apparmor`: helper profile, record-matched controller reuse; 21 live tests under the profile and a reboot check on Ubuntu 24.04.
-- 2026-11-08 — SELinux hosts (label=disable on Coop's containers), kernel hook precheck, doctor fixtures on the home disk; live tests pass on Fedora CoreOS 44 (SELinux enforcing, xfs, kernel 7.2): non-service tests in one run, the five service tests in a rerun after the compose label fix.
+- 2026-11-08 — SELinux hosts (label=disable on co:op's containers), kernel hook precheck, doctor fixtures on the home disk; live tests pass on Fedora CoreOS 44 (SELinux enforcing, xfs, kernel 7.2): non-service tests in one run, the five service tests in a rerun after the compose label fix.
 - 2026-11-07 — native Linux: ext4/xfs candidates, casefold probe, BPF LSM check, systemd-slice cgroups through D-Bus, kernel 7.0 verifier fixes, slice-aware descendant checks; live suite adapted to non-folding volumes and owner-death whole-disk denial; all 20 live tests and the late-secret acceptance pass on Ubuntu 24.04 (kernel 7.0, Docker 29, systemd driver).
 - 2026-11-07 — every `coop acp` close warned "could not remove this editor session's services ...
   filesystem controller custody retained at ...: Docker daemon observation failed". The cause was a

@@ -796,7 +796,7 @@ func TestFilesystemBoxRunNamesItsStopRuntime(t *testing.T) {
 			if code != 3 || runErr != nil {
 				t.Fatalf("run code %d: %v\n%s\n%s", code, runErr, narration, output.String())
 			}
-			if want := "\nStarting sh · setup took 0s\n\nStopping sh · ran for 0s\n\nThe Coop box has stopped: main process exited with status 3.\n"; !strings.HasSuffix(narration, want) {
+			if want := "\nStarting sh · setup took 0s\n\nStopping sh · ran for 0s\n\nThe co:op box has stopped: main process exited with status 3.\n"; !strings.HasSuffix(narration, want) {
 				t.Fatalf("the run narrated %q, want it to end with %q", narration, want)
 			}
 		})
@@ -904,7 +904,7 @@ func TestFilesystemBoxRunStopsOnAHostSignalRuntime(t *testing.T) {
 			if code != 128+int(test.signal) {
 				t.Errorf("run code %d (%v), want %d, the status of a command that signal ended\n%s", code, runErr, 128+int(test.signal), narration)
 			}
-			if want := "\nStopping sleep · ran for 0s\n\nThe Coop box has stopped: " + test.reason + ".\n"; !strings.HasSuffix(narration, want) {
+			if want := "\nStopping sleep · ran for 0s\n\nThe co:op box has stopped: " + test.reason + ".\n"; !strings.HasSuffix(narration, want) {
 				t.Errorf("the run narrated %q, want it to end with %q", narration, want)
 			}
 			if left := containers(); len(left) != 0 {

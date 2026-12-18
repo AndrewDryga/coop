@@ -516,11 +516,11 @@ func CheckDecisionRequest(d Decision) error {
 	for i, option := range d.Options {
 		// Only another option's letter is a misplaced label: "CI: run it there" is plain text.
 		if own, _, ok := optionLabel(option); ok && own != letters[i] && slices.Contains(letters, own) {
-			return fmt.Errorf("option %d starts with the label %s, but Coop letters the options in order and this one is %s — drop the label or reorder the options", i+1, own, letters[i])
+			return fmt.Errorf("option %d starts with the label %s, but co:op letters the options in order and this one is %s — drop the label or reorder the options", i+1, own, letters[i])
 		}
 	}
 	if recommendedOption(d.Recommendation, letters) == "" {
-		return fmt.Errorf("the recommendation must start with the letter of the option it chooses (%s), then why, as in %q — Coop letters the options in order", lettersToChooseFrom(letters), letters[0]+". <why>")
+		return fmt.Errorf("the recommendation must start with the letter of the option it chooses (%s), then why, as in %q — co:op letters the options in order", lettersToChooseFrom(letters), letters[0]+". <why>")
 	}
 	return nil
 }

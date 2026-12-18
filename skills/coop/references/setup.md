@@ -1,13 +1,13 @@
-# Prepare a project for Coop
+# Prepare a project for co:op
 
-Coop runs coding agents and commands in a container called a box. A direct
+co:op runs coding agents and commands in a container called a box. A direct
 run can edit the mounted checkout. A fork starts from committed files in a
 separate checkout. Setup prepares instructions, skills, task queues, Git checks
 and sandbox settings. The proposal should explain what else the app needs.
 
 **First deliver a proposal and stop.** Work on the host in the requested folder.
 If `COOP_BOX=1`, ask the host operator to run the preview and stop. Use the
-supplied Coop executable, or the installed `coop` if none was supplied.
+supplied co:op executable, or the installed `coop` if none was supplied.
 If it is missing or lacks preview support, report that. Never fall back to
 plain `coop init`.
 
@@ -22,7 +22,7 @@ sensitive file contents. Capture the JSON in memory and redact before display.
 ## 1. Map the project
 
 Read the repository instructions, README, CI, version pins, manifests, locks,
-Dockerfiles, Compose definitions and existing Coop files. Cite paths and line
+Dockerfiles, Compose definitions and existing co:op files. Cite paths and line
 numbers for your conclusions. Distinguish declared requirements from guesses.
 
 - **Build and test.** Identify working directories, tool versions, install,
@@ -38,7 +38,7 @@ numbers for your conclusions. Distinguish declared requirements from guesses.
   internal port, readiness check, storage and required variable names.
   Separate local development, tests and CI from production.
 
-## 2. Translate the evidence into Coop settings
+## 2. Translate the evidence into co:op settings
 
 `.agent/project.yaml` is committed configuration. The box toolchain belongs
 in `.agent/Dockerfile` or the configured `box.dockerfile`. Check whether the
@@ -61,14 +61,14 @@ Direct runs can reuse development data. Loops and editor sessions get their
 own stacks. For the app itself set `command` and `ports` under the top-level
 `serve` key in `.agent/project.yaml`. `coop up` starts services.
 `coop up --serve` also runs the app command.
-Use `uses` for a dev server provided by another Coop project.
+Use `uses` for a dev server provided by another co:op project.
 
-**Secrets.** Coop hides common secret files such as `.env` and private keys.
+**Secrets.** co:op hides common secret files such as `.env` and private keys.
 Use `.coopignore` for additional paths. Git ignore rules alone do not hide
 files from the box. Only nonsecret literals belong in `box.env` or Compose
 `environment`. For an API token, check whether the app sends it in an HTTPS
 header. With `coop secrets add` on the host and approved `box.secrets` rules,
-the app sees a placeholder. Coop substitutes the real token in headers only
+the app sees a placeholder. co:op substitutes the real token in headers only
 for matching methods and URLs. Flag anything that needs a raw value or
 service access to a hidden file as a separate decision. Never ask for the
 value or copy it into setup.
@@ -95,7 +95,7 @@ is approved. Call out SSH, MCP, real-file grants and unknown hosts separately.
 
 ## 3. Preview without changing the project
 
-Run the following preview in the requested folder. Coop computes the
+Run the following preview in the requested folder. co:op computes the
 proposed changes on a temporary copy. Options shown here are starting
 choices. They do not authorize an apply.
 

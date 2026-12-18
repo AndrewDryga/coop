@@ -286,13 +286,13 @@ func (e *ServiceLaunchBusy) Error() string {
 func (e *ServiceLaunchBusy) Say() (title string, details []string) {
 	switch len(e.Boxes) {
 	case 0:
-		return "Waiting for another Coop command in this project", []string{"Coop goes on by itself once it finishes."}
+		return "Waiting for another co:op command in this project", []string{"co:op goes on by itself once it finishes."}
 	case 1:
 		return "Waiting for another box in this project", []string{"Running now: " + e.Boxes[0] + ".",
-			"Coop goes on by itself once it stops. Close it to go on sooner."}
+			"co:op goes on by itself once it stops. Close it to go on sooner."}
 	}
 	return "Waiting for other boxes in this project", []string{"Running now: " + strings.Join(e.Boxes, ", ") + ".",
-		"Coop goes on by itself once they stop. Close them to go on sooner."}
+		"co:op goes on by itself once they stop. Close them to go on sooner."}
 }
 
 // serviceLaunchHolders says who keeps a launch out of repo's lock, or out of its project lock (project),

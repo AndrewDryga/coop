@@ -82,7 +82,7 @@ func TestLoadNamesAnUnreadableCoopignoreOnTheWay(t *testing.T) {
 			_, err := Load(repo, "", "unsafe")
 			file := filepath.ToSlash(filepath.Join(Dir, tc.policyDir, ".coopignore"))
 			for _, want := range []string{
-				"Coop cannot tell what " + file + " hides, because it is a folder.",
+				"co:op cannot tell what " + file + " hides, because it is a folder.",
 				"Remove " + file + " if you did not create it",
 			} {
 				if err == nil || !strings.Contains(err.Error(), want) {

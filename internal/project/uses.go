@@ -93,7 +93,7 @@ func ParseValue(value string) ([]TemplatePart, error) {
 		return nil, fmt.Errorf("must be one line of 1 to %d bytes", maxValueBytes)
 	}
 	if strings.Contains(value, "$") {
-		return nil, fmt.Errorf("must not contain $: Coop expands no variables here")
+		return nil, fmt.Errorf("must not contain $: co:op expands no variables here")
 	}
 	if valueName.MatchString(value) || portRef.MatchString(value) {
 		return []TemplatePart{{Name: value}}, nil

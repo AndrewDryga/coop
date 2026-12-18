@@ -3,7 +3,7 @@ name: shell-completion-current-word
 description: Shell completion replaces the current word, and Bash 3.2 needs IFS kept away from the COMP_WORDS slice
 subsystem: cli
 sources: [internal/cli/completion.go, internal/cli/completion_test.go, internal/cli/profiles.go, internal/box/profiles.go, internal/cli/approved_runtime_output_test.go, internal/cli/testdata/approved/75-completion-bash.txt, internal/cli/testdata/approved/75-completion-zsh.txt]
-updated: 2026-12-15
+updated: 2026-12-18
 ---
 
 `coop __complete` receives every word after `coop` through the word being edited, including an
@@ -44,7 +44,7 @@ The two scripts call different hidden commands. Bash calls `coop __complete`, wh
 candidates. Zsh calls `coop __complete-zsh`, which follows a titled task or backlog id with a tab
 and the line zsh lists for it (`<id>  -- <title>`); control characters in a title become spaces
 so a title cannot split the line protocol. A tab, not a colon, separates the two parts because
-target candidates such as `claude:opus` already contain colons. Coop has already matched the
+target candidates such as `claude:opus` already contain colons. co:op has already matched the
 word, including by any part of a task id, so the zsh script passes `compadd -U` to stop zsh from
 filtering by prefix again. When several part matches share less than the typed word, it empties
 `compstate[insert]`, but only when it is `unambiguous` or `automenu-unambiguous`: otherwise zsh

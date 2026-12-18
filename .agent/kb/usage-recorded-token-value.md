@@ -3,7 +3,7 @@ name: usage-recorded-token-value
 description: Usage reports native quota and recorded token value independently; historical account ambiguity and missing tariffs stay explicit
 subsystem: usage
 sources: [internal/agent/usage.go, internal/agent/usage_report.go, internal/agent/claude.go, internal/agent/codex.go, internal/agent/antigravity.go, internal/agent/antigravity_usage.go, internal/agent/grok.go, internal/box/usage.go, internal/box/native_selection.go, internal/box/run.go, internal/cli/usage.go, internal/cli/usage_reports.go, internal/session/usage.go]
-updated: 2026-12-05
+updated: 2026-12-18
 ---
 
 `coop usage [<provider>[@credential]]` never starts a model run. Local recorded value is not billing;
@@ -23,7 +23,7 @@ parent/child aggregates have different identity and token inclusion semantics. G
 is included only when its parent accounting is demonstrably absent; all Grok history remains
 partial. Unknown model, cache TTL or long-context tariff inputs stay unpriced.
 
-Provider quota is account-wide; the dollar estimate is not. The CLI reads Coop-managed credential
+Provider quota is account-wide; the dollar estimate is not. The CLI reads co:op-managed credential
 roots, session-private ACP roots and adapter-declared native host homes (default plus supported
 override). Antigravity has no override, only `~/.gemini`; the others select the provider root.
 Web/mobile usage and other machines remain outside local coverage. Native records

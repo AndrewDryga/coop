@@ -315,7 +315,7 @@ func recoverNetworkRun(ctx context.Context, evidence *networkstate.Evidence, rec
 	// still runs, and that coop's own seal would then fail. Such a run is its own host's to recover.
 	if !supervisorRecordedHere(record.Supervisor) {
 		out.Live, out.Elsewhere = true, true
-		out.Skipped = "it was started on another computer or container, and only the Coop there can tell whether it is still running"
+		out.Skipped = "it was started on another computer or container, and only the co:op there can tell whether it is still running"
 		return out
 	}
 	if !processidentity.Inspect(record.Supervisor.PID, record.Supervisor.StartToken).ProvesGone() {
@@ -518,7 +518,7 @@ func recoverResource(ctx context.Context, evidence *networkstate.Evidence, docke
 	record networkstate.Execution, resource networkstate.Resource, now time.Time) (networkstate.Execution, string, error) {
 	ref := networkResourceRef(record, resource.Role)
 	if ref.Name == "" {
-		return record, resourcePending, errors.New("this run names no such container or volume, so coop will not remove anything by guess")
+		return record, resourcePending, errors.New("this run names no such container or volume, so co:op will not remove anything by guess")
 	}
 	present := false
 	var err error

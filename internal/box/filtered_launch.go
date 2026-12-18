@@ -685,7 +685,7 @@ func (f *filteredExecution) watch(ctx context.Context, cancel context.CancelFunc
 // line names the run's record, which says why the gateway stopped (the guard's own stop reason, such
 // as a proxy readiness check that kept timing out); the failed probe follows on the next line.
 func gatewayLivenessLost(failed int, run string, err error) error {
-	return fmt.Errorf("the network gateway failed %d liveness checks in a row, so Coop ended the attempt; coop net inspect %s shows why.\n%w",
+	return fmt.Errorf("the network gateway failed %d liveness checks in a row, so co:op ended the attempt; coop net inspect %s shows why.\n%w",
 		failed, networkreport.ShortID(run), err)
 }
 

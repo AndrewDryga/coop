@@ -151,7 +151,7 @@ func retiredRepoSetting(argv []string) error {
 		}
 		command += " " + word
 	}
-	return ui.CommandFailed("COOP_REPO is no longer read", "Coop works on the project of the folder it runs from.",
+	return ui.CommandFailed("COOP_REPO is no longer read", "co:op works on the project of the folder it runs from.",
 		[2]string{"Run coop from the project folder:", strings.Join(append(steps, command), " && ")})
 }
 
@@ -520,16 +520,16 @@ func uncoveredSpellingsBlock(paths []string, who, one string) (headline, reason,
 	for i, path := range paths {
 		names[i] = ui.SafeInline(path)
 	}
-	headline = "Coop cannot hide " + names[0] + " from " + who
+	headline = "co:op cannot hide " + names[0] + " from " + who
 	if len(names) > 1 {
-		headline = fmt.Sprintf("Coop cannot hide %d files from %s", len(names), who)
+		headline = fmt.Sprintf("co:op cannot hide %d files from %s", len(names), who)
 	}
 	listed := strings.Join(names, ", ")
 	if len(names) > 3 {
 		listed = strings.Join(names[:3], ", ") + fmt.Sprintf(" and %d more files", len(names)-3)
 	}
 	reason = "This disk ignores letter case, so " + one + " could open " + listed +
-		" under another spelling and read the real file. Coop covers every spelling of a hidden name only for names of up to 11 letters, and only so many in one launch."
+		" under another spelling and read the real file. co:op covers every spelling of a hidden name only for names of up to 11 letters, and only so many in one launch."
 	fix = "Run 'coop approve --case-exposure' to review and remember access to these files with mount protection, or move them into a hidden folder. COOP_ALLOW_CASE_EXPOSED_SECRETS=1 accepts exposure for one run."
 	for _, path := range paths {
 		if box.IsCoopignoreName(filepath.Base(path)) {

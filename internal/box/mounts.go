@@ -127,7 +127,7 @@ func walkMounts(repo, workdir string, expandSpellings bool, remember func([]Moun
 			// secret in it hidden. ResolveRepo follows a linked override; one still a link here
 			// is one it could not follow.
 			if !d.IsDir() {
-				return fmt.Errorf("the repository %s is a link or a file, not a folder, so Coop cannot hide the secrets in it: "+
+				return fmt.Errorf("the repository %s is a link or a file, not a folder, so co:op cannot hide the secrets in it: "+
 					"run coop in the project folder itself", repo)
 			}
 			return nil // never shadow the repo root itself

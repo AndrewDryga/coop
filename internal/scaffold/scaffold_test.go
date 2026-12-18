@@ -56,7 +56,7 @@ func TestAsdfDockerfileInheritsTheQualifiedClients(t *testing.T) {
 	}
 	body := dockerfileInstructions(got)
 	if !strings.Contains(body, "ARG COOP_BASE_IMAGE=coop-box\nFROM ${COOP_BASE_IMAGE}\n") {
-		t.Errorf("the asdf box does not build on Coop's box:\n%s", body)
+		t.Errorf("the asdf box does not build on co:op's box:\n%s", body)
 	}
 	for _, own := range []string{"npm install", "@latest", "nodesource", "install.sh", "FROM debian"} {
 		if strings.Contains(body, own) {
@@ -598,7 +598,7 @@ func TestInitSkillsSource(t *testing.T) {
 			t.Fatalf("existing Claude skill changed: %v\n%s", err, got)
 		}
 		if _, err := os.Stat(filepath.Join(repo, ".claude", "skills", "spec")); !os.IsNotExist(err) {
-			t.Errorf("init seeded Coop templates into project-owned Claude skills: %v", err)
+			t.Errorf("init seeded co:op templates into project-owned Claude skills: %v", err)
 		}
 		// The first task needs the same guide without seeding the adopted skill source.
 		guide := ".agent/kb/coop-setup.md"
@@ -1348,7 +1348,7 @@ func TestDetectSubprojectsFailsFastOnASwappedFolder(t *testing.T) {
 					}
 				}
 				subs, err := DetectSubprojects(repo)
-				if want := "the folder infra changed while coop was opening it"; err == nil || err.Error() != want {
+				if want := "the folder infra changed while co:op was opening it"; err == nil || err.Error() != want {
 					t.Fatalf("walk with infra swapped for %s = %v, %v; want %q", swap, subs, err, want)
 				}
 			})

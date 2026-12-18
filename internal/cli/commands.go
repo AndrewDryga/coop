@@ -371,7 +371,7 @@ func refuseRemovedExposureFlags(command string, args []string, offers launchOffe
 				advice = append(advice, "For isolation, work in a fork: coop fork <name> <target>.")
 			}
 		case "--bare":
-			advice = append(advice, "There is no replacement: coop always mounts the project.")
+			advice = append(advice, "There is no replacement: co:op always mounts the project.")
 			if offers.agentArgs {
 				advice = append(advice, "For Claude Code's own minimal mode, put --bare after --: "+command+" -- --bare",
 					"That runs a normal writable box.")
@@ -725,7 +725,7 @@ func (a *app) refuseSessionWithoutTerminal(command, help, agent string, args []s
 func sessionNeedsTerminal(command, agentName string, rows ...[2]string) *ui.UsageError {
 	return &ui.UsageError{
 		Headline: fmt.Sprintf("%q needs a terminal", command),
-		Cause:    "It opens " + agentName + "'s interactive session, and this input is not a terminal.\nCoop does not pass piped input to an agent.",
+		Cause:    "It opens " + agentName + "'s interactive session, and this input is not a terminal.\nco:op does not pass piped input to an agent.",
 		Rows:     rows,
 	}
 }
@@ -974,7 +974,7 @@ func (a *app) loginStartingNotice(tool string) string {
 func loginResult(tool, profile string, ready, madeDefault bool) {
 	title := titleName(tool)
 	if !ready {
-		warnRows(fmt.Sprintf("%s exited, but Coop could not confirm sign-in", title),
+		warnRows(fmt.Sprintf("%s exited, but co:op could not confirm sign-in", title),
 			[2]string{"Accounts:", "coop credentials " + tool})
 		return
 	}

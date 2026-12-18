@@ -3,10 +3,10 @@ name: identity-fences-compare-the-inode
 description: inode and timestamp reuse is real; durable fork and network roots use private hardlink anchors, while tasks and destructive plans combine logical identity, semantic checks and live pins
 subsystem: security
 sources: [internal/fsidentity/anchor.go, internal/fsidentity/link_unix.go, internal/forkspace/generation.go, internal/networkstate/project_anchor.go, internal/networkstate/authority.go, internal/box/serviceanchor.go, internal/box/authority_mounts.go, internal/tasks/identity.go, internal/tasks/completion.go, internal/sessionsvc/workspace.go, internal/sessionsvc/service.go, internal/device_fence_test.go, internal/box/filesystem_snapshot.go, internal/box/filesystem_walk.go, internal/box/filesystem_probe.go, internal/box/hidden_files.go]
-updated: 2026-11-17
+updated: 2026-12-18
 ---
 
-Coop often needs to answer “is this still the object I authorized?” Linux overlayfs disproved the
+co:op often needs to answer “is this still the object I authorized?” Linux overlayfs disproved the
 old shortcut: in Cloud Shell, deleting and immediately recreating a directory reused its device,
 inode, birth time, ctime, mtime, mount ID and link count. Neither another allocator field nor a
 newer timestamp is durable identity.
@@ -15,7 +15,7 @@ Use the boundary's real authority instead of one universal tuple:
 
 - **Fork generations, project network approvals, and service-file grants survive process restarts and authorize future
   sandbox access.** They use `fsidentity.Binding`: a `0600` marker inside the protected root is a
-  hard link to a randomly named file in Coop's owner-private state. Validation opens both names
+  hard link to a randomly named file in co:op's owner-private state. Validation opens both names
   without following links and requires the expected body, owner, mode, exactly two links and
   `os.SameFile`. The private link keeps that file inode allocated; copying the marker bytes cannot
   recreate the link. A missing, replaced or third-linked marker fails closed.
@@ -49,7 +49,7 @@ allowlist.
 Marker and private anchor must be on one filesystem with hardlink support. Failure is actionable
 and has no timestamp fallback. The markers are exact Git exclusions, but a manual `git clean -x`
 can still remove them: network access then needs a fresh `coop approve`; a damaged fork remains
-non-authoritative and may need deliberate removal. Coop's own checkpoint restore preserves the fork
+non-authoritative and may need deliberate removal. co:op's own checkpoint restore preserves the fork
 marker.
 
 Publication ordering is part of the identity contract. `fsidentity.Create` writes and syncs the
@@ -63,7 +63,7 @@ authority before deleting the workspace, and accept only exact prefix-completed 
 
 Migration is explicit. Allocator-based network approvals are refused by version on every read
 (`networkstate` `approval`); they never grant. A v1/v2 fork generation record (inode, and inode plus birth time) is
-refused by name on every read and left as it is: the fork is neither unbound nor free, and Coop
+refused by name on every read and left as it is: the fork is neither unbound nor free, and co:op
 v12.1.0 anchored it when the stopped fork next started, after verifying the branch and absolute
 canonical origin and refusing a repository-controlled `commondir` redirect. Ordinary forks require
 no reservation; a version 1 reservation keeps its fork name blocked and every reservation read
@@ -78,7 +78,7 @@ written; a load re-anchors the files recorded on that device to the root's live 
 cannot show a moved secret. A file recorded on another filesystem mounted inside keeps its own device:
 matching by inode alone could hide an unrelated file there.
 `TestIdentityFencesNeverCompareTheDevice` guards that rule. This design does not claim protection
-from a malicious process already running as the host user: that actor can alter Coop's owner-private
+from a malicious process already running as the host user: that actor can alter co:op's owner-private
 records directly. The relevant attacker is repository/model code confined to the box.
 
 ## Changelog

@@ -167,7 +167,7 @@ func TestDelegateHarnessScrubsAmbientCoopEnvironment(t *testing.T) {
 		}
 	}
 	if len(values["COOP_AMBIENT_ONLY"]) != 0 {
-		t.Fatalf("ambient-only Coop variable survived: %v", values["COOP_AMBIENT_ONLY"])
+		t.Fatalf("ambient-only co:op variable survived: %v", values["COOP_AMBIENT_ONLY"])
 	}
 	if got := values["COOP_DELEGATE_FAST_CONTRACT"]; len(got) != 1 || got[0] == "/nonexistent" {
 		t.Fatalf("delegate contract env = %v, want one harness-owned path", got)

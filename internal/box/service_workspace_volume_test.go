@@ -152,7 +152,7 @@ func TestValidateComposeRefusesTheWorkspaceVolumeName(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			repo, file := writeCompose(t, body)
-			if _, err := readValidatedCompose(file, repo, false); err == nil || !strings.Contains(err.Error(), "Coop's own") {
+			if _, err := readValidatedCompose(file, repo, false); err == nil || !strings.Contains(err.Error(), "co:op's own") {
 				t.Fatalf("err = %v; want the reserved name refused", err)
 			}
 		})

@@ -4,13 +4,13 @@ description: "a structured-output schema is durable execution control, validated
 scope: architecture
 sources: [internal/session/output_contract.go, internal/session/store.go, internal/session/operation_result.go, internal/sessionsvc/acp.go, internal/sessionsvc/service.go, internal/sessionsvc/http.go, docs/session-api.md]
 check: "go test ./internal/sessionsvc -run 'TestStructuredResponsesDoNotRequireRedundantModelToolValidation|TestPublicTurnHidesItsCandidateAfterValidation|TestInvalidStructuredResultIsRepairedBeforeTheTurnCompletes|TestRepeatedInvalidStructuredResultNeverCompletes|TestSchemaValidSemanticResultWaitsForCallerAcceptance|TestRejectedSemanticResultRepromptsTheSameNativeTurn|TestSchemaRepairDoesNotSpendASemanticCandidateAttempt|TestSessionTurnRunnerPublishesSemanticCandidateWhenCleanupFails|TestSessionServiceStartupReapsAwaitingValidationRuntimeWithoutChangingCandidate|TestSessionServiceCandidateDecisionsReapRuntimeBeforeTransition|TestSessionServiceAwaitingCancelRequiresFreshKeyAfterCleanupFailure|TestSessionServiceDoesNotRestartRejectedCandidateWhenRuntimeReapFails'"
-updated: 2026-12-04
+updated: 2026-12-18
 ---
 
 # Enforce structured output at the runtime completion boundary
 
 Persist the caller's exact JSON Schema on the turn, show it to the model, validate the final bytes
-inside Coop, and retry a rejected candidate in the same native session. When the caller owns
+inside co:op, and retry a rejected candidate in the same native session. When the caller owns
 semantic rules over frozen external state, keep a schema-valid result unpublished until the caller
 accepts its exact digest. Never mark an invalid or unaccepted candidate complete or rely on a prompt
 saying that the model should validate itself.
@@ -25,13 +25,13 @@ schema-error preview is for schema repair. Semantic repairs keep the logical tur
 timestamp. Per-attempt start events remain the detailed timeline, never reclassify execution as queue wait.
 
 **Why:** Responder gave models its result schema and asked them to self-check, but malformed JSON
-still completed in Coop and consumed Responder correction rounds. The operator's correction was:
-"Model should ALWAYS validate output" and "Coop can validate and retry too, not letting model to
+still completed in co:op and consumed Responder correction rounds. The operator's correction was:
+"Model should ALWAYS validate output" and "co:op can validate and retry too, not letting model to
 finish its turn unless it's valid."
 
 **How to apply:** A structured caller submits a bounded `output_contract` with the exact schema
 bytes and SHA-256 digest. Admission compiles it, the turn persists it, and the ACP runner checks it
-before `CompleteTurn`. With `require_semantic_validation`, Coop stages an `awaiting_validation`
+before `CompleteTurn`. With `require_semantic_validation`, co:op stages an `awaiting_validation`
 candidate, exposes its digest, and accepts or rejects only that digest through an idempotent
 operation. Rejections are visible as events and resume the same logical/native turn. Semantic
 review permits three schema-valid candidates; each semantic round has its own three-response schema

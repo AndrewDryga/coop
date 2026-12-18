@@ -1,12 +1,12 @@
 ---
 name: test-state-isolation
-description: every test binary that can reach Coop's per-user state calls teststate.Isolate in TestMain; Coop refuses the real roots in a test binary, children inherit the folder, and live suites opt back into the real config and network state; the cli unit tests run with failing stubs for the host provider CLIs and runtimes
+description: every test binary that can reach co:op's per-user state calls teststate.Isolate in TestMain; co:op refuses the real roots in a test binary, children inherit the folder, and live suites opt back into the real config and network state; the cli unit tests run with failing stubs for the host provider CLIs and runtimes
 subsystem: development
 sources: [internal/box/staleness.go, internal/box/toolchain_image_test.go, internal/testutil/teststate/teststate.go, internal/forkspace/execution.go, internal/forkspace/service_lock_sweep.go, internal/cli/tempreap.go, internal/forkspace/gitview.go, internal/tasks/lease.go, internal/config/config.go, internal/config/runfiles.go, internal/box/network_admission.go, internal/box/serviceapproval.go, internal/cli/eval_cmd.go, internal/cli/session_cmd.go, internal/acpproxy/trace.go, internal/cli/provider_live_e2e_test.go, internal/testutil/liveprovider/contract.go, internal/box/reap.go, internal/cli/main_test.go, internal/cli/hostclis_test.go, internal/sessionsvc/main_test.go, internal/sessionsvc/acp.go, internal/box/isolated_mounts_test.go, internal/box/mounts_test.go]
-updated: 2026-11-27
+updated: 2026-12-18
 ---
 
-Coop's per-user state lives under the home folder: the execution registry with its
+co:op's per-user state lives under the home folder: the execution registry with its
 service-launch locks, the trusted git views, the task leases, the network authority, eval results
 and sessions under `~/.local/state/coop`, and the config root with its private runfiles under
 `~/.config/coop`. Test binaries that reached them wrote the developer's real folders: 57,925
@@ -23,7 +23,7 @@ tests return. The test binaries that link forkspace, config or tasks have the on
 `TestMain` (cli and acpproxy wrap their fixture-binary setup in it; `teststate.Dir()` holds cli's
 binary cache). The helper repeats the variable names because forkspace's and tasks' own tests call
 it, and it stays a leaf even in its own tests: the local check scopes count test imports, so one
-Coop import there made every caller a reverse consumer of tasks, agent and runtime.
+co:op import there made every caller a reverse consumer of tasks, agent and runtime.
 
 **The guard is the refusal.** In a binary whose name ends in `.test`, `executionRegistryRoot`
 (registry and service locks), `gitViewRoot` (no more per-process temp root) and
@@ -49,13 +49,13 @@ the inherited environment keeps every root (lease helpers rely on sharing one re
 with a clean environment gets its own folder, which leaks if the child is killed. The session
 service strips every `COOP_` variable but `COOP_TEST_SESSION_*` from its provider child, so
 sessionsvc's `TestMain` runs that helper (`COOP_TEST_SESSION_CHILD=1`) without a folder; it touches
-no Coop state, and the refusals would fail it if it did.
+no co:op state, and the refusals would fail it if it did.
 
 **XDG folders.** Isolate replaces an inherited `XDG_CONFIG_HOME` or `XDG_STATE_HOME` wherever it
 points. The one exception is a child of the live harness: `internal/testutil/liveprovider` puts
 `teststate.LiveEnv` (`COOP_TEST_LIVE_HOMES=1`) in every environment it builds, so the child keeps
 the folders of its layout, and the host's network state when granted, and the guards accept them.
-It moves HOME too, into the state folder (`<root>/home`), except for a live child: Coop reads the
+It moves HOME too, into the state folder (`<root>/home`), except for a live child: co:op reads the
 `.coopignore` of each folder above a project up to the home folder, and a test's projects live in
 the temporary folder, outside the developer's home, so the walk climbed to `/` and a stray
 `.coopignore` anywhere above TMPDIR changed what the tests saw (dozens of cli, forkctl and preset
@@ -66,7 +66,7 @@ with its own HOME and TMPDIR and checks it keeps them. Before moving anything it
 the go command would have looked, so fixture builds keep the developer's settings. It leaves
 `DOCKER_CONFIG` unset: the runtime package's build tests require a docker environment without it,
 and the docker CLI then reaches the default socket; `teststate.DeveloperHome()` is the home the binary started with, for a test that checks
-Coop stays out of the real one. To check a package: `mkdir -p /tmp/stray/tmp && echo '*' >
+co:op stays out of the real one. To check a package: `mkdir -p /tmp/stray/tmp && echo '*' >
 /tmp/stray/.coopignore && TMPDIR=/tmp/stray/tmp go test ./internal/<pkg>`.
 
 **TMPDIR stays the developer's.** Box tests bind unix sockets under TMPDIR, within Darwin's 104-byte

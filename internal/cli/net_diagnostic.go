@@ -928,7 +928,7 @@ func writeNetExplanation(w io.Writer, p ui.Palette, now time.Time, explanation n
 			fmt.Fprintf(w, "  - %s\n", line)
 		}
 		if slices.ContainsFunc(lines, func(line string) bool { return strings.Contains(line, "/*") }) {
-			fmt.Fprintln(w, "\nA * stands for a part of the path Coop did not record, because it may hold a value.")
+			fmt.Fprintln(w, "\nA * stands for a part of the path co:op did not record, because it may hold a value.")
 			fmt.Fprintln(w, "It matches any one part. Write the exact part instead to allow less.")
 		}
 	}
@@ -995,7 +995,7 @@ func netAddressNoDraftReason(explanation netExplanation) string {
 	case err != nil || !ip.Is4():
 		return ""
 	case !egress.PublicAnswer(ip, nil):
-		return "Coop offers rules for public addresses only."
+		return "co:op offers rules for public addresses only."
 	case gateway:
 		return "No rule is offered for ports 443 and 53. The gateway uses them itself."
 	}
@@ -1003,7 +1003,7 @@ func netAddressNoDraftReason(explanation netExplanation) string {
 }
 
 // netAddressRuleNote is what a rule for an address allows, said wherever one is drafted or reviewed.
-const netAddressRuleNote = "A rule for an address allows every service at that address on its ports. Coop cannot check a name or what is sent."
+const netAddressRuleNote = "A rule for an address allows every service at that address on its ports. co:op cannot check a name or what is sent."
 
 // netAddressRule is the raw TCP rule that would have let direct connections to one address through,
 // when the record has no name for it: the record proves the address, the port and TCP. Ports 443 and
@@ -1211,7 +1211,7 @@ func netBlockedCause(explanation networkstate.EventExplanation, grouped bool) st
 	case "upstream_unreachable":
 		return "The upstream connection failed."
 	case "observation_unavailable":
-		return "Coop could not record enough information to explain this attempt."
+		return "co:op could not record enough information to explain this attempt."
 	}
 	return sentence(explanation.Message)
 }

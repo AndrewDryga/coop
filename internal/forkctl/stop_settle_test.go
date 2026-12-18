@@ -113,7 +113,7 @@ func TestForkStopNamesTheRunsItCouldNotSettle(t *testing.T) {
 	if code != 0 || err != nil {
 		t.Fatalf("ForkStop with unsettled runs = (%d, %v), want the stop itself to end", code, err)
 	}
-	for _, want := range []string{"Coop could not finish removing the network containers of fork perf", cause, "coop net recover", "Fork perf stopped"} {
+	for _, want := range []string{"co:op could not finish removing the network containers of fork perf", cause, "coop net recover", "Fork perf stopped"} {
 		if !strings.Contains(stderr, want) {
 			t.Errorf("stop's output lacks %q:\n%s", want, stderr)
 		}

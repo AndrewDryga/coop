@@ -85,7 +85,7 @@ func refuseOldCompletionFingerprint(fingerprint CompletionFingerprint, what stri
 	if fingerprint.TreeFormat == completionTreeFormat {
 		return nil
 	}
-	return fmt.Errorf("%s holds a task completion fingerprint without tree_format, from Coop v11.3.0 or earlier, which this Coop no longer compares — Coop left it unchanged; finish the run or review once with Coop v12.1.0, then retry", what)
+	return fmt.Errorf("%s holds a task completion fingerprint without tree_format, from co:op v11.3.0 or earlier, which this co:op no longer compares — co:op left it unchanged; finish the run or review once with co:op v12.1.0, then retry", what)
 }
 
 type CompletionWindowRecord struct {
@@ -451,7 +451,7 @@ func ReadCompletionWindowIndex(root string) (completionWindowIndex, error) {
 	}
 	for id, record := range index.Windows {
 		if record.AllowedDoneDeparture != "" {
-			return completionWindowIndex{}, fmt.Errorf("completion window %q in %q holds a singular allowed_done_departure, from Coop v11.3.0 or earlier, which this Coop no longer reads — Coop left it unchanged; finish the run with Coop v12.1.0, then retry", id, name)
+			return completionWindowIndex{}, fmt.Errorf("completion window %q in %q holds a singular allowed_done_departure, from co:op v11.3.0 or earlier, which this co:op no longer reads — co:op left it unchanged; finish the run with co:op v12.1.0, then retry", id, name)
 		}
 		for task, fingerprint := range record.Baseline {
 			if err := refuseOldCompletionFingerprint(fingerprint, fmt.Sprintf("completion window %q in %q (task %s)", id, name, task)); err != nil {
@@ -1060,9 +1060,9 @@ func (s *CompletionWindowSet) auditReview(hosts, subjectIDs []string, subjectSco
 		way := "Verify the tasks are finished, close each again from the host with `coop tasks done <id>` while no loop is running, then run `coop loop`"
 		switch {
 		case len(reclosable) == len(folders):
-			way = "Coop had accepted each task's commit, which is still HEAD: run the loop again, and its worker verifies that commit and closes the task again without a new commit"
+			way = "co:op had accepted each task's commit, which is still HEAD: run the loop again, and its worker verifies that commit and closes the task again without a new commit"
 		case len(reclosable) > 0:
-			way += ". Leave " + strings.Join(reclosable, ", ") + " to the loop: Coop had accepted its commit, which is still HEAD, and the loop's worker closes it again without a new commit"
+			way += ". Leave " + strings.Join(reclosable, ", ") + " to the loop: co:op had accepted its commit, which is still HEAD, and the loop's worker closes it again without a new commit"
 		}
 		archiveErr = fmt.Errorf("the archive changed during the review: task folder(s) %s changed after it started. The loop fails closed and restored their completions to in_progress. %s", strings.Join(folders, ", "), way)
 	}

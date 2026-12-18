@@ -40,7 +40,7 @@ func (c *Control) removeGoneRecords(yes bool) (int, error) {
 	}
 	kept := func() {
 		if found.Kept > 0 {
-			ui.Note("Keeping %s: its repository exists, Coop cannot be sure it is gone, or no record names it.",
+			ui.Note("Keeping %s: its repository exists, co:op cannot be sure it is gone, or no record names it.",
 				ui.Count(found.Kept, "other record folder"))
 		}
 	}

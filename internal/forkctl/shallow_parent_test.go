@@ -71,7 +71,7 @@ func TestIsolatedForkOfAShallowCloneIsRefusedByItsReason(t *testing.T) {
 			}
 			switch {
 			case shallow:
-				if landed || !strings.Contains(msg, "Coop cannot read fork iso's whole history") || !strings.Contains(msg, "git fetch --unshallow") ||
+				if landed || !strings.Contains(msg, "co:op cannot read fork iso's whole history") || !strings.Contains(msg, "git fetch --unshallow") ||
 					!strings.Contains(msg, "coop fork rm iso --force") || strings.Contains(msg, "resolve raw audit") || strings.Contains(msg, "could not check") {
 					t.Errorf("merge from a shallow parent (parent has the commit: %v) = %v, %v; want the shallow refusal", parentHas, landed, err)
 				}

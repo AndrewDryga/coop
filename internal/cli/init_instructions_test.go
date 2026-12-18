@@ -68,7 +68,7 @@ func TestInitAddsInstructionsOnlyOnAYes(t *testing.T) {
 		t.Fatalf("init = (%d, %v)\n%s", code, err, out)
 	}
 	unchanged("a plain init")
-	for _, want := range []string{"Coop kept your AGENTS.md", "run coop init --add-instructions."} {
+	for _, want := range []string{"co:op kept your AGENTS.md", "run coop init --add-instructions."} {
 		if !strings.Contains(out, want) {
 			t.Errorf("a plain init does not say %q:\n%s", want, out)
 		}
@@ -113,7 +113,7 @@ func TestInitAddsInstructionsOnlyOnAYes(t *testing.T) {
 	if code != 0 || err != nil {
 		t.Fatalf("accepted = (%d, %v)\n%s", code, err, out)
 	}
-	if !strings.Contains(out, "AGENTS.md: Coop's instructions added after your text") {
+	if !strings.Contains(out, "AGENTS.md: co:op's instructions added after your text") {
 		t.Errorf("accepting does not report the addition:\n%s", out)
 	}
 	added := own["AGENTS.md"] + "\n" + text
@@ -131,10 +131,10 @@ func TestInitAddsInstructionsOnlyOnAYes(t *testing.T) {
 		if got := ownFiles(t, repo); got["AGENTS.md"] != added || strings.Count(got["AGENTS.md"], scaffold.InstructionsStart) != 1 {
 			t.Fatalf("init %v again changed AGENTS.md:\n%q", args, got["AGENTS.md"])
 		}
-		if strings.Contains(out, "[y/N]") || strings.Contains(out, "Coop kept your AGENTS.md") {
+		if strings.Contains(out, "[y/N]") || strings.Contains(out, "co:op kept your AGENTS.md") {
 			t.Errorf("init %v again asked or warned:\n%s", args, out)
 		}
-		if len(args) > 0 && !strings.Contains(out, "AGENTS.md: Coop's instructions already present") {
+		if len(args) > 0 && !strings.Contains(out, "AGENTS.md: co:op's instructions already present") {
 			t.Errorf("init %v again does not say the section is there:\n%s", args, out)
 		}
 	}
@@ -159,7 +159,7 @@ func TestFirstInitAddsInstructionsOnAYes(t *testing.T) {
 	if got["CLAUDE.md"] != own["CLAUDE.md"] || got["docker-compose.yml"] != own["docker-compose.yml"] {
 		t.Errorf("the first init changed the project's other files: %q", got)
 	}
-	if !strings.Contains(out, "✓ Coop project created") || strings.Contains(out, "Coop kept your AGENTS.md") {
+	if !strings.Contains(out, "✓ co:op project created") || strings.Contains(out, "co:op kept your AGENTS.md") {
 		t.Errorf("the first init's result:\n%s", out)
 	}
 }
@@ -226,13 +226,13 @@ func TestInitOffersInstructionsItCannotPlaceForReview(t *testing.T) {
 			if err := os.Symlink("docs.md", filepath.Join(repo, "AGENTS.md")); err != nil {
 				t.Fatal(err)
 			}
-		}, "AGENTS.md is a link, and Coop edits only a regular file."},
+		}, "AGENTS.md is a link, and co:op edits only a regular file."},
 		"the section, edited": {func(t *testing.T, repo string) {
 			edited := strings.Replace(text, "One implemented task = one commit", "Commit when you like", 1)
 			if err := os.WriteFile(filepath.Join(repo, "AGENTS.md"), []byte("# Our rules\n\n"+edited), 0o644); err != nil {
 				t.Fatal(err)
 			}
-		}, "AGENTS.md already has a Coop instructions section, and its text differs from the one this Coop adds."},
+		}, "AGENTS.md already has a co:op instructions section, and its text differs from the one this co:op adds."},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv("XDG_STATE_HOME", t.TempDir())
@@ -299,7 +299,7 @@ func TestInitPlanPreviewsAddedInstructions(t *testing.T) {
 		t.Errorf("the option changed more than AGENTS.md: %d changes against %d", len(chosen.Changes), len(plain.Changes))
 	}
 	for _, n := range chosen.Notices {
-		if n.Headline == "Coop kept your AGENTS.md" {
+		if n.Headline == "co:op kept your AGENTS.md" {
 			t.Errorf("the plan that adds the section still warns: %+v", n)
 		}
 	}
@@ -397,7 +397,7 @@ func TestInitPlanExplainsInstructionsItCannotPlace(t *testing.T) {
 // A linked AGENTS.md does not stop the plan. It is the choice Coop cannot take, with the reason,
 // and neither the plan nor applying it follows, replaces or writes through the link.
 func TestInitPlanReportsALinkedInstructionsFile(t *testing.T) {
-	const reason = "AGENTS.md is a link, and Coop edits only a regular file."
+	const reason = "AGENTS.md is a link, and co:op edits only a regular file."
 	for name, outside := range map[string]bool{"to a file in the project": false, "to a file outside the project": true} {
 		for _, option := range [][]string{nil, {"--add-instructions"}} {
 			t.Run(name+" "+strings.Join(option, ""), func(t *testing.T) {
@@ -558,7 +558,7 @@ func TestInitPlanLeavesAnEditedOlderInstructionsSection(t *testing.T) {
 	var plan initPlanJSON
 	runInitJSON(t, a, []string{"--plan", "--json", "--add-instructions"}, &plan)
 	want := initInstructionsJSON{Path: "AGENTS.md", Selected: true, Option: "--add-instructions", Text: text,
-		Reason: "AGENTS.md already has a Coop instructions section, and its text differs from the one this Coop adds."}
+		Reason: "AGENTS.md already has a co:op instructions section, and its text differs from the one this co:op adds."}
 	if got := plan.Choices.Instructions; got == nil || *got != want || agentsChange(&plan) != nil {
 		t.Fatalf("choice %+v, change %+v", got, agentsChange(&plan))
 	}
@@ -604,7 +604,7 @@ func TestInitUpdatesAnOlderInstructionsSectionOnlyOnAYes(t *testing.T) {
 		t.Fatalf("init = (%d, %v)\n%s", code, err, out)
 	}
 	unchanged("a plain init")
-	if !strings.Contains(out, "update the section, run coop init --add-instructions.") || strings.Contains(out, "it lacks Coop's instructions") {
+	if !strings.Contains(out, "update the section, run coop init --add-instructions.") || strings.Contains(out, "it lacks co:op's instructions") {
 		t.Errorf("a plain init does not name the command, or says the section is missing:\n%s", out)
 	}
 	if out, code, err = runInit(t, a, "--add-instructions"); code != 2 || err == nil || !strings.Contains(err.Error(), "requires a terminal") {
@@ -648,7 +648,7 @@ func TestInitUpdatesAnOlderInstructionsSectionOnlyOnAYes(t *testing.T) {
 	if code != 0 || err != nil {
 		t.Fatalf("accepted = (%d, %v)\n%s", code, err, out)
 	}
-	if !strings.Contains(out, "AGENTS.md: Coop's instructions updated") || strings.Contains(out, "Coop kept your AGENTS.md") {
+	if !strings.Contains(out, "AGENTS.md: co:op's instructions updated") || strings.Contains(out, "co:op kept your AGENTS.md") {
 		t.Errorf("accepting does not report the update, or still warns:\n%s", out)
 	}
 	if data, _ := os.ReadFile(path); string(data) != "# Our rules\n\n"+text+"\n## Ours\nMore.\n" {
@@ -656,7 +656,7 @@ func TestInitUpdatesAnOlderInstructionsSectionOnlyOnAYes(t *testing.T) {
 	}
 	typedAnswers(t, "y")
 	out, code, err = runInit(t, a, "--add-instructions")
-	if code != 0 || err != nil || strings.Contains(out, "[y/N]") || !strings.Contains(out, "AGENTS.md: Coop's instructions already present") {
+	if code != 0 || err != nil || strings.Contains(out, "[y/N]") || !strings.Contains(out, "AGENTS.md: co:op's instructions already present") {
 		t.Errorf("init again = (%d, %v)\n%s", code, err, out)
 	}
 }

@@ -334,7 +334,7 @@ func TestGitConfigForBoxCredentialHelper(t *testing.T) {
 	}
 	// Without the section the image's helper would answer; with it, git asks only Coop's.
 	if out := gitCredentialFill(t, gitConfigForBox("", "", "", "", nil, ""), env, "protocol=https\nhost=github.com\n"); !strings.Contains(out, "password=from-the-image") {
-		t.Fatalf("the image helper stand-in did not answer without Coop's section: %q", out)
+		t.Fatalf("the image helper stand-in did not answer without co:op's section: %q", out)
 	}
 }
 

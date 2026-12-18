@@ -43,6 +43,6 @@ func (a *app) resumeNoteAfter(agent, repo string, cmd []string) func() {
 			}
 		}
 		words := append([]string{"coop", shellWord(target)}, resumer.ResumeArgs(ids[0])...)
-		ui.Note("\nResume this session with Coop:\n  %s", strings.Join(words, " "))
+		ui.Note("\nResume this session with co:op:\n  %s", strings.Join(words, " "))
 	}
 }

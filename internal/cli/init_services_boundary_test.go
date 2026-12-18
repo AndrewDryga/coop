@@ -83,7 +83,7 @@ func TestInitServicesRefusesHiddenCompose(t *testing.T) {
 	}
 	for _, want := range []string{
 		"Could not add services to config/database.yml",
-		"Coop will not edit config/database.yml because it is hidden from the box.",
+		"co:op will not edit config/database.yml because it is hidden from the box.",
 		"Point box.compose in .agent/project.yaml at a file the box can see.",
 		"No services were changed.",
 	} {

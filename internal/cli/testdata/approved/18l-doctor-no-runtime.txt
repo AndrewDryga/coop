@@ -1,4 +1,4 @@
-✗ Could not check the Coop box
+✗ Could not check the co:op box
 
       Docker is unavailable.
 

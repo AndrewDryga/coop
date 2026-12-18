@@ -4,7 +4,7 @@ description: "when shared state breaks concurrency, isolate the state; never loc
 scope: box
 sources: [internal/box/profiles.go, internal/box/run.go, internal/box/repo.go, internal/box/services.go, internal/forkspace/execution.go, internal/agent/codex.go]
 check: "none"
-updated: 2026-10-17
+updated: 2026-12-18
 ---
 
 # Isolate the state, don't serialize the users of it
@@ -29,7 +29,7 @@ left to lock.
   answer: isolate the per-consumer state, keep sharing the genuinely-common pieces.
 - **Check whether the tool already has a knob before building a mount dance.** The codex
   collision's real fix was one env var — codex exposes `CODEX_SQLITE_HOME` to relocate exactly
-  the single-writer sqlite off the native home, so Coop keeps that state container-local
+  the single-writer sqlite off the native home, so co:op keeps that state container-local
   (`$HOME/.codex-state`, removed with the box). No native or ACP home holds a Codex `.sqlite`,
   so a host-side edit to that state has nothing to reach. Repository privacy now requires
   complete repository/provider/account homes, with a separate account-independent ACP home.

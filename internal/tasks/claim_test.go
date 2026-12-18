@@ -553,7 +553,7 @@ func TestAClaimFromAnotherSystemIsKept(t *testing.T) {
 		t.Fatalf("owner after the refused claim = %+v, %t", rec, ok)
 	}
 	// Coop cannot tell whether that process still runs, so a release says how to take the task over.
-	take := "which Coop cannot check from here. — Take it over: coop tasks claim far --force"
+	take := "which co:op cannot check from here. — Take it over: coop tasks claim far --force"
 	if code, err := CmdTasksFolder("", root, []string{"release", "far"}); code == 0 || !errors.Is(err, errTaskClaimedByOther) || !strings.Contains(err.Error(), take) {
 		t.Fatalf("release of another system's claim = %d, %v; want %q", code, err, take)
 	}

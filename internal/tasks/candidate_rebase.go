@@ -305,7 +305,7 @@ func buildsOnReviewedRound(repo string, manifest forkCandidateManifest, reviewed
 
 // ErrForkMergeCommits is the fence's refusal of a round whose new commits include a merge commit:
 // it builds on what it must, so "no longer descends" would be false.
-var ErrForkMergeCommits = errors.New("the fork's new commits include a merge commit, and Coop reviews and merges only a straight line of commits; rebase them into one (git rebase), then run the fork's loop again")
+var ErrForkMergeCommits = errors.New("the fork's new commits include a merge commit, and co:op reviews and merges only a straight line of commits; rebase them into one (git rebase), then run the fork's loop again")
 
 func straightLine(workspace, base, head string) (bool, error) {
 	merges, err := MergeCommitsOutside(workspace, base, head)

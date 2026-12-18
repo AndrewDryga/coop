@@ -396,7 +396,7 @@ var terminalSources = map[string]terminalSource{
 		shape("Connecting account"), shape("{} · Signed in", `"Signed in"`), shape("Configuring network access"),
 		shape("{} endpoints allowed"), shape("Everything else blocked"), shape("Starting {} · setup took {}", `"Starting "`, `"setup took "`)}},
 	"credentials": {goFiles: []string{"internal/cli/profiles.go"}, examples: []string{"Antigravity", "Claude", "Codex", "Grok"},
-		shapes: []lineShape{shape("Accounts available to Coop"),
+		shapes: []lineShape{shape("Accounts available to co:op"),
 			shape("{}   refreshed {}  default", `"refreshed "`, `pal.Dim("default")`), shape("{}   refreshed {}", `"refreshed "`),
 			shape("No accounts. Sign in: coop login {}", `"  No accounts. Sign in: %s\n"`, `"coop login "`)}},
 	"loop": {goFiles: []string{"internal/loop/report.go", "internal/loop/iteration.go", "internal/loop/banners.go",

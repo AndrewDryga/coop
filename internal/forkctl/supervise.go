@@ -61,15 +61,15 @@ func workerStateFormatError(repo, name string, err error) error {
 	case errors.Is(err, forkspace.ErrOldWorkerState):
 		// Its worker may still run and hold boxes under the old owner label, which this Coop no longer
 		// derives, so it cannot be stopped here; the file is not touched until no loop for the fork remains.
-		return fmt.Errorf("fork %s has a detached-worker record from Coop v8.1.0 or earlier (owner-v1) at %q, which this Coop no longer reads — Coop left it unchanged. %s", name, path, recovery)
+		return fmt.Errorf("fork %s has a detached-worker record from co:op v8.1.0 or earlier (owner-v1) at %q, which this co:op no longer reads — co:op left it unchanged. %s", name, path, recovery)
 	case errors.Is(err, forkspace.ErrUnsupportedWorkerStateVersion):
-		return fmt.Errorf("fork %s uses an unsupported detached-worker state version at %q — Coop left the exact file unchanged; use the Coop version that wrote it and do not edit its header", name, path)
+		return fmt.Errorf("fork %s uses an unsupported detached-worker state version at %q — co:op left the exact file unchanged; use the co:op version that wrote it and do not edit its header", name, path)
 	case errors.Is(err, forkspace.ErrNotAStateFile):
 		// sed would wait forever on a named pipe and never finish a device, and ls -l lists a
 		// folder's contents, so the inspection is ls -ld.
-		return fmt.Errorf("fork %s state: %w — Coop left it unchanged (inspect it with: %s). %s", name, err, ui.ShellLine([]string{"ls", "-ld", path}), recovery)
+		return fmt.Errorf("fork %s state: %w — co:op left it unchanged (inspect it with: %s). %s", name, err, ui.ShellLine([]string{"ls", "-ld", path}), recovery)
 	default:
-		return fmt.Errorf("fork %s state at %q is malformed (%v) — Coop left the exact file unchanged and will not infer a process identity from it (inspect it with: %s). %s", name, path, err, ui.ShellLine([]string{"sed", "-n", "1,4p", path}), recovery)
+		return fmt.Errorf("fork %s state at %q is malformed (%v) — co:op left the exact file unchanged and will not infer a process identity from it (inspect it with: %s). %s", name, path, err, ui.ShellLine([]string{"sed", "-n", "1,4p", path}), recovery)
 	}
 }
 
@@ -127,7 +127,7 @@ func forkWorkerRecovery(name string, pid int) string {
 // deleted container is, only the person can tell, so the refusal ends with the guarded removal.
 func forkForeignWorker(repo, name string, state forkspace.WorkerState) error {
 	system := forkspace.ProcTokenSystem(state.Token)
-	return fmt.Errorf("fork %s's background loop (pid %d) was started on %s, so Coop cannot tell from here whether it is still running and keeps its record — stop it on %s: coop fork stop %s. If no coop on %s can reach this folder any more, check that no box of this fork is running, then remove the record: %s; then run: coop fork stop %s",
+	return fmt.Errorf("fork %s's background loop (pid %d) was started on %s, so co:op cannot tell from here whether it is still running and keeps its record — stop it on %s: coop fork stop %s. If no coop on %s can reach this folder any more, check that no box of this fork is running, then remove the record: %s; then run: coop fork stop %s",
 		name, state.Pid, system, system, name, system, removeCommand(forkspace.PidPath(repo, name)), name)
 }
 
@@ -136,7 +136,7 @@ func forkForeignWorker(repo, name string, state forkspace.WorkerState) error {
 // system is gone, the guarded removal of the record's own file.
 func forkForeignActivity(name string, observation forkspace.ExecutionObservation) error {
 	system := forkspace.ProcTokenSystem(observation.Record.Token)
-	return fmt.Errorf("fork %s's background loop (pid %d) was started on %s, so Coop cannot tell from here whether it is still running and keeps its activity record — stop it on %s: coop fork stop %s. If no coop on %s can reach this folder any more, check that no box of this fork is running, then remove the record: %s; then run: coop fork stop %s",
+	return fmt.Errorf("fork %s's background loop (pid %d) was started on %s, so co:op cannot tell from here whether it is still running and keeps its activity record — stop it on %s: coop fork stop %s. If no coop on %s can reach this folder any more, check that no box of this fork is running, then remove the record: %s; then run: coop fork stop %s",
 		name, observation.Record.PID, system, system, name, system, removeCommand(observation.Path()), name)
 }
 
@@ -766,7 +766,7 @@ func (c *Control) settleForkRuns(name, workspace string) {
 		ui.Detail("recovered %s whose coop process is gone (coop net runs --all-projects)", ui.Count(settled, "interrupted filtered run"))
 	}
 	if err != nil {
-		ui.Warning("Coop could not finish removing the network containers of fork "+name,
+		ui.Warning("co:op could not finish removing the network containers of fork "+name,
 			err.Error(), "Remove them with: coop net recover")
 	}
 }

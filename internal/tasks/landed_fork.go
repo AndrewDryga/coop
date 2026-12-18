@@ -73,11 +73,11 @@ func completeLandedForkTask(project, root string, task Item, opts completionOpti
 	}
 	repo, head := auditHistory(project)
 	if repo == "" || head == "" {
-		return nil, LandedForkTask{}, refused("Coop could not read this project's Git history to find the task's commit.")
+		return nil, LandedForkTask{}, refused("co:op could not read this project's Git history to find the task's commit.")
 	}
 	onBranch, err := rawReachableAuditCommits(repo, head)
 	if err != nil {
-		return nil, LandedForkTask{}, refused("Coop could not read this branch's history to find the task's commit.")
+		return nil, LandedForkTask{}, refused("co:op could not read this branch's history to find the task's commit.")
 	}
 	bindings := taskBindingsOf(onBranch)
 	trailer := CoopTaskTrailer + ": " + task.ID
@@ -89,7 +89,7 @@ func completeLandedForkTask(project, root string, task Item, opts completionOpti
 	}
 	unlock, locked := forkspace.TryLockState(project, name)
 	if !locked {
-		return nil, LandedForkTask{}, refused("Another Coop command is using the fork.",
+		return nil, LandedForkTask{}, refused("Another co:op command is using the fork.",
 			[2]string{"Try again when it finishes:", "coop tasks done " + id + " --from-fork"})
 	}
 	defer unlock()
@@ -98,7 +98,7 @@ func completeLandedForkTask(project, root string, task Item, opts completionOpti
 		return nil, LandedForkTask{}, err
 	}
 	release.commit = bindings[task.ID][0]
-	const unread = "Coop could not read the fork's history to check what it committed after taking the task."
+	const unread = "co:op could not read the fork's history to check what it committed after taking the task."
 	// The fork took the task at its baseline, its HEAD then. The project lacks that commit while the
 	// fork has unmerged work, so the fork's own history must answer.
 	started, ok := reachableCommits(repo, owner.BaselineHead)

@@ -231,7 +231,7 @@ func sshAgentNotes(upstream string, grants []networkstate.SSHGrant) []string {
 	case errors.Is(err, sshagent.ErrNoAgent):
 		return []string{sshNoAgentNote}
 	case err != nil:
-		return []string{fmt.Sprintf("Coop could not reach your SSH agent at %s: %v.", upstream, err)}
+		return []string{fmt.Sprintf("co:op could not reach your SSH agent at %s: %v.", upstream, err)}
 	}
 	var notes []string
 	for _, grant := range grants {
@@ -271,7 +271,7 @@ func sshConfig(grants []networkstate.SSHGrant, filtered bool) string {
 		}
 	}
 	var b strings.Builder
-	b.WriteString("# Written by Coop for this run.\n")
+	b.WriteString("# Written by co:op for this run.\n")
 	b.WriteString("Host " + strings.Join(hosts, " ") + "\n")
 	b.WriteString("  StrictHostKeyChecking yes\n  UserKnownHostsFile /dev/null\n  UpdateHostKeys no\n")
 	b.WriteString("Host *\n  ForwardAgent no\n  ServerAliveInterval 60\n")

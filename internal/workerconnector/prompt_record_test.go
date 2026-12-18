@@ -43,7 +43,7 @@ func TestPromptRecordCrossesExactlyOrWithheldWithItsDigest(t *testing.T) {
 		t.Fatalf("a correction quoting a token crossed: %v", withheld)
 	}
 	if parts[3].(map[string]any)["text"] != note {
-		t.Fatalf("Coop's note did not cross exactly: %v", parts[3])
+		t.Fatalf("co:op's note did not cross exactly: %v", parts[3])
 	}
 	if strings.Contains(publicJSON(t, value), token) {
 		t.Fatal("the token crossed")

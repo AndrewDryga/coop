@@ -4,7 +4,7 @@ description: an old on-disk format is read for one upgrade step, then refused wi
 scope: architecture
 sources: [internal/session/records.go, internal/session/schema.go, internal/session/check.go, internal/session/operation_result.go, internal/workerconnector/journal.go, internal/workerconnector/event_streams.go, internal/workerconnector/create_origins.go, internal/forkspace/generation.go, internal/forkspace/reservation.go, internal/tasks/candidate.go, internal/tasks/candidate_rounds.go, internal/tasks/owner.go, internal/networkstate/authority.go, internal/networkstate/approval_withdrawal.go, internal/networkstate/old_records.go, internal/networkstate/qualification.go, internal/box/sweep.go, internal/box/native_account.go, internal/box/native_home.go, internal/processidentity/identity.go, internal/cli/session_cmd.go, internal/oneupgrade_test.go, docs/session-api.md, CHANGELOG.md, MIGRATING.md, internal/tasks/pending_review.go, internal/forkspace/state.go, internal/forkspace/immutable_primary.go, internal/sessionsvc/primary_snapshot_check.go, internal/box/hidden_files.go, internal/tasks/lease_sweep.go]
 check: "go test ./internal -run TestOneUpgradeWaypoints"
-updated: 2026-12-14
+updated: 2026-12-18
 ---
 
 # Read old on-disk state for one upgrade step, then refuse it by name
@@ -59,7 +59,7 @@ schemas, so the worker had no way back.
 Formats Ryker's controller keeps, such as workspace checkpoint bundles, need its inventory rather
 than a worker's `coop sessions check`, which never sees them.
 
-A row whose oldest version is above its first has retired the older readers: Coop refuses that
+A row whose oldest version is above its first has retired the older readers: co:op refuses that
 older state by name and leaves it as it is. "Converting build" is the build that brings older data
 to the current version; for a retired row it is the last build that still does, and the refusal
 names it.
@@ -82,16 +82,16 @@ names it.
 | Completion fingerprint | `tree_format` in the `*.windows.json` and `*.pending-review.json` records beside them | 1 | 1 | a fingerprint with none, and a window's singular `allowed_done_departure`, are refused by name | v12.1.0 |
 | Detached worker record | `~/.local/state/coop/forks/<key>/<name>.pid` | owner-v2 | owner-v2 | `owner-v1` (no generation) is refused by name; `coop fork stop` prints the steps that clear it | none: stop the worker by hand |
 | Network approval | `~/.local/state/coop/network/approval-<id>.json` | 4 | 4 | 1 to 3 are filed under the keyed `<id>` of v11.3.0 and earlier: not read, and the project they could belong to is refused by name until `coop net forget --project <path>` removes them (or you delete the file, if the project is gone) | `coop approve` (builds after v11.3.0) |
-| Network withdrawal | `~/.local/state/coop/network/withdrawn-<id>.json` | 2 | 2 | version 1 (v11.3.0 and earlier, under the keyed `<id>`) is not read: the project it could belong to is refused by name, so the barrier holds, until `coop net forget --project <path>` removes it or you delete the file | Coop v12.1.0 |
+| Network withdrawal | `~/.local/state/coop/network/withdrawn-<id>.json` | 2 | 2 | version 1 (v11.3.0 and earlier, under the keyed `<id>`) is not read: the project it could belong to is refused by name, so the barrier holds, until `coop net forget --project <path>` removes it or you delete the file | co:op v12.1.0 |
 | Network setup record | `~/.local/state/coop/network/qualification-<id>.json` | 2 | 2 | refused by name: run `coop net setup` | `coop net setup` |
-| Network execution | `~/.local/state/coop/network/execution-<id>.json` | 2 | 2 | version 1 is not read: the project it names is refused by name, and the run is not cleaned up | Coop v12.1.0 |
+| Network execution | `~/.local/state/coop/network/execution-<id>.json` | 2 | 2 | version 1 is not read: the project it names is refused by name, and the run is not cleaned up | co:op v12.1.0 |
 | Isolated fork generation | `~/.local/state/coop/forks/<key>/<name>.generation.json` | 4 | 4 | none exist | none |
 | Fork records folder | `~/.local/state/coop/forks/<key>/` | private folder | private folder | `<repo>-forks/.coop/` holding anything but lock files is refused by name and never moved or removed | v12.1.0 (first use of the project) |
 | Execution fallback registry | `~/.local/state/coop/executions/v1/<key>/` | not written | not read | every entry is reported by path and blocks fork mutation; the folder stays fenced from boxes, and the service-launch locks beside it are unaffected | v12.1.0 |
 | Service approval | `~/.local/state/coop/service-approvals/` | 5 | 5 | 4 and below grant nothing and label nothing; the files they covered stay hidden until `coop up` shows the review | `coop up` re-approves |
 | Hidden-files record | `~/.local/state/coop/hidden-files/<sha256 of the repo path>.json` | 2 | 1 | 1 names no checkout: read in place, and rewritten as 2 by the next launch that hides a file; the daily sweep removes an empty one and keeps any other | any version 2 build (the next launch) |
 | Filesystem custody record | `~/.local/state/coop/filesystem/coop-fs-*/record.json` | 1 | 1 | a record with a helper image and no controller (builds of 2026-11-01 and 2026-11-02) is refused by name and left as it is, so its protection holds; the share-check `Probes` field is still read | v12.1.0 (retires it) |
-| Account renewal journal | `~/.config/coop/agents/<provider>/credentials/<account>/renewal.json` | 1 | 1 | a kept answer with no `received_at` (Coop v11.3.0 and earlier) is refused by name and left as it is | v12.1.0, or `coop login` |
+| Account renewal journal | `~/.config/coop/agents/<provider>/credentials/<account>/renewal.json` | 1 | 1 | a kept answer with no `received_at` (co:op v11.3.0 and earlier) is refused by name and left as it is | v12.1.0, or `coop login` |
 | Linux process start token | pid files, labels, records | `linux-proc-v2:` | `linux-proc-v2:` | `linux-proc-v1:` has no PID namespace and reads as no known shape: Unknown, never a match and never proof of death | none: the record stays |
 | Workspace checkpoint bundle | kept by Ryker's controller | 2 | 1 | decoded so restore can refuse it by name; only a checkpoint file in the worker's own state is still served | none needed |
 | Box supervisor label | `coop.host` on boxes, their brokers and per-run services | 2 | 2 | a v1 label reads as unknown: reported, never removed | none: labels are never rewritten |
@@ -112,9 +112,9 @@ pins each row's Current and Oldest read to the constants named in `waypointConst
 The box supervisor label's versions are the string prefixes `v2` and `v1` (`internal/box/sweep.go`),
 so its row pins neither, and the fork records folder, the execution fallback registry, the detached
 worker record, the filesystem custody record, the renewal journal and the start token have no
-integer version, so their rows pin neither too. The box label's waypoint was every Coop that shares
+integer version, so their rows pin neither too. The box label's waypoint was every co:op that shares
 a Docker daemon, not a store; v1 retired on 2026-11-04 once Ryker's workers (image
-`ryker-coop:70e1ded2-065f1a07`, which has d01e1ca7) and this Mac's Coop all wrote v2.
+`ryker-coop:70e1ded2-065f1a07`, which has d01e1ca7) and this Mac's co:op all wrote v2.
 `legacyLabelsAreLocal` stays, since network recovery judges a run record naming no host with it.
 
 ## Changelog

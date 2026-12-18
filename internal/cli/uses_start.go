@@ -109,7 +109,7 @@ func (a *app) startApprovedUses(ctx context.Context, repo string, p *project.Pro
 	if cycle := box.StartCycle(ctx, repo, p); cycle != "" {
 		return &ui.UsageError{ExitCode: 1,
 			Headline: "uses: with start: auto forms a cycle: " + cycle,
-			Cause:    "Coop can't start a project before the project that starts it.",
+			Cause:    "co:op can't start a project before the project that starts it.",
 			Rows:     [][2]string{{"Set start: never on one of them in", project.File}}}
 	}
 	// An already-ready dependency can be silent. Only separate a block we actually printed.
@@ -193,7 +193,7 @@ func (a *app) startProducer(ctx context.Context, consumer string, use box.Resolv
 	}()
 	record := box.StartedProducer{Name: use.Name, Path: use.Path, PID: pid, Start: processidentity.StartToken(pid), StartedAt: wait.begun}
 	if err := box.RecordStartedProducer(consumer, record); err != nil {
-		ui.Note("uses.%s: Coop could not record that it started it, so coop down --with-deps won't stop it: %s", use.Name, safeErrorText(err))
+		ui.Note("uses.%s: co:op could not record that it started it, so coop down --with-deps won't stop it: %s", use.Name, safeErrorText(err))
 	}
 	status := newProducerStatus(use.Name)
 	defer status.clear()
@@ -261,7 +261,7 @@ type producerWait struct {
 // over is why the wait has ended at now, or "" while it goes on.
 func (w producerWait) over(now time.Time) string {
 	if limit := w.timeout + usesReadyLimit; now.Sub(w.begun) >= limit {
-		return fmt.Sprintf("its dev server was not ready %s after Coop started it", ui.Duration(limit))
+		return fmt.Sprintf("its dev server was not ready %s after co:op started it", ui.Duration(limit))
 	}
 	if w.launched.IsZero() || now.Sub(w.launched) < w.timeout || now.Sub(w.output) < usesQuietPeriod {
 		return ""
@@ -517,7 +517,7 @@ func (a *app) stopStartedProducers(repo string) error {
 		down.Dir = producer.Path
 		down.Stdout, down.Stderr = os.Stderr, os.Stderr
 		if err := down.Run(); err != nil {
-			errs = append(errs, fmt.Errorf("uses.%s: Coop could not stop the services in %s: %w", producer.Name, producer.Path, err))
+			errs = append(errs, fmt.Errorf("uses.%s: co:op could not stop the services in %s: %w", producer.Name, producer.Path, err))
 			continue
 		}
 		if err := box.ForgetStartedProducer(repo, producer.Path); err != nil {

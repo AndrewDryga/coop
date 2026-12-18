@@ -4,7 +4,7 @@ description: "usage metavariables use angle brackets and stable names; optionali
 scope: cli-grammar
 sources: [internal/ui/usage.go, internal/cli/help.go, internal/cli/usage.go, internal/cli/target.go, internal/cli/fork_cmd.go, internal/cli/presetcmd.go, internal/cli/commands.go, internal/cli/acp_cmd.go, internal/cli/loop_cmd.go, internal/cli/models.go, internal/cli/profiles.go, internal/cli/completion.go, internal/cli/session_connect.go, internal/tasks/cmd.go, internal/tasks/backlog.go, internal/forkctl/rm.go, internal/forkctl/review.go, internal/forkctl/merge.go, internal/forkctl/supervise.go, internal/consult/wrapper.go, internal/preset/wrapper.go, internal/cli/conformance_test.go]
 check: none
-updated: 2026-12-05
+updated: 2026-12-18
 ---
 
 # Put usage metavariables in angle brackets and name them consistently
@@ -19,7 +19,7 @@ Use these established names:
 | Value | Placeholder |
 | --- | --- |
 | command and trailing arguments | `<command>`, `<args>...`, or the established raw-command `<cmd...>` |
-| Coop/provider argument groups | `<coop-flags>`, `<agent-args>...` |
+| co:op/provider argument groups | `<coop-flags>`, `<agent-args>...` |
 | coding agent or account | `<agent>`, `<account>` |
 | stored credential | `<credential>` |
 | model, target, preset | `<model>`, `<target>`, `<preset>`, `<target|preset>` |
@@ -96,7 +96,7 @@ Related: [[help-output-style]].
   preset) and pinned it in `TestCLIConformance/usage_metavariables`. Swept the rest of the presets
   surface: the top-level row, `coop <target|preset>`, and every `coop presets` usage error still
   say `<preset>`, so the two forms never appear in the same sentence.
-- 2026-09-03 — corrected the audited Coop help/parser and shipped wrapper forms, expanded the
+- 2026-09-03 — corrected the audited co:op help/parser and shipped wrapper forms, expanded the
   honest vocabulary, and added a focused conformance regression. Kept `check: none` because that
   test deliberately does not claim exhaustive provider-argument parsing.
 - 2026-08-26 — added focused target/peer placeholder coverage to `TestCLIConformance`.

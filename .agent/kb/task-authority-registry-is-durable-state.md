@@ -3,7 +3,7 @@ name: task-authority-registry-is-durable-state
 description: host-global task ownership and completion trust live in ~/.local/state/coop/task-leases; records are read plainly; completion-window locks, daily gone queues' locks and, by hand, old unnamed locks are unlinked under an inode re-check
 subsystem: tasks
 sources: [internal/tasks/lease.go, internal/tasks/lease_sweep.go, internal/tasks/lease_old_locks.go, internal/tasks/loop_note.go, internal/tasks/completion.go, internal/tasks/audit.go, internal/tasks/candidate.go, internal/tasks/committed_block.go, internal/tasks/owner.go, internal/tasks/assignment_registry.go, internal/tasks/main_test.go, internal/tasks/pending_review.go, internal/tasks/pending_review_board.go, internal/cli/session_cmd.go, internal/testutil/teststate/teststate.go]
-updated: 2026-12-14
+updated: 2026-12-18
 ---
 Everything that decides whether a task is *really* finished lives OUTSIDE the repo, in one
 host-global registry: the `<sha>.lock` files whose kernel flock makes one controller the single
@@ -29,7 +29,7 @@ archived tasks this took `coop tasks done` from 1.11 s to 0.14 s (median, load 7
 before it writes (before `clearLeaseCompletionReceipt`) closes its window; one that fails or stops
 after that leaves it for recovery (`Abandon`), so such windows can outlive a command. `coop tasks
 rm` deletes a removed task's dead one-task windows and must never clear `OnlyTask`: an empty one
-turns the window into a whole-archive window with a one-task baseline. A Coop from before
+turns the window into a whole-archive window with a one-task baseline. A co:op from before
 `OnlyTask` would drop the field, read the window as one over the whole archive with an empty
 baseline and take every archived task without a receipt out of done; so while the index holds a
 window of one task it is written as version 2 (`completionWindowOneTaskVersion`), which those
@@ -45,7 +45,7 @@ binary rejects v2 instead of treating a sandbox-owned task as free. Reverse inde
 canonical root (including an explicit external `--tasks` queue), exact task instance, projection,
 assignment, and generation even if the folder later moves or a configured queue disappears.
 
-The same registry is the sole iteration-lease store. Coop does not mirror its flock or heartbeat
+The same registry is the sole iteration-lease store. co:op does not mirror its flock or heartbeat
 into a task's provider-writable `tmp/`; observation and recovery consult only the host records.
 Two more records there are display evidence for `coop tasks watch`, never authority: a released
 lease's `<sha>.holder.json` (who last held the task; `coop tasks rm` deletes it with the task's
@@ -84,7 +84,7 @@ no-follow `ReadTaskMetadataFile` that task folders need. A same-user host proces
 threat model (owner decision 2026-10-15).
 
 **A lock is exclusive only while nobody unlinks it.** flock binds a process to an INODE, never to a
-name. Coop unlinks completion-window locks (`removeLeaseAuthorityLock`) once their id has left the
+name. co:op unlinks completion-window locks (`removeLeaseAuthorityLock`) once their id has left the
 completion-window index, and, since 2026-12-14, a gone queue's locks from the daily pass. So
 `lockLeaseAuthorityWith` re-checks after each flock that the name is still the file it holds
 (`fstat(fd)` vs `lstat(name)`, `leaseLockStillLinked`) and locks the file there now if not. Opening
@@ -113,11 +113,11 @@ each lock `LOCK_SH|LOCK_NB`, not `LOCK_EX`: every real holder (lease, completion
 holds it exclusively, so a shared take still refuses a held lock, while an observer or receipt
 probe never sees it busy (the done-task trap below). Then it re-checks the inode and that no
 `.task.json` appeared, and unlinks. The day's age keeps a lock just created and not yet taken, such
-as a completion window's, which never gets an identity record. A Coop from before the post-flock
+as a completion window's, which never gets an identity record. A co:op from before the post-flock
 inode re-check could still race the unlink; that is why it is never run unattended.
 
 **Tests never touch the real registry.** A test binary must set `COOP_TEST_LEASE_AUTHORITY_ROOT`
-(its `TestMain` calls `teststate.Isolate`, which sets it with Coop's other state roots; see
+(its `TestMain` calls `teststate.Isolate`, which sets it with co:op's other state roots; see
 [[test-state-isolation]]), and `leaseAuthorityRoot` returns an error when it doesn't. Before that
 refusal, `internal/loop` had no `TestMain`, and each `make check` left
 about 250 files in the developer's registry: on 2026-10-06 the owner's held 121,966 files (180 MB),

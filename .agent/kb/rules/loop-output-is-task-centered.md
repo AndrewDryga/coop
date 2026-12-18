@@ -4,13 +4,13 @@ description: loop output groups startup and environment work around dim task ban
 scope: cli-output
 sources: [internal/cli/fork_loop_report.go, internal/cli/fork_loop_report_test.go, internal/loop/report.go, internal/loop/loop.go, internal/loop/iteration.go, internal/loop/review.go, internal/box/services.go, internal/loop/streamjson.go, internal/loop/streamjson_providers.go, internal/loop/banners.go, internal/box/launch_sections.go, internal/box/run.go, internal/box/filtered_services.go, internal/box/services_note.go, internal/cli/acp_cmd.go, internal/cli/commands.go, internal/cli/boxsweep.go, internal/cli/loop_cmd.go, internal/cli/fork_cmd.go, internal/forkctl/supervise.go, internal/tasks/dir.go, internal/tasks/cmd.go, internal/cli/help.go, internal/ui/ui.go, internal/ui/wrap.go]
 check: make check
-updated: 2026-11-29
+updated: 2026-12-18
 ---
 
 # Center loop output on the task and the actual attempt
 
 - Start with `Using .agent/loop.yaml` (or truthful built-in defaults), a blank line, and the
-  applicable Ctrl-C paragraph. Do not repeat `Coop loop` or lead with an opaque config digest.
+  applicable Ctrl-C paragraph. Do not repeat `co:op loop` or lead with an opaque config digest.
 - Group startup recovery, stale-image cautions and proved caffeinate startup under `Preparing
   loop`. Keep `Running pre-flight checks`, answered-blocker results and released gone-owner
   claims. A recovered filtered run uses an amber warning, per the approved operator layout.
@@ -34,7 +34,7 @@ updated: 2026-11-29
   `Starting claude:claude-opus-5@personal`. Each task, review and fallback has its own selected
   target. Preserve the provider-reported model where available and never invent a resolved ID.
   A failure before the provider's identity boundary needs no fabricated Starting heading.
-- Replace only Coop's generated `using … model … credential …` init narration. Do not strip
+- Replace only co:op's generated `using … model … credential …` init narration. Do not strip
   provider text, raw events, diagnostics, usage or watchdog activity. Keep identity changes visible.
 - Preserve review/recovery/wait/denial/interrupt/final-result distinctions and their remedies.
   Task completion is not final-review success; no-actionable, busy and blocked are not all-passed.
@@ -80,7 +80,7 @@ updated: 2026-11-29
 
 **Why:** on 2026-09-12 the user corrected run-wide agent identity because tasks can fall back,
 asked for task statistics in a banner, retained recovery/preflight/image messages, rejected the
-redundant `Coop loop ·` prefix, and specified: “only ‘Publish the Emisar Cursor Marketplace plugin’
+redundant `co:op loop ·` prefix, and specified: “only ‘Publish the Emisar Cursor Marketplace plugin’
 in the task banner should be normal color.” The final identity correction was
 `Starting claude:claude-opus-5@personal`. The user approved task authoring, not runtime changes
 in that turn.
@@ -98,7 +98,7 @@ card. The full transcript and failure matrix are in queued task
 - 2026-11-06 — `coop fork stop`'s Continue line named only the fork's remembered agent. A detached
   start now notes the loop's own Continue command beside its worker record
   (`forkspace.WriteWorkerContinue`), and stop prints it, every `--tasks` queue and network flag
-  included; a worker an older Coop started keeps the agent-only line. `coop fork` also takes every
+  included; a worker an older co:op started keeps the agent-only line. `coop fork` also takes every
   `--tasks` now, in order, as `coop loop` does, and its Continue lines repeat them all. Swept the
   Continue builders again: `coop loop`, the fork loop and fork stop now carry the same scope.
   Merged this card's two `sources:` lines. Pinned by TestForkStopRepeatsHowItsLoopWasStarted,

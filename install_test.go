@@ -87,7 +87,7 @@ func TestInstallSetupOutcome(t *testing.T) {
 				t.Errorf("final success must match setup outcome:\n%s", out)
 			}
 			for _, want := range []string{
-				"Installing Coop 9.9.9\n  Downloading coop_9.9.9_linux_amd64.tar.gz…\n\n",
+				"Installing co:op 9.9.9\n  Downloading coop_9.9.9_linux_amd64.tar.gz…\n\n",
 				"  ✓ Download checksum verified\n",
 				fmt.Sprintf("  ✓ Installed %s (fixture)\n", installed),
 			} {
@@ -95,7 +95,7 @@ func TestInstallSetupOutcome(t *testing.T) {
 					t.Errorf("installer output is missing %q:\n%s", want, out)
 				}
 			}
-			if tc.build == "0" && !strings.Contains(string(out), "sessions will reconnect with the new image.\n\nChecking the Coop box") {
+			if tc.build == "0" && !strings.Contains(string(out), "sessions will reconnect with the new image.\n\nChecking the co:op box") {
 				t.Errorf("build and doctor output need a blank line between sections:\n%s", out)
 			}
 			if tc.noDocker && strings.Contains(string(out), "Install and start Docker") {
@@ -103,12 +103,12 @@ func TestInstallSetupOutcome(t *testing.T) {
 			}
 			if tc.signed {
 				completion := "\nZsh completion (optional)\n\n" +
-					"  Coop does not edit your shell files. Run once:\n\n" +
+					"  co:op does not edit your shell files. Run once:\n\n" +
 					"    mkdir -p ~/.config/coop\n" +
 					"    coop completion zsh > ~/.config/coop/completion.zsh\n\n" +
 					"  Then add this to ~/.zshrc, after your compinit line:\n\n" +
 					"    source ~/.config/coop/completion.zsh\n\n" +
-					"  Spelling correction stays on everywhere; only Coop's own arguments are exempt.\n"
+					"  Spelling correction stays on everywhere; only co:op's own arguments are exempt.\n"
 				if !strings.Contains(string(out), completion) || !strings.Contains(string(out), "  ✓ Release signature verified with Cosign\n") {
 					t.Errorf("signed Zsh setup output is incomplete or incorrectly spaced:\n%s", out)
 				}
@@ -143,7 +143,7 @@ func TestInstallPinnedVersion(t *testing.T) {
 	if err != nil {
 		t.Skip("sh not available")
 	}
-	const missing = "No Coop release %s. Release tags look like v12.1.0.\n"
+	const missing = "No co:op release %s. Release tags look like v12.1.0.\n"
 	for _, tc := range []struct{ version, refusal string }{
 		{"9.9.9", ""},
 		{"v9.9.9", ""},
@@ -164,7 +164,7 @@ func TestInstallPinnedVersion(t *testing.T) {
 			out, err := cmd.Output()
 			if tc.refusal == "" {
 				got, readErr := os.ReadFile(filepath.Join(bindir, "coop"))
-				if err != nil || readErr != nil || string(got) != installStub || !strings.HasPrefix(string(out), "Installing Coop 9.9.9\n") {
+				if err != nil || readErr != nil || string(got) != installStub || !strings.HasPrefix(string(out), "Installing co:op 9.9.9\n") {
 					t.Errorf("COOP_VERSION=%s: %v %v\n%s%s", tc.version, err, readErr, out, stderr.String())
 				}
 				return
@@ -235,7 +235,7 @@ case "$1" in
     exit "$TEST_BUILD_EXIT" ;;
   doctor)
     printf 'doctor\n' >> "$TEST_CALLS"
-    printf 'Checking the Coop box on the Docker runtime\n'
+    printf 'Checking the co:op box on the Docker runtime\n'
     exit "$TEST_DOCTOR_EXIT" ;;
   *) exit 97 ;;
 esac

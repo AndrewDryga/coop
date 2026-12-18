@@ -1,13 +1,13 @@
 ---
 name: claude-first-run-answers
-description: Claude drops the bypass acceptance from .claude.json on its first start and never knew a new fork's folder, so Coop refills both before every launch and into the project's settings fallback
+description: Claude drops the bypass acceptance from .claude.json on its first start and never knew a new fork's folder, so co:op refills both before every launch and into the project's settings fallback
 subsystem: box
 sources: [internal/agent/claude.go, internal/agent/agent.go, internal/box/native_home.go, internal/box/run.go]
-updated: 2026-11-06
+updated: 2026-12-18
 ---
 
 Claude shows two prompts that exit by default: the bypass-permissions warning and the "do you trust
-this folder" check. Coop answers both in files, so neither may ever appear in a box.
+this folder" check. co:op answers both in files, so neither may ever appear in a box.
 
 - **Bypass warning.** The dialog is skipped when `skipDangerousModePermissionPrompt` is true in
   Claude's user settings (`$CLAUDE_CONFIG_DIR/settings.json`) or the old `bypassPermissionsModeAccepted`
@@ -25,7 +25,7 @@ Every fork also shares its project's home (`HistoryKey` follows the fork binding
 folder was never trusted. Scratch repos without `coop init` never showed it: no fallback, so the home's
 own settings carried the key.
 
-What Coop does now, both without writing into the repo:
+What co:op does now, both without writing into the repo:
 
 - `claudeAgent.RefreshDefaults` (the optional `agents.DefaultsRefresher`) runs for a published home
   at every launch, under the home's lock in `prepareNativeHome`. It fills only the missing

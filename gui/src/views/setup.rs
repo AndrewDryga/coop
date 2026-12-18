@@ -702,7 +702,7 @@ fn commit_row(s: &Setup, cx: &mut Context<Shell>) -> Option<Part> {
     let commit = match in_fork(s) {
         true => idle_button("setup-commit-files", "Commit the setup files", IN_FORK).into_any_element(),
         false => button("setup-commit-files", "Commit the setup files", false)
-            .tooltip(tip("One commit named \"Set up Coop\" with only these files. No commit hook runs. Your other changes stay as they are.")) // name: the commit subject coop writes
+            .tooltip(tip("One commit named \"Set up co:op\" with only these files. No commit hook runs. Your other changes stay as they are."))
             .on_click(cx.listener(|this, _, _, cx| this.setup_commit_files(cx)))
             .into_any_element(),
     };
@@ -1307,7 +1307,7 @@ fn review(shell: &Shell, s: &Setup, cx: &mut Context<Shell>) -> Option<Div> {
                     .iter()
                     .filter(|(title, _)| !title.starts_with("Agents cannot build"))
                     // The offer for the kept AGENTS.md has its own line there too, with a button.
-                    .filter(|(title, _)| !(plan.instructions.is_some() && title == "Coop kept your AGENTS.md")) // name: matches coop's own notice
+                    .filter(|(title, _)| !(plan.instructions.is_some() && title == "co:op kept your AGENTS.md"))
                     .map(|(title, detail)| notice(Tone::Warn, title.clone(), detail.clone())),
             )
             .child(viewer.h(px(380.))),

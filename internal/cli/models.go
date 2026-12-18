@@ -339,7 +339,7 @@ func modelFetchCause(agent string, err error) string {
 	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
 		return "The model probe closed before answering."
 	case errors.As(err, new(*json.SyntaxError)), errors.As(err, new(*json.UnmarshalTypeError)):
-		return "The agent returned a model list Coop could not read."
+		return "The agent returned a model list co:op could not read."
 	}
 	return "The model request failed."
 }

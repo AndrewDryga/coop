@@ -238,7 +238,7 @@ func TestStartUsesFailuresNameTheFix(t *testing.T) {
 		fakeProducer(t, launched+"while :; do echo migrating; sleep 0.05; done")
 		shortReadyWait(t, 100*time.Millisecond, time.Second, 300*time.Millisecond)
 		err := (&app{}).startUses(context.Background(), consumer, mustLoad(t, consumer))
-		if err == nil || !strings.Contains(err.Error(), "after Coop started it") || !strings.Contains(err.Error(), "migrating") {
+		if err == nil || !strings.Contains(err.Error(), "after co:op started it") || !strings.Contains(err.Error(), "migrating") {
 			t.Fatalf("err = %v", err)
 		}
 	})
@@ -417,7 +417,7 @@ func TestProducerWaitCountsFromTheDevServerAndFollowsItsOutput(t *testing.T) {
 	if why := wait.over(at(10 * time.Minute)); why != "" {
 		t.Errorf("before the dev server started: %q", why)
 	}
-	if why := wait.over(at(17 * time.Minute)); !strings.Contains(why, "not ready 17m after Coop started it") {
+	if why := wait.over(at(17 * time.Minute)); !strings.Contains(why, "not ready 17m after co:op started it") {
 		t.Errorf("the upper bound before the dev server started: %q", why)
 	}
 
@@ -441,7 +441,7 @@ func TestProducerWaitCountsFromTheDevServerAndFollowsItsOutput(t *testing.T) {
 
 	// The upper bound holds however busy it is.
 	wait.output = at(17 * time.Minute)
-	if why := wait.over(at(17 * time.Minute)); !strings.Contains(why, "not ready 17m after Coop started it") {
+	if why := wait.over(at(17 * time.Minute)); !strings.Contains(why, "not ready 17m after co:op started it") {
 		t.Errorf("a busy producer at the upper bound: %q", why)
 	}
 }

@@ -28,7 +28,7 @@ var errFilesystemCustodyPending = errors.New("filesystem cleanup requires reconc
 // errFilesystemRecordBeforeController names a custody record written on 2026-11-01 and 2026-11-02,
 // when the protection helper ran its own image and no shared controller. It is neither read nor
 // retired here: it stays on disk and its protection keeps holding.
-var errFilesystemRecordBeforeController = errors.New("filesystem custody record from before the shared filesystem controller (builds of 2026-11-01 and 2026-11-02); it is left as it is and its protection keeps holding; let a Coop v12.1.0 build retire it, then use this one")
+var errFilesystemRecordBeforeController = errors.New("filesystem custody record from before the shared filesystem controller (builds of 2026-11-01 and 2026-11-02); it is left as it is and its protection keeps holding; let a co:op v12.1.0 build retire it, then use this one")
 
 type filesystemRecord struct {
 	Controller                            *filesystemControllerRecord `json:",omitempty"`
@@ -452,7 +452,7 @@ func keptFileProtection(err error) error {
 	if !errors.Is(err, runtime.ErrConsumerInventoryUnfinished) {
 		return err
 	}
-	ui.Warn("Coop could not check every Docker container in time, so this box's filesystem protection stays until the next run in this project removes it")
+	ui.Warn("co:op could not check every Docker container in time, so this box's filesystem protection stays until the next run in this project removes it")
 	return nil
 }
 

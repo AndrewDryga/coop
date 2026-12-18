@@ -32,7 +32,7 @@ const (
 type UnreadableCoopignore struct{ File, Reason string }
 
 func (e UnreadableCoopignore) Error() string {
-	return "coop cannot tell what " + e.File + " hides, because it " + e.Reason
+	return "co:op cannot tell what " + e.File + " hides, because it " + e.Reason
 }
 
 type UserGlobs struct {

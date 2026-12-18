@@ -3,9 +3,9 @@ name: task-authority-model
 description: four separate authorities decide who may act on a task/checkout — durable owner, iteration lease, checkout lock, and ref window — never merge them
 subsystem: tasks
 sources: [internal/tasks/lease_cmd.go, internal/tasks/discard.go, internal/forkctl/rm.go, internal/tasks/claimactor.go, internal/tasks/lease.go, internal/tasks/refauthority.go, internal/tasks/audit.go, internal/tasks/cmd.go, internal/tasks/owner.go, internal/tasks/identity.go, internal/tasks/assignment.go, internal/tasks/candidate.go, internal/tasks/queue.go, internal/forkctl/land.go, internal/loop/lock.go, internal/loop/loop.go, internal/tasks/completion.go, internal/tasks/session_claim.go, internal/cli/commands.go, internal/config/private.go, internal/cli/session_tasks.go, internal/acpctl/bindings.go]
-updated: 2026-12-12
+updated: 2026-12-18
 ---
-Coop has FOUR separate authorities over a task and its checkout. Each answers a different question,
+co:op has FOUR separate authorities over a task and its checkout. Each answers a different question,
 each is held a different length of time, and each fails differently — conflating any two of them is
 the bug this card exists to prevent re-deriving. This is also `internal/tasks`'s package doc — its
 own top-of-file comment (`audit.go`) points back here rather than repeating it.
@@ -37,8 +37,8 @@ if a crashed controller left stale metadata behind; only a HELD lock means anoth
 the work." PID, run-id, and heartbeat are recovery evidence and UI only, never authority
 (the `TaskLeaseOwner` comment in `internal/tasks/lease.go`). That evidence is what `coop tasks ls`
 reads on a done row: lease metadata left with nothing holding the lock and no completion receipt
-means a loop moved the task and stopped before Coop accepted it, so the row says "Its loop stopped
-before Coop accepted it · finish it: coop loop" until the next loop's start settles it
+means a loop moved the task and stopped before co:op accepted it, so the row says "Its loop stopped
+before co:op accepted it · finish it: coop loop" until the next loop's start settles it
 (`unacceptedCompletion` in `internal/tasks/cmd.go`, `ReconcileInterruptedCompletions`). No record
 keeps that loop's own command before the acceptance, so the row names plain `coop loop`.
 
@@ -213,7 +213,7 @@ host command.
 - 2026-12-11 — a fork's assignment on an earlier folder of its task now ends when the fork is deleted (`discardReplacedForkAssignment`); the host task commands name `coop fork rm <fork> --force` and a box still only reads the refusal (task 2026-12-11-let-a-command-clear-a-fork-assignment-whose-task). Checked cmd.go, discard.go, owner.go, session_claim.go and forkctl/rm.go.
 - 2026-12-11 — a claim on an earlier folder of its task (folder or queue deleted by hand and added again) is refused in words by the strict read and judged as the task's claim through `ReadTaskClaim` and `taskOwnerLock.readClaim`; a fork's stays refused (task 2026-12-11-a-claim-left-by-a-deleted-task-folder-blocks-cla). Checked owner.go, identity.go, cmd.go, audit.go, assignment.go, queue.go and session_claim.go.
 - 2026-11-29 — recorded the owner's accepted no-hold policy; checked `ReleaseGoneOwners` and `adoptSessionClaim` against the existing behavior.
-- 2026-11-28 — `coop tasks ls` marks a done task whose loop stopped before Coop accepted it, from the lease metadata left behind and the missing receipt (task 2026-11-28-clear-a-killed-loop-s-execution-record-and-its-d). Checked cmd.go, lease.go and audit.go.
+- 2026-11-28 — `coop tasks ls` marks a done task whose loop stopped before co:op accepted it, from the lease metadata left behind and the missing receipt (task 2026-11-28-clear-a-killed-loop-s-execution-record-and-its-d). Checked cmd.go, lease.go and audit.go.
 - 2026-11-28 — a claim the adoption leaves because somebody holds a lease on its task is tried again by the same waiter, on its schedule, until it moves or stops being the old supervisor's (`LeasedClaim`, `RetryLeasedClaims`); the "skipped once" gap is gone (task 2026-11-28-retry-an-adopted-claim-that-a-lease-held-back).
 - 2026-11-28 — follow-up to the adoption after two reviews: it notes each adopted task's `log.md`, leaves a leased task, reads queues through real folders only, and waits with one waiter per old supervisor for as long as the new one lives (the two-minute end is gone). The card now says the scope is the supervisor, not the thread, and that a `SIGHUP` reload during the wait loses the adoption.
 - 2026-11-28 — a supervisor that reloads an editor thread adopts the claims of the gone supervisor that last served it (`AdoptSessionClaims`); the thread binding names its supervisor. Three tasks of a Codex thread had read as stopped for hours after an editor restart, and a sweep took one (task 2026-11-28-a-restarted-editor-session-takes-its-tasks-claim).

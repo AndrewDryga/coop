@@ -5313,7 +5313,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
             println!("      short {a:?} long {b:?}");
         }
         // What coop asks to be run is read from its own message.
-        let asked = "⚠ **Coop could not rebuild this project's box.**\n\nThe reason is in the agent log\\. Fix it, then build it\\.\n\nRun this in this project, on the host:\n\n```\ncoop build --egress filtered\n```"; // name: coop's own message
+        let asked = "⚠ **co:op could not rebuild this project's box.**\n\nThe reason is in the agent log\\. Fix it, then build it\\.\n\nRun this in this project, on the host:\n\n```\ncoop build --egress filtered\n```";
         check(
             "the command coop asks for is read from its message",
             views::tasks::coop_command(asked, "")

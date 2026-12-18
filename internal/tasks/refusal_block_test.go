@@ -117,7 +117,7 @@ func TestTasksAddRefusesInTheSharedBlock(t *testing.T) {
 	_, err := tasksFolderAdd(root, []string{"Half filled", "--context", "only this"}, StateTodo, "tasks add")
 	want := "\n✗ Missing --acceptance and --approach for \"coop tasks add\"\n\n" +
 		"      If you use any text option, include --context, --acceptance, and --approach.\n" +
-		"      Without the text options, Coop creates a template for you to fill in.\n\n" +
+		"      Without the text options, co:op creates a template for you to fill in.\n\n" +
 		"  Usage: coop tasks add \"<title>\" --context <text> --acceptance <text> --approach <text> [--subtask <text>...]\n" +
 		"  Help:  coop help tasks add\n"
 	if got := refusal(t, err).Render(ui.Palette{}); got != want {

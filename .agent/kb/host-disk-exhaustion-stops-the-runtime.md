@@ -3,7 +3,7 @@ name: host-disk-exhaustion-stops-the-runtime
 description: a host out of disk OR memory kills the container runtime mid-run; both surface as unexplained "unexpected EOF" failures, never as a resource error
 subsystem: loop
 sources: [Makefile, internal/box/run.go, internal/loop/loop.go, internal/cli/commands.go, internal/acpproxy/proxy.go]
-updated: 2026-11-03
+updated: 2026-12-18
 ---
 A long loop can fill the host disk, and when it does the failure does NOT look like a disk problem.
 It looks like the loop breaking: `error waiting for container: unexpected EOF`, then
@@ -42,7 +42,7 @@ blaming the loop; the rotated file's mtime is the moment of death.
 Go build cache at **27 GB**, grown by repeated full gate runs (one cold `make check` costs ~23 GB).
 `go clean -cache` took the host from 851 MiB to 29 GiB instantly. Measure before reclaiming.
 
-Coop's own contributions are bounded: boxes run with `--rm` (`internal/box/run.go`), and a fork's
+co:op's own contributions are bounded: boxes run with `--rm` (`internal/box/run.go`), and a fork's
 compose stack is now torn down with the fork — see [[services-teardown-needs-the-workspace]].
 
 ## Memory exhaustion does the same thing, and looks identical

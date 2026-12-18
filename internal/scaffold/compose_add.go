@@ -48,7 +48,7 @@ func (e *ComposeCollision) Error() string {
 type ComposePlacementError struct{}
 
 func (*ComposePlacementError) Error() string {
-	return "coop could not place the new service in this file's layout"
+	return "co:op could not place the new service in this file's layout"
 }
 
 // ComposeParseError is a Compose file coop could not read. The line is the parser's, so the fix

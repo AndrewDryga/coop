@@ -185,7 +185,7 @@ func watchedRun(t *testing.T, docker *watchProbes, clock *hostClock) *filteredEx
 
 // endedLine is the first line of a run the watch ended after failed probes: it names the run's record.
 func endedLine(failed int) string {
-	return fmt.Sprintf("the network gateway failed %d liveness checks in a row, so Coop ended the attempt; coop net inspect 9b0bacec shows why.", failed)
+	return fmt.Sprintf("the network gateway failed %d liveness checks in a row, so co:op ended the attempt; coop net inspect 9b0bacec shows why.", failed)
 }
 
 // unanswered is a probe Docker does not answer before its deadline.

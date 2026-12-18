@@ -48,7 +48,7 @@ func (p *Project) validateMCP() error {
 		}
 		client := mcp.ClientName(name)
 		if client == mcp.ClientName(mcp.TaskToolsServer) || client == mcp.ClientName(mcp.ControllerToolsServer) {
-			return fmt.Errorf("%s: mcp name %q is Coop's own server; give it another name", File, name)
+			return fmt.Errorf("%s: mcp name %q is co:op's own server; give it another name", File, name)
 		}
 		if other, ok := seen[client]; ok {
 			return fmt.Errorf("%s: mcp names %q and %q are one name to an agent; give one another name", File, other, name)
@@ -103,7 +103,7 @@ func mcpValue(where, value string) error {
 		return fmt.Errorf("%s: %s must be one line of at most %d bytes", File, where, maxValueBytes)
 	}
 	if strings.Contains(value, "$") {
-		return fmt.Errorf("%s: %s must not contain $: Coop expands no variables here", File, where)
+		return fmt.Errorf("%s: %s must not contain $: co:op expands no variables here", File, where)
 	}
 	return mcpCredential(where, value)
 }

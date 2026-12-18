@@ -4,7 +4,7 @@ description: "a test that runs git pins GIT_CONFIG_GLOBAL *and* GIT_CONFIG_SYSTE
 scope: architecture
 sources: [internal/testutil/gitrepo/gitrepo.go, internal/testutil/gitrepo/committed.go, internal/testutil/procharness/harness.go, internal/hermeticgit_test.go]
 check: "go test ./internal -run TestHermeticGitTests"
-updated: 2026-10-20
+updated: 2026-12-18
 ---
 
 # A test that runs git answers to nothing outside itself
@@ -57,7 +57,7 @@ Related: [[internal-import-dag]] (`internal/testutil/gitrepo` is a leaf every te
   `maintenance.lock` while `gitrepo`'s committed seed walked `.git` on CI (task
   2026-10-20-keep-git-maintenance-out-of-the-committed-reposi). `TestFixtureCommitsStartNoMaintenance`
   checks it through `GIT_TRACE`. Swept the tree for test code that reads `.git` after a commit: one
-  sibling, the live provider loop suite's `providerLoopLiveAdminDigest`, walks a `.git` Coop's own
+  sibling, the live provider loop suite's `providerLoopLiveAdminDigest`, walks a `.git` co:op's own
   commits wrote under procharness's environment, which leaves maintenance on (queued as task
   2026-10-20-keep-git-maintenance-out-of-the-process-test-chi); the `.git/hooks` reads and the seed
   copies' own walk see no commit first.

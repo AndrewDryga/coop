@@ -23,6 +23,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/processidentity"
+	"github.com/AndrewDryga/coop/internal/prose"
 	"github.com/AndrewDryga/coop/internal/scaffold"
 	"github.com/AndrewDryga/coop/internal/ui"
 )
@@ -675,7 +676,7 @@ func tasksFolderAddWithProject(root string, args []string, state, cmdLabel, proj
 			if err != nil {
 				ahead := clock().Add(24 * time.Hour).UTC().Truncate(time.Hour).Format(time.RFC3339)
 				return 2, ui.InvalidOptionValue(val, "--not-before", "coop "+cmdLabel,
-					"Coop read it as "+startTime(at)+", which has already passed.\nUse a time that is still ahead, or leave the option out for a task that can start now.",
+					"co:op read it as "+startTime(at)+", which has already passed.\nUse a time that is still ahead, or leave the option out for a task that can start now.",
 					fmt.Sprintf(`coop %s "Fix login retries" --not-before %s`, cmdLabel, ahead))
 			}
 			notBefore, startAt = val, at
@@ -743,7 +744,7 @@ func tasksFolderAddWithProject(root string, args []string, state, cmdLabel, proj
 			return 2, &ui.UsageError{
 				Headline: fmt.Sprintf("Missing %s for %q", ui.List(missing, "and"), "coop "+cmdLabel),
 				Cause: "If you use any text option, include " + ui.List(every, "and") + ".\n" +
-					"Without the text options, Coop creates a template for you to fill in.",
+					"Without the text options, co:op creates a template for you to fill in.",
 				Rows: [][2]string{
 					{"Usage:", "coop " + cmdLabel + ` "<title>" ` + strings.Join(usage, " ") + " [--subtask <text>...]"},
 					{"Help:", ui.HelpCommand("coop " + cmdLabel)},
@@ -1136,7 +1137,7 @@ func claimTaskOwnerRecord(root, id string, opts claimOptions) (claimTakeover, er
 func liveClaimRefusal(verb, id string, record TaskOwnerRecord, earlier bool) error {
 	running := "which is still running"
 	if claimantElsewhere(record) {
-		running = "which Coop cannot check from here"
+		running = "which co:op cannot check from here"
 	}
 	safe := ui.SafeInline(id)
 	rows := [][2]string{{"Take it over:", "coop tasks claim " + safe + " --force"}}
@@ -1668,7 +1669,7 @@ func noteEditedArchivedTasks(ids []string) {
 	if len(ids) > 1 {
 		noun, verb, stays = "tasks", "were", "stay"
 	}
-	ui.Note("  An earlier command was interrupted, and the archived %s %s %s edited since. Coop cleared that leftover record; the %s %s in done.",
+	ui.Note("  An earlier command was interrupted, and the archived %s %s %s edited since. co:op cleared that leftover record; the %s %s in done.",
 		noun, strings.Join(safe, ", "), verb, noun, stays)
 }
 
@@ -2746,7 +2747,7 @@ func normalizeTaskStateRoot(id string, root *os.Root, statusValue, nextValue, do
 // quoted line, so no old line reads as a field of state.md, or as a bullet or a heading of its own
 // in log.md.
 const (
-	stateRewriteNote = "Coop rewrote state.md because it did not have Status, Done so far, Next action and Traps once each"
+	stateRewriteNote = "co:op rewrote state.md because it did not have Status, Done so far, Next action and Traps once each"
 	stateUnkept      = "that the new file does not keep and this log has not quoted before"
 	stateQuote       = "  > "
 )
@@ -4146,7 +4147,7 @@ func listMarkers(p ui.Palette, t Item, waits queueIndex) string {
 	if unacceptedCompletion(t) {
 		// No record keeps the stopped loop's own command before Coop accepts the task (a final
 		// review's plan is written with the acceptance), so the plain command stands in.
-		parts = append(parts, p.Yellow("Its loop stopped before Coop accepted it · finish it: coop loop"))
+		parts = append(parts, p.Yellow("Its loop stopped before co:op accepted it · finish it: coop loop"))
 	}
 	if t.State == StateInProgress {
 		if m := inProgressMarker(t); m != "" {
@@ -4669,7 +4670,7 @@ func runDecisionBrowser(project string, refs []decisionRef, in io.Reader, out io
 		return 0, nil
 	}
 	summary := strings.Join(outcomes, " · ")
-	ui.OK("%s", strings.ToUpper(summary[:1])+summary[1:])
+	ui.OK("%s", prose.Start(summary))
 	return 0, nil
 }
 
@@ -4914,7 +4915,7 @@ func lintTaskQueue(root string, known map[string]bool) (int, error) {
 				add(st+"/"+name, "is a file, not a task folder — every task is a folder holding a task.md; move it into one or remove it")
 			case e.IsDir():
 				if _, err := os.Lstat(filepath.Join(root, st, name, "task.md")); errors.Is(err, os.ErrNotExist) {
-					add(st+"/"+name, "is a folder with no task.md, so Coop does not see it as a task — move its files into the task folder they belong to, or remove it")
+					add(st+"/"+name, "is a folder with no task.md, so co:op does not see it as a task — move its files into the task folder they belong to, or remove it")
 				} else if err != nil {
 					return -1, err
 				}

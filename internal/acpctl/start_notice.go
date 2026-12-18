@@ -188,7 +188,7 @@ func startNoticeText(ports []ServePort, services []ServiceLink, network *Network
 		lines := []string{"**" + title + "**", ""}
 		for _, p := range ports {
 			if p.Taken {
-				lines = append(lines, fmt.Sprintf("- Port %d: localhost:%d is in use by another program on this computer, so it does not reach this box. Coop takes it once it is free.", p.Box, p.Host))
+				lines = append(lines, fmt.Sprintf("- Port %d: localhost:%d is in use by another program on this computer, so it does not reach this box. co:op takes it once it is free.", p.Box, p.Host))
 				continue
 			}
 			lines = append(lines, fmt.Sprintf("- Port %d → [localhost:%d](http://localhost:%d)", p.Box, p.Host, p.Host))

@@ -310,7 +310,7 @@ func TestTaskWatchEdgeCaseRows(t *testing.T) {
 				"    then cd /work/app && coop fork sweep-b --loop -d"}},
 		{"fork loop refused, its project build refused",
 			mergedTask{Item: task, fork: "sweep-b", phase: ForkAssignmentPaused, agent: "codex",
-				stopReason: "Codex cannot start because Coop refused the last build of this project's box: .agent/Dockerfile is a symbolic link. Replace it with the file it points to"}, "Stopped (1)",
+				stopReason: "Codex cannot start because co:op refused the last build of this project's box: .agent/Dockerfile is a symbolic link. Replace it with the file it points to"}, "Stopped (1)",
 			[]string{"  ✕ " + title, "    0/3 · codex in fork sweep-b · project build refused",
 				"    .agent/Dockerfile is a symbolic link. Replace it with the file it points to",
 				"    to fix, run: coop build --egress filtered, then coop fork sweep-b --loop -d"}},

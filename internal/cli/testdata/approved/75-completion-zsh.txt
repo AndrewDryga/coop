@@ -1,5 +1,5 @@
 #compdef coop
-# Coop Zsh integration.
+# co:op Zsh integration.
 # Generate: coop completion zsh > ~/.config/coop/completion.zsh
 # Source this file after compinit in ~/.zshrc.
 _coop() {

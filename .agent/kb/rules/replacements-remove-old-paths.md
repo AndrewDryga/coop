@@ -4,7 +4,7 @@ description: "simplification removes obsolete configuration, adapters and caller
 scope: architecture
 sources: [internal/cli/session_cmd.go, internal/cli/session_connect.go, internal/sessionsvc/service.go, internal/workerconnector/executor.go, internal/workerproto/protocol.go]
 check: none
-updated: 2026-09-27
+updated: 2026-12-18
 ---
 
 # Replacements remove the old path
@@ -21,7 +21,7 @@ untracked files; distinguish production code, tests and docs. Line count alone i
 one authority model and one execution path must remain.
 
 Generic integration belongs at the existing API boundary. Product-specific workflow decisions
-belong in the controller, not a second command vocabulary inside Coop.
+belong in the controller, not a second command vocabulary inside co:op.
 
 ## Changelog
 - 2026-09-27 — rechecked the five source files and current caller/docs searches: worker JSON,

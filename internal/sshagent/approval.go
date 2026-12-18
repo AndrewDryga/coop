@@ -129,7 +129,7 @@ func ScanHostKeys(ctx context.Context, host string, port int) ([]ssh.PublicKey, 
 	}
 	if len(keys) == 0 {
 		if firstErr == nil {
-			firstErr = errors.New("it offered no host key Coop can pin")
+			firstErr = errors.New("it offered no host key co:op can pin")
 		}
 		return nil, fmt.Errorf("could not read the host keys of %s: %w", address, firstErr)
 	}

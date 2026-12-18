@@ -59,9 +59,7 @@ func ResolveRepo(override string) (string, error) {
 
 // ErrHomeProject ends both refusals of a home folder, or a folder above it, as the project. A command
 // that needs no project, such as building the shared image, tells this refusal from the others.
-//
-//lint:ignore ST1005 it ends a sentence, and Coop is a name
-var ErrHomeProject = errors.New("Coop never uses one of those as a project: cd to your project folder (run `git init` there if it is new)")
+var ErrHomeProject = errors.New("co:op never uses one of those as a project: cd to your project folder (run `git init` there if it is new)")
 
 // ResolveBoxRepo is ResolveRepo for a command that starts a box on the project: coop run, shell, acp,
 // loop and an agent. It refuses, before any Docker work, the home folder or a folder above it, where
@@ -74,7 +72,7 @@ func ResolveBoxRepo(cfg *config.Config) (string, error) {
 		return "", err
 	}
 	if home, above := shadowpath.HomeOrAbove(repo); above {
-		return "", fmt.Errorf("%s is your home folder (%s) or above it. Coop never starts a box there, "+
+		return "", fmt.Errorf("%s is your home folder (%s) or above it. co:op never starts a box there, "+
 			"because the box could read and change all your files. cd to your project folder", repo, home)
 	}
 	if err := CheckCoopFolders(cfg, repo); err != nil {
@@ -117,9 +115,9 @@ func CheckCoopFolders(cfg *config.Config, repo string) error {
 		if !holds {
 			continue
 		}
-		cause := "This folder holds Coop's " + held.name + ", " + held.path + "."
+		cause := "This folder holds co:op's " + held.name + ", " + held.path + "."
 		if SameFolder(repo, held.path) {
-			cause = "This folder is Coop's " + held.name + ", " + held.path + "."
+			cause = "This folder is co:op's " + held.name + ", " + held.path + "."
 		}
 		if linked {
 			cause += "\nThat path leads here through a link."
@@ -127,9 +125,9 @@ func CheckCoopFolders(cfg *config.Config, repo string) error {
 		cause += "\nA box or service here could change the " + held.changes + " the next launch uses."
 		action := "Use a project folder that does not hold it."
 		if held.setting != "" {
-			action = "Use a project folder that does not hold it, or set " + held.setting + " to keep Coop's " + held.name + " elsewhere."
+			action = "Use a project folder that does not hold it, or set " + held.setting + " to keep co:op's " + held.name + " elsewhere."
 		}
-		return ui.CommandFailed("Coop does not start a box or project services in "+repo, cause, [2]string{"", action})
+		return ui.CommandFailed("co:op does not start a box or project services in "+repo, cause, [2]string{"", action})
 	}
 	return nil
 }
@@ -282,7 +280,7 @@ func ownedRepository(root string) error {
 	for _, path := range []string{root, filepath.Join(root, ".git")} {
 		if info, err := os.Lstat(path); err == nil {
 			if st, isUnix := info.Sys().(*syscall.Stat_t); isUnix && int(st.Uid) != os.Getuid() {
-				return fmt.Errorf("the Git repository at %s belongs to another user, so Coop does not use it as a project: "+
+				return fmt.Errorf("the Git repository at %s belongs to another user, so co:op does not use it as a project: "+
 					"run `git init` in your project folder", root)
 			}
 		}

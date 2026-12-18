@@ -31,9 +31,9 @@ const control = "/run/coop-admission"
 func main() {
 	if err := run(); err != nil {
 		if console, e := os.OpenFile("/dev/console", os.O_WRONLY, 0); e == nil {
-			fmt.Fprintln(console, "Coop admission failed", err)
+			fmt.Fprintln(console, "co:op admission failed", err)
 		}
-		fmt.Fprintln(os.Stderr, "Coop admission failed", err)
+		fmt.Fprintln(os.Stderr, "co:op admission failed", err)
 		os.Exit(125)
 	}
 }

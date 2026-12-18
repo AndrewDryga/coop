@@ -4,7 +4,7 @@ description: Ryker keeps raw model credentials and grants remote workers tempora
 scope: security
 sources: [internal/workerproto/model.go, internal/workerconnector/model.go, internal/box/controller_models.go, internal/box/native_remote.go, internal/sessionsvc/models.go, internal/cli/profiles.go]
 check: "go test ./internal/box -run TestRemoteNativeRunKeepsProviderCredentialsAtController"
-updated: 2026-11-27
+updated: 2026-12-18
 ---
 
 # Keep remote model authority in Ryker
@@ -29,7 +29,7 @@ cannot become a replacement authority.
 
 Account setup must work without asking an operator to locate or upload private CLI
 sign-in files. Use the provider’s supported sign-in for the selected account type.
-Offer an offline, encrypted copy-and-paste handoff for a selected Coop account.
+Offer an offline, encrypted copy-and-paste handoff for a selected co:op account.
 Move renewal ownership before emitting a renewable subscription bundle. Keep
 the sealed reply available for retry to its original receiver.
 Make any difference between subscription usage and separately billed API usage
@@ -53,7 +53,7 @@ visible when the operator chooses how to connect. Review this at the account UI.
   and worker enrollment paths do not require those files. Recorded the setup
   correction for the next fleet revision.
 
-- 2026-11-27 — reviewed Coop’s four account adapters and Ryker’s two supported
+- 2026-11-27 — reviewed co:op’s four account adapters and Ryker’s two supported
   providers. The operator chose to move a subscription’s renewal ownership.
   Checked concurrent account replacement, interrupted clipboard transfer and
   two sources exporting to one destination account in the transfer tests.

@@ -197,7 +197,7 @@ func TestRunRefusesAnUnreadableCoopignore(t *testing.T) {
 	if want := (UnreadableCoopignore{File: CoopIgnoreFile, Reason: "is a link"}); !errors.Is(err, want) {
 		t.Fatalf("Run = %v; want %q", err, want)
 	}
-	if err.Error() != "coop cannot tell what .coopignore hides, because it is a link" {
+	if err.Error() != "co:op cannot tell what .coopignore hides, because it is a link" {
 		t.Errorf("the refusal reads %q", err)
 	}
 	recorded, _ := os.ReadFile(recorder)

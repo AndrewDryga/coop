@@ -642,7 +642,7 @@ func TestListShowsAHeldLeaseBesideTheClaim(t *testing.T) {
 // that finishes it. A task being finished right now, an accepted one and an ordinary done one say
 // nothing.
 func TestListMarksADoneTaskItsLoopStoppedBeforeCoopAcceptedIt(t *testing.T) {
-	const marker = "Its loop stopped before Coop accepted it · finish it: coop loop"
+	const marker = "Its loop stopped before co:op accepted it · finish it: coop loop"
 	root := t.TempDir()
 	leasedToDone := func(id string) (*TaskLease, Item) {
 		t.Helper()

@@ -1,12 +1,12 @@
 ---
 name: provider-scripted-e2e
-description: Drive the external Coop CLI through strict runtime/provider fixtures without ambient state
+description: Drive the external co:op CLI through strict runtime/provider fixtures without ambient state
 subsystem: testing
 sources: [Makefile, internal/box/run.go, internal/box/run_test.go, internal/testutil/procharness/harness.go, internal/loop/loop.go, internal/loop/iteration.go, internal/tasks/audit.go, internal/cli/fork_cmd.go, internal/forkctl/meta.go, internal/forkctl/supervise.go, internal/forkctl/merge.go, internal/tasks/lease.go, internal/loop/streamjson.go, internal/loop/telemetry.go, internal/loop/review.go, internal/cli/scripted_process_e2e_test.go, internal/cli/direct_process_e2e_test.go, internal/cli/scripted_fork_process_e2e_test.go, internal/cli/scripted_detached_process_e2e_test.go, internal/cli/scripted_loop_process_e2e_test.go, internal/cli/scripted_loop_completion_process_e2e_test.go, internal/cli/scripted_loop_recovery_process_e2e_test.go, internal/cli/scripted_loop_interleave_process_e2e_test.go, internal/cli/scripted_loop_handoff_telemetry_process_e2e_test.go, internal/cli/scripted_consult_process_e2e_test.go, internal/cli/scripted_loop_review_process_e2e_test.go, internal/cli/scripted_delegate_process_e2e_test.go, internal/cli/scripted_preset_process_e2e_test.go, internal/cli/testdata/providerfixture/main.go, internal/cli/testdata/providerfixture/main_test.go, internal/cli/testdata/providerfixture/runtime_state.go, internal/cli/testdata/providerfixture/loop.go, internal/cli/testdata/providerfixture/delegate.go]
-updated: 2026-12-05
+updated: 2026-12-18
 ---
 
-`make provider-scripted-e2e` builds fresh Coop and fixture executables inside a disposable root,
+`make provider-scripted-e2e` builds fresh co:op and fixture executables inside a disposable root,
 then drives a direct process matrix for every registered provider. The child environment is built
 from an empty allowlist, all mutable/config paths live below that root, and the harness owns the
 outer process group and bounded output (`internal/testutil/procharness/harness.go`). The matrix
@@ -15,7 +15,7 @@ account selection, configured and inline model/effort precedence, exact adapter 
 arguments, credential stripping, output passthrough, fail-fast validation, nonzero exit propagation,
 and ready-synchronized cancellation (`internal/cli/direct_process_e2e_test.go`).
 
-**An interactive launch runs on a terminal.** Coop refuses an agent's interactive session (`coop
+**An interactive launch runs on a terminal.** co:op refuses an agent's interactive session (`coop
 <agent>`, a preset, `coop fork <name> <agent>`) when its input is not a terminal, so those runs use
 `suite.session`, which sets `procharness.Command.Terminal`: a pseudo-terminal as stdin while output
 stays captured. Their box therefore runs with `-it`, and `assertDirectRunContract` expects it. Loops,
@@ -74,11 +74,11 @@ Fork coverage uses disposable parent and fork repositories to cross the external
 boundary without a second emulator. It proves fresh, resume, and new sessions; all four native
 launch shapes; provider, account, cwd, and explicit-ID isolation; remembered-provider behavior
 across `--fresh`; task seeding; confirmation; merge; and parent queue reconciliation. Claude and
-Grok use Coop-owned IDs scoped by provider and account. Coop records Codex's and Antigravity's
+Grok use co:op-owned IDs scoped by provider and account. co:op records Codex's and Antigravity's
 native post-run ID and later requires that exact account/cwd match; a missing hint starts fresh rather
 than adopting the latest conversation for a cwd. Provider choice
-and Coop-owned IDs must persist before launch. Codex's necessarily post-run write reports partial
-success if its exact native ID cannot persist; it never silently promises resumability. All Coop-owned
+and co:op-owned IDs must persist before launch. Codex's necessarily post-run write reports partial
+success if its exact native ID cannot persist; it never silently promises resumability. All co:op-owned
 interactive Codex producers for one profile/cwd take the same host-only ConfigDir lock, even across
 parent repos; contention fails before provider launch because a TUI can remain open for hours.
 External Codex processes cannot participate, so native-ID attribution remains best-effort if one
@@ -177,7 +177,7 @@ created returns before the box or provider starts; partial temp artifacts are re
 injects only these three filesystem operations in tests and leaves unrelated best-effort MCP,
 ordinary instruction, git, and skill wiring unchanged.
 
-The fixture is deliberately not a container emulator. It accepts only Coop's tested runtime verbs
+The fixture is deliberately not a container emulator. It accepts only co:op's tested runtime verbs
 and flags, validates every host bind/env-file/workdir before invoking its own explicit provider mode,
 and writes a versioned 0600 JSONL trace. Unknown syntax, images, commands, symlinks, and root escapes
 fail closed (`internal/cli/testdata/providerfixture/main.go`). Real runtime isolation belongs to
@@ -197,7 +197,7 @@ deleted with the test root (`internal/cli/testdata/providerfixture/main.go`,
 ## Changelog
 - 2026-12-05 — Gemini CLI replaced by Antigravity CLI, which names its own conversations: like Codex, its
   ID is recorded after the run (`antigravityAgent.PresetSessionID` is false).
-- 2026-11-30 — interactive launches run on a pseudo-terminal (`suite.session`) since Coop refuses
+- 2026-11-30 — interactive launches run on a pseudo-terminal (`suite.session`) since co:op refuses
   an agent session without one.
 - 2026-11-28 — added the interleaved stuck-queue replay and its `assertQueueMovable` check (task
   2026-11-28-replay-the-stuck-queue-in-one-scripted-test).
@@ -234,7 +234,7 @@ deleted with the test root (`internal/cli/testdata/providerfixture/main.go`,
 - 2026-09-17 — Podman removed; CI's doctor matrix is Docker only.
 - 2026-09-13 - reproduced and fixed duplicate terminal review handoff emission; process tests
   compare all three stages with exact provider lifecycle, usage totals and successful recovery.
-- 2026-09-03 - fork provider and Coop-owned session IDs became required pre-launch writes; Codex's
+- 2026-09-03 - fork provider and co:op-owned session IDs became required pre-launch writes; Codex's
   necessarily post-run native-ID write now reports partial success if exact resume cannot be saved
 - 2026-08-25 - removed provider-only and latest-by-cwd fork-session adoption; process coverage proves
   both old paths are ignored while current per-account hints and post-run Codex attribution remain

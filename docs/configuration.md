@@ -426,7 +426,7 @@ Most commands that change state report success or failure through exit codes, no
 | `coop credentials [<agent>] --json` | Each agent's accounts and whether each is signed in. |
 | `coop usage [<agent>[@<account>]] --json` | Each account's limits and its 30-day estimate. |
 | `coop tasks add … --json`, `coop backlog add … --json` | The new task's `id`, `path` to its `task.md`, and `state`. |
-| `coop status --json [--watch] [--all-projects]` | This project's whole state in one document. `--watch` prints it again each time it changes. `--all-projects` covers every project Coop was run in. |
+| `coop status --json [--watch] [--all-projects]` | This project's whole state in one document. `--watch` prints it again each time it changes. `--all-projects` covers every project co:op was run in. |
 | `coop stop <id> [--kill] --json` | The stopped box's `id`, `kind`, `role` and `pid`, the `result` and `containers_removed`. |
 | `coop net runs`, `inspect`, `check`, `blocked` or `watch` with `--json` | That view's records. `watch` prints one record per update. |
 | `coop net watch --all-projects --json` | One record per update of every project's runs, including runs that start later, each with `run_id`, `project_name` and `project_path`. |
@@ -570,8 +570,8 @@ other provider. Each of them has the same `session`, and `label` when the sessio
 with `coop acp --label <text>`. Runs of other kinds have neither.
 
 `coop stop <id>` stops one of `runs` by its `id`. Without an `id`, it lists the running boxes with
-their kind, role, age, fork and task. The Coop process that runs the box gets SIGTERM,
-then SIGKILL if it still runs after 15 seconds; `--kill` sends SIGKILL at once. Coop then removes
+their kind, role, age, fork and task. The co:op process that runs the box gets SIGTERM,
+then SIGKILL if it still runs after 15 seconds; `--kill` sends SIGKILL at once. co:op then removes
 the containers and the record a killed process left. Each box of an editor session has its own
 process, so stopping one box keeps the session. `--json` prints `id`, `kind`, `role`, `pid`,
 `result` (`stopped`, `killed` or `already_gone`) and `containers_removed`.
@@ -581,12 +581,12 @@ process, so stopping one box keeps the session. `--json` prints `id`, `kind`, `r
 and it adds `ended_at`, `exit_code` (as listed in `coop help loop`) and, when it failed or was
 refused, `error`, the reason its log ends with.
 
-Each run also has `containers`: the containers Coop started for that box, each with `id`, `name`,
+Each run also has `containers`: the containers co:op started for that box, each with `id`, `name`,
 `role` (`box`, `service`, `files`, `task-tools`, `gateway` or `ssh`), `published_ports` (as
 `host:port->container/protocol`), and `cpu_percent` and `memory_bytes` when the runtime reported
-them. `stray_containers` lists the containers Coop started for this project whose box is gone,
+them. `stray_containers` lists the containers co:op started for this project whose box is gone,
 each with `id`, `name`, `role`, `published_ports` and its `labels`. A container's role and box come
-from Coop's labels, never from its name. One container listing and one reading of resource use
+from co:op's labels, never from its name. One container listing and one reading of resource use
 serve every read for a second. Resource use comes from Docker's local socket, two samples 0.2
 seconds apart, or from `docker stats` when Docker has no local socket or the socket does not
 answer. When the runtime cannot be read, both are null and `problems` says why.
@@ -599,10 +599,10 @@ signed when it carries a signature, as `coop sign` decides.
 When `approved` is true, the desktop can run `["coop", "build", "--approved-only"]` in
 the project folder. That command rechecks approval against the staged build inputs and
 can never grant approval. Otherwise `command` names the explicit build a person can run
-(`["coop", "build", "--egress", "filtered"]`). `refused` is true when Coop refused
+(`["coop", "build", "--egress", "filtered"]`). `refused` is true when co:op refused
 these exact files, and `reason` then says what to fix first. The field is left out when the image
 is built, when the project has no box Dockerfile or its boxes do not use restricted networking,
-and when Coop could not look, for example because the container runtime is stopped. Coop only
+and when co:op could not look, for example because the container runtime is stopped. co:op only
 reads to answer it: it hashes the files a build would read and asks the runtime about two images.
 
 With `--watch`, each line is a whole document, printed when anything in it changed. Every two
@@ -613,12 +613,12 @@ shows, it also reads the project every 30 seconds while a box runs there, and ev
 otherwise.
 
 With `--all-projects`, the document is `version`, `generated_at` and `projects`: the status
-document of every project Coop was run in on this computer, the most recently used first. Coop
+document of every project co:op was run in on this computer, the most recently used first. co:op
 records a project's folder in its private state when a command works on the project there. A
 fork's folder is not recorded, a project whose folder is gone is left out, and `COOP_TASKS` is not
 used. With
 `--watch` as well, one process follows them all: each line is one project's document, told apart
-by its `project` path, printed when that project changed. A project Coop is first run in joins
+by its `project` path, printed when that project changed. A project co:op is first run in joins
 the watch.
 
 For the route in [path-routed context](#path-routed-context),

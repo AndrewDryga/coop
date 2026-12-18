@@ -4,7 +4,7 @@ description: ordinary completion mistakes get immediate feedback and bounded saf
 scope: loop
 sources: [internal/loop/loop.go, internal/loop/completion.go, internal/loop/prompts.go, internal/loop/wait_test.go, internal/taskmcp/tools.go, internal/tasks/completion_recovery.go, internal/tasks/completion_fingerprint.go, internal/tasks/checkout_snapshot.go, internal/tasks/completion_dependency_test.go, internal/tasks/completion_checklist.go, internal/tasks/cmd.go, internal/tasks/audit.go, internal/tasks/projection.go, internal/tasks/candidate.go, internal/tasks/pending_review.go, internal/tasks/pending_review_test.go, internal/cli/scripted_loop_completion_process_e2e_test.go]
 check: "go test ./internal/tasks -run 'TestNoChangeCompletionDoesNotRefreshIndex|TestNoChangeCompletionAfterAcceptedDependency|TestUncommittedCompletionCanRetry|TestParkUncommittedCompletion|TestTrustedCompletionRequiresCurrentChecklist|TestIncompleteForkCompletionRefusesAcceptanceButCanResume|TestForkChecklistCheckedAgainAtPublicationAndLanding|TestPendingReviewKeepsEarlierDebtAcrossLaterTaskRework|TestCarryReopenedReviewsAcrossSiblingRework|TestPendingReviewResumesInterruptedReworkForItsSiblings|TestIncompleteChecklistNamesOpenItems|TestDoneRefusalShowsOpenItemsAndWhereToTickThem|TestDoneForceClosesAnUnfinishedChecklistAndRecordsIt|TestDoneForceNeedsATerminal|TestDoneForceKeepsEveryOtherRefusal|TestForcedCloseNoteWaitsForTheReceipt|TestDoneFromForkNeedsATerminal|TestDoneFromForkRefusesWithoutALandedCommit|TestNoChangeRefusalNamesTheChangedPaths'"
-updated: 2026-12-12
+updated: 2026-12-18
 ---
 
 # Recover ordinary completion mistakes without losing work or acceptance
@@ -157,7 +157,7 @@ also runs in `make check` and proves continuation and both terminal modes.
   focused `TestPendingReviewHonorsConfiguredModelsWithoutChangingAcceptance` regression covers
   replacement, absent selections, and preservation of the saved acceptance contract.
 - 2026-09-14 — a real Emisar Frontier review repaired the later task in a two-task pending cohort,
-  then Coop rejected the earlier task's still-valid review debt because its recorded descendant was
+  then co:op rejected the earlier task's still-valid review debt because its recorded descendant was
   required to remain unchanged. Swept the audit-rewrite rebind path and pinned the exact authorized
   descendant replacement while retaining all other semantic checks.
 - 2026-09-12 — live Emisar tasks completed with explicit open runtime checks. Swept assigned MCP,

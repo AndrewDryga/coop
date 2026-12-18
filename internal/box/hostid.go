@@ -61,12 +61,12 @@ var thisHost = sync.OnceValues(func() (string, error) {
 	namespace, ok := processidentity.PIDNamespace()
 	if !ok {
 		return "", &HostIDError{Err: errors.New("could not read this process's PID namespace from /proc/self/ns/pid"),
-			Fix: "Run Coop where /proc is mounted."}
+			Fix: "Run co:op where /proc is mounted."}
 	}
 	path, err := serviceStateRoot(hostIDFile)
 	if err != nil {
-		return "", &HostIDError{Err: fmt.Errorf("could not find Coop's state folder: %w", err),
-			Fix: "Set HOME to your home folder, then run Coop again."}
+		return "", &HostIDError{Err: fmt.Errorf("could not find co:op's state folder: %w", err),
+			Fix: "Set HOME to your home folder, then run co:op again."}
 	}
 	id, err := readOrCreateHostID(path)
 	if err != nil {
@@ -96,11 +96,11 @@ func readOrCreateHostID(path string) (string, error) {
 	dir, name := filepath.Split(path)
 	cannotCreate := func(err error) (string, error) {
 		return "", &HostIDError{Err: fmt.Errorf("could not create %s: %w", path, err),
-			Fix: "Make " + filepath.Clean(dir) + " a folder you can write to, then run Coop again."}
+			Fix: "Make " + filepath.Clean(dir) + " a folder you can write to, then run co:op again."}
 	}
 	unusable := func(err error) (string, error) {
 		return "", &HostIDError{Err: err,
-			Fix: "Once no Coop runs on this computer, delete " + path + ". Coop then makes a new id."}
+			Fix: "Once no co:op runs on this computer, delete " + path + ". co:op then makes a new id."}
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return cannotCreate(err)
@@ -163,7 +163,7 @@ func readHostID(root *os.Root, name string) (string, error) {
 	var record hostIDRecord
 	if err := json.Unmarshal(data, &record); err != nil || record.Version != hostIDVersion ||
 		len(record.ID) != 32 || !lowerHex(record.ID) {
-		return "", fmt.Errorf("%s holds no host id this Coop can read", path)
+		return "", fmt.Errorf("%s holds no host id this co:op can read", path)
 	}
 	return record.ID, nil
 }

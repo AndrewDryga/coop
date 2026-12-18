@@ -926,7 +926,7 @@ final review pending. See <a href="loop.html#exit-codes">the loop&#39;s exit cod
 </tr>
 <tr>
 <td><code>coop status --json [--watch] [--all-projects]</code></td>
-<td>This project&#39;s whole state in one document. <code>--watch</code> prints it again each time it changes. <code>--all-projects</code> covers every project Coop was run in.</td>
+<td>This project&#39;s whole state in one document. <code>--watch</code> prints it again each time it changes. <code>--all-projects</code> covers every project co:op was run in.</td>
 </tr>
 <tr>
 <td><code>coop stop &lt;id&gt; [--kill] --json</code></td>
@@ -1170,8 +1170,8 @@ process is listed there too, with <code>kind</code> <code>local-loop</code> and 
 other provider. Each of them has the same <code>session</code>, and <code>label</code> when the session was started
 with <code>coop acp --label &lt;text&gt;</code>. Runs of other kinds have neither.</p>
 <p><code>coop stop &lt;id&gt;</code> stops one of <code>runs</code> by its <code>id</code>. Without an <code>id</code>, it lists the running boxes with
-their kind, role, age, fork and task. The Coop process that runs the box gets SIGTERM,
-then SIGKILL if it still runs after 15 seconds; <code>--kill</code> sends SIGKILL at once. Coop then removes
+their kind, role, age, fork and task. The co:op process that runs the box gets SIGTERM,
+then SIGKILL if it still runs after 15 seconds; <code>--kill</code> sends SIGKILL at once. co:op then removes
 the containers and the record a killed process left. Each box of an editor session has its own
 process, so stopping one box keeps the session. <code>--json</code> prints <code>id</code>, <code>kind</code>, <code>role</code>, <code>pid</code>,
 <code>result</code> (<code>stopped</code>, <code>killed</code> or <code>already_gone</code>) and <code>containers_removed</code>.</p>
@@ -1179,12 +1179,12 @@ process, so stopping one box keeps the session. <code>--json</code> prints <code
 <code>pid</code>, <code>started_at</code> and <code>log</code>, the file <code>coop loop logs</code> prints. Once it ended, <code>running</code> is false
 and it adds <code>ended_at</code>, <code>exit_code</code> (as listed in <code>coop help loop</code>) and, when it failed or was
 refused, <code>error</code>, the reason its log ends with.</p>
-<p>Each run also has <code>containers</code>: the containers Coop started for that box, each with <code>id</code>, <code>name</code>,
+<p>Each run also has <code>containers</code>: the containers co:op started for that box, each with <code>id</code>, <code>name</code>,
 <code>role</code> (<code>box</code>, <code>service</code>, <code>files</code>, <code>task-tools</code>, <code>gateway</code> or <code>ssh</code>), <code>published_ports</code> (as
 <code>host:port-&gt;container/protocol</code>), and <code>cpu_percent</code> and <code>memory_bytes</code> when the runtime reported
-them. <code>stray_containers</code> lists the containers Coop started for this project whose box is gone,
+them. <code>stray_containers</code> lists the containers co:op started for this project whose box is gone,
 each with <code>id</code>, <code>name</code>, <code>role</code>, <code>published_ports</code> and its <code>labels</code>. A container&#39;s role and box come
-from Coop&#39;s labels, never from its name. One container listing and one reading of resource use
+from co:op&#39;s labels, never from its name. One container listing and one reading of resource use
 serve every read for a second. Resource use comes from Docker&#39;s local socket, two samples 0.2
 seconds apart, or from <code>docker stats</code> when Docker has no local socket or the socket does not
 answer. When the runtime cannot be read, both are null and <code>problems</code> says why.</p>
@@ -1195,10 +1195,10 @@ signed when it carries a signature, as <code>coop sign</code> decides.</p>
 When <code>approved</code> is true, the desktop can run <code>[&#34;coop&#34;, &#34;build&#34;, &#34;--approved-only&#34;]</code> in
 the project folder. That command rechecks approval against the staged build inputs and
 can never grant approval. Otherwise <code>command</code> names the explicit build a person can run
-(<code>[&#34;coop&#34;, &#34;build&#34;, &#34;--egress&#34;, &#34;filtered&#34;]</code>). <code>refused</code> is true when Coop refused
+(<code>[&#34;coop&#34;, &#34;build&#34;, &#34;--egress&#34;, &#34;filtered&#34;]</code>). <code>refused</code> is true when co:op refused
 these exact files, and <code>reason</code> then says what to fix first. The field is left out when the image
 is built, when the project has no box Dockerfile or its boxes do not use restricted networking,
-and when Coop could not look, for example because the container runtime is stopped. Coop only
+and when co:op could not look, for example because the container runtime is stopped. co:op only
 reads to answer it: it hashes the files a build would read and asks the runtime about two images.</p>
 <p>With <code>--watch</code>, each line is a whole document, printed when anything in it changed. Every two
 seconds it checks the times of the task queue folders, each open task&#39;s <code>task.md</code>, <code>decision.md</code>
@@ -1207,12 +1207,12 @@ and <code>screenshots/</code>, each backlog idea&#39;s <code>task.md</code>, the
 shows, it also reads the project every 30 seconds while a box runs there, and every five minutes
 otherwise.</p>
 <p>With <code>--all-projects</code>, the document is <code>version</code>, <code>generated_at</code> and <code>projects</code>: the status
-document of every project Coop was run in on this computer, the most recently used first. Coop
+document of every project co:op was run in on this computer, the most recently used first. co:op
 records a project&#39;s folder in its private state when a command works on the project there. A
 fork&#39;s folder is not recorded, a project whose folder is gone is left out, and <code>COOP_TASKS</code> is not
 used. With
 <code>--watch</code> as well, one process follows them all: each line is one project&#39;s document, told apart
-by its <code>project</code> path, printed when that project changed. A project Coop is first run in joins
+by its <code>project</code> path, printed when that project changed. A project co:op is first run in joins
 the watch.</p>
 <p>For the route in <a href="#path-routed-context">path-routed context</a>,
 <code>coop context portal/lib/user.ex --json</code> prints:</p>

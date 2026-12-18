@@ -199,7 +199,7 @@ func TestSessionCheckReportsAConvertingStore(t *testing.T) {
 	for _, want := range []string{
 		"⚠ This build will convert the session data",
 		fmt.Sprintf("Session schema  %d → %d", session.SchemaVersion-1, session.SchemaVersion),
-		"Coop builds with an older session schema can't open it afterwards.",
+		"co:op builds with an older session schema can't open it afterwards.",
 	} {
 		if !strings.Contains(output, want) {
 			t.Errorf("output lacks %q:\n%s", want, output)

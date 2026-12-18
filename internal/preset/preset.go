@@ -382,13 +382,13 @@ func openPresetSource(repo, globalDir, name string, globalOnly bool) (*presetSou
 	}
 	return nil, &LoadError{Name: name, Path: filepath.Join(repo, filepath.FromSlash(Dir), name, "preset.yaml"), NotFound: true, Detail: []string{
 		fmt.Sprintf("No preset %q exists.", name),
-		fmt.Sprintf("Coop looked under %s.", strings.Join(roots(repo, globalDir), " and ")),
+		fmt.Sprintf("co:op looked under %s.", strings.Join(roots(repo, globalDir), " and ")),
 	}}
 }
 
 func brokenPresetError(name, path string) error {
 	return &LoadError{Name: name, Path: path, Detail: []string{
-		"Coop could not safely read this preset.",
+		"co:op could not safely read this preset.",
 		"Use regular files no larger than 1 MiB inside the preset folder.",
 	}}
 }
@@ -402,14 +402,14 @@ func unreadablePolicyDetail(err error) []string {
 	}
 	// The same sentences every command shows for it; the CLI escapes them before printing.
 	return []string{
-		fmt.Sprintf("Coop cannot tell what %s hides, because it %s.", unreadable.File, unreadable.Reason),
+		fmt.Sprintf("co:op cannot tell what %s hides, because it %s.", unreadable.File, unreadable.Reason),
 		fmt.Sprintf("Remove %s if you did not create it; otherwise make it a readable regular file of at most 1 MiB.", unreadable.File),
 	}
 }
 
 func protectedPresetError(name, path, rel string) error {
 	return &LoadError{Name: name, Path: path, Detail: []string{
-		fmt.Sprintf("Repository path %q is hidden by Coop's secret policy and cannot be used as model prompt material.", rel),
+		fmt.Sprintf("Repository path %q is hidden by co:op's secret policy and cannot be used as model prompt material.", rel),
 		"Move public prompt text to an ordinary Markdown file, or correct the matching .coopignore rule.",
 	}}
 }
@@ -426,9 +426,9 @@ func loadPreset(name, dir string, data []byte, readFile func(string) ([]byte, er
 	if err := dec.Decode(&y); err != nil && !errors.Is(err, io.EOF) { // EOF = an empty or all-comments file
 		var problems *yaml.TypeError
 		if errors.As(yamltext.Plain(err), &problems) {
-			return bad(append([]string{"Coop could not read this file as YAML."}, problems.Errors...)...)
+			return bad(append([]string{"co:op could not read this file as YAML."}, problems.Errors...)...)
 		}
-		return bad("Coop could not read this file as YAML.", strings.TrimSpace(err.Error()))
+		return bad("co:op could not read this file as YAML.", strings.TrimSpace(err.Error()))
 	}
 	var extra yaml.Node
 	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
@@ -651,7 +651,7 @@ func promptText(rel string, readFile func(string) ([]byte, error)) (string, []st
 	if err != nil {
 		if errors.Is(err, errProtectedPresetPath) {
 			return "", []string{
-				fmt.Sprintf("Prompt file %q is hidden by Coop's secret policy and cannot be sent to a model.", rel),
+				fmt.Sprintf("Prompt file %q is hidden by co:op's secret policy and cannot be sent to a model.", rel),
 				"Move public prompt text to an ordinary Markdown file, or correct the matching .coopignore rule.",
 			}
 		}

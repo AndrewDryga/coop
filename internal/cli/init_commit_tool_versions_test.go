@@ -199,7 +199,7 @@ func TestInitCommitToolVersionsRefusesWhatWasNotShown(t *testing.T) {
 		if plan.Git.ToolVersions != nil {
 			t.Fatalf("the plan offers to commit a link: %+v", plan.Git.ToolVersions)
 		}
-		refuse(t, a, repo, strings.Repeat("0", 64), ".tool-versions is a link, and Coop commits only a regular file.")
+		refuse(t, a, repo, strings.Repeat("0", 64), ".tool-versions is a link, and co:op commits only a regular file.")
 	})
 	t.Run("not a repository", func(t *testing.T) {
 		t.Setenv("XDG_STATE_HOME", t.TempDir())
@@ -251,7 +251,7 @@ func TestInitCommitToolVersionsStoresTheBytesShown(t *testing.T) {
 // committed as a plain one, since the preview shows no mode.
 func TestInitCommitToolVersionsRefusesWhatThePreviewCannotShow(t *testing.T) {
 	hidden := func(line int) string {
-		return fmt.Sprintf(".tool-versions has a control or invisible character on line %d, and Coop commits only plain text.", line)
+		return fmt.Sprintf(".tool-versions has a control or invisible character on line %d, and co:op commits only plain text.", line)
 	}
 	for _, tc := range []struct{ name, text, cause string }{
 		{"carriage return", "nodejs 26.0.0\r\n", hidden(1)},

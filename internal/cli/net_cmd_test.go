@@ -514,12 +514,12 @@ func TestInspectRefusalsCoalesceAndKeepTheExplainAction(t *testing.T) {
 	// Refused raw packets alone are still the boundary being hit.
 	inspection.Observed.Denials = nil
 	got = renderNetRun(networkreport.View{ID: netTestRun}, inspection)
-	if !strings.Contains(got, "\n⚠ 3 packets were blocked, and Coop did not record where they were going\n"+
-		"  Coop only counts such packets. If a program failed because of this, check its own error for the address it wanted.\n") || strings.Contains(got, "coop net blocked") {
+	if !strings.Contains(got, "\n⚠ 3 packets were blocked, and co:op did not record where they were going\n"+
+		"  co:op only counts such packets. If a program failed because of this, check its own error for the address it wanted.\n") || strings.Contains(got, "coop net blocked") {
 		t.Errorf("packet-only refusals:\n%s", got)
 	}
 	inspection.Observed.Counters.DeniedPackets = networkview.Value(1)
-	if got = renderNetRun(networkreport.View{ID: netTestRun}, inspection); !strings.Contains(got, "\n⚠ 1 packet was blocked, and Coop did not record where it was going\n") {
+	if got = renderNetRun(networkreport.View{ID: netTestRun}, inspection); !strings.Contains(got, "\n⚠ 1 packet was blocked, and co:op did not record where it was going\n") {
 		t.Errorf("one packet:\n%s", got)
 	}
 	// Beside a listed remote address the count is a row of its own, and says these are other packets.
@@ -527,7 +527,7 @@ func TestInspectRefusalsCoalesceAndKeepTheExplainAction(t *testing.T) {
 	inspection.Observed.Denials = []networkview.Denial{{ID: "d1", Source: "guard", Kind: "dns_denied", Reason: "dns_type_unsupported", Name: "example.com"}}
 	got = renderNetRun(networkreport.View{ID: netTestRun}, inspection)
 	for _, want := range []string{"⚠ Traffic to 1 remote address was blocked\n", "  example.com · DNS — a lookup for something other than an address\n",
-		"  3 other packets were blocked, and Coop did not record where they were going\n"} {
+		"  3 other packets were blocked, and co:op did not record where they were going\n"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q in:\n%s", want, got)
 		}
@@ -550,8 +550,8 @@ func TestInspectListsEachBlockedAddressOnce(t *testing.T) {
 	got := renderNetRun(networkreport.View{ID: netTestRun}, inspection)
 	want := "\n⚠ Traffic to 2 remote addresses was blocked\n" +
 		"  httpbin.org\n" +
-		"    admission — Coop refused to use a project secret on this request because box.secrets does not list it\n" +
-		"    admission — Coop refused this request because neither box.secrets nor the network rules allow it\n" +
+		"    admission — co:op refused to use a project secret on this request because box.secrets does not list it\n" +
+		"    admission — co:op refused this request because neither box.secrets nor the network rules allow it\n" +
 		"  example.com:443 · TLS\n"
 	if !strings.Contains(got, want) {
 		t.Fatalf("blocked addresses:\n%s\nwant to contain:\n%s", got, want)
@@ -581,7 +581,7 @@ func TestInspectSeparatesRefusalsAtCoopsOwnListeners(t *testing.T) {
 		"  unapproved.example.org · DNS\n" +
 		"  named.example.org · DNS — a message the gateway could not read as a query\n" +
 		"To see why: coop net blocked unapproved.example.org --run e644f07a\n" +
-		"\n⚠ Coop's own gateway refused 5 requests from inside the box\n" +
+		"\n⚠ co:op's own gateway refused 5 requests from inside the box\n" +
 		"  TLS — a connection made straight to the gateway's own port ×3\n" +
 		"  DNS — a message the gateway could not read as a query ×2\n" +
 		// The only handle on which client did it — and it is a SOURCE, never listed
@@ -602,7 +602,7 @@ func TestInspectSeparatesRefusalsAtCoopsOwnListeners(t *testing.T) {
 		networkview.Denial{ID: "d8", Source: "guard", Kind: "tls_denied", Reason: "tls_direct_dial_refused", DestinationID: "abc123", Port: &port})
 	got = renderNetRun(networkreport.View{ID: netTestRun}, inspection)
 	if !strings.Contains(got, "⚠ Traffic to 3 remote addresses was blocked\n") ||
-		!strings.Contains(got, "⚠ Coop's own gateway refused 5 requests from inside the box\n") {
+		!strings.Contains(got, "⚠ co:op's own gateway refused 5 requests from inside the box\n") {
 		t.Errorf("a withheld destination was swallowed as a local refusal:\n%s", got)
 	}
 	// Alone, they are the only exception — and still not "traffic". A refused raw
@@ -612,11 +612,11 @@ func TestInspectSeparatesRefusalsAtCoopsOwnListeners(t *testing.T) {
 	inspection.Observed.Counters.DeniedPackets = networkview.Value(2)
 	got = renderNetRun(networkreport.View{ID: netTestRun}, inspection)
 	if strings.Contains(got, "Traffic to") || strings.Contains(got, "coop net blocked") {
-		t.Errorf("refusals at Coop's own listeners read as blocked traffic:\n%s", got)
+		t.Errorf("refusals at co:op's own listeners read as blocked traffic:\n%s", got)
 	}
 	for _, want := range []string{
-		"⚠ 2 packets were blocked, and Coop did not record where they were going\n",
-		"⚠ Coop's own gateway refused 5 requests from inside the box\n",
+		"⚠ 2 packets were blocked, and co:op did not record where they were going\n",
+		"⚠ co:op's own gateway refused 5 requests from inside the box\n",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q in:\n%s", want, got)
@@ -626,7 +626,7 @@ func TestInspectSeparatesRefusalsAtCoopsOwnListeners(t *testing.T) {
 	inspection.Observed.Denials = inspection.Observed.Denials[:1]
 	inspection.Observed.Counters.DeniedPackets = networkview.Value(0)
 	got = renderNetRun(networkreport.View{ID: netTestRun}, inspection)
-	if !strings.Contains(got, "⚠ Coop's own gateway refused 1 request from inside the box\n") ||
+	if !strings.Contains(got, "⚠ co:op's own gateway refused 1 request from inside the box\n") ||
 		!strings.Contains(got, "  DNS — a message the gateway could not read as a query\n") ||
 		!strings.Contains(got, "  from port 51234 inside the box\n") || strings.Contains(got, "×1") {
 		t.Errorf("a single refusal did not read in the singular:\n%s", got)
@@ -779,8 +779,8 @@ func TestInspectCleanupIsReportedOnlyWhenStillOwed(t *testing.T) {
 	}
 	owed := clean
 	owed.Cleanup = "pending"
-	got := renderNetRun(networkreport.View{ID: netTestRun, Cleanup: networkreport.Cleanup{Blocker: "Docker is unavailable", Remedy: "Start Docker; Coop will retry automatically"}}, owed)
-	want := "\n⚠ Cleanup incomplete — Docker is unavailable\n  Start Docker; Coop will retry automatically\n\nFull details:"
+	got := renderNetRun(networkreport.View{ID: netTestRun, Cleanup: networkreport.Cleanup{Blocker: "Docker is unavailable", Remedy: "Start Docker; co:op will retry automatically"}}, owed)
+	want := "\n⚠ Cleanup incomplete — Docker is unavailable\n  Start Docker; co:op will retry automatically\n\nFull details:"
 	if !strings.Contains(got, want) {
 		t.Errorf("unresolved cleanup:\n%s\nwant to contain:\n%s", got, want)
 	}
@@ -792,7 +792,7 @@ func TestInspectCleanupIsReportedOnlyWhenStillOwed(t *testing.T) {
 	}
 	// A view that made no attempt of its own (the watch's sealed projection)
 	// still names who retries, never a bare headline.
-	if got := renderNetRun(networkreport.View{ID: netTestRun}, owed); !strings.Contains(got, "\n⚠ Cleanup incomplete\n  Coop will retry automatically\n") {
+	if got := renderNetRun(networkreport.View{ID: netTestRun}, owed); !strings.Contains(got, "\n⚠ Cleanup incomplete\n  co:op will retry automatically\n") {
 		t.Errorf("cleanup owed with no attempt of this view's own:\n%s", got)
 	}
 	// The recovery result maps onto those terms: a live supervisor is expected,
@@ -803,13 +803,13 @@ func TestInspectCleanupIsReportedOnlyWhenStillOwed(t *testing.T) {
 	}{
 		{box.NetworkRecovery{Live: true, Skipped: "its supervisor (pid 7) is still running or its identity is uncertain"}, networkreport.Cleanup{Expected: true}},
 		{box.NetworkRecovery{Skipped: "the runtime it ran on is unavailable: Cannot connect to the Docker daemon"},
-			networkreport.Cleanup{Blocker: "Docker is unavailable", Remedy: "Start Docker; Coop will retry automatically"}},
+			networkreport.Cleanup{Blocker: "Docker is unavailable", Remedy: "Start Docker; co:op will retry automatically"}},
 		{box.NetworkRecovery{Skipped: "the runtime at unix:///x.sock is a different daemon than the one this run used"},
 			networkreport.Cleanup{Blocker: "Docker is connected to a different daemon than this run used", Remedy: "Reconnect to the original Docker daemon"}},
 		{box.NetworkRecovery{Failures: []error{errors.New("guard: permission denied")}, Pending: []string{"guard"}},
-			networkreport.Cleanup{Blocker: "guard: permission denied", Remedy: "Coop will retry automatically"}},
+			networkreport.Cleanup{Blocker: "guard: permission denied", Remedy: "co:op will retry automatically"}},
 		{box.NetworkRecovery{Pending: []string{"ipc", "observations"}, PendingVolumes: 2},
-			networkreport.Cleanup{Blocker: "2 temporary volumes are still in use", Remedy: "Coop will retry automatically"}},
+			networkreport.Cleanup{Blocker: "2 temporary volumes are still in use", Remedy: "co:op will retry automatically"}},
 		{box.NetworkRecovery{Removed: []string{"agent"}, Sealed: true}, networkreport.Cleanup{}},
 	} {
 		if got := netCleanupOf(tc.result); got != tc.want {
@@ -1332,7 +1332,7 @@ func TestInspectSettlesADeadRunItselfAndKeepsItPendingWhenItCannot(t *testing.T)
 		}
 	})
 	want := "\n⚠ Cleanup incomplete — Docker is unavailable\n" +
-		"  Start Docker; Coop will retry automatically\n"
+		"  Start Docker; co:op will retry automatically\n"
 	if !strings.Contains(out, want) {
 		t.Fatalf("inspect made no recovery attempt of its own:\n%s\nwant to contain:\n%s", out, want)
 	}
@@ -1956,7 +1956,7 @@ func TestNetRecoverReportsOnlyWhatItCleanedOrCouldNot(t *testing.T) {
 	elsewhere := netCleanUpWithoutSeal(t, store, netRecordRun(t, store, netFixtureProject(t)))
 	liveResult := box.NetworkRecovery{RunID: live.ID, Live: true, Skipped: "its supervisor (pid 42) is still running or its identity is uncertain"}
 	elsewhereResult := box.NetworkRecovery{RunID: elsewhere.ID, Live: true, Elsewhere: true,
-		Skipped: "it was started on another computer or container, and only the Coop there can tell whether it is still running"}
+		Skipped: "it was started on another computer or container, and only the co:op there can tell whether it is still running"}
 	a := &app{cfg: &config.Config{RuntimeName: "definitely-not-a-runtime"}}
 	recover := func(args ...string) (int, string, string) {
 		t.Helper()
@@ -2005,7 +2005,7 @@ func TestNetRecoverReportsRunRecordsItCouldNotRead(t *testing.T) {
 	if !strings.Contains(stdout, networkreport.ShortID(record.ID)) {
 		t.Fatalf("the settled run is missing from the report:\n%s", stdout)
 	}
-	if !strings.Contains(stderr, "Coop could not read 2 network run records") || !strings.Contains(stderr, "execution-copy.json") ||
+	if !strings.Contains(stderr, "co:op could not read 2 network run records") || !strings.Contains(stderr, "execution-copy.json") ||
 		!strings.Contains(stderr, "execution-"+strings.Repeat("f", 32)+".json") {
 		t.Fatalf("the unreadable records were not named:\n%s", stderr)
 	}

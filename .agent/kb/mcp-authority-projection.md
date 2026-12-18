@@ -3,7 +3,7 @@ name: mcp-authority-projection
 description: one validated shared snapshot fans out to native configs, direct command args, nested wrappers, and ACP without widening credential scope
 subsystem: box
 sources: [internal/mcp/mcp.go, internal/mcp/broker.go, internal/config/config.go, internal/box/mcp_broker.go, internal/box/open_broker.go, internal/networkgateway/open_broker.go, internal/agent/agent.go, internal/agent/claude.go, internal/agent/codex.go, internal/agent/antigravity.go, internal/agent/grok.go, internal/box/auth.go, internal/box/run.go, internal/box/mcp_env.go, internal/box/taskchannel.go, internal/consult/wrapper.go, internal/preset/wrapper.go, internal/sessionsvc/acp.go, internal/cli/acp_cmd.go, internal/cli/eval_loop.go, internal/acpproxy/mcp.go, internal/acpproxy/proxy.go, internal/box/launch_sections.go, internal/box/credential_broker.go, internal/networkgateway/service.go, internal/networkgateway/credential_broker.go, internal/runtime/runtime.go, internal/box/filtered.go, internal/box/project_mcp.go, internal/project/mcp.go, internal/cli/mcp_approve.go]
-updated: 2026-12-14
+updated: 2026-12-18
 ---
 
 `COOP_MCP_FILE` is one host authority, but a box has four different consumers. `box.Run` captures
@@ -18,7 +18,7 @@ whitespace with underscores before native Codex starts them. Without a config mo
 shared list travels over ACP.
 
 Editor ACP children request the same final handoff as daemon children. Each editor generation owns
-a private path under the protected Coop runfiles root and MCPHandoffID, separate from runtime RunID
+a private path under the protected co:op runfiles root and MCPHandoffID, separate from runtime RunID
 so service ownership does not change. Never use system TMPDIR for this handoff: an older box may
 already have a broad bind of it.
 The proxy applies its child's final inventory only to wire-bound new/load/resume and replay/recreate requests;
@@ -35,7 +35,7 @@ adapter sees them. Testing the exported adapter directly bypasses this boundary;
 serialized definitions and the real editor connection instead.
 
 Every projection crosses the same host-file boundary before parsing. Shared and native config must
-be regular files opened with nonblocking, no-follow semantics; Coop validates and reads the same
+be regular files opened with nonblocking, no-follow semantics; co:op validates and reads the same
 descriptor and retains at most 4 MiB. Only a path absent at the initial observation is inert, and
 only for the default file: a `COOP_MCP_FILE` the operator named that is absent refuses the launch
 by path, at admission and in `box.Run` (`loadedMCPSource`, `config.MCPFileChosen` — false once a
@@ -116,7 +116,7 @@ decides for itself. Antigravity speaks only streamable HTTP, so `mcp.GenerateAnt
 SSE declaration by name. Codex's client accepts an SSE declaration and then drives
 the server as streamable HTTP with no warning, and `@agentclientprotocol/codex-acp` throws
 `invalidRequest` on one — which fails `session/new` entirely, so a single legacy server takes down a
-session carrying working ones. Coop therefore refuses SSE for Codex on BOTH paths, naming the
+session carrying working ones. co:op therefore refuses SSE for Codex on BOTH paths, naming the
 server; the ACP guard lives in `codexAgent.ACPMCPServers`, where provider-specific knowledge
 belongs.
 The mounts are read-only, so a client cannot persist a setting change from inside the box; the host
@@ -195,7 +195,7 @@ launch as removable compatibility support. `mcpRoute.sse` carries it from planni
 **Open runs broker through a helper beside the box** (`box/open_broker.go`,
 `networkgateway/open_broker.go`). An open box has no gateway on its path, so `planOpenBroker` starts
 one container of the SAME gateway image running `coop-net broker` on the box's own network
-(`openBrokerNetwork`: Coop's joined services net, else the runtime arguments' `--network`, else
+(`openBrokerNetwork`: co:op's joined services net, else the runtime arguments' `--network`, else
 `bridge` — which a `--network host` box reaches too), labelled `coop=broker` plus the box's
 `ownerLabels`, and gives the box `--add-host=coop-broker:<its address>`. The address exists only
 after it starts, which is after the snapshot is written — hence the NAME: every route is

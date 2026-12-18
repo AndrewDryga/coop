@@ -329,7 +329,7 @@ func TestNetworkLogSeparatesCoopsOwnGatewayAndOffersNoUnrunnableLookup(t *testin
 	out := captureStderr(t, log.finishIteration)
 	for _, want := range []string{
 		"⚠ Task attempt 2 could not reach 1 remote address",
-		"⚠ Coop's own gateway refused 5 requests from inside the box",
+		"⚠ co:op's own gateway refused 5 requests from inside the box",
 		"No destination was recorded, so no rule would have allowed these.",
 	} {
 		if !strings.Contains(out, want) {
@@ -356,7 +356,7 @@ func TestNetworkLogSeparatesCoopsOwnGatewayAndOffersNoUnrunnableLookup(t *testin
 	quiet.setStage("Task attempt 3")
 	quiet.record(box.NetworkReport{RunID: "run-3", Gateway: 1})
 	only := captureStderr(t, quiet.finishIteration)
-	if !strings.Contains(only, "⚠ Coop's own gateway refused 1 request from inside the box") {
+	if !strings.Contains(only, "⚠ co:op's own gateway refused 1 request from inside the box") {
 		t.Errorf("a gateway-only iteration said nothing:\n%s", only)
 	}
 	if strings.Contains(only, "could not reach") {
@@ -369,7 +369,7 @@ func TestNetworkLogSeparatesCoopsOwnGatewayAndOffersNoUnrunnableLookup(t *testin
 // addresses the box could not reach, and offers no command for it. A real block beside it keeps
 // today's wording, lookup and pointer, and only the real block reaches the closing tally.
 func TestNetworkLogSaysASlowSignInReadIsNotABlockedAddress(t *testing.T) {
-	const held = "Coop briefly refused provider requests while the host was slow to read the agent's sign-in"
+	const held = "co:op briefly refused provider requests while the host was slow to read the agent's sign-in"
 	log := newNetworkLog()
 	log.setStage("Task attempt 1")
 	log.record(box.NetworkReport{RunID: "run-1", Denials: []box.NetworkDenial{

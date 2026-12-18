@@ -4,7 +4,7 @@ description: "a new internal import edge is an architecture decision — the all
 scope: architecture
 sources: [internal, internal/importdag_test.go]
 check: "go test ./internal -run TestInternalImportDAG"
-updated: 2026-12-17
+updated: 2026-12-18
 ---
 
 # A new internal import edge is an architecture decision, not a convenience
@@ -46,20 +46,21 @@ this one has it.
   fixture programs import internal packages to act as independent oracles ([[agents-are-one-file]]).
 
 ## Changelog
+- 2026-12-18 — +1 package and +9 edges: the `prose` leaf (`Start`, the one first-letter upper-caser that leaves the name co:op lower case) imports nothing; agent, cli, config, loop, networkstate, project, scaffold, secretscan and tasks import it where they turn an error or clause into a sentence, so an error that starts with co:op is not shown as "Co:op" (task 2026-12-18-write-co-op-instead-of-coop-in-the-coop-cli-s-ow).
 - 2026-12-17 — Added `networkstate → forkspace` so admission uses the same bounded Git pointer reads and backlink proof as host Git operations.
 - 2026-12-17 — Recorded the existing scaffold → egress dependency. Project
   settings use the same rule types, coverage and normalization as admission.
   The CLI still owns the host review and approval.
 - 2026-12-14 — +1 edge: `tasks -> networkstate`. A fork's stop report tells a network approval wait apart from other launch refusals with `networkstate.AwaitsNetworkApproval`, which sits beside the reason clauses it matches, so a reworded reason cannot stop matching. tasks already reached networkstate through box.
 - 2026-12-14 — Added `box -> applevm` and `applevm -> fsimage, runtime`. Apple launches reuse the trusted filesystem helper build and the selected runtime. The Linux `applevm/init` executable imports only the standard library so it can run before the guest enters the workload.
-- 2026-12-14 — +2 edges: `project -> secretscan` and `project -> mcp`. `mcp:` in project.yaml refuses a value the scanner flags as a credential, and a name that is one of Coop's own servers (`mcp.TaskToolsServer`, `mcp.ControllerToolsServer`) as `mcp.ClientName` compares names, in `project.Parse`, so every reader of the file refuses it the same way. Both are leaves.
+- 2026-12-14 — +2 edges: `project -> secretscan` and `project -> mcp`. `mcp:` in project.yaml refuses a value the scanner flags as a credential, and a name that is one of co:op's own servers (`mcp.TaskToolsServer`, `mcp.ControllerToolsServer`) as `mcp.ClientName` compares names, in `project.Parse`, so every reader of the file refuses it the same way. Both are leaves.
 - 2026-12-11 — +1 edge: `box -> secretname`. A launch checks a secret-named symlink present at start with `secretLinkTarget`, the Go copy of `secret_target` in the kernel filter, which matches the target's last name against the built-in list alone; `secretname.Hidden` is that list.
-- 2026-11-30 — +3 edges and +1 test-only package: `cli`, `runtime` and `sessionsvc` import the `processidentity` leaf for `GroupAlive`, the one process-group liveness check that ignores unreaped zombies on Linux (a Coop running as PID 1 without an init never reaps them), instead of three copies of a /proc scan. `testutil/zombiegroup` (imports only `testutil/wait`) makes such a group for each caller's Linux test.
+- 2026-11-30 — +3 edges and +1 test-only package: `cli`, `runtime` and `sessionsvc` import the `processidentity` leaf for `GroupAlive`, the one process-group liveness check that ignores unreaped zombies on Linux (a co:op running as PID 1 without an init never reaps them), instead of three copies of a /proc scan. `testutil/zombiegroup` (imports only `testutil/wait`) makes such a group for each caller's Linux test.
 - 2026-11-30 — +3 edges for box.ssh approval: `networkstate -> project` (an `Admission` carries the `box.ssh` entries and an approval checks fingerprints and user names with the project's own validators, so the file and the record cannot disagree on what is valid); `box -> sshagent` (the review lists the person's agent keys for the one-key rule, and converts approved grants to the proxy's); `cli -> sshagent` (`coop approve` reads the servers' host keys and compares them with known_hosts after the person's yes).
 - 2026-11-30 — +1 package and +1 edge: `sshagent`, the host-side SSH agent proxy behind box.ssh, imports only `safetext`, so a box-chosen extension or user name is recorded under the same hidden-character rule the terminal uses. Its grants are its own plain type, so it needs no `networkstate` edge.
 - 2026-11-26 — CLI wires the standalone fleet controller. It uses workerproto for worker requests and agent for canonical account selection.
 - 2026-11-09 — added stdlib-only `box/supervisor`, the container descendant supervisor compiled from embedded source. No new internal import edge.
-- 2026-11-07 — +1 leaf package and +1 edge: `systemdbus` (no internal imports) is the few D-Bus calls that start and stop Coop's systemd slices, used by the release-owned `cmd/coop-fs` helper; `box -> systemdbus` reads only its socket path to mount it and check it exists, for kernel filesystem protection under Docker's systemd cgroup driver.
+- 2026-11-07 — +1 leaf package and +1 edge: `systemdbus` (no internal imports) is the few D-Bus calls that start and stop co:op's systemd slices, used by the release-owned `cmd/coop-fs` helper; `box -> systemdbus` reads only its socket path to mount it and check it exists, for kernel filesystem protection under Docker's systemd cgroup driver.
 - 2026-11-06 — +1 leaf package and +1 edge: `secretname` (no internal imports) holds the built-in secret name list, and `shadowpath -> secretname` reads it, so the host-side hiding rules and the kernel filter's compiled name table come from one list (commit d7e272e5, live protection of secret-named files created after a box starts).
 - 2026-11-04 — +1 edge: `preset -> yamltext`, so a preset's unknown key is refused in the same plain words as `project.yaml` and `loop.yaml`.
 - 2026-11-04 — box imports workerproto for the controller-frozen project runtime selector. The
@@ -72,7 +73,7 @@ this one has it.
   where both views can use it. egress imports only safetext, so no cycle forms; no presentation
   edge is added.
 - 2026-11-03 — acpctl imports the safetext leaf: an editor thread's start message repeats names
-  Coop did not write (accounts, presets, services, approved domains) and shows the characters that
+  co:op did not write (accounts, presets, services, approved domains) and shows the characters that
   would hide or reorder them escaped, judged by the same `safetext.Hidden` the terminal uses,
   instead of a second copy of that security-sensitive list. It keeps rendering Markdown for the
   editor and does not import `ui`. safetext has no internal dependencies, so no cycle forms.
@@ -132,7 +133,7 @@ this one has it.
   2026-10-16-coop-init-never-writes-a-temp-file-beside-a-path). shadowpath was already the shared
   package that box and preset import for this decision; nothing moved, and scaffold still has no
   box edge.
-- 2026-10-16 — added the test-only `testutil/teststate` leaf: every TestMain that can reach Coop's
+- 2026-10-16 — added the test-only `testutil/teststate` leaf: every TestMain that can reach co:op's
   per-user state calls it. It must stay a leaf, because forkspace, tasks and config call it from
   their own tests; it repeats their variable names instead of importing them.
 - 2026-10-15 — internal/liveprocess and the cooplivetest process-control files in acpctl and
@@ -164,7 +165,7 @@ this one has it.
   cross the transport boundary. Swept production imports and ran `TestInternalImportDAG`; this
   was the only undeclared edge, and the scanner remains a leaf with no cycle.
 - 2026-09-28 — added `runtime -> config`: Docker Compose stages a filtered copy of registry
-  credentials under Coop's protected configuration root. Reuse `config.RootDir` and
+  credentials under co:op's protected configuration root. Reuse `config.RootDir` and
   `config.EnsurePrivateDir` rather than duplicate the XDG path and private-directory checks in
   runtime. Config is a leaf, so this adds no cycle; the import graph scan found no other new edge.
 - 2026-09-27 — removed `scaffold -> ui` and its presentation-owner grant after deleting
@@ -198,7 +199,7 @@ this one has it.
   so it stays a leaf and `cli` is its only importer.
 - 2026-09-20 — **+1 edge: `testutil/liveprovider` → `box`.** The live qualification harness must
   route a brokered API-key target through the filtered gateway, and whether an account brokers a key
-  is Coop's own decision (`box.AccountBrokersKey`, the same call `cli` and `sessionsvc` make) — a
+  is co:op's own decision (`box.AccountBrokersKey`, the same call `cli` and `sessionsvc` make) — a
   harness that re-derived it would be a second copy of the sandbox's authority. `liveprovider` is a
   test-support package (no production importer), `box` never imports it, so the edge adds no cycle.
 - 2026-09-15 — **+2 edges: `loop` → `contextc, project`.** The loop's compact review packet
@@ -489,7 +490,7 @@ this one has it.
 
 - 2026-12-11 — Added `cli -> shadowpath`. The list of known projects refuses the home folder with
   `shadowpath.HomeOrAbove` beside `box.ResolveRepo`, because `box.ResolveBoxRepo` now also refuses a
-  project that holds Coop's own folders, and such a project is still listed.
+  project that holds co:op's own folders, and such a project is still listed.
 - 2026-12-12 — Removed `cli -> shadowpath`. The list of known projects moved to `internal/box`
   (`box.KnownProjects`), because `uses:` resolution in box looks for a producer among them; box
   already imports shadowpath.

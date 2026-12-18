@@ -3,13 +3,13 @@ name: compose-host-authority
 description: sibling Compose execution uses a validated private snapshot and explicit values rather than ambient host imports
 subsystem: box/services
 sources: [internal/box/apple_plan.go, internal/box/apple_services.go, internal/box/fork_service_files.go, internal/box/service_bind_sources.go, internal/cli/fork_cmd.go, internal/box/composecheck.go, internal/box/services.go, internal/box/serviceports.go, internal/box/service_observation.go, internal/runtime/service_observation.go, internal/runtime/mounts.go, internal/runtime/compose.go, internal/runtime/runtime.go, internal/box/run.go, internal/box/serviceshadow.go, internal/box/serviceapproval.go, internal/box/service_launch_wait.go, internal/box/service_start_locks.go, internal/box/serviceimages.go, internal/box/serviceanchor.go, internal/box/gone_checkout_sweep.go, internal/box/sweep.go, internal/forkspace/execution.go, internal/forkspace/service_lock_sweep.go, internal/box/spellings.go, internal/cli/services_cmd.go]
-updated: 2026-12-14
+updated: 2026-12-18
 ---
 
 Sibling service definitions are agent-writable but execute on the host daemon. `readValidatedCompose`
 reads one bounded regular file through the workspace root, rejects unknown directives and host
 environment imports, and requires every published port to name loopback. `ports: [5432]` publishes
-a randomly assigned host port; only `expose` leaves publication to Coop's loopback override.
+a randomly assigned host port; only `expose` leaves publication to co:op's loopback override.
 
 YAML scalar decoding precedes the import check, including `!!binary`; mapping keys are literal, but
 aliases used as values are checked. Escaped `$$` container variables and literal environment values
@@ -21,7 +21,7 @@ the original `--project-directory`, and an empty `--env-file`; the generated por
 same placement requirement. Callers also exclude credential configuration and ACP transcript mount
 roots, with inode-aware ancestry so case aliases cannot place an artifact back in the workspace.
 `Run` reuses the startup port list for forwarding instead of reading
-the mutable source again. If `compose up --wait` fails, or startup is deliberately skipped, Coop
+the mutable source again. If `compose up --wait` fails, or startup is deliberately skipped, co:op
 advertises only ports backed by a bounded read-only observation of one exact project/workdir/service
 container: running and unpaused, healthy when an effective healthcheck exists, and carrying the
 expected `127.0.0.1` binding on the network the box will join. The skipped-start config query is
@@ -47,7 +47,7 @@ resolved), never by following a link: a link read at snapshot time was swappable
 would be read by nobody again. Docker resolves the subpath under the volume root on every container
 start, restarts included, and refuses a link out of it ("path concatenation escapes the base
 directory"); a plain bind re-resolved whatever path was there. A source spelled outside the workspace
-is refused, never left a plain bind, and Coop's own mounts (decoys, guard control) live in its override
+is refused, never left a plain bind, and co:op's own mounts (decoys, guard control) live in its override
 files. Validation (`checkBindSource`) asks only where a source resolves, so one that reaches the
 workspace through a link to it (`/Users/a/link-to-repo/data`) validates and has no subpath.
 `checkServiceBindSpellings`, the first step of `checkServiceBindSources`, refuses it before review and at
@@ -70,14 +70,14 @@ subpaths, read-only, nocopy, escape refused at `up`, after a swap between valida
 (`beforeComposeSnapshot` seam) and at a forced restart (`TestRuntimeComposeSubpath*`).
 
 Accepted, not fixed (owner, 2026-11-28): the volume's `device` is the canonical workspace root as a
-path string, and Docker resolves that string when it first mounts the volume, after Coop's check.
+path string, and Docker resolves that string when it first mounts the volume, after co:op's check.
 A box that can write a folder above the services workspace could swap that folder for a link in
 between, and the whole volume would be another host folder. The layout is a monorepo: a box open
 at the root, and services started for a member project that has its own Compose file. This comes
 from reading the code (review, 2026-11-27); nobody has reproduced it, and proving it means building
 the swap on real Docker. Plain binds had the same window before 768639dd, and the old wait for
 other boxes did not cover it. Two fixes were weighed and not built: compare what Docker mounted
-with what Coop checked before any service starts (one helper container per start, and the
+with what co:op checked before any service starts (one helper container per start, and the
 comparison must hold across the VM on macOS), or refuse a member's services while a box is open on
 a folder above it (stops working at the monorepo root). Task
 2026-11-27-check-the-workspace-volume-mounted-the-workspace has the decision.
@@ -113,7 +113,7 @@ host, any project's, since a container started from another checkout or by hand 
 container removed between its listing and its inspect (Docker then fails the inspect, and the batch
 lacks its record) counts as gone only when the same listing, run again, no longer shows it, as
 `MountSourcesByLabel` proves a box gone; a re-listing that fails or still shows it fails closed. `coop down` or stopping the container
-is the operator's recovery step; Coop does not kill it during a start. Live source contents remain
+is the operator's recovery step; co:op does not kill it during a start. Live source contents remain
 live; neither the snapshot nor barrier freezes ordinary file edits. A source nested beneath a
 writable service bind is refused even if the nested bind is read-only, because a restart reopens it.
 Repository binds reject SELinux relabel and propagation options, including on otherwise read-only
@@ -247,7 +247,7 @@ Compose 5.5, 2026-11-05; `TestRuntimeComposeTwoWorkspacesStartTheirServicesToget
   launch touches Docker (task 2026-12-13-surface-missing-service-files-before-the-first-f).
 - 2026-12-11 — names `ComposeStart.Up`, the start `coop up` runs; `UpServicesReviewed`, which only
   tests called, moved into a test file (task 2026-10-15-add-a-dead-code-check-and-a-tagged-staticcheck-p).
-- 2026-11-28 — wrote down the unchecked moment between Coop's look at the workspace root and
+- 2026-11-28 — wrote down the unchecked moment between co:op's look at the workspace root and
   Docker's first mount of the `coop-workspace` volume; the owner chose to leave it (task
   2026-11-27-check-the-workspace-volume-mounted-the-workspace).
 - 2026-11-27 — a bind that reaches the workspace through a link to it validated, then was refused when

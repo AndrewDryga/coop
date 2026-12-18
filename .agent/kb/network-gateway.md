@@ -3,7 +3,7 @@ name: network-gateway
 description: the two helper containers that enforce a filtered run — controller (nftables) and guard (SNI/DNS) — how the helper image is built, what observation actually measures, and how cleanup seals a receipt
 subsystem: networking
 sources: [internal/runtime/docker.go, internal/runtime/docker_objects.go, internal/networkstate/execution_transitions.go, internal/runtime/docker_volume.go, internal/runtime/volume_exposure.go, internal/networkgateway/native_broker.go, internal/networkgateway/open_broker.go, internal/networkgateway/controller.go, internal/networkgateway/guard.go, internal/networkgateway/hello.go, internal/networkgateway/destination_linux.go, internal/networkgateway/resolver.go, internal/networkgateway/envoy.go, internal/networkgateway/proxy.go, internal/networkgateway/service.go, internal/networkgateway/credential_broker.go, internal/networkgateway/ssh_route.go, internal/networkgateway/collector.go, internal/networkgateway/kernel_events.go, internal/networkgateway/clock.go, internal/networkgateway/clock_linux.go, internal/networkgateway/control.go, internal/networkgateway/identity.go, internal/networkgateway/observe.go, internal/networkgateway/alerts.go, internal/gatewayimage/image.go, internal/gatewayimage/image_test.go, internal/gatewayimage/Dockerfile, tools/gennetimage/main.go, cmd/coop-net/main.go, internal/box/filtered_launch.go, internal/box/filtered_cleanup.go, internal/box/launch_sections.go, internal/runtime/docker_lifecycle.go, internal/box/network_setup.go, internal/box/network_recover.go, internal/cli/boxsweep.go, internal/cli/net_cmd.go, internal/forkctl/host.go, internal/box/native_account.go, internal/cli/project_build.go, internal/networkgateway/sockets.go, internal/networkgateway/uses_routes.go, internal/cli/tempreap.go]
-updated: 2026-12-15
+updated: 2026-12-18
 ---
 
 A filtered run adds two helper containers from one pinned image, both running `coop-net`
@@ -140,7 +140,7 @@ watch's tick and probe deadline, stops while the host sleeps: it is `mach_absolu
 increment while asleep) and `CLOCK_MONOTONIC` on linux (`clock_gettime(2)`: it does not count a
 suspension). Only the wall clock (`CLOCK_REALTIME`) runs on. On 2026-12-11 every filtered box of an
 editor session ended 7 s after a six-hour sleep ("failed 21 liveness checks in a row", about 3
-minutes of turns): Docker (OrbStack) left probes unanswered in moments around the sleep while Coop
+minutes of turns): Docker (OrbStack) left probes unanswered in moments around the sleep while co:op
 ran, and the watch added them up. Which moments was not measured; going to sleep, dark wakes and the
 first seconds after the wake are the likely ones. The watch now reads the wall clock after each probe
 as Unix nanoseconds (`filteredExecution.wallClock`, nil for the host's). It is an int64 so the watch
@@ -315,7 +315,7 @@ creation time and empty options checks separate from exposure checks.
 **Observation** joins three unrelated sources in the collector: Envoy's per-flow access log (the
 only place bytes are metered), sampled `/proc/net/tcp` rows, and nftables counters. TLS flows are
 observed; raw grants are only counted, per kernel counter; refused datagrams are a number with no
-destination, and Coop reports UNKNOWN rather than zero for anything unmeasured. Envoy is drained
+destination, and co:op reports UNKNOWN rather than zero for anything unmeasured. Envoy is drained
 before the guard so a proxy event's admission registration is already eligible in the same sample
 (`Collector.sample`). A flow the proxy ended keeps its upstream socket in the kernel for a few
 samples; since 2026-09-10 the collector retains up to 128 such closed tuples and lets one explain
@@ -485,7 +485,7 @@ before regenerating.
 The Dockerfile is embedded on its own, not in the tar: editing it leaves `source.tar` byte-identical
 but still moves `Fingerprint()` (recipe plus tar), so every host sets up networking again. Its first
 `FROM` is the one Go pin a network setup records: `GoBase()` reads that digest-pinned `golang` image
-from the recipe for the setup's `go_base`, since Coop's box images no longer build with Go. Its
+from the recipe for the setup's `go_base`, since co:op's box images no longer build with Go. Its
 fifteen Ubuntu packages have exact version pins, including the base's own libc6 and libc-bin,
 so a glibc fix does not wait for a rebuilt Envoy digest. APT reads their indexes from the dated Ubuntu
 snapshot and checks the archive signature. Its mirror list lets the official Ubuntu archive (amd64)
@@ -680,7 +680,7 @@ pattern), so readiness is published when it happens: start p50 3.97 s → 3.00 s
 - 2026-09-20 — those two refusals now carry the client's loopback source port, through the
   collector and the projection, rendered as a source rather than a destination.
 - 2026-09-20 — recorded what `tls_direct_dial_refused`/`dns_query_invalid` actually mean (a client
-  talking to Coop's own listeners, not egress) and that the report no longer counts them as traffic.
+  talking to co:op's own listeners, not egress) and that the report no longer counts them as traffic.
 - 2026-09-20 — two more route kinds: `download` (public bytes, no credential, exact request lines
   including the query) and `mcp-sse` (GET the stream's path, POST anywhere on that one host).
 - 2026-09-20 — `coop-net broker`: the same broker, in a helper beside an OPEN box, with a direct

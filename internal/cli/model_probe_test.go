@@ -102,7 +102,7 @@ var claudeWork = agents.Target{Provider: "claude", Accounts: []string{"work"}}
 func TestModelProbeFailuresAreSafeAndUseful(t *testing.T) {
 	const secret = "SECRET-CANARY-token-value"
 	for _, tc := range []struct{ detail, want string }{
-		{"image \"private\" is not built; coop build " + secret, "The Coop box image is not built: coop build"},
+		{"image \"private\" is not built; coop build " + secret, "The co:op box image is not built: coop build"},
 		{"Review it: coop approve " + secret, "Project access needs review: coop approve"},
 		{"filtered networking needs Docker or Apple Container " + secret, "Filtered networking needs Docker or Apple Container."},
 		{"run coop build --egress filtered " + secret, "The filtered project image needs rebuilding: coop build --egress filtered"},
@@ -168,7 +168,7 @@ func TestModelProbeChildExitCollectsLateStderr(t *testing.T) {
 	case <-time.After(wait.Deadline):
 		t.Fatal("child exit did not complete stderr collection")
 	}
-	if got := modelFetchCause("claude", modelProbeFailure(claudeWork, err, stderr.String())); got != "The Coop box image is not built: coop build" {
+	if got := modelFetchCause("claude", modelProbeFailure(claudeWork, err, stderr.String())); got != "The co:op box image is not built: coop build" {
 		t.Fatal(got)
 	}
 }

@@ -383,7 +383,7 @@ func lockLeaseAuthorityWith(root, id string, create bool, lock func(*os.File) er
 			return nil, err
 		}
 	}
-	return nil, fmt.Errorf("task %s: its lock file kept being removed while Coop waited for it", id)
+	return nil, fmt.Errorf("task %s: its lock file kept being removed while co:op waited for it", id)
 }
 
 // leaseLockStillLinked says whether the registry's name is still the file locked. Only a name that is
@@ -460,7 +460,7 @@ func openLeaseAuthorityRecord(name string, create bool) (*os.File, error) {
 			return file, err
 		}
 	}
-	return nil, fmt.Errorf("lease lock %s kept being removed while Coop opened it", name)
+	return nil, fmt.Errorf("lease lock %s kept being removed while co:op opened it", name)
 }
 
 func completionReceiptFor(taskDir string) (leaseCompletionReceipt, error) {

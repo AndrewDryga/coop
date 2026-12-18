@@ -2,4 +2,4 @@
 
       Docker is unavailable.
 
-  Start Docker; Coop will retry automatically.
+  Start Docker; co:op will retry automatically.

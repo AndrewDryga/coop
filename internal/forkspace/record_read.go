@@ -75,7 +75,7 @@ func ReadSettled(what string, attempt func() ([]byte, error)) ([]byte, error) {
 			return data, err
 		}
 	}
-	return nil, fmt.Errorf("%s kept changing while Coop was reading it", what)
+	return nil, fmt.Errorf("%s kept changing while co:op was reading it", what)
 }
 
 // NoLinkLeft says a lookup answered with a file that has no name left: it raced a removal or a
@@ -133,15 +133,15 @@ func boundedRecord(info fs.FileInfo, what string, limit int64, singleLink bool) 
 	mode := info.Mode()
 	switch {
 	case mode&fs.ModeSymlink != 0:
-		return fmt.Errorf("%s is a link, not a file Coop wrote", what)
+		return fmt.Errorf("%s is a link, not a file co:op wrote", what)
 	case mode.IsDir():
-		return fmt.Errorf("%s is a folder, not a file Coop wrote", what)
+		return fmt.Errorf("%s is a folder, not a file co:op wrote", what)
 	case mode&fs.ModeNamedPipe != 0:
-		return fmt.Errorf("%s is a named pipe, not a file Coop wrote", what)
+		return fmt.Errorf("%s is a named pipe, not a file co:op wrote", what)
 	case mode&fs.ModeSocket != 0:
-		return fmt.Errorf("%s is a socket, not a file Coop wrote", what)
+		return fmt.Errorf("%s is a socket, not a file co:op wrote", what)
 	case mode&(fs.ModeDevice|fs.ModeCharDevice) != 0:
-		return fmt.Errorf("%s is a device, not a file Coop wrote", what)
+		return fmt.Errorf("%s is a device, not a file co:op wrote", what)
 	case !mode.IsRegular():
 		return fmt.Errorf("%s is not a regular file", what)
 	case info.Size() < 0 || info.Size() > limit:
@@ -155,7 +155,7 @@ func boundedRecord(info fs.FileInfo, what string, limit int64, singleLink bool) 
 		return errors.New(what + " has no file status to check")
 	}
 	if stat.Nlink != 1 {
-		return fmt.Errorf("%s has another name (a hard link), not a file Coop wrote", what)
+		return fmt.Errorf("%s has another name (a hard link), not a file co:op wrote", what)
 	}
 	return nil
 }

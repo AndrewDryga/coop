@@ -142,7 +142,7 @@ func planOpenBroker(cfg *config.Config, rt runtime.Runtime, spec RunSpec, snapsh
 	// same name in the run's own arguments would take the box's stand-ins somewhere else, where
 	// they could be replayed against the real helper.
 	if extraHostsEntry(cfg.ExtraRunArgs) || extraHostsEntry(spec.ExtraArgs) {
-		return nil, nil, fmt.Errorf("%s is the name Coop's MCP credential broker answers to; remove its --add-host from the runtime arguments", networkgateway.OpenBrokerHost)
+		return nil, nil, fmt.Errorf("%s is the name co:op's MCP credential broker answers to; remove its --add-host from the runtime arguments", networkgateway.OpenBrokerHost)
 	}
 	return b, kept, nil
 }
@@ -152,10 +152,10 @@ func planOpenBroker(cfg *config.Config, rt runtime.Runtime, spec RunSpec, snapsh
 // route to a sibling. The runtime arguments are the operator's own; Coop leaves them as they are.
 func openBrokerUnreachable(rt runtime.Runtime, argSets ...[]string) string {
 	if !rt.IsDocker() {
-		return "Coop's credential broker runs on Docker, not " + filepath.Base(rt.Name)
+		return "co:op's credential broker runs on Docker, not " + filepath.Base(rt.Name)
 	}
 	if network := boxNetworkArg(argSets...); network == "none" || strings.HasPrefix(network, "container:") {
-		return "the box's --network " + network + " cannot reach Coop's credential broker"
+		return "the box's --network " + network + " cannot reach co:op's credential broker"
 	}
 	return ""
 }
@@ -476,7 +476,7 @@ func ensureOpenBrokerImage(ctx context.Context, cfg *config.Config, rt runtime.R
 	var stderr bytes.Buffer
 	code, err := rt.RunInterruptible(ctx, bytes.NewReader(source), io.Discard, &stderr, append(args, "-")...)
 	if err != nil || code != 0 {
-		return "", fmt.Errorf("build the image for Coop's credential broker: %s", boundedCause(stderr.String(), exitError(code, err)))
+		return "", fmt.Errorf("build the image for co:op's credential broker: %s", boundedCause(stderr.String(), exitError(code, err)))
 	}
 	markImageUsed(cfg, tag)
 	return tag, nil

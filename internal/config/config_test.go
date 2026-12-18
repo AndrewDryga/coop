@@ -281,10 +281,10 @@ func TestFailureOneLineForm(t *testing.T) {
 		failure Failure
 		want    string
 	}{
-		{Failure{Headline: "Could not load Coop settings", Where: "/c/coop.conf:2", Problem: "This line is not a setting.", Action: "Write settings as KEY=value, one per line."},
-			"Could not load Coop settings: /c/coop.conf:2: This line is not a setting. Write settings as KEY=value, one per line."},
-		{Failure{Headline: "Could not load Coop settings", Where: "/c/missing.conf", Problem: "No such file or directory.", Action: "Fix that file, or point COOP_CONF somewhere else."},
-			"Could not load Coop settings: /c/missing.conf: No such file or directory. Fix that file, or point COOP_CONF somewhere else."},
+		{Failure{Headline: "Could not load co:op settings", Where: "/c/coop.conf:2", Problem: "This line is not a setting.", Action: "Write settings as KEY=value, one per line."},
+			"Could not load co:op settings: /c/coop.conf:2: This line is not a setting. Write settings as KEY=value, one per line."},
+		{Failure{Headline: "Could not load co:op settings", Where: "/c/missing.conf", Problem: "No such file or directory.", Action: "Fix that file, or point COOP_CONF somewhere else."},
+			"Could not load co:op settings: /c/missing.conf: No such file or directory. Fix that file, or point COOP_CONF somewhere else."},
 		{Failure{Headline: "Invalid value for COOP_PIDS", Problem: "Use a positive whole number."},
 			"Invalid value for COOP_PIDS: Use a positive whole number."},
 	} {

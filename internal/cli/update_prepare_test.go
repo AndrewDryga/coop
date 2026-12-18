@@ -128,7 +128,7 @@ func TestUpdateNamesAMissingReleaseSourceAndContinues(t *testing.T) {
 	a := &app{cfg: cfg, rt: buildShim{daemonUp: true}.build(t), rtSet: true}
 	var code int
 	out := captureTerminal(t, func() { code, _ = a.cmdUpdate(nil) })
-	if code != 0 || !strings.Contains(out, "Reinstall Coop with: "+reinstallCommand+"\n  Continuing with the box update.") ||
+	if code != 0 || !strings.Contains(out, "Reinstall co:op with: "+reinstallCommand+"\n  Continuing with the box update.") ||
 		strings.Contains(out, "again later") || !strings.Contains(out, "Box image updated") {
 		t.Fatalf("update with a missing release source = %d:\n%s", code, out)
 	}
@@ -220,7 +220,7 @@ func TestUpdateFromTheHomeFolderPreparesTheSharedImage(t *testing.T) {
 	}
 	check := func(what, out string, code int, err error) {
 		t.Helper()
-		if code != 0 || err != nil || !strings.Contains(out, "Updating the Coop box") || !strings.Contains(out, "Box image updated") || strings.Contains(out, "Dockerfile") {
+		if code != 0 || err != nil || !strings.Contains(out, "Updating the co:op box") || !strings.Contains(out, "Box image updated") || strings.Contains(out, "Dockerfile") {
 			t.Fatalf("%s from the home folder did not prepare the shared image: %d / %v\n%s", what, code, err, out)
 		}
 	}

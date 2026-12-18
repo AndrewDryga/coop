@@ -58,7 +58,7 @@ the sync, as [Configuration](configuration.md) describes.
 When an interactive agent exits, co:op prints the command that continues its session:
 
 ```text
-Resume this session with Coop:
+Resume this session with co:op:
   coop claude@work --resume 6f1d2b3c-4a5e-4f60-8a7b-9c0d1e2f3a4b
 ```
 
@@ -239,7 +239,7 @@ coop login codex@work
 new sign-in:
 
 ```text
-Accounts available to Coop
+Accounts available to co:op
 
 Antigravity
   No accounts. Sign in: coop login antigravity

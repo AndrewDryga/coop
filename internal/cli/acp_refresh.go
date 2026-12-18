@@ -43,12 +43,12 @@ var (
 
 // acpRefreshMoved is what the editor shows once the live box runs a newly adopted policy. Replacing
 // the box stops whatever the agent left running in the old one, so the notice says so.
-const acpRefreshMoved = "Coop moved this session to a new box with the network rules you approved. Anything still running in the old box was stopped."
+const acpRefreshMoved = "co:op moved this session to a new box with the network rules you approved. Anything still running in the old box was stopped."
 
 // acpRefreshNotice is what the editor shows when a network approval change could not be applied.
 // Fixed sentences only: an admission error can name hosts and paths, and those stay in the agent log.
 func acpRefreshNotice(err error) string {
-	kept := acpctl.Problem{Title: "Coop kept this session's network rules."}
+	kept := acpctl.Problem{Title: "co:op kept this session's network rules."}
 	var pending *networkstate.PendingApproval
 	switch {
 	case errors.Is(err, errACPNetworkModeChanged):

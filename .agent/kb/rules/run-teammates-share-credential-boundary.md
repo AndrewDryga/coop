@@ -4,12 +4,12 @@ description: protect credentials at the run boundary; teammates share selected r
 scope: security
 sources: [AGENTS.md, internal/box/credential_broker.go, internal/box/network_bundles.go]
 check: go test ./internal/box -run 'TestCredentialBrokerServesEveryTeammateShape|TestCredentialBrokerRoutesEveryProviderKeyAndLeavesSignedInTeammates|TestCredentialBrokerBindsEachBoxToItsOwnAccount'
-updated: 2026-10-17
+updated: 2026-12-18
 ---
 
 # Protect credentials at the run boundary, not between teammates
 
-Treat every model selected into one Coop run as a teammate inside one box-level trust boundary.
+Treat every model selected into one co:op run as a teammate inside one box-level trust boundary.
 Use one run-scoped host broker with an exact provider/account route for each selected credential.
 The real credential stays outside the workload. Native public selectors contain no capability;
 the run-private namespace admits the workload to the selected provider routes. MCP routes retain

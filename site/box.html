@@ -353,7 +353,7 @@ coop init --check-tools --json  # the same result as JSON
 </tr>
 <tr>
 <td><code>unchecked</code></td>
-<td>Coop could not run the check or verify that its results still apply. If the image or project requirements changed, check again. The row gives the reason and any suggested command, such as <code>coop build</code> for an image that is not built, or <code>coop net setup</code> for a host not set up for filtered runs.</td>
+<td>co:op could not run the check or verify that its results still apply. If the image or project requirements changed, check again. The row gives the reason and any suggested command, such as <code>coop build</code> for an image that is not built, or <code>coop net setup</code> for a host not set up for filtered runs.</td>
 </tr>
 </tbody>
 </table></div></div>
@@ -840,7 +840,7 @@ the Docker daemon doesn&#39;t have it yet, to pin the image&#39;s ID. That can t
 daemon, each volume&#39;s identity, the image IDs and the secret files. <code>coop up --digest &lt;digest&gt; --yes</code> then starts the services with that review&#39;s answers, and only while the review still has
 that digest. If the Compose file, an image or a volume changed, it starts none of the project&#39;s
 services and says to review again. For a project with <code>uses:</code>, the review also binds the approved dependencies.
-Coop checks that review before starting any producer. When the project has dependencies and
+co:op checks that review before starting any producer. When the project has dependencies and
 no Compose file, <code>compose</code> and <code>compose_sha256</code> are empty and only the dependencies start.</p>
 <p><code>coop up --serve --json</code> reviews a start of the dev server too, and <code>coop up --serve --digest &lt;digest&gt; --yes</code> starts it, asking nothing. Add <code>--watch</code> to both. The review adds <code>serve</code>, so a
 dev-server review and a plain one never share a digest: each starts only what it showed. When

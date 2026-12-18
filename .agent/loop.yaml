@@ -33,7 +33,7 @@ between:
   enabled: true
 
   # `tasks` is report-only: the entire repository, including task queues, is read-only.
-  # The reviewer returns evidence + exact task ids; Coop applies validated reopens host-side.
+  # The reviewer returns evidence + exact task ids; co:op applies validated reopens host-side.
   # Set this to repo only when this reviewer is intentionally allowed to fix source.
   # Task lifecycle transitions remain report-only even with source writes enabled.
   # Values: tasks | repo. Default: tasks.
@@ -55,13 +55,13 @@ between:
       (AGENTS.md lists the owners) or focused tests for a known boundary — and `make align`
       leaves no diff. Do not reopen a task for a missing full `make check`, even for a
       cross-cutting input: in this loop it runs once, at the end of the run, when signoff asks.
-    - The commit says WHY. A lifecycle-only state.md mismatch is a finding for Coop to normalize
+    - The commit says WHY. A lifecycle-only state.md mismatch is a finding for co:op to normalize
       and does not reopen implementation work; any substantive reopen names the concrete gap.
-    Report only: do not edit the queue or move task folders. Coop validates your evidence and
+    Report only: do not edit the queue or move task folders. co:op validates your evidence and
     applies exact-subject reopens host-side. Never widen scope beyond the audited task.
 
 signoff:
-  # Signoff is report-only by default; Coop applies validated task reopens host-side.
+  # Signoff is report-only by default; co:op applies validated task reopens host-side.
   # Set this to repo only when the final reviewer is expected to edit and commit source.
   # Task lifecycle transitions remain report-only.
   # Values: tasks | repo. Default: tasks.
@@ -101,7 +101,7 @@ signoff:
       nothing untracked was smuggled in beside the change.
 
 verify:
-  # Verify is report-only by default; Coop applies validated task reopens host-side.
+  # Verify is report-only by default; co:op applies validated task reopens host-side.
   # Set this to repo only when the e2e reviewer is expected to fix source.
   # Task lifecycle transitions remain report-only.
   # Values: tasks | repo. Default: tasks.

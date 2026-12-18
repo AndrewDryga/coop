@@ -758,7 +758,7 @@ func TestLoopRejectionNamesTheForeignCommit(t *testing.T) {
 				t.Fatalf("loop = %d, %v; want the rejection\n%s", code, err, output)
 			}
 			flat := strings.Join(strings.Fields(output), " ")
-			for _, want := range []string{"Task completion rejected", tc.want(foreign), "Coop cannot safely advance to another task.", "Retry this task: coop loop"} {
+			for _, want := range []string{"Task completion rejected", tc.want(foreign), "co:op cannot safely advance to another task.", "Retry this task: coop loop"} {
 				if !strings.Contains(flat, want) {
 					t.Errorf("refusal omitted %q:\n%s", want, output)
 				}

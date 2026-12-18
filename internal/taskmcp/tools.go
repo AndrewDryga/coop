@@ -65,7 +65,7 @@ var toolTable = []tool{
 	},
 	{
 		name:        "tasks_update_state",
-		description: "Patch state.md: send id and one or more fields to change. Omitted fields keep their saved values. Refresh before each commit and before pausing. Set needs_host to a short one-line reason when this task needs a host session: Coop records the reason and state, then marks the task for a host session. The host removes needs_host from task.md when it can run in a box again. A complete status cannot be combined with needs_host. A complete status is refused while Done so far or Traps still holds the template's <…> text.",
+		description: "Patch state.md: send id and one or more fields to change. Omitted fields keep their saved values. Refresh before each commit and before pausing. Set needs_host to a short one-line reason when this task needs a host session: co:op records the reason and state, then marks the task for a host session. The host removes needs_host from task.md when it can run in a box again. A complete status cannot be combined with needs_host. A complete status is refused while Done so far or Traps still holds the template's <…> text.",
 		schema: withExample(withMinProperties(object(map[string]any{
 			"id":          idProp(),
 			"status":      textProp("Where the task stands, e.g. in progress — tests next.", false, blockLimit),
@@ -89,7 +89,7 @@ var toolTable = []tool{
 	},
 	{
 		name:        "tasks_complete",
-		description: "Move the task into 99_done/ after required verification passed. List every required check that did not run after your final edits in unrun_checks, or send [] when all of them ran; a nonempty list refuses completion, so run those checks. If a required check needs host-only access, record needs_host with tasks_update_state and resume it in a host session; use tasks_block only for a human decision. Normal implementation needs its task-bound commit. If the task is already satisfied or an investigation reasonably could not reproduce the issue, send outcome plus concrete reason and evidence to close without a fake commit. A task the review reopened, whose existing commit already meets the finding, re-closes with a normal completion, without outcome. Save screenshots in screenshots/<view>/ only for visible UI changes or an explicit request. Before calling, promote any promised logs from tmp/ to artifacts/ and verify their durable paths, not links back into tmp/. Keep evidence in artifacts/, not compiled programs or rebuildable bulk: put those in tmp/ and record a binary's commit, sha256 and build command in log.md. Requires a nonempty, fully checked checklist. Refused while state.md's Done so far or Traps still holds the template's <…> text, or while log.md has no entry saying what changed and why: Coop's own notes do not count, and a no-change outcome's reason and evidence become its entry. Refused for a blocked task, which waits for a human's answer, and when another live process holds the task.",
+		description: "Move the task into 99_done/ after required verification passed. List every required check that did not run after your final edits in unrun_checks, or send [] when all of them ran; a nonempty list refuses completion, so run those checks. If a required check needs host-only access, record needs_host with tasks_update_state and resume it in a host session; use tasks_block only for a human decision. Normal implementation needs its task-bound commit. If the task is already satisfied or an investigation reasonably could not reproduce the issue, send outcome plus concrete reason and evidence to close without a fake commit. A task the review reopened, whose existing commit already meets the finding, re-closes with a normal completion, without outcome. Save screenshots in screenshots/<view>/ only for visible UI changes or an explicit request. Before calling, promote any promised logs from tmp/ to artifacts/ and verify their durable paths, not links back into tmp/. Keep evidence in artifacts/, not compiled programs or rebuildable bulk: put those in tmp/ and record a binary's commit, sha256 and build command in log.md. Requires a nonempty, fully checked checklist. Refused while state.md's Done so far or Traps still holds the template's <…> text, or while log.md has no entry saying what changed and why: co:op's own notes do not count, and a no-change outcome's reason and evidence become its entry. Refused for a blocked task, which waits for a human's answer, and when another live process holds the task.",
 		schema: object(map[string]any{
 			"id":       idProp(),
 			"outcome":  enumProp("Omit for normal implementation completion. No-change choices require reason and evidence.", "already_satisfied", "could_not_reproduce", "wont_fix"),
@@ -106,12 +106,12 @@ var toolTable = []tool{
 	},
 	{
 		name:        "tasks_block",
-		description: "Park the task in 50_blocked/ on a one-way-door decision a human must make, writing its decision.md (question, why it is blocked, options, your recommendation). Coop letters the options in the order you give them (A, B, C), and the recommendation must start with the letter of the option you choose; one that names no option is refused and nothing moves. For several independent decisions, call it once per question: each call on the blocked task adds its question to decision.md, the same question again changes nothing, and the task returns to 00_todo/ only once a human answers every one. Write plain text: Markdown heading lines and HTML comments are refused. Refused when another live process holds the task.",
+		description: "Park the task in 50_blocked/ on a one-way-door decision a human must make, writing its decision.md (question, why it is blocked, options, your recommendation). co:op letters the options in the order you give them (A, B, C), and the recommendation must start with the letter of the option you choose; one that names no option is refused and nothing moves. For several independent decisions, call it once per question: each call on the blocked task adds its question to decision.md, the same question again changes nothing, and the task returns to 00_todo/ only once a human answers every one. Write plain text: Markdown heading lines and HTML comments are refused. Refused when another live process holds the task.",
 		schema: object(map[string]any{
 			"id":             idProp(),
 			"question":       textProp("The question for the human, in plain words, on one line.", false, lineLimit),
 			"why":            textProp("What happened, and why the task cannot go on without an answer.", true, blockLimit),
-			"options":        array(textProp("One option, written as <short name>: <consequence>. Leave the letter out: Coop adds it.", false, lineLimit), "1 to 64 options, in the order Coop letters them: the first is A, the second B."),
+			"options":        array(textProp("One option, written as <short name>: <consequence>. Leave the letter out: co:op adds it.", false, lineLimit), "1 to 64 options, in the order co:op letters them: the first is A, the second B."),
 			"recommendation": textProp("The letter of the option best for the product in the long term, then why: \"B. <why>\". The letter is the option's place in options, A first.", true, blockLimit),
 		}, "id", "question", "why", "options", "recommendation"),
 		run: (*Server).block,
@@ -129,7 +129,7 @@ var toolTable = []tool{
 	},
 	{
 		name:        "tasks_set_waits_on",
-		description: "Order the queue without asking the person: make a todo task wait until another task is done, or let it start without waiting. The loop and forks skip a waiting task and take it once the task it waits for is in 99_done/. It changes no work, and Coop notes the change and who made it in the task's log.md. Refused for a task that is not todo (removing a wait also takes a blocked task), for a wait on the task itself, on a task that is not in the queue, already done or in more than one queue, or on a task that waits for this one in turn, and for a task another live process holds or claims. The task you are working waits with tasks_wait instead.",
+		description: "Order the queue without asking the person: make a todo task wait until another task is done, or let it start without waiting. The loop and forks skip a waiting task and take it once the task it waits for is in 99_done/. It changes no work, and co:op notes the change and who made it in the task's log.md. Refused for a task that is not todo (removing a wait also takes a blocked task), for a wait on the task itself, on a task that is not in the queue, already done or in more than one queue, or on a task that waits for this one in turn, and for a task another live process holds or claims. The task you are working waits with tasks_wait instead.",
 		schema: object(map[string]any{
 			"id":       idProp(),
 			"waits_on": prop("string", "The exact id of the task it must not start before, as tasks_list reports it, or an empty string to remove the wait."),
@@ -1095,12 +1095,12 @@ func (s *Server) wait(_ context.Context, args json.RawMessage) *toolResult {
 	if s.authority.WaitBase != nil {
 		head, err := s.authority.WaitBase()
 		if err != nil {
-			return refusal(fmt.Sprintf("wait %s: Coop could not read the history to check for its commit: %v", loc.item.ID, err))
+			return refusal(fmt.Sprintf("wait %s: co:op could not read the history to check for its commit: %v", loc.item.ID, err))
 		}
 		base = head
 	}
 	if shas, err := tasks.TaskCommits(s.authority.Workspace, base, loc.item.ID); err != nil {
-		return refusal(fmt.Sprintf("wait %s: Coop could not read the history to check for its commit: %v", loc.item.ID, err))
+		return refusal(fmt.Sprintf("wait %s: co:op could not read the history to check for its commit: %v", loc.item.ID, err))
 	} else if len(shas) > 0 {
 		return refusal(fmt.Sprintf("%s already has a commit with its Coop-Task trailer (%s), and a task completes with one commit, so it cannot wait now: finish it, or park it with tasks_block if it must not land yet", loc.item.ID, strings.Join(shas, ", ")))
 	}
@@ -1434,7 +1434,7 @@ func completionRecordRefusal(item tasks.Item, noChange bool) *toolResult {
 			return refusal(fmt.Sprintf("complete %s: read log.md: %v", item.ID, err))
 		}
 		if !hasEntry {
-			gaps = append(gaps, "log.md has no entry yet: append what changed and why with tasks_append_log (Coop's own notes do not count)")
+			gaps = append(gaps, "log.md has no entry yet: append what changed and why with tasks_append_log (co:op's own notes do not count)")
 		}
 	}
 	if len(gaps) == 0 {

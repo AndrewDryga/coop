@@ -3,7 +3,7 @@ name: loop-range-rejects-outside-commits
 description: any commit landing while an iteration runs joins its range; it only rejects that iteration's completion when its Coop-Task trailer names a task this iteration's authority could touch — an untouched one is tolerated and journaled instead. The per-worktree ref-authority lock closes the narrower race where HEAD moves between a validated headAfter and much-later authority consumption
 subsystem: loop
 sources: [internal/tasks/audit.go, internal/tasks/wait.go, internal/tasks/refauthority.go, internal/tasks/queue.go, internal/tasks/pending_review.go, internal/tasks/completion_record.go, internal/tasks/session_claim.go, internal/taskmcp/taskmcp.go, internal/taskmcp/tools.go, internal/loop/loop.go, internal/loop/completion.go, internal/loop/lock.go, internal/cli/sign.go, internal/forkctl/merge.go, internal/forkctl/land.go, internal/forkctl/isolated_land.go, internal/tasks/lease.go, internal/tasks/completion.go, internal/config/private.go, internal/cli/scripted_loop_host_completion_process_e2e_test.go]
-updated: 2026-11-28
+updated: 2026-12-18
 ---
 `coop loop` validates a completion over the commits between the iteration's starting HEAD and the
 proposed HEAD. That range is a *time* window on one branch, not a set of commits the agent authored
@@ -59,12 +59,12 @@ after returning the task to in progress (from done or blocked) with the rejectio
 commit after the tool returns. After the worker exits, `checkTaskWait` judges only what came after
 that commit. One binding a task this attempt never touched is another session's and passes, as
 everywhere in this card; anything else refuses the wait, and so does a binding for the waiting task
-anywhere, a rewrite of the wait's base, or history Coop cannot read. Commits before the wait are the
+anywhere, a rewrite of the wait's base, or history co:op cannot read. Commits before the wait are the
 ordinary binding check's, since people and other agents commit in this checkout while loops run.
 That check runs first and its sentences join the refusal, so a forged binding is named. A task
 handed back without the tool is checked from the attempt's start. All of this runs before retry
 handling, failed attempts and background handoffs included. The box can write the queue, so a queue
-Coop cannot read stops the run instead of reading as "no wait", and a failed completion scan takes
+co:op cannot read stops the run instead of reading as "no wait", and a failed completion scan takes
 the wait back. `RestoreRejectedWait` returns the task to in progress, clears `waits_on`, keeps its
 commits, `tmp/` and the worker's own resume step, and logs why.
 
@@ -168,7 +168,7 @@ each such earlier task in log.md, at the terminal and in a box's `tasks_complete
 where its review stands: still waiting, sent back for more work (the record's phase), or blocked for
 a person (its folder in 50_blocked/). Any fix is a new commit on top or closing it again without a
 new commit, never a rewrite. A forced close of a task that counts as a pending subject itself names
-them too. Those close notes (`boundCloseNote`, `uncountedCloseNote`) are among Coop's own
+them too. Those close notes (`boundCloseNote`, `uncountedCloseNote`) are among co:op's own
 (`coopLogNotes`), so a task reopened after one still needs its worker's entry before it closes
 again. A box's close takes the same rule. `tasks.ExtraBindings`, the loop's startup report, names
 a task that is not done yet and a done task a review names, and no longer a closed task whose
@@ -185,7 +185,7 @@ whichever checkout holds the queue (a fork's queue closed from its parent meets 
 nothing a box can write inside the checkout, such as a planted `.git`, picks the folder. A loop over
 an enclosing checkout (a dotfiles repository in the home folder) refuses such closes too; that is
 only a refusal. Which earlier tasks the close names comes from the parent links of the raw commit
-walk (`rawTaskHistory.descendsFromAny`), never `git merge-base`: Coop's Git view links `shallow` to
+walk (`rawTaskHistory.descendsFromAny`), never `git merge-base`: co:op's Git view links `shallow` to
 the real Git dir, so a box could plant a shallow file that makes Git answer "not an ancestor" and
 hide one, and a commit the walk did not read counts as a descendant. When the walk itself fails or
 passes its bounds (100,000 commits, 200,000 parent edges, 128 MB, or an unreadable object; a box can cause
@@ -198,7 +198,7 @@ loop". Anything else it cannot read refuses: the window index, the claim, a reco
 that does not decode, or one claiming this workspace that does not validate
 (`pendingReviewSubjectIDs`, a listing of the whole lease registry, about 0.2 s at 93,000 entries,
 done only for a task with several commits; other queues' unreadable records are skipped, as a
-loop's start skips them). A run lock Coop cannot probe is an error even `--force` does not pass.
+loop's start skips them). A run lock co:op cannot probe is an error even `--force` does not pass.
 The close holds the run locks shared until it is done, so a loop cannot start between check and
 move; the loop tries for its lock for `loopRunWait`, then refuses instead of hanging. Not handled,
 being a denial only: a box rotating parallel multi-bound closes could keep the shared side held and
@@ -217,7 +217,7 @@ commits with the trailer, while a loop binds one commit per task, so work a loop
 the task in its body instead. A claim of a task a final review reopened says the review's rule in
 place of that advice (`ReopenedClaimNote`, which a box's `tasks_claim` answer carries too): one
 repair commit without the trailer, or a close with no commit, since a commit carrying the trailer
-strands the task until it is rewritten. On the host, a record Coop cannot read adds nothing to the
+strands the task until it is rewritten. On the host, a record co:op cannot read adds nothing to the
 claim. A box's claim refuses such a record already.
 
 
@@ -303,7 +303,7 @@ authority before attempting task-completion authority.
 - 2026-11-28 — corrected "a person's unblock moves it past them": for a subject whose record lists
   the later task's one commit it refused, and the subject was stranded. The unblock now sets the
   later commits aside (task 2026-11-28-check-whether-a-reopened-task-can-be-stranded-by).
-- 2026-11-28 — review fixes for the change below: the close notes count as Coop's own in log.md,
+- 2026-11-28 — review fixes for the change below: the close notes count as co:op's own in log.md,
   a box's `tasks_complete` answer carries the earlier-review sentences, a forced close of a pending
   subject names the earlier tasks too, the sentences say whether the earlier task waits, was sent
   back or is blocked, and the review refusals name the stopped loop's own command (task
@@ -331,10 +331,10 @@ authority before attempting task-completion authority.
   queue and every folder above it, tried with a timeout), a final review's
   window is live or left, or a pending subject is the task or precedes its commits (raw parent
   links, since a planted shallow file fools `merge-base`); another close's window is waited out;
-  boxes need their own claim, and a box's close on a history Coop cannot walk is refused while a
+  boxes need their own claim, and a box's close on a history co:op cannot walk is refused while a
   host close goes through noted (task 2026-11-20-close-a-task-that-several-commits-are-bound-to-w).
 - 2026-11-20 — fold advice names one exact amend form and blocks for a person when the bound commit
-  is published or Coop cannot tell (task 2026-11-20-make-the-fold-advice-for-a-task-s-bound-commit-s).
+  is published or co:op cannot tell (task 2026-11-20-make-the-fold-advice-for-a-task-s-bound-commit-s).
 - 2026-11-17 — real names: (*Control).FastForwardParent, TryTaskLease in lease.go; the land and isolated land paths take the ref-authority lock too; sources gain the files the card names (audit K3-6, K3-7; checked every LockRefAuthority caller).
 - 2026-11-06 — claim and unblock name a task's existing binding (task
   2026-11-06-catch-a-second-coop-task-binding-before-a-task-c).

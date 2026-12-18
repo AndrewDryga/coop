@@ -198,7 +198,7 @@ func (a *app) stopBox(repo string, observation forkspace.ExecutionObservation, k
 	}
 	switch {
 	case observation.Foreign:
-		return result, fmt.Errorf("%s was started on %s, so Coop cannot signal it from here — stop it there with: coop stop %s; if that system is gone, remove its record: %s",
+		return result, fmt.Errorf("%s was started on %s, so co:op cannot signal it from here — stop it there with: coop stop %s; if that system is gone, remove its record: %s",
 			name, forkspace.ProcTokenSystem(token), short, "rm -- "+shellWord(observation.Path()))
 	case observation.Stale:
 	case !observation.Running:

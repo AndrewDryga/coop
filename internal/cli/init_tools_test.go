@@ -496,10 +496,10 @@ func TestCheckToolsNeverChecksAnotherImageForAFilteredProject(t *testing.T) {
 		}, "This project's filtered box is not built: The explicitly built project image is missing.", []string{"coop build"}},
 		{"a refused build", func(f *fakeToolBox) {
 			f.isolateErr = &box.ProjectBuildRequired{Dockerfile: ".agent/Dockerfile", Reason: "the Dockerfile is a link\nfix it", Refused: true}
-		}, "Coop refused the last build of this project's box: The Dockerfile is a link.", nil},
+		}, "co:op refused the last build of this project's box: The Dockerfile is a link.", nil},
 		{"another refusal", func(f *fakeToolBox) {
-			f.isolateErr = errors.New("a filtered box runs coop's own image — unset COOP_IMAGE to start one")
-		}, "The filtered box cannot start with no network access: A filtered box runs coop's own image — unset COOP_IMAGE to start one.", nil},
+			f.isolateErr = errors.New("a filtered box runs co:op's own image — unset COOP_IMAGE to start one")
+		}, "The filtered box cannot start with no network access: A filtered box runs co:op's own image — unset COOP_IMAGE to start one.", nil},
 		{"the image is not built", func(f *fakeToolBox) {
 			f.isolateErr = &box.FilteredImageNotBuilt{Reason: "the prepared filtered image is missing — run 'coop build --egress filtered' on the host"}
 		}, "This project's filtered box is not built.", []string{"coop build"}},
@@ -561,7 +561,7 @@ func TestCheckToolsChecksNothingWhenTheAccessCannotBeRead(t *testing.T) {
 		t.Fatalf("ok %v, runs %d, isolations %d, image %+v", out.OK, fake.runs, fake.isolations, out.Image)
 	}
 	for _, row := range out.Tools {
-		if row.State != toolUnchecked || !strings.HasPrefix(row.Reason, "Coop cannot read this project's network access: ") || len(row.Next) != 0 {
+		if row.State != toolUnchecked || !strings.HasPrefix(row.Reason, "co:op cannot read this project's network access: ") || len(row.Next) != 0 {
 			t.Errorf("row = %+v", row)
 		}
 	}

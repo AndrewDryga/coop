@@ -311,7 +311,7 @@ func (c *Control) advanceIsolatedLand(repo string, intent isolatedLandIntent, jo
 		if err := writeIsolatedRecord(repo, landIntentPath(repo, intent.Fork), intent); err != nil {
 			return false, err
 		}
-		cas := forkspace.GitRefCommand(ctx, repo, "update-ref", "-m", "Coop isolated publication", intent.Parent.Target, intent.PublicationHead, intent.Parent.Head)
+		cas := forkspace.GitRefCommand(ctx, repo, "update-ref", "-m", "co:op isolated publication", intent.Parent.Target, intent.PublicationHead, intent.Parent.Head)
 		cas.Env = forkspace.IndependentGitEnv()
 		if err := cas.Run(); err != nil {
 			return false, fmt.Errorf("isolated ref publication interrupted; preserve checkout and journal: %w", err)
@@ -527,6 +527,6 @@ func removeStateRecord(repo, path string) error {
 
 func isolatedForceRefusal() error {
 	return ui.CommandFailed("--force cannot bypass an isolated fork's checks",
-		"Coop reads every commit of an isolated fork before it merges, and no option skips that.",
+		"co:op reads every commit of an isolated fork before it merges, and no option skips that.",
 		[2]string{"", "Run the merge without --force."})
 }

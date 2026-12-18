@@ -842,7 +842,7 @@ func TestUnblockMovesAuditAuthorityPastAMerge(t *testing.T) {
 	f.git("reset", "--hard", "-q", merged)
 	later := f.merge(t, "later", "Later side work")
 	err := ValidateLeasedAuditReopen(f.repo, later, f.id, &got)
-	if want := "where rework on task " + f.id + " starts, through commits Coop can check"; err == nil || !strings.Contains(err.Error(), want) {
+	if want := "where rework on task " + f.id + " starts, through commits co:op can check"; err == nil || !strings.Contains(err.Error(), want) {
 		t.Fatalf("lease over a later merge = %v, want %q", err, want)
 	}
 	todo, ok := mustCurrentTask(t, f.root, f.id)

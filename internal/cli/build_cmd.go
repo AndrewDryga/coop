@@ -150,7 +150,7 @@ func (a *app) cmdBuild(args []string) (int, error) {
 	if err != nil {
 		return 1, buildFailure("Could not build the box image", err, a.rt.Name, retry)
 	}
-	announceBuild(plan, "Building the Coop box", "Building the project box")
+	announceBuild(plan, "Building the co:op box", "Building the project box")
 	changes, err := a.buildPlanned(repo, plan, false)
 	if err != nil {
 		ui.Note("")
@@ -268,7 +268,7 @@ func announceBuild(plan box.BuildPlan, baseTitle, projectTitle string) {
 	ui.Note("  Image:      %s", plan.Image)
 	ui.Note("")
 	if plan.BaseFirst {
-		ui.Note("The shared Coop image must be built first.")
+		ui.Note("The shared co:op image must be built first.")
 		ui.Note("")
 	}
 }
@@ -408,8 +408,8 @@ func (a *app) cmdUpdate(args []string) (int, error) {
 			reportSelfUpdate(result)
 			if result.Outcome == selfUpdateInstalled && !selfOnly {
 				if err := updateExec(result.Executable, []string{result.Executable, "update", "--box-only"}, os.Environ()); err != nil {
-					return 1, reported("Coop updated, but the box image was not prepared", sentence(firstLine(err)),
-						fmt.Sprintf("Coop v%s is installed. Run coop update --box-only to finish.", result.Latest))
+					return 1, reported("co:op updated, but the box image was not prepared", sentence(firstLine(err)),
+						fmt.Sprintf("co:op v%s is installed. Run coop update --box-only to finish.", result.Latest))
 				}
 				return 0, nil // exec replaced this process; reachable only through the test seam
 			}
@@ -421,11 +421,11 @@ func (a *app) cmdUpdate(args []string) (int, error) {
 			if fix != "" {
 				actions = append([]string{fix}, actions...)
 			}
-			warnBlock("Could not check for a newer Coop release", reason, actions...)
+			warnBlock("Could not check for a newer co:op release", reason, actions...)
 			ui.Note("")
 		default:
-			failBlock("Could not update the Coop binary", sentence(firstLine(err)),
-				"Update Coop with the tool that installed it.",
+			failBlock("Could not update the co:op binary", sentence(firstLine(err)),
+				"Update co:op with the tool that installed it.",
 				"Continuing with the box update.")
 			ui.Note("")
 			selfFailed = true
@@ -480,8 +480,8 @@ func (a *app) cmdUpdate(args []string) (int, error) {
 			return 0, nil
 		}
 	} else {
-		ui.Note("Updating the Coop box")
-		ui.Note("  Fetching newer base-image components. Agent clients stay at the versions tested with this Coop release.")
+		ui.Note("Updating the co:op box")
+		ui.Note("  Fetching newer base-image components. Agent clients stay at the versions tested with this co:op release.")
 		ui.Note("  Image:      %s", plan.Image)
 		ui.Note("")
 		changes, err = a.buildPlanned(repo, plan, true)
@@ -503,7 +503,7 @@ func (a *app) cmdUpdate(args []string) (int, error) {
 	reportInstalledTools(plan)
 	if selfFailed {
 		ui.Note("")
-		warnBlock("The box was updated, but the Coop binary was not", "")
+		warnBlock("The box was updated, but the co:op binary was not", "")
 		return 1, nil // box updated, binary didn't — signal the partial failure
 	}
 	return 0, nil
@@ -528,17 +528,17 @@ func reportSelfUpdate(result selfUpdateResult) {
 	case selfUpdateDev:
 		ui.Note("Keeping this development build: %s.", displayVersion(result.Current))
 	case selfUpdateCurrent:
-		ui.Note("Coop v%s is already up to date.", result.Current)
+		ui.Note("co:op v%s is already up to date.", result.Current)
 	case selfUpdateAhead:
-		ui.Note("Keeping Coop v%s; the latest release is v%s.", result.Current, result.Latest)
+		ui.Note("Keeping co:op v%s; the latest release is v%s.", result.Current, result.Latest)
 	case selfUpdateBundled:
-		ui.Note("Coop v%s is part of the desktop app, %s.", result.Current, result.Executable)
-		ui.Note("Update the app to update Coop.")
+		ui.Note("co:op v%s is part of the desktop app, %s.", result.Current, result.Executable)
+		ui.Note("Update the app to update co:op.")
 	case selfUpdateHomebrew:
-		ui.Note("Coop v%s was installed by Homebrew.", result.Current)
-		ui.Note("Run brew upgrade %s to update Coop.", result.Formula)
+		ui.Note("co:op v%s was installed by Homebrew.", result.Current)
+		ui.Note("Run brew upgrade %s to update co:op.", result.Formula)
 	case selfUpdateInstalled:
-		ui.OK("Coop updated to v%s", result.Latest)
+		ui.OK("co:op updated to v%s", result.Latest)
 		// The same rule install.sh follows, said the same way: the checksum is always checked, and
 		// the signature only when cosign is there to check it.
 		if result.Signed {
@@ -557,12 +557,12 @@ func selfUpdateFailure(err error, retry string) error {
 	if errors.As(err, &soft) {
 		return releaseCheckFailure(err, retry)
 	}
-	actions := []string{"Update Coop with the tool that installed it."}
+	actions := []string{"Update co:op with the tool that installed it."}
 	var hard *installFailure
 	if errors.As(err, &hard) && hard.unchanged && !strings.Contains(hard.reason, "could not be replaced") {
 		actions = []string{"Run " + retry + " again to download a fresh copy.", "The installed binary was not changed."}
 	}
-	return reported("Could not update the Coop binary", sentence(firstLine(err)), actions...)
+	return reported("Could not update the co:op binary", sentence(firstLine(err)), actions...)
 }
 
 // updateBoxFailure keeps a successful binary installation visible: a failed rebuild does not undo
@@ -582,7 +582,7 @@ func updateBoxFailure(err error, runtimeName string, selfFailed bool) error {
 		actions = []string{fmt.Sprintf("Start %s, then run coop update --box-only.", runtimeTitle(runtimeName))}
 	}
 	if !selfFailed && releaseVersion(resolveVersion()) {
-		actions = append(actions, fmt.Sprintf("Coop v%s is already installed.", normalizeVersion(resolveVersion())))
+		actions = append(actions, fmt.Sprintf("co:op v%s is already installed.", normalizeVersion(resolveVersion())))
 	}
 	return reported("Could not update the box image", reason, actions...)
 }
@@ -593,7 +593,7 @@ func updateBoxFailure(err error, runtimeName string, selfFailed bool) error {
 func reportInstalledTools(plan box.BuildPlan) {
 	ui.Note("Agent clients")
 	if !plan.CarriesQualifiedClients() {
-		ui.Note("  This project's %s does not build on Coop's box, so it brings its own.", ui.SafeInline(plan.Dockerfile))
+		ui.Note("  This project's %s does not build on co:op's box, so it brings its own.", ui.SafeInline(plan.Dockerfile))
 		return
 	}
 	for _, client := range agents.QualifiedClients() {
@@ -646,26 +646,26 @@ func (a *app) cmdUpdateCheck() (int, error) {
 	switch relation := compareReleaseVersions(cur, latest); relation {
 	case releaseInvalid:
 		if !releaseVersion(latest) {
-			return 1, reported("Could not check for a Coop update", "GitHub did not return a valid release version.",
+			return 1, reported("Could not check for a co:op update", "GitHub did not return a valid release version.",
 				"Try coop update --check again later.")
 		}
 		ui.Note("This is a development build: %s.", displayVersion(cur))
 		ui.Note("The latest release is v%s. Self-update does not replace development builds.", l)
 	case releaseBehind:
-		ui.Note("Coop v%s is available; you have v%s.", l, c)
+		ui.Note("co:op v%s is available; you have v%s.", l, c)
 		// coop update leaves the coop of the desktop app or Homebrew alone, so it is not offered.
 		switch app, formula := updatedBy(); {
 		case app != "":
-			ui.Note("Update the app to update Coop.")
+			ui.Note("Update the app to update co:op.")
 		case formula != "":
-			ui.Note("Run brew upgrade %s to update Coop.", formula)
+			ui.Note("Run brew upgrade %s to update co:op.", formula)
 		default:
 			updateAvailable = true
 		}
 	case releaseEqual:
-		ui.Note("Coop v%s is up to date.", c)
+		ui.Note("co:op v%s is up to date.", c)
 	case releaseAhead:
-		ui.Note("Coop v%s is newer than the latest release, v%s.", c, l)
+		ui.Note("co:op v%s is newer than the latest release, v%s.", c, l)
 	}
 
 	repo, err := box.ResolveRepo(a.cfg.RepoOverride)
@@ -681,7 +681,7 @@ func (a *app) cmdUpdateCheck() (int, error) {
 	}
 	if access.Mode == egress.Filtered {
 		ui.Note("This project uses filtered networking.")
-		ui.Note("Coop checks the filtered image when you start a box. --check does not inspect Docker.")
+		ui.Note("co:op checks the filtered image when you start a box. --check does not inspect Docker.")
 		ui.Note("Use coop update --box-only to prepare this project's filtered image.")
 		return 0, nil
 	}
@@ -720,15 +720,15 @@ func (a *app) cmdUpdateCheck() (int, error) {
 	}
 	if skewed {
 		ui.Note("")
-		warnBlock("The box was built for a different Coop version",
-			fmt.Sprintf("It was built by Coop v%s and uses a different box definition.", normalizeVersion(builtBy)),
+		warnBlock("The box was built for a different co:op version",
+			fmt.Sprintf("It was built by co:op v%s and uses a different box definition.", normalizeVersion(builtBy)),
 			rebuildAction...)
 	}
 	switch {
 	case updateAvailable && (stale || skewed):
-		ui.Actions("Update Coop and rebuild the box", "coop update")
+		ui.Actions("Update co:op and rebuild the box", "coop update")
 	case updateAvailable:
-		ui.Actions("Update Coop and the box", "coop update")
+		ui.Actions("Update co:op and the box", "coop update")
 	case stale && skewed:
 		ui.Actions("Rebuild the box", "coop build")
 	case !stale && !skewed && time.Since(at) >= box.ImageAgeNudge:

@@ -12,6 +12,7 @@ import (
 
 	agents "github.com/AndrewDryga/coop/internal/agent"
 	"github.com/AndrewDryga/coop/internal/preset"
+	"github.com/AndrewDryga/coop/internal/prose"
 	"github.com/AndrewDryga/coop/internal/tasks"
 	"github.com/AndrewDryga/coop/internal/ui"
 )
@@ -104,17 +105,17 @@ const loopConfigName = ".agent/loop.yaml"
 func printLoopPreparation(prep Preparation, nudges []string, awake bool) {
 	ui.Section("Preparing loop")
 	if prep.RemovedBoxes > 0 {
-		ui.Pass("Removed %s whose Coop processes had stopped", ui.Count(prep.RemovedBoxes, "box", "boxes"))
+		ui.Pass("Removed %s whose co:op processes had stopped", ui.Count(prep.RemovedBoxes, "box", "boxes"))
 	}
 	if prep.RemovedServices > 0 {
-		ui.Pass("Removed %s whose Coop processes had stopped", ui.Count(prep.RemovedServices, "project service container"))
+		ui.Pass("Removed %s whose co:op processes had stopped", ui.Count(prep.RemovedServices, "project service container"))
 	}
 	if prep.RemovedNetworks > 0 {
-		ui.Pass("Removed %s", ui.Count(prep.RemovedNetworks, "unused Coop network"))
+		ui.Pass("Removed %s", ui.Count(prep.RemovedNetworks, "unused co:op network"))
 	}
 	if prep.RecoveredFilteredRuns > 0 {
 		ui.Caution("Recovered %s", ui.Count(prep.RecoveredFilteredRuns, "interrupted filtered network run"))
-		ui.Note("    Their Coop processes are no longer running.")
+		ui.Note("    Their co:op processes are no longer running.")
 		// The recovery pass settles every project's runs on this host, not only this one's.
 		ui.Note("    Details: coop net runs --all-projects")
 	}
@@ -136,8 +137,8 @@ func printLoopStaleness(nudge string) {
 		ui.Caution("Box image is out of date")
 		ui.Note("    The box Dockerfile or .tool-versions changed since it was built.")
 		ui.Note("    To rebuild: coop build --egress open")
-	case strings.HasPrefix(nudge, "box image was built by coop "):
-		ui.Caution("Box image does not match this Coop version")
+	case strings.HasPrefix(nudge, "box image was built by co:op "):
+		ui.Caution("Box image does not match this co:op version")
 		ui.Note("    %s", nudge)
 		ui.Note("    To rebuild: coop build --egress open")
 	case strings.HasPrefix(nudge, "box image is ") && strings.Contains(nudge, " days old"):
@@ -363,7 +364,7 @@ func reviewPromptFailure(err error) string {
 		return tooLong.detail()
 	}
 	text := err.Error()
-	return strings.ToUpper(text[:1]) + text[1:] + "."
+	return prose.Start(text) + "."
 }
 
 // humanTokenCount renders a token total the way the closing report quotes it: grouped in
@@ -810,7 +811,7 @@ func capitalize(s string) string {
 	if s == "" {
 		return s
 	}
-	return strings.ToUpper(s[:1]) + s[1:]
+	return prose.Start(s)
 }
 
 // humanWait renders a wait the way a person says it — "14 minutes", "2 hours 15 minutes" — so a

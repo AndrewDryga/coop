@@ -656,10 +656,10 @@ func TestAProjectBuildRefusalNamesWhatChanged(t *testing.T) {
 			change: func(x *approvedRebuildFixture) { x.t.Setenv("SOURCE_DATE_EPOCH", "1") },
 			want:   "; the files are the approved ones, so the Docker daemon, the Dockerfile in use or a build setting changed",
 		},
-		"only Coop's client image": {
+		"only co:op's client image": {
 			change:   newClient,
 			approved: true,
-			want:     "; this project's files and settings are still the approved ones; only Coop's side changed, such as its client image",
+			want:     "; this project's files and settings are still the approved ones; only co:op's side changed, such as its client image",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -788,7 +788,7 @@ func TestARefusedProjectBuildLeavesNoImageAndTheRunSaysWhy(t *testing.T) {
 			if required == nil || !required.Refused || required.Approved || !strings.Contains(required.Reason, test.want) {
 				t.Fatalf("readiness on the refused files = %v, want the refusal", err)
 			}
-			if got := err.Error(); !strings.HasPrefix(got, "This box cannot start because Coop refused the last build of this project's box: ") ||
+			if got := err.Error(); !strings.HasPrefix(got, "This box cannot start because co:op refused the last build of this project's box: ") ||
 				!strings.HasSuffix(got, "\n\n  After you fix it, build it: coop build --egress filtered") {
 				t.Errorf("run refusal = %q", got)
 			}
@@ -854,7 +854,7 @@ func TestABuildRefusedBeforeItRanIsRememberedAndTheRunSaysWhy(t *testing.T) {
 			},
 			repair: func(x *approvedRebuildFixture) { x.write(".agent/Dockerfile", reusableDockerfile) },
 			refuse: planThenRemember,
-			want: ".agent/Dockerfile copies .agent/project.yaml, and Coop leaves that file out of every project build " +
+			want: ".agent/Dockerfile copies .agent/project.yaml, and co:op leaves that file out of every project build " +
 				"so that changing a network rule needs no new image. Copy another file instead",
 		},
 		// The builder's own refusal of a Dockerfile the context lacks, which runs before the builder does.
@@ -892,7 +892,7 @@ func TestABuildRefusedBeforeItRanIsRememberedAndTheRunSaysWhy(t *testing.T) {
 			if !required.Refused || required.Approved || required.Reason != test.want {
 				t.Fatalf("readiness on the refused files = %+v, want the refusal %q", required, test.want)
 			}
-			if got, want := required.Error(), "This box cannot start because Coop refused the last build of this project's box: "+test.want+"\n\n  After you fix it, build it: coop build --egress filtered"; got != want {
+			if got, want := required.Error(), "This box cannot start because co:op refused the last build of this project's box: "+test.want+"\n\n  After you fix it, build it: coop build --egress filtered"; got != want {
 				t.Errorf("run refusal =\n%q\nwant\n%q", got, want)
 			}
 
@@ -940,7 +940,7 @@ func TestABuildRefusedWhileSavingTheFilesForReviewIsRememberedLikeAHostBuilds(t 
 			spoil: func(x *approvedRebuildFixture) {
 				x.write(".agent/Dockerfile", reusableDockerfile+"COPY .agent/project.yaml /opt/project.yaml\n")
 			},
-			want: ".agent/Dockerfile copies .agent/project.yaml, and Coop leaves that file out of every project build " +
+			want: ".agent/Dockerfile copies .agent/project.yaml, and co:op leaves that file out of every project build " +
 				"so that changing a network rule needs no new image. Copy another file instead",
 		},
 	} {
@@ -1042,7 +1042,7 @@ func TestALinkedIgnoreFileIsRefusedInPlainWords(t *testing.T) {
 			if !required.Refused || required.Approved || required.Reason != want {
 				t.Fatalf("readiness on the linked file = %+v, want the refusal %q", required, want)
 			}
-			if got, want := required.Error(), "This box cannot start because Coop refused the last build of this project's box: "+want+"\n\n  After you fix it, build it: coop build --egress filtered"; got != want {
+			if got, want := required.Error(), "This box cannot start because co:op refused the last build of this project's box: "+want+"\n\n  After you fix it, build it: coop build --egress filtered"; got != want {
 				t.Errorf("run refusal =\n%q\nwant\n%q", got, want)
 			}
 

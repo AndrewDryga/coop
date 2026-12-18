@@ -3,7 +3,7 @@ name: init-preflight
 description: init resolves stack prerequisites and renders the Dockerfile before any scaffold or hook mutation; its in-place edits (Compose, project.yaml, .gitignore) refuse links and files hidden from the box, new files and agent links are created, checked and removed through one parent handle, and what it prints from the repository goes through ui.SafeInline
 subsystem: scaffold
 sources: [internal/scaffold/scaffold.go, internal/scaffold/compose_add.go, internal/scaffold/projectfile.go, internal/scaffold/gates.go, internal/scaffold/docker.go, internal/shadowpath/shadowpath.go, internal/cli/init_cmd.go, internal/cli/init_test.go, internal/cli/net_cmd.go, internal/cli/cli.go, internal/cli/report.go, internal/agent/antigravity.go]
-updated: 2026-12-12
+updated: 2026-12-18
 ---
 
 # Stack validation precedes scaffold writes
@@ -30,7 +30,7 @@ but yes returns that same refusal (`notAGitRepository`) before another question 
 init never finishes outside Git and its result has no Git job.
 
 Additive `init --services` edits (the Compose file, then the service rules a filtered project.yaml
-asks for, `AddServiceRules`), subproject registration in project.yaml and Coop's stanzas in the
+asks for, `AddServiceRules`), subproject registration in project.yaml and co:op's stanzas in the
 root `.gitignore` share one reader and one staged replacement (temporary file, then rename). The
 reader opens the file's directory once as an `os.Root` handle, and the read, the temporary file and
 the rename all go through it: a parent a box swaps for a link mid-edit cannot carry content read in
@@ -75,7 +75,7 @@ leads there, and `coop init --services` to point `box.compose` at a file the box
 one leaves the repository unchanged; registration edits `.agent/project.yaml` last, so a refusal
 there keeps the files already written. The refusal holds even when no edit is needed, so a
 `.coopignore` that hides `.gitignore`, or a root `.coopignore` coop cannot read, stops every
-`coop init`. A file whose directory does not exist yet is created unjudged: it holds only Coop's
+`coop init`. A file whose directory does not exist yet is created unjudged: it holds only co:op's
 own lines. Paths are judged as they are when init runs, while the box's decoys were placed at
 launch.
 
@@ -119,7 +119,7 @@ register by hand), the project's own Dockerfile and Compose paths (`detectDocker
 `Dockerfile.*` in the root or a first-level folder), `box.dockerfile` and `box.compose` from
 project.yaml, the hooks notice's `core.hooksPath` (`.git` is read-write in a box), the reasons of
 setup and `--services` failures, and the network-access warning (`netPendingNotice`; yaml.v3
-errors quote project.yaml and Compose keys and values). Coop's fixed file names, its closed lists (agents,
+errors quote project.yaml and Compose keys and values). co:op's fixed file names, its closed lists (agents,
 languages, services), the project folder's own path and the person's arguments print as they are.
 yaml.v3 lists one problem a line, so the network-access warning prints each `TypeError` entry on a
 line of its own, escaped by itself: an honest typo still reads as two lines, and a newline inside a

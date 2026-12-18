@@ -4,7 +4,7 @@ description: a green gate is not proof a feature works — the last verification
 scope: agent-workflow
 sources: [AGENTS.md, .agent/skills/work/SKILL.md, .agent/skills/sweep/SKILL.md]
 check: none
-updated: 2026-10-11
+updated: 2026-12-18
 ---
 
 # The last thing you verify is the command the user types
@@ -40,7 +40,7 @@ the selected real account and a disposable real repository. Observe startup, a g
 reading, a shell command, a file write/readback and a follow-up after lease renewal, then exit
 normally. Inspect the terminal like a user and independently verify written files. A process
 that starts, a one-turn smoke or scripted provider fixtures alone do not prove the ordinary CLI
-works through a session. Keep upstream credential failures distinct from Coop defects and never
+works through a session. Keep upstream credential failures distinct from co:op defects and never
 hide genuine provider policy or authentication errors to obtain a clean-looking screen.
 
 ## Changelog

@@ -4,7 +4,7 @@ description: eval spending gates follow the selected account's billing mode rath
 scope: agent-workflow
 sources: [internal/cli/eval_cmd.go, internal/cli/eval_trial.go, internal/cli/eval_loop.go, internal/testutil/liveprovider/credentials.go, Makefile, README.md, docs/cli.md, docs/evals.md]
 check: none
-updated: 2026-10-16
+updated: 2026-12-18
 ---
 
 # Base eval spending gates on the selected account's billing mode
@@ -28,7 +28,7 @@ or recent refresh is not proof of current server acceptance; verify a bounded re
 before carrying a historical account blocker forward. Conversely, success on another provider
 does not satisfy a required provider-specific qualification row.
 
-The Coop catalog is not every native authority on the host. If the user reports a working account,
+The co:op catalog is not every native authority on the host. If the user reports a working account,
 check the native client's declared host store/keychain too, without exposing secrets or changing
 defaults. A refusal on the catalog default is not a refusal on that separate login. Diagnose with
 bounded real requests, then qualify the exact pinned client through access-only selected authority.
@@ -41,12 +41,12 @@ The blocker confused using existing subscriptions with incurring additional prov
 then distinguish quota scheduling from incremental spending. Retain provider refusals as
 incomplete infrastructure outcomes, and keep unknown usage/cost unknown. Official Codex
 [authentication guidance](https://learn.chatgpt.com/docs/auth) distinguishes subscription and
-usage-billed API-key access; it does not establish the billing mode of every stored Coop account.
+usage-billed API-key access; it does not establish the billing mode of every stored co:op account.
 
 ## Changelog
 - 2026-10-01 — corrected the missed Claude macOS keychain authority after the user's account
   correction. Swept catalog selection, live projection, native auth status and host-vault seams:
-  Coop Claude intentionally has no host-vault import. Native keychain and personal authority differ;
+  co:op Claude intentionally has no host-vault import. Native keychain and personal authority differ;
   normal native refresh followed by access-only temporary projection passes pinned2.1.285 prompt.
   Preserved defaults and refresh tokens on the host. The catalog's rate limit is not global.
 - 2026-10-01 — the user corrected stopping for new Gemini authority despite existing working

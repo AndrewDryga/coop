@@ -3,7 +3,7 @@ name: acp-auth-is-provider-account-scoped
 description: ACP initialize capability truth and successful authentication belong to one provider account
 subsystem: acp
 sources: [internal/acpproxy/proxy.go, internal/acpctl/control.go, internal/acpctl/network.go, internal/agent/agent.go, internal/agent/target.go, internal/box/network_bundles.go, internal/box/profiles.go, internal/cli/acp_cmd.go, internal/cli/acp_network.go, internal/cli/commands.go, internal/cli/rotation.go, internal/acpproxy/scripted_e2e_test.go, internal/config/config.go]
-updated: 2026-11-17
+updated: 2026-12-18
 ---
 
 An editor's `initialize` request can be reused when a child is replaced, but its response is fresh
@@ -12,7 +12,7 @@ authenticate for the exact provider and concrete account, then session restorati
 compatible only when the replacement advertises its `methodId`; failed replay authentication is
 retired, and legacy unscoped authenticate lines are dropped from resume snapshots.
 
-Coop owns credentials outside ACP. Provider `authMethods` and logout capability are hidden from the
+co:op owns credentials outside ACP. Provider `authMethods` and logout capability are hidden from the
 editor-facing initialize response, and editor `authenticate`/`logout` requests are rejected with the
 exact `coop login provider@account` recovery. Otherwise a provider switch leaves Zed with an
 immutable auth menu for the previous child.
@@ -48,7 +48,7 @@ set. After any rate-limit wait the complete preset closure and each authenticati
 revalidated; the supervisor then passes exact role/peer account bindings to the re-exec, which
 applies them before the child validates its required credential scope and creates any mount.
 Reusable API-key accounts are ACP-eligible through the broker, which shadows a native key file
-beside a Coop-held key; a key only that file holds is refused. One policy cannot grant a provider's
+beside a co:op-held key; a key only that file holds is refused. One policy cannot grant a provider's
 API to a sign-in and withhold it for a key, so the scope offers each provider's accounts of one
 kind — that of the account the session names (editor target, peer, preset), else of its first
 qualified account (`acpNetworkScope`); explicit targets that mix kinds fail admission. Changing

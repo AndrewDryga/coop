@@ -78,7 +78,7 @@ func TestCheckSecretsRefusesAnUnreadableCoopignore(t *testing.T) {
 		}
 		for _, want := range []string{
 			"Could not read " + file,
-			"Coop cannot tell what " + file + " hides, because it " + reason + ".",
+			"co:op cannot tell what " + file + " hides, because it " + reason + ".",
 			"Remove " + file + " if you did not create it; otherwise make it a readable regular file of at most 1 MiB. Then run coop secrets find again.",
 		} {
 			if !strings.Contains(out, want) {

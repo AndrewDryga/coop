@@ -76,7 +76,7 @@ func attachProjectSecrets(cfg *config.Config, spec RunSpec, p *project.Project, 
 	pins := secretPins(attached, cfg.Egress == "open" && slices.Contains(spec.servePorts, 443))
 	for _, args := range [][]string{cfg.ExtraRunArgs, spec.ExtraArgs} {
 		if name, ok := extraHostFor(args, func(host string) bool { return slices.Contains(pins, strings.ToLower(host)) }); ok {
-			return spec.native, nil, fmt.Errorf("--add-host %s would send a secret's host past Coop's broker; remove it from the runtime arguments", name)
+			return spec.native, nil, fmt.Errorf("--add-host %s would send a secret's host past co:op's broker; remove it from the runtime arguments", name)
 		}
 	}
 	run := spec.native
@@ -97,7 +97,7 @@ func checkRunSecrets(cfg *config.Config, spec RunSpec, secrets []nativeRunSecret
 	for _, secret := range secrets {
 		name := secret.name
 		if extraEnvAssigns(cfg.ExtraRunArgs, name) || extraEnvAssigns(spec.ExtraArgs, name) {
-			return fmt.Errorf("%s is a secret Coop keeps outside the box, so it cannot enter through -e", name)
+			return fmt.Errorf("%s is a secret co:op keeps outside the box, so it cannot enter through -e", name)
 		}
 		for _, account := range spec.native.accountsOrNone() {
 			if _, ok := account.seed.Env[name]; ok || slices.Contains(account.agent.CredentialEnvKeys(), name) {
@@ -107,13 +107,13 @@ func checkRunSecrets(cfg *config.Config, spec RunSpec, secrets []nativeRunSecret
 		for _, line := range secret.lines {
 			for _, host := range provider {
 				if egress.MatchesDomain(line.Host, host) {
-					return fmt.Errorf("the secret %s names %s, which belongs to the agent's provider; Coop's sign-in broker already handles it", name, host)
+					return fmt.Errorf("the secret %s names %s, which belongs to the agent's provider; co:op's sign-in broker already handles it", name, host)
 				}
 			}
 			for _, account := range spec.native.accountsOrNone() {
 				for _, host := range account.agent.NativeCredentials().Broker.RefusedHosts {
 					if egress.MatchesDomain(line.Host, host) {
-						return fmt.Errorf("the secret %s names %s, a host Coop never lets %s reach", name, host, account.agent.DisplayName())
+						return fmt.Errorf("the secret %s names %s, a host co:op never lets %s reach", name, host, account.agent.DisplayName())
 					}
 				}
 			}
@@ -187,7 +187,7 @@ func approvedRunSecrets(cfg *config.Config, spec RunSpec, secrets project.Secret
 	path := secretStorePath(cfg)
 	for _, mount := range mountedWritables(cfg, spec) {
 		if pathContains(mount.Host, path) {
-			return nil, nil, fmt.Errorf("the box mounts %s, which holds Coop's secrets in %s", mount.Host, path)
+			return nil, nil, fmt.Errorf("the box mounts %s, which holds co:op's secrets in %s", mount.Host, path)
 		}
 	}
 	store, err := readSecretStore(path)
@@ -395,7 +395,7 @@ func (r *nativeRun) gitHubCredential(rewrites map[string]string) (string, []stri
 				if !ok || !coversRepository(line, "/"+repoPath) {
 					continue
 				}
-				notes = appendNew(notes, fmt.Sprintf("github.com/%s is fetched through Coop's download route, so %s is not used for it.", repoPath, secret.name))
+				notes = appendNew(notes, fmt.Sprintf("github.com/%s is fetched through co:op's download route, so %s is not used for it.", repoPath, secret.name))
 			}
 		}
 	}
@@ -407,7 +407,7 @@ func (r *nativeRun) gitHubCredential(rewrites map[string]string) (string, []stri
 		return owners[0], notes
 	}
 	names := strings.Join(owners[:len(owners)-1], ", ") + " or " + owners[len(owners)-1]
-	return "", append(notes, fmt.Sprintf("Git over HTTPS to github.com could use %s, so Coop set no credential for it. Keep git lines for github.com under one secret.", names))
+	return "", append(notes, fmt.Sprintf("Git over HTTPS to github.com could use %s, so co:op set no credential for it. Keep git lines for github.com under one secret.", names))
 }
 
 // coversRepository reports whether line covers a smart HTTP request to the repository at repoPath

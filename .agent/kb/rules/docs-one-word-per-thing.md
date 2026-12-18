@@ -2,8 +2,8 @@
 name: docs-one-word-per-thing
 description: one term for each thing across the README, docs, help text and messages; the table of terms to use and the words they replace
 scope: docs
-sources: [README.md, docs, MIGRATING.md, CONTRIBUTING.md, internal/cli/help.go, site/docs.html, gui/src]
-check: none
+sources: [README.md, docs, MIGRATING.md, CONTRIBUTING.md, internal/cli/help.go, site/docs.html, gui/src, internal/product_name_test.go]
+check: "go test ./internal -run TestSentencesWriteTheNameCoOp"
 updated: 2026-12-18
 ---
 
@@ -15,7 +15,7 @@ define it where a page first uses it, and use it the same way after that.
 
 | Use | Not |
 |---|---|
-| co:op (in every sentence, also at the start of one; a quoted CLI message stays as the CLI printed it) | Coop, Co:op, COOP |
+| co:op (in every sentence, also at the start of one, in the CLI's messages too) | Coop, Co:op, COOP |
 | the box | the sandbox container, the VM |
 | sandbox (what co:op builds for a project: the image its boxes start from); the box (one running copy) | project image, sandbox image, sandbox container |
 | target, written `<agent>[:<model>][/<effort>][+fast][@<account>]` | spec, selector, agent string, `provider[:model]` |
@@ -56,6 +56,16 @@ client image) and four notations for a target.
 **How to apply:**
 - Before you write a new word for something, grep the docs and `internal/cli/help.go` for what it
   is already called.
+- The CLI, its templates and the docs: `go test ./internal -run TestSentencesWriteTheNameCoOp`
+  fails on the capital spelling in a Go string literal under `internal/`, `cmd/` or `tools/`, in a
+  template or skill co:op writes, on a docs page or in the CHANGELOG's Unreleased section. Data
+  another program reads keeps it and is listed in the test's `nameIsData` with why: the Git
+  identity "Coop <coop@localhost>", provider labels, the broker certificate's name. A wire format
+  (`Coop-Task:`, `X-Coop-*`) and a released CHANGELOG entry stay as they are. Code that upper-cases
+  a sentence's first letter uses `prose.Start`, which leaves co:op lower case, so a Go error that
+  names the product as its subject writes "co:op will not edit …", never "coop will not edit …"
+  (which used to print as "Coop"). The test covers the capital spelling of this row only; the
+  lower-case subject and the rest of the table ride on review.
 - The docs use the word the CLI prints. When the table and a CLI message differ, change the message
   (queue a task) and do not document two words.
 - Another tool's own term stays: Docker's "named volume", a Git worktree, an AppArmor or Seatbelt
@@ -64,12 +74,19 @@ client image) and four notations for a target.
 - The desktop app (`gui/`): the menu bar, the window title, the About sheet and every sentence the
   app writes (status, error, notice, tooltip, empty state, prompts it writes for agents) name the
   tool co:op, all lower case, also at the start of a sentence ("co:op saved nothing."). A command
-  or a file name stays in its exact form (`coop up`), and text from coop's own output (its notices,
-  the commit subject "Set up Coop") is never changed. The gui test
+  or a file name stays in its exact form (`coop up`), and text quoted from coop's own output stays
+  as coop prints it, which writes co:op too since 2026-12-18. The gui test
   `the_apps_sentences_write_co_op_in_lower_case` fails on "Coop" in a string literal and on a
   sentence that starts with lower-case "coop <verb>"; a line opts out with `// name:` and why.
 
 ## Changelog
+- 2026-12-18 — the CLI and the docs write co:op (task
+  2026-12-18-write-co-op-instead-of-coop-in-the-coop-cli-s-ow). Converted 1,346 "Coop" in Go
+  string literals (internal/, cmd/, tools/, root tests), the approved CLI transcripts, templates,
+  skills, install.sh, the docs and generated pages, AGENTS.md and 119 kb cards; 17 literals stay
+  as data (Git identities, provider labels, the certificate name, the fixed empty commit). The
+  "Set up Coop" commit subject is now "Set up co:op". Twelve first-letter upper-casers use
+  `prose.Start`. Added the check.
 - 2026-12-18 — the owner's term for what setup builds is "sandbox"; "the box" is one running copy
   (task 2026-12-18-rewrite-the-desktop-app-s-texts-in-simple-englis). The desktop app's setup
   pages keep "sandbox" and "co:op's client image"; the gui test

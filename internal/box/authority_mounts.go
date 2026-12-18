@@ -369,18 +369,18 @@ func validateAuthorityMounts(ctx context.Context, spec RunSpec, options []string
 	for _, source := range plan.envFiles {
 		expected, allowed := allowedEnvFiles[source]
 		if !allowed {
-			return fmt.Errorf("runtime environment file %q is not the scoped environment Coop prepared; put ordinary variables in Coop's env file or pass explicit -e KEY=VALUE entries", source)
+			return fmt.Errorf("runtime environment file %q is not the scoped environment co:op prepared; put ordinary variables in co:op's env file or pass explicit -e KEY=VALUE entries", source)
 		}
 		canonical, err := resolveAuthorityPath(source)
 		if err != nil {
 			return fmt.Errorf("inspect runtime environment file %q: %w", source, err)
 		}
 		if canonical != expected {
-			return fmt.Errorf("runtime environment file %q changed after Coop prepared it", source)
+			return fmt.Errorf("runtime environment file %q changed after co:op prepared it", source)
 		}
 	}
 	if plan.volumesFrom {
-		return errors.New("a box cannot use --volumes-from because its host sources cannot be proven clear of Coop's private state")
+		return errors.New("a box cannot use --volumes-from because its host sources cannot be proven clear of co:op's private state")
 	}
 	if err := checkSSHChannelVolumes(plan, allow.volumes); err != nil {
 		return err
@@ -632,7 +632,7 @@ func authorityProtection(spec RunSpec, networkState string) (projects, private, 
 	}
 	serviceApprovals, err := serviceApprovalRoot()
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("locate private Coop service state: %w", err)
+		return nil, nil, nil, fmt.Errorf("locate private co:op service state: %w", err)
 	}
 	private = appendUniqueAuthorityPath(private, filepath.Dir(serviceApprovals))
 	// Host git trusts the config in a git view, so no box may mount the views, wherever
@@ -640,7 +640,7 @@ func authorityProtection(spec RunSpec, networkState string) (projects, private, 
 	if os.Getenv(forkspace.GitViewRootEnv) != "" || !strings.HasSuffix(filepath.Base(os.Args[0]), ".test") {
 		views, err := forkspace.GitViewRoot()
 		if err != nil {
-			return nil, nil, nil, fmt.Errorf("locate Coop's git views: %w", err)
+			return nil, nil, nil, fmt.Errorf("locate co:op's git views: %w", err)
 		}
 		private = appendUniqueAuthorityPath(private, views)
 	}
@@ -768,7 +768,7 @@ func checkAuthoritySource(source string, writable bool, projects, private, forkH
 		}
 		generated := allowed[canonical] || slices.ContainsFunc(allowedTrees, func(root string) bool { return pathContains(root, canonical) })
 		if overlap && !generated {
-			return fmt.Errorf("runtime mount %q overlaps Coop's protected host path %q (even read-only mounts are blocked); remove it from COOP_RUN_ARGS or use a source outside Coop's protected state", source, state)
+			return fmt.Errorf("runtime mount %q overlaps co:op's protected host path %q (even read-only mounts are blocked); remove it from COOP_RUN_ARGS or use a source outside co:op's protected state", source, state)
 		}
 	}
 	for _, project := range projects {

@@ -31,7 +31,7 @@ const lockedClientRepository = "coop-clients"
 // package override or custom Dockerfile: the inputs are embedded.
 func BuildNetworkCandidate(ctx context.Context, docker *runtime.Docker, stdout, stderr *os.File) (networkstate.CandidateSpec, error) {
 	if !boxAgentIdentity().valid() {
-		return networkstate.CandidateSpec{}, errors.New("this Linux user ID cannot build Coop boxes: the box user must be non-root and distinct from the gateway user 65532")
+		return networkstate.CandidateSpec{}, errors.New("this Linux user ID cannot build co:op boxes: the box user must be non-root and distinct from the gateway user 65532")
 	}
 	if ctx == nil || docker == nil {
 		return networkstate.CandidateSpec{}, errors.New("network construction requires a bound Docker runtime")

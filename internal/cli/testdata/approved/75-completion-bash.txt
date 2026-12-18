@@ -1,4 +1,4 @@
-# Coop Bash completion.
+# co:op Bash completion.
 # Candidate lookup is best-effort; a failed lookup must not block the shell.
 # Generate: coop completion bash > ~/.config/coop/completion.bash
 # Source this file from ~/.bashrc.

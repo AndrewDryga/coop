@@ -4,7 +4,7 @@ description: "an interactive menu shows only the tokens the parser accepts, and 
 scope: cli-grammar
 sources: [internal/cli/init_cmd.go, internal/cli/init_test.go]
 check: "go test ./internal/cli -run TestPromptExactTokens"
-updated: 2026-10-17
+updated: 2026-12-18
 ---
 
 # An interactive menu offers exactly what it accepts — and rejects the rest out loud
@@ -27,7 +27,7 @@ works, everything off it is refused where the user can see it.
 - Render the menu from the SAME list the parser validates against
   (`scaffold.GateLangs`, `scaffold.ComposeServices`) — never a hand-written copy, and never a
   parenthetical naming the tool/flag/file a choice implies. Explain the outcome in the prose
-  ABOVE the menu ("Coop will check their formatting before every commit"), where nothing can be
+  ABOVE the menu ("co:op will check their formatting before every commit"), where nothing can be
   mistaken for a choice.
 - On an unknown token: `✗ Unknown <noun> “<token>”.` then `  Choose from: <the menu>`, then ask
   again. Keep the accepted tokens of that answer only if you re-ask for the whole answer — a

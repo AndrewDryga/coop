@@ -1,21 +1,21 @@
 ---
 name: coop
-description: Set up a repository for Coop (co:op), preview init changes, configure box toolchains, Compose services, secrets and networking, run sandboxed agents, delegate to forks, review work or troubleshoot task loops.
+description: Set up a repository for co:op (the coop command), preview init changes, configure box toolchains, Compose services, secrets and networking, run sandboxed agents, delegate to forks, review work or troubleshoot task loops.
 license: MIT
 ---
 
-# Coop
+# co:op
 
-[Coop](https://coop.dryga.com) runs coding agents in containers with secret-file
+[co:op](https://coop.dryga.com) runs coding agents in containers with secret-file
 hiding and filtered networking. A direct run edits the project it mounts; use a
 fork when the user wants work kept out of their checkout.
 
-This skill operates Coop in the user's project. It does not impose the Coop
+This skill operates co:op in the user's project. It does not impose the co:op
 source repository's development rules, Make targets or release process.
 
 ## Set up a project
 
-For a request to prepare, initialize or adapt a repository for Coop, read
+For a request to prepare, initialize or adapt a repository for co:op, read
 [the setup guide](references/setup.md) before acting. It covers project
 discovery, toolchains, Compose, secret handling, network access and review
 of the exact file changes. Work on the host with the supplied executable.
@@ -32,7 +32,7 @@ Login is interactive. Never collect credentials in chat.
 - If `COOP_BOX=1`, you are already inside a box. Use the runtime's tools for
   the assigned work and its `coop-tasks` tools for task state when available.
   Host commands below are for the operator outside the box; do not install
-  Coop inside the box or attempt nested orchestration. Give the operator the
+  co:op inside the box or attempt nested orchestration. Give the operator the
   specific host action needed when a launch, approval or fork operation is required.
 - On the host, check `command -v coop`, `coop --version`, the project folder,
   and its instructions. Inspect Git status before choosing direct work or a fork.
@@ -53,9 +53,9 @@ Choose an interactive session for ongoing work, `-p` for one prompt, or `run --`
 for an ordinary command. Direct runs can change the mounted project. An agent
 started from this skill still needs a concrete task and acceptance criteria.
 
-Coop consumes its own leading help and network options. To ask the underlying
+co:op consumes its own leading help and network options. To ask the underlying
 agent for help, pass `--`, for example `coop codex -- --help`. To resume, use
-the exact resume command Coop printed when that agent exited.
+the exact resume command co:op printed when that agent exited.
 
 ## Delegate to a fork
 

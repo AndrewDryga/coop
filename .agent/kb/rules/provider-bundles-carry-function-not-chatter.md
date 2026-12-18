@@ -4,7 +4,7 @@ description: a provider bundle grants what the client needs to function; the cli
 scope: security
 sources: [internal/agent/network_bundle.go, internal/agent/claude.go, internal/agent/codex.go, internal/agent/codex_test.go, internal/agent/antigravity.go, internal/agent/grok.go, internal/agent/locked_clients_test.go, internal/mcp/mcp.go, internal/cli/provider_network_live_e2e_test.go]
 check: "go test ./internal/agent -run 'TestProviderBundlesCarryFunctionNotChatter|TestManagedClientDefaultsAreBoxOnly|TestCodexManagedLayersKeepTheBackgroundServerOff|TestNetworkBundlesChangeOnlyWithANewVersion'"
-updated: 2026-12-05
+updated: 2026-12-18
 ---
 
 # A provider bundle carries function; a managed client's chatter is switched off, not granted or hidden
@@ -16,7 +16,7 @@ installer or telemetry intake (`raw.githubusercontent.com`, `registry.npmjs.org`
 Datadog, Sentry, `ab.chatgpt.com`). That traffic is stopped at its source with the client's
 documented controls, projected box-only — never written to a host settings file — and a request
 that still arrives is a real refusal: recorded, visible in `coop net inspect`, explainable, and
-eligible for the ordinary `box.egress_rules` + `coop approve` path. Coop keeps no hostname
+eligible for the ordinary `box.egress_rules` + `coop approve` path. co:op keeps no hostname
 list that suppresses a denial.
 
 **Why:** the first filtered `coop claude` hello-and-exit run (task
@@ -56,7 +56,7 @@ talking to itself.
   has a third answer: broker exactly what it fetches, credential-free. Codex's curated plugin store
   is the case — with an API key it looked up chatgpt.com, github.com and api.github.com on every
   start (16 refusals a run), and only `features.plugins = false` silenced it, which would have
-  taken a working, vendor-documented feature away. Coop instead fetches those PUBLIC bytes for it
+  taken a working, vendor-documented feature away. co:op instead fetches those PUBLIC bytes for it
   through narrow native broker routes (`internal/agent/codex.go` `codexBrokerRoutes`): the featured list
   and one repository's git fetch, each an exact method and path, with no credential sent and any
   the box offers refused. The hosts stay OUT of the agent's policy, so a request the routes do not
@@ -80,7 +80,7 @@ Background: [[restricted-networking]] (bundles are one of five layers),
 - 2026-10-16 — the overlay's update check never reached Codex 0.159.2's background server. Its
   interactive screen starts one by default (any `-c` or `--profile` skips it), and the server's
   updater, five minutes in, downloads `chatgpt.com/codex/install.sh`, runs it with `/bin/sh` and
-  restarts the server on the newest Codex: a client Coop never qualified, running in the box.
+  restarts the server on the newest Codex: a client co:op never qualified, running in the box.
   Where the native broker carries the Codex account, its proxy refuses that undeclared
   chatgpt.com path; in an open box without one, nothing stopped it. Switched off at the source
   with `features.daemon_auto_start = false` in the image's and the broker's managed layer;
@@ -96,7 +96,7 @@ Background: [[restricted-networking]] (bundles are one of five layers),
 - 2026-09-20 — a third answer beside grant-or-switch-off: broker the fetch credential-free, proved
   on Codex's curated plugin store (no warning, no denial, the store still syncs).
 - 2026-09-19 — Grok's launch-time update check is off too: `GROK_DISABLE_AUTOUPDATER=1` in its
-  BoxEnv and, with every adapter's update controls, in every Coop image.
+  BoxEnv and, with every adapter's update controls, in every co:op image.
 - 2026-09-18 — the 2026-09-10 sweep missed grok: its pinned 1.0.25 client, telemetry on, looked up
   api.mixpanel.com, grok.com and api.x.ai up to 128 times a prompt, tripping the burst alert and
   dropping detail. `GROK_TELEMETRY_ENABLED=false` (read from the binary, proved in two filtered

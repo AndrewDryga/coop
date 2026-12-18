@@ -83,7 +83,7 @@ func TestRunfilesFollowsALinkedHomeButNotALinkedFolder(t *testing.T) {
 	}
 	root, err := PrivateRunfiles(&Config{BoxHome: home})
 	if err != nil {
-		t.Fatalf("a linked Coop home was refused: %v", err)
+		t.Fatalf("a linked co:op home was refused: %v", err)
 	}
 	want, err := filepath.EvalSymlinks(filepath.Join(target, "runfiles"))
 	if err != nil || root != want {

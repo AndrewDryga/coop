@@ -13,6 +13,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/contextc"
 	"github.com/AndrewDryga/coop/internal/project"
+	"github.com/AndrewDryga/coop/internal/prose"
 	"github.com/AndrewDryga/coop/internal/tasks"
 	"github.com/AndrewDryga/coop/internal/ui"
 )
@@ -352,7 +353,7 @@ func selectionReason(reason string, manyPaths bool) string {
 // contextFailureCause states the concrete reason under the shared headline, as a sentence.
 func contextFailureCause(err error) string {
 	cause := strings.TrimPrefix(err.Error(), "context: ")
-	return strings.ToUpper(cause[:1]) + cause[1:] + "."
+	return prose.Start(cause) + "."
 }
 
 func contextJSON(scope []string, sel []contextc.Selected) (int, error) {

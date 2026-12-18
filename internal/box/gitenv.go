@@ -49,7 +49,7 @@ if [ -n "$trailer" ]; then
 fi
 if [ -n "$trailer$task" ]; then
 	# Git counts a last paragraph that mixes trailers with other lines — "(cherry picked from commit
-	# …)", or prose right above a Signed-off-by — as the trailer block and adds to it, and Coop's
+	# …)", or prose right above a Signed-off-by — as the trailer block and adds to it, and co:op's
 	# audit refuses a Coop-Task in such a paragraph. Start a new paragraph with the first trailer
 	# instead, so both parsers read the trailers below. Comments and a commit -v diff are not message.
 	tmp="$f.coop.$$"

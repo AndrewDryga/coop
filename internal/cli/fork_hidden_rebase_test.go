@@ -27,7 +27,7 @@ func TestForkWithAHiddenTrackedFileIsRebasedOnTheHost(t *testing.T) {
 	if code != 0 || err != nil {
 		t.Fatalf("loop = (%d, %v)\n%s", code, err, out)
 	}
-	if !strings.Contains(out, "so Coop rebased it onto main") {
+	if !strings.Contains(out, "so co:op rebased it onto main") {
 		t.Errorf("the loop does not say the host rebased the fork:\n%s", out)
 	}
 	if len(f.passes.rebases) != 0 || len(f.passes.checks) != 1 || f.passes.checks[0].Onto != onto {

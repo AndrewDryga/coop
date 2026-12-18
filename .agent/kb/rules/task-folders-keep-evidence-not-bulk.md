@@ -4,7 +4,7 @@ description: "a task folder keeps evidence, never rebuildable bulk (record commi
 scope: agent-workflow
 sources: [AGENTS.md, internal/scaffold/templates/AGENTS.md, internal/tasks/snapshot.go, internal/tasks/clutter.go, internal/tasks/cmd.go, internal/tasks/queue.go, internal/loop/loop.go, internal/loop/prompts.go, internal/forkctl/land.go, internal/forkctl/isolated_land.go, internal/taskmcp/tools.go, internal/scaffold/templates/agent/tasks/README.md, .agent/tasks/README.md]
 check: "go test ./internal/tasks -run 'TestDoneWarnsWhenImagesAreOnlyInArtifacts|TestDoneWarnsAboutRebuildableBulk|TestTaskBulkWarningSkipsScratch|TestTaskBulkWarningStopsAtItsLimits|TestListWarnsAboutQueueRootStrays'"
-updated: 2026-12-16
+updated: 2026-12-18
 ---
 
 # Keep evidence in a task folder, never what a build can recreate
@@ -27,7 +27,7 @@ somewhere disposable. Scratch work goes in `tmp/`, which done removes. Only `REA
 state folders and `xx_backlog/` belong at the queue root; release notes and logs go in their
 task's folder or outside `.agent/tasks`.
 
-Coop warns and never deletes; what to keep is the owner's call:
+co:op warns and never deletes; what to keep is the owner's call:
 - Completing a task warns, without refusing, when its folder holds a compiled program (an
   executable ELF or Mach-O file; a script is readable evidence) or more than 25 MB: `coop tasks
   done` and `coop loop` under its completion line, `coop fork merge` for each task a landing
@@ -39,7 +39,7 @@ Coop warns and never deletes; what to keep is the owner's call:
   10,000 entries it stops and says the folder could not be measured fully: a box can build such a
   tree, and the in-box tool measures while the box waits.
 - `coop tasks` and `coop tasks ls` end with a warning about any other file or folder at the queue
-  root. Hidden entries never count: Coop keeps `.coop-queue.json` there, and tools keep their own
+  root. Hidden entries never count: co:op keeps `.coop-queue.json` there, and tools keep their own
   (`.conflux/`, `.DS_Store`).
 
 **Why:** the 2026-10-15 maintenance audit (GC-07) found this repo's `.agent/tasks` at 2.4 GB: 38
@@ -79,7 +79,7 @@ agents did, and `coop tasks done` only ever removed `tmp/`.
   otherwise have read as archived bulk. One of them sits in a `99_done/` folder, left for the
   owner. The walk opens each folder from its parent and stops past 64 levels or 10,000 entries:
   through `os.Root`'s whole-path lookups a chain of 500 folders took 5 s and 2,000 folders 64 deep
-  took 4.5 s, now milliseconds. Coop's fullest finished task holds about 1,400 entries and its
+  took 4.5 s, now milliseconds. co:op's fullest finished task holds about 1,400 entries and its
   deepest folder is 10 levels down, so evidence stays well inside both limits.
 - 2026-10-15 — created from the audit's GC-07. Swept every lifecycle task folder in coop (832)
   and emisar (161): done would warn on 17 and 5 of them (14 and 1 hold compiled programs; 16 and

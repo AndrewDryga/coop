@@ -159,7 +159,7 @@ func printNetworkIteration(r box.NetworkReport, stage string) {
 	if r.Gateway > 0 {
 		// Not somewhere the box could not reach: something in it addressed Coop's own
 		// gateway. `coop net inspect` says the same, so the two never disagree.
-		ui.Alert(fmt.Sprintf("Coop's own gateway refused %s from inside the box", ui.Count(r.Gateway, "request")),
+		ui.Alert(fmt.Sprintf("co:op's own gateway refused %s from inside the box", ui.Count(r.Gateway, "request")),
 			"No destination was recorded, so no rule would have allowed these.")
 	}
 	if r.RawPackets > 0 {
@@ -179,7 +179,7 @@ func printNetworkIteration(r box.NetworkReport, stage string) {
 		// Not somewhere the box could not reach either: no rule refused these and the provider stays
 		// allowed, so there is nothing to look up or approve. Printed last, so no command above reads
 		// as one for it.
-		ui.Alert(stage+": Coop briefly refused provider requests while the host was slow to read the agent's sign-in",
+		ui.Alert(stage+": co:op briefly refused provider requests while the host was slow to read the agent's sign-in",
 			strings.Join(networkDenialList(slow, 0, slowSignInRow), "\n"))
 	}
 }

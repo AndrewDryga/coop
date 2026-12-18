@@ -857,7 +857,7 @@ func (p *proxy) setChild(c *Child) {
 
 // sessionEndedNoBoxText is what every open thread hears when even a child that only holds prompts
 // cannot start, which is what a stopped Docker looks like.
-const sessionEndedNoBoxText = "⚠ **This session stopped.**\n\nCoop could not start any box for this project. The reason is in the agent log. Fix it, then reconnect your editor."
+const sessionEndedNoBoxText = "⚠ **This session stopped.**\n\nco:op could not start any box for this project. The reason is in the agent log. Fix it, then reconnect your editor."
 
 // answeredInitialize reports whether this child, still the live one, gave the editor's initialize a
 // successful answer.
@@ -1140,7 +1140,7 @@ func (p *proxy) forwardClientControlled(line []byte, origin clientOrigin, contro
 	if origin == originEditor && p.hooks != nil && p.hooks.FromEditor != nil {
 		handled, resp, toAdapter, restart := p.hooks.FromEditor(line)
 		if handled {
-			Trace("coop handled the editor line itself (restart=%v)", restart)
+			Trace("co:op handled the editor line itself (restart=%v)", restart)
 			// A translated adapter request (e.g. a synthesized model set → session/set_model). Write it
 			// to the CURRENT child; a write to a momentarily-dead child during a swap is dropped, exactly
 			// like fromClient's forward.
@@ -3708,7 +3708,7 @@ func sessionUnavailableResponse(id, sessionID, provider string) []byte {
 // noBoxResponse answers a request no box is running to take, as when every start failed: there is no
 // session or provider to name, only where the reason is.
 func noBoxResponse(id string) []byte {
-	return []byte(`{"jsonrpc":"2.0","id":` + id + `,"error":{"code":-32603,"message":"Coop could not start this project's box, so this request has nowhere to go. The reason is in the agent log."}}` + "\n")
+	return []byte(`{"jsonrpc":"2.0","id":` + id + `,"error":{"code":-32603,"message":"co:op could not start this project's box, so this request has nowhere to go. The reason is in the agent log."}}` + "\n")
 }
 
 func sessionIDCollisionResponse(id, sessionID string) []byte {

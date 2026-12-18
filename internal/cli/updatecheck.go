@@ -129,7 +129,7 @@ func updateNotice(cur, latest string) string {
 		return ""
 	}
 	c, l := normalizeVersion(cur), normalizeVersion(latest)
-	return "Update Coop from v" + c + " to v" + l + ". Run 'coop update' (or set COOP_NO_UPDATE_CHECK=1)"
+	return "Update co:op from v" + c + " to v" + l + ". Run 'coop update' (or set COOP_NO_UPDATE_CHECK=1)"
 }
 
 // updatedBy names what updates the running coop in place of coop update: the desktop app that

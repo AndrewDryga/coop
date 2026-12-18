@@ -3,7 +3,7 @@ name: session-api-dto-is-a-second-projection
 description: A field on session.Turn/Session is invisible to API clients until the hand-written DTO and its public* copier carry it too.
 subsystem: sessions
 sources: [internal/sessionsvc/http.go, internal/session/records.go, internal/sessionsvc/http_test.go, internal/sessionsvc/activity.go]
-updated: 2026-10-17
+updated: 2026-12-18
 ---
 
 The durable record and the public wire type are two separate hand-maintained structs. `session.Turn`
@@ -36,7 +36,7 @@ type is only useful once its payload says something, and `internal/sessionsvc/ht
 where that is proven off the wire.
 
 Two events answer that last question, and they are not interchangeable. `provider.backoff` is a
-decision Coop's own target ladder made, so it exists only for a limit that reached the ladder as an
+decision co:op's own target ladder made, so it exists only for a limit that reached the ladder as an
 ACP rejection. A provider CLI that retries its 429s INTERNALLY never produces one: it streams frames,
 makes no tool calls, and its turn is silent end to end — which is most of what a real throttle storm
 looks like. `provider.alive` (`internal/sessionsvc/activity.go`) covers that half from the frame pump

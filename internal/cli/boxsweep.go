@@ -30,7 +30,7 @@ func (a *app) sweepOrphanBoxes(repo string) {
 	result := a.collectOrphanBoxes(repo)
 	noteRemovedOrphans(result)
 	if result.RemovedNetworks > 0 {
-		ui.Note("Removed %s", ui.Count(result.RemovedNetworks, "unused Coop network"))
+		ui.Note("Removed %s", ui.Count(result.RemovedNetworks, "unused co:op network"))
 	}
 	noteSettledFilteredRuns(result.RecoveredFilteredRuns)
 }
@@ -55,10 +55,10 @@ func (a *app) sweepBeforeFirstBox(repo string) {
 // noteRemovedOrphans is the lines a command prints for the containers a sweep removed.
 func noteRemovedOrphans(result loop.Preparation) {
 	if result.RemovedBoxes > 0 {
-		ui.Note("Removed %s whose Coop processes had stopped", ui.Count(result.RemovedBoxes, "box", "boxes"))
+		ui.Note("Removed %s whose co:op processes had stopped", ui.Count(result.RemovedBoxes, "box", "boxes"))
 	}
 	if result.RemovedServices > 0 {
-		ui.Note("Removed %s whose Coop processes had stopped", ui.Count(result.RemovedServices, "project service container"))
+		ui.Note("Removed %s whose co:op processes had stopped", ui.Count(result.RemovedServices, "project service container"))
 	}
 }
 

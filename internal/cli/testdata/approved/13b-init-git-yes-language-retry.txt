@@ -1,12 +1,12 @@
-Setting up Coop
+Setting up co:op
 
 This folder is not a Git repository.
-Coop uses Git for tasks, forks, and commit checks.
+co:op uses Git for tasks, forks, and commit checks.
 
 Initialize Git here? [Y/n]: y
 
-Coop couldn't detect which languages this project will use.
-Choose one or more. Coop will check their formatting before every commit.
+co:op couldn't detect which languages this project will use.
+Choose one or more. co:op will check their formatting before every commit.
 
   go
   terraform
@@ -20,7 +20,7 @@ Languages (space-separated, or press Enter for none): rustfmt
 
 Languages (space-separated, or press Enter for none): rust
 
-Coop can run services alongside your agents.
+co:op can run services alongside your agents.
 Choose any this project needs, or press Enter for none.
 
   postgres
@@ -28,7 +28,7 @@ Choose any this project needs, or press Enter for none.
 
 Services (space-separated, or press Enter for none):
 
-✓ Coop project created
+✓ co:op project created
   Codex has instructions, skills, and one task queue.
   Formatting checked before every commit: rust
 

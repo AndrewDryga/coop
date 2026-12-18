@@ -498,19 +498,19 @@ func checkReservedVolumes(doc composeDoc) error {
 	}
 	for key, volume := range doc.Volumes {
 		if strings.HasPrefix(key, sshChannelVolumePrefix) || strings.HasPrefix(volume.Name, sshChannelVolumePrefix) {
-			return fmt.Errorf("volume %q: names starting with %s are Coop's SSH agent sockets — rename the volume", key, sshChannelVolumePrefix)
+			return fmt.Errorf("volume %q: names starting with %s are co:op's SSH agent sockets — rename the volume", key, sshChannelVolumePrefix)
 		}
 		if reserved(key) || reserved(volume.Name) {
-			return fmt.Errorf("volume %q: the name %s is Coop's own — rename the volume", key, serviceWorkspaceVolume)
+			return fmt.Errorf("volume %q: the name %s is co:op's own — rename the volume", key, serviceWorkspaceVolume)
 		}
 	}
 	for name, service := range doc.Services {
 		for _, entry := range service.Volumes {
 			if source := namedVolumeSource(entry); strings.HasPrefix(source, sshChannelVolumePrefix) {
-				return fmt.Errorf("service %q: volume %q is a Coop SSH agent socket — no service may mount one", name, source)
+				return fmt.Errorf("service %q: volume %q is a co:op SSH agent socket — no service may mount one", name, source)
 			}
 			if source := namedVolumeSource(entry); reserved(source) {
-				return fmt.Errorf("service %q: volume %q is Coop's own — use a bind of the folder instead", name, source)
+				return fmt.Errorf("service %q: volume %q is co:op's own — use a bind of the folder instead", name, source)
 			}
 		}
 	}

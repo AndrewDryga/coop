@@ -239,7 +239,7 @@ func openForksFolder() (*os.Root, error) {
 	if err == nil {
 		var got os.FileInfo
 		if got, err = forks.Stat("."); err == nil && !os.SameFile(want, got) {
-			err = fmt.Errorf("the fork records folder %s changed while Coop opened it", path)
+			err = fmt.Errorf("the fork records folder %s changed while co:op opened it", path)
 		}
 	}
 	if err != nil {

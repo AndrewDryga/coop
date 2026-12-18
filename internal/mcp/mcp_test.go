@@ -43,7 +43,7 @@ func TestGenerateCodex(t *testing.T) {
 	}
 	// Deterministic, sorted-by-name output — lock the exact format: the managed box defaults
 	// first (a bare top-level key must precede every table), then the shared servers.
-	want := `# Coop box defaults: a managed client neither self-updates nor exports analytics or telemetry.
+	want := `# co:op box defaults: a managed client neither self-updates nor exports analytics or telemetry.
 check_for_update_on_startup = false
 analytics.enabled = false
 otel.exporter = "none"

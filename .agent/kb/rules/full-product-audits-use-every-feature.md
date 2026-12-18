@@ -4,7 +4,7 @@ description: a full product audit manually exercises each advertised supported f
 scope: agent-workflow
 sources: [AGENTS.md, README.md, internal/cli/help.go, internal/cli/rotation.go]
 check: none
-updated: 2026-09-26
+updated: 2026-12-18
 ---
 
 # Manually use every feature before calling a full product audit complete
@@ -19,7 +19,7 @@ Before repeating an old `not_configured` or quota-blocked finding, recheck curre
 limit state. If a real exhausted account and a working sibling now exist, exercise one bounded
 automatic-failover journey; do not infer it from two sign-in markers alone.
 
-**Why:** the human corrected the Coop campaign after a green gate and feature-family ledger were
+**Why:** the human corrected the co:op campaign after a green gate and feature-family ledger were
 described too broadly: "I want this to include manual testing of every feature too, that will make
 sure they all work as expected, they are PRACTICAL for users, and have good usability."
 Later, the human corrected a stale statement that two-account failover had to wait: "but we have

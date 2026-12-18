@@ -242,7 +242,7 @@ func TestInterruptedForkCompletionClosesOverItsAcceptedCommit(t *testing.T) {
 	}
 	resume := ResumePrefixFor(f.workspace, f.id, StateInProgress, lease.Reopen)
 	for _, want := range []string{
-		"Coop accepted this task's commit " + shortCommit(f.accepted) + " and was interrupted before handing it back.",
+		"co:op accepted this task's commit " + shortCommit(f.accepted) + " and was interrupted before handing it back.",
 		"Verify it, then call tasks_complete without outcome and with no new commit; never amend it.",
 	} {
 		if !strings.Contains(resume, want) {
@@ -399,9 +399,9 @@ func TestInterruptedForkCompletionIgnoresWhatTheBoxWrote(t *testing.T) {
 	claim := func(t *testing.T, dir string) {
 		t.Helper()
 		writeTaskFile(t, filepath.Join(dir, "state.md"), "# State\n\n**Status:** in progress — completion signoff interrupted\n"+
-			"**Done so far:** Coop accepted this task's commit and was interrupted before handing it back\n"+
+			"**Done so far:** co:op accepted this task's commit and was interrupted before handing it back\n"+
 			"**Next action:** call tasks_complete without outcome and with no new commit\n**Traps:** —\n")
-		writeTaskFile(t, filepath.Join(dir, "log.md"), "# Log\n\n- Coop accepted this task's commit and was interrupted before handing it back\n")
+		writeTaskFile(t, filepath.Join(dir, "log.md"), "# Log\n\n- co:op accepted this task's commit and was interrupted before handing it back\n")
 	}
 	for name, check := range map[string]func(t *testing.T, restore func(*acceptedFork)){
 		"no host acceptance": func(t *testing.T, restore func(*acceptedFork)) {
@@ -538,7 +538,7 @@ func TestInterruptedForkCompletionGrantsNothingForAnotherRecord(t *testing.T) {
 func TestChangedReviewArchiveKeepsItsAcceptedCommitClosable(t *testing.T) {
 	f := newAcceptedFork(t)
 	err := f.reviewSeesArchiveChange(t)
-	for _, want := range []string{"Coop had accepted each task's commit, which is still HEAD", "run the loop again"} {
+	for _, want := range []string{"co:op had accepted each task's commit, which is still HEAD", "run the loop again"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("the review's error lacks %q: %v", want, err)
 		}
@@ -557,7 +557,7 @@ func TestChangedReviewArchiveKeepsItsAcceptedCommitClosable(t *testing.T) {
 	dir := f.task(t).Dir
 	for name, wants := range map[string][]string{
 		"log.md": {"archive changed during the review", "fails closed", "No reviewer reported a problem",
-			"Coop had accepted its commit " + shortCommit(f.accepted) + ", which is still HEAD", "with no new commit"},
+			"co:op had accepted its commit " + shortCommit(f.accepted) + ", which is still HEAD", "with no new commit"},
 		"state.md": {"archive changed during the review", "with no new commit", "never amends that commit"},
 	} {
 		body, readErr := os.ReadFile(filepath.Join(dir, name))
@@ -828,7 +828,7 @@ func TestUnblockRefusesToAcceptAForkCommitItCannotVouchFor(t *testing.T) {
 			if err := writePendingReviewRecord(f.queue, accepted); err != nil {
 				t.Fatal(err)
 			}
-		}, "Coop recorded the commit it accepted"},
+		}, "co:op recorded the commit it accepted"},
 		"a reopen record": {true, nil, func(t *testing.T, f *acceptedFork, _ PendingReviewRecord) {
 			existing, err := CaptureAuditReopen(f.workspace, f.id)
 			if err != nil {

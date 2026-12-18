@@ -115,7 +115,7 @@ func systemPackagesLayer(pkgs []string) string {
 	if len(pkgs) == 0 {
 		return "\n# Add an apt-get layer here, as root, if a tool you add to .tool-versions needs system packages.\n"
 	}
-	return "\n# Packages this project's tools need beyond Coop's box.\n# Add build dependencies here when you add tools to .tool-versions.\n" +
+	return "\n# Packages this project's tools need beyond co:op's box.\n# Add build dependencies here when you add tools to .tool-versions.\n" +
 		"USER root\nRUN apt-get update \\\n && apt-get install -y --no-install-recommends \\\n      " + strings.Join(pkgs, " ") +
 		" \\\n && apt-get clean && rm -rf /var/lib/apt/lists/*\nUSER node\n"
 }

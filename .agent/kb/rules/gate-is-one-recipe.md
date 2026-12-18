@@ -4,7 +4,7 @@ description: "Make owns the broad check union and its CI partitions, never a sec
 scope: agent-workflow
 sources: [Makefile, .github/workflows/ci.yml, release_test.go]
 check: "go test ./. -run 'TestReleaseModuleHygiene|TestReleaseLocalGateRunsEveryCIOwner|TestReleaseShardPatternsSplitTheirSuites|TestReleaseWorkflowQualification|TestReleaseCIAggregateRejectsFalseGreenDependencyStates'"
-updated: 2026-10-17
+updated: 2026-12-18
 ---
 
 # There is ONE gate recipe: `make check`
@@ -63,7 +63,7 @@ Related: [[ci-free-checks]], [[static-bounded-supervision]].
 - 2026-10-17 — `check-unit` now also runs the unit tests with only the required host programs on
   PATH and without cgo (task 2026-10-16-inventory-the-host-programs-untagged-unit-tests). The race
   owners cannot repeat that locally, so it is named as CI-only, with the by-hand command.
-- 2026-10-16 — Coop's box images dropped their Go tools stage, so the analyzer module moved to
+- 2026-10-16 — co:op's box images dropped their Go tools stage, so the analyzer module moved to
   `tools/staticcheck.mod`. Swept the pins: the Makefile owns both and CI still installs through
   `make install-staticcheck` and `make -s govulncheck-version`. One mirror remains:
   `.agent/Dockerfile` repeats the govulncheck version (a Dockerfile cannot read Make), and

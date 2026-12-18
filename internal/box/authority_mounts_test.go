@@ -308,7 +308,7 @@ func TestAuthorityMountGuardLeavesOldForkRecordsAloneForAMainProjectRun(t *testi
 	if err := os.MkdirAll(legacy, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(legacy, "worker.log"), []byte("an older Coop's log\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(legacy, "worker.log"), []byte("an older co:op's log\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	spec := RunSpec{Repo: repo}
@@ -320,11 +320,11 @@ func TestAuthorityMountGuardLeavesOldForkRecordsAloneForAMainProjectRun(t *testi
 		[]string{"-v", parent + ":/projects"}, "", nil, authorityMountAllowlist{}); err == nil || !strings.Contains(err.Error(), "forks folder") {
 		t.Fatalf("a writable mount of the folder holding the forks folder = %v; want it refused", err)
 	}
-	if data, err := os.ReadFile(filepath.Join(legacy, "worker.log")); err != nil || string(data) != "an older Coop's log\n" {
-		t.Fatalf("the launch changed an older Coop's fork records: %q, %v", data, err)
+	if data, err := os.ReadFile(filepath.Join(legacy, "worker.log")); err != nil || string(data) != "an older co:op's log\n" {
+		t.Fatalf("the launch changed an older co:op's fork records: %q, %v", data, err)
 	}
 	if _, err := os.Stat(filepath.Join(forkspace.StateDir(repo), "worker.log")); err == nil {
-		t.Fatal("a box launch moved the old fork records into Coop's private state")
+		t.Fatal("a box launch moved the old fork records into co:op's private state")
 	}
 	if err := forkspace.EnsureStateDir(repo); err == nil || !strings.Contains(err.Error(), "still in "+legacy) {
 		t.Fatalf("the fork commands' open of the records = %v; want them refused by name", err)
@@ -425,8 +425,8 @@ func TestAuthorityMountGuardProtectsHostConfigAndStateSiblings(t *testing.T) {
 		{"retired credential profile", cfg.AgentProfileDir("codex", "default"), false},
 		{"whole config tree", cfg.ConfigDir, false},
 		{"config parent", filepath.Dir(cfg.ConfigDir), false},
-		{"Coop host config home", cfg.BoxHome, false},
-		{"main Coop config", filepath.Join(cfg.BoxHome, "coop.conf"), false},
+		{"co:op host config home", cfg.BoxHome, false},
+		{"main co:op config", filepath.Join(cfg.BoxHome, "coop.conf"), false},
 		{"unselected credential profile", unselected, false},
 		{"host credential broker state", hostCredentials, false},
 		{"configured MCP source", customMCP, false},

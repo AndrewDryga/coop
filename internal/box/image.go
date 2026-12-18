@@ -612,7 +612,7 @@ func projectBuildArgs(ctx, dfRel, img, baseImage string, usesBase, fresh bool, l
 // context holding only the embedded definition, then stamps it for the staleness checks.
 func buildBaseImage(ctx context.Context, rt runtime.Runtime, cfg *config.Config, fresh bool, version string, stdout, stderr io.Writer) error {
 	if !boxAgentIdentity().valid() {
-		return errors.New("this Linux user ID cannot build Coop boxes: the box user must be non-root and distinct from the gateway user 65532")
+		return errors.New("this Linux user ID cannot build co:op boxes: the box user must be non-root and distinct from the gateway user 65532")
 	}
 	platform, flags, err := rt.BuildPlatform()
 	if err != nil {

@@ -129,9 +129,9 @@ func selectCredentialPlanWithMarkers(ctx context.Context, cfg *config.Config, sp
 	}
 	if key := extraProviderCredential(cfg.ExtraRunArgs, spec.ExtraArgs); key != "" {
 		if spec.Login {
-			return nil, fmt.Errorf("sign-in does not accept %s through -e; Coop keeps existing reusable credentials outside the login box", key)
+			return nil, fmt.Errorf("sign-in does not accept %s through -e; co:op keeps existing reusable credentials outside the login box", key)
 		}
-		return nil, fmt.Errorf("%s cannot enter an agent box through -e; put the selected provider's supported key in Coop's agent env file for a filtered brokered run", key)
+		return nil, fmt.Errorf("%s cannot enter an agent box through -e; put the selected provider's supported key in co:op's agent env file for a filtered brokered run", key)
 	}
 	if spec.Agent == "" {
 		return nil, nil
@@ -199,7 +199,7 @@ func (p *credentialPlan) requireFiltered() error {
 		return nil
 	}
 	first := p.routes[0]
-	return fmt.Errorf("%s %s requires filtered networking so Coop can keep it outside the box; use --egress filtered or sign in with the provider instead", credentialBrokerAgentName(first.provider), first.spec.CredentialEnv)
+	return fmt.Errorf("%s %s requires filtered networking so co:op can keep it outside the box; use --egress filtered or sign in with the provider instead", credentialBrokerAgentName(first.provider), first.spec.CredentialEnv)
 }
 
 func credentialBrokerAgentName(name string) string {

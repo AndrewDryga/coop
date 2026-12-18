@@ -318,7 +318,7 @@ func TestApproveRefusesAMarkerItCannotUseInPlainWords(t *testing.T) {
 			}
 			copyMarker(t, project+".old", project)
 			return project
-		}, "this folder's network approval marker is not the file Coop made for it, as after a copy"},
+		}, "this folder's network approval marker is not the file co:op made for it, as after a copy"},
 		"copied from another checkout": {func(t *testing.T, s *Store) string {
 			original, copied := t.TempDir(), t.TempDir()
 			if err := approve(s, original, egress.Filtered, requests, nil); err != nil {
@@ -327,13 +327,13 @@ func TestApproveRefusesAMarkerItCannotUseInPlainWords(t *testing.T) {
 			copyMarker(t, original, copied)
 			return copied
 		}, "this folder's network approval marker came from another checkout, as after a copy"},
-		"not in Coop's format": {func(t *testing.T, s *Store) string {
+		"not in co:op's format": {func(t *testing.T, s *Store) string {
 			project := t.TempDir()
 			if err := os.WriteFile(filepath.Join(project, ProjectApprovalMarker), []byte("not coop\n"), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			return project
-		}, "this folder's network approval marker is not in Coop's format"},
+		}, "this folder's network approval marker is not in co:op's format"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := openStore(t)
@@ -367,7 +367,7 @@ func TestApproveReplacesAMarkerThatNamesStateThisStoreNeverHeld(t *testing.T) {
 	}
 	stale, err := os.ReadFile(filepath.Join(project, ProjectApprovalMarker))
 	if err != nil || !IsProjectMarkerBody(string(stale)) {
-		t.Fatal("setup: no marker in Coop's format", err)
+		t.Fatal("setup: no marker in co:op's format", err)
 	}
 	s := openStore(t)
 	// While the other store still holds the marker's private half, the marker is in use there:

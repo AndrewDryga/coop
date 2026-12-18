@@ -11,15 +11,15 @@ import (
 // one level under the section. Off a terminal the bytes carry no ANSI at all.
 func TestSectionShapes(t *testing.T) {
 	got := captureStderr(t, func() {
-		Section("Checking the Coop box")
-		Note("  Current image was built by Coop v1")
+		Section("Checking the co:op box")
+		Note("  Current image was built by co:op v1")
 		Pass("Box updated")
 		Caution("Unrestricted: nothing is blocked")
 		Fail("Could not update the box", "Docker is unavailable.", "Start Docker, then run 'coop codex' again.")
 		Fail("Could not start Codex", "first line\nsecond line", "")
 	})
-	want := "\nChecking the Coop box\n" +
-		"  Current image was built by Coop v1\n" +
+	want := "\nChecking the co:op box\n" +
+		"  Current image was built by co:op v1\n" +
 		"  ✓ Box updated\n" +
 		"  ⚠ Unrestricted: nothing is blocked\n" +
 		"  ✗ Could not update the box\n" +

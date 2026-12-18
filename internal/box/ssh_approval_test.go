@@ -63,7 +63,7 @@ func TestPlanSSHChoosesTheClientKeyByTheOneKeyRule(t *testing.T) {
 		"no keys": {host: github,
 			problem: "box.ssh github.com names no key, and your SSH agent holds no keys. Add one with ssh-add, or add key: to .agent/project.yaml."},
 		"no agent": {host: github, agentErr: sshagent.ErrNoAgent,
-			problem: "box.ssh github.com names no key, and Coop could not reach your SSH agent (SSH_AUTH_SOCK is not set) to choose one. Start your agent and add a key with ssh-add, or add key: to .agent/project.yaml."},
+			problem: "box.ssh github.com names no key, and co:op could not reach your SSH agent (SSH_AUTH_SOCK is not set) to choose one. Start your agent and add a key with ssh-add, or add key: to .agent/project.yaml."},
 	} {
 		plan := planSSH([]project.SSHHost{tc.host}, nil, tc.keys, tc.agentErr)
 		entry := plan.Entries[0]

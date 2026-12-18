@@ -34,7 +34,7 @@ func TestCmdProfiles(t *testing.T) {
 	if code != 0 || err != nil {
 		t.Fatalf("cmdCredentials: code=%d err=%v", code, err)
 	}
-	for _, want := range []string{"Accounts available to Coop", "work", "refreshed", "personal", "⚠ Not signed in", "coop login claude@personal"} {
+	for _, want := range []string{"Accounts available to co:op", "work", "refreshed", "personal", "⚠ Not signed in", "coop login claude@personal"} {
 		if !strings.Contains(string(out), want) {
 			t.Errorf("output missing %q:\n%s", want, out)
 		}
@@ -496,7 +496,7 @@ func TestCredentialsListingIsAnOverviewNotALedger(t *testing.T) {
 			t.Fatalf("cmdCredentials = (%d, %v)", code, err)
 		}
 	})
-	if !strings.HasPrefix(out, "Accounts available to Coop\n") {
+	if !strings.HasPrefix(out, "Accounts available to co:op\n") {
 		t.Errorf("listing does not open with its title:\n%s", out)
 	}
 	for _, unwanted := range []string{"rotated ", "(default)", "✓", "*"} {

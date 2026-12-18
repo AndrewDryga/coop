@@ -33,6 +33,7 @@ import (
 
 	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/hostsurface"
+	"github.com/AndrewDryga/coop/internal/prose"
 	"github.com/AndrewDryga/coop/internal/ui"
 )
 
@@ -718,7 +719,7 @@ func (e *ExtraBindingsError) Cause() string {
 	if e.Why == "" {
 		return e.facts("Task") + ". A task binds one commit."
 	}
-	return e.facts("Task") + ". " + strings.ToUpper(e.Why[:1]) + e.Why[1:] + "."
+	return e.facts("Task") + ". " + prose.Start(e.Why) + "."
 }
 
 // Remedy is the way out: wait for the loop, or what the refusal names; without Why, keep the
@@ -868,8 +869,8 @@ func extraBindingsRisk(walk *closeHistory, root, id string, own *CompletionWindo
 		return extra, release, nil
 	}
 	unreadable := func(what string, err error) (*ExtraBindingsError, func() error, error) {
-		return refuse(fmt.Sprintf("Coop could not read %s to tell whether a final review would lose its verdict (%v)", what, err),
-			"Fix what stops Coop reading it")
+		return refuse(fmt.Sprintf("co:op could not read %s to tell whether a final review would lose its verdict (%v)", what, err),
+			"Fix what stops co:op reading it")
 	}
 	const loopRuns = "a loop is running in this checkout, and its final review cannot take a task that several commits are bound to"
 	// The checkout holding the queue, not the project: a fork's queue closed from its parent is the
@@ -989,7 +990,7 @@ func completionWindowOwnerLive(root, id string) (bool, error) {
 // uncountedCloseNote is the log line a host close leaves when it could not walk the history to count
 // the commits carrying the task's trailer, so no review check ran either.
 func uncountedCloseNote(e *ExtraBindingsError) string {
-	return fmt.Sprintf("Closed without counting the commits carrying its %s trailer: Coop could not read the history (%s), so it could not tell whether a final review would lose its verdict.",
+	return fmt.Sprintf("Closed without counting the commits carrying its %s trailer: co:op could not read the history (%s), so it could not tell whether a final review would lose its verdict.",
 		CoopTaskTrailer, ui.SafeInline(e.Uncounted))
 }
 
@@ -1111,7 +1112,7 @@ func ReopenedClaimNote(root, id string) string {
 		return "A person's unblock accepted this task's original commit and tagged repair. Verify the finding and close it without another commit if the repair resolves it; any further fix must be one commit without a Coop-Task trailer. The final review still checks both accepted commits."
 	}
 	if record.Interrupted {
-		return "Coop accepted this task's commit and was interrupted before its final review gave a verdict: verify it and " +
+		return "co:op accepted this task's commit and was interrupted before its final review gave a verdict: verify it and " +
 			"close the task again without a new commit, or commit a real fix as one commit without a Coop-Task trailer." + stuck
 	}
 	if record.Feedback != "" {
@@ -3036,7 +3037,7 @@ func auditReopenGitBindings(repo, head, id string, record AuditReopenRecord, raw
 func auditShallowRefusal(repo, id string) error {
 	shallow, err := forkspace.GitOutErr(repo, "rev-parse", "--is-shallow-repository")
 	if err != nil {
-		return fmt.Errorf("could not tell whether this repository is shallow, so Coop cannot trust its reading of task %s's commits: %w", bindingLabel(id), err)
+		return fmt.Errorf("could not tell whether this repository is shallow, so co:op cannot trust its reading of task %s's commits: %w", bindingLabel(id), err)
 	}
 	if shallow == "false" {
 		return nil
@@ -3063,7 +3064,7 @@ func ForkFolder(repo string) (project, fork string) {
 
 // ShallowCheckoutCause says why Coop cannot check an attempt in a shallow clone, and the way on.
 // It names no commit and nothing of the shallow file, which a box can write.
-const ShallowCheckoutCause = "this checkout is a shallow clone, and Coop reads the whole history to check an attempt: " +
+const ShallowCheckoutCause = "this checkout is a shallow clone, and co:op reads the whole history to check an attempt: " +
 	"fetch the full history (git fetch --unshallow); for a fork, fetch it in your checkout, then start a new fork"
 
 // ShallowCheckout reports that Git calls repo's repository shallow. It only chooses what a refusal
@@ -3091,7 +3092,7 @@ func auditReopenMovedChain(repo, head, id string, record AuditReopenRecord, revi
 	case errors.Is(err, errAuditBoundaryMissing):
 		return nil, fmt.Errorf("HEAD no longer contains commit %s, where rework on task %s starts", shortCommit(record.BaselineHead), id)
 	case err != nil:
-		return nil, fmt.Errorf("HEAD does not reach commit %s, where rework on task %s starts, through commits Coop can check: %w",
+		return nil, fmt.Errorf("HEAD does not reach commit %s, where rework on task %s starts, through commits co:op can check: %w",
 			shortCommit(record.BaselineHead), id, err)
 	}
 	accepted, err := rawAuditCommitsBetween(repo, record.ReviewedHead, record.BaselineHead)
@@ -3378,7 +3379,7 @@ func movedAuditReopen(repo, id string, reviewed AuditReopenRecord, head string) 
 	case errors.Is(err, errAuditBoundaryMissing):
 		return AuditReopenRecord{}, err
 	case err != nil:
-		return AuditReopenRecord{}, fmt.Errorf("HEAD does not reach commit %s, where the review left task %s, through commits Coop can check: %w",
+		return AuditReopenRecord{}, fmt.Errorf("HEAD does not reach commit %s, where the review left task %s, through commits co:op can check: %w",
 			shortCommit(reviewed.BaselineHead), id, err)
 	}
 	moved := reviewed
@@ -4077,7 +4078,7 @@ func (scan taskBindingScan) countProblem(id string, published func(commit string
 		return fmt.Sprintf("no commit carries the trailer %s", CoopTaskTrailer+": "+label)
 	case len(added) == 0 && len(older) == 1 && published(older[0]):
 		// The fold rewrites that commit, and a published one is shared history.
-		return fmt.Sprintf("task %s's commit %s is from before this attempt, which added no commit with its trailer; that commit is already on a remote-tracking or parent branch, or Coop could not tell, so never reset, amend or rebase it: %s",
+		return fmt.Sprintf("task %s's commit %s is from before this attempt, which added no commit with its trailer; that commit is already on a remote-tracking or parent branch, or co:op could not tell, so never reset, amend or rebase it: %s",
 			label, shortCommits(older), blockForPerson)
 	case len(added) == 0 && len(older) == 1:
 		// A follow-up made unbound, as the refusals below advise, lands here in the next attempt.
@@ -4145,7 +4146,7 @@ func scanTaskBindings(repo, base, head, runBase string, allowed, replayed map[st
 		if ShallowCheckout(repo) {
 			return taskBindingScan{refused: []string{ShallowCheckoutCause}}, false
 		}
-		return taskBindingScan{refused: []string{fmt.Sprintf("Coop could not read this attempt's commits: %v", err)}}, false
+		return taskBindingScan{refused: []string{fmt.Sprintf("co:op could not read this attempt's commits: %v", err)}}, false
 	}
 	if base == "" || head == "" {
 		return unreadable(errors.New("the range has no commit at one end"))
@@ -4193,7 +4194,7 @@ func scanTaskBindings(repo, base, head, runBase string, allowed, replayed map[st
 	for _, commit := range headCommits {
 		inRange := !baseReachable[commit.sha]
 		if inRange && commit.taskBindingInvalid {
-			refuse("commit %s has a %s trailer Coop cannot read as one task id", shortCommit(commit.sha), CoopTaskTrailer)
+			refuse("commit %s has a %s trailer co:op cannot read as one task id", shortCommit(commit.sha), CoopTaskTrailer)
 			continue
 		}
 		if inRange && len(commit.taskValues) > 1 {
@@ -4395,10 +4396,10 @@ func restoreChangedReviewArchive(task QueuedTask, reopen *AuditReopenRecord) err
 		if grantErr = WriteAuditReopenRecord(task.Root, *reopen); grantErr == nil {
 			next := "run the loop again: its worker verifies the accepted commit, then calls tasks_complete without outcome and with no new commit, and never amends that commit"
 			note := "completion restored: this task's archive changed during the review. The loop fails closed when an archived task's folder changes, so it is back in progress. " +
-				"No reviewer reported a problem with this task. Coop had accepted its commit " + shortCommit(reopen.BaselineHead) + ", which is still HEAD. To finish, " + next
+				"No reviewer reported a problem with this task. co:op had accepted its commit " + shortCommit(reopen.BaselineHead) + ", which is still HEAD. To finish, " + next
 			return errors.Join(
 				AppendTaskLogStrict(dir, note),
-				NormalizeTaskState(id, dir, "in progress — archive changed during the review (loop fails closed)", next, "Coop accepted this task's commit, then its archived folder changed during the review", "—"),
+				NormalizeTaskState(id, dir, "in progress — archive changed during the review (loop fails closed)", next, "co:op accepted this task's commit, then its archived folder changed during the review", "—"),
 			)
 		}
 		grantErr = fmt.Errorf("record task %s's accepted commit: %w", id, grantErr)
@@ -4657,7 +4658,7 @@ func auditResumeLine(id string) string {
 		"verification-only completion. A zero-commit re-close of a finding asking for missing evidence must include " +
 		"that evidence in state.md or durable artifacts: run the requested checks and record exact commands, results, " +
 		"and artifact paths. A bare assertion that the finding is false is not evidence. If the finding is real, add exactly one real repair commit WITHOUT a " +
-		"Coop-Task or Coop-Recovery trailer on top of the current HEAD, preserving the reviewed history; Coop's commit hook adds no trailer during rework. " +
+		"Coop-Task or Coop-Recovery trailer on top of the current HEAD, preserving the reviewed history; co:op's commit hook adds no trailer during rework. " +
 		"The host audit authority binds that repair to this task. Never amend, rebase, squash, or fold the bound commit or any reviewed commit, and do not " +
 		"add a receipt-only commit."
 }
@@ -4680,7 +4681,7 @@ func answeredResumeLine(id string) string {
 // anything, so it names no finding, and commit is the accepted one from the host's record. The
 // work prompt's rework rules still apply to a problem the check turns up.
 func interruptedResumeLine(id, commit string) string {
-	return "Task " + id + ": Coop accepted this task's commit " + shortCommit(commit) + " and was interrupted before handing it back. " +
+	return "Task " + id + ": co:op accepted this task's commit " + shortCommit(commit) + " and was interrupted before handing it back. " +
 		"Verify it, then call tasks_complete without outcome and with no new commit; never amend it. " +
 		"This is NOT crash recovery and no review reported a finding: add no Coop-Recovery trailer and no receipt-only commit. " +
 		"Only if your verification finds a real problem, fix it in exactly one new commit WITHOUT a Coop-Task or Coop-Recovery trailer on top of the current HEAD. " +
@@ -4864,7 +4865,7 @@ func writeStaleAuditReopenDecision(taskDir, id, title, baseline string, previous
 		"# Decision: HEAD moved under reopened task %q\n\n"+
 			"**Blocks:** this task (`%s`).\n\n"+
 			"**The decision:** Current HEAD no longer matches the host authority captured before "+
-			"this audit-rework attempt. Coop cannot safely infer which rejected history to discard.\n\n"+
+			"this audit-rework attempt. co:op cannot safely infer which rejected history to discard.\n\n"+
 			"**Options:**\n"+
 			"- **A.** Accept other work: run `coop tasks unblock %s \"<answer>\"`. It moves the task's "+
 			"audit record past other work that landed, or names what stopped it and changes nothing.\n"+
@@ -4936,7 +4937,7 @@ func skipOwnedCandidate(root, id string, noted map[string]bool) (bool, error) {
 			if errors.As(err, &stale) {
 				ui.Warn("%v — the loop will not adopt it", err)
 			} else {
-				ui.Warn("%s has an owner record Coop cannot read (%v) — the loop will not adopt it", id, err)
+				ui.Warn("%s has an owner record co:op cannot read (%v) — the loop will not adopt it", id, err)
 			}
 		}
 		return true, nil

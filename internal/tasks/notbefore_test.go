@@ -490,7 +490,7 @@ func TestTasksAddRefusesABadNotBefore(t *testing.T) {
 			return err
 		}())
 		want = "\n✗ Invalid value \"" + value + "\" for \"--not-before\" in \"coop tasks add\"\n\n" +
-			"      Coop read it as " + notBeforeWords + ", which has already passed.\n" +
+			"      co:op read it as " + notBeforeWords + ", which has already passed.\n" +
 			"      Use a time that is still ahead, or leave the option out for a task that can start now.\n\n" +
 			"  Example: coop tasks add \"Fix login retries\" --not-before 2026-12-02T15:00:00Z\n" +
 			"  Help:    coop help tasks add\n"

@@ -91,7 +91,7 @@ func (e *Executor) forwardRequest(ctx context.Context, entry journalEntry, comma
 			return nil, err
 		}
 		if len(raw) > maxPrivateResponseBytes {
-			return nil, errors.New("private Coop response is too large to filter")
+			return nil, errors.New("private co:op response is too large to filter")
 		}
 		projected, err := project(raw)
 		if err != nil {
@@ -186,7 +186,7 @@ func tunnelProjection(request workerproto.APIRequest) func([]byte) ([]byte, erro
 func publicEventPage(raw []byte) ([]byte, error) {
 	var events []workerproto.SessionEvent
 	if err := json.Unmarshal(raw, &events); err != nil || events == nil {
-		return nil, errors.New("private Coop session events are malformed")
+		return nil, errors.New("private co:op session events are malformed")
 	}
 	for i := range events {
 		payload, ok := json.RawMessage(nil), false
@@ -205,7 +205,7 @@ func publicEventPage(raw []byte) ([]byte, error) {
 func publicStorageReport(raw []byte) ([]byte, error) {
 	var report storageReport
 	if err := json.Unmarshal(raw, &report); err != nil {
-		return nil, errors.New("private Coop storage report is malformed")
+		return nil, errors.New("private co:op storage report is malformed")
 	}
 	if len(report.Storage) == 0 {
 		return []byte("{}"), nil

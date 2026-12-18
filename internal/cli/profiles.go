@@ -80,7 +80,7 @@ func (a *app) cmdCredentials(args []string) (int, error) {
 			factW = max(factW, utf8.RuneCountInString(row.fact))
 		}
 	}
-	fmt.Println(pal.Bold("Accounts available to Coop"))
+	fmt.Println(pal.Bold("Accounts available to co:op"))
 	for _, block := range blocks {
 		fmt.Println()
 		fmt.Println(pal.Bold(block.title))

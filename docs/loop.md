@@ -257,7 +257,7 @@ host:
 coop tasks resume 2026-12-01-describe-the-build
 ```
 
-Coop removes the `needs_host` line, changes nothing else in `task.md`, and prints the path of each
+co:op removes the `needs_host` line, changes nothing else in `task.md`, and prints the path of each
 file it changed. It refuses, and changes nothing, while a box works on the task, while a running
 agent session other than yours holds its claim, and for a task with no `needs_host` line. A box
 has no `coop`, and its task tools cannot remove the line, so only the host ends the wait.
@@ -382,7 +382,7 @@ block, release or lease the task, on the host or in a box, and can claim it back
 `--force`.
 
 If you delete a claimed task's folder, or the whole task queue, and add a task with the same ID
-again, the old claim still holds that ID, and Coop treats it as the task's claim. Loops skip the
+again, the old claim still holds that ID, and co:op treats it as the task's claim. Loops skip the
 task, and `coop tasks claim <id>` replaces the claim and names it in the task's `log.md`. Release,
 block, unblock, done, `coop tasks rm` and `coop loop --preflight` clear it by the same rules as any
 other claim.

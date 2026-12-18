@@ -4,12 +4,12 @@ description: "scaffolded config leads every field with its comment and works as-
 scope: scaffold
 sources: [internal/preset/template.go, .agent/presets/frontier/preset.yaml]
 check: "none"
-updated: 2026-12-05
+updated: 2026-12-18
 ---
 
 # Scaffolded, editable config reads top-down and works as-is
 
-Files that Coop scaffolds for a human to open and edit (preset YAML and prompt Markdown) follow
+Files that co:op scaffolds for a human to open and edit (preset YAML and prompt Markdown) follow
 two rules:
 
 **1. Comments LEAD their field — never trail it.** Put the note on its own line(s)

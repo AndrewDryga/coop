@@ -370,7 +370,7 @@ func (e *UnrecordedCompletionError) Error() string {
 
 // Cause is the refusal as a sentence.
 func (e *UnrecordedCompletionError) Cause() string {
-	return "Task " + e.TaskID + " is done, but Coop has no record of its completion."
+	return "Task " + e.TaskID + " is done, but co:op has no record of its completion."
 }
 
 // Remedy records the completion, after the same checks a completion gets.
@@ -632,7 +632,7 @@ func refuseOldPendingReview(record PendingReviewRecord, name string) error {
 	if record.Version != 1 {
 		return nil
 	}
-	return fmt.Errorf("pending final review record %q is version 1, from Coop v11.3.0 or earlier, which this Coop no longer reads — Coop left it unchanged; finish the review once with Coop v12.1.0, which stores it as version 2, then retry", name)
+	return fmt.Errorf("pending final review record %q is version 1, from co:op v11.3.0 or earlier, which this co:op no longer reads — co:op left it unchanged; finish the review once with co:op v12.1.0, which stores it as version 2, then retry", name)
 }
 
 func validatePendingReviewPlan(plan PendingReviewPlan) error {
@@ -862,7 +862,7 @@ func dropDepartedPendingReview(root string, expected PendingReviewRecord) error 
 	if err != nil {
 		return err
 	}
-	note := "final review could not resume: this task left 99_done/ before its review finished, without host review authority, so Coop dropped that review"
+	note := "final review could not resume: this task left 99_done/ before its review finished, without host review authority, so co:op dropped that review"
 	recovery := droppedReviewRecovery(expected.Plan.Workspace, id)
 	if current.State == StateInProgress {
 		err := releaseUnderAuthority(root, current, func(TaskOwnerRecord, bool) error { return errTaskClaimedByOther })

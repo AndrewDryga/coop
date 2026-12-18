@@ -235,7 +235,7 @@ load_target() {
 	esac
 }
 
-# A tracked file this box hides reads as modified although nothing changed it. Coop names those
+# A tracked file this box hides reads as modified although nothing changed it. co:op names those
 # paths in COOP_HIDDEN_TRACKED, one on a line, and the status leaves out exactly them: any other
 # line still stops a fallback, and so does a status that fails.
 tree_status() {
@@ -250,11 +250,11 @@ COOP_HIDDEN_TRACKED_LIST
 	)
 }
 
-# .agent/runs is Coop's run ledger, which this wrapper and the run itself append to while a delegate
+# .agent/runs is co:op's run ledger, which this wrapper and the run itself append to while a delegate
 # works: bookkeeping, never the delegate's change, so it must not stop a fallback.
 #
 # A tracked file the box hides cannot be read in some boxes, and no delegate can change it, so
-# the paths Coop names in COOP_HIDDEN_TRACKED are left out. A name tar would read as a pattern is
+# the paths co:op names in COOP_HIDDEN_TRACKED are left out. A name tar would read as a pattern is
 # kept: where it cannot be read the snapshot fails, and the fallback stops.
 snapshot_tree() {
 	(
@@ -483,7 +483,7 @@ set -- $targets
 total=$#
 [ "$total" -gt 0 ] || die "delegate role $role has no target with mounted credentials"
 
-# concurrent: never. The Coop image guarantees util-linux flock, whose kernel ownership cannot
+# concurrent: never. The co:op image guarantees util-linux flock, whose kernel ownership cannot
 # strand later delegates after an unclean process exit. A custom image missing it fails loudly.
 command -v flock >/dev/null 2>&1 || die "flock is required for crash-safe delegate serialization"
 command -v setsid >/dev/null 2>&1 || die "setsid is required for bounded delegate process cleanup"

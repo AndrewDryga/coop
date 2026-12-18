@@ -204,7 +204,7 @@ func TestInstructionNoteForAControllerJobNamesNoProjectRemedy(t *testing.T) {
 // list is never empty; a provider bundle in the policy names the provider itself.
 func TestInstructionNoteNamesTheBrokeredProvider(t *testing.T) {
 	note := networkInstructionNote(egress.Snapshot{Mode: egress.Filtered}, false)
-	if !strings.Contains(note, "- the agent's own provider, which Coop reaches for it\n") {
+	if !strings.Contains(note, "- the agent's own provider, which co:op reaches for it\n") {
 		t.Errorf("a run with no rules lists nothing it can reach:\n%s", note)
 	}
 	withBundle := networkInstructionNote(egress.Snapshot{Mode: egress.Filtered, Grants: []egress.Grant{
@@ -248,7 +248,7 @@ func TestRunReportCountsRawRefusalsAsHittingTheBoundary(t *testing.T) {
 	if report.RawPackets != 4 {
 		t.Errorf("RawPackets = %d, want 4", report.RawPackets)
 	}
-	if want := "4 packets were blocked, and Coop did not record where they were going"; report.Raw != want || report.RawAdvice == "" {
+	if want := "4 packets were blocked, and co:op did not record where they were going"; report.Raw != want || report.RawAdvice == "" {
 		t.Errorf("raw = %q with advice %q, want %q with advice", report.Raw, report.RawAdvice, want)
 	}
 	// Beside a direct connection's own row the count is a total, as coop net inspect says.
@@ -281,7 +281,7 @@ func TestRunReportKeepsCoopsOwnGatewayOutOfTheDestinations(t *testing.T) {
 	}}
 	report := networkRunReport("run1", snapshot)
 	if report.Gateway != 3 {
-		t.Errorf("counted %d refusals at Coop's own gateway, want 3", report.Gateway)
+		t.Errorf("counted %d refusals at co:op's own gateway, want 3", report.Gateway)
 	}
 	if len(report.Denials) != 1 || report.Denials[0].Destination != "blocked.example" || report.Denials[0].Name != "blocked.example" {
 		t.Fatalf("destinations = %+v, want only the named one", report.Denials)

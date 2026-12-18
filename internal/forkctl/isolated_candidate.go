@@ -243,7 +243,7 @@ func refuseIsolatedShallowCut(ws, name, upstream string) error {
 			}
 		}
 		return ui.CommandFailed("Fork "+name+"'s repository is shallow",
-			"Its shallow file names "+ui.SafeInline(commit)+", one of the fork's unmerged commits or one Git cannot place, and Git treats a commit that file names as having no parents. Coop reads every commit it merges from an isolated fork, so it neither merges nor reviews a cut history. Nothing was merged.",
+			"Its shallow file names "+ui.SafeInline(commit)+", one of the fork's unmerged commits or one Git cannot place, and Git treats a commit that file names as having no parents. co:op reads every commit it merges from an isolated fork, so it neither merges nor reviews a cut history. Nothing was merged.",
 			[2]string{"", "Fetch the full history into your checkout (git fetch --unshallow), then start a new isolated fork from it."},
 			[2]string{"Or discard its work:", "coop fork rm " + name + " --force"})
 	}
@@ -277,7 +277,7 @@ func isolatedJoin(ctx context.Context, dir, tree, first, second string) (string,
 		return first, nil
 	}
 	join, err := forkspace.GitCommandWithEnv(ctx, dir, forkspace.IndependentGitEnv(),
-		"commit-tree", "-p", first, "-p", second, "-m", "Coop rebase join", tree)
+		"commit-tree", "-p", first, "-p", second, "-m", "co:op rebase join", tree)
 	if err != nil {
 		return "", err
 	}
@@ -447,8 +447,8 @@ func isolatedRefusal(headline, why, action string) *ui.UsageError {
 }
 
 func nestedSourcesRefusal(path string) *ui.UsageError {
-	return isolatedRefusal(fmt.Sprintf("The fork changes %q, which Coop will not merge", path),
-		"Coop does not merge changes to submodules or nested Git repositories, because they decide what git submodule update fetches.", changeInYourCheckout)
+	return isolatedRefusal(fmt.Sprintf("The fork changes %q, which co:op will not merge", path),
+		"co:op does not merge changes to submodules or nested Git repositories, because they decide what git submodule update fetches.", changeInYourCheckout)
 }
 
 // Scan every reachable incoming commit, including add-then-remove attacks. A
@@ -517,19 +517,19 @@ func validateIsolatedHistory(repo, authority, upstream, head string) error {
 				return nestedSourcesRefusal(entry.path)
 			}
 			if reason, automatic := surfaces.Classify("M", entry.path); automatic {
-				return isolatedRefusal(fmt.Sprintf("The fork changes %q, which Coop will not merge", entry.path), reason, changeInYourCheckout)
+				return isolatedRefusal(fmt.Sprintf("The fork changes %q, which co:op will not merge", entry.path), reason, changeInYourCheckout)
 			}
 			if err := isolatedPolicyPath(authority, entry.path); err != nil {
 				return err
 			}
 			hidden, err := shadowed(hostsurface.Key(entry.path))
 			if err != nil {
-				return isolatedRefusal(fmt.Sprintf("Coop cannot check the fork's change to %q", entry.path), err.Error(),
+				return isolatedRefusal(fmt.Sprintf("co:op cannot check the fork's change to %q", entry.path), err.Error(),
 					"Remove it if you did not create it, or make it a readable regular file of at most 1 MiB, then merge again.")
 			}
 			if hidden {
-				return isolatedRefusal(fmt.Sprintf("The fork adds %q, a file Coop hides from boxes", entry.path),
-					"Its name matches a secret or a .coopignore rule, and Coop will not merge a secret from an isolated fork.",
+				return isolatedRefusal(fmt.Sprintf("The fork adds %q, a file co:op hides from boxes", entry.path),
+					"Its name matches a secret or a .coopignore rule, and co:op will not merge a secret from an isolated fork.",
 					"Remove it from the fork's commits.")
 			}
 			if entry.size < 0 {
@@ -537,7 +537,7 @@ func validateIsolatedHistory(repo, authority, upstream, head string) error {
 			}
 			if entry.size > isolatedFileLimit {
 				return isolatedRefusal(fmt.Sprintf("The fork adds %q, a file over 5 MiB", entry.path),
-					"Coop reads every file it merges from an isolated fork, and 5 MiB is the most it reads.",
+					"co:op reads every file it merges from an isolated fork, and 5 MiB is the most it reads.",
 					"Keep it out of the fork's commits and add it in your own checkout.")
 			}
 			content, err := read(entry.object)
@@ -546,8 +546,8 @@ func validateIsolatedHistory(repo, authority, upstream, head string) error {
 			}
 			if filepath.Base(hostsurface.Key(entry.path)) == "package.json" {
 				if entry.mode == "120000" || !json.Valid([]byte(content)) {
-					return isolatedRefusal(fmt.Sprintf("Coop cannot read the scripts in %q", entry.path),
-						"It is a link or is not valid JSON, so Coop cannot tell whether npm would run new commands on install.",
+					return isolatedRefusal(fmt.Sprintf("co:op cannot read the scripts in %q", entry.path),
+						"It is a link or is not valid JSON, so co:op cannot tell whether npm would run new commands on install.",
 						"Make it a regular, valid package.json, or leave it out of the fork's commits.")
 				}
 				oldContent := ""
@@ -570,7 +570,7 @@ func validateIsolatedHistory(repo, authority, upstream, head string) error {
 					return err
 				} else if adds {
 					return isolatedRefusal(fmt.Sprintf("The fork adds what looks like a credential to %q", entry.path),
-						"Coop will not merge a possible secret from an isolated fork. Deleting it in a later commit does not help, because Coop reads every commit.",
+						"co:op will not merge a possible secret from an isolated fork. Deleting it in a later commit does not help, because co:op reads every commit.",
 						"Rewrite the fork's commits so none adds it, then merge again.")
 				}
 			}
@@ -603,7 +603,7 @@ func isolatedPolicyPath(authority, path string) error {
 }
 
 func coopignoreRefusal(path string) error {
-	return isolatedRefusal(fmt.Sprintf("The fork changes %q, which Coop will not merge", path),
+	return isolatedRefusal(fmt.Sprintf("The fork changes %q, which co:op will not merge", path),
 		"A .coopignore decides what every later box is shown.", changeInYourCheckout)
 }
 

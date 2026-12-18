@@ -474,7 +474,7 @@ func writeNetSSHBlocked(w io.Writer, p ui.Palette, now time.Time, runID, host, h
 
 // writeNetSSHAlso adds a run's SSH refusals under the gateway's explanation of the same host.
 func writeNetSSHAlso(w io.Writer, causes []netSSHCause) {
-	fmt.Fprintln(w, "\nCoop's SSH agent also refused this host:")
+	fmt.Fprintln(w, "\nco:op's SSH agent also refused this host:")
 	for _, cause := range causes {
 		fmt.Fprintf(w, "  SSH %s · %s\n    %s\n", cause.label, ui.Count(cause.Count, "attempt"), cause.Message)
 	}

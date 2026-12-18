@@ -237,7 +237,7 @@ func TestRefusedSettingsAndACancelReachTheAdapterAsTheEditorSentThem(t *testing.
 		t.Errorf("the unknown option reached the editor as %s, want the adapter's own error", line)
 	}
 	if got := settings(t, c.sessionReady("S")); !slices.Equal(got, before) {
-		t.Errorf("a refused setting changed the target Coop applies on a restart: %q, was %q", got, before)
+		t.Errorf("a refused setting changed the target co:op applies on a restart: %q, was %q", got, before)
 	}
 	editor.send(`{"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"S"}}`) // nothing is running
 	if line := setting(5, "reasoning_effort", "low"); strings.Contains(line, `"error"`) {
@@ -273,11 +273,11 @@ func TestRefusedSettingsAndACancelReachTheAdapterAsTheEditorSentThem(t *testing.
 		"session/prompt Read notes.txt",
 	}
 	if got := adapter.saw(); !slices.Equal(got, want) {
-		t.Errorf("the adapter was sent\n  %q\nwant exactly what the editor sent, with Coop's one model setting\n  %q", got, want)
+		t.Errorf("the adapter was sent\n  %q\nwant exactly what the editor sent, with co:op's one model setting\n  %q", got, want)
 	}
 	// A restart would apply the model and the effort the adapter accepted, and nothing it refused.
 	if got, want := settings(t, c.sessionReady("S")), append(slices.Clone(before), "session/set_config_option reasoning_effort=low"); !slices.Equal(got, want) {
-		t.Errorf("the target Coop applies on a restart is %q, want %q", got, want)
+		t.Errorf("the target co:op applies on a restart is %q, want %q", got, want)
 	}
 	if spawned != 1 {
 		t.Errorf("the box was started %d times, want once", spawned)

@@ -27,7 +27,7 @@ import (
 // is executed, and nothing is written to the project.
 
 // ErrMirrorTooLarge is a project with more in the folders Coop sets up than a preview copies.
-var ErrMirrorTooLarge = errors.New("the folders Coop sets up in this project hold too much to preview the changes")
+var ErrMirrorTooLarge = errors.New("the folders co:op sets up in this project hold too much to preview the changes")
 
 // ErrMirrorTooWide is a project with more folders and files than a preview looks through.
 var ErrMirrorTooWide = errors.New("the project has too many files to preview the changes")

@@ -349,7 +349,7 @@ func decodeExecution(id string, data []byte) (Execution, error) {
 		return Execution{}, err
 	}
 	if record.Version < ExecutionVersion {
-		return Execution{}, fmt.Errorf("network run record %s was written by an older coop: open its project once with Coop v12.1.0, which cleans that run up", id)
+		return Execution{}, fmt.Errorf("network run record %s was written by an older co:op: open its project once with co:op v12.1.0, which cleans that run up", id)
 	}
 	if record.ID != id {
 		return Execution{}, errors.New("invalid network execution identity")
@@ -362,7 +362,7 @@ func decodeExecution(id string, data []byte) (Execution, error) {
 
 func validExecution(record Execution) error {
 	if processidentity.OldLinuxToken(record.Supervisor.StartToken) {
-		return fmt.Errorf("network run record %s names its supervisor in a Linux format from an older Coop, which this Coop no longer reads — it is left as it is; open its project once with Coop v12.1.0 to clean the run up, or delete execution-%s.json from the network folder if the run is long gone", record.ID, record.ID)
+		return fmt.Errorf("network run record %s names its supervisor in a Linux format from an older co:op, which this co:op no longer reads — it is left as it is; open its project once with co:op v12.1.0 to clean the run up, or delete execution-%s.json from the network folder if the run is long gone", record.ID, record.ID)
 	}
 	if record.Version != ExecutionVersion || !lowerHex(record.ID, 32) || !lowerHex(record.Epoch, 32) || record.Revision == 0 ||
 		!lowerHex(record.Scope, 64) || !filepath.IsAbs(record.Project) || filepath.Clean(record.Project) != record.Project ||

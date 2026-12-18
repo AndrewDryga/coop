@@ -4,7 +4,7 @@ description: require explicit coop approve --case-exposure for mount-fallback fi
 scope: security
 sources: [internal/box/caseapproval.go, internal/box/mounts.go, internal/cli/net_approve.go, internal/cli/services_cmd.go, internal/runtime/docker_objects.go, internal/runtime/docker_lifecycle.go]
 check: "go test ./internal/cli -run 'TestApproveDoesNotRequestCaseExposure|TestApproveExplicitCaseExposure|TestApproveDoesNotInspectMountPolicy|TestMountFallbackRemedyRequiresExplicitCaseApproval'"
-updated: 2026-11-03
+updated: 2026-12-18
 ---
 
 # Remember reviewed case exposure through coop approve
@@ -23,15 +23,15 @@ short count during launch. Check both agent and service mount plans.
 Docker creation and observation must support the mount plans case protection produces.
 Bounds on inspection must not strand a successfully created ordinary box.
 
-Coop must work with existing supported host filesystem configurations and the user's shared
+co:op must work with existing supported host filesystem configurations and the user's shared
 checkout. Do not require users to move projects onto a case-sensitive host volume, reformat
 storage, or change filesystem settings as the default solution. Handle runtime/share differences
-inside Coop and distinguish usability from the strength of secret isolation. A diagnostic warning
+inside co:op and distinguish usability from the strength of secret isolation. A diagnostic warning
 is not enforcement; preserving strong isolation on an alias-exposing share requires a mechanism
 that actually denies access through those aliases. Qualify any replacement on the real runtime
 before presenting it as a supported solution.
 
-**Why:** the user reported Coop was unusable: repeating
+**Why:** the user reported co:op was unusable: repeating
 `COOP_ALLOW_CASE_EXPOSED_SECRETS=1` was annoying, and the resulting launch failed inspection.
 They explicitly requested removal of the feature or persistent approval via `coop approve`.
 

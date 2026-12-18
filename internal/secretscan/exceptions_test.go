@@ -105,7 +105,7 @@ func TestLoadExceptions(t *testing.T) {
 		t.Fatalf("readable file = (%v, %v), want the entry", got, err)
 	}
 
-	// Unreadable is NOT "no exceptions": coop cannot tell what the person decided, so it stops.
+	// Unreadable is NOT "no exceptions": co:op cannot tell what the person decided, so it stops.
 	if os.Geteuid() != 0 {
 		if err := os.Chmod(path, 0o000); err != nil {
 			t.Fatal(err)

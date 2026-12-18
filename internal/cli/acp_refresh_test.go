@@ -503,8 +503,8 @@ func TestACPRefreshNoticeKeepsDetailsInTheLog(t *testing.T) {
 		{errors.New("docker exploded " + detail), "The reason is in the agent log"},
 	} {
 		notice := acpRefreshNotice(tc.err)
-		if !strings.Contains(notice, tc.want) || strings.Contains(notice, "googleapis") || strings.Contains(notice, "/Users/") || !strings.HasPrefix(notice, "⚠ **Coop ") {
-			t.Errorf("notice for %q = %q, want %q, Coop as the subject and no detail", tc.err, notice, tc.want)
+		if !strings.Contains(notice, tc.want) || strings.Contains(notice, "googleapis") || strings.Contains(notice, "/Users/") || !strings.HasPrefix(notice, "⚠ **co:op ") {
+			t.Errorf("notice for %q = %q, want %q, co:op as the subject and no detail", tc.err, notice, tc.want)
 		}
 	}
 }

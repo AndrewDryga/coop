@@ -115,7 +115,7 @@ func DestroyFork(rt runtime.Runtime, repo, name string, pinned os.FileInfo, forc
 	stopErr := stopForkServices(rt, repo, name, exposedRoots...)
 	if !force {
 		if stopErr != nil {
-			return fmt.Errorf("fork %s was kept: Coop could not confirm its services stopped, so they may still write to it — fix what the warnings above name and run again, or delete it anyway with --force", name)
+			return fmt.Errorf("fork %s was kept: co:op could not confirm its services stopped, so they may still write to it — fix what the warnings above name and run again, or delete it anyway with --force", name)
 		}
 		if err := ForkWorktreeClean(forkspace.Workspace(repo, name)); err != nil {
 			return fmt.Errorf("fork %s was kept: it has work written while its services stopped (%w) — review it, or delete it anyway with --force", name, err)
@@ -124,7 +124,7 @@ func DestroyFork(rt runtime.Runtime, repo, name string, pinned os.FileInfo, forc
 	// The checkout's markers are what prove which approvals are its own, so they go before it.
 	if err := box.RetireForkApprovals(context.Background(), repo, forkspace.Workspace(repo, name), exposedRoots...); err != nil {
 		if !force {
-			return fmt.Errorf("fork %s was kept: Coop could not retire its approvals (%w) — fix what this names and run the command again, or delete it anyway with --force", name, err)
+			return fmt.Errorf("fork %s was kept: co:op could not retire its approvals (%w) — fix what this names and run the command again, or delete it anyway with --force", name, err)
 		}
 		ui.Warn("fork %s: some of its approvals could not be retired (%v); deleting it anyway", name, err)
 	}
@@ -142,7 +142,7 @@ func (c *Control) teardownRuntime(name string, force bool) error {
 		return nil
 	}
 	if force {
-		ui.Warn("fork %s: Coop could not reach its container runtime (%v), so its services may still be running; deleting it anyway", name, err)
+		ui.Warn("fork %s: co:op could not reach its container runtime (%v), so its services may still be running; deleting it anyway", name, err)
 		return nil
 	}
 	return fmt.Errorf("fork %s was kept: stopping its services needs the container runtime (%v) — start it and run again, or delete it anyway with --force", name, err)
@@ -492,7 +492,7 @@ func PrintForkDestroyPreview(heading, path string, p ForkDestroyPreview) {
 			ui.Note("  - %s", item)
 		}
 	}
-	group("Coop will:", p.Will)
+	group("co:op will:", p.Will)
 	group("Will be permanently deleted:", p.Deleted)
 	group("Will be kept:", p.Kept)
 	ui.Note("")
@@ -788,7 +788,7 @@ func (c *Control) removeForkRemains(repo, name string, force, yes bool) (int, er
 func refuseForkBoxes(repo, name string, stopping bool) error {
 	observations, problems := forkspace.Executions(repo)
 	if len(problems) > 0 {
-		return fmt.Errorf("fork %q: Coop could not read its record of running boxes: %w", name, errors.Join(problems...))
+		return fmt.Errorf("fork %q: co:op could not read its record of running boxes: %w", name, errors.Join(problems...))
 	}
 	ws := forkspace.Workspace(repo, name)
 	var boxes []forkspace.ExecutionObservation
@@ -803,12 +803,12 @@ func refuseForkBoxes(repo, name string, stopping bool) error {
 	if len(boxes) == 0 {
 		return nil
 	}
-	headline, cause := "Fork "+name+" has a stopped box left to clean up", "Coop deletes a fork only once its boxes are gone."
+	headline, cause := "Fork "+name+" has a stopped box left to clean up", "co:op deletes a fork only once its boxes are gone."
 	switch {
 	case slices.ContainsFunc(boxes, func(o forkspace.ExecutionObservation) bool { return o.Running }):
 		headline, cause = "Fork "+name+" is still running", "Its agent has a box open, and deleting the fork would remove the files under it."
 	case slices.ContainsFunc(boxes, func(o forkspace.ExecutionObservation) bool { return !o.Stale }):
-		headline, cause = "Coop cannot tell whether fork "+name+" is still running", "It has a box Coop cannot check."
+		headline, cause = "co:op cannot tell whether fork "+name+" is still running", "It has a box co:op cannot check."
 	}
 	rows := make([][2]string, len(boxes))
 	for i, observation := range boxes {

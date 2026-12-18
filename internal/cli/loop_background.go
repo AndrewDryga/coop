@@ -114,7 +114,7 @@ func (a *app) detachLoop(repo string, check box.RunSpec, workerArgs []string) (i
 			// Without its record nothing could find or stop it later, so it is stopped now.
 			_ = syscall.Kill(-pid, syscall.SIGTERM)
 			return 1, ui.CommandFailed("The background loop did not start",
-				fmt.Sprintf("Its process wrote no activity record within %s, so coop stopped it.", loopWorkerRegistration),
+				fmt.Sprintf("Its process wrote no activity record within %s, so co:op stopped it.", loopWorkerRegistration),
 				[2]string{"Read its output:", "coop loop logs"})
 		}
 	}
@@ -153,7 +153,7 @@ func refuseBackgroundLoop(repo string) error {
 func unverifiedLoopWorker(observation forkspace.ExecutionObservation) error {
 	pid := observation.Record.PID
 	if observation.Foreign {
-		return fmt.Errorf("the background loop (pid %d) was started on %s, so Coop cannot tell from here whether it still runs — stop it there with: coop loop stop; if that system is gone, remove its record: %s",
+		return fmt.Errorf("the background loop (pid %d) was started on %s, so co:op cannot tell from here whether it still runs — stop it there with: coop loop stop; if that system is gone, remove its record: %s",
 			pid, forkspace.ProcTokenSystem(observation.Record.Token), "rm -- "+shellWord(observation.Path()))
 	}
 	return fmt.Errorf("the background loop (pid %d) could not be checked — inspect it with: ps -p %d -o pid=,lstart=,command=; if it is gone, remove its record: %s",

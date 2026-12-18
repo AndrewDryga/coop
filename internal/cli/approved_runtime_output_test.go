@@ -22,7 +22,7 @@ func TestApprovedSignFailures(t *testing.T) {
 		{"74-sign-merge-range", automaticMergeRefusal()},
 		{"74-sign-detached-head", ui.CommandFailed("Could not sign these commits", "No branch is checked out.",
 			[2]string{"", "Check out the branch you want to sign."})},
-		{"74-sign-branch-moved", ui.CommandFailed("Could not apply the signed commits", "The branch changed while Coop was signing.",
+		{"74-sign-branch-moved", ui.CommandFailed("Could not apply the signed commits", "The branch changed while co:op was signing.",
 			[2]string{"", "Review the current branch before running coop sign again."})},
 		{"74-sign-pushed-commit", pushedCommitRefusal("1a2b3c4", "origin/main")},
 	}

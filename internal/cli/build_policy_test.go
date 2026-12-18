@@ -265,7 +265,7 @@ func TestBuildFromTheHomeFolderMakesTheSharedImage(t *testing.T) {
 				if code != 0 || err != nil {
 					t.Fatalf("build --egress %s from the home folder = %d, %v:\n%s", mode, code, err, out)
 				}
-				if !strings.Contains(out, "Building the Coop box") || !strings.Contains(out, "coop-box") || strings.Contains(out, "Dockerfile") {
+				if !strings.Contains(out, "Building the co:op box") || !strings.Contains(out, "coop-box") || strings.Contains(out, "Dockerfile") {
 					t.Fatalf("build --egress %s from the home folder must make the shared image:\n%s", mode, out)
 				}
 			}
@@ -273,7 +273,7 @@ func TestBuildFromTheHomeFolderMakesTheSharedImage(t *testing.T) {
 				a := &app{cfg: newConfig(), rt: buildShim{daemonUp: true}.build(t), rtSet: true}
 				var err error
 				out := captureTerminal(t, func() { _, err = a.dispatch(append([]string{"build"}, args...)) })
-				if err == nil || !strings.Contains(err.Error(), "Coop never uses one of those as a project") ||
+				if err == nil || !strings.Contains(err.Error(), "co:op never uses one of those as a project") ||
 					!strings.Contains(err.Error(), "run coop build --egress open") || strings.Contains(out, "[Build output]") {
 					t.Fatalf("build %v from the home folder must refuse and name the command that works: %v\n%s", args, err, out)
 				}

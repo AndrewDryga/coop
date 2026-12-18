@@ -53,7 +53,7 @@ func TestForkHelpExampleNamesAreNotCoopWords(t *testing.T) {
 					continue // a placeholder or a flag, not an example name
 				}
 				if words[fields[0]] {
-					t.Errorf("%q help names an example fork %q, which is a Coop word:\n%s", key, fields[0], line)
+					t.Errorf("%q help names an example fork %q, which is a co:op word:\n%s", key, fields[0], line)
 				}
 			}
 		}

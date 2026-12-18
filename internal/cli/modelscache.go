@@ -347,7 +347,7 @@ func safeModelProbeCause(target agents.Target, text string) string {
 	case strings.Contains(text, "review it: coop approve"):
 		return "Project access needs review: coop approve"
 	case strings.Contains(text, "not built") && strings.Contains(text, "coop build"):
-		return "The Coop box image is not built: coop build"
+		return "The co:op box image is not built: coop build"
 	case strings.Contains(text, "coop build --egress filtered"):
 		return "The filtered project image needs rebuilding: coop build --egress filtered"
 	case strings.Contains(text, "coop net setup"):
@@ -355,7 +355,7 @@ func safeModelProbeCause(target agents.Target, text string) string {
 	case strings.Contains(text, "filtered networking needs docker"):
 		return "Filtered networking needs Docker or Apple Container."
 	case strings.Contains(text, "unset coop_image"):
-		return "Filtered networking requires Coop's image: unset COOP_IMAGE"
+		return "Filtered networking requires co:op's image: unset COOP_IMAGE"
 	case strings.Contains(text, "no space left on device"):
 		return "The container runtime has no free storage."
 	case strings.Contains(text, "cannot connect to the docker daemon"), strings.Contains(text, "is the docker daemon running"):

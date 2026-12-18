@@ -232,7 +232,7 @@ Each tool gets one of four states:
 | `found` | The command ran. The row shows the first line it printed. |
 | `missing` | The command is not in the box. The row lists the commands that add it. |
 | `failed` | The command is in the box, and it exited with an error or gave no answer in 10 seconds. |
-| `unchecked` | Coop could not run the check or verify that its results still apply. If the image or project requirements changed, check again. The row gives the reason and any suggested command, such as `coop build` for an image that is not built, or `coop net setup` for a host not set up for filtered runs. |
+| `unchecked` | co:op could not run the check or verify that its results still apply. If the image or project requirements changed, check again. The row gives the reason and any suggested command, such as `coop build` for an image that is not built, or `coop net setup` for a host not set up for filtered runs. |
 
 The command exits 0 when every tool is found and 1 otherwise. Run it again after a build. In a
 filtered project, a filtered box that cannot start with nothing allowed leaves every row
@@ -735,7 +735,7 @@ daemon, each volume's identity, the image IDs and the secret files. `coop up --d
 --yes` then starts the services with that review's answers, and only while the review still has
 that digest. If the Compose file, an image or a volume changed, it starts none of the project's
 services and says to review again. For a project with `uses:`, the review also binds the approved dependencies.
-Coop checks that review before starting any producer. When the project has dependencies and
+co:op checks that review before starting any producer. When the project has dependencies and
 no Compose file, `compose` and `compose_sha256` are empty and only the dependencies start.
 
 `coop up --serve --json` reviews a start of the dev server too, and `coop up --serve --digest

@@ -8,7 +8,7 @@ import (
 	"slices"
 )
 
-var errSessionMCPHandoff = errors.New("could not configure this session's shared tools; reconnect the Coop editor connection")
+var errSessionMCPHandoff = errors.New("could not configure this session's shared tools; reconnect the co:op editor connection")
 
 // projectSessionMCP combines editor-owned servers with the current child's shared projection.
 // Stored editor params stay unchanged so a replacement cannot inherit old broker stand-ins.
@@ -77,11 +77,11 @@ func projectSessionMCP(child *Child, line []byte) ([]byte, error) {
 		if prior, ok := seen[wireName]; ok {
 			if !bytes.Equal(prior, canonical) {
 				if !isShared || sharedNames[wireName] {
-					return nil, fmt.Errorf("MCP server %q has conflicting definitions; use unique names in editor and Coop shared configuration, then reconnect", name)
+					return nil, fmt.Errorf("MCP server %q has conflicting definitions; use unique names in editor and co:op shared configuration, then reconnect", name)
 				}
 				if projectNames[wireName] {
 					// A server from the project's mcp: never replaces one the person configured.
-					fmt.Fprintf(warnOut, "Coop is using the editor's MCP server %q instead of the project's.\n", name)
+					fmt.Fprintf(warnOut, "co:op is using the editor's MCP server %q instead of the project's.\n", name)
 					Trace("editor MCP server %q replaces the project definition", name)
 					continue
 				}
@@ -89,7 +89,7 @@ func projectSessionMCP(child *Child, line []byte) ([]byte, error) {
 				// An editor's host command must not replace that authority or block startup.
 				merged[positions[wireName]] = raw
 				seen[wireName] = canonical
-				fmt.Fprintf(warnOut, "Coop is using its shared MCP server %q instead of the editor's definition.\n", name)
+				fmt.Fprintf(warnOut, "co:op is using its shared MCP server %q instead of the editor's definition.\n", name)
 				Trace("shared MCP server %q replaces the editor definition", name)
 			}
 			sharedNames[wireName] = sharedNames[wireName] || isShared
@@ -99,7 +99,7 @@ func projectSessionMCP(child *Child, line []byte) ([]byte, error) {
 		positions[wireName] = len(merged)
 		sharedNames[wireName] = isShared
 		if !isShared && nativeNames[wireName] {
-			fmt.Fprintf(warnOut, "Coop is using its native MCP server instead of the editor definition %q.\n", name)
+			fmt.Fprintf(warnOut, "co:op is using its native MCP server instead of the editor definition %q.\n", name)
 			Trace("native MCP server replaces editor definition %q", name)
 			raw = nil
 		}

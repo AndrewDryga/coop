@@ -4,14 +4,14 @@ description: only a person approves new project build files; restricted launches
 scope: security
 sources: [gui/src/onboard.rs, gui/src/views/setup.rs, internal/cli/init_plan.go, internal/box/build_context_ignore.go, internal/box/derived_image.go, internal/box/project_build.go, internal/box/project_preparation.go, internal/box/image.go, internal/networkstate/project_builds.go, internal/cli/project_build.go, internal/cli/build_cmd.go, internal/cli/acp_cmd.go, internal/cli/commands.go, internal/cli/fork_cmd.go, internal/loop/loop.go, internal/forkctl/merge.go, internal/cli/acp_box_wait.go, internal/runtime/project_build.go]
 check: "go test ./internal/box -run 'TestFilteredProjectImageRequiresExplicitBuild|TestFilteredProjectImageReusesAnUnchangedBuild|TestAutomaticProjectBuildRequiresOpenNetworking|TestReviewedProjectBuildExecutesOnlyItsPrivateSnapshot|TestDockerignoredEditsDoNotChangeBuildInputs|TestDockerignoreCannotRestoreSanitizedInputs|TestApprovedProjectFilesRebuildByThemselvesWhenOnlyCoopChanged|TestOnlyTheApprovedFilesRebuildByThemselves|TestAgentEditAfterTheCheckBuildsNothing|TestALaterApprovalReplacesTheEarlierOne|TestAdmissionRebuildsOnlyApprovedFilesAndOnlyWhenAllowed|TestStagingStaysInsideTheSnapshot|TestSameNamedProjectsGetTheirOwnTags|TestAutomaticRebuildGetsAFiniteEnvironment|TestSecondAutomaticBuildReusesTheFirst|TestALaunchWaitingForTheBuildLockHoldsNoSnapshot|TestANetworkRuleEditAsksForNoProjectBuild|TestABuildThatCopiesTheProjectSettingsIsRefused'"
-updated: 2026-12-16
+updated: 2026-12-18
 ---
 
 # Only a person approves new project build files when networking is restricted
 
 Filtered launches must not execute repository build instructions a person has not approved: an
 agent can edit them, and a project build has ordinary networking. Where a person has approved these
-exact files, Coop must rebuild them by itself instead of stopping: a new client image or a lost image
+exact files, co:op must rebuild them by itself instead of stopping: a new client image or a lost image
 needs no person. Approval comes from an explicit host build, or from one host-terminal interactive
 provider launch offering default-No Build and continue for an inspectable owner-private snapshot
 captured before consent. A decision covers only those bytes, that Dockerfile path, the selected daemon
@@ -53,7 +53,7 @@ by name hears why before anything runs, and that check explains and guards nothi
 Legacy automatic-build memos cannot become approval. Missing/changed inputs or missing images must
 refuse with a usable host command. Preserve both image proofs and fail if approval cannot be saved.
 Cover direct, fork, loop and editor callers; do not require an unused ordinary image for filtered
-runs. Keep offline image-existence checks so Docker cannot implicitly pull. Embedded Coop image
+runs. Keep offline image-existence checks so Docker cannot implicitly pull. Embedded co:op image
 preparation is separate from executing project instructions. This does not freeze runtime source
 edits or change service permissions; see [[project-edits-request-access]]. A controller job's
 turns and review gates consume no project image in any mode, and a worker never builds a job repository's
@@ -71,7 +71,7 @@ instructions.
 - 2026-11-03 — review found automatic rebuilds staged before taking the lock, so N waiting windows held
   N copies of the checkout. They now take the lock first; both callers (`RebuildApprovedProject`,
   `UpdateApprovedProject`) share `rebuildApprovedLocked`, the only place a build is marked automatic.
-- 2026-11-03 — user hit `✗ this project's .agent/Dockerfile is not ready` in Zed and asked why Coop
+- 2026-11-03 — user hit `✗ this project's .agent/Dockerfile is not ready` in Zed and asked why co:op
   cannot just build; filtered became the default the same day. Approved: changed files wait, approved
   files rebuild. Swept every `AdmitNetwork` caller: direct, fork, fork ACP, loop and merge gates rebuild
   approved files; model probes (`RefuseProjectBuild`), evals (docs/evals.md: they never build a profile)
