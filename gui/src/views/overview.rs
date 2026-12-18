@@ -606,7 +606,7 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
 
     let fresh = runs.is_empty() && needs.is_empty() && total == 0;
     let tile = |id: &'static str, page: Page, tile: Div, cx: &mut Context<Shell>| {
-        interactive(tile.id(id))
+        crate::controls::placed(interactive(tile.id(id)), id)
             .hover(|s| s.border_color(theme::white(0.20)))
             .on_click(cx.listener(move |this, _, _, cx| this.go(page, cx)))
     };
@@ -869,7 +869,7 @@ fn limit_line(ix: usize, provider: &str, a: &Account, loaded: bool, cx: &mut Con
     };
     // A signed-out account signs in from its row, as its card on Accounts does.
     let target = (!a.ok).then(|| a.command.as_deref().and_then(|c| login_target(&words(c))).unwrap_or_else(|| name.clone()));
-    action(("limit", ix))
+    crate::controls::placed(action(("limit", ix)), format!("limit line {ix}"))
         .h(px(40.))
         .flex_none()
         .px(px(theme::SPACE_16))

@@ -897,7 +897,7 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                 )),
                 Some(div().child(project.name.clone())),
                 t.title.clone(),
-                icon_button("close-task", "x", "Closes the task").on_click(cx.listener(|this, _, _, cx| this.close_task(cx))),
+                crate::controls::placed(icon_button("close-task", "x", "Closes the task"), "close task").on_click(cx.listener(|this, _, _, cx| this.close_task(cx))),
             )
             // The facts under the title end the head: with none, it ends as the opening panel's does.
             .pb(px(theme::SPACE_4))
@@ -1675,7 +1675,7 @@ fn draft_card(d: &DraftCard, labeled: bool, asking: bool, cx: &mut Context<Shell
                 .child(div().flex_none().child("Draft")),
         )
         .child(
-            small_icon_button(("draft-discard", at))
+            crate::controls::placed(small_icon_button(("draft-discard", at)), format!("draft discard {}", d.title))
                 .absolute()
                 .top(px(8.))
                 .right(px(8.))
@@ -1832,7 +1832,7 @@ fn card(
     let has_talk = talk.as_ref().is_some_and(|th| !th.is_empty() && th.state() == crate::acp::State::Off && !th.unread())
         || talk.is_none() && shell.is_some_and(|s| s.talks_let_go.contains(&(p.name.clone(), t.id.clone())));
     let accent = if stuck.is_some() || t.needs_answer { Some(theme::attention()) } else { None };
-    action_if(SharedString::from(format!("task-{key}")), shell.is_some())
+    crate::controls::placed(action_if(SharedString::from(format!("task-{key}")), shell.is_some()), format!("task card {}", t.title))
         // An idea can be dragged to Todo, and a todo or blocked task to the backlog. A task an
         // agent is describing for the queue is dragged as the Todo card it looks like: dropped
         // on the backlog it stays there.
@@ -2393,7 +2393,7 @@ fn no_match(shell: &Shell, cx: &mut Context<Shell>) -> Div {
         (false, false) => "Clear search",
         _ => "Clear labels",
     };
-    empty_state("search", &title, "").child(div().mt(px(theme::SPACE_12)).child(button("tasks-clear-filters", clear, false).on_click(
+    empty_state("search", &title, "").child(div().mt(px(theme::SPACE_12)).child(crate::controls::placed(button("tasks-clear-filters", clear, false), "tasks clear filters").on_click(
         cx.listener(|this, _, _, cx| {
             this.task_search.update(cx, |i, cx| i.set_text("", cx));
             this.task_labels.clear();

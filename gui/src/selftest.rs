@@ -378,10 +378,10 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         let _ = window.update(cx, |shell, _, cx| shell.set_scope(None, None, cx));
     }
     key(cx, "cmd-1");
-    click(cx, 988.0, 131.0);
+    press_drawn(cx, "tile-shipped").await;
     check("the Shipped today tile opens the Review page", state(cx).0 == Page::Review);
     key(cx, "cmd-1");
-    click(cx, 1171.0, 754.0);
+    press_drawn(cx, "limit line 0").await;
     snap(cx, "limit-row");
     check("an account's limit on the Overview opens the Accounts page", state(cx).0 == Page::Accounts);
     key(cx, "cmd-1");
@@ -1189,8 +1189,8 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         shell.go(Page::Network, cx);
     });
     send(cx, vec![]);
-    click(cx, 1356., 36.);
-    click(cx, 1356., 133.);
+    press_drawn(cx, "network access").await;
+    press_drawn(cx, "pending project orbit-web").await;
     let opened = window.update(cx, |shell, _, _| (shell.approval.clone(), shell.scope.project.clone())).unwrap_or_default();
     check("the Network header opens the selected project's access request", opened == (Some("orbit-web".into()), Some("orbit-web".into())));
     let _ = window.update(cx, |shell, _, cx| {
@@ -1204,8 +1204,8 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         shell.go(Page::Network, cx);
     });
     send(cx, vec![]);
-    click(cx, 1356., 36.);
-    click(cx, 1356., 84.);
+    press_drawn(cx, "network access").await;
+    press_drawn(cx, "pending project atlas-api").await;
     cx.background_executor().timer(Duration::from_millis(200)).await;
     let offered = window
         .update(cx, |shell, _, _| {
@@ -1486,16 +1486,16 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     check("closing the task drops the fields that held its text", kept == 0);
     check("a label taken off a task is gone", !labels_of(cx, "Lock a closed").contains(&"billing".to_string()));
     key(cx, "cmd-1");
-    click(cx, 100.0, 424.0);
+    press_drawn(cx, "rail project atlas-api").await;
     check("a click on a project narrows to it", scope(cx).project.as_deref() == Some("atlas-api") && scope(cx).run.is_none());
-    click(cx, 120.0, 452.0);
+    press_drawn(cx, "rail agent a41c").await;
     check("a click on an agent under it narrows to that agent", scope(cx).run.as_deref() == Some("a41c"));
-    click(cx, 100.0, 392.0);
+    press_drawn(cx, "rail all projects").await;
     check("All projects clears the scope", scope(cx).is_all());
-    click(cx, 100.0, 179.0);
+    press_drawn(cx, "rail Tasks").await;
     check("a click on Tasks in the rail opens the Tasks page", state(cx).0 == Page::Tasks);
     snap(cx, "task-card");
-    click(cx, 400.0, 226.0);
+    press_drawn(cx, "task card Lock a closed period against edits").await;
     check("a click on a task card opens its detail", state(cx).1);
     // Opening a task whose column the panel would hide scrolls the board to it, and the board
     // keeps its top: the column headers do not move when the panel opens.
@@ -1587,23 +1587,23 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     let typed = |cx: &mut gpui::AsyncApp| window.update(cx, |s, _, cx| s.task_search.read(cx).content.to_string()).unwrap_or_default();
     let _ = window.update(cx, |s, _, cx| s.task_search.update(cx, |i, cx| i.set_text("zzzz", cx)));
     draw(cx);
-    click(cx, 842., 519.);
+    press_drawn(cx, "tasks clear filters").await;
     check("Clear search under a search that matches no task empties the search", typed(cx).is_empty());
     let _ = window.update(cx, |s, _, cx| s.open_task_titled("Store API keys hashed", cx));
     draw(cx);
-    click(cx, 1404.0, 30.0);
+    press_drawn(cx, "close task").await;
     check("the close button closes the detail", !state(cx).1);
-    click(cx, 100.0, 247.0);
+    press_drawn(cx, "rail Network").await;
     check("a click on Network opens the Network page", state(cx).0 == Page::Network);
     let activity =
         |cx: &mut gpui::AsyncApp| window.update(cx, |s, _, _| s.showing_activity().then_some(s.activity.view.hosts)).ok().flatten();
-    click(cx, 950., 110.);
+    press_drawn(cx, "blocked-count").await;
     check("blocked count opens the activity page", activity(cx) == Some(false));
     key(cx, "cmd-[");
     check("Back restores the network map", activity(cx).is_none() && state(cx).0 == Page::Network);
     key(cx, "cmd-]");
     check("Forward returns to blocked activity", activity(cx) == Some(false));
-    click(cx, 1230., 88.);
+    press_drawn(cx, "activity search").await;
     for c in "codx".chars() {
         let _ = cx.update_window(any, |_, window, cx| {
             window.dispatch_keystroke(Keystroke { modifiers: Modifiers::default(), key: c.to_string(), key_char: Some(c.to_string()) }, cx);
@@ -1615,17 +1615,17 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     let edited = query(cx) == "cox";
     key(cx, "escape");
     check("editing activity search and clearing it keeps the page open", edited && query(cx).is_empty() && activity(cx).is_some());
-    click(cx, 373., 35.);
-    click(cx, 1280., 110.);
+    press_drawn(cx, "page root").await;
+    press_drawn(cx, "blocked-host-count").await;
     check("Blocked sites opens the site ranking", activity(cx) == Some(true));
-    click(cx, 550., 330.);
+    press_drawn(cx, "activity row 0").await;
     key(cx, "escape");
     check("host drill-down opens Attempts and Escape clears its filter", activity(cx) == Some(false));
     key(cx, "escape");
     check("Escape returns to the map", activity(cx).is_none() && state(cx).0 == Page::Network);
     let _ = window.update(cx, |s, _, cx| s.open_record("atlas-api", "c2d8", cx));
     send(cx, vec![]);
-    click(cx, 1205., 110.);
+    press_drawn(cx, "record-denials").await;
     let pinned = activity(cx) == Some(false);
     snap(cx, "one-run");
     key(cx, "cmd-[");
@@ -1655,13 +1655,13 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     check("coop's own helper containers start folded away", boxes(cx).0 > 0 && !boxes(cx).2);
     let before_stop = boxes(cx).4;
     let diagnostics = |cx: &mut gpui::AsyncApp| window.update(cx, |s, _, _| s.diagnostics.open).unwrap_or(false);
-    click(cx, 1360., 36.);
+    press_drawn(cx, "boxes diagnostics").await;
     let opened = diagnostics(cx);
     key(cx, "cmd-[");
     let returned = !diagnostics(cx);
     key(cx, "cmd-]");
     let restored = diagnostics(cx);
-    click(cx, 371., 36.);
+    press_drawn(cx, "page root").await;
     check("Diagnostics shares the Boxes header and navigation history", opened && returned && restored && !diagnostics(cx));
     // Rows and their buttons are pressed where they were last drawn, by name, so a layout change
     // never moves a press onto another control.
@@ -1729,7 +1729,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     let paused = unread(cx);
     check("new log output preserves the selected line", !line.is_empty() && selected(cx) == line);
     // The newest-line arrow at the log's bottom right.
-    click(cx, 1400., 836.);
+    press_drawn(cx, "log-end 2").await;
     check(
         "a scrolled log counts incoming lines until its newest-line arrow",
         paused == Some(3) && unread(cx).is_none() && selected(cx).is_empty(),
@@ -1737,11 +1737,9 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     // A page up from the newest line, then a page down, move the log by its height.
     let log_y = |cx: &mut gpui::AsyncApp| window.update(cx, |s, _, _| f32::from(s.scroll("container-log").handle.offset().y)).unwrap_or(0.);
     let bottom = log_y(cx);
-    click(cx, 1342., 836.);
-    send(cx, vec![]);
+    press_drawn(cx, "log-prev 2").await;
     let up = log_y(cx);
-    click(cx, 1371., 836.);
-    send(cx, vec![]);
+    press_drawn(cx, "log-next 2").await;
     let down = log_y(cx);
     check("the log's page-up and page-down arrows move it by a page", up > bottom + 50. && down < up - 50.);
     let _ = window.update(cx, |shell, _, cx| {
@@ -4872,10 +4870,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     send(cx, vec![]);
     snap(cx, "draft-card");
     let drafted = window.update(cx, |s, _, cx| s.draft_cards(cx).iter().any(|d| d.title == "Throwaway draft")).unwrap_or(false);
-    // The card has to be drawn before its × takes the press; a snapshot run draws it by itself.
-    let _ = cx.update_window(any, |_, window, cx| window.draw(cx).clear(cx));
-    click(cx, 518., 206.);
-    send(cx, vec![]);
+    press_drawn(cx, "draft discard Throwaway draft").await;
     // It asks first: the draft stays until Discard in the question is pressed.
     let asked = window
         .update(cx, |s, _, cx| s.run_menu == Some("draft-discard") && s.draft_cards(cx).iter().any(|d| d.title == "Throwaway draft"))
