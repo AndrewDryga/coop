@@ -1457,6 +1457,14 @@ impl Shell {
         cx.subscribe(&agent_input, |this: &mut Shell, _, _: &crate::input::BeganWriting, cx| this.prepare_agent(cx)).detach();
         let shot_input = cx.new(|cx| crate::input::TextInput::new("What should change in this box?", cx).area().sends().bare().low());
         cx.subscribe(&shot_input, |this: &mut Shell, _, _: &crate::input::Submitted, cx| this.send_shot_note(cx)).detach();
+        // The field takes Escape before the shell does: the viewer's own order decides, so a typed
+        // comment asks first and an empty one closes its box.
+        cx.subscribe(&shot_input, |this: &mut Shell, _, nudge: &crate::input::Nudge, cx| {
+            if *nudge == crate::input::Nudge::Escape && this.lightbox.is_some() {
+                this.dismiss_lightbox(cx);
+            }
+        })
+        .detach();
         cx.subscribe(&answer_input, |this: &mut Shell, _, _: &crate::input::Submitted, cx| this.send_answer(cx)).detach();
         let task_search = cx.new(|cx| crate::input::TextInput::new("Search", cx).bare());
         cx.observe(&task_search, |_, _, cx| cx.notify()).detach();

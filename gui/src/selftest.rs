@@ -1254,6 +1254,35 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     let pressed = press_drawn(cx, "shot note discard").await;
     let gone = window.update(cx, |shell, _, cx| shell.lightbox.is_none() && shell.shot_input.read(cx).text().is_empty());
     check("the card's Discard comment drops the comment and closes the viewer", pressed && gone.unwrap_or(false));
+    // The common case: Escape with the cursor still in the comment's field, which takes the key
+    // before the shell. With text it asks and keeps the text; empty, it closes the box at once.
+    let note_in_field = |cx: &mut gpui::AsyncApp, text: &'static str| {
+        let _ = window.update(cx, |shell, _, cx| {
+            shell.open_lightbox(vec!["/x/after-login.png".into(), "/x/other.png".into()], 0, cx);
+            if let Some(view) = shell.lightbox.as_mut() {
+                view.about = Some((false, "atlas-api".into(), "x".into()));
+                view.noting = true;
+                view.mark = Some((10., 10., 40., 30.));
+            }
+            shell.shot_input.update(cx, |i, cx| i.set_text(text, cx));
+        });
+        send(cx, vec![]);
+        let _ = window.update(cx, |shell, window, cx| window.focus(&gpui::Focusable::focus_handle(shell.shot_input.read(cx), cx), cx));
+        send(cx, vec![]);
+        let focused = window.update(cx, |shell, window, cx| gpui::Focusable::focus_handle(shell.shot_input.read(cx), cx).is_focused(window));
+        key(cx, "escape");
+        focused.unwrap_or(false)
+    };
+    let focused = note_in_field(cx, "the chip is cut off");
+    let asked = window.update(cx, |shell, _, cx| {
+        shell.lightbox.as_ref().is_some_and(|v| v.asking == Some(false) && v.mark.is_some()) && shell.shot_input.read(cx).text() == "the chip is cut off"
+    });
+    check("escape in the comment's field over typed text asks and keeps the text", focused && asked.unwrap_or(false));
+    let _ = window.update(cx, |shell, _, cx| shell.discard_shot_note(cx));
+    let focused = note_in_field(cx, "");
+    let closed = window.update(cx, |shell, _, _| shell.lightbox.as_ref().is_some_and(|v| v.asking.is_none() && v.mark.is_none()));
+    check("escape in an empty comment's field closes its box at once", focused && closed.unwrap_or(false));
+    let _ = window.update(cx, |shell, _, cx| shell.close_lightbox(cx));
     let _ = window.update(cx, |shell, _, cx| shell.open_lightbox(vec!["/x/after-login.png".into(), "/x/other.png".into()], 0, cx));
     key(cx, "escape");
     check("escape closes the screenshot viewer", window.update(cx, |shell, _, _| shell.lightbox.is_none()).unwrap_or(false));
