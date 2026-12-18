@@ -1150,7 +1150,7 @@ pub fn render(shell: &Shell, r: &Review, w: &World, cx: &mut Context<Shell>) -> 
                                                     cx.notify();
                                                 }
                                             }));
-                                            d.child(crate::controls::placed(stay, "checkout stay"))
+                                            d.child(crate::controls::probe(stay, || "checkout stay"))
                                         }),
                                 )
                             },
