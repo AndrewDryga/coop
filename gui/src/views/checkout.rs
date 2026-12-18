@@ -1144,20 +1144,13 @@ pub fn render(shell: &Shell, r: &Review, w: &World, cx: &mut Context<Shell>) -> 
                                                 .on_click(cx.listener(|this, _, _, cx| this.leave_checkout(cx))),
                                         )
                                         .when(seconds.is_some(), |d| {
-                                            d.child(
-                                                action("checkout-stay")
-                                                    .px(px(theme::SPACE_6))
-                                                    .text_color(theme::muted())
-                                                    .text_size(px(theme::TEXT_BASE))
-                                                    .hover(|s| s.text_color(theme::text()))
-                                                    .child("Stay")
-                                                    .on_click(cx.listener(|this, _, _, cx| {
-                                                        if let Some(r) = &mut this.checkout {
-                                                            r.return_in = None;
-                                                            cx.notify();
-                                                        }
-                                                    })),
-                                            )
+                                            let stay = button("checkout-stay", "Stay", false).on_click(cx.listener(|this, _, _, cx| {
+                                                if let Some(r) = &mut this.checkout {
+                                                    r.return_in = None;
+                                                    cx.notify();
+                                                }
+                                            }));
+                                            d.child(crate::controls::placed(stay, "checkout stay"))
                                         }),
                                 )
                             },

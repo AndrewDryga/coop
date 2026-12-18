@@ -2452,6 +2452,17 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         stayed && shell.standalone_checkout().is_none()
     });
     check("a clean checkout counts only visible seconds before returning", returned.unwrap_or(false));
+    // Stay is a button beside the countdown, and pressing it stops the return.
+    let _ = window.update(cx, |shell, _, cx| shell.open_checkout("dispatch", cx));
+    let pressed = press_drawn(cx, "checkout stay").await;
+    let kept = window.update(cx, |shell, _, cx| {
+        for _ in 0..8 {
+            shell.tick_checkout_return(true, cx);
+        }
+        shell.standalone_checkout().is_some()
+    });
+    check("Stay beside the countdown keeps the clean checkout open", pressed && kept.unwrap_or(false));
+    let _ = window.update(cx, |shell, _, cx| shell.leave_checkout(cx));
     {
         let sha = window
             .update(cx, |shell, _, _| {
