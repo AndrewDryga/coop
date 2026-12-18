@@ -3927,17 +3927,13 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
         ],
         cx,
     );
-    // Keep startup controls above the transcript so following the agent never
-    // scrolls the breakdown away. A different fork has its own timing history.
-    let mut breakdown = None;
+    // The startup time beside the tabs, its steps in its hover card. A different fork has its
+    // own timing history.
     if shell.tab == Tab::Activity
         && let Some(thread) = thread
+        && let Some(line) = shell.startup_line(thread.key(), &thread.startup_breakdown())
     {
-        let timing = thread.startup_breakdown();
-        if let Some(toggle) = shell.startup_toggle(thread.key(), &timing, None, cx) {
-            bar = bar.child(div().flex_1()).child(toggle.flex_none());
-            breakdown = shell.startup_rows(thread.key(), &timing).map(|rows| div().flex_none().flex().justify_end().child(rows));
-        }
+        bar = bar.child(div().flex_1()).child(line.flex_none());
     }
     // A loop in the project's own checkout, whose uncommitted work can be what stops a merge.
     let looping = project.background_loop == Some(true) || w.runs.iter().any(|r| r.project == project.name && r.kind == RunKind::Loop);
@@ -4115,7 +4111,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                 .on_click(cx.listener(|this, _, _, cx| this.show_fork_edits(true, cx))),
         ]))
     });
-    div().flex_1().min_w_0().h_full().flex().flex_col().child(header).child(bar).children(breakdown).children(switch).child(body)
+    div().flex_1().min_w_0().h_full().flex().flex_col().child(header).child(bar).children(switch).child(body)
 }
 
 fn worktree_name<'a>(name: &'a str, repo: &str) -> &'a str {

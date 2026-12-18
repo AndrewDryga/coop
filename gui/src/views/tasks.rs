@@ -638,15 +638,15 @@ fn sections(
         })
     };
     let startup = shell.open_thread().map(|th| (th.key(), th.startup_breakdown()));
-    let right = |ix: usize, title: &str, cx: &mut Context<Shell>| match title {
+    let right = |title: &str| match title {
         "Subtasks" => count(),
-        "Conversation" => startup.as_ref().and_then(|(key, timing)| shell.startup_toggle(*key, timing, Some(ix), cx)),
+        "Conversation" => startup.as_ref().and_then(|(key, timing)| shell.startup_line(*key, timing)),
         _ => listed(title),
     };
     let pinned = |ix: usize, at_top: bool, cx: &mut Context<Shell>| {
         let (title, glyph) = titles[ix];
         let talk = title == "Conversation";
-        let right = right(ix, title, cx);
+        let right = right(title);
         section_title(ix, title, glyph, Some(at_top), false, right)
             .on_click(cx.listener(move |this, _, _, cx| this.jump_section(ix, talk && !at_top, cx)))
     };
@@ -671,7 +671,7 @@ fn sections(
                     this.thread_follow.set(dy <= 0.0 && at_end);
                 }))
                 .children(parts.into_iter().enumerate().map(|(ix, (title, glyph, body))| {
-                    let right = right(ix, title, cx);
+                    let right = right(title);
                     let bottom = if Some(ix) == talk_at && !said_at.is_empty() {
                         52.
                     } else if ix == last {
@@ -681,9 +681,6 @@ fn sections(
                     };
                     div()
                         .child(section_title(ix, title, glyph, None, ix == 0, right))
-                        .when(title == "Conversation", |d| {
-                            d.children(startup.as_ref().and_then(|(key, timing)| shell.startup_rows(*key, timing)))
-                        })
                         .child(div().px(px(theme::SPACE_20)).pb(px(bottom)).child(body))
                 }))
                 .when(n == 0, |d| d.child(empty_state("file", "No task description here", "")))

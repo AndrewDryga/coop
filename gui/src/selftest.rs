@@ -4416,6 +4416,37 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     if !(1..80).contains(&at_end.0) || !(1..80).contains(&at_start.0) {
         println!("      drew {at_end:?} at the end, {at_start:?} at the start");
     }
+    // A conversation's startup steps are the hover card of its "Startup" line, which Tab reaches
+    // too: every step with its time, and no list of them under the line.
+    let expected = window
+        .update(cx, |shell, _, cx| {
+            let thread = acp::Thread::shown(vec![acp::Item::You("Start".into())], acp::State::Starting);
+            #[cfg(feature = "shots")]
+            thread.show_startup(false);
+            let says = ui::startup_says(&thread.startup_breakdown());
+            shell.project_threads.insert("atlas-api".into(), thread);
+            shell.show_agent("atlas-api", cx);
+            says
+        })
+        .ok()
+        .flatten();
+    let line = drawn_box(any, cx, "startup line").await;
+    // A press puts the focus on the line; Tab away and back reaches it from the keyboard.
+    if let Some(at) = line.map(|b| b.center()) {
+        click(cx, f32::from(at.x), f32::from(at.y));
+    }
+    key(cx, "shift-tab");
+    let reached = tab_to(cx, "tab", "Detail");
+    let card = cx.update_window(any, |_, window, _| crate::controls::focused_why(window)).ok().flatten();
+    // The step under way still counts its time: the finished steps match to the hundredth.
+    let finished = |text: &str| text.lines().rev().skip(1).map(str::to_string).collect::<Vec<_>>();
+    let steps_shown = expected.as_ref().is_some_and(|e| e.lines().count() >= 4)
+        && card.as_ref().zip(expected.as_ref()).is_some_and(|(c, e)| c.0.lines().count() == e.lines().count() && finished(&c.0) == finished(e))
+        && card.as_ref().zip(line).is_some_and(|(c, l)| c.1 == l);
+    check("Tab on a conversation's Startup line shows every startup step with its time beside it", reached && steps_shown);
+    if !(reached && steps_shown) {
+        println!("      reached {reached}, card {card:?}, expected {expected:?}, line {line:?}");
+    }
     let _ = window.update(cx, |shell, _, _| {
         if let Some(t) = kept {
             shell.project_threads.insert("atlas-api".into(), t);

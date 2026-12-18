@@ -610,7 +610,6 @@ pub struct Shell {
     pub runtime_warning: Option<RuntimeIssue>,
     pub(crate) update_status: Option<crate::updater::Status>,
     idle_update: settings::Idle,
-    startup_details: Option<usize>,
     session_guard: Option<crate::diagnostics::Session>,
     contexts: HashMap<String, Arc<crate::brief::Cache>>,
     prepared: Option<(String, u64, u64, f64)>,
@@ -1961,7 +1960,6 @@ impl Shell {
             runtime_warning: None,
             update_status: cx.try_global::<crate::updater::Updater>().map(crate::updater::Updater::status),
             idle_update: settings::Idle::default(),
-            startup_details: None,
             session_guard: None,
             contexts: HashMap::new(),
             prepared: None,
@@ -7017,50 +7015,18 @@ impl Shell {
             }))
     }
 
-    pub fn startup_toggle(&self, key: usize, timing: &[(&str, f64)], section: Option<usize>, cx: &mut Context<Self>) -> Option<Div> {
-        if timing.is_empty() {
-            return None;
-        }
+    /// A conversation's "Startup · 8.3s": the steps and their times are its hover card, which Tab
+    /// reaches too. None before the first step has a time.
+    pub fn startup_line(&self, key: usize, timing: &[(&str, f64)]) -> Option<Div> {
+        let says = startup_says(timing)?;
         let total = timing.iter().map(|(_, t)| t).sum::<f64>();
-        let open = self.startup_details == Some(key);
-        Some(
-            div().child(
-                action(("startup-details", key))
-                    .flex()
-                    .items_center()
-                    .gap(px(theme::SPACE_6))
-                    .text_size(px(theme::TEXT_SM))
-                    .text_color(theme::muted())
-                    .hover(|s| s.text_color(theme::text()))
-                    .child(format!("Startup · {total:.1}s"))
-                    .child(icon(if open { "chevron-up" } else { "chevron-down" }, theme::ICON_SM, theme::muted()))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.startup_details = (!open).then_some(key);
-                        if !open && let Some(ix) = section {
-                            this.jump_section(ix, false, cx);
-                        }
-                        cx.notify();
-                    })),
-            ),
-        )
-    }
-
-    pub fn startup_rows(&self, key: usize, timing: &[(&'static str, f64)]) -> Option<gpui::Stateful<Div>> {
-        (self.startup_details == Some(key) && !timing.is_empty()).then(|| {
-            div().id(("startup-timings", key)).max_h(px(124.)).overflow_y_scroll().px(px(theme::PAGE_GUTTER)).pb(px(theme::SPACE_8)).children(
-                timing.iter().copied().map(|(name, secs)| {
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(theme::SPACE_12))
-                        .text_color(theme::muted())
-                        .text_size(px(theme::TEXT_SM))
-                        .child(div().w(px(210.)).clipped(name))
-                        .child(div().font_family(MONO).child(format!("{secs:.2}s")))
-                }),
-            )
-        })
+        let line = div()
+            .id(("startup-details", key))
+            .text_size(px(theme::TEXT_SM))
+            .text_color(theme::muted())
+            .hover(|s| s.text_color(theme::text()))
+            .child(format!("Startup · {total:.1}s"));
+        Some(div().child(probe(crate::controls::detailed(line, says), || "startup line")))
     }
 
     fn agent_panel(&self, w: &World, window: &mut Window, cx: &mut Context<Self>) -> Option<Div> {
@@ -7133,7 +7099,7 @@ impl Shell {
                                 .child(format!("Super Agent · {project}")),
                         )
                         .child(div().flex_1())
-                        .children(self.startup_toggle(thread.key(), &timing, None, cx))
+                        .children(self.startup_line(thread.key(), &timing))
                         .child(self.dock_toggle(cx))
                         .child(
                             icon_button("agent-fold", "chevron-down", "Folds the drawer. Its tab stays below.")
@@ -7143,7 +7109,6 @@ impl Shell {
                                 })),
                         ),
                 )
-                .children(self.startup_rows(thread.key(), &timing))
                 .child(
                     div()
                         .flex_1()
@@ -16258,6 +16223,22 @@ pub fn mono(text: impl Into<SharedString>) -> Div {
 /// Text whose digits keep one width.
 pub fn num(text: impl Into<SharedString>) -> Div {
     div().font_features(tnum()).whitespace_nowrap().child(text.into())
+}
+
+/// The startup steps of a conversation with their times, one line each, in the order they ran:
+/// the hover card of its "Startup" line. None before the first step has a time.
+pub fn startup_says(timing: &[(&str, f64)]) -> Option<String> {
+    (!timing.is_empty()).then(|| timing.iter().map(|(name, secs)| format!("{name} · {secs:.2}s")).collect::<Vec<_>>().join("\n"))
+}
+
+#[test]
+fn the_startup_card_lists_every_step_in_order_with_its_time() {
+    let timing = [("Checking the project", 0.45), ("Checking for abandoned boxes", 0.333), ("Starting box helpers", 1.82)];
+    assert_eq!(
+        startup_says(&timing).as_deref(),
+        Some("Checking the project · 0.45s\nChecking for abandoned boxes · 0.33s\nStarting box helpers · 1.82s")
+    );
+    assert_eq!(startup_says(&[]), None, "no line and no card before the first step has a time");
 }
 
 /// How long ago `at` was ("5m ago"), in tabular figures, with the exact time on hover. Every

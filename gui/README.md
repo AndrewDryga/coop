@@ -18,8 +18,8 @@ stops it. The arrows to the start, previous, next and newest message float at th
 conversation's lower right. Drag the small handle on the drawer's top edge to resize it.
 It always leaves the page 240 points: a shorter window draws it shorter, and a taller one
 gives back the height you chose.
-Click **Startup** in a task, the Super Agent drawer or **Review → Conversation** for
-the time spent on each step. **View logs** opens the startup terminal for that agent.
+Rest the pointer on **Startup · 8.3s** in a task, the Super Agent drawer or **Review →
+Conversation**, or reach it with Tab, for the time spent on each step. **View logs** opens the startup terminal for that agent.
 A fork has its own log even while the parent project is building. After 20 seconds on one
 step you can cancel the start. Coop keeps an unsent message with its attachments for editing
 or retry. If delivery was possible but unconfirmed, read the conversation before sending again.

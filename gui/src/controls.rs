@@ -461,30 +461,43 @@ pub fn disabled(base: Stateful<Div>, why: impl Into<SharedString>) -> Stateful<D
 
 /// `disabled`, with or without the Tab stop: a menu's rows that cannot be chosen are skipped
 /// by Tab, as a Mac menu skips them.
-fn reasoned(mut base: Stateful<Div>, why: impl Into<SharedString>, stop: bool) -> Stateful<Div> {
+fn reasoned(base: Stateful<Div>, why: impl Into<SharedString>, stop: bool) -> Stateful<Div> {
     let why = why.into();
-    let place = format!("{}\t{why}", base.interactivity().element_id.as_ref().map(|id| id.to_string()).unwrap_or_default());
-    let mut context = gpui::KeyContext::default();
-    context.add("Disabled");
-    context.set("why", why.clone());
-    context.set("place", place.clone());
     let base = base
         .when(stop, |d| d.tab_index(0).focus_visible(|s| s.shadow(focus_ring())))
-        .key_context(context)
         .text_color(theme::text_disabled())
-        .tooltip(tip(why))
+        .tooltip(tip(why.clone()))
         .tooltip_show_delay(WHY_DELAY);
-    placed(base, place)
+    shown_on_focus(base, "Disabled", why)
 }
 
-/// The reason of the control that cannot be pressed and has the keyboard, and where it was
-/// drawn: shown only while the keyboard moved the focus there.
+/// A control whose rarely needed detail, such as the startup steps and their times, is in its
+/// tooltip under the pointer, and beside it when Tab reaches it (`focused_why`): a hover card
+/// the keyboard reaches too. A line of `says` is a line of the card.
+pub fn detailed(base: Stateful<Div>, says: impl Into<SharedString>) -> Stateful<Div> {
+    let says = says.into();
+    let base = base.tab_index(0).focus_visible(|s| s.shadow(focus_ring())).tooltip(tip(says.clone()));
+    shown_on_focus(base, "Detail", says)
+}
+
+/// Names `says` and where `base` is drawn in its key context, for `focused_why`.
+fn shown_on_focus(mut base: Stateful<Div>, kind: &'static str, says: SharedString) -> Stateful<Div> {
+    let place = format!("{}\t{says}", base.interactivity().element_id.as_ref().map(|id| id.to_string()).unwrap_or_default());
+    let mut context = gpui::KeyContext::default();
+    context.add(kind);
+    context.set("why", says);
+    context.set("place", place.clone());
+    placed(base.key_context(context), place)
+}
+
+/// The reason of the control that cannot be pressed and has the keyboard, or the detail of a
+/// `detailed` one, and where it was drawn: shown only while the keyboard moved the focus there.
 pub fn focused_why(window: &gpui::Window) -> Option<(SharedString, gpui::Bounds<gpui::Pixels>)> {
     if !window.last_input_was_keyboard() {
         return None;
     }
     let stack = window.context_stack();
-    let context = stack.last().filter(|c| c.contains("Disabled"))?;
+    let context = stack.last().filter(|c| c.contains("Disabled") || c.contains("Detail"))?;
     let at = PLACES.with_borrow(|m| m.get(context.get("place")?.as_ref()).map(|(bounds, _)| *bounds))?;
     Some((context.get("why")?.clone(), at))
 }
