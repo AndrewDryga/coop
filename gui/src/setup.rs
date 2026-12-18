@@ -220,7 +220,7 @@ impl Purpose {
             Purpose::Check => "A check that runs before each commit".into(),
             Purpose::Tasks => "Task folder".into(),
             Purpose::Sandbox => "The sandbox's tools".into(),
-            Purpose::Settings => "Coop's settings for this project".into(),
+            Purpose::Settings => "co:op's settings for this project".into(),
         }
     }
 
@@ -231,7 +231,7 @@ impl Purpose {
             Purpose::Check => "Checks the changes before each commit is made.",
             Purpose::Tasks => "Where the tasks agents work on are kept, one folder each.",
             Purpose::Sandbox => "The languages and tools the sandbox installs for this project.",
-            Purpose::Settings => "How Coop runs agents here, and the files Git leaves out.",
+            Purpose::Settings => "How co:op runs agents here, and the files Git leaves out.",
         }
     }
 
@@ -279,9 +279,9 @@ impl Plan {
     pub fn summary(&self) -> String {
         let named: Vec<String> = self.groups().iter().map(|(p, _)| p.named().to_string()).collect();
         if named.is_empty() {
-            return "Coop changes no file in this project.".into();
+            return "co:op changes no file in this project.".into();
         }
-        format!("Coop adds {}. Your other files stay as they are.", list(&named))
+        format!("co:op adds {}. Your other files stay as they are.", list(&named))
     }
 
     /// The files the plan creates or changes, without the folders that hold them.
@@ -478,7 +478,7 @@ fn failure(v: &Value, stderr: &str) -> String {
         }
         return out;
     }
-    let last = stderr.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("Coop did not answer").trim();
+    let last = stderr.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("co:op did not answer").trim();
     last.trim_start_matches('✗').trim().to_string()
 }
 
@@ -513,20 +513,20 @@ pub fn plan(dir: &str, choices: &Choices) -> Result<Plan, String> {
     let mut args = vec!["--plan".to_string(), "--json".into()];
     args.extend(choices.args());
     let (v, _) = init_json(dir, &args)?;
-    parse_plan(&v).ok_or_else(|| "Coop printed a plan this app cannot read. Update the app.".to_string())
+    parse_plan(&v).ok_or_else(|| "co:op printed a plan this app cannot read. Update the app.".to_string())
 }
 
 /// Whether Git, the container runtime and the image are ready.
 pub fn check(dir: &str) -> Result<Check, String> {
     let (v, _) = init_json(dir, &["--check".to_string(), "--json".into()])?;
-    parse_check(&v).ok_or_else(|| "Coop printed a check this app cannot read. Update the app.".to_string())
+    parse_check(&v).ok_or_else(|| "co:op printed a check this app cannot read. Update the app.".to_string())
 }
 
 /// Runs each detected language's version command in the project's box, with no network. Coop
 /// builds no image and changes no project file for it.
 pub fn check_tools(dir: &str) -> Result<ToolCheck, String> {
     let (v, _) = init_json(dir, &["--check-tools".to_string(), "--json".into()])?;
-    parse_tool_check(&v).ok_or_else(|| "Coop printed a tool check this app cannot read. Update the app.".to_string())
+    parse_tool_check(&v).ok_or_else(|| "co:op printed a tool check this app cannot read. Update the app.".to_string())
 }
 
 pub enum Committed {
@@ -544,7 +544,7 @@ pub fn commit(dir: &str, digest: &str) -> Result<Committed, String> {
         return Ok(Committed::Stale);
     }
     if v["committed"].as_bool() != Some(true) {
-        return Err("Coop did not commit the setup files and gave no reason.".into());
+        return Err("co:op did not commit the setup files and gave no reason.".into());
     }
     Ok(Committed::Done(strings(&v["paths"]).len()))
 }
@@ -565,7 +565,7 @@ fn commit_tool_versions_with(coop: &std::path::Path, dir: &str, digest: &str) ->
         return Ok(Committed::Stale);
     }
     if v["committed"].as_bool() != Some(true) || strings(&v["paths"]) != [".tool-versions"] {
-        return Err("Coop did not commit .tool-versions and gave no reason.".into());
+        return Err("co:op did not commit .tool-versions and gave no reason.".into());
     }
     Ok(Committed::Done(1))
 }
@@ -591,10 +591,10 @@ pub fn apply(dir: &str, digest: &str, choices: &Choices, commit_changes: bool) -
     if v["stale"].as_bool() == Some(true) {
         return parse_plan(&v["plan"])
             .map(|p| Applied::Stale(Box::new(p)))
-            .ok_or_else(|| "The project changed, and Coop printed no new plan.".to_string());
+            .ok_or_else(|| "The project changed, and co:op printed no new plan.".to_string());
     }
     if v["applied"].as_bool() != Some(true) {
-        return Err("Coop did not set the project up and gave no reason.".into());
+        return Err("co:op did not set the project up and gave no reason.".into());
     }
     let differs = strings(&v["differences"]);
     if !differs.is_empty() {
@@ -835,7 +835,7 @@ pub fn found(plan: &Plan) -> String {
         [one] => format!("{} project", article(&stack_name(one))),
         many => format!("a project with {}", list(&many.iter().map(|s| stack_name(s)).collect::<Vec<_>>())),
     };
-    let mut said = format!("Coop found {stack}");
+    let mut said = format!("co:op found {stack}");
     if !plan.subprojects.is_empty() {
         said.push_str(&format!(" with {} subproject{}", plan.subprojects.len(), if plan.subprojects.len() == 1 { "" } else { "s" }));
     }
@@ -934,7 +934,7 @@ const SETUP_GUIDE: &str = include_str!("../../skills/coop/references/setup.md");
 fn setup_prompt(dir: &str, executable: &str, choices: &Choices) -> String {
     let project = Value::String(dir.to_string());
     let mut prompt = format!(
-        "Use the guide below to prepare my project for Coop. Stop at the proposal for my review.\nProject folder (JSON string)\n{project}\n\n"
+        "Use the guide below to prepare my project for co:op. Stop at the proposal for my review.\nProject folder (JSON string)\n{project}\n\n"
     );
     let cli = shell_quote(executable);
     let options = choices.args();
@@ -986,9 +986,9 @@ mod tests {
             "detected": {"stacks": ["go", "rust"], "tool_versions": true, "subprojects": ["web"]},
             "choices": {"agents": {"available": ["claude", "codex"], "selected": ["claude"]}, "services": {"available": ["postgres", "redis"], "selected": []}},
             "questions": [
-                {"id": "tools", "headline": "Agents cannot build Go", "detail": "Coop can add `golang 1.27.0`.", "option": "--pin-tools"}
+                {"id": "tools", "headline": "Agents cannot build Go", "detail": "Coop can add `golang 1.27.0`.", "option": "--pin-tools"} // name: coop's own words in its JSON
             ],
-            "notices": [{"headline": "Coop kept your AGENTS.md", "reason": "It already existed.", "action": "Move it aside."}],
+            "notices": [{"headline": "Coop kept your AGENTS.md", "reason": "It already existed.", "action": "Move it aside."}], // name: coop's own words in its JSON
             "changes": [
                 {"path": ".agent", "action": "create", "kind": "folder"},
                 {"path": ".gitignore", "action": "change", "kind": "file", "mode": "0644", "before": "bin/\n", "after": "bin/\n\n# coop\n.agent/tasks/\n"},
@@ -1037,12 +1037,12 @@ mod tests {
         let mut plan = parse_plan(&sample()).unwrap();
         let groups: Vec<(Purpose, usize)> = plan.groups().iter().map(|(p, f)| (*p, f.len())).collect();
         assert_eq!(groups, [(Purpose::Instructions, 2), (Purpose::Settings, 1)], "in a fixed order, with no empty group");
-        assert_eq!(plan.summary(), "Coop adds instructions for your agents and its own settings. Your other files stay as they are.");
+        assert_eq!(plan.summary(), "co:op adds instructions for your agents and its own settings. Your other files stay as they are.");
         plan.agents = vec!["claude".into()];
         assert_eq!(Purpose::Instructions.title(plan.agents.len()), "Instructions and skills for 1 agent");
         assert_eq!(Purpose::Instructions.title(4), "Instructions and skills for 4 agents");
         plan.changes.clear();
-        assert_eq!(plan.summary(), "Coop changes no file in this project.");
+        assert_eq!(plan.summary(), "co:op changes no file in this project.");
     }
 
     #[test]
@@ -1067,10 +1067,10 @@ mod tests {
         assert_eq!((plan.root.as_str(), plan.ready, plan.initialized, plan.digest.as_str()), ("/work/atlas", true, false, "abc"));
         assert_eq!(plan.files().map(|c| c.path.as_str()).collect::<Vec<_>>(), [".gitignore", "CLAUDE.md", "AGENTS.md"]);
         assert!(plan.changes[1].changes && !plan.changes[3].changes);
-        assert_eq!(plan.notices, [("Coop kept your AGENTS.md".to_string(), "It already existed. Move it aside.".to_string())]);
+        assert_eq!(plan.notices, [("Coop kept your AGENTS.md".to_string(), "It already existed. Move it aside.".to_string())]); // name: coop's own words
         assert_eq!(plan.effects, [Effect { kind: "git_config".into(), detail: "Set core.hooksPath".into() }]);
-        assert_eq!(plan.tools_question, Some(("Agents cannot build Go".to_string(), "Coop can add golang 1.27.0.".to_string())));
-        assert_eq!(found(&plan), "Coop found a project with Go and Rust with 1 subproject.");
+        assert_eq!(plan.tools_question, Some(("Agents cannot build Go".to_string(), "Coop can add golang 1.27.0.".to_string()))); // name: coop's own words
+        assert_eq!(found(&plan), "co:op found a project with Go and Rust with 1 subproject.");
         assert!(!plan.done());
         // A project set up before is set up whatever a newer Coop would still add to it.
         let mut again = plan.clone();
@@ -1276,12 +1276,12 @@ mod tests {
             pin_tools: true,
             add_instructions: true,
         };
-        let prompt = setup_prompt(dir, "/Apps/Pat's Coop/coop", &choices);
+        let prompt = setup_prompt(dir, "/Apps/Pat's Coop/coop", &choices); // name: a folder path
         let folder: String = serde_json::from_str(prompt.lines().nth(2).unwrap()).unwrap();
         assert_eq!(folder, dir);
         let commands =
             |text: &str| text.split("```sh\n").skip(1).map(|block| block.split_once("\n```").unwrap().0.to_string()).collect::<Vec<_>>();
-        let executable = r"'/Apps/Pat'\''s Coop/coop'";
+        let executable = r"'/Apps/Pat'\''s Coop/coop'"; // name: a folder path
         let options = choices.args().join(" ");
         assert_eq!(
             commands(&prompt),

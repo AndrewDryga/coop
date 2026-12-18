@@ -703,7 +703,7 @@ mod tests {
     ];
 
     /// Each line of `source` with a string that starts a sentence about the tool with lower-case
-    /// "coop <verb>", as "line: text". The app's own messages write Coop. Left alone: a comment line,
+    /// "coop <verb>", as "line: text". The app's own messages write co:op. Left alone: a comment line,
     /// and a line that says `// name:` and why (a quoted command, coop's own words).
     fn lower_case_tool_sentences(source: &str) -> Vec<String> {
         let starts_sentence = |line: &str, at: usize| line[..at].ends_with('"') || line[..at].ends_with(". ");
@@ -724,14 +724,100 @@ mod tests {
             .collect()
     }
 
+    /// Each string literal in `source` as (first line, last line, text as written), lines from 0.
+    /// Comments, char literals and lifetimes are skipped.
+    fn literals(source: &str) -> Vec<(usize, usize, &str)> {
+        let b = source.as_bytes();
+        let (mut out, mut i, mut line) = (Vec::new(), 0, 0);
+        let mut close = |from: usize, open: usize, end: usize, line: &mut usize| {
+            let last = *line + source[from..end].matches('\n').count();
+            out.push((*line, last, &source[open..end]));
+            *line = last;
+        };
+        while i < b.len() {
+            let word_before = i > 0 && (b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'_');
+            match b[i] {
+                b'\n' => (line, i) = (line + 1, i + 1),
+                b'/' if b.get(i + 1) == Some(&b'/') => i += source[i..].find('\n').unwrap_or(b.len() - i),
+                b'/' if b.get(i + 1) == Some(&b'*') => {
+                    let end = i + source[i..].find("*/").map_or(b.len() - i, |e| e + 2);
+                    line += source[i..end].matches('\n').count();
+                    i = end;
+                }
+                b'\'' => {
+                    let rest = &source[i + 1..];
+                    let char_len = if rest.starts_with('\\') { rest[2..].find('\'').map(|e| e + 3) } else {
+                        rest.chars().next().filter(|c| rest[c.len_utf8()..].starts_with('\'')).map(|c| c.len_utf8() + 1)
+                    };
+                    i += 1 + char_len.unwrap_or(0);
+                }
+                b'r' if !word_before && matches!(b.get(i + 1), Some(b'"' | b'#')) => {
+                    let hashes = b[i + 1..].iter().take_while(|&&c| c == b'#').count();
+                    if b.get(i + 1 + hashes) != Some(&b'"') {
+                        i += 1;
+                        continue;
+                    }
+                    let (open, end_mark) = (i + 2 + hashes, format!("\"{}", "#".repeat(hashes)));
+                    let end = open + source[open..].find(&end_mark).unwrap();
+                    close(i, open, end, &mut line);
+                    i = end + end_mark.len();
+                }
+                b'"' => {
+                    let mut j = i + 1;
+                    while b[j] != b'"' {
+                        j += if b[j] == b'\\' { 2 } else { 1 };
+                    }
+                    close(i, i + 1, j, &mut line);
+                    i = j + 1;
+                }
+                _ => i += 1,
+            }
+        }
+        out
+    }
+
+    /// Each string literal of `source` that writes the name as "Coop", as "line: text". The app
+    /// writes co:op, also at the start of a sentence. Left alone: the `Coop-Task:` trailer, and a
+    /// literal whose last line, or the line above its first, says `// name:` and why (coop's own
+    /// words, the commit subject coop writes, a path).
+    fn capital_names(source: &str) -> Vec<String> {
+        let lines: Vec<&str> = source.lines().collect();
+        let said = |n: usize| lines.get(n).is_some_and(|l| l.contains("// name:"));
+        literals(source)
+            .into_iter()
+            .filter(|&(first, last, text)| {
+                text.match_indices("Coop").any(|(at, _)| { // name: the word the test looks for
+                    let before = text[..at].chars().rev().take(2).collect::<Vec<_>>();
+                    let escape = before.len() == 2 && before[1] == '\\';
+                    let joined = before.first().is_some_and(|c| c.is_alphanumeric() || *c == '_') && !escape;
+                    let after = text[at + 4..].chars().next();
+                    !joined && !after.is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '-')
+                }) && !said(last)
+                    && !(first > 0 && said(first - 1))
+            })
+            .map(|(first, _, _)| format!("{}: {}", first + 1, lines[first].trim()))
+            .collect()
+    }
+
     #[test]
-    fn the_apps_sentences_write_coop_with_a_capital() {
+    fn the_apps_sentences_write_co_op_in_lower_case() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let mut files = Vec::new();
         sources(&root, &root, &mut files);
-        let wrong: Vec<String> =
-            files.iter().flat_map(|(name, source)| lower_case_tool_sentences(source).into_iter().map(move |w| format!("{name}:{w}"))).collect();
-        assert!(wrong.is_empty(), "the app's messages write Coop; a command stays `coop up`:\n{}", wrong.join("\n"));
+        let wrong: Vec<String> = files
+            .iter()
+            .flat_map(|(name, source)| {
+                lower_case_tool_sentences(source).into_iter().chain(capital_names(source)).map(move |w| format!("{name}:{w}"))
+            })
+            .collect();
+        assert!(wrong.is_empty(), "the app's sentences write co:op, never Coop; a command stays `coop up`:\n{}", wrong.join("\n")); // name: the test's message
+    }
+
+    #[test]
+    fn capital_names_are_found_and_kept_ones_pass() {
+        // name: the sample below writes the name on purpose
+        let source = "warn(\"Coop saved nothing.\")\nsay(\"Done.\\nCoop is idle\")\n\"Coop-Task: x\"\nlet c = 'C'; // Coop\nlet s = \"a \\\n  Coop b\";\n\"Set up Coop\" // name: the commit subject\nItem::Coop(x)\n\"co:op is\"";
+        assert_eq!(capital_names(source), ["1: warn(\"Coop saved nothing.\")", "2: say(\"Done.\\nCoop is idle\")", "5: let s = \"a \\"]); // name: the sample's expected lines
     }
 
     #[test]

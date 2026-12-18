@@ -44,7 +44,7 @@ impl Change {
         match (self.selectable(), &self.unsafe_name) {
             (true, _) => None,
             // Two short lines: a diff area's note row does not wrap.
-            (false, Some(_)) => Some("Read only: its name holds characters Coop cannot pass to Git safely.\nRename the file and try again."),
+            (false, Some(_)) => Some("Read only: its name holds characters co:op cannot pass to Git safely.\nRename the file and try again."),
             (false, None) => Some("Read only. This file is large, conflicted, or not a regular file."),
         }
     }

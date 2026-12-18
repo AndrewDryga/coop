@@ -64,7 +64,7 @@ const REFUSED: &str = "Services were not started";
 /// What the panel says after that refusal, in the app's words. The console that ran the start also
 /// carries the dev server's output, which the project controls, so no line of it is shown here.
 pub const NOT_STARTED: &str = "Not started";
-pub const REFUSED_DETAIL: &str = "What would start changed after you answered, so Coop refused it. Review it again. Coop's own words are in the console.";
+pub const REFUSED_DETAIL: &str = "What would start changed after you answered, so co:op refused it. Review it again. co:op's own words are in the console.";
 /// The heading of coop's refusal of `coop up --serve --watch --json` while the network rules wait
 /// for approval (`prepareServe` in internal/cli/up_serve.go). Its next lines name a terminal command,
 /// so the panel says it in the app's words (`ACCESS_TITLE`, `ACCESS_DETAIL`) and keeps none of them.
@@ -146,7 +146,7 @@ impl Session {
                         shared.refuse_for_access();
                         return;
                     }
-                    Err(if lines.is_empty() { vec!["Coop could not review the services.".into()] } else { lines })
+                    Err(if lines.is_empty() { vec!["co:op could not review the services.".into()] } else { lines })
                 }
                 Err(err) => Err(vec![format!("Could not run coop: {err}")]),
             };
@@ -338,7 +338,7 @@ impl Session {
                 Ok((false, stdout, stderr)) => {
                     state.after = failure(&stdout, &stderr);
                     if state.after.is_empty() {
-                        state.after = vec!["The services did not start, and Coop said nothing.".into()];
+                        state.after = vec!["The services did not start, and co:op said nothing.".into()];
                     }
                     state.done = Some(false);
                 }
@@ -680,9 +680,9 @@ fn parts(doc: &Value) -> Vec<Part> {
             ' ',
             0,
             match (flag(serve, "services"), text(serve, "egress").as_str()) {
-                (true, _) => "Coop starts the project's services first.".into(),
+                (true, _) => "co:op starts the project's services first.".into(),
                 (false, "offline") => "No services start, because the project is offline.".into(),
-                (false, _) => "Coop does not start the services: the box starts the ones its approved rules name.".into(),
+                (false, _) => "co:op does not start the services: the box starts the ones its approved rules name.".into(),
             },
         ));
         parts.push(Part { title: "Dev server".into(), legend: String::new(), rows });
@@ -1262,7 +1262,7 @@ mod tests {
             [
                 "Runs once: a change to its files does not restart it.",
                 "The project's network is filtered: its boxes reach only the hosts its rules allow.",
-                "Coop does not start the services: the box starts the ones its approved rules name.",
+                "co:op does not start the services: the box starts the ones its approved rules name.",
             ]
         );
         doc["serve"] = json!({"command": "make dev", "watch": true, "egress": "open", "services": true});
@@ -1273,7 +1273,7 @@ mod tests {
                 "make dev",
                 "Runs again when its files change, and after it stops.",
                 "The project's network is open: its boxes reach any host.",
-                "Coop starts the project's services first.",
+                "co:op starts the project's services first.",
             ]
         );
         doc["serve"]["egress"] = "offline".into();

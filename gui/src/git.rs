@@ -789,7 +789,7 @@ pub const LOCAL_REMOTE: &str = "The app reaches a remote only over https, ssh or
 const CLONE: &str = "https:ssh";
 
 /// Why the app does not clone an address, for the notice under its field.
-pub const CLONE_ONLY: &str = "Coop copies a repository only from an https or ssh address, such as https://host/team/app.git or git@host:team/app.git.";
+pub const CLONE_ONLY: &str = "co:op copies a repository only from an https or ssh address, such as https://host/team/app.git or git@host:team/app.git.";
 
 /// The address a clone may use, or why not. Only `https://`, `ssh://` and the `user@host:path`
 /// form pass. Nothing that starts with `-` passes, so it is never read as an option, and no

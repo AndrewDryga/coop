@@ -306,7 +306,7 @@ pub(super) fn hunk(
             if enabled {
                 d.tooltip(tip(format!(
                     "{}\n{range}",
-                    if staged { "Unstage this hunk from the Coop commit" } else { "Stage this hunk for the Coop commit" }
+                    if staged { "Unstage this hunk from the co:op commit" } else { "Stage this hunk for the co:op commit" }
                 )))
             } else {
                 disabled(d, stage_why(true, r.loading))

@@ -15,7 +15,7 @@ define it where a page first uses it, and use it the same way after that.
 
 | Use | Not |
 |---|---|
-| co:op (prose), Coop (CLI output and quoted messages) | Co:op, COOP |
+| co:op (in every sentence, also at the start of one; a quoted CLI message stays as the CLI printed it) | Coop, Co:op, COOP |
 | the box | the sandbox container, the VM |
 | target, written `<agent>[:<model>][/<effort>][+fast][@<account>]` | spec, selector, agent string, `provider[:model]` |
 | account (the sign-in you label `work` or `personal`) | profile |
@@ -60,15 +60,21 @@ client image) and four notations for a target.
 - Another tool's own term stays: Docker's "named volume", a Git worktree, an AppArmor or Seatbelt
   profile, an evaluation's runtime profile, a JSON field or config key such as `signoff`.
 - A new term goes into this table in the same commit that introduces it.
-- The desktop app (`gui/`): its status, error, notice, tooltip and empty-state sentences are the
-  tool's messages and write Coop, at the start of a sentence and inside it ("Coop saved nothing.").
-  The menu bar, the window title, the About sheet and the update offer name the product: co:op.
-  A command or a file name stays lower case in its exact form (`coop up`), and text from coop's
-  own output is never changed. The gui test `the_apps_sentences_write_coop_with_a_capital` fails on
-  a string that starts a sentence with lower-case "coop <verb>"; a line opts out with `// name:` and
-  why.
+- The desktop app (`gui/`): the menu bar, the window title, the About sheet and every sentence the
+  app writes (status, error, notice, tooltip, empty state, prompts it writes for agents) name the
+  tool co:op, all lower case, also at the start of a sentence ("co:op saved nothing."). A command
+  or a file name stays in its exact form (`coop up`), and text from coop's own output (its notices,
+  the commit subject "Set up Coop") is never changed. The gui test
+  `the_apps_sentences_write_co_op_in_lower_case` fails on "Coop" in a string literal and on a
+  sentence that starts with lower-case "coop <verb>"; a line opts out with `// name:` and why.
 
 ## Changelog
+- 2026-12-18 — the owner's correction: the app writes co:op, never Coop (task
+  2026-12-18-write-the-app-s-name-the-same-way-in-every-sente, reopened). Swept the string
+  literals in `gui/src`: 228 "Coop" became "co:op" (sentences, tests and self-test checks that pin
+  them, the task title the app files); 17 stay with a `// name:` reason (coop's own notices and
+  JSON in fixtures, the commit subject "Set up Coop", a folder path, the Git author name). The gui
+  test now also fails on "Coop".
 - 2026-12-18 — added the desktop app's spelling (task
   2026-12-18-write-the-app-s-name-the-same-way-in-every-sente). Swept the string literals in
   `gui/src`: about 113 already wrote "Coop"; 58 lines with a lower-case sentence about the tool now

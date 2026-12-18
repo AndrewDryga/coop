@@ -2041,7 +2041,7 @@ impl Shell {
         let waiting: usize = self.queues.lines().map(|(_, line)| line.items.len()).sum();
         let detail = format!("{containers} running containers · {waiting} queued messages held for review");
         crate::diagnostics::note("", "Recovered window", 0., &detail);
-        self.say(format!("Coop reopened · {detail}"), cx);
+        self.say(format!("co:op reopened · {detail}"), cx);
     }
 
     /// Active charts and conversations use their own animation rates.
@@ -2421,7 +2421,7 @@ impl Shell {
             let Some(dir) = self.project_path(project) else { return };
             let commands = stop_commands(None, &ids, kill);
             if commands.is_empty() {
-                return self.warn("Coop does not list this box, so it cannot be stopped from here.", cx);
+                return self.warn("co:op does not list this box, so it cannot be stopped from here.", cx);
             }
             let n = commands.len();
             let done = match (kill, n) {
@@ -5109,7 +5109,7 @@ impl Shell {
                 }
                 Some(out) => {
                     let all = format!("{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-                    let said = command_failure(&out.stdout, &out.stderr).map(|l| plain_line(&l)).unwrap_or_else(|| "Coop could not delete the fork.".into());
+                    let said = command_failure(&out.stdout, &out.stderr).map(|l| plain_line(&l)).unwrap_or_else(|| "co:op could not delete the fork.".into());
                     this.say_failed("Discard fork", said, &at, &all, cx);
                 }
                 None => this.warn("Could not run coop.", cx),
@@ -5397,7 +5397,7 @@ impl Shell {
                 None => crate::acp::Item::You(text),
             });
             thread.push(crate::acp::Item::Tool("Read task.md".into()));
-            thread.push(crate::acp::Item::Agent("Simulated: an agent in a Coop box would read the task and answer here. It can change the task's text while you watch it above.".into()));
+            thread.push(crate::acp::Item::Agent("Simulated: an agent in a co:op box would read the task and answer here. It can change the task's text while you watch it above.".into()));
         } else if let Some((fork, thread)) = self.fork_talk(project, id, &key, cx) {
             let Some(thread) = thread else { return false };
             let _ = fork;
@@ -6663,7 +6663,7 @@ impl Shell {
         if self.mode == Mode::Demo {
             thread.push(crate::acp::Item::You(text));
             thread.push(crate::acp::Item::Agent(
-                "Simulated: an agent in a Coop box would answer here, and could file tasks for the loop.".into(),
+                "Simulated: an agent in a co:op box would answer here, and could file tasks for the loop.".into(),
             ));
             return true;
         }
@@ -8187,7 +8187,7 @@ impl Shell {
                     Some(out) if out.status.code() == Some(REOPEN_SEVERAL_COMMITS) => {
                         this.offers_taken.remove(&key);
                         this.followups.insert(key, followup);
-                        this.say("Coop cannot reopen this task. A follow-up task can carry your feedback.", cx);
+                        this.say("co:op cannot reopen this task. A follow-up task can carry your feedback.", cx);
                     }
                     Some(out) => {
                         this.offers_taken.remove(&key);
@@ -8253,7 +8253,7 @@ impl Shell {
                     (None, Some(out)) => {
                         let said = command_failure(&out.stdout, &out.stderr)
                             .map(|l| plain_line(&l))
-                            .unwrap_or_else(|| "Coop did not add the task.".into());
+                            .unwrap_or_else(|| "co:op did not add the task.".into());
                         let all = format!("{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
                         this.say_failed("Create task", said, &at, &all, cx);
                     }
@@ -8302,7 +8302,7 @@ impl Shell {
                         this.checks_asked.remove(&project);
                         let said = command_failure(&out.stdout, &out.stderr)
                             .map(|l| plain_line(&l))
-                            .unwrap_or_else(|| "Coop did not add the task.".into());
+                            .unwrap_or_else(|| "co:op did not add the task.".into());
                         let all = format!("{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
                         this.say_failed("Ask for checks", said, &at, &all, cx);
                     }
@@ -8856,7 +8856,7 @@ impl Shell {
                         let said = String::from_utf8_lossy(if out.stderr.is_empty() { &out.stdout } else { &out.stderr })
                             .lines()
                             .next()
-                            .unwrap_or("Coop refused the answer")
+                            .unwrap_or("co:op refused the answer")
                             .to_string();
                         // Drawn over the answer, which stays to be sent again.
                         this.answer_refused = Some((key, said));
@@ -9957,7 +9957,7 @@ impl Shell {
                         this.say(format!("Fork {name}'s loop started on {about}"), cx);
                     }
                     // coop says why: the fork runs, its branch changed since its review, its task is blocked.
-                    Ok(out) => this.warn(command_failure(&out.stdout, &out.stderr).map(|why| plain_line(&why)).unwrap_or_else(|| "Coop did not start the rework".into()), cx),
+                    Ok(out) => this.warn(command_failure(&out.stdout, &out.stderr).map(|why| plain_line(&why)).unwrap_or_else(|| "co:op did not start the rework".into()), cx),
                     Err(err) => this.warn(format!("Could not run coop: {err}"), cx),
                 }
             });
@@ -10271,7 +10271,7 @@ impl Shell {
                                 let said = String::from_utf8_lossy(if out.stderr.is_empty() { &out.stdout } else { &out.stderr })
                                     .lines()
                                     .find(|l| !l.trim().is_empty())
-                                    .unwrap_or("Coop did not add the task")
+                                    .unwrap_or("co:op did not add the task")
                                     .trim()
                                     .to_string();
                                 this.warn(said, cx);
@@ -10727,11 +10727,11 @@ impl Shell {
                     self.warn("Merge paused. Review local changes in Checks.", cx);
                 }
             }
-            (OpKind::Merge, _) => self.warn("Coop did not merge it. The output says why.", cx),
+            (OpKind::Merge, _) => self.warn("co:op did not merge it. The output says why.", cx),
             (OpKind::Sign, 0) => self.say("Signed.", cx),
             (OpKind::Sign, _) => {
                 self.op_console(&op, cx);
-                self.warn("Coop could not sign. The output says why.", cx);
+                self.warn("co:op could not sign. The output says why.", cx);
             }
             (OpKind::Push, 0) => {
                 self.just_merged = self.just_merged.take().filter(|(p, _)| !op.projects.contains(p));
@@ -12294,7 +12294,7 @@ impl Shell {
                             .lines()
                             .map(plain_line)
                             .find(|l| !l.is_empty())
-                            .unwrap_or_else(|| "Coop could not add the task".into()));
+                            .unwrap_or_else(|| "co:op could not add the task".into()));
                     }
                     let made = serde_json::from_slice::<serde_json::Value>(&out.stdout).ok();
                     let id = made.as_ref().and_then(|v| v["id"].as_str().map(String::from));
@@ -12513,7 +12513,7 @@ impl Shell {
                         .lines()
                         .map(plain_line)
                         .find(|l| !l.is_empty())
-                        .unwrap_or_else(|| "Coop could not edit the task".into()))
+                        .unwrap_or_else(|| "co:op could not edit the task".into()))
                 })
                 .await
                 .err();
@@ -12705,7 +12705,7 @@ impl Shell {
         let done = if tasks.len() == 1 { format!("Deleted \"{short}\"") } else { format!("Deleted {} tasks", tasks.len()) };
         if self.mode == Mode::Demo {
             let what = if tasks.len() == 1 { format!("\"{title}\"") } else { format!("{} tasks", tasks.len()) };
-            return self.say(format!("Simulated data. On this Mac Coop would delete {what}."), cx);
+            return self.say(format!("Simulated data. On this Mac co:op would delete {what}."), cx);
         }
         if self.task.as_ref().is_some_and(|(p, t)| tasks.iter().any(|(project, id, _)| p == project && t == id)) {
             self.close_task(cx);
@@ -16644,15 +16644,15 @@ pub fn need_row_in(
         NeedRoute::Task(_) => "Opens the task. You answer it there.".to_string(),
         NeedRoute::Fork(_) => "Opens the fork on the Review page.".to_string(),
         NeedRoute::Branch => "Opens the branch on the Review page, where you sign and push.".to_string(),
-        NeedRoute::Folder if n.kind == NeedKind::Files => "Shows the project's folder in Finder. Coop does not create the file.".to_string(),
+        NeedRoute::Folder if n.kind == NeedKind::Files => "Shows the project's folder in Finder. co:op does not create the file.".to_string(),
         NeedRoute::Folder => "Shows the project folder containing the refused build files.".into(),
         NeedRoute::ShowBuild => "Show the running build in the terminal.".into(),
         NeedRoute::Build if n.argv == ["coop", "build", "--approved-only"] => "Rebuild the previously approved files.".into(),
         NeedRoute::Build => "Approve these build inputs and build with ordinary networking.".into(),
-        NeedRoute::Approval if n.action == "Add rules" => "Opens the rules Coop adds for the services, to approve.".to_string(),
+        NeedRoute::Approval if n.action == "Add rules" => "Opens the rules co:op adds for the services, to approve.".to_string(),
         NeedRoute::Approval => "Opens the request, with what it adds and removes.".to_string(),
         NeedRoute::SignIn(target) => format!("Opens the sign-in for {target} in the panel below."),
-        NeedRoute::Storage => "Opens this Mac's storage settings, which show what fills the disk. Coop deletes nothing.".to_string(),
+        NeedRoute::Storage => "Opens this Mac's storage settings, which show what fills the disk. co:op deletes nothing.".to_string(),
         NeedRoute::Page(Page::Accounts) => "Opens the Accounts page, where you choose the agent to sign in to.".to_string(),
         NeedRoute::Page(page) => format!("Opens the {} page.", page.title()),
     };
@@ -16673,7 +16673,7 @@ pub fn need_row_in(
             NeedRoute::Branch => this.open_branch(&project, cx),
             NeedRoute::Folder => match this.project_path(&project) {
                 Some(path) => this.reveal(&path, cx),
-                None => this.warn("Coop does not know this project's folder", cx),
+                None => this.warn("co:op does not know this project's folder", cx),
             },
             NeedRoute::ShowBuild | NeedRoute::Build => match &running {
                 Some(console) => this.show_console(console.clone(), cx),

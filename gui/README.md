@@ -302,7 +302,7 @@ command this page started, and what that command started, and its tab keeps the 
 then says the build was stopped and offers **Start again** (a tool fix offers **Try again**).
 Back leaves a running build running in its tab, and its tooltip says so.
 
-When first setup finishes, the app files the task **Verify this project in the Coop box**
+When first setup finishes, the app files the task **Verify this project in the co:op box**
 and opens it on **Tasks**, with its Run button as the main action. Run it when ready. Its [coop-setup skill](../.agent/skills/coop-setup/SKILL.md)
 guides the agent through the project's own checks and a smoke test for each component.
 Only a web UI needs a browser screenshot. If the existing setup passes, the agent records

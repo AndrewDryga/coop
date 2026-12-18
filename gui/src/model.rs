@@ -414,7 +414,7 @@ impl Fork {
             "conflict" if self.isolated => Some("Resolve the conflict with the project branch before merging."),
             "conflict" => Some("This fork conflicts with newer work on the project branch. Update it to the latest first: the updated work is reviewed again."),
             "changed" if !self.drift_line.is_empty() && !self.drift_reviewable() => {
-                Some("The fork changed after review, and another review cannot take it. Coop's next step is under the fork's name.")
+                Some("The fork changed after review, and another review cannot take it. co:op's next step is under the fork's name.")
             }
             "changed" => Some("The fork changed after review. Review the changes again before merging."),
             _ if self.detached => Some("This fork is running. Stop it first."),
@@ -2821,8 +2821,8 @@ pub fn checks_task() -> Vec<String> {
         "add",
         "Set up the project checks that run before a fork merges",
         "--context",
-        "Coop runs the project's checks before it merges a fork, but this project names none, so a merge runs nothing. \
-         Coop reads them from `gate:` in .agent/project.yaml (or the COOP_GATE environment variable).",
+        "co:op runs the project's checks before it merges a fork, but this project names none, so a merge runs nothing. \
+         co:op reads them from `gate:` in .agent/project.yaml (or the COOP_GATE environment variable).",
         "--acceptance",
         "`gate:` in .agent/project.yaml runs the project's own tests and linters, and it passes on the current branch.",
         "--acceptance",
@@ -2895,7 +2895,7 @@ fn output_tail(lines: &[String]) -> String {
 /// `coop fork rework`. It stands on its own: the agent has not seen this window.
 pub fn check_fix(check: &str, how: &str, output: &[String]) -> String {
     let mut text = format!(
-        "The project check \"{}\" failed on this fork's commits: {}. Coop runs it before the fork can merge.",
+        "The project check \"{}\" failed on this fork's commits: {}. co:op runs it before the fork can merge.",
         short(check, 120),
         short(how, 160)
     );
@@ -3064,7 +3064,7 @@ pub fn followup_task(closed: &str, title: &str, queue: &str, feedback: &str, tas
     add(
         "--context",
         format!(
-            "A person asked to reopen finished task {id} (\"{}\") with the feedback below. Coop could not reopen it: more than \
+            "A person asked to reopen finished task {id} (\"{}\") with the feedback below. co:op could not reopen it: more than \
              one commit carries its Coop-Task trailer, and a loop binds one commit per task. This task carries the feedback \
              instead. The finished task's folder holds its instructions and the notes of the agent that did the work, and \
              `git log --grep \"Coop-Task: {id}\"` lists its commits.",
@@ -3138,11 +3138,11 @@ impl FollowUp {
 /// The first task evaluates the setup in the box, where the agent can see which
 /// components actually run. Every checklist item must apply to every project.
 pub fn setup_task() -> Vec<String> {
-    let mut argv = ["coop", "tasks", "add", "Verify this project in the Coop box"].map(String::from).to_vec();
+    let mut argv = ["coop", "tasks", "add", "Verify this project in the co:op box"].map(String::from).to_vec();
     let mut add = |flag: &str, text: &str| argv.extend([flag.to_string(), text.to_string()]);
     add(
         "--context",
-        "Coop has written the initial setup. Use the `coop-setup` skill at `.agent/skills/coop-setup/SKILL.md`. \
+        "co:op has written the initial setup. Use the `coop-setup` skill at `.agent/skills/coop-setup/SKILL.md`. \
          If that file is absent, read `.agent/kb/coop-setup.md` instead.",
     );
     add("--acceptance", "The project's required checks pass inside the box. Any services they or the app need are ready and reachable.");

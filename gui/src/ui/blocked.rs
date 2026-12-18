@@ -121,7 +121,7 @@ fn demo_blocked(host: &str, port: Option<u16>) -> Blocked {
     let address = host.parse::<std::net::Ipv4Addr>().ok();
     let causes = vec![(0, "This run had no approved rule for this destination.".into())];
     if address.is_some_and(|a| a.is_private() || a.is_link_local() || a.is_loopback() || (a.octets()[0] == 100 && (64..128).contains(&a.octets()[1]))) {
-        let no_fix = "Coop offers rules for public addresses only.".into();
+        let no_fix = "co:op offers rules for public addresses only.".into();
         return Blocked { host: host.into(), causes, how: "TCP".into(), port: port.or(Some(22)), no_fix, ..Default::default() };
     }
     let yaml = match address {

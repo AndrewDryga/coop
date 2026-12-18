@@ -16,7 +16,7 @@ use serde_json::Value;
 /// Said once wherever a rule for an address or a range waits for the person, word for word as
 /// `coop approve` prints it.
 pub const ADDRESS_SENTENCE: &str =
-    "A rule for an address allows every service at that address on its ports. Coop cannot check a name or what is sent.";
+    "A rule for an address allows every service at that address on its ports. co:op cannot check a name or what is sent.";
 
 /// Said under a range that reaches a private network.
 pub const PRIVATE_SENTENCE: &str = "It includes private network addresses, such as a home router.";
@@ -295,7 +295,7 @@ pub fn checked_preview(doc: &Value, request: &Rule) -> Result<Preview, String> {
             Ok(Preview { digest, added: Some(added), covered_by: Vec::new() })
         }
         (true, None, Some(covered)) if !covered.is_empty() => Ok(Preview { digest, added: None, covered_by: covered }),
-        _ => Err("Coop's preview does not match the rule asked for. Nothing was added.".into()),
+        _ => Err("co:op's preview does not match the rule asked for. Nothing was added.".into()),
     }
 }
 

@@ -72,7 +72,7 @@ impl Shell {
                     Some(out) => {
                         let said = command_failure(&out.stdout, &out.stderr)
                             .map(|l| plain_line(&l))
-                            .unwrap_or_else(|| "Coop did not add the task.".into());
+                            .unwrap_or_else(|| "co:op did not add the task.".into());
                         let all = format!("{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
                         this.say_failed("Undo change", said, &at, &all, cx);
                     }

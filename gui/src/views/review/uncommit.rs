@@ -100,7 +100,7 @@ fn undoable(busy: bool, pulling: bool, p: &Project) -> Result<Tip, &'static str>
     }
     let Some(b) = p.branch.as_ref().filter(|b| !b.ahead.is_empty()) else { return Err("No local commits to undo") };
     if b.upstream.is_empty() {
-        return Err("This branch is not on the remote yet, so Coop cannot tell which commits are only on this Mac.");
+        return Err("This branch is not on the remote yet, so co:op cannot tell which commits are only on this Mac.");
     }
     if p.background_loop == Some(true) {
         return Err("A loop is running in this project. Undo the last commit once it has finished.");

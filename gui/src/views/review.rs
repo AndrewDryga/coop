@@ -1953,7 +1953,7 @@ fn review_bar(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                                     idle_button("review-send", label, "The fork's loop or its agent is working. Stop it or wait for it first.")
                                 } else if reworks {
                                     button("review-send", label, true)
-                                        .tooltip(tip("Coop adds your comments to the fork's task as its next round and starts the fork's loop on it, with its checks and its own review."))
+                                        .tooltip(tip("co:op adds your comments to the fork's task as its next round and starts the fork's loop on it, with its checks and its own review."))
                                         .on_click(cx.listener(|this, _, _, cx| this.rework_review(cx)))
                                 } else {
                                     button("review-send", label, true).on_click(cx.listener(|this, _, _, cx| this.send_review(cx)))
@@ -2434,7 +2434,7 @@ fn fork_unread(project: &Project, f: &Fork, why: &str, cx: &mut Context<Shell>) 
             .child(div().w(px(150.)).flex_none().text_color(theme::muted()).child(label.to_string()))
             .child(value.flex_1().min_w_0().text_color(theme::text()))
     };
-    div().flex_1().min_h_0().p(px(theme::SPACE_20)).flex().flex_col().gap(px(theme::SPACE_16)).child(notice(Tone::Warn, "Coop could not read this fork", why.to_string())).child(
+    div().flex_1().min_h_0().p(px(theme::SPACE_20)).flex().flex_col().gap(px(theme::SPACE_16)).child(notice(Tone::Warn, "co:op could not read this fork", why.to_string())).child(
         panel()
             .flex()
             .flex_col()
@@ -2576,7 +2576,7 @@ fn checks_tab(
         StepState::Running => "Trying the work on a temporary copy".to_string(),
         StepState::Passed => format!("The fork's work fits on {into} with no conflict."),
         StepState::Failed if read.conflict => format!("The fork conflicts with {into}."),
-        _ => "Coop stopped here. Its output says why.".to_string(),
+        _ => "co:op stopped here. Its output says why.".to_string(),
     };
     let flagged: Vec<&(String, String)> =
         review.map(|r| r.warnings.iter().filter(|w| !w.0.contains("No project checks")).collect()).unwrap_or_default();
@@ -2680,7 +2680,7 @@ fn checks_tab(
     } else {
         match review {
             None => Some("Still reading the fork.".into()),
-            Some(r) if !r.failed.is_empty() => Some(format!("Coop could not read this fork: {}", r.failed)),
+            Some(r) if !r.failed.is_empty() => Some(format!("co:op could not read this fork: {}", r.failed)),
             Some(r) if r.commits.is_empty() => Some("This fork has no commits to check.".into()),
             Some(_) => None,
         }
@@ -2707,7 +2707,7 @@ fn checks_tab(
             steps = steps.child(notice(
                 Tone::Warn,
                 format!("No output for {}", fmt_dur(quiet)),
-                "Open the running step to inspect its output. Coop will keep waiting.",
+                "Open the running step to inspect its output. co:op will keep waiting.",
             ));
         }
     }
@@ -3433,7 +3433,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
         } else if review.is_none() {
             Some("Still reading the fork.".into())
         } else if let Some(why) = review.as_ref().map(|r| &r.failed).filter(|w| !w.is_empty()) {
-            Some(format!("Coop could not read this fork: {why}"))
+            Some(format!("co:op could not read this fork: {why}"))
         } else if commits == 0 {
             Some(format!("This fork has no commits to {what}."))
         } else {
@@ -3531,7 +3531,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                     if let Some(why) = hold.clone() {
                         why
                     } else if incoming.is_some_and(|pr| pr.diverged) {
-                        "Open the pull request to compare the branches. Coop keeps your local commits.".to_string()
+                        "Open the pull request to compare the branches. co:op keeps your local commits.".to_string()
                     } else if pulling || incoming.is_some() {
                         "Get the latest from the pull request first.".to_string()
                     } else if verifying {
@@ -3636,7 +3636,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                     // is where the person compares them.
                     (
                         pull_request::visit(pr.link.url(), true, cx)
-                            .tooltip(tip("Open the pull request to compare the branches. Coop keeps your local commits.")),
+                            .tooltip(tip("Open the pull request to compare the branches. co:op keeps your local commits.")),
                         true,
                     )
                 } else {
@@ -3793,7 +3793,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
         // coop merges a fork only once its boxes stop, the preview's too: it says so and offers Stop.
         .when(shell.confirm_merge && can_merge && previewing, |d| {
             d.child(
-                notice(Tone::Warn, format!("Fork {}'s preview is running", f.name), "Coop merges the fork after its preview stops.")
+                notice(Tone::Warn, format!("Fork {}'s preview is running", f.name), "co:op merges the fork after its preview stops.")
                     .items_center()
                     .child(super::preview::stop_button(shell, &project.name, Some(&f.name), cx)),
             )
@@ -3817,7 +3817,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                                         .child("Your review has not been answered yet."),
                                 )
                             })
-                            .child(format!("Coop adds this work to {into}, runs checks, signs it if you sign your commits, and deletes the fork's copy."))
+                            .child(format!("co:op adds this work to {into}, runs checks, signs it if you sign your commits, and deletes the fork's copy."))
                             .when_some(destination, |d, link| d.child(format!("This won’t merge PR #{} on the remote.", link.number()))),
                 button("merge-cancel", "Cancel", false).on_click(cx.listener(|this, _, _, cx| {
                     this.confirm_merge = false;
@@ -3852,7 +3852,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
             let mut said = match lost.len() {
                 // An unread fork's commits could not be counted, so nothing here says it is empty.
                 _ if unread => format!(
-                    "Deletes the local folder and session. Coop couldn’t count the fork’s commits.{}",
+                    "Deletes the local folder and session. co:op couldn’t count the fork’s commits.{}",
                     if dirty { " It has unsaved edits." } else { "" }
                 ),
                 0 => "Deletes the local folder and session.".to_string(),

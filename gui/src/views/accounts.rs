@@ -404,7 +404,7 @@ pub fn sign_in_offer(cx: &mut Context<Shell>) -> Div {
             .button(("sign-in", i), crate::setup::agent_name(agent), false)
             .on_click(cx.listener(move |this, _, _, cx| this.sign_in(agent, cx)))
     });
-    empty_state("key", "No account is signed in", "Agents run on a subscription you already have. Coop keeps the sign-in on this Mac.")
+    empty_state("key", "No account is signed in", "Agents run on a subscription you already have. co:op keeps the sign-in on this Mac.")
         .child(div().mt(px(theme::SPACE_12)).flex().flex_wrap().justify_center().gap(px(theme::SPACE_8)).children(buttons))
 }
 

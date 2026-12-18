@@ -549,7 +549,7 @@ const HELP: &str = "coop-gui: a window onto co:op
 
 Usage: coop-gui [options] [<project path>...]
 
-  With no paths, shows the projects Coop has run in lately.
+  With no paths, shows the projects co:op has run in lately.
 
 OPTIONS
   --demo            start on simulated data
@@ -1060,7 +1060,7 @@ fn main() {
                 let _ = window.update(cx, |shell, _, cx| shell.restore_last(cx));
             }
             if notify_test {
-                cx.update(|cx| cx.show_system_notification(gpui::SystemNotification { tag: "coop-gui-test".into(), title: "Coop can notify you".into(), body: "This is the test notification. A real one names what is waiting for you.".into(), actions: Vec::new() }));
+                cx.update(|cx| cx.show_system_notification(gpui::SystemNotification { tag: "coop-gui-test".into(), title: "co:op can notify you".into(), body: "This is the test notification. A real one names what is waiting for you.".into(), actions: Vec::new() }));
                 cx.background_executor().timer(Duration::from_secs(3)).await;
                 cx.update(|cx| cx.quit());
                 return;

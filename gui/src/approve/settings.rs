@@ -81,7 +81,7 @@ impl Session {
                 crate::model::command_failure(out.as_bytes(), err.as_bytes()).unwrap_or_else(|| "Could not read project settings.".into())
             );
         }
-        serde_json::from_str(&out).map_err(|_| "Coop returned invalid network settings.".into())
+        serde_json::from_str(&out).map_err(|_| "co:op returned invalid network settings.".into())
     }
 
     pub(super) fn read_settings(&self) -> Result<Settings, String> {

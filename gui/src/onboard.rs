@@ -465,7 +465,7 @@ impl Setup {
     /// write. Refused when the choices changed since it was read, or it has no change.
     pub fn accept_instructions(&mut self) -> Result<(), &'static str> {
         let Some(preview) = self.instructions_preview.as_ref() else { return Err("Nothing is shown to accept.") };
-        let change = preview.change().cloned().ok_or("Coop has no change for AGENTS.md now.")?;
+        let change = preview.change().cloned().ok_or("co:op has no change for AGENTS.md now.")?;
         let chosen = Choices { add_instructions: true, ..self.choices.clone() };
         if preview.choices != chosen {
             return Err("The choices changed since the change was read, so it was read again. Look at it before you accept it.");
@@ -491,7 +491,7 @@ impl Setup {
         };
         if !same {
             (self.choices.add_instructions, self.accepted_instructions) = (false, None);
-            let why = "AGENTS.md changed after you accepted Coop's instructions, so they were taken out of the files to write. \
+            let why = "AGENTS.md changed after you accepted co:op's instructions, so they were taken out of the files to write. \
                        Preview the change again.";
             self.instructions_note = Some(why.into());
         }
@@ -504,16 +504,16 @@ impl Setup {
         let Some(fix) = self.fix.as_mut().filter(|f| f.stage == FixStage::Planning) else { return };
         let plan = match plan {
             Ok(plan) => plan,
-            Err(why) => return fix.fail("Coop could not work out the change", why),
+            Err(why) => return fix.fail("co:op could not work out the change", why),
         };
         if !plan.ready || !plan.files().any(|c| c.path == ".tool-versions") {
             // Coop will not write the pins: it names why, as a notice, where it can.
             let why = plan.notices.iter().find(|(title, _)| title.starts_with("Agents cannot build")).map(|(_, why)| why.clone());
             let why = why.unwrap_or_else(|| {
-                "Coop adds no line to .tool-versions for these tools now. Check again, then add them by hand.".into()
+                "co:op adds no line to .tool-versions for these tools now. Check again, then add them by hand.".into()
             });
             fix.plan = Some(plan);
-            return fix.fail("Coop cannot add these tools by itself", why);
+            return fix.fail("co:op cannot add these tools by itself", why);
         }
         (fix.plan, fix.stage) = (Some(plan), FixStage::Review);
         fix.show(None);
@@ -1007,14 +1007,14 @@ impl Shell {
             "apple-update" => (check.runtime, check.runtime_name) = (Runtime::Missing, "container".into()),
             "tools" => {
                 let detail = "The box has no Go toolchain. Coop can add golang 1.27.0 to .tool-versions and write the box's Dockerfile, \
-                              which coop build then builds.";
+                              which coop build then builds."; // name: coop's own plan text, simulated
                 plan.tools_question = Some(("Agents cannot build Go in this project's box".into(), detail.into()));
             }
             // A project that had its own AGENTS.md, which coop kept.
             "instructions" | "instructions-added" | "instructions-refused" | "instructions-update" | "instructions-preview" => {
                 let why = "It already existed, so it lacks Coop's instructions for agents: the task queue and one commit per task. \
-                           To see them and add them below your own text, run coop init --add-instructions.";
-                plan.notices.push(("Coop kept your AGENTS.md".into(), why.into()));
+                           To see them and add them below your own text, run coop init --add-instructions."; // name: coop's own plan text, simulated
+                plan.notices.push(("Coop kept your AGENTS.md".into(), why.into())); // name: coop's own notice, simulated
                 let section = "<!-- coop:instructions:start sha256:5d41402a -->\n## BOOT\n\
                                On a fresh start, read this file, then .agent/tasks/.\n\n\
                                ## The contract\nA task is a folder under .agent/tasks/. One implemented task is one commit.\n\
@@ -1024,7 +1024,7 @@ impl Shell {
                     available: stage != "instructions-refused",
                     selected: stage == "instructions-added",
                     reason: if stage == "instructions-refused" {
-                        "AGENTS.md is a link, and Coop edits only a regular file.".into()
+                        "AGENTS.md is a link, and co:op edits only a regular file.".into()
                     } else {
                         String::new()
                     },
@@ -1468,7 +1468,7 @@ impl Shell {
                 s.committing = false;
                 match done {
                     Ok(setup::Committed::Done(n)) => {
-                        this.say(format!("Committed {n} setup file{} as “Set up Coop”.", if n == 1 { "" } else { "s" }), cx);
+                        this.say(format!("Committed {n} setup file{} as “Set up Coop”.", if n == 1 { "" } else { "s" }), cx); // name: the commit subject coop writes
                         this.setup_replan(cx);
                     }
                     Ok(setup::Committed::Stale) => {
@@ -1557,13 +1557,13 @@ impl Shell {
                         }
                         Some(Err(why)) => {
                             if let Some(fix) = s.fix.as_mut() {
-                                let why = format!("The files were changed. Coop could not say how to build the sandbox: {why}");
+                                let why = format!("The files were changed. co:op could not say how to build the sandbox: {why}");
                                 fix.fail("The sandbox was not rebuilt", why);
                             }
                         }
                         _ => {
                             if let Some(fix) = s.fix.as_mut() {
-                                fix.fail("The sandbox was not rebuilt", "The files were changed. Coop names no build for this project.");
+                                fix.fail("The sandbox was not rebuilt", "The files were changed. co:op names no build for this project.");
                             }
                         }
                     }
@@ -1589,7 +1589,7 @@ impl Shell {
         let Some(fix) = s.fix.as_mut().filter(builds) else { return };
         (fix.stage, fix.note, fix.retry_build) = (FixStage::Building, None, false);
         if base {
-            fix.fail("The sandbox was not rebuilt", "Coop's own image is being built. Try again when it is done.");
+            fix.fail("The sandbox was not rebuilt", "co:op's own image is being built. Try again when it is done.");
             fix.retry_build = true;
             return cx.notify();
         }
@@ -2339,7 +2339,7 @@ pub fn new_folder(parent: Option<&str>, name: &str) -> Result<std::path::PathBuf
 pub fn not_made(path: &str, err: &std::io::Error) -> String {
     use std::io::ErrorKind;
     let why = match err.kind() {
-        ErrorKind::PermissionDenied => "This Mac does not let Coop write in the folder you chose.".to_string(),
+        ErrorKind::PermissionDenied => "This Mac does not let co:op write in the folder you chose.".to_string(),
         ErrorKind::AlreadyExists => "Something with this name appeared there meanwhile. Choose another name.".to_string(),
         ErrorKind::NotFound => "The folder you chose is not there any more. Choose it again.".to_string(),
         ErrorKind::ReadOnlyFilesystem => "The disk of the folder you chose is read-only.".to_string(),
@@ -2427,7 +2427,7 @@ impl Shell {
         let Ok((path, _)) = form.target(cx) else { return };
         let shown = path.to_string_lossy().into_owned();
         if self.mode == Mode::Demo {
-            return self.say(format!("Simulated: on this Mac Coop copies the repository into {shown} and opens its setup."), cx);
+            return self.say(format!("Simulated: on this Mac co:op copies the repository into {shown} and opens its setup."), cx);
         }
         let made = match live::Made::folder(&path) {
             Ok(made) => made,
@@ -2529,7 +2529,7 @@ impl Shell {
         let Ok((path, found)) = form.target(cx) else { return };
         let shown = path.to_string_lossy().into_owned();
         if self.mode == Mode::Demo {
-            return self.say(format!("Simulated: on this Mac Coop creates {shown}, makes it a Git repository and opens its setup."), cx);
+            return self.say(format!("Simulated: on this Mac co:op creates {shown}, makes it a Git repository and opens its setup."), cx);
         }
         let idea = form.idea.read(cx).text().trim().to_string();
         if found == Found::Free
@@ -2548,7 +2548,7 @@ impl Shell {
     pub fn new_project_open_existing(&mut self, cx: &mut Context<Self>) {
         let Some(Ok((path, Found::Holds))) = self.new_project.as_ref().map(|f| f.target(cx)) else { return };
         if self.mode == Mode::Demo {
-            return self.say(format!("Simulated: on this Mac Coop opens {}.", path.display()), cx);
+            return self.say(format!("Simulated: on this Mac co:op opens {}.", path.display()), cx);
         }
         self.new_project = None;
         self.open_folders(vec![path.to_string_lossy().into_owned()], cx);
@@ -2835,7 +2835,7 @@ mod tests {
         let old = s.ask_plan();
         let new = s.ask_plan();
         assert_eq!(s.planned(old, Ok(Plan::default())), None);
-        assert!(s.planning && s.planned(new, Err("Coop failed".into())) == Some(false) && !s.planning);
+        assert!(s.planning && s.planned(new, Err("co:op failed".into())) == Some(false) && !s.planning);
     }
 
     #[test]
@@ -2981,7 +2981,7 @@ mod tests {
         let made = std::fs::create_dir(scratch.join("full")).unwrap_err();
         assert!(not_made("/p/full", &made).starts_with("Something with this name appeared there"));
         let denied = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
-        assert_eq!(not_made("/p/x", &denied), "This Mac does not let Coop write in the folder you chose. /p/x");
+        assert_eq!(not_made("/p/x", &denied), "This Mac does not let co:op write in the folder you chose. /p/x");
         std::fs::remove_dir_all(&scratch).unwrap();
     }
 
@@ -3035,7 +3035,7 @@ mod tests {
         assert_eq!(fix.stage, FixStage::Failed);
         assert_eq!(fix.note.as_ref().unwrap().1, "Add it to .agent/Dockerfile.");
         s.fix = Some(ToolFix::new(vec!["Cargo".into()], Choices::default(), 1));
-        s.fix_planned(Err("Coop is not installed".into()));
+        s.fix_planned(Err("co:op is not installed".into()));
         assert_eq!(stage(&s), Some(FixStage::Failed));
     }
 

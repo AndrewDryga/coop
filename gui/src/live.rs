@@ -649,7 +649,7 @@ pub fn push_status_problem(notes: &mut Vec<String>, project: &str, problem: &str
             return;
         }
         let message = if why.contains("permission denied") {
-            "Coop can’t access the container runtime. Check its permissions."
+            "co:op can’t access the container runtime. Check its permissions."
         } else if why.contains("deadline exceeded") {
             "The container runtime is slow to respond. Retrying…"
         } else {
@@ -3193,7 +3193,7 @@ fn network_loop(live: Arc<Live>) {
                 });
             } else {
                 live.update_aux(|parts| {
-                    parts.note("coop", Some(damaged().unwrap_or_else(|| "Coop did not answer. Is it installed and on your PATH?".into())))
+                    parts.note("coop", Some(damaged().unwrap_or_else(|| "co:op did not answer. Is it installed and on your PATH?".into())))
                 });
             }
             listed_at = Some(Instant::now());
@@ -3976,7 +3976,7 @@ fn container_loop(live: Arc<Live>) {
                             || label("coop.filesystem.role").is_some()
                             || service.is_some();
                         let role: String = if !started {
-                            "not started by Coop".into()
+                            "not started by co:op".into()
                         } else if let Some(service) = &service {
                             format!("service: {service}")
                         } else if label("coop.network.role").as_deref() == Some("agent") || label("coop.execution").is_some() {
@@ -4852,7 +4852,7 @@ fn document(path: &str, v: Value) -> Option<Document> {
             Some("Tasks unavailable. Any cards shown are from the previous read.".into())
         } else if missing > 0 {
             Some(format!(
-                "{missing} {} unavailable. Counts only include queues Coop could read.",
+                "{missing} {} unavailable. Counts only include queues co:op could read.",
                 if missing == 1 { "queue" } else { "queues" }
             ))
         } else {

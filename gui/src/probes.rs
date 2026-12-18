@@ -62,7 +62,7 @@ pub(super) async fn comment_for_real(window: WindowHandle<Shell>, text: String, 
             return sent.is_some_and(|id| id.starts_with("20"));
         }
     }
-    println!("FAIL  Coop did not add the task within 10 seconds");
+    println!("FAIL  co:op did not add the task within 10 seconds");
     false
 }
 
@@ -194,7 +194,7 @@ pub(super) async fn answer_for_real(window: WindowHandle<Shell>, answer: String,
             return said.starts_with("Answered");
         }
     }
-    println!("FAIL  Coop did not answer within 10 seconds");
+    println!("FAIL  co:op did not answer within 10 seconds");
     false
 }
 
@@ -402,7 +402,7 @@ pub(super) async fn land_for_real(window: WindowHandle<Shell>, fork: String, kin
     let lines = window
         .update(cx, |shell, _, _| shell.op.as_ref().and_then(|op| op.state.lock().ok().map(|s| s.lines.clone())).unwrap_or_default())
         .unwrap_or_default();
-    println!("--- what Coop printed");
+    println!("--- what co:op printed");
     for line in &lines {
         println!("{line}");
     }

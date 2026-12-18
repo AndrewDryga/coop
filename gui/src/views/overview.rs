@@ -566,7 +566,7 @@ fn away_panel(w: &World, scope: &Scope, since: std::time::SystemTime, cx: &mut C
         .gap(px(theme::SPACE_12))
         .child(num(format!("Since {}", weekday_time(since))).text_size(px(theme::TEXT_BASE)).text_color(theme::muted()))
         .when_some(away.cost, |d, c| {
-            d.child(num(format!("${c:.2} spent")).id("away-cost").text_size(px(theme::TEXT_BASE)).text_color(theme::text()).tooltip(tip("What the finished tasks cost, as Coop reports it.")))
+            d.child(num(format!("${c:.2} spent")).id("away-cost").text_size(px(theme::TEXT_BASE)).text_color(theme::text()).tooltip(tip("What the finished tasks cost, as co:op reports it.")))
         })
         // The self-test presses the panel's controls where they were drawn, by these names.
         .child(crate::controls::probe(
@@ -940,7 +940,7 @@ fn disk_notice(w: &World, cx: &mut Context<Shell>) -> Option<Div> {
     let need = low_disk_need(w.free_disk)?;
     Some(notice(Tone::Warn, need.title, format!("{}.", need.detail)).items_center().child(
         button("disk-storage", need.action, false)
-            .tooltip(tip("Opens this Mac's storage settings, which show what fills the disk. Coop deletes nothing."))
+            .tooltip(tip("Opens this Mac's storage settings, which show what fills the disk. co:op deletes nothing."))
             .on_click(cx.listener(|this, _, _, cx| this.open_storage_settings(cx))),
     ))
 }
@@ -988,7 +988,7 @@ pub(super) fn read_notices(w: &World, notes: &[String], cx: &mut Context<Shell>)
                 );
         }
         let app = crate::setup::runtime_app();
-        notice(Tone::Warn, "Waiting for Docker", "Coop will refresh when it responds.").items_center().when_some(app, |d, (name, _)| {
+        notice(Tone::Warn, "Waiting for Docker", "co:op will refresh when it responds.").items_center().when_some(app, |d, (name, _)| {
             let label = if name == "OrbStack" { "Start OrbStack" } else { "Start Docker Desktop" };
             d.child(button("runtime-start", label, false).on_click(cx.listener(|this, _, _, cx| this.setup_start_runtime(cx))))
         })
@@ -1169,8 +1169,8 @@ mod tests {
     fn a_note_with_no_reason_shows_no_notice_and_no_dangling_dot() {
         assert_eq!(crate::live::plain_problem("soak", ""), "");
         assert_eq!(crate::live::plain_problem("soak", "  "), "");
-        assert_eq!(crate::live::plain_problem("", "Coop did not answer"), "Coop did not answer");
-        assert_eq!(crate::live::plain_problem("app", "Coop did not answer"), "app · Coop did not answer");
+        assert_eq!(crate::live::plain_problem("", "co:op did not answer"), "co:op did not answer");
+        assert_eq!(crate::live::plain_problem("app", "co:op did not answer"), "app · co:op did not answer");
         let notes = ["soak ·".to_string(), " · ".into(), String::new(), "· the queue could not be read".into(), "app · it failed".into()];
         assert_eq!(readable(&notes), ["the queue could not be read", "app · it failed"]);
     }

@@ -1114,7 +1114,7 @@ pub fn render(shell: &Shell, w: &World, form: &Form, source: &Source, held: Opti
                     None if form.drafting.is_some() => idle_button("reopen-pr", label, "Review the summary before publishing."),
                     None => button("reopen-pr", label, true)
                         .when(pr.state == PrState::Closed, |b| {
-                            b.tooltip(tip("If the branch was deleted, Coop restores it at the last published commit."))
+                            b.tooltip(tip("If the branch was deleted, co:op restores it at the last published commit."))
                         })
                         .on_click(cx.listener(|this, _, _, cx| this.publish_pr(cx))),
                 };

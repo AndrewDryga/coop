@@ -581,7 +581,7 @@ fn caption(text: String) -> Div {
 /// Who tried: the projects by name, with the agents' icons; or coop's own check.
 fn tried_by(projects: &[String], agents: &[&String], setup: bool) -> Div {
     let who = match projects {
-        [] if setup => "Coop's network check".to_string(),
+        [] if setup => "co:op's network check".to_string(),
         [] => "Unknown project".to_string(),
         [one] => one.clone(),
         [one, more @ ..] => format!("{one} and {} more", more.len()),
@@ -830,8 +830,8 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
         .when(a.setup || rows.hidden_setup > 0, |d| {
             // Placed, so the window self-test presses it where the layout put it.
             d.child(crate::controls::probe(
-                toggle_chip("activity-setup", if a.setup { "Hide Coop's network checks" } else { "Show Coop's network checks" }, (!a.setup).then_some(rows.hidden_setup), a.setup, theme::cyan())
-                    .tooltip(tip("Coop checks that filtered networking works, in coop net setup and before filtered boxes run, by trying addresses that must be blocked. Those tries are blocked on purpose, so they are hidden here. No agent made them."))
+                toggle_chip("activity-setup", if a.setup { "Hide co:op's network checks" } else { "Show co:op's network checks" }, (!a.setup).then_some(rows.hidden_setup), a.setup, theme::cyan())
+                    .tooltip(tip("co:op checks that filtered networking works, in coop net setup and before filtered boxes run, by trying addresses that must be blocked. Those tries are blocked on purpose, so they are hidden here. No agent made them."))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.activity.setup = !this.activity.setup;
                         this.activity.top();
@@ -910,7 +910,7 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
         } else if view.hosts && count > 0 {
             ("No named sites", "Every try has no site name. See Every try.")
         } else if rows.hidden_setup > 0 {
-            ("Nothing blocked for your agents", "Only Coop's own setup checks were blocked.")
+            ("Nothing blocked for your agents", "Only co:op's own setup checks were blocked.")
         } else {
             ("Nothing blocked", "No agent tried to reach a destination that is not allowed.")
         };

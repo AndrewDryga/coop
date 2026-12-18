@@ -400,7 +400,7 @@ fn detail(open: &Expanded, i: usize, cx: &mut Context<Shell>) -> AnyElement {
     let note = match open.preview.as_ref().and_then(|p| p.result.as_ref()) {
         None => return div().w_full().px(px(theme::SPACE_32)).py(px(theme::SPACE_8)).text_size(px(theme::TEXT_SM)).child(scramble(24, i)).into_any_element(),
         Some(Err(reason)) => {
-            let failed = notice(Tone::Fail, "Coop could not read this file", reason.clone());
+            let failed = notice(Tone::Fail, "co:op could not read this file", reason.clone());
             return div().w_full().px(px(theme::SPACE_32)).py(px(theme::SPACE_8)).flex().flex_col().child(failed).into_any_element();
         }
         Some(Ok(diff)) if diff.rows.is_empty() => "No text changes",

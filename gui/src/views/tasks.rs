@@ -1165,7 +1165,7 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                 })
                 .when(answering, |d| {
                     d.child(div().text_size(px(theme::TEXT_MD)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child("Your answer"))
-                        .when_some(shell.answer_refused(), |d, why| d.child(notice(Tone::Fail, "Coop did not take the answer", why.to_string())))
+                        .when_some(shell.answer_refused(), |d, why| d.child(notice(Tone::Fail, "co:op did not take the answer", why.to_string())))
                 })
                 .child(if answering { answer_box(shell, cx) } else { composer_box(shell, thread.as_ref(), cx) })
                 // The switch between answering and asking the agent, in the same place in both,
@@ -1245,7 +1245,7 @@ fn followup_card(key: (usize, usize, usize), f: &FollowUp, uid: usize, cx: &mut 
                 .tooltip(tip("More than one commit carries its Coop-Task trailer, and a loop finishes a task in one commit."))
                 .child(notice(
                     Tone::Warn,
-                    format!("Coop cannot reopen \u{201c}{}\u{201d}", short(&f.title, 80)),
+                    format!("co:op cannot reopen \u{201c}{}\u{201d}", short(&f.title, 80)),
                     "This task was finished in more than one step, so it cannot be reopened. \
                      A follow-up task can carry your feedback.",
                 )),
@@ -2479,7 +2479,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
     if projects.iter().all(|p| !p.loaded) {
         if w.projects_interrupted || projects.iter().any(|p| p.task_warning.is_some()) {
             return page_state(empty_state("x-circle", "Tasks unavailable",
-                "Coop could not read them and is trying again.")).into_any_element();
+                "co:op could not read them and is trying again.")).into_any_element();
         }
         return page_state(shell.loading_state("Reading tasks…")).into_any_element();
     }
@@ -2681,7 +2681,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
     let searching = shell.task_search.read(cx).focus_handle(cx).is_focused(window);
     let search_typed = !shell.task_search.read(cx).content.is_empty();
     let toolbar = div()
-        .when(w.projects_interrupted, |d| d.child(status("Reconnecting to Coop…", theme::warning())))
+        .when(w.projects_interrupted, |d| d.child(status("Reconnecting to co:op…", theme::warning())))
         .children(projects.iter().filter_map(|p| {
             p.task_warning.as_ref().map(|message| notice(Tone::Warn, format!("{}: some tasks could not be read", p.name), message.clone()).mb(px(theme::SPACE_12)))
         }))
@@ -3228,7 +3228,7 @@ fn opening_panel(shell: &Shell, project: &str, title: &str, backlog: bool, cx: &
         .child(if shell.opening_late {
             // The task was filed; only the board has not listed it, so this is not a failure.
             div().p(px(theme::SPACE_20)).child(
-                notice(Tone::Info, "Filed, not listed yet", "Coop saved the task, but the board does not show it yet.").items_center().child(
+                notice(Tone::Info, "Filed, not listed yet", "co:op saved the task, but the board does not show it yet.").items_center().child(
                     button("opening-board", "Show the board", false)
                         .flex_none()
                         .tooltip(tip("Closes this panel. The task opens on the board once it is listed."))
@@ -3535,7 +3535,7 @@ fn project_picker(shell: &Shell, projects: &[&Project], chosen: &str, cx: &mut C
 
 /// Why the New task form cannot file into a queue `coop` could not read.
 fn unreadable_queue(path: &str) -> String {
-    format!("Coop cannot read the task folder {path}")
+    format!("co:op cannot read the task folder {path}")
 }
 
 /// How the New task form names a queue: Root for the project's own, else the subproject's folder.
@@ -4029,7 +4029,7 @@ fn create_button(shell: &Shell, placed: bool, titled: bool, cx: &mut Context<She
             d.child(
                 gpui::deferred(
                     menu_left("menu-create", theme::MENU_LIST, cx).child(
-                        menu_choice("create-other", other, other_does, partial.then(|| "Coop files Acceptance, Approach and what you want together. Write all three under Details, or let an agent write them.".into()))
+                        menu_choice("create-other", other, other_does, partial.then(|| "co:op files Acceptance, Approach and what you want together. Write all three under Details, or let an agent write them.".into()))
                             .when(!partial, |d| d.on_click(cx.listener(move |this, _, _, cx| file(this, !investigate, cx)))),
                     ),
                 )
@@ -6387,7 +6387,7 @@ fn rich_view(
                     // One that only opens a page is outlined quietly: amber is for what acts at once.
                     let opens = matches!(kind.as_str(), "review" | "merge" | "approve" | "push" | "screens" | "undo" | "preview");
                     let held = followup.is_some_and(|f| !matches!(f.state, FollowUpState::Made(_)));
-                    let refused = held.then(|| "Coop cannot reopen this task. Create the follow-up task below, or cancel it.".to_string());
+                    let refused = held.then(|| "co:op cannot reopen this task. Create the follow-up task below, or cancel it.".to_string());
                     let missing = look.why_not.clone().or(refused).filter(|_| !taken && !closed);
                     let live = !taken && !closed && missing.is_none();
                     let glyph = match kind.as_str() {
@@ -7236,8 +7236,8 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
         // check it now, and leaves removing it to a person: here that is one press.
         State::Failed(why) if why.contains("network approval marker") && thread_checkout(w, &thread.spec).is_some() => {
             let (origin, dir) = (thread.spec.dir.clone(), thread_checkout(w, &thread.spec).unwrap_or_default().to_string());
-            let said = "Coop approved this project's network access before, and the record of that approval is gone, \
-                        as after Coop's state folder was removed or the project was copied. Review the access again to start agents here.";
+            let said = "co:op approved this project's network access before, and the record of that approval is gone, \
+                        as after co:op's state folder was removed or the project was copied. Review the access again to start agents here.";
             out.child(notice(Tone::Warn, "This project's network approval has to be renewed", said)).child(
                 div().flex().child(
                     button("renew-approval", "Remove the old approval and review again", true)
@@ -7450,7 +7450,7 @@ mod choice_tests {
         assert_eq!(failure_fix("claude: re-login required"), FailureFix::SignIn);
         assert_eq!(failure_fix("401 Unauthorized"), FailureFix::SignIn);
         assert_eq!(failure_fix("The agent's session ended before it answered"), FailureFix::Restart);
-        assert_eq!(failure_fix("Starting the box. The connection to Coop closed during startup."), FailureFix::Restart);
+        assert_eq!(failure_fix("Starting the box. The connection to co:op closed during startup."), FailureFix::Restart);
     }
 
     #[test]
@@ -7896,7 +7896,7 @@ pub fn fork_ask(shell: &Shell, cx: &mut Context<Shell>) -> Option<gpui::Stateful
     }
     let says = format!("A fork starts from the last commit of {}, so the task would run without these files:", ask.project);
     let waits = "Wait for the commit to finish.";
-    let commits = "One commit named “Set up Coop” with only these files, then the fork starts. No commit hook runs.";
+    let commits = "One commit named “Set up Coop” with only these files, then the fork starts. No commit hook runs."; // name: the commit subject coop writes
     let press = |id: &'static str, label: &'static str, primary: bool| match ask.busy {
         true => idle_button(id, label, waits),
         false => button(id, label, primary),

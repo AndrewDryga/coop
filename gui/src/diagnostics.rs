@@ -122,7 +122,7 @@ pub fn record(project_dir: &str, step: &str, elapsed_secs: f64, detail: &str, so
     if cfg!(test) {
         return;
     }
-    let project = Path::new(project_dir).file_name().and_then(|s| s.to_str()).unwrap_or("Coop");
+    let project = Path::new(project_dir).file_name().and_then(|s| s.to_str()).unwrap_or("co:op");
     let _ = writer().try_send(Entry {
         id: next_id(),
         source,
@@ -142,9 +142,9 @@ pub fn stage_demo_events(checks: &Arc<Mutex<live::ConsoleText>>) {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
     // (minutes ago, project, step, seconds, detail), newest first.
     let rows: [(u64, &str, &str, f64, &str); 14] = [
-        (1, "Coop", "Memory pressure", 0., "High · 91% used"),
-        (2, "Coop", "Memory pressure", 0., "High · 91% used"),
-        (3, "Coop", "Memory pressure", 0., "High · 89% used"),
+        (1, "co:op", "Memory pressure", 0., "High · 91% used"),
+        (2, "co:op", "Memory pressure", 0., "High · 91% used"),
+        (3, "co:op", "Memory pressure", 0., "High · 89% used"),
         (6, "atlas-api", "Agent startup", 14.2, "Ready"),
         (6, "atlas-api", "Pull image", 9.8, "Step finished"),
         (6, "atlas-api", "Start container", 3.1, "Step finished"),
@@ -152,10 +152,10 @@ pub fn stage_demo_events(checks: &Arc<Mutex<live::ConsoleText>>) {
         (14, "orbit-web", "Loop", 90., "No output · review terminal"),
         (22, "dispatch", "Merge", 12.7, "Finished"),
         (31, "atlas-api", "ACP connection", 4.6, "Connection failed"),
-        (48, "Coop", "Window reopened", 0., "Checking running containers and messages"),
+        (48, "co:op", "Window reopened", 0., "Checking running containers and messages"),
         (55, "ledger", "Agent startup", 31.9, "Ready"),
         (70, "orbit-web", "Fork command", 2.2, "Incomplete · 1 of 2 forks read"),
-        (95, "Coop", "Docker recovery", 18.5, "Normal"),
+        (95, "co:op", "Docker recovery", 18.5, "Normal"),
     ];
     let entries = rows
         .iter()
@@ -259,7 +259,7 @@ pub fn command(argv: &[String]) -> &'static str {
         Some("loop") => "Loop",
         Some("fork") => "Fork command",
         Some("down") => "Stop services",
-        _ => "Coop command",
+        _ => "co:op command",
     }
 }
 

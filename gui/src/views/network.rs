@@ -1543,7 +1543,7 @@ fn service_ports(shell: &Shell, labels: &[String], cx: &mut Context<Shell>) -> D
                 let id = SharedString::from(format!("service-add-{label}"));
                 let button = match (&busy, crate::net_rule::Draft::service(label).and_then(|d| d.text(&typed))) {
                     (Some(adding), _) if adding == label => ButtonSize::REGULAR.busy(id, "Adding…"),
-                    (Some(_), _) => ButtonSize::REGULAR.idle(id, "Add this rule", "Coop is adding another rule"),
+                    (Some(_), _) => ButtonSize::REGULAR.idle(id, "Add this rule", "co:op is adding another rule"),
                     (None, None) if typed.is_empty() => ButtonSize::REGULAR.idle(id, "Add this rule", "Type the port this service listens on"),
                     (None, None) => ButtonSize::REGULAR.idle(id, "Add this rule", "Type a port from 1 to 65535"),
                     (None, Some(_)) => {
@@ -1594,12 +1594,12 @@ fn settings_lock(review: &crate::approve::Review) -> Option<&'static str> {
     }
     // Refused: what is shown is the last review read, which nothing here may save or approve.
     if review.done == Some(false) {
-        return Some("Coop saved nothing. Review again to change the settings");
+        return Some("co:op saved nothing. Review again to change the settings");
     }
     match (review.answered.is_empty(), review.question.is_some()) {
         (true, _) => None,
         (false, true) => Some("Answer the question below first"),
-        (false, false) => Some("Coop is saving the approval"),
+        (false, false) => Some("co:op is saving the approval"),
     }
 }
 
@@ -1733,7 +1733,7 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
         // No rule coop can add: the person edits the project's file, or turns the services off.
         (_, None, None) if !review.by_hand.is_empty() => {
             let project = name.clone();
-            foot.child(notice(Tone::Warn, "Coop cannot add a rule for this", review.by_hand.join(" "))).child(
+            foot.child(notice(Tone::Warn, "co:op cannot add a rule for this", review.by_hand.join(" "))).child(
                 div()
                     .flex()
                     .items_center()
@@ -1814,7 +1814,7 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
                         if declined {
                             notice(Tone::Info, "Nothing was approved", "")
                         } else {
-                            notice(Tone::Fail, "Coop saved nothing", lines.join("\n"))
+                            notice(Tone::Fail, "co:op saved nothing", lines.join("\n"))
                         }
                     }),
             )
@@ -1832,7 +1832,7 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
         // The review's buttons in their place while coop reads it, and while it saves the yes.
         (_, None, None) => {
             let reading = review.answered.is_empty();
-            let why = if reading { "Reading the request" } else { "Coop is saving the approval" };
+            let why = if reading { "Reading the request" } else { "co:op is saving the approval" };
             foot.children(review.working.map(|working| said(working.into(), theme::muted())))
                 .children(review.after.iter().map(|l| said(l.clone(), theme::body())))
                 .child(
@@ -1985,7 +1985,7 @@ pub fn services_panel(shell: &Shell, cx: &mut Context<Shell>) -> Option<Div> {
         // coop downloads a service image to read the review: which one, in place of a bare spinner.
         _ if let Some(downloading) = downloading => foot.child(said(downloading, theme::muted())).child(
             buttons()
-                .child(ButtonSize::LARGE.idle("services-no", "Decline", "Coop is still reading what the services need"))
+                .child(ButtonSize::LARGE.idle("services-no", "Decline", "co:op is still reading what the services need"))
                 .child(ButtonSize::LARGE.busy("services-yes", "Reading…")),
         ),
         // The yes is on its way to the console.
@@ -2058,7 +2058,7 @@ pub fn blocked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
             body = body.child(empty_state("network", crate::ui::blocked::NOTHING_RECORDED, crate::ui::blocked::NOTHING_RECORDED_DETAIL))
         }
         Some(b) if !b.failed.is_empty() => {
-            body = body.child(div().mt(px(theme::SPACE_16)).flex().flex_col().child(notice(Tone::Fail, "Coop could not read the record", b.failed.clone())))
+            body = body.child(div().mt(px(theme::SPACE_16)).flex().flex_col().child(notice(Tone::Fail, "co:op could not read the record", b.failed.clone())))
         }
         Some(b) => {
             // What was asked, and from which checkout: the rule and its approval belong to that one.
@@ -2258,11 +2258,11 @@ pub fn blocked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
                         return d.child(ButtonSize::LARGE.idle("blocked-save", "Allow", why));
                     }
                     if checking {
-                        return d.child(ButtonSize::LARGE.idle("blocked-save", "Allow", "Coop is checking the rule for this port"));
+                        return d.child(ButtonSize::LARGE.idle("blocked-save", "Allow", "co:op is checking the rule for this port"));
                     }
                     if let Some(edit) = &b.edit {
                         let (label, why) = if edit.digest.is_empty() {
-                            ("Review access", "Opens Coop's approval, which lists every rule waiting for approval.")
+                            ("Review access", "Opens co:op's approval, which lists every rule waiting for approval.")
                         } else {
                             ("Allow", "Adds the rule to the project file and opens its approval. Nothing is allowed until you approve it.")
                         };
@@ -2465,7 +2465,7 @@ pub fn record_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option
                     .overflow_y_scroll()
                     .px(px(theme::SPACE_20))
                     .pb(px(theme::SPACE_20))
-                    .when(failed, |d| d.child(empty_state("x-circle", "Could not read this network record", "Coop is trying again.")))
+                    .when(failed, |d| d.child(empty_state("x-circle", "Could not read this network record", "co:op is trying again.")))
                     .when(!failed, |d| {
                         d.child(section("Hosts", hosts.len()))
                             .child(if !loaded {

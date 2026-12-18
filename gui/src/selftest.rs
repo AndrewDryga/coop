@@ -1957,7 +1957,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     let inert = window.update(cx, |s, _, _| s.console.is_none()).unwrap_or(false);
     press_drawn(cx, "diagnostic row Project checks").await;
     let shown = window.update(cx, |s, _, _| s.console.as_ref().is_some_and(|c| std::sync::Arc::ptr_eq(c, &checks))).unwrap_or(false);
-    check("A Diagnostics row opens the output Coop kept, and a row with none opens nothing", inert && shown);
+    check("A Diagnostics row opens the output co:op kept, and a row with none opens nothing", inert && shown);
     let _ = window.update(cx, |s, _, cx| {
         s.remove_console(&checks);
         s.diagnostics.close();
@@ -4983,7 +4983,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
             println!("      short {a:?} long {b:?}");
         }
         // What coop asks to be run is read from its own message.
-        let asked = "⚠ **Coop could not rebuild this project's box.**\n\nThe reason is in the agent log\\. Fix it, then build it\\.\n\nRun this in this project, on the host:\n\n```\ncoop build --egress filtered\n```";
+        let asked = "⚠ **Coop could not rebuild this project's box.**\n\nThe reason is in the agent log\\. Fix it, then build it\\.\n\nRun this in this project, on the host:\n\n```\ncoop build --egress filtered\n```"; // name: coop's own message
         check(
             "the command coop asks for is read from its message",
             views::tasks::coop_command(asked, "")
@@ -6201,7 +6201,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     send(cx, vec![]);
     snap(cx, "setup-instructions-added");
     check(
-        "a kept AGENTS.md gets the offer of Coop's instructions, and the change shows once asked for",
+        "a kept AGENTS.md gets the offer of co:op's instructions, and the change shows once asked for",
         offered == Some((true, false, false, None))
             && asked == Some((true, true, true, Some("AGENTS.md".into()))),
     );
@@ -6414,7 +6414,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     stage(cx, "ready");
     let had_files = files_task(cx, false);
     check(
-        "finishing a first setup files the setup task, and a project that had Coop files gets none",
+        "finishing a first setup files the setup task, and a project that had co:op files gets none",
         (before_writing, after_writing, had_files) == (Some(false), Some(true), Some(false)),
     );
     let welcome = stage(cx, "welcome");

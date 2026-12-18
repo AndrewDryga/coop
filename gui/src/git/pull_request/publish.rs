@@ -143,7 +143,7 @@ impl Draft {
         let mut commit = self.git(&["commit-tree", &tree, "-m", "Review screenshots [skip ci]"]);
         for role in ["AUTHOR", "COMMITTER"] {
             commit
-                .env(format!("GIT_{role}_NAME"), "Coop")
+                .env(format!("GIT_{role}_NAME"), "Coop") // name: the Git author name
                 .env(format!("GIT_{role}_EMAIL"), "coop@users.noreply.github.com")
                 .env(format!("GIT_{role}_DATE"), "@946684800 +0000");
         }

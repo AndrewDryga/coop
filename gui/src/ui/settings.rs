@@ -96,7 +96,7 @@ pub fn runtime_notice(issue: RuntimeIssue, cx: &mut Context<Shell>) -> Div {
                     .on_click(cx.listener(|_, _, _, cx| cx.open_url("https://github.com/apple/container/releases"))),
             )
         }
-        Stopped => notice(Tone::Warn, "Apple Container is stopped", "Coop will refresh when it starts.").items_center().child(
+        Stopped => notice(Tone::Warn, "Apple Container is stopped", "co:op will refresh when it starts.").items_center().child(
             button("runtime-start", "Start Apple Container", false).on_click(cx.listener(|this, _, _, cx| {
                 this.sheet = None;
                 this.setup_start_apple(cx)
@@ -111,10 +111,10 @@ pub fn runtime_notice(issue: RuntimeIssue, cx: &mut Context<Shell>) -> Div {
                 )
         }
         Missing => notice(Tone::Warn, "No container runtime found", "Choose a runtime in Settings to check its installation."),
-        Configuration => notice(Tone::Warn, "Coop could not find the container runtime set for this Mac", "")
+        Configuration => notice(Tone::Warn, "co:op could not find the container runtime set for this Mac", "")
             .items_center()
             .child(diagnostics_button(cx)),
-        Reader => notice(Tone::Warn, "Coop could not check the container runtime", "").items_center().child(diagnostics_button(cx)),
+        Reader => notice(Tone::Warn, "co:op could not check the container runtime", "").items_center().child(diagnostics_button(cx)),
     }
 }
 
@@ -125,7 +125,7 @@ fn diagnostics_button(cx: &mut Context<Shell>) -> Stateful<Div> {
 }
 
 /// What a setting that waits for a restart says, in one wording everywhere.
-const ON_RESTART: &str = "Applies after Coop restarts.";
+const ON_RESTART: &str = "Applies after co:op restarts.";
 
 fn inventory_idle(w: &World) -> bool {
     w.listed
@@ -234,7 +234,7 @@ impl Shell {
     fn set_preferences(&mut self, prefs: Preferences, cx: &mut Context<Self>) {
         if self.mode == Mode::Live && prefs.save().is_err() {
             self.sheet = None;
-            self.warn("Could not save settings. Check permissions on the Coop configuration folder.", cx);
+            self.warn("Could not save settings. Check permissions on the co:op configuration folder.", cx);
             return;
         }
         self.preferences = prefs;
@@ -540,7 +540,7 @@ impl Shell {
                 } else if changed {
                     engines = engines.child(hint(ON_RESTART));
                 } else if issue.is_none() {
-                    engines = engines.child(hint(&format!("Default uses Coop's setting for this Mac. {ON_RESTART}")));
+                    engines = engines.child(hint(&format!("Default uses co:op's setting for this Mac. {ON_RESTART}")));
                 }
             }
             card = card.child(engines).child(

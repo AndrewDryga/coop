@@ -54,7 +54,7 @@ fn welcome(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                 .text_size(px(theme::TEXT_LG))
                 .line_height(px(21.))
                 .text_color(theme::body())
-                .child("Open a project folder, or start a new one. You see every file Coop adds before it is written."),
+                .child("Open a project folder, or start a new one. You see every file co:op adds before it is written."),
         )
         .child(
             div()
@@ -90,7 +90,7 @@ fn welcome(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
         }))
         .children(
             (!w.notes.is_empty())
-                .then(|| div().mt(px(theme::SPACE_12)).w_full().max_w(px(560.)).child(notice(Tone::Fail, "Coop could not start", w.notes.join(" ")))),
+                .then(|| div().mt(px(theme::SPACE_12)).w_full().max_w(px(560.)).child(notice(Tone::Fail, "co:op could not start", w.notes.join(" ")))),
         )
 }
 
@@ -286,7 +286,7 @@ fn git_row(s: &Setup, cx: &mut Context<Shell>) -> Part {
     if plan.offers_fetch() {
         return part(
             Mark::Problem,
-            "The history is incomplete: this checkout is a shallow clone. Coop reads the whole history to check an agent's work, so no task can run here yet. \
+            "The history is incomplete: this checkout is a shallow clone. co:op reads the whole history to check an agent's work, so no task can run here yet. \
              Setup and writing tasks work.",
             vec![
                 button("setup-git-fetch", "Fetch the full history", false)
@@ -308,7 +308,7 @@ fn git_row(s: &Setup, cx: &mut Context<Shell>) -> Part {
     }
     part(
         Mark::Todo,
-        "This folder is not a Git repository. Coop keeps each agent's work on a Git branch, so the project has to be one.",
+        "This folder is not a Git repository. co:op keeps each agent's work on a Git branch, so the project has to be one.",
         vec![
             button("setup-git-init", "Create a repository", false)
                 .on_click(cx.listener(|this, _, _, cx| this.setup_create_repository(cx)))
@@ -371,7 +371,7 @@ fn start_apple(cx: &mut Context<Shell>) -> AnyElement {
 
 /// A failed check of Git and the runtime: the notice's title, and the line above it, which
 /// says what happens next rather than the title again.
-const RUNTIME_UNCHECKED: (&str, &str) = ("Coop could not check this Mac", "Coop asks again every few seconds.");
+const RUNTIME_UNCHECKED: (&str, &str) = ("co:op could not check this Mac", "co:op asks again every few seconds.");
 
 fn runtime_row(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Part {
     let Some(check) = &s.check else {
@@ -379,7 +379,7 @@ fn runtime_row(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Part {
             // The page asks again every few seconds, so this line clears itself.
             Some(why) => {
                 let again = button("setup-runtime-recheck", "Check again", false)
-                    .tooltip(tip("Asks Coop about Git and the container runtime again."))
+                    .tooltip(tip("Asks co:op about Git and the container runtime again."))
                     .on_click(cx.listener(|this, _, _, cx| this.setup_recheck(cx)));
                 let (title, line) = RUNTIME_UNCHECKED;
                 failure_below(part(Mark::Failed, line, vec![again.into_any_element()]), title, why.clone())
@@ -420,7 +420,7 @@ fn runtime_row(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Part {
         },
         Runtime::Missing if check.runtime_name == "container" => part(
             Mark::Problem,
-            "Apple Container needs an update: Coop needs 1.7.1 or later in the 1.x series. Start it once the update is installed.",
+            "Apple Container needs an update: co:op needs 1.7.1 or later in the 1.x series. Start it once the update is installed.",
             vec![get_apple(cx), start_apple(cx)],
         ),
         Runtime::Missing if w.runtime_issue == Some(RuntimeIssue::MissingContainer) => part(
@@ -494,11 +494,11 @@ fn account_row(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Part {
     if waits {
         return part(Mark::Todo, "Opens once the sandbox is built.", buttons);
     }
-    part(Mark::Todo, "Sign in with a subscription you already have. Coop keeps the sign-in on this Mac.", buttons)
+    part(Mark::Todo, "Sign in with a subscription you already have. co:op keeps the sign-in on this Mac.", buttons)
 }
 
 /// Reading the project failed: the notice's title, and the line above it.
-const READ_FAILED: (&str, &str) = ("Coop could not read this project", "Coop reads the project to list the files it would write.");
+const READ_FAILED: (&str, &str) = ("co:op could not read this project", "co:op reads the project to list the files it would write.");
 
 fn files_row(s: &Setup, cx: &mut Context<Shell>) -> Part {
     if let Some(why) = &s.plan_error {
@@ -549,13 +549,13 @@ fn set_up_part(plan: &setup::Plan, unchecked: bool) -> Part {
 /// nor while a file a fork's box copies (`waits`, from `fork_box_waits`) is not committed.
 fn set_up_words(uncommitted: usize, unchecked: bool, waits: Option<&str>) -> (bool, String) {
     match uncommitted {
-        0 if unchecked => (false, "Coop's files are written; the last commit could not be checked.".into()),
+        0 if unchecked => (false, "co:op's files are written; the last commit could not be checked.".into()),
         0 => match waits {
-            Some(file) => (false, format!("Coop's files are written; {file} is not committed yet.")),
-            None => (true, "Coop is set up in this project.".into()),
+            Some(file) => (false, format!("co:op's files are written; {file} is not committed yet.")),
+            None => (true, "co:op is set up in this project.".into()),
         },
-        1 => (false, "Coop's files are written; 1 is not committed yet.".into()),
-        n => (false, format!("Coop's files are written; {n} are not committed yet.")),
+        1 => (false, "co:op's files are written; 1 is not committed yet.".into()),
+        n => (false, format!("co:op's files are written; {n} are not committed yet.")),
     }
 }
 
@@ -584,15 +584,15 @@ fn tools_row(s: &Setup, cx: &mut Context<Shell>) -> Option<Part> {
 /// files to write. `None` when the file is coop's own or already has the section.
 fn instructions_row(shell: &Shell, s: &Setup, cx: &mut Context<Shell>) -> Option<Part> {
     let offer = s.plan.as_ref()?.instructions.as_ref()?;
-    let lacks = "Your AGENTS.md lacks Coop’s instructions. Add its task queue and commit rules after your own.";
+    let lacks = "Your AGENTS.md lacks co:op’s instructions. Add its task queue and commit rules after your own.";
     let note = |detail: String| match &s.instructions_note {
         Some(why) => (Mark::Problem, format!("{why}\n{detail}")),
         None => (Mark::Todo, detail),
     };
     if s.choices.add_instructions || offer.selected {
         let detail = match offer.update {
-            true => "AGENTS.md is updated: only Coop’s marked section changes.",
-            false => "AGENTS.md is included: Coop’s instructions follow yours.",
+            true => "AGENTS.md is updated: only co:op’s marked section changes.",
+            false => "AGENTS.md is included: co:op’s instructions follow yours.",
         };
         let undo = button("setup-keep-instructions", "Keep original", false)
             .tooltip(tip("Takes the change out of the files to write."))
@@ -602,7 +602,7 @@ fn instructions_row(shell: &Shell, s: &Setup, cx: &mut Context<Shell>) -> Option
     if !offer.available {
         let detail = format!("{lacks} {}", offer.reason);
         let copy = button("setup-copy-instructions", "Copy the section", false)
-            .tooltip(tip("Copies Coop's instructions, to paste into AGENTS.md yourself."))
+            .tooltip(tip("Copies co:op's instructions, to paste into AGENTS.md yourself."))
             .on_click(cx.listener(|this, _, _, cx| this.copy_setup_instructions(cx)));
         return Some(part(Mark::Problem, detail, vec![copy.into_any_element()]));
     }
@@ -617,7 +617,7 @@ fn instructions_row(shell: &Shell, s: &Setup, cx: &mut Context<Shell>) -> Option
         ],
     };
     let detail = match offer.update {
-        true => "AGENTS.md has an older version of Coop’s section. Preview the latest one. Your own instructions stay as they are.".to_string(),
+        true => "AGENTS.md has an older version of co:op’s section. Preview the latest one. Your own instructions stay as they are.".to_string(),
         false => lacks.to_string(),
     };
     let (mark, detail) = note(detail);
@@ -632,7 +632,7 @@ fn instructions_row(shell: &Shell, s: &Setup, cx: &mut Context<Shell>) -> Option
 fn instructions_preview(shell: &Shell, p: &crate::onboard::Proposal, cx: &mut Context<Shell>) -> Div {
     let change = p.change();
     let body: AnyElement = match (&p.plan, &p.error, change) {
-        (_, Some(why), _) => notice(Tone::Fail, "Coop could not show the change", why.clone()).into_any_element(),
+        (_, Some(why), _) => notice(Tone::Fail, "co:op could not show the change", why.clone()).into_any_element(),
         (None, None, _) => div().text_size(px(theme::TEXT_BASE)).text_color(theme::muted()).child("Reading the change…").into_any_element(),
         (Some(_), None, None) if p.incomplete() => notice(
             Tone::Warn,
@@ -640,7 +640,7 @@ fn instructions_preview(shell: &Shell, p: &crate::onboard::Proposal, cx: &mut Co
             "AGENTS.md will stay unchanged. Copy the section and review it in your editor. Replace the existing marked section if there is one.",
         )
         .into_any_element(),
-        (Some(_), None, None) => notice(Tone::Warn, "Coop has no change for AGENTS.md now", "The file changed since the page read it.")
+        (Some(_), None, None) => notice(Tone::Warn, "co:op has no change for AGENTS.md now", "The file changed since the page read it.")
             .into_any_element(),
         (Some(_), None, Some(_)) => diff_panel(shell, "setup-instructions-content", p.rows.clone(), &p.scroll, cx),
     };
@@ -664,7 +664,7 @@ fn instructions_preview(shell: &Shell, p: &crate::onboard::Proposal, cx: &mut Co
         .flex()
         .flex_col()
         .gap(px(theme::SPACE_12))
-        .child(div().text_size(px(theme::TEXT_BASE)).text_color(theme::muted()).child("AGENTS.md as Coop would change it"))
+        .child(div().text_size(px(theme::TEXT_BASE)).text_color(theme::muted()).child("AGENTS.md as co:op would change it"))
         .child(body)
         .child(div().flex().justify_end().gap(px(theme::SPACE_8)).child(cancel).child(accept))
 }
@@ -685,7 +685,7 @@ fn commit_row(s: &Setup, cx: &mut Context<Shell>) -> Option<Part> {
             let again = button("setup-commit-replan", "Check again", false)
                 .tooltip(tip("Reads the project and its last commit again."))
                 .on_click(cx.listener(|this, _, _, cx| this.setup_replan(cx)));
-            let line = part(Mark::Failed, "A fork starts from the last commit, so Coop checks that the setup files are in it.", vec![again.into_any_element()]);
+            let line = part(Mark::Failed, "A fork starts from the last commit, so co:op checks that the setup files are in it.", vec![again.into_any_element()]);
             with_failure(line, title, why)
         });
     }
@@ -703,7 +703,7 @@ fn commit_row(s: &Setup, cx: &mut Context<Shell>) -> Option<Part> {
     let commit = match in_fork(s) {
         true => idle_button("setup-commit-files", "Commit the setup files", IN_FORK).into_any_element(),
         false => button("setup-commit-files", "Commit the setup files", false)
-            .tooltip(tip("One commit named “Set up Coop” with only these files. No commit hook runs. Your other changes stay as they are."))
+            .tooltip(tip("One commit named “Set up Coop” with only these files. No commit hook runs. Your other changes stay as they are.")) // name: the commit subject coop writes
             .on_click(cx.listener(|this, _, _, cx| this.setup_commit_files(cx)))
             .into_any_element(),
     };
@@ -720,8 +720,8 @@ fn commit_row(s: &Setup, cx: &mut Context<Shell>) -> Option<Part> {
 fn commit_problem(s: &Setup) -> Option<(&'static str, String)> {
     let why = s.commit_error.as_deref()?;
     match commit_unchecked(s) {
-        true => Some(("Coop could not check the setup commit", why.to_string())),
-        false => Some(("Coop could not commit the setup files", commit_failure(why))),
+        true => Some(("co:op could not check the setup commit", why.to_string())),
+        false => Some(("co:op could not commit the setup files", commit_failure(why))),
     }
 }
 
@@ -748,7 +748,7 @@ fn commit_failure(why: &str) -> String {
     if why == crate::onboard::SETUP_FILES_CHANGED {
         return why.to_string();
     }
-    format!("{why}\nCoop signs this commit with your Git signing key. If Git could not sign it, check that the key is set up on this Mac, then commit the files again.")
+    format!("{why}\nco:op signs this commit with your Git signing key. If Git could not sign it, check that the key is set up on this Mac, then commit the files again.")
 }
 
 /// The buttons for the commands coop names next on a line (`setup::next_actions`). `which` keeps
@@ -804,7 +804,7 @@ fn fork_box_waits(plan: &setup::Plan) -> Option<String> {
 }
 
 /// The title of the notice when committing .tool-versions alone failed.
-const TOOL_VERSIONS_UNSAVED: &str = "Coop could not save the tool versions";
+const TOOL_VERSIONS_UNSAVED: &str = "co:op could not save the tool versions";
 
 /// A file the box Dockerfile copies that the last commit lacks and setup did not write, in coop's
 /// own words. Where coop can commit that file alone, the press shows it first and its preview
@@ -850,7 +850,7 @@ fn fork_box_row(shell: &Shell, s: &Setup, w: &World, cx: &mut Context<Shell>) ->
     let commit = match (s.committing_tool_versions, s.planning, s.tool_versions_unseen()) {
         (true, _, _) => idle_button("setup-confirm-tool-versions", "Saving…", "The commit is being made.").into_any_element(),
         (_, true, _) => {
-            idle_button("setup-confirm-tool-versions", "Reading the project…", "Coop is reading the project again.").into_any_element()
+            idle_button("setup-confirm-tool-versions", "Reading the project…", "co:op is reading the project again.").into_any_element()
         }
         (_, _, Some(why)) => idle_button("setup-confirm-tool-versions", "Save this file", why).into_any_element(),
         _ => button("setup-confirm-tool-versions", "Save this file", true)
@@ -921,7 +921,7 @@ fn diff_content(
 }
 
 /// The check of the project's tools failed: the notice's title, and the line above it.
-const TOOLS_UNCHECKED: (&str, &str) = ("Coop could not check the project's tools", "The sandbox is built.");
+const TOOLS_UNCHECKED: (&str, &str) = ("co:op could not check the project's tools", "The sandbox is built.");
 
 /// The Sandbox line once the sandbox is built: its last phase, the check of the project's tools.
 /// The line is done only when that check is. `None` for a project with no language Coop knows.
@@ -948,7 +948,7 @@ fn tool_check_part(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Option<Part
         // The page starts the check by itself as soon as the sandbox is ready.
         return Some(match in_fork(s) {
             true => part(Mark::Todo, "Built. The project's tools are checked in the checkout's setup.", Vec::new()),
-            false => part(Mark::Busy, "Built. Coop checks the project's tools in it next.", Vec::new()),
+            false => part(Mark::Busy, "Built. co:op checks the project's tools in it next.", Vec::new()),
         });
     };
     let lines: Vec<String> = check.tools.iter().map(setup::tool_line).collect();
@@ -1013,12 +1013,12 @@ fn fix_part(shell: &Shell, s: &Setup, w: &World, fix: &ToolFix, check: Option<&s
         FixStage::Applying => part(Mark::Busy, format!("Adding {names}: changing the files…"), Vec::new()),
         FixStage::Building => {
             let step = s.prepare_progress();
-            let waits = format!("Adding {names}: a sandbox build that started earlier is running. When it ends, Coop builds again with the changed files.");
+            let waits = format!("Adding {names}: a sandbox build that started earlier is running. When it ends, co:op builds again with the changed files.");
             let took = ran(s.prepare_at);
             let detail = match step {
                 _ if fix.waits => waits,
-                Some((n, of)) => format!("Adding {names}: step {n} of {of}{took}. Then Coop checks the tools in the sandbox."),
-                None => format!("Adding {names}: starting{took}. Then Coop checks the tools in the sandbox."),
+                Some((n, of)) => format!("Adding {names}: step {n} of {of}{took}. Then co:op checks the tools in the sandbox."),
+                None => format!("Adding {names}: starting{took}. Then co:op checks the tools in the sandbox."),
             };
             let show = button("setup-show-prepare", "Show the build", false)
                 .on_click(cx.listener(|this, _, _, cx| this.setup_show_prepare(cx)))
@@ -1058,8 +1058,8 @@ fn fix_part(shell: &Shell, s: &Setup, w: &World, fix: &ToolFix, check: Option<&s
             let network = s.check.as_ref().map(|c| c.network.as_str()).filter(|n| !n.is_empty());
             let from = fix.dockerfile().map(|file| format!(" from {file}")).unwrap_or_default();
             let mode = match network {
-                Some(network) => format!("the build Coop names for its {network} networking"),
-                None => "the build Coop names for its network mode, which Coop has not reported yet".into(),
+                Some(network) => format!("the build co:op names for its {network} networking"),
+                None => "the build co:op names for its network mode, which co:op has not reported yet".into(),
             };
             let image = format!("Then the project's sandbox is rebuilt{from} with {mode}, and the tools are checked in it.");
             let says = "These files change. Your other files stay as they are.";
@@ -1168,7 +1168,7 @@ fn sandbox_part(shell: &Shell, s: &Setup, w: &World, cx: &mut Context<Shell>) ->
         lines.extend(missing.iter().map(|(service, path)| format!("Service {service} needs {path}.")));
         lines.push("Create them on this Mac. No sandbox that uses the service starts until then.".into());
         let show = button("setup-show-folder", "Show the folder", false)
-            .tooltip(tip("Shows the project's folder in Finder. Coop does not create the files."))
+            .tooltip(tip("Shows the project's folder in Finder. co:op does not create the files."))
             .on_click(cx.listener(|this, _, _, cx| {
                 if let Some(dir) = this.setup.as_ref().map(|s| s.dir.clone()) {
                     this.reveal(&dir, cx);
@@ -1180,17 +1180,17 @@ fn sandbox_part(shell: &Shell, s: &Setup, w: &World, cx: &mut Context<Shell>) ->
         return tool_check_part(s, w, cx).unwrap_or_else(|| part(Mark::Done, ready_says(s), Vec::new()));
     }
     if s.reviewed_build.is_some() && !s.prepare_failed {
-        return part(Mark::Busy, "Project image: Coop builds the reviewed toolchain as soon as the runtime is ready.", Vec::new());
+        return part(Mark::Busy, "Project image: co:op builds the reviewed toolchain as soon as the runtime is ready.", Vec::new());
     }
     if s.confirming {
-        return part(Mark::Busy, "Project image: the build ended. Coop checks that a run starts in it.", Vec::new());
+        return part(Mark::Busy, "Project image: the build ended. co:op checks that a run starts in it.", Vec::new());
     }
     if s.prepare.is_some() {
         let show = button("setup-show-prepare", "Show the build", false)
             .on_click(cx.listener(|this, _, _, cx| this.setup_show_prepare(cx)));
         let step = s.prepare_progress();
         let took = ran(s.prepare_at);
-        let says = "Coop builds the image agents run in and checks its network rules. The first time downloads several gigabytes.";
+        let says = "co:op builds the image agents run in and checks its network rules. The first time downloads several gigabytes.";
         let detail = match step {
             Some((n, of)) => format!("Project image: step {n} of {of}{took}. {says}"),
             None => format!("Project image: starting{took}. {says}"),
@@ -1206,7 +1206,7 @@ fn sandbox_part(shell: &Shell, s: &Setup, w: &World, cx: &mut Context<Shell>) ->
     } else if s.needs_build_approval() {
         "Building approves this project's current Dockerfile and build inputs. Review them before continuing."
     } else {
-        "Coop builds the image agents run in, then checks the project's tools in it. The first time downloads several gigabytes and can take 15 minutes or more."
+        "co:op builds the image agents run in, then checks the project's tools in it. The first time downloads several gigabytes and can take 15 minutes or more."
     };
     // The build needs the runtime and the project's files. It does not need an account.
     let why = match s.step(w) {
@@ -1280,7 +1280,7 @@ fn review(shell: &Shell, s: &Setup, cx: &mut Context<Shell>) -> Option<Div> {
                         services.map(|c| c.into_any_element()).collect(),
                     ))
                     .child(div().text_size(px(theme::TEXT_BASE)).text_color(theme::body())
-                        .child("Coop saves the files it writes to the project's history. Files you already edited stay as they are."))
+                        .child("co:op saves the files it writes to the project's history. Files you already edited stay as they are."))
                     .when_some(s.build_offer(), |d, (_, pins)| {
                         d.child(div().text_size(px(theme::TEXT_BASE)).text_color(theme::body())
                             .child("This also approves the generated Dockerfile and these .tool-versions for a build with ordinary network access."))
@@ -1308,7 +1308,7 @@ fn review(shell: &Shell, s: &Setup, cx: &mut Context<Shell>) -> Option<Div> {
                     .iter()
                     .filter(|(title, _)| !title.starts_with("Agents cannot build"))
                     // The offer for the kept AGENTS.md has its own line there too, with a button.
-                    .filter(|(title, _)| !(plan.instructions.is_some() && title == "Coop kept your AGENTS.md"))
+                    .filter(|(title, _)| !(plan.instructions.is_some() && title == "Coop kept your AGENTS.md")) // name: matches coop's own notice
                     .map(|(title, detail)| notice(Tone::Warn, title.clone(), detail.clone())),
             )
             .child(viewer.h(px(380.))),
@@ -1527,7 +1527,7 @@ fn footer(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
     let step = s.step(w);
     let primary: AnyElement = match step {
         Step::Reading => {
-            HERO.idle("setup-next", "Reading the project…", "Coop is reading the folder.").into_any_element()
+            HERO.idle("setup-next", "Reading the project…", "co:op is reading the folder.").into_any_element()
         }
         Step::InstallGit => {
             HERO.button("setup-next", "Install Git", true).on_click(cx.listener(|this, _, _, cx| this.setup_install_git(cx))).into_any_element()
@@ -1594,7 +1594,7 @@ fn footer(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
             HERO.button("setup-next", "Try again", true).on_click(cx.listener(|this, _, _, cx| this.setup_replan(cx))).into_any_element()
         }
         Step::Write if s.applying || s.planning => {
-            HERO.idle("setup-next", "Working…", "Coop is reading or writing the project files.").into_any_element()
+            HERO.idle("setup-next", "Working…", "co:op is reading or writing the project files.").into_any_element()
         }
         // The files are written only after they were on screen.
         Step::Write if !s.reviewing => {
@@ -1866,7 +1866,7 @@ fn new_project(shell: &Shell, form: &crate::onboard::NewProject, cx: &mut Contex
             .flex()
             .flex_col()
             .gap(px(theme::SPACE_8))
-            .child(notice(Tone::Warn, "This folder is there already", "It holds files, so Coop does not write into it. Open it as a project, or choose another name."))
+            .child(notice(Tone::Warn, "This folder is there already", "It holds files, so co:op does not write into it. Open it as a project, or choose another name."))
             .child(
                 div().flex().child(
                     button("new-project-open-existing", "Open it instead", false)
@@ -1875,7 +1875,7 @@ fn new_project(shell: &Shell, form: &crate::onboard::NewProject, cx: &mut Contex
             )
     });
     let other = (found == Some(Found::Other)).then(|| notice(Tone::Warn, "Something else has this name", "It is not a folder. Choose another name."));
-    let failed = form.error.clone().map(|why| notice(Tone::Fail, "Coop could not create the folder", why));
+    let failed = form.error.clone().map(|why| notice(Tone::Fail, "co:op could not create the folder", why));
     let clone = form.url.is_some();
     // A copy that runs: git's newest progress line, how long it has run, and Stop.
     let running = form.cloning.as_ref().map(|c| {
@@ -1925,13 +1925,13 @@ fn new_project(shell: &Shell, form: &crate::onboard::NewProject, cx: &mut Contex
             )
     });
     // The address is checked as it is typed, so a refused one says why before Clone is pressed.
-    let refused = crate::git::clone_url(&address).err().filter(|_| !address.is_empty()).map(|why| notice(Tone::Warn, "Coop does not copy from this address", why));
+    let refused = crate::git::clone_url(&address).err().filter(|_| !address.is_empty()).map(|why| notice(Tone::Warn, "co:op does not copy from this address", why));
     let busy = form.cloning.is_some();
     let why = form.refusal(cx);
     let (verb, doing) = if clone {
         ("Clone", "Copies the repository into the new folder with Git, then opens its setup. No hook or submodule of the repository runs.")
     } else {
-        ("Create", "Makes the folder, then opens its setup. Coop makes it a Git repository with the setup files.")
+        ("Create", "Makes the folder, then opens its setup. co:op makes it a Git repository with the setup files.")
     };
     let create = match why {
         Some(why) => HERO.idle("new-project-create", verb, why).into_any_element(),
@@ -2052,15 +2052,15 @@ mod tests {
     /// keeps coop's reason as it came, with where to look when Git could not sign it.
     #[test]
     fn project_files_agree_with_their_commit() {
-        assert_eq!(set_up_words(0, false, None), (true, "Coop is set up in this project.".to_string()));
-        assert_eq!(set_up_words(1, false, None), (false, "Coop's files are written; 1 is not committed yet.".to_string()));
-        assert_eq!(set_up_words(5, false, None), (false, "Coop's files are written; 5 are not committed yet.".to_string()));
+        assert_eq!(set_up_words(0, false, None), (true, "co:op is set up in this project.".to_string()));
+        assert_eq!(set_up_words(1, false, None), (false, "co:op's files are written; 1 is not committed yet.".to_string()));
+        assert_eq!(set_up_words(5, false, None), (false, "co:op's files are written; 5 are not committed yet.".to_string()));
         // A last commit that could not be read is no proof the files are in it.
-        assert_eq!(set_up_words(0, true, None), (false, "Coop's files are written; the last commit could not be checked.".to_string()));
+        assert_eq!(set_up_words(0, true, None), (false, "co:op's files are written; the last commit could not be checked.".to_string()));
         // A file a fork's box copies and the last commit lacks: not set up, and named.
         let waits = Some(".tool-versions");
-        assert_eq!(set_up_words(0, false, waits), (false, "Coop's files are written; .tool-versions is not committed yet.".to_string()));
-        assert_eq!(set_up_words(2, false, waits).1, "Coop's files are written; 2 are not committed yet.");
+        assert_eq!(set_up_words(0, false, waits), (false, "co:op's files are written; .tool-versions is not committed yet.".to_string()));
+        assert_eq!(set_up_words(2, false, waits).1, "co:op's files are written; 2 are not committed yet.");
         let failed = commit_failure("error: gpg failed to sign the data");
         assert!(failed.starts_with("error: gpg failed to sign the data\n"));
         assert!(failed.contains("Git signing key"));
@@ -2077,10 +2077,10 @@ mod tests {
         assert_eq!(commit_problem(&s), None);
         let why = "fatal: unable to read tree 4b825dc";
         s.commit_error = Some(why.into());
-        assert_eq!(commit_problem(&s), Some(("Coop could not check the setup commit", why.to_string())));
+        assert_eq!(commit_problem(&s), Some(("co:op could not check the setup commit", why.to_string())));
         s.plan.as_mut().expect("a plan").uncommitted = vec!["AGENTS.md".into()];
         let (title, detail) = commit_problem(&s).expect("a problem");
-        assert_eq!(title, "Coop could not commit the setup files");
+        assert_eq!(title, "co:op could not commit the setup files");
         assert_eq!(detail, commit_failure(why));
     }
 
@@ -2089,7 +2089,7 @@ mod tests {
     #[test]
     fn a_failed_check_of_this_mac_is_said_once() {
         let (title, line) = RUNTIME_UNCHECKED;
-        assert_eq!(title, "Coop could not check this Mac");
+        assert_eq!(title, "co:op could not check this Mac");
         assert!(!line.contains(title) && !line.contains("could not"), "the line does not repeat the notice: {line}");
     }
 
@@ -2140,9 +2140,9 @@ mod tests {
         for (title, line) in pairs {
             assert!(!line.contains(title) && !line.contains("could not"), "{line} repeats {title}");
         }
-        assert_eq!(READ_FAILED.0, "Coop could not read this project");
-        assert_eq!(TOOLS_UNCHECKED.0, "Coop could not check the project's tools");
-        assert_eq!(TOOL_VERSIONS_UNSAVED, "Coop could not save the tool versions");
+        assert_eq!(READ_FAILED.0, "co:op could not read this project");
+        assert_eq!(TOOLS_UNCHECKED.0, "co:op could not check the project's tools");
+        assert_eq!(TOOL_VERSIONS_UNSAVED, "co:op could not save the tool versions");
         assert_eq!(fix_stopped("Cargo"), "Adding Cargo stopped.");
     }
 
