@@ -626,7 +626,7 @@ fn table_row(i: usize, results: &Results, hosts: bool, cx: &mut Context<Shell>) 
         .h(px(58.))
         .border_t_1()
         .border_color(theme::rule())
-        .hover(|s| s.bg(theme::white(0.04)))
+        .hover(|s| s.bg(theme::wash_hover()))
         .tooltip(tip(if hosts { format!("Show every try to reach {}", e.host) } else { format!("Show only this run\n{}", run.details) }))
         .on_click(cx.listener(move |this, _, _, cx| {
             let a = &mut this.activity;
