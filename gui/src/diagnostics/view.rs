@@ -92,7 +92,7 @@ impl Entry {
 pub struct View {
     pub open: bool,
     filter: Filter,
-    search: Entity<TextInput>,
+    pub(crate) search: Entity<TextInput>,
     query: String,
     order: Order,
     expanded: Option<usize>,

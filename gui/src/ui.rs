@@ -199,6 +199,7 @@ pub enum ServiceAction {
 
 mod blocked;
 mod settings;
+mod shortcuts;
 pub use settings::{Preferences, Sheet, runtime_notice};
 
 /// What stops a box on the Boxes page.
@@ -674,6 +675,8 @@ pub struct Shell {
     pub menu_filter: gpui::Entity<crate::input::TextInput>,
     /// The one kind the Needs you page shows, or every kind.
     pub needs_kind: Option<NeedKind>,
+    /// The need cmd-shift-n opened last, so the next press opens the one after it.
+    pub need_cursor: Option<String>,
     pub open_needs: HashSet<String>,
     pub task_group: TaskGroup,
     /// What each project's loops did, stage by stage, for the timeline: read from the stage
@@ -1577,6 +1580,7 @@ impl Shell {
             task_labels: HashSet::new(),
             task_release: None,
             needs_kind: None,
+            need_cursor: None,
             open_needs: HashSet::new(),
             task_group: TaskGroup::State,
             histories: HashMap::new(),
@@ -12277,6 +12281,13 @@ impl Shell {
 
     /// Escape dismisses one layer, starting at the front.
     pub fn dismiss(&mut self, cx: &mut Context<Self>) {
+        if !self.close_top(cx) {
+            self.clear_picked(cx)
+        }
+    }
+
+    /// Closes the one thing on top: a sheet, a menu, a panel or an open item. False when nothing was open.
+    pub fn close_top(&mut self, cx: &mut Context<Self>) -> bool {
         if self.sheet.take().is_some() {
             cx.notify();
         } else if self.fork_ask.is_some() {
@@ -12331,8 +12342,9 @@ impl Shell {
         } else if self.page == Page::Tasks && self.task.is_some() && self.picked.is_empty() {
             self.close_task(cx)
         } else {
-            self.clear_picked(cx)
+            return false;
         }
+        true
     }
 
     /// Opens one of the run bar's menus, or closes it when it is the one open. `dir` is the
@@ -14933,7 +14945,7 @@ pub fn num(text: impl Into<SharedString>) -> Div {
 }
 
 /// A key as a small cap, for the place that says what the key does.
-pub fn keycap(glyph: &'static str, tone: Hsla) -> Div {
+pub fn keycap(glyph: impl Into<SharedString>, tone: Hsla) -> Div {
     div()
         .h(px(16.))
         .min_w(px(16.))
@@ -14949,7 +14961,7 @@ pub fn keycap(glyph: &'static str, tone: Hsla) -> Div {
         .text_size(px(10.5)) // scale: fits the 16-point cap
         .font_weight(FontWeight::MEDIUM)
         .text_color(alpha(tone, 0.75))
-        .child(glyph)
+        .child(glyph.into())
 }
 
 pub fn dot_sep() -> Div {

@@ -116,8 +116,13 @@ impl EventEmitter<HoverLink> for TextInput {}
 
 /// The keys a text field answers, active only while one has focus.
 pub fn bind_keys(cx: &mut App) {
+    cx.bind_keys(keys());
+}
+
+/// A text field's keys, for `bind_keys` and the shortcut guide.
+pub fn keys() -> Vec<KeyBinding> {
     let ctx = Some("TextInput");
-    cx.bind_keys([
+    vec![
         KeyBinding::new("backspace", Backspace, ctx),
         KeyBinding::new("delete", Delete, ctx),
         KeyBinding::new("left", Left, ctx),
@@ -157,7 +162,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("cmd-shift-z", Redo, ctx),
         KeyBinding::new("ctrl-cmd-space", ShowCharacterPalette, ctx),
         KeyBinding::new("tab", TabNext, ctx),
-    ]);
+    ]
 }
 
 thread_local! {

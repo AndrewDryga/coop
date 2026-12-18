@@ -354,6 +354,34 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     check("cmd-[ goes back to the page before", state(cx).0 == Page::Tasks);
     key(cx, "cmd-]");
     check("cmd-] goes forward again", state(cx).0 == Page::Review);
+    // The keys for daily actions. Cmd-F puts the cursor in the page's search field.
+    key(cx, "cmd-f");
+    let found = window.update(cx, |s, window, cx| gpui::Focusable::focus_handle(s.review_search.read(cx), cx).is_focused(window)).unwrap_or(false);
+    check("cmd-f puts the cursor in the Review page's search", found);
+    // Cmd-N is a shortcut with Cmd, so it works from a text field too.
+    key(cx, "cmd-n");
+    check("cmd-n opens the New task form", window.update(cx, |s, _, _| s.page == Page::Tasks && s.creating).unwrap_or(false));
+    let _ = window.update(cx, |s, window, cx| {
+        s.cancel_task(cx);
+        window.blur(cx);
+    });
+    key(cx, "cmd-shift-n");
+    let first = window.update(cx, |s, _, _| s.need_cursor.clone()).ok().flatten();
+    key(cx, "cmd-shift-n");
+    let second = window.update(cx, |s, _, _| s.need_cursor.clone()).ok().flatten();
+    check("cmd-shift-n opens one need, then the next", first.is_some() && second.is_some() && first != second);
+    let _ = window.update(cx, |s, _, cx| {
+        s.close_approval(cx);
+        s.close_task(cx);
+        s.scope = Default::default();
+        s.go(Page::Review, cx);
+    });
+    key(cx, "cmd-/");
+    check("cmd-/ opens the shortcut guide", window.update(cx, |s, _, _| s.sheet == Some(ui::Sheet::Shortcuts)).unwrap_or(false));
+    snap(cx, "shortcut-guide");
+    // Cmd-W closes what is open before it closes the window, which would end this test.
+    key(cx, "cmd-w");
+    check("cmd-w closes the open sheet, not the window", window.update(cx, |s, _, _| s.sheet.is_none()).unwrap_or(false));
     // Dropping a card: a todo task is parked in the backlog, and an idea is promoted back.
     let place = |cx: &mut gpui::AsyncApp, id: &str| {
         let id = id.to_string();
@@ -1092,9 +1120,10 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
             .unwrap_or(false)
     };
     check("a request nobody answered still waits", waiting(cx));
-    let _ = window.update(cx, |shell, _, cx| shell.answer_approval(true, cx));
+    // Cmd-Return approves the open request, as its Approve button does.
+    key(cx, "cmd-enter");
     cx.background_executor().timer(Duration::from_millis(300)).await;
-    check("approving in the panel settles the request", !waiting(cx));
+    check("approving in the panel with cmd-return settles the request", !waiting(cx));
     let shown = window
         .update(cx, |shell, _, _| {
             let world = shell.shared().world.lock().unwrap_or_else(|e| e.into_inner());

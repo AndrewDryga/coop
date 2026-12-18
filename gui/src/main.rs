@@ -85,7 +85,15 @@ actions!(
         StepDown,
         NextUnviewed,
         QuickSwitch,
-        CopyDebugInfo
+        CopyDebugInfo,
+        NewTask,
+        SendOrApprove,
+        NextNeed,
+        Refresh,
+        Find,
+        Minimize,
+        Zoom,
+        Shortcuts
     ]
 );
 
@@ -147,13 +155,195 @@ fn check_bundle() -> i32 {
     i32::from(missing > 0)
 }
 
+/// The window's own keys. The shortcut guide (`guide`) shows these, so it cannot drift from them.
+fn window_keys() -> Vec<KeyBinding> {
+    vec![
+        KeyBinding::new("tab", FocusNext, None),
+        KeyBinding::new("shift-tab", FocusPrevious, None),
+        KeyBinding::new("cmd-,", Settings, None),
+        KeyBinding::new("cmd-q", Quit, None),
+        KeyBinding::new("cmd-j", AskAgent, None),
+        KeyBinding::new("cmd-k", QuickSwitch, None),
+        KeyBinding::new("cmd-shift-u", NextUnviewed, None),
+        KeyBinding::new("cmd-w", CloseWindow, None),
+        KeyBinding::new("cmd-n", NewTask, None),
+        KeyBinding::new("cmd-shift-n", NextNeed, None),
+        KeyBinding::new("cmd-r", Refresh, None),
+        KeyBinding::new("cmd-f", Find, None),
+        KeyBinding::new("cmd-m", Minimize, None),
+        KeyBinding::new("cmd-/", Shortcuts, None),
+        // Cmd and Return, so it also works from the answer field, where Return starts a new line.
+        KeyBinding::new("cmd-enter", SendOrApprove, None),
+        KeyBinding::new("cmd-o", OpenProject, None),
+        KeyBinding::new("cmd-1", GoOverview, None),
+        KeyBinding::new("cmd-2", GoNeeds, None),
+        KeyBinding::new("cmd-3", GoTasks, None),
+        KeyBinding::new("cmd-4", GoReview, None),
+        KeyBinding::new("cmd-5", GoNetwork, None),
+        KeyBinding::new("cmd-6", GoBoxes, None),
+        KeyBinding::new("cmd-7", GoAccounts, None),
+        KeyBinding::new("cmd-[", GoBack, None),
+        KeyBinding::new("cmd-\\", ToggleList, None),
+        KeyBinding::new("cmd-]", GoForward, None),
+        KeyBinding::new("escape", Dismiss, None),
+        KeyBinding::new("cmd-=", ZoomIn, None),
+        KeyBinding::new("cmd--", ZoomOut, None),
+        KeyBinding::new("cmd-0", ZoomFit, None),
+        KeyBinding::new("left", StepLeft, None),
+        KeyBinding::new("right", StepRight, None),
+        KeyBinding::new("up", StepUp, None),
+        KeyBinding::new("down", StepDown, None),
+        // After the window's own arrows: of two bindings that match, the later one wins.
+        KeyBinding::new("up", LineUp, Some("Diff")),
+        KeyBinding::new("down", LineDown, Some("Diff")),
+        KeyBinding::new("enter", LineComment, Some("Diff")),
+    ]
+}
+
+/// One line of the shortcut guide: what it does, and the actions whose keys show beside it.
+pub type GuideRow = (&'static str, Vec<Box<dyn Action>>);
+
+/// The shortcut guide, in groups. Only the words are written here: each key is read from the
+/// keymap when the guide opens, and a test checks that every window key has its line.
+pub fn guide() -> Vec<(&'static str, Vec<GuideRow>)> {
+    fn row(label: &'static str, actions: Vec<Box<dyn Action>>) -> GuideRow {
+        (label, actions)
+    }
+    vec![
+        (
+            "Go",
+            vec![
+                row(
+                    "Pages",
+                    vec![
+                        Box::new(GoOverview),
+                        Box::new(GoNeeds),
+                        Box::new(GoTasks),
+                        Box::new(GoReview),
+                        Box::new(GoNetwork),
+                        Box::new(GoBoxes),
+                        Box::new(GoAccounts),
+                    ],
+                ),
+                row("Back and forward", vec![Box::new(GoBack), Box::new(GoForward)]),
+                row("Go to a project, fork, task or tab by typing", vec![Box::new(QuickSwitch)]),
+                row("Super Agent", vec![Box::new(AskAgent)]),
+                row("The next thing that needs you", vec![Box::new(NextNeed)]),
+            ],
+        ),
+        (
+            "Tasks",
+            vec![
+                row("New task", vec![Box::new(NewTask)]),
+                row("Close the open task, panel or menu", vec![Box::new(Dismiss)]),
+                row("Move through an open menu", vec![Box::new(StepUp), Box::new(StepDown)]),
+            ],
+        ),
+        (
+            "Review",
+            vec![
+                row("Next unviewed file, then the next open comment", vec![Box::new(NextUnviewed)]),
+                row("Hide or show the list", vec![Box::new(ToggleList)]),
+                row("Move through the diff's lines", vec![Box::new(LineUp), Box::new(LineDown)]),
+                row("Comment on the line", vec![Box::new(LineComment)]),
+            ],
+        ),
+        (
+            "Screens",
+            vec![
+                row("Previous or next screenshot", vec![Box::new(StepLeft), Box::new(StepRight)]),
+                row("Zoom in, zoom out, fit", vec![Box::new(ZoomIn), Box::new(ZoomOut), Box::new(ZoomFit)]),
+            ],
+        ),
+        (
+            "Messages",
+            vec![
+                row("Send", vec![Box::new(input::Submit)]),
+                row("New line", vec![Box::new(input::NewLine)]),
+                row("Send an answer, or approve the open request", vec![Box::new(SendOrApprove)]),
+                row("Undo and redo", vec![Box::new(input::Undo), Box::new(input::Redo)]),
+                row("Cut, copy, paste", vec![Box::new(input::Cut), Box::new(input::Copy), Box::new(input::Paste)]),
+                row("Select all", vec![Box::new(input::SelectAll)]),
+            ],
+        ),
+        (
+            "Window",
+            vec![
+                row("Search this page", vec![Box::new(Find)]),
+                row("Read this page's projects again", vec![Box::new(Refresh)]),
+                row("Open a project", vec![Box::new(OpenProject)]),
+                row("Next or previous control", vec![Box::new(FocusNext), Box::new(FocusPrevious)]),
+                row("Close what is open, then the window", vec![Box::new(CloseWindow)]),
+                row("Minimize", vec![Box::new(Minimize)]),
+                row("Settings", vec![Box::new(Settings)]),
+                row("This list", vec![Box::new(Shortcuts)]),
+                row("Quit", vec![Box::new(Quit)]),
+            ],
+        ),
+    ]
+}
+
+#[cfg(test)]
+mod key_tests {
+    use super::*;
+
+    fn bound(binding: &KeyBinding, key: &'static str) -> bool {
+        gpui::Keystroke::parse(key).is_ok_and(|k| binding.match_keystrokes(&[k]) == Some(false))
+    }
+
+    /// Every window key has a line in the guide, and every line in it has a key, so the guide
+    /// cannot leave a key out or keep one that is gone.
+    #[test]
+    fn the_guide_covers_every_window_key() {
+        let lines: Vec<&str> = guide().iter().flat_map(|(_, rows)| rows.iter().flat_map(|(_, a)| a.iter().map(|a| a.name()))).collect();
+        for binding in window_keys() {
+            assert!(lines.contains(&binding.action().name()), "{} has no line in the guide", binding.action().name());
+        }
+        let keys: Vec<&str> = window_keys().iter().chain(input::keys().iter()).map(|b| b.action().name()).collect();
+        for line in lines {
+            assert!(keys.contains(&line), "the guide lists {line}, which has no key");
+        }
+    }
+
+    /// A key without Cmd would fire while a text field has the cursor: only these move focus or
+    /// close, and a text field takes the ones it has a use for first. The keys for daily actions
+    /// carry Cmd and take no key the app or its text fields already had.
+    #[test]
+    fn daily_keys_carry_cmd_and_shadow_nothing() {
+        let plain = ["tab", "shift-tab", "escape", "left", "right", "up", "down"];
+        for binding in window_keys().iter().filter(|b| b.predicate().is_none()) {
+            let cmd = binding.keystrokes().iter().all(|k| k.modifiers().platform);
+            assert!(cmd || plain.iter().any(|k| bound(binding, k)), "{} has no Cmd", binding.action().name());
+        }
+        let all: Vec<KeyBinding> = window_keys().into_iter().chain(input::keys()).collect();
+        for key in ["cmd-n", "cmd-shift-n", "cmd-r", "cmd-f", "cmd-m", "cmd-/", "cmd-enter", "cmd-w"] {
+            assert_eq!(all.iter().filter(|b| bound(b, key)).count(), 1, "{key} is bound more than once");
+        }
+    }
+}
+
 fn menus_and_keys(cx: &mut App, checks_available: bool) {
     cx.on_action(|_: &FocusNext, cx| with_window(cx, |shell, window, cx| shell.tab(true, window, cx)));
     cx.on_action(|_: &FocusPrevious, cx| with_window(cx, |shell, window, cx| shell.tab(false, window, cx)));
     cx.on_action(|_: &ToggleList, cx| with_shell(cx, |shell, cx| shell.toggle_list(cx)));
     cx.on_action(|_: &Quit, cx| cx.quit());
-    cx.on_action(|_: &CloseWindow, cx| cx.quit());
+    // What is open closes first: a sheet, a menu, a panel, then the tab below. The window last.
+    cx.on_action(|_: &CloseWindow, cx| {
+        with_shell(cx, |shell, cx| {
+            if !shell.close_open(cx) {
+                cx.quit()
+            }
+        })
+    });
     cx.on_action(|_: &OpenProject, cx| with_shell(cx, |shell, cx| shell.choose_project(cx)));
+    cx.on_action(|_: &NewTask, cx| with_window(cx, Shell::new_task));
+    cx.on_action(|_: &SendOrApprove, cx| with_window(cx, Shell::send_or_approve));
+    cx.on_action(|_: &NextNeed, cx| with_shell(cx, Shell::next_need));
+    cx.on_action(|_: &Refresh, cx| with_shell(cx, Shell::refresh));
+    cx.on_action(|_: &Find, cx| with_window(cx, Shell::find));
+    cx.on_action(|_: &Minimize, cx| with_window(cx, |_, window, _| window.minimize_window()));
+    cx.on_action(|_: &Zoom, cx| with_window(cx, |_, window, _| window.zoom_window()));
+    cx.on_action(|_: &Shortcuts, cx| with_window(cx, |shell, window, cx| shell.open_sheet(ui::Sheet::Shortcuts, window, cx)));
     // A probe, screenshot or self-test must never start a real update session.
     if checks_available && let Some(updates) = updater::Updater::start() {
         cx.set_global(updates);
@@ -208,39 +398,7 @@ fn menus_and_keys(cx: &mut App, checks_available: bool) {
     go_on::<GoNetwork>(cx, Page::Network);
     go_on::<GoBoxes>(cx, Page::Boxes);
     go_on::<GoAccounts>(cx, Page::Accounts);
-    cx.bind_keys([
-        KeyBinding::new("tab", FocusNext, None),
-        KeyBinding::new("shift-tab", FocusPrevious, None),
-        KeyBinding::new("cmd-,", Settings, None),
-        KeyBinding::new("cmd-q", Quit, None),
-        KeyBinding::new("cmd-j", AskAgent, None),
-        KeyBinding::new("cmd-k", QuickSwitch, None),
-        KeyBinding::new("cmd-shift-u", NextUnviewed, None),
-        KeyBinding::new("cmd-w", CloseWindow, None),
-        KeyBinding::new("cmd-o", OpenProject, None),
-        KeyBinding::new("cmd-1", GoOverview, None),
-        KeyBinding::new("cmd-2", GoNeeds, None),
-        KeyBinding::new("cmd-3", GoTasks, None),
-        KeyBinding::new("cmd-4", GoReview, None),
-        KeyBinding::new("cmd-5", GoNetwork, None),
-        KeyBinding::new("cmd-6", GoBoxes, None),
-        KeyBinding::new("cmd-7", GoAccounts, None),
-        KeyBinding::new("cmd-[", GoBack, None),
-        KeyBinding::new("cmd-\\", ToggleList, None),
-        KeyBinding::new("cmd-]", GoForward, None),
-        KeyBinding::new("escape", Dismiss, None),
-        KeyBinding::new("cmd-=", ZoomIn, None),
-        KeyBinding::new("cmd--", ZoomOut, None),
-        KeyBinding::new("cmd-0", ZoomFit, None),
-        KeyBinding::new("left", StepLeft, None),
-        KeyBinding::new("right", StepRight, None),
-        KeyBinding::new("up", StepUp, None),
-        KeyBinding::new("down", StepDown, None),
-        // After the window's own arrows: of two bindings that match, the later one wins.
-        KeyBinding::new("up", LineUp, Some("Diff")),
-        KeyBinding::new("down", LineDown, Some("Diff")),
-        KeyBinding::new("enter", LineComment, Some("Diff")),
-    ]);
+    cx.bind_keys(window_keys());
     // After the window's own keys: a key both bind, such as an arrow, goes to the text field that has
     // focus, and to the window only when none has.
     input::bind_keys(cx);
@@ -253,11 +411,26 @@ fn menus_and_keys(cx: &mut App, checks_available: bool) {
             MenuItem::action("Install Command-Line Tool", InstallCommand),
             MenuItem::action("Remove Command-Line Tool", RemoveCommand),
             MenuItem::separator(),
-            MenuItem::action("Close Window", CloseWindow),
-            MenuItem::separator(),
             MenuItem::action("Quit co:op", Quit),
         ]),
-        Menu::new("File").items([MenuItem::action("Open Project…", OpenProject)]),
+        Menu::new("File").items([
+            MenuItem::action("New Task", NewTask),
+            MenuItem::action("Open Project…", OpenProject),
+            MenuItem::separator(),
+            MenuItem::action("Close", CloseWindow),
+        ]),
+        // The text actions, so the menu bar and VoiceOver list them; macOS sends each to the focused field.
+        Menu::new("Edit").items([
+            MenuItem::os_action("Undo", input::Undo, gpui::OsAction::Undo),
+            MenuItem::os_action("Redo", input::Redo, gpui::OsAction::Redo),
+            MenuItem::separator(),
+            MenuItem::os_action("Cut", input::Cut, gpui::OsAction::Cut),
+            MenuItem::os_action("Copy", input::Copy, gpui::OsAction::Copy),
+            MenuItem::os_action("Paste", input::Paste, gpui::OsAction::Paste),
+            MenuItem::os_action("Select All", input::SelectAll, gpui::OsAction::SelectAll),
+            MenuItem::separator(),
+            MenuItem::action("Find", Find),
+        ]),
         Menu::new("View").items([
             MenuItem::action("Overview", GoOverview),
             MenuItem::action("Needs You", GoNeeds),
@@ -269,11 +442,17 @@ fn menus_and_keys(cx: &mut App, checks_available: bool) {
             MenuItem::separator(),
             MenuItem::action("Super Agent", AskAgent),
             MenuItem::action("Go to…", QuickSwitch),
+            MenuItem::action("Next Need", NextNeed),
             MenuItem::separator(),
             MenuItem::action("Back", GoBack),
             MenuItem::action("Forward", GoForward),
+            MenuItem::separator(),
+            MenuItem::action("Refresh", Refresh),
         ]),
+        Menu::new("Window").items([MenuItem::action("Minimize", Minimize), MenuItem::action("Zoom", Zoom)]),
         Menu::new("Help").items([
+            MenuItem::action("Keyboard Shortcuts", Shortcuts),
+            MenuItem::separator(),
             MenuItem::action("Diagnostics…", Diagnostics),
             MenuItem::action("Show Logs in Finder", ShowLogs),
             MenuItem::action("Copy Debug Info", CopyDebugInfo),
@@ -1864,10 +2043,12 @@ fn main() {
                     continue;
                 }
                 // "key=<name>" presses one key and lets it go, as a hand does: "tab", "shift-tab",
-                // "escape", "enter", "up", "down", "settings" (Command-comma: a comma would end the step).
-                // Tab lights the focus ring for a picture.
+                // "escape", "enter", "up", "down", "settings" (Command-comma: a comma would end the step),
+                // or a shortcut for a daily action: "cmd-n", "cmd-shift-n", "cmd-f", "cmd-r", "cmd-w", "cmd-/",
+                // "cmd-enter". Tab lights the focus ring for a picture.
                 if mode == Mode::Demo && kind == "key" {
-                    let Some(name) = ["tab", "shift-tab", "escape", "enter", "up", "down", "settings"].into_iter().find(|k| *k == at) else { continue };
+                    let keys = ["tab", "shift-tab", "escape", "enter", "up", "down", "settings", "cmd-n", "cmd-shift-n", "cmd-f", "cmd-r", "cmd-w", "cmd-/", "cmd-enter"];
+                    let Some(name) = keys.into_iter().find(|k| *k == at) else { continue };
                     let Ok(keystroke) = gpui::Keystroke::parse(if name == "settings" { "cmd-," } else { name }) else { continue };
                     let _ = cx.update_window(any, |_, window, cx| {
                         window.dispatch_event(gpui::PlatformInput::KeyDown(gpui::KeyDownEvent { keystroke: keystroke.clone(), is_held: false, prefer_character_input: false }), cx);

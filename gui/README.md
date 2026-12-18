@@ -61,13 +61,31 @@ and skips the real project, account, network and container readers.
 | cmd-[ and cmd-] | Go back and forward |
 | cmd-j | Ask the project agent |
 | cmd-k | Go to a project, fork, task or command tab by typing |
+| cmd-shift-n | Open the next thing that needs you, in the Needs you page's order |
+| cmd-n | New task |
+| cmd-return | Send the typed answer from the answer field, or approve the open request's first question |
+| cmd-f | Put the cursor in the page's search field (Tasks, Review, Diagnostics, network activity) |
+| cmd-r | Read the projects in view again |
+| cmd-o | Open a project |
+| cmd-, | Settings |
+| cmd-/ | The shortcut guide, read from these bindings |
 | cmd-shift-u | Go to the next unviewed file, then the next outstanding inline comment |
+| cmd-\\ | Hide or show the Review list |
+| Up and Down, Return | In a diff: move between lines, comment on the line |
 | Tab and Shift-Tab | Move focus forward and backward |
 | Return or Space | Activate a focused button |
 | Up and Down | In an open menu, move to the row above or below |
 | Escape | Dismiss a menu, editor, selection or viewer |
+| Left and Right | The previous or next screenshot in the viewer |
 | cmd-=, cmd-minus, cmd-0 | Zoom in, zoom out or fit a screenshot |
-| cmd-w, cmd-q | Close the window and quit |
+| cmd-w | Close the open sheet, menu, panel or bottom tab; with none open, close the window |
+| cmd-m, cmd-q | Minimize and quit |
+
+The menu bar has File (New Task, Open Project, Close), Edit (Undo, Redo, Cut, Copy, Paste, Select
+All, Find), View, Window (Minimize, Zoom) and Help (Keyboard Shortcuts). A shortcut without Cmd
+never fires while a text field has the cursor, except Tab, Escape and the arrows, which the field
+takes first when it has a use for them. Cmd-W on a busy Super Agent tab stops the agent only when
+pressed again within 6 seconds.
 
 The rail lists every project and, under each one, the agents running in it. Click a project or an
 agent to narrow every page except Accounts to it. "All projects", or the × beside the name in the
@@ -1083,7 +1101,8 @@ name files in that folder in the project conversation, with one file missing; `h
 The pointer and key steps in `COOP_GUI_TASKS` run in their order, in window points:
 `hover=<x>x<y>` (rests there first, and again in its place after earlier steps), `click=<x>x<y>` (also `right-click=`, `cmd-click=`, `shift-click=`),
 `wheel=<x>x<y>x<dy>`, `type=<text>` and `key=<name>`. `key=` presses and releases one key:
-`tab`, `shift-tab`, `escape`, `enter`, `up`, `down` or `settings` (presses Command-comma, which opens Settings). After it, `updates=off`, `checks` or `on`
+`tab`, `shift-tab`, `escape`, `enter`, `up`, `down` or `settings` (presses Command-comma, which opens Settings), or a
+daily shortcut: `cmd-n`, `cmd-shift-n`, `cmd-f`, `cmd-r`, `cmd-w`, `cmd-/` or `cmd-enter`. After `settings`, `updates=off`, `checks` or `on`
 stands in for the updater the demo lacks, so the sheet shows its update options in that state. A `key=tab` after a click shows that
 control's focus ring in the shot.
 `COOP_GUI_DO=settings` opens the Settings sheet; `settings:configuration` or `settings:reader`

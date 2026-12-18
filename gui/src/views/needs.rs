@@ -159,11 +159,17 @@ fn grouped_rows(shell: &Shell, w: &World, needs: &[&Need], cx: &mut Context<Shel
     rows
 }
 
-pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoElement {
+/// The needs in scope in the page's order, which cmd-shift-n follows too.
+pub fn in_order<'a>(w: &'a World, scope: &'a Scope) -> Vec<&'a Need> {
     let rank = |kind: NeedKind| KINDS.iter().position(|k| k.0 == kind).unwrap_or(KINDS.len());
-    let mut all: Vec<&Need> = w.needs_in(&shell.scope).collect();
+    let mut all: Vec<&Need> = w.needs_in(scope).collect();
     // Within a kind, the one that has waited longest comes first.
     all.sort_by(|a, b| rank(a.kind).cmp(&rank(b.kind)).then(a.since.is_none().cmp(&b.since.is_none())).then(a.since.cmp(&b.since)));
+    all
+}
+
+pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoElement {
+    let all = in_order(w, &shell.scope);
     let count = |kind: NeedKind| all.iter().filter(|n| n.kind == kind).count();
     // A kind that emptied while it was the filter shows everything again.
     let only = shell.needs_kind.filter(|kind| count(*kind) > 0);

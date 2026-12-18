@@ -76,6 +76,8 @@ impl Preferences {
 pub enum Sheet {
     About,
     Settings,
+    /// The keyboard shortcuts, read from the keymap (`shortcuts.rs`).
+    Shortcuts,
 }
 
 pub fn runtime_notice(issue: RuntimeIssue, cx: &mut Context<Shell>) -> Div {
@@ -359,6 +361,9 @@ impl Shell {
     }
 
     pub(super) fn settings_sheet(&self, sheet: Sheet, w: &World, cx: &mut Context<Self>) -> Stateful<Div> {
+        if sheet == Sheet::Shortcuts {
+            return sheet_frame(self.shortcuts_card(cx), cx);
+        }
         let prefs = self.preferences;
         let about = sheet == Sheet::About;
         let heading = |s: &str| div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(s.to_string());
@@ -541,19 +546,24 @@ impl Shell {
                     .child(hint("Applies at once. Active work continues. Task and fork agents keep their own timeout.")),
             );
         }
-        div()
-            .id("settings-sheet")
-            .absolute()
-            .inset_0()
-            .occlude()
-            .flex()
-            .items_center()
-            .justify_center()
-            .bg(alpha(theme::bg(), 0.78))
-            .when_some(trap_focus(Trap::Card), |d, focus| d.track_focus(&focus))
-            .child(div().absolute().inset_0().id("settings-backdrop").on_click(cx.listener(|this, _, _, cx| this.dismiss(cx))))
-            .child(div().id("settings-scroll").occlude().max_h(relative(0.92)).overflow_y_scroll().child(card))
+        sheet_frame(card, cx)
     }
+}
+
+/// The dimmed backdrop a sheet's card sits on. A click beside the card closes the sheet.
+fn sheet_frame(card: Div, cx: &mut Context<Shell>) -> Stateful<Div> {
+    div()
+        .id("settings-sheet")
+        .absolute()
+        .inset_0()
+        .occlude()
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(alpha(theme::bg(), 0.78))
+        .when_some(trap_focus(Trap::Card), |d, focus| d.track_focus(&focus))
+        .child(div().absolute().inset_0().id("settings-backdrop").on_click(cx.listener(|this, _, _, cx| this.dismiss(cx))))
+        .child(div().id("settings-scroll").occlude().max_h(relative(0.92)).overflow_y_scroll().child(card))
 }
 
 #[cfg(test)]

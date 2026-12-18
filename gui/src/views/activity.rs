@@ -34,7 +34,7 @@ pub struct Activity {
     failed: bool,
     archive: Option<BlockedHistory>,
     pub loaded_at: Option<std::time::Instant>,
-    search: Entity<TextInput>,
+    pub(crate) search: Entity<TextInput>,
     filters: Vec<Filter>,
     oldest: bool,
     /// Coop's own checks of the network setup are listed too. They are not an agent's attempts.
