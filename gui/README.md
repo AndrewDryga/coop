@@ -507,7 +507,7 @@ names it, and the rule in words. coop proposes TLS for a host name and TCP for a
 public address the box dialed; the **Port** field holds coop's port and is the only
 part you can change. A host tried on several ports opens with the field empty and the ports
 it tried named beside it; **Allow** waits until you type one, and only that port is asked for.
-The Attempts figure counts the panel's project; when the map's row also counts other projects,
+The Tries figure counts the panel's project; when the map's row also counts other projects,
 it says "in <project>". Each port is previewed with `coop net settings --json --add-rule`,
 and the rule is stated in coop's words for what the file gains. A rule for an address
 says that it allows every service at that address. **Allow** saves exactly the previewed
