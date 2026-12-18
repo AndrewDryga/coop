@@ -4347,6 +4347,41 @@ pub fn newest_shipped<'a>(w: &'a World, scope: &Scope) -> Option<&'a Shipped> {
 /// project has older commits to read, no other project's commit from its oldest read second or
 /// before is listed, so a page read later never lands between rows already shown.
 pub(crate) fn shipped_list<'a>(w: &'a World, scope: &Scope) -> (Vec<&'a Shipped>, Vec<&'a str>) {
+    ShippedOrder::default().list(w, scope)
+}
+
+// Keep just the order, so a redraw always reads the current commit metadata.
+// Unrelated updates (including CPU samples) leave the list intact.
+#[derive(Default)]
+pub struct ShippedOrder {
+    key: Option<u64>,
+    commits: Vec<usize>,
+    older: Vec<usize>,
+}
+
+impl ShippedOrder {
+    fn list<'a>(&mut self, w: &'a World, scope: &Scope) -> (Vec<&'a Shipped>, Vec<&'a str>) {
+        let mut key = DefaultHasher::new();
+        (w.history_key, &scope.project, &scope.also).hash(&mut key);
+        for p in w.projects.iter().filter(|p| scope.has_project(&p.name)) {
+            (&p.name, p.worktree_of.is_empty()).hash(&mut key);
+            if let Some(branch) = p.branch.as_ref().filter(|b| !b.upstream.is_empty()) {
+                for c in &branch.ahead {
+                    c.sha.hash(&mut key);
+                }
+            }
+        }
+        let key = key.finish();
+        // The simulator edits history in place without a Git log key.
+        if w.history_key == 0 || self.key != Some(key) {
+            (self.commits, self.older) = shipped_order(w, scope);
+            self.key = Some(key);
+        }
+        (self.commits.iter().map(|&i| &w.history[i]).collect(), self.older.iter().map(|&i| w.history_more[i].as_str()).collect())
+    }
+}
+
+fn shipped_order(w: &World, scope: &Scope) -> (Vec<usize>, Vec<usize>) {
     // A commit that waits to be pushed is listed under its branch, so Shipped holds only what
     // is on the upstream already. A branch with no upstream has nowhere to push to: its commits
     // stay under Shipped.
@@ -4361,32 +4396,32 @@ pub(crate) fn shipped_list<'a>(w: &'a World, scope: &Scope) -> (Vec<&'a Shipped>
     // A commit the repository lists too is listed under the repository, not one of its worktrees.
     let worktrees: std::collections::HashSet<_> =
         w.projects.iter().filter(|p| !p.worktree_of.is_empty() && scope.has_project(&p.name)).map(|p| p.name.as_str()).collect();
-    let scoped = || w.history.iter().filter(|c| scope.has_project(&c.project));
+    let scoped = || w.history.iter().enumerate().filter(|(_, c)| scope.has_project(&c.project));
     let mut in_repository = std::collections::HashSet::new();
     if !worktrees.is_empty() {
-        in_repository.extend(scoped().filter(|c| !worktrees.contains(c.project.as_str())).map(|c| c.sha.as_str()));
+        in_repository.extend(scoped().filter(|(_, c)| !worktrees.contains(c.project.as_str())).map(|(_, c)| c.sha.as_str()));
     }
     let mut oldest = std::collections::HashMap::new();
     let mut seen = std::collections::HashSet::new();
     let mut commits = Vec::new();
-    for c in scoped() {
+    for (index, c) in scoped() {
         // Page boundaries include the commits hidden by deduplication or waiting for a push.
         if !w.history_more.is_empty() {
             oldest.entry(c.project.as_str()).and_modify(|t: &mut SystemTime| *t = (*t).min(c.at)).or_insert(c.at);
         }
         let duplicate = worktrees.contains(c.project.as_str()) && in_repository.contains(c.sha.as_str());
         if !duplicate && !waiting.contains(c.sha.as_str()) && seen.insert(c.sha.as_str()) {
-            commits.push(c);
+            commits.push(index);
         }
     }
-    let unread: Vec<(&str, SystemTime)> = w.history_more.iter().filter_map(|p| Some((p.as_str(), *oldest.get(p.as_str())?))).collect();
+    let unread: Vec<_> = w.history_more.iter().enumerate().filter_map(|(i, p)| Some((i, *oldest.get(p.as_str())?))).collect();
     let edge = unread.iter().map(|p| p.1).max();
-    let next: Vec<&str> = unread.into_iter().filter(|p| Some(p.1) == edge).map(|p| p.0).collect();
+    let next: Vec<usize> = unread.into_iter().filter(|p| Some(p.1) == edge).map(|p| p.0).collect();
     if let Some(edge) = edge {
-        commits.retain(|c| c.at > edge || next.contains(&c.project.as_str()));
+        commits.retain(|&i| w.history[i].at > edge || next.iter().any(|&p| w.history_more[p] == w.history[i].project));
     }
     // Stable, so commits made in the same second keep Git's order.
-    commits.sort_by_key(|c| std::cmp::Reverse(c.at));
+    commits.sort_by_key(|&i| std::cmp::Reverse(w.history[i].at));
     (commits, next)
 }
 
@@ -4558,7 +4593,7 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
         return div().flex_1().min_h_0().flex().flex_col().child(landing_detail(shell, w, width, cx)).into_any_element();
     }
     let detail_width = width - list_width(window);
-    let (mut commits, older) = shipped_list(w, &shell.scope);
+    let (mut commits, older) = shell.shipped_order.list(w, &shell.scope);
     // The search narrows every section by name, subject, project and sha.
     let typed = shell.review_search.read(cx).content.trim().to_lowercase();
     let q = typed.as_str();
@@ -4701,8 +4736,8 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
             list.push(section("Branch", roots).into_any_element());
         } else if i == roots {
             list.push(section("Worktrees", entries.len() - roots).into_any_element());
-            if shell.mode == Mode::Live && !shell.dock_full {
-                shell.sync_worktree_rows(&entries[roots..], list.len(), poll, cx);
+            if poll {
+                shell.sync_worktree_rows(&entries[roots..], list.len(), cx);
             }
         }
         let Some(b) = p.branch.as_ref() else { continue };
@@ -5223,6 +5258,30 @@ mod shipped_tests {
 
     /// A commit a worktree and its repository share is listed under the repository, and a commit
     /// only the worktree has is labelled with the repository's name.
+    #[test]
+    fn history_order_tracks_scope_outgoing_commits_and_log_replacement() {
+        let mut order = ShippedOrder::default();
+        let all = Scope::default();
+        let mut w = World {
+            history_key: 1,
+            history: vec![commit("api", "a", 1, ""), commit("web", "b", 2, "")],
+            projects: vec![Project { name: "api".into(), ..Default::default() }],
+            ..Default::default()
+        };
+        assert_eq!(order.list(&w, &all).0.len(), 2);
+        w.history[1].subject = "Updated".into();
+        assert_eq!(order.list(&w, &all).0[1].subject, "Updated");
+        let one = Scope { project: Some("api".into()), ..Default::default() };
+        assert_eq!(order.list(&w, &one).0.len(), 1);
+        let ahead = Ahead { sha: "a".into(), subject: String::new(), signed: true, at: SystemTime::UNIX_EPOCH };
+        w.projects[0].branch = Some(Branch { upstream: "origin/main".into(), ahead: vec![ahead], ..Default::default() });
+        assert!(order.list(&w, &one).0.is_empty());
+        assert_eq!(order.list(&w, &all).0[0].sha, "b");
+        w.history.clear();
+        w.history_key += 1;
+        assert!(order.list(&w, &all).0.is_empty());
+    }
+
     #[test]
     fn a_worktree_commit_is_listed_under_its_repository() {
         let project = |name: &str, path: &str, of: &str| Project {

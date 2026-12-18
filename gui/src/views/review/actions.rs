@@ -63,7 +63,19 @@ struct Cached {
     checked: Instant,
     received: Instant,
     recent: Option<Arc<Runs>>,
-    details: HashMap<String, Option<Runs>>,
+    details: HashMap<String, Detail>,
+}
+
+struct Detail {
+    published: bool,
+    runs: Option<Runs>,
+}
+
+impl Detail {
+    // Proving a PR head can make a previously private commit safe to query.
+    fn covers(&self, published: bool) -> bool {
+        self.published || !published
+    }
 }
 
 impl Actions {
@@ -72,14 +84,14 @@ impl Actions {
         if entry.received.elapsed() > REFRESH * 2 {
             return None;
         }
-        entry.details.get(sha).and_then(Option::as_ref).or(entry.recent.as_deref())?.summary(repo, sha, pr)
+        entry.details.get(sha).and_then(|d| d.runs.as_ref()).or(entry.recent.as_deref())?.summary(repo, sha, pr)
     }
 
-    fn record(&mut self, repo: String, sha: Option<String>, result: Option<Runs>) {
+    fn record(&mut self, repo: String, sha: Option<(String, bool)>, result: Option<Runs>) {
         let repo = repo.to_ascii_lowercase();
-        if let Some(sha) = sha {
+        if let Some((sha, published)) = sha {
             if let Some(entry) = self.repos.get_mut(&repo) {
-                entry.details.insert(sha, result);
+                entry.details.insert(sha, Detail { published, runs: result });
             }
             return;
         }
@@ -98,7 +110,11 @@ impl Actions {
     // A push can move the branch while its last check results are still
     // fresh. Keep the old badges visible until Review gets the new runs.
     pub(crate) fn pushed(&mut self, repo: &str) {
-        if let Some(entry) = self.repos.get_mut(&repo.to_ascii_lowercase()) {
+        let key = repo.to_ascii_lowercase();
+        // Drop the GPUI task so a response started before the push cannot
+        // mark its old snapshot fresh for another refresh interval.
+        self.pending.remove(&key);
+        if let Some(entry) = self.repos.get_mut(&key) {
             entry.checked = Instant::now() - REFRESH;
         }
     }
@@ -171,7 +187,7 @@ impl Shell {
             let Some((sha, published)) = target
                 .into_iter()
                 .chain(selected.map(|c| (c.sha.as_str(), false)))
-                .find(|(id, _)| recent.needs_detail(id) && !entry.details.contains_key(*id))
+                .find(|(id, published)| recent.needs_detail(id) && !entry.details.get(*id).is_some_and(|d| d.covers(*published)))
             else {
                 return;
             };
@@ -192,7 +208,7 @@ impl Shell {
                 .spawn(async move {
                     if let Some((sha, published, recent)) = detail {
                         let result = actions::detail(&dir, &repo, &sha, published, &recent);
-                        (dir, repo, Some(sha), result)
+                        (dir, repo, Some((sha, published)), result)
                     } else {
                         let result = actions::recent(&dir, &repo, cold);
                         (dir, repo, None, result)
@@ -618,7 +634,11 @@ mod tests {
         cache.record("Team/App".into(), None, Some(Runs::default()));
         cache.record("other/app".into(), None, None);
         assert!(cache.repos["other/app"].recent.is_none());
-        cache.record(repo.into(), Some("selected".into()), None);
+        cache.record(repo.into(), Some(("selected".into(), false)), None);
+        assert!(cache.repos[repo].details["selected"].covers(false));
+        assert!(!cache.repos[repo].details["selected"].covers(true));
+        cache.record(repo.into(), Some(("selected".into(), true)), None);
+        assert!(cache.repos[repo].details["selected"].covers(true));
         let received = cache.repos[repo].received;
         cache.pushed("Team/App");
         assert!(cache.repos[repo].checked.elapsed() >= REFRESH);

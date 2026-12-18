@@ -102,21 +102,19 @@ impl Draft {
         // different ancestry. Never include commits outside the review.
         let range = format!("{}..{}", self.parent, self.source.head);
         let log = self.git_text(&["log", "--format=%H%x1f%(trailers:key=Coop-Task,valueonly,unfold,separator=%x1f)", &range])?;
+        let reviewed: BTreeSet<_> = self.review.commits.iter().map(|c| c.id.as_str()).collect();
         let mut commits = BTreeSet::new();
         for line in log.lines() {
             let mut fields = line.split('\x1f');
             let id = fields.next().unwrap_or_default();
             commits.insert(id);
-            if self.review.commits.iter().any(|c| c.id == id) {
+            if reviewed.contains(id) {
                 for task in fields.filter(|f| !f.is_empty()).collect::<BTreeSet<_>>() {
                     self.task_commits.entry(task.to_string()).or_default().push(id.to_string());
                 }
             }
         }
-        ensure!(
-            commits == self.review.commits.iter().map(|c| c.id.as_str()).collect(),
-            "The fork's Git history differs from the review. Rebase and review it again."
-        );
+        ensure!(commits == reviewed, "The fork's Git history differs from the review. Rebase and review it again.");
         Ok(())
     }
 

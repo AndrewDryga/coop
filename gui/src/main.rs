@@ -667,6 +667,8 @@ fn main() {
     match args.mode {
         Mode::Demo => demo::spawn_once(demo.clone()),
         Mode::Live => {
+            // Readers can load saved projects while AppKit prepares the first window.
+            live.active.store(true, std::sync::atomic::Ordering::Relaxed);
             live::spawn(live.clone(), args.projects.clone());
             housekeeping::daily();
         }

@@ -476,26 +476,28 @@ struct Live {
     snapshots: Mutex<HashMap<String, (SystemTime, bool)>>,
 }
 
+enum Change {
+    Projects,
+    Status,
+    Auxiliary,
+}
+
 impl Live {
     /// Changes the gathered parts, then rebuilds the world the window shows.
     fn update(&self, f: impl FnOnce(&mut Parts)) {
-        self.update_parts(true, f);
+        self.update_parts(Change::Projects, f);
     }
 
     /// Like `update`, for a change that leaves the projects and their commits alone: network
     /// records, containers, notes. What the world builds from the projects is kept.
     fn update_aux(&self, f: impl FnOnce(&mut Parts)) {
-        self.update_parts(false, f);
+        self.update_parts(Change::Auxiliary, f);
     }
 
-    fn update_parts(&self, projects: bool, f: impl FnOnce(&mut Parts)) {
+    fn update_parts(&self, change: Change, f: impl FnOnce(&mut Parts)) {
         let mut parts = self.parts.lock().unwrap_or_else(|e| e.into_inner());
         f(&mut parts);
-        if projects {
-            parts.built = None;
-        }
-        let parts = &mut *parts;
-        self.shared.update(|w| publish(parts, w));
+        self.shared.update(|w| publish(&mut parts, w, change));
     }
 
     fn coop(&self, args: &[&str], cwd: Option<&str>) -> Option<String> {
@@ -550,7 +552,7 @@ fn plain_reason(reason: &str) -> String {
 
 /// Builds the world's projects, what shipped and what waits for a person in them. It runs when a
 /// project or its commits changed, not for every network sample.
-fn build_projects(parts: &mut Parts, w: &mut World, now: SystemTime) -> Built {
+fn build_projects(parts: &mut Parts, w: &mut World, now: SystemTime, history: bool) -> Built {
     let mut until: Option<SystemTime> = None;
     for p in &mut parts.projects {
         // A task whose time has come waits no more. It is cleared here, once, and not in a copy
@@ -610,20 +612,23 @@ fn build_projects(parts: &mut Parts, w: &mut World, now: SystemTime) -> Built {
         landed: c.landed.clone(),
         fork: c.fork.clone(),
     };
-    w.shipped = parts.projects.iter().flat_map(|p| p.commits.iter().map(move |c| shipped(p, c))).collect();
-    w.shipped.sort_by_key(|item| std::cmp::Reverse(item.at));
-    // The history can hold thousands of commits, and a project's tasks change far more often: it
-    // is built again only when a project's log changed.
-    use std::hash::{Hash, Hasher};
-    let mut key = std::hash::DefaultHasher::new();
-    for p in &parts.projects {
-        (&p.project.name, &p.log_head, p.log.len(), p.log_more).hash(&mut key);
-    }
-    let key = key.finish();
-    if key != w.history_key {
-        w.history = parts.projects.iter().flat_map(|p| p.log.iter().map(move |c| shipped(p, c))).collect();
-        w.history_more = parts.projects.iter().filter(|p| p.log_more).map(|p| p.project.name.clone()).collect();
-        w.history_key = key;
+    // Status documents change tasks and fork state, but never the Git logs.
+    if history {
+        w.shipped = parts.projects.iter().flat_map(|p| p.commits.iter().map(move |c| shipped(p, c))).collect();
+        w.shipped.sort_by_key(|item| std::cmp::Reverse(item.at));
+        // The history can hold thousands of commits, and a project's tasks change far more often: it
+        // is built again only when a project's log changed.
+        use std::hash::{Hash, Hasher};
+        let mut key = std::hash::DefaultHasher::new();
+        for p in &parts.projects {
+            (&p.project.name, &p.log_head, p.log.len(), p.log_more).hash(&mut key);
+        }
+        let key = key.finish();
+        if key != w.history_key {
+            w.history = parts.projects.iter().flat_map(|p| p.log.iter().map(move |c| shipped(p, c))).collect();
+            w.history_more = parts.projects.iter().filter(|p| p.log_more).map(|p| p.project.name.clone()).collect();
+            w.history_key = key;
+        }
     }
     // What waits in forks, with what each fork waits for as its card says it.
     w.unlanded = parts
@@ -820,11 +825,12 @@ fn assign_server_ports(boxes: &mut [BoxStat], projects: &[Project]) {
     }
 }
 
-fn publish(parts: &mut Parts, w: &mut World) {
+fn publish(parts: &mut Parts, w: &mut World, change: Change) {
     let now = SystemTime::now();
     // A passed not_before reaches the window only through docker_loop's publish, every two seconds.
-    if parts.built.as_ref().is_none_or(|b| b.until.is_some_and(|at| at <= now)) {
-        parts.built = Some(build_projects(parts, w, now));
+    if !matches!(change, Change::Auxiliary) || parts.built.as_ref().is_none_or(|b| b.until.is_some_and(|at| at <= now)) {
+        let history = parts.built.is_none() || !matches!(change, Change::Status);
+        parts.built = Some(build_projects(parts, w, now, history));
     }
     let parts = &*parts;
     w.demo = false;
@@ -3811,7 +3817,7 @@ fn container_loop(live: Arc<Live>) {
             parts.note("docker", None);
             let parts = &mut *parts;
             live.shared.update(|w| {
-                publish(parts, w);
+                publish(parts, w, Change::Auxiliary);
                 if !incomplete {
                     w.cpu_hist.push(t, cpu_total);
                 }
@@ -3886,6 +3892,10 @@ fn remove_tip(p: &mut ProjectPart, branch: &str, tip: &str, parent: &str) {
         && b.name == branch
     {
         p.commits.retain(|c| c.sha != tip);
+        if let Some(tree) = &mut p.project.worktree {
+            tree.missing.retain(|c| c.sha != tip);
+            tree.dirty = true;
+        }
         if b.ahead.first().is_some_and(|c| c.sha == tip) {
             b.ahead.remove(0);
             p.unsigned = b.unsigned() != 0;
@@ -3900,6 +3910,7 @@ pub fn uncommitted(path: &str, branch: &str, tip: &str, parent: &str) {
             remove_tip(p, branch, tip, parent);
         }
     });
+    refresh_worktree(path);
 }
 
 /// A push of these projects just succeeded: their branches have nothing left to push. The
@@ -4438,19 +4449,18 @@ fn apply_status(live: &Live, path: &str, line: &str, persist: bool) -> bool {
 }
 
 fn apply_document(live: &Live, path: &str, line: &str, v: Value, persist: bool) -> bool {
-    document(path, line, v).is_some_and(|doc| !apply_documents(live, vec![doc], persist).is_empty())
+    document(path, v).is_some_and(|doc| !apply_documents(live, vec![doc], persist.then_some(line)).is_empty())
 }
 
 /// One `coop status --json` document, read and ready to go on its project's row.
 struct Document {
     path: String,
-    line: String,
     generated: Option<SystemTime>,
     unavailable: bool,
     apply: Box<dyn FnOnce(&mut ProjectPart)>,
 }
 
-fn document(path: &str, line: &str, v: Value) -> Option<Document> {
+fn document(path: &str, v: Value) -> Option<Document> {
     if v["project"].as_str() != Some(path) || !v["version"].is_number() || !v.get("queues").is_some_and(|q| q.is_null() || q.is_array()) {
         return None;
     }
@@ -4559,11 +4569,14 @@ fn document(path: &str, line: &str, v: Value) -> Option<Document> {
         }
         p.project.loaded |= !unavailable;
     };
-    Some(Document { path: path.to_string(), line: line.to_string(), generated, unavailable, apply: Box::new(apply) })
+    Some(Document { path: path.to_string(), generated, unavailable, apply: Box::new(apply) })
 }
 
 /// Puts documents on their projects' rows in one update, and says which projects' it took.
-fn apply_documents(live: &Live, docs: Vec<Document>, persist: bool) -> HashSet<String> {
+fn apply_documents(live: &Live, docs: Vec<Document>, line: Option<&str>) -> HashSet<String> {
+    // Live reads are one document at a time. Startup replays many saved documents together.
+    let persist = line.is_some();
+    debug_assert!(!persist || docs.len() == 1);
     // A slower read must not replace a newer one. Do the parsing and project file
     // reads before serializing acceptance, publication and caching.
     let mut snapshots = live.snapshots.lock().unwrap_or_else(|e| e.into_inner());
@@ -4583,9 +4596,8 @@ fn apply_documents(live: &Live, docs: Vec<Document>, persist: bool) -> HashSet<S
     if taken.is_empty() {
         return paths;
     }
-    let saved: Vec<(String, String)> =
-        taken.iter().filter(|(d, _)| persist && !d.unavailable).map(|(d, _)| (d.path.clone(), d.line.clone())).collect();
-    live.update(|parts| {
+    let save = line.filter(|_| !taken[0].0.unavailable).map(|raw| (status_cache(&taken[0].0.path), raw));
+    live.update_parts(Change::Status, |parts| {
         let at: HashMap<String, usize> = parts.projects.iter().enumerate().map(|(i, p)| (p.project.path.clone(), i)).collect();
         for (doc, live_status) in taken {
             if let Some(&i) = at.get(&doc.path) {
@@ -4599,8 +4611,7 @@ fn apply_documents(live: &Live, docs: Vec<Document>, persist: bool) -> HashSet<S
             }
         }
     });
-    for (path, line) in saved {
-        let cache = status_cache(&path);
+    if let Some((cache, line)) = save {
         if let Some(parent) = cache.parent() {
             let _ = std::fs::create_dir_all(parent);
             let _ = std::fs::write(cache, line);
@@ -4859,9 +4870,9 @@ fn status_interrupted(live: &Live, path: &str) {
 fn restore_status(live: &Live, paths: &[String]) {
     let docs = paths.iter().filter_map(|path| {
         let saved = std::fs::read_to_string(status_cache(path)).ok()?;
-        document(path, &saved, serde_json::from_str(&saved).ok()?)
+        document(path, serde_json::from_str(&saved).ok()?)
     });
-    let restored = apply_documents(live, docs.collect(), false);
+    let restored = apply_documents(live, docs.collect(), None);
     let seen: Vec<&String> = {
         let snapshots = live.snapshots.lock().unwrap_or_else(|e| e.into_inner());
         paths.iter().filter(|p| !restored.contains(*p) && snapshots.contains_key(*p)).collect()
@@ -7003,7 +7014,7 @@ mod tests {
         };
         let mut w = World::default();
         let scope = Scope { project: Some("api".into()), ..Default::default() };
-        publish(&mut parts, &mut w);
+        publish(&mut parts, &mut w, Change::Auxiliary);
         let project: Vec<_> = w.service_boxes_in(&scope).collect();
         assert_eq!(project.len(), 2);
         let owner = project.iter().find(|b| b.internal).unwrap();
@@ -7017,7 +7028,7 @@ mod tests {
 
         // A second claimant must not draw the same helper under both projects.
         parts.boxes.push(BoxStat { container: "conflicting-service".into(), ..service("other", "a") });
-        publish(&mut parts, &mut w);
+        publish(&mut parts, &mut w, Change::Auxiliary);
         assert_eq!(w.service_boxes_in(&scope).count(), 1);
         let owner = w.boxes.iter().find(|b| b.container == "a-owner").unwrap();
         assert!(owner.exec.is_none() && owner.group == "This Mac");
@@ -7076,7 +7087,7 @@ mod tests {
             ..Default::default()
         };
         let mut w = World::default();
-        publish(&mut parts, &mut w);
+        publish(&mut parts, &mut w, Change::Auxiliary);
         let server = w.runs.iter().find(|r| r.id == "server").unwrap();
         assert_eq!(server.name, "Dev server");
         assert_eq!(w.runs.iter().find(|r| r.id == "other").unwrap().name, "Command");
@@ -7144,7 +7155,7 @@ mod tests {
         let mut parts = Parts { projects, ..Default::default() };
         let mut w = World::default();
         let started = Instant::now();
-        publish(&mut parts, &mut w);
+        publish(&mut parts, &mut w, Change::Auxiliary);
         let built = started.elapsed();
         assert_eq!((w.shipped.len(), w.projects[0].forks[0].tasks.len(), w.needs.len()), (8000, 30, 1));
         assert_eq!((w.history.len(), w.history_more.len()), (1200, 20));
@@ -7154,12 +7165,17 @@ mod tests {
         assert_eq!(w.projects[0].active_counts()[0], 1);
         assert_eq!(w.projects[0].counts[0], 300);
         assert_eq!(parts.projects[0].project.counts[0], 300);
+        let shipped = w.shipped.as_ptr();
+        parts.projects[0].project.forks.pop();
+        publish(&mut parts, &mut w, Change::Status);
+        assert_eq!(w.projects[0].forks.len(), 9);
+        assert_eq!(w.shipped.as_ptr(), shipped);
         let list = parts.projects[0].project.tasks.as_ptr();
         // A network sample changes no project: nothing is built again.
         w.shipped.clear();
         let started = Instant::now();
         for _ in 0..10 {
-            publish(&mut parts, &mut w);
+            publish(&mut parts, &mut w, Change::Auxiliary);
         }
         let again = started.elapsed() / 10;
         eprintln!("publish with 20 projects: {built:?} building, {again:?} after");
@@ -7172,19 +7188,20 @@ mod tests {
         p.log_head = tip.clone();
         let ahead = Ahead { sha: tip.clone(), subject: "local".into(), at: now, signed: false };
         p.project.branch = Some(Branch { name: "main".into(), upstream: "origin/main".into(), ahead: vec![ahead] });
+        p.project.worktree = Some(Worktree { missing: vec![p.project.branch.as_ref().unwrap().ahead[0].clone()], ..Default::default() });
         remove_tip(p, "main", &tip, &parent);
+        assert!(p.project.worktree.as_ref().unwrap().missing.is_empty());
         assert_eq!(p.log_head, parent);
         assert!(p.project.branch.as_ref().unwrap().ahead.is_empty());
-        parts.built = None;
-        publish(&mut parts, &mut w);
+        publish(&mut parts, &mut w, Change::Projects);
         assert_eq!((w.shipped.len(), w.history.len()), (7999, 1199));
         assert!(!w.history.iter().chain(&w.shipped).any(|c| c.project == "p0" && c.sha == tip));
         // So does the time a waiting task may start.
         w.shipped.clear();
         parts.built.as_mut().unwrap().until = Some(now);
-        publish(&mut parts, &mut w);
+        publish(&mut parts, &mut w, Change::Auxiliary);
         assert_eq!(w.shipped.len(), 7999);
-        build_projects(&mut parts, &mut w, now + Duration::from_secs(3601));
+        build_projects(&mut parts, &mut w, now + Duration::from_secs(3601), true);
         assert_eq!(w.projects[0].active_counts()[0], 300);
     }
 
@@ -7276,7 +7293,7 @@ mod tests {
         let mut parts = Parts::default();
         let mut w = World::default();
         let scope = Scope { project: Some("web".into()), ..Default::default() };
-        publish(&mut parts, &mut w);
+        publish(&mut parts, &mut w, Change::Auxiliary);
         assert!(w.net.note.is_empty() && w.unread_in(&scope).is_none());
 
         let id = "waiting-for-watch".to_string();
@@ -7288,21 +7305,21 @@ mod tests {
             started: SystemTime::now(),
         });
         parts.focus.push(id.clone());
-        publish(&mut parts, &mut w);
+        publish(&mut parts, &mut w, Change::Auxiliary);
         assert!(!w.unread_in(&scope).unwrap().failed && w.net.note.is_empty());
         assert!(w.unread_in(&Scope { project: Some("api".into()), ..Default::default() }).is_none());
         assert!(w.unread_in(&Scope { run: Some("another".into()), ..scope.clone() }).is_none());
 
         parts.failed_watches.insert(id.clone());
-        publish(&mut parts, &mut w);
+        publish(&mut parts, &mut w, Change::Auxiliary);
         assert!(w.unread_in(&scope).unwrap().failed);
         parts.failed_watches.clear();
         Arc::make_mut(&mut parts.runs).end(&id);
-        publish(&mut parts, &mut w);
+        publish(&mut parts, &mut w, Change::Auxiliary);
         assert!(w.unread_in(&scope).unwrap().failed);
 
         parts.records.insert(id.clone(), Record { id, project: "web".into(), ..Default::default() });
-        publish(&mut parts, &mut w);
+        publish(&mut parts, &mut w, Change::Auxiliary);
         assert!(w.unread_in(&scope).is_none());
         assert_eq!(w.sources_in(&scope).len(), 1);
         assert!(w.net.note.starts_with("Last activity"));
@@ -7352,13 +7369,13 @@ mod tests {
         parts.records.insert("page-record".into(), record("page-record", 5000));
         parts.records.insert("opened-record".into(), Record { live: false, ..record("opened-record", 1000) });
         let mut w = World::default();
-        publish(&mut parts, &mut w);
+        publish(&mut parts, &mut w, Change::Auxiliary);
         assert_eq!(w.net.sources.iter().map(|s| s.events).collect::<Vec<_>>(), [5000]);
         assert_eq!(w.net.log.len(), 5000);
         assert_eq!(w.net.log.back().unwrap().at, SystemTime::UNIX_EPOCH);
         // The opened record lists a page, then as many as its reader scrolled to.
         *PIN.lock().unwrap() = Some("opened-record".into());
-        publish(&mut parts, &mut w);
+        publish(&mut parts, &mut w, Change::Auxiliary);
         // Both sources reach the same 50 hosts. Share the destinations, never their traffic.
         assert_eq!((w.net.dests.len(), w.net.links.len()), (50, 100));
         for (src, conns) in [(0, 100), (1, 20)] {
@@ -7369,7 +7386,7 @@ mod tests {
         let opened = |w: &World| w.net.log.iter().filter(|e| e.record == "opened-record").count();
         assert_eq!((w.net.sources[1].events, opened(&w)), (1000, RECORD_PAGE));
         RECORD_ROWS.store(3 * RECORD_PAGE, Ordering::Relaxed);
-        publish(&mut parts, &mut w);
+        publish(&mut parts, &mut w, Change::Auxiliary);
         assert_eq!(opened(&w), 3 * RECORD_PAGE);
         *PIN.lock().unwrap() = None;
         RECORD_ROWS.store(RECORD_PAGE, Ordering::Relaxed);
@@ -7447,12 +7464,12 @@ mod tests {
         let mut parts = Parts { boxes: vec![BoxStat { stats_missing: true, ..Default::default() }], ..Default::default() };
         let mut w = World::default();
         parts.note("usage", Some("Usage unavailable.".into()));
-        publish(&mut parts, &mut w);
+        publish(&mut parts, &mut w, Change::Auxiliary);
         assert!(w.boxes[0].stats_missing);
         assert!(!w.runtime_down);
         assert_eq!(w.notes, ["Usage unavailable."]);
         parts.note("docker", Some("Runtime unavailable.".into()));
-        publish(&mut parts, &mut w);
+        publish(&mut parts, &mut w, Change::Auxiliary);
         assert!(w.runtime_down);
         assert_eq!(w.notes, ["Usage unavailable."]);
     }
@@ -7494,7 +7511,7 @@ mod tests {
             let mut parts = live.parts.lock().unwrap();
             // The test changes a project in place, not through the reads that mark it changed.
             parts.built = None;
-            publish(&mut parts, &mut w);
+            publish(&mut parts, &mut w, Change::Auxiliary);
             w.needs.into_iter().filter(|n| n.kind == NeedKind::Approval).map(|n| (n.title, n.action)).collect::<Vec<_>>()
         };
         assert_eq!(approval(&live), [("Dependencies and MCP servers are not approved".to_string(), "Review")]);

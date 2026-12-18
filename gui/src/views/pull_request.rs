@@ -242,7 +242,7 @@ impl Shell {
     }
 
     // Start with visible rows, leaving the selected branch free to load immediately.
-    pub(super) fn sync_worktree_rows(&mut self, rows: &[&Project], start: usize, refresh: bool, cx: &mut Context<Self>) {
+    pub(super) fn sync_worktree_rows(&mut self, rows: &[&Project], start: usize, cx: &mut Context<Self>) {
         let mut slots = self.pr_watches.slots().saturating_sub(1);
         if slots == 0 || self.publishing_pr {
             return;
@@ -259,7 +259,7 @@ impl Shell {
                 continue;
             }
             let previous = self.pr_watches.trees.get(&p.name);
-            if previous.is_some_and(|watch| !refresh || !watch.due(RECHECK)) {
+            if previous.is_some_and(|watch| !watch.due(RECHECK)) {
                 continue;
             }
             let Some(source) = Source::worktree(p) else { continue };
@@ -657,6 +657,7 @@ impl Shell {
                 let active = this.pull_request.as_ref().is_some_and(|form| form.draft.as_ref().is_some_and(|d| Arc::ptr_eq(d, &draft)));
                 match result {
                     Ok(pr) => {
+                        this.actions.pushed(&draft.repository);
                         // Return to the same fork and tab without stealing focus if
                         // the user hid the preview or switched forks during upload.
                         if active {

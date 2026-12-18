@@ -1350,13 +1350,6 @@ fn shot_file(shot: &Shot) -> Artifact {
     Artifact { path: shot.path.clone(), size: None, modified: shot.key.as_deref().and_then(shot_modified) }
 }
 
-/// What a Screens tile draws, for the picture as its seen key last found it: nothing, only a mark,
-/// for a row far from the view, so the decoded pictures follow the rows on screen.
-fn feed_thumb(shell: &Shell, path: &str, shots: &[Shot], near: bool) -> Option<std::path::PathBuf> {
-    let modified = shots.iter().find(|s| s.path == path).map(shot_file).and_then(|f| f.modified);
-    near.then(|| shell.tile_picture(path, modified)).flatten()
-}
-
 /// Whether a scrolled area's child `i` was within a view's height of its view when last laid out,
 /// or has not been laid out yet. Rows paged in after it do not move it, and a line added above it
 /// moves it less than that margin.
@@ -1387,10 +1380,16 @@ fn screens_feed(
     let shown = shell.rows_shown("screens-feed", 8, total);
     // Small copies for the tiles, made off the window's thread; a tile shows a mark until its
     // copy is made, and its picture only when Quick Look has none.
-    let files: Vec<Artifact> = list.iter().take(shown).flat_map(|screen| screen.shots.iter().map(shot_file)).collect();
-    request_tiles(shell, files, cx);
     // The line naming unknown ids comes before the rows.
     let (feed, first) = (shell.scroll("screens-feed").handle, usize::from(unknown.is_some()));
+    let files = list
+        .iter()
+        .take(shown)
+        .enumerate()
+        .filter(|(i, _)| near_view(&feed, first + i))
+        .flat_map(|(_, screen)| screen.shots.iter().map(shot_file))
+        .collect();
+    request_tiles(shell, files, cx);
     let entries = list.into_iter().take(shown).enumerate().map(|(i, Screen { project: p, task: t, shots, new, number })| {
         let near = near_view(&feed, first + i);
         let (project, id) = (p.name.clone(), t.id.clone());
@@ -2221,6 +2220,7 @@ pub struct Board {
     counts: Vec<usize>,
     /// Each column's cards in order: one per state, per project, or per label and then "No label".
     columns: Vec<Vec<At>>,
+    active: Vec<usize>,
     /// The finished tasks with screenshots, newest first: every one, and the ones that pass.
     pictured: Vec<Pictures>,
     unread: std::cell::Cell<Option<(usize, usize)>>,
@@ -2318,7 +2318,8 @@ fn board(key: BoardKey, projects: &[&Project]) -> Board {
         all.iter().copied().filter(|a| task(a).state == TaskState::Done && !task(a).more.shots.is_empty()).collect();
     pictured.sort_by(|a, b| task_target(&task(b).id).1.cmp(task_target(&task(a).id).1));
     let pictured = pictured.into_iter().map(|at| Pictures { at, shots: panel_shots(task(&at)), matches: pass(&at) }).collect();
-    Board { key, shown, ideas, labels, counts, columns, pictured, unread: Default::default() }
+    let active = columns.iter().map(|col| col.iter().filter(|a| task(a).more.not_before.is_none()).count()).collect();
+    Board { key, shown, ideas, labels, counts, columns, active, pictured, unread: Default::default() }
 }
 
 /// Whether column `ci` of `count`, on a board scrolled `left` pixels across and at most `view`
@@ -2482,8 +2483,8 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
     let search = shell.task_search.read(cx).content.trim().to_lowercase();
     // The releases to pick from. Without a release tag in view there is no Release chip, and
     // no release picked.
-    let choices = release_choices(&projects);
-    let release = shell.task_release.as_ref().filter(|_| choices.is_some());
+    let has_releases = projects.iter().any(|p| !p.releases.is_empty());
+    let release = shell.task_release.as_ref().filter(|_| has_releases);
     let narrowed = !search.is_empty() || !shell.task_labels.is_empty();
     let filtering = narrowed || release.is_some();
     // A task an agent is describing for the queue waits in the backlog, and its card stands in
@@ -2575,7 +2576,10 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
     let [total, left_w, _] = shell.toolbar_w.get();
     // The Release chip, first on the label row: "Release" with a chevron, or the picked release
     // with its count and a × that clears it.
-    let release_chip = choices.as_ref().map(|choices| {
+    let release_chip = has_releases.then(|| {
+        let open = shell.run_menu == Some("releases");
+        let options = (open || release.is_some()).then(|| release_choices(&projects)).flatten();
+        let choices = options.as_deref().unwrap_or_default();
         let picked = release.map(|r| {
             choices.iter().find(|c| c.pick == *r).map_or((release_name(r), None), |c| (c.name.clone(), Some(c.count)))
         });
@@ -2603,7 +2607,6 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
         } else {
             chip.child(icon("chevron-down", 11., theme::muted()))
         };
-        let open = shell.run_menu == Some("releases");
         let slot = div().relative().flex_none().child(chip).when(open, |d| {
             d.child(gpui::deferred(release_menu(release, choices, cx)).with_priority(2))
         });
@@ -2655,7 +2658,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
             }))
         });
     let mut chips_slot = Some(chips);
-    let has_row = !labels.is_empty() || choices.is_some();
+    let has_row = !labels.is_empty() || has_releases;
     let wrap_toolbar = total < left_w + 300.;
     let toolbar = div()
         .when(w.projects_interrupted, |d| d.child(status("Reconnecting to Coop…", theme::warning())))
@@ -2789,7 +2792,6 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
 
     // The columns: a state each, or with another grouping a project or a label each.
     let mut columns: Vec<Column> = Vec::new();
-    let active_count = |tasks: &[At]| tasks.iter().filter(|a| a.of(&projects).1.more.not_before.is_none()).count();
     match shell.task_group {
         TaskGroup::State => {
             // A picked release shows only the columns that hold its tasks.
@@ -2810,7 +2812,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                     continue;
                 }
                 let total = projects.iter().map(|p| p.active_counts()[state.index()] as usize).sum::<usize>();
-                let active = active_count(tasks);
+                let active = lists.active[state.index()];
                 let count = if filtering { active } else { total.max(active) };
                 columns.push(Column {
                     key: format!("s{}", state.index()),
@@ -2834,7 +2836,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                     key: format!("p{i}"),
                     title: p.name.clone(),
                     color: theme::amber(),
-                    count: active_count(tasks),
+                    count: lists.active[i],
                     tasks,
                     empty: "No open task",
                     form: false,
@@ -2849,7 +2851,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                         key: format!("l{i}"),
                         title: l.clone(),
                         color: theme::cyan(),
-                        count: active_count(tasks),
+                        count: lists.active[i],
                         tasks,
                         empty: "",
                         form: false,
@@ -2861,7 +2863,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                 key: "l-none".into(),
                 title: "No label".into(),
                 color: theme::muted(),
-                count: active_count(bare),
+                count: lists.active[labels.len()],
                 tasks: bare,
                 empty: "Every open task has a label",
                 form: false,
@@ -4029,10 +4031,18 @@ pub fn screenshots(
     cx: &mut Context<Shell>,
 ) -> Div {
     let (views, alone) = shot_views(shots);
+    // Look up each changed time once, even for a gallery with hundreds of files.
+    let times: std::collections::HashMap<_, _> = feed
+        .as_ref()
+        .filter(|f| f.3)
+        .into_iter()
+        .flat_map(|(_, _, files, _)| files.iter())
+        .map(|s| (s.path.as_str(), s.key.as_deref().and_then(shot_modified)))
+        .collect();
     let mut tiles = Vec::new();
     let mut picture = |cx: &mut Context<Shell>, id: String, path: &str, set: Rc<Vec<String>>, at: usize| {
         let source = match &feed {
-            Some((_, _, shots, near)) => feed_thumb(shell, path, shots, *near),
+            Some((_, _, _, near)) => near.then(|| shell.tile_picture(path, times.get(path).copied().flatten())).flatten(),
             None if shots.len() > INLINE_PICTURES => {
                 let modified = shell.picture_time(path);
                 tiles.push(Artifact { path: path.into(), modified, size: None });
@@ -7267,6 +7277,11 @@ mod board_tests {
         assert_eq!(made.labels, ["later"]);
         assert_eq!(made.counts, [0]);
         assert_eq!(made.columns[0].len(), 1);
+        assert_eq!(made.active[0], 0);
+        p.tasks.iter_mut().next().unwrap().more.not_before = None;
+        let due = key(&[&p], "", TaskGroup::Label);
+        assert!(!made.key.same(&due));
+        assert_eq!(board(due, &[&p]).active[0], 1);
     }
 
     #[test]

@@ -1035,6 +1035,7 @@ pub struct Shell {
     pub pr_watches: views::pull_request::Watches,
     pub recent_prs: views::pull_request::RecentPrs,
     pub actions: views::review::actions::Actions,
+    pub shipped_order: views::review::ShippedOrder,
     pub pulling_pr: Option<crate::git::pull_request::Source>,
     /// The merge button was pressed and waits for its second press.
     pub confirm_merge: bool,
@@ -1179,6 +1180,7 @@ impl Shell {
                     if !this.toast_held && this.toast.as_ref().is_some_and(|t| t.lasts().is_some_and(|secs| now() - t.at > secs)) {
                         this.toast = None;
                     }
+                    this.restore_scope(cx);
                     this.open_listed(cx);
                     this.sync_console(cx);
                     this.sync_thread(cx);
@@ -1207,7 +1209,9 @@ impl Shell {
                         let visible = this.focused && !this.dock_full && !this.diagnostics.open && this.setup.is_none();
                         this.tick_checkout_return(visible, cx);
                         this.refresh_review(cx);
-                        this.refresh_linked_pr(views::pull_request::RECHECK, cx);
+                        if visible {
+                            this.refresh_linked_pr(views::pull_request::RECHECK, cx);
+                        }
                         this.refresh_open_docs(cx);
                         this.sync_updates(cx);
                     }
@@ -1661,6 +1665,7 @@ impl Shell {
             pr_watches: Default::default(),
             recent_prs: Default::default(),
             actions: Default::default(),
+            shipped_order: Default::default(),
             pulling_pr: None,
             confirm_merge: false,
             confirm_push: None,
@@ -2788,6 +2793,7 @@ impl Shell {
             }
         }
         self.saved_state = text;
+        self.restore_scope(cx);
         cx.notify();
     }
 
@@ -2811,10 +2817,9 @@ impl Shell {
         true
     }
 
-    /// Narrows to the remembered project once coop lists it, and writes the state file when what
-    /// the window shows changed.
-    fn keep_state(&mut self, cx: &mut Context<Self>) {
-        if !self.remember {
+    // Apply the saved scope as soon as its project arrives, before the next state-file tick.
+    fn restore_scope(&mut self, cx: &mut Context<Self>) {
+        if self.restore_project.is_none() {
             return;
         }
         // A project's setup is open: narrowing to the project of the last window would close it,
@@ -2837,7 +2842,10 @@ impl Shell {
                 self.restore_project = None;
             }
         }
-        if self.window_at.get().2 == 0.0 {
+    }
+
+    fn keep_state(&mut self, cx: &mut Context<Self>) {
+        if !self.remember || self.window_at.get().2 == 0.0 {
             return;
         }
         self.keep_drafts(cx);

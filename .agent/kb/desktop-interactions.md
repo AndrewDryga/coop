@@ -2,7 +2,7 @@
 name: desktop-interactions
 description: GPUI input dispatch, overlay isolation and checks for the desktop app
 subsystem: gui
-sources: [gui/src/views/draft.rs, gui/src/views/checkout/history.rs, internal/cli/status.go, gui/src/views/checkout/comments.rs, gui/src/views/checkout/feed.rs, gui/src/git/checkout/hunks.rs, gui/src/views/checkout/selection.rs, gui/src/views/checkout/composer.rs, internal/cli/desktop_commit.go, gui/src/approve/settings.rs, gui/src/approve.rs, internal/cli/fork_acp.go, gui/src/views/pull_request.rs, gui/src/git/pull_request.rs, gui/src/git/pull_request/publish.rs, gui/src/git/pull_request/evidence.rs, internal/forkctl/review_json.go, gui/src/ui/settings.rs, gui/src/updater.rs, gui/package.sh, gui/src/shelltool.rs, internal/cli/status_containers.go, internal/runtime/runtime.go, gui/src/changes.rs, gui/src/diagnostics.rs, gui/src/acp/switch.rs, gui/src/git/checkout/undo.rs, gui/src/git/checkout/undo/preview.rs, gui/src/views/needs.rs, gui/src/views/boxes.rs, gui/src/acp.rs, gui/src/git.rs, gui/src/git/checkout.rs, gui/src/views/checkout.rs, internal/tasks/state_periods.go, gui/src/brief.rs, gui/src/queue.rs, gui/src/controls.rs, gui/src/housekeeping.rs, gui/src/input.rs, gui/src/main.rs, gui/src/selftest.rs, gui/src/probes.rs, gui/src/live.rs, gui/src/ui.rs, gui/src/ui/blocked.rs, gui/src/views/lightbox.rs, gui/src/demo.rs, gui/src/model.rs, gui/src/views/review.rs, gui/src/views/activity.rs, gui/src/views/network.rs, gui/src/views/tasks.rs, gui/src/views/timeline.rs, gui/src/markdown.rs, gui/blocked/main.go, gui/run, internal/loop/telemetry.go, internal/networkstate/execution.go, gui/src/views/switcher.rs, gui/src/setup.rs, internal/cli/init_plan.go]
+sources: [gui/src/git/pull_request/worktree.rs, gui/src/git/pull_request/actions.rs, gui/src/views/review/actions.rs, gui/src/views/draft.rs, gui/src/views/checkout/history.rs, internal/cli/status.go, gui/src/views/checkout/comments.rs, gui/src/views/checkout/feed.rs, gui/src/git/checkout/hunks.rs, gui/src/views/checkout/selection.rs, gui/src/views/checkout/composer.rs, internal/cli/desktop_commit.go, gui/src/approve/settings.rs, gui/src/approve.rs, internal/cli/fork_acp.go, gui/src/views/pull_request.rs, gui/src/git/pull_request.rs, gui/src/git/pull_request/publish.rs, gui/src/git/pull_request/evidence.rs, internal/forkctl/review_json.go, gui/src/ui/settings.rs, gui/src/updater.rs, gui/package.sh, gui/src/shelltool.rs, internal/cli/status_containers.go, internal/runtime/runtime.go, gui/src/changes.rs, gui/src/diagnostics.rs, gui/src/diagnostics/view.rs, gui/src/acp/switch.rs, gui/src/git/checkout/undo.rs, gui/src/git/checkout/undo/preview.rs, gui/src/views/needs.rs, gui/src/views/boxes.rs, gui/src/acp.rs, gui/src/git.rs, gui/src/git/checkout.rs, gui/src/views/checkout.rs, internal/tasks/state_periods.go, gui/src/brief.rs, gui/src/queue.rs, gui/src/controls.rs, gui/src/housekeeping.rs, gui/src/input.rs, gui/src/main.rs, gui/src/selftest.rs, gui/src/probes.rs, gui/src/live.rs, internal/cli/cli.go, gui/src/ui.rs, gui/src/ui/blocked.rs, gui/src/views/lightbox.rs, gui/src/demo.rs, gui/src/model.rs, gui/src/views/review.rs, gui/src/views/review/uncommit.rs, gui/src/views/activity.rs, gui/src/views/network.rs, gui/src/views/tasks.rs, gui/src/views/timeline.rs, gui/src/markdown.rs, gui/blocked/main.go, gui/run, internal/loop/telemetry.go, internal/networkstate/execution.go, gui/src/views/switcher.rs, gui/src/setup.rs, internal/cli/init_plan.go]
 updated: 2026-12-17
 ---
 
@@ -45,6 +45,12 @@ GPUI pairs press and release for a focusable Div with a click handler. The
 `action` helper supplies its tab stop and visible focus. A key-down event alone
 misses both that activation and the platform text input path. The answer probe
 uses `dispatch_keystroke` to enter characters, then checks the resulting text.
+
+GPUI places a tooltip one point from the pointer and can flip it vertically.
+`pointer_gap` reserves space on both sides of the card so a tooltip leaves
+the action beneath it visible. The inset focus ring in `interactive` preserves
+the content bounds and selected edge. The controls test measures the same
+icon and segments before focus, on hover and after a selection change.
 
 GPUI can dispatch a shortcut with no key context when a button or the window
 has focus. A negated context predicate alone then fails to match. Review checks
@@ -119,10 +125,12 @@ review. Activity alone cannot establish that a fork answered a change request.
 A `changed` fork carries `drift` and `drift_line`: Review again (`Fork::reviews_again`) is offered
 only for the drifts whose line names `coop fork <name> --loop`; the others show coop's line. A merge
 that exits 3 (`MERGE_CHECKOUT_CHANGED`) was refused for the person's checkout before any step, so
-Review shows a count of changed tracked files and offers Merge again. Uncommitted changes
-includes untracked files too. That button uses the parent watcher even on a
-fork. Checks offers the same action only if the header has no button. Review
-fork edits targets the fork watcher and opens Files changed instead.
+Checks shows the tracked file count, opens the project checkout and offers Merge again.
+Only this refusal needs a second subscription to the parent. The fork header
+always uses the selected fork's watcher, including untracked files. Its
+Uncommitted changes action opens Files changed. The split button's arrow
+still opens the checkout menu on a clean fork. A file count update leaves
+the open menu in place.
 The checkout menu reads the matching watcher's discard list. Keep recovery
 disabled until the list has entries. The clean checkout counts down on the
 existing window tick. Losing focus or opening another surface pauses it.
@@ -229,6 +237,17 @@ ops refuse a local path, and the test person's stand-in ssh reaches it instead.
 `git::op` takes only fetch, pull, push (not `-u`) and `worktree remove`; a refused argv comes back
 from `output_for` as exit 128 with `fatal: <reason>`, so a new app button that runs another git
 verb must first teach `op` to keep what it writes.
+Uncommit is a local checkout write. The two Not pushed lists share a hover
+control whose hit area survives the first pointer movement. Only the actual
+branch tip qualifies, even during search. Under the index lock, verify the
+expected upstream and move the branch from the reviewed SHA to its sole
+parent in one ref transaction. Reserve the real ORIG_HEAD lock first because
+the operation view keeps reflogs private and copies recovery files only on
+a best-effort basis. Remove the tip from the ahead list and history in one
+publish. Status and history refresh separately, so refreshing status alone
+can make the removed commit look shipped. Keep the header watcher active
+and reread the clicked project even in All projects.
+
 Never add a `Command::new` of git in gui/src; the planted-program tests in `gui/src/git/tests.rs`
 drive each entry point.
 `commit_show` also reads the opened commit's body (`%b`, less the Coop-Task and Co-Authored-By
@@ -240,6 +259,47 @@ request #N from …" links its pull request only then. Shipped lists a commit a 
 commits ahead of it does not reach the status command's limit. GPUI's `line_clamp`
 clamps wrapped rows, not lines after a break, so the folded body also keeps its first lines.
 Shot hook: `--land commit:<project>/<text>` opens the newest commit whose subject holds the text.
+
+In Worktrees, `Branch.ahead` compares the checkout with its configured upstream.
+After a push, `Worktree.missing` can still contain commits. Read it before
+the slower history scans. One `git log --cherry-pick --right-only --no-merges`
+against the remote default branch (`origin/HEAD`, falling back to `origin/main`)
+excludes equivalent patches. Parse the raw headers for the commit time and
+signature presence. The Signed label records presence only. Keep the full ID
+for Actions and diff lookup. Only the commit row abbreviates it.
+
+Review keeps `commit_from` for the Back link. A visible Shipped row
+takes precedence over its branch. Match both the project and commit ID.
+For worktrees with outgoing commits, the Not pushed group owns the branch
+highlight, including when folded over the selected commit.
+
+Review checks visible worktrees without waiting for a click. Each row and
+its detail pane share a watch keyed by checkout, repository, local and
+remote branch, base and upstream commit. Two background reads can run
+alongside the selected branch. Keep hits, misses and failures across
+navigation. Recheck visible rows after 30 seconds and keep the last
+confirmed status through temporary failures. Drop a watch when the
+checkout disappears or its tracked identity changes. Open PRs follow the branch.
+Closed and merged PRs require the exact tracked tip. The live PR supplies its
+own base and checks. A merged PR for the default branch can precede a local
+fetch or represent a squash, so the comparison list then says Commits.
+When the merged PR matches the current tip, both Review headers promote
+**Delete locally…** and keep **Open on GitHub** in the action menu.
+A worktree with unpushed commits keeps its push action. A fork with a
+different remote tip keeps the ordinary discard warning. Both local
+removals still require confirmation in the selected checkout.
+
+A new worktree PR previews the range from the remote default branch to the
+pushed tip. On confirmation the app checks for a concurrent PR, verifies
+both remote refs and the local upstream again, and sends only the PR form.
+There is no fork receipt or extra push.
+
+The worktree heading and Super Agent use the exact tracked `origin` tip
+for Actions. A patch comparison can omit the tip. Resolve `@{upstream}`
+and its full ref together, match it to the current branch status and
+apply the usual publication checks before any SHA lookup. Refresh after
+a fetch, pull or push. A push also expires the repository's poll timer.
+
 The search above Review's list (`Shell::review_search`) filters each section in render with `holds`,
 which compares ASCII without allocating, because Shipped runs it over every commit read; a
 worktree's repository name comes from `repos`, made once per frame. Not pushed counts and Push all
@@ -256,7 +316,10 @@ Fork Commits uses the branch row and reads the reviewed SHA from the
 parent for ordinary forks and from the fork for isolated ones. Its own
 read-only list leaves comments and Viewed attached to Files changed.
 Sign and Push only copy the operation log into a terminal on failure.
-The commit header's short sha copies the full one on a click (`Shell::copy`, with a toast).
+The commit header's short SHA copies the full one on a click (`Shell::copy`, with a toast).
+`commit_metadata` gives the header and Shipped list a common 18 px line.
+The header groups the author, SHA and age separately from checks, counts
+and the task link so the latter can move to a second line together.
 Fetch and rebase runs `live::pull_rebase` in one job for every project in view
 that follows a remote and runs no loop, listed in `Shell::pulling` until it
 reports once. A repository and its worktrees share remote branches, so their
@@ -470,8 +533,28 @@ and check queued IDs against the corresponding checkout's transcript. Explicit l
 use separate project transcripts. A recovered queue survives a missing listing.
 
 Worker events in `changes.rs` wake the idle window. Active charts and progress use the
-animation clock. Housekeeping has a separate deadline. Keep diagnostics label-only and
-bounded, with file writes off the GPUI thread. Runtime health checks take precedence
+animation clock. The Tasks bar uses a timed GPUI sprite so the scene can pulse between
+shell renders. Its SVG mask matches the segment width because GPUI preserves the aspect
+ratio. Reserve three points for each other visible segment before rounding the width.
+`Shell::loading_state` centers a label and timed spinner inside the waiting pane.
+Use `Shell::spinner` alone in a row with its own label. GPUI defaults to full motion,
+so `main.rs` reads Reduce Motion from NSWorkspace at startup and on window activation.
+Start live readers before window creation and restore scope on the first matching project update.
+A status read updates tasks, branches and forks. Only Git readers and project changes replace
+commit lists. Review keeps history indices by Git log key, selected projects, worktrees and
+outgoing commits. Invalidate pending Actions requests after publishing to avoid a stale response
+delaying new checks. Housekeeping has a separate deadline. Keep diagnostics label-only and
+bounded, with file writes off the GPUI thread. The writer publishes an immutable
+snapshot of the latest 160 records for the virtual list. ACP records the same result
+for the last phase and the startup total. Count the total once in Activity and show
+individual phases in Startup steps. Project names are basenames, so matching a start
+to a finish by project alone can mix concurrent starts. Live recovery actions stay
+outside history filters. History rows have session-only IDs because several events
+can share a timestamp. Link output through weak references to the exact terminal
+or operation. Agent retries reuse the output buffer, so check the thread key and
+startup instant before opening it. The on-disk history contains only metadata.
+
+Runtime health checks take precedence
 over the fallback TCP probe. A TCP probe requires an exact execution and configured
 loopback publication. A successful connection says nothing about application responses.
 
@@ -482,14 +565,52 @@ preview. Attach the previewed bytes to the description or use the previewed
 image branch when attachments are unavailable.
 The final click rechecks the review and the parent project's GitHub origin.
 Publish by object ID in a private Git directory. Never use the fork's remotes.
+Review looks for the visible fork's saved PR while reading the local diff.
+The receipt identifies the checkout by path and Git directory identity.
+It can show a link immediately. GitHub supplies the title and state.
+The comparison waits for the reviewed commit before enabling Pull.
+Keep up to 16 comparisons in memory for 30 seconds. A return visit
+must match the receipt, checkout, base and commit to reuse one.
+Regaining focus checks again after five seconds. The timer, focus and
+manual retry bypass the cache and share one read. A failed read keeps
+the previous PR and incoming commit count. Without a saved link the
+PR watch reads only local metadata.
+
+The separate Actions reader polls while Review is visible and active.
+Publish the GitHub origin before reading local history, even when the
+first commit list is still loading. Clear it when the history reader stops.
+On first selection, read 20 runs. If GitHub has more, show known failures
+as partial and fill in the latest 100 before showing success. Refreshes
+and other repositories visible in All projects go straight to 100.
+Allow one read per repository, up to three
+at once. Reserve the last slot for the selection. Cache by repository
+for 45 seconds. Expire the last good data after 90 seconds on failure.
+Match the PR's remote SHA. GitHub can omit pull request numbers on closed
+PR runs, so also match the branch and repository when the list is empty.
+For an older selection, query by SHA only for a published head, a commit
+already in the response or an ancestor of a GitHub-reported push.
+Keep PR titles and workflow results out of Pull's identity check.
+
+Clicking an Actions badge validates the origin once and reads jobs for up
+to four matching runs concurrently. Refill a slot as each read finishes.
+Collect the jobs offscreen, then publish counts and rows together.
+Keep the panel height stable through the request. A second click to reopen
+the same pending request reuses it. Keep the workflow link when a job list
+is missing or incomplete.
+Build GitHub links from the verified repository and numeric IDs. Share the
+same failure-first report with the project agent through the review queue
+and its status snapshot. Match the checkout, repository and revision before
+reusing results. Treat job names as data and omit logs and step output.
+
 Look up the head branch before retrying an uncertain create. Pull updates the
 saved commit but keeps the original PR branch name. For a closed PR, check
 the saved number, branch and current commit before preparing any pictures.
 For newer local commits, keep the saved branch, list the outgoing commits
 and require explicit confirmation to push. Check ancestry and the saved
 receipt, then push with a lease on that tip only while the PR is open.
-Only the Reopen action runs `gh pr reopen`. Check the live branch
-first because a closed PR can retain a deleted branch's SHA. Confirm by
+Only the Reopen action runs `gh pr reopen`. A closed PR can retain
+a deleted branch's SHA. When the ref is absent, restore that verified
+tip with an empty lease, then check the ref and PR again. Confirm by
 number even when the command fails. Keep merged PRs read-only.
 Reopen also previews the current task list, commit subjects and screenshots.
 After verifying the new tip, compare the live description with the preview
@@ -590,24 +711,40 @@ oldest ended records past `RECORDS_KEPT` on every pass, live or not; the live, f
 ones stay. `net_box` keeps only the records still held plus the running containers, and the
 window's eased values go when no frame drew them for half a minute.
 
-Network approval is per checkout folder, so a git worktree of a project (one `git worktree add`
-made, such as a rollout tool's) has its own request for the same `egress_rules` until someone
-approves it there. Selecting a project also scopes its worktrees (`Scope.also`), and the rail's
+Network status uses the same verified worktree approval as new runs. Read the effective rules
+from the status document. The desktop’s worktree label alone proves nothing about access.
+The host generation counter covers approval changes. The main checkout’s marker in the
+worktree watch also catches a broken registration or a deleted marker.
+Selecting a project also scopes its worktrees (`Scope.also`), and the rail's
 Approve counts every project in scope that waits. On the Network page only the selected
 project's own request marks rows "Needs approval": `allowed` takes its rules first and skips
 other projects' pending rules, so a worktree listed before its repository cannot mark the
 repository's approved rule. The approval panel's header adds "worktree of <repo>" (`main_of`).
 Shot hook: `COOP_GUI_TASKS=worktree-wait=<project>` adds the worktree `<project>-rollout`,
 listed before its repository as on the owner's Mac.
-The Network header and sidebar both use `Project::network_ask`, including
-`services_need_rules` without a pending grant. The header opens one request
-directly or lists the checkouts, including the parent's settings when only
-its worktree waits. The shot hook `service-rules=<project>` removes service rules.
+The Network header and sidebar share `pending_access`. Desktop status
+adds `fork_approvals` keyed by workspace path. This is a menu hint only.
+The drawer reads the actual review from the selected checkout. The watch
+tracks fork settings and approval records. Pending checkouts come first,
+followed by the selected project's settings if it has no pending request. The shot hook `service-rules=<project>` removes service rules.
+
+The bundle uses `__desktop-status --projects` for discovery and a separate
+`__desktop-status --json --watch --all-projects` stream for content. The window
+already reads worktrees, closing commits and accounts elsewhere. Keep the public
+status document complete. A single-project desktop read also registers the checkout
+so adding an existing project brings it into the watch. Never start automatic
+builds from cached status.
+
+Task text and picture metadata load on the background executor. Replacing
+`Shell::docs_load` cancels an earlier delivery, including a slower read of the
+same task. Keep the run panel's connection indexes current even when the full
+console covers the Network page.
 
 The rail lists every project coop knows (`pick_projects` in `live.rs`); only the git readers
 (`watch_project`) stop at `MAX_PROJECTS`, plus the added and running ones and the last three
 opened (`OPEN`, kept in `projects_loop`'s `recent`) with their git worktrees (`opened_paths`).
-`set_scope` pokes the loop so an opened project's reader starts at once. A reader that stops
+A scope change wakes discovery and the selected history reader. Keep the broader
+`poke` for mutations that need fresh approval or runtime data. A reader that stops
 drops what it read (`forget_history`), and its writes check `active`, so no old history stays
 behind; `Project::history_unread` is set until a reader's first pass, and Review's empty list then
 says "Reading the history…". A row with no reader gets its status from `follow_all`, whose first
@@ -834,6 +971,49 @@ Use the new document for the heading even if the previous status still mentions
 missing service rules.
 
 ## Changelog
+- 2026-12-17 — Checked desktop launch, status updates, Review history invalidation and Actions requests after a push. The simulated self-test needs the development build's setup fixtures.
+- 2026-12-17 — Checked event selection, shared terminal labels and startup retries for Diagnostics log links.
+
+- 2026-12-17 — Traced startup records, memory readings and recovery actions through the Diagnostics view and Boxes navigation.
+
+- 2026-12-17 — Checked Network status, the approval drawer and worktree rows against the bundled CLI. Matching worktrees now show the effective approved rules.
+
+- 2026-12-17 — Separated the Review highlight from the Back destination and verified both on a detached checkout.
+
+- 2026-12-17 — Traced worktree badges through selection, preview and GitHub checks. Each tracked checkout now shares one PR result across those views.
+
+- 2026-12-17 — Traced local removal through both Review headers and the Network chooser through desktop status and fork review.
+
+- 2026-12-17 — Checked the linked worktree header and creation preview alongside fork publishing. Traced the branch lookup and the retry after a lost response.
+
+- 2026-12-17 — Measured the commit detail row at 2× and matched the Actions and Task icon boxes.
+
+- 2026-12-17 — Kept checkout actions separate from merge and PR actions across fork count updates. The button and its menu use the same scoped watcher.
+
+- 2026-12-17 — Traced worktree checks through the tracking ref, shared PR controls and agent context. Verified the tracked tip across an unpushed commit and a tracking ref update.
+
+- 2026-12-17 — Measured first badge latency from opening Review. Moved origin and worktree reads before history scans and checked the signature and age of a pushed worktree commit.
+
+- 2026-12-17 — Traced a pushed worktree with a patch missing from the default branch. Checked the upstream status, patch list, commit IDs and removal menu.
+
+- 2026-12-17 — Traced fork selection, saved PR reads, Actions polls and job expansion.
+  Separated the PR heading from its comparison and shared Git validation across jobs.
+
+- 2026-12-17 — Checked both Not pushed lists, the command tooltip, private Git view and checkout subscriptions for Uncommit.
+
+- 2026-12-17 — Traced fork counts, editor, recovery and merge refusals. Scoped the header to the fork and the parent subscription to a refused merge.
+
+- 2026-12-17 — Shared a scene-timed indicator across preview, diff and list reads.
+- 2026-12-17 — Measured navigation on local snapshots and traced discovery, background task reads and scoped refreshes.
+- 2026-12-17 — Checked native layouts at 1180 × 720 and 1560 × 960, including
+  drawer widths, timeline labels, account rows, setup repair and check output.
+  Traced hover placement and keyboard focus through the shared controls.
+- 2026-12-17 — Measured the Tasks bar on a quiet page and checked the segment widths in mixed queues.
+- 2026-12-17 — Kept the Actions panel in place while job lists load.
+- 2026-12-17 — Added on-demand workflow jobs and scoped the agent snapshot to the reviewed revision.
+- 2026-12-17 — Checked Actions results on shared commit rows and the linked PR head. Confirmed missing PR numbers on historical runs.
+- 2026-12-17 — Traced the PR watch through focus, local refresh, retries and publication.
+- 2026-12-17 — Traced the branch restore and the separate fast-forward after GitHub confirms the PR is open.
 - 2026-12-17 — Checked the shared branch label, draft controls, screenshot cards and clean checkout timer in Review.
 - 2026-12-17 — Checked desktop launch paths, draft guards, network publication
   and the transition from a policy snapshot to the full approval.

@@ -2,7 +2,7 @@
 name: desktop-selection-scope
 description: keep Git actions and commit drafts within the reviewed selection
 scope: architecture
-sources: [gui/src/setup.rs, internal/cli/init_commit.go, gui/src/views/checkout/history.rs, gui/src/views/checkout/selection.rs, gui/src/views/checkout/composer.rs, gui/src/views/checkout/feed.rs, gui/src/ui.rs, gui/src/git/checkout.rs, gui/src/git/checkout/hunks.rs, gui/src/git/checkout/undo.rs, gui/src/git/checkout/undo/preview.rs, gui/src/views/checkout.rs, gui/src/git/tests.rs, internal/cli/desktop_commit.go, internal/cli/sign.go, gui/src/views/review.rs, gui/src/views/pull_request.rs, gui/src/git/pull_request.rs, gui/src/git/pull_request/publish.rs, gui/src/git/pull_request/sync.rs, internal/forkctl/desktop.go]
+sources: [gui/src/git/pull_request/worktree.rs, gui/src/setup.rs, internal/cli/init_commit.go, gui/src/views/checkout/history.rs, gui/src/views/checkout/selection.rs, gui/src/views/checkout/composer.rs, gui/src/views/checkout/feed.rs, gui/src/ui.rs, gui/src/git/checkout.rs, gui/src/git/checkout/hunks.rs, gui/src/git/checkout/undo.rs, gui/src/git/checkout/undo/preview.rs, gui/src/views/checkout.rs, gui/src/git/tests.rs, internal/cli/desktop_commit.go, internal/cli/sign.go, gui/src/views/review.rs, gui/src/views/review/uncommit.rs, gui/src/views/pull_request.rs, gui/src/git/pull_request.rs, gui/src/git/pull_request/publish.rs, gui/src/git/pull_request/sync.rs, internal/forkctl/desktop.go]
 check: none
 updated: 2026-12-17
 ---
@@ -35,7 +35,9 @@ Jump to the file within the continuous diff.
 Keep a fork's uncommitted files beside the committed diff in Files changed.
 Hide the switch when the fork is clean. Bind edits to that fork's folder
 and branch and keep its draft, discard history and counts separate from
-the parent checkout.
+the parent checkout. Match both project and fork for header actions, including
+Open in editor. If a merge stops on parent edits, offer that checkout in
+Checks and name it explicitly.
 
 Sign new desktop commits with the host key before moving the branch. Preserve
 the selection on failure. Never retry unsigned or re-sign earlier commits
@@ -44,6 +46,10 @@ as a side effect of creating a commit.
 Keep Review signing within the unpushed range. Include unsigned merges,
 preserve parent order and rewrite only commits that need a signature or
 whose parent IDs change. An unsigned count cannot predict a rewrite count.
+
+Bind Uncommit to the checked-out branch and the full ID of its newest
+unpushed commit. Filtering the list must never move that action to an
+older row. Preserve the index and working tree on every click.
 
 For fork pull requests, allow independent changes to the target branch
 when the reviewed commits and merge base still match. If the preview
@@ -58,6 +64,9 @@ by new pointers in the reviewed commits.
 
 Offer Reopen for the matching closed, unmerged PR. Check its number,
 repository, target, source branch and reviewed commit again on confirmation.
+If the branch is missing, restore the last published tip with a create-only
+lease. Verify the branch and PR before reopening. Wait for GitHub to
+confirm the PR is open before pushing any newer commits.
 Refresh the description from the current preview, including completed
 tasks, commits and selected screenshots. Keep the discussion and preserve
 handwritten text outside the generated section unless the user edits it.
@@ -67,12 +76,30 @@ outgoing commits and name the push on the confirmation button. Require
 a fast-forward from the saved PR tip and guard the write with that exact
 expected branch value.
 
-Track the published PR and branch for the selected fork. Show the incoming
+Show the selected fork's saved PR while the review and GitHub reads run
+concurrently. Keep the heading separate from the actions. Reuse a comparison
+only for the same checkout, receipt, target and reviewed commit. Show the incoming
 commit count on Pull and verify the exact update before fast-forwarding
 the clean, idle fork. Hold the host lifecycle lock during desktop writes
 to a fork.
 
+For a worktree PR, check the repository and the actual source of its
+upstream ref before querying GitHub. Match an open PR by branch. Match
+a closed or merged one only at the tracked commit. Before creating one,
+verify the preview against the published branch and target again. Keep
+the push separate and never reuse a draft across branches.
+
 ## Changelog
+
+- 2026-12-17 — Checked published worktrees, private local commits and fork receipts. Covered branch reuse, mismatched remotes and duplicate creation in the worktree PR tests.
+
+- 2026-12-17 — Checked fork selection, repeat visits, Actions, preview and Pull.
+  The linked heading used to wait for both the local review and GitHub in sequence.
+
+- 2026-12-17 — Checked both unpushed lists, search results, fork history and shipped commits. Only the newest local commit offers Uncommit.
+
+- 2026-12-17 — Checked branch and fork headers, Files changed, editor, recovery and the refused merge path. A clean fork inherited 41 changes from the parent header watcher.
+- 2026-12-17 — Checked deleted and moved heads, Create, Reopen, pushes to open PRs and retries after a denied reopen.
 - 2026-12-17 — Traced project, fork, setup and tool version commits. Checked signed retries and isolation from repository signing programs.
 - 2026-12-17 — Checked Create, Reopen, Reopen and push, open PR pushes and retries. Reopen refreshes the reviewed description even at the same commit.
 - 2026-12-17 — Checked new, open, closed and merged PRs and retries against the saved fork branch. Covered remote movement before a push.
