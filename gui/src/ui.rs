@@ -1029,7 +1029,7 @@ pub struct Shell {
     op_settled: bool,
     pub pull_request: Option<views::pull_request::Form>,
     pub publishing_pr: bool,
-    pub pr_watch: Option<views::pull_request::Watch>,
+    pub pr_watches: views::pull_request::Watches,
     pub recent_prs: views::pull_request::RecentPrs,
     pub actions: views::review::actions::Actions,
     pub pulling_pr: Option<crate::git::pull_request::Source>,
@@ -1655,7 +1655,7 @@ impl Shell {
             op_settled: true,
             pull_request: None,
             publishing_pr: false,
-            pr_watch: None,
+            pr_watches: Default::default(),
             recent_prs: Default::default(),
             actions: Default::default(),
             pulling_pr: None,
@@ -10590,8 +10590,15 @@ impl Shell {
                 session.review().after.last().map(|l| l.trim_start_matches('✓').trim().to_string()).unwrap_or_else(|| "Approved".into());
             match self.mode {
                 // A fork's approval is its own: the project's request stays as it is.
-                Mode::Demo if self.approval_fork.is_some() => {}
-                Mode::Demo => self.demo.update(|w| demo::approve(w, &project)),
+                Mode::Demo => self.demo.update(|w| {
+                    if let Some((_, path)) = &self.approval_fork {
+                        if let Some(f) = w.projects.iter_mut().flat_map(|p| &mut p.forks).find(|f| f.path == *path) {
+                            f.approval = None;
+                        }
+                    } else {
+                        demo::approve(w, &project);
+                    }
+                }),
                 Mode::Live => self.live.poke.store(true, Ordering::Relaxed),
             }
             self.say(line, cx);
@@ -10995,11 +11002,23 @@ impl Shell {
     /// branch stays. `force` is for one that holds uncommitted changes, which are lost. It
     /// runs only on the second press, after the window has said what goes.
     pub fn remove_worktree(&mut self, project: &str, force: bool, cx: &mut Context<Self>) {
-        self.confirm_discard = false;
+        if !std::mem::take(&mut self.confirm_discard)
+            || !matches!(&self.landing, Some(Landing::Branch { project: name }) if name == project)
+            || self.op_running()
+            || self.pulling.iter().any(|name| name == project)
+        {
+            return cx.notify();
+        }
         let (path, main) = {
             let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
             match world.project(project) {
-                Some(p) if !p.worktree_of.is_empty() => (p.path.clone(), p.worktree_of.clone()),
+                Some(p)
+                    if !p.worktree_of.is_empty()
+                        && p.worktree.as_ref().is_some_and(|tree| !tree.unknown && tree.dirty == force)
+                        && !world.runs.iter().any(|r| r.project == project) =>
+                {
+                    (p.path.clone(), p.worktree_of.clone())
+                }
                 _ => return,
             }
         };
@@ -12522,9 +12541,7 @@ impl Shell {
             let (parts, number, wants): (Vec<(u32, Hsla)>, u32, bool) = match page {
                 Page::Overview => (Vec::new(), 0, false),
                 Page::Network => {
-                    // The Network page's waiting rows: settings nobody has approved yet, and services
-                    // with no network rules. The page that approves them says what each holds up.
-                    let asks = w.projects.iter().filter(|p| self.scope.has_project(&p.name)).filter(|p| p.waits_on_network()).count();
+                    let asks = views::network::pending_access(w, &self.scope).count();
                     if asks > 0 {
                         figure = "Approve".into();
                     }

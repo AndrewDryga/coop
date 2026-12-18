@@ -240,8 +240,8 @@ pub fn segment(id: impl Into<ElementId>, label: impl Into<SharedString>, on: boo
         .child(label.into())
 }
 
-fn button_frame(base: Stateful<Div>, label: &'static str) -> Stateful<Div> {
-    frame(base).child(label)
+fn button_frame(base: Stateful<Div>, label: impl Into<SharedString>) -> Stateful<Div> {
+    frame(base).child(label.into())
 }
 
 fn frame(base: Stateful<Div>) -> Stateful<Div> {
@@ -257,7 +257,7 @@ fn frame(base: Stateful<Div>) -> Stateful<Div> {
         .whitespace_nowrap()
 }
 
-pub fn button(id: impl Into<ElementId>, label: &'static str, primary: bool) -> Stateful<Div> {
+pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>, primary: bool) -> Stateful<Div> {
     let base = button_frame(action(id), label);
     if primary {
         base.bg(theme::amber()).text_color(theme::on_accent()).hover(|s| s.bg(theme::amber_hover()))

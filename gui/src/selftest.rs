@@ -230,18 +230,24 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
                     name: "child".into(),
                     path: "/child".into(),
                     worktree_of: "/parent".into(),
+                    worktree: Some(model::Worktree::default()),
                     ..Default::default()
                 });
             });
             shell.set_scope(Some("child".into()), None, cx);
+            shell.open_branch("child", cx);
             shell.remove_worktree("child", false, cx);
-            let ok = shell.scope.project.as_deref() == Some("parent") && !shell.scope.has_project("child");
+            let protected = shell.scope.project.as_deref() == Some("child");
+            shell.confirm_discard = true;
+            shell.remove_worktree("child", false, cx);
+            let ok = protected && shell.scope.project.as_deref() == Some("parent") && !shell.scope.has_project("child");
             shell.shared().update(|w| w.projects.retain(|p| p.name != "parent"));
             ok
         });
         check("removing the selected worktree returns to its parent", restored.unwrap_or(false) && names(cx) == before);
         let _ = window.update(cx, |shell, _, cx| shell.set_scope(None, None, cx));
     }
+    key(cx, "cmd-1");
     click(cx, 988.0, 131.0);
     check("the Shipped today tile opens the Review page", state(cx).0 == Page::Review);
     key(cx, "cmd-1");

@@ -1,4 +1,5 @@
 //! The final click is the only action that can send a branch or pictures.
+use std::collections::HashMap;
 use std::sync::{Arc, atomic::Ordering};
 use std::time::{Duration, Instant};
 
@@ -30,6 +31,7 @@ pub(super) fn source(p: &Project, f: &Fork, review: Option<&ForkReview>) -> Sour
 
 pub(crate) const RECHECK: Duration = Duration::from_secs(30);
 const MAX_RECENT: usize = 16;
+const MAX_TREE_READS: usize = 3;
 
 fn same_source(a: &Source, b: &Source) -> bool {
     if a.tracked.is_some() || b.tracked.is_some() {
@@ -43,9 +45,8 @@ fn same_source(a: &Source, b: &Source) -> bool {
         && a.isolated == b.isolated
 }
 
-// A short session cache avoids polling GitHub on every trip back from a
-// commit. Forks reread their inode-bound receipt. Worktrees match the
-// entire upstream identity including the tracked commit.
+// Forks reread their inode-bound receipt. Reuse its comparison on a quick
+// trip back from a commit.
 #[derive(Clone)]
 struct Recent {
     source: Source,
@@ -72,6 +73,54 @@ impl RecentPrs {
     }
 }
 
+// A fork needs its selected review. A worktree already has everything
+// needed to look up its PR in the list. Share each read with its detail pane.
+#[derive(Default)]
+pub struct Watches {
+    pub(super) fork: Option<Watch>,
+    trees: HashMap<String, Watch>,
+    revision: Option<u64>,
+}
+
+impl Watches {
+    fn sync(&mut self, w: &World) {
+        if self.revision != Some(w.revision) {
+            self.revision = Some(w.revision);
+            self.trees.retain(|name, watch| w.project(name).and_then(Source::worktree).as_ref() == Some(&watch.source));
+        }
+    }
+
+    pub(super) fn selected(&self, landing: Option<&Landing>) -> Option<&Watch> {
+        match landing? {
+            Landing::Branch { project } => self.trees.get(project),
+            Landing::Fork { .. } => self.fork.as_ref(),
+            Landing::Commit { .. } => None,
+        }
+    }
+
+    fn slots(&self) -> usize {
+        MAX_TREE_READS.saturating_sub(self.trees.values().filter(|w| w.task.is_some()).count())
+    }
+
+    fn get(&self, source: &Source) -> Option<&Watch> {
+        let watch = if source.tracked.is_some() { self.trees.get(&source.project) } else { self.fork.as_ref() };
+        watch.filter(|w| same_source(&w.source, source))
+    }
+
+    fn get_mut(&mut self, source: &Source) -> Option<&mut Watch> {
+        let watch = if source.tracked.is_some() { self.trees.get_mut(&source.project) } else { self.fork.as_mut() };
+        watch.filter(|w| w.matches(source))
+    }
+
+    fn set(&mut self, watch: Watch) {
+        if watch.source.tracked.is_some() {
+            self.trees.insert(watch.source.project.clone(), watch);
+        } else {
+            self.fork = Some(watch);
+        }
+    }
+}
+
 pub struct Watch {
     source: Source,
     repo: String,
@@ -85,6 +134,10 @@ pub struct Watch {
 }
 
 impl Watch {
+    fn due(&self, age: Duration) -> bool {
+        self.task.is_none() && self.checked.is_some_and(|at| at.elapsed() >= age)
+    }
+
     pub(super) fn checking(&self) -> bool {
         self.checked.is_none()
     }
@@ -147,49 +200,75 @@ impl Shell {
         }
         // Preserve the last result during local rereads. On first entry the
         // branch is enough to look up a receipt while coop reads the diff.
-        if let Some(last) = self.pr_watch.as_ref().filter(|watch| same_source(&watch.source, &target)) {
+        if let Some(last) = self.pr_watches.fork.as_ref().filter(|watch| same_source(&watch.source, &target)) {
             return Some((last.source.clone(), &p.github));
         }
         p.branch.as_ref().map(|_| (target, p.github.as_str()))
     }
 
     pub fn sync_pr_watch(&mut self, w: &World, cx: &mut Context<Self>) {
+        self.pr_watches.sync(w);
         let Some((source, repo)) = self.selected_pr(w) else {
-            self.pr_watch = None;
+            self.pr_watches.fork = None;
             return;
         };
-        if self.pr_watch.as_mut().is_some_and(|watch| watch.same_repo(repo) && watch.accepts(&source)) {
-            return;
-        }
-        if source.tracked.is_some()
-            && let Some(hit) = self.recent_prs.0.iter().find(|r| r.source == source && r.checked.elapsed() < RECHECK)
-        {
-            self.pr_watch = Some(Watch {
-                source,
-                repo: repo.to_owned(),
-                incoming: Some(hit.incoming.clone()),
-                checked: Some(hit.checked),
-                heading: None,
-                receipt: None,
-                failed: false,
-                ready: None,
-                task: None,
-            });
+        if source.tracked.is_some() {
+            self.pr_watches.fork = None;
+            if self.pr_watches.get(&source).is_some() || self.pr_watches.slots() == 0 {
+                return;
+            }
+        } else if self.pr_watches.fork.as_mut().is_some_and(|watch| watch.same_repo(repo) && watch.accepts(&source)) {
             return;
         }
         self.watch_pr(source, repo.to_owned(), None, cx);
     }
 
     pub(crate) fn refresh_linked_pr(&mut self, minimum_age: Duration, cx: &mut Context<Self>) {
-        if let Some(watch) = &self.pr_watch
-            && watch.task.is_none()
-            && watch.checked.is_some_and(|at| at.elapsed() >= minimum_age)
+        if self.page == Page::Review
+            && self.standalone_checkout().is_none()
+            && let Some(watch) = self.pr_watches.selected(self.landing.as_ref())
+            && watch.due(minimum_age)
             && !self.publishing_pr
             && self.pulling_pr.is_none()
             && (self.review.is_some() || watch.source.tracked.is_some())
         {
-            self.recent_prs.forget(&watch.source);
+            if watch.source.tracked.is_none() {
+                self.recent_prs.forget(&watch.source);
+            } else if self.pr_watches.slots() == 0 {
+                return;
+            }
             self.watch_pr(watch.source.clone(), watch.repo.clone(), watch.incoming.clone(), cx);
+        }
+    }
+
+    // Start with visible rows, leaving the selected branch free to load immediately.
+    pub(super) fn sync_worktree_rows(&mut self, rows: &[&Project], start: usize, refresh: bool, cx: &mut Context<Self>) {
+        let mut slots = self.pr_watches.slots().saturating_sub(1);
+        if slots == 0 || self.publishing_pr {
+            return;
+        }
+        let handle = self.scroll("landing").handle;
+        let bounds = handle.bounds();
+        let y = handle.offset().y;
+        for (i, p) in rows.iter().enumerate() {
+            let Some(row) = handle.bounds_for_item(start + i) else { break };
+            if row.top() + y > bounds.bottom() {
+                break;
+            }
+            if row.bottom() + y < bounds.top() || matches!(&self.landing, Some(Landing::Branch { project }) if *project == p.name) {
+                continue;
+            }
+            let previous = self.pr_watches.trees.get(&p.name);
+            if previous.is_some_and(|watch| !refresh || !watch.due(RECHECK)) {
+                continue;
+            }
+            let Some(source) = Source::worktree(p) else { continue };
+            let incoming = previous.and_then(|watch| watch.current()).cloned();
+            self.watch_pr(source, p.github.clone(), incoming, cx);
+            slots -= 1;
+            if slots == 0 {
+                break;
+            }
         }
     }
 
@@ -215,7 +294,7 @@ impl Shell {
                 };
                 let cached = this
                     .update(cx, |shell, cx| {
-                        let watch = shell.pr_watch.as_mut().filter(|watch| watch.matches(&target))?;
+                        let watch = shell.pr_watches.get_mut(&target)?;
                         let recent = shell.recent_prs.get(&target, &link).cloned();
                         if watch.incoming.as_ref().is_some_and(|pr| pr.link != link) {
                             watch.incoming = None;
@@ -246,7 +325,7 @@ impl Shell {
                 let remote = cx.background_executor().spawn(async move { link.fetch(&read, &crate::live::find("gh")) }).await?;
                 let Some(remote) = remote else { return Ok((None, Instant::now())) };
                 this.update(cx, |shell, cx| {
-                    if let Some(watch) = shell.pr_watch.as_mut().filter(|watch| watch.matches(&target) && watch.incoming.is_none()) {
+                    if let Some(watch) = shell.pr_watches.get_mut(&target).filter(|watch| watch.incoming.is_none()) {
                         watch.heading = Some(remote.heading().clone());
                         cx.notify();
                     }
@@ -260,7 +339,7 @@ impl Shell {
             }
             .await;
             let _ = this.update(cx, |shell, cx| {
-                let Some(watch) = shell.pr_watch.as_mut().filter(|w| w.matches(&target)) else { return };
+                let Some(watch) = shell.pr_watches.get_mut(&target) else { return };
                 watch.ready = None;
                 watch.task = None;
                 watch.failed = result.is_err();
@@ -271,45 +350,45 @@ impl Shell {
                     watch.receipt = None;
                     watch.heading = None;
                     watch.incoming = incoming;
-                    if let Some(pr) = &watch.incoming {
-                        shell.recent_prs.save(watch.source.clone(), pr.clone(), checked);
-                        if pr.count > 0 || pr.diverged || pr.state == PrState::Merged {
-                            shell.confirm_merge = false;
+                    if watch.source.tracked.is_none() {
+                        if let Some(pr) = &watch.incoming {
+                            shell.recent_prs.save(watch.source.clone(), pr.clone(), checked);
+                            if pr.count > 0 || pr.diverged || pr.state == PrState::Merged {
+                                shell.confirm_merge = false;
+                            }
+                        } else {
+                            shell.recent_prs.forget(&watch.source);
                         }
-                    } else {
-                        shell.recent_prs.forget(&watch.source);
                     }
                 }
                 cx.notify();
             });
         });
-        let previous = self.pr_watch.as_ref().filter(|w| same_source(&w.source, &source) && w.same_repo(&repo));
+        let previous = self.pr_watches.get(&source).filter(|w| w.same_repo(&repo));
         let receipt = previous.and_then(|w| w.receipt.clone());
         let heading = previous.filter(|_| incoming.is_none()).and_then(|w| w.heading().cloned());
         let failed = previous.is_some_and(|w| w.failed);
         // Keep a settled empty result visible while a routine recheck runs.
         let checked = previous.and_then(|w| w.checked);
-        self.pr_watch = Some(Watch { source, repo, incoming, receipt, heading, failed, checked, task: Some(task), ready });
+        self.pr_watches.set(Watch { source, repo, incoming, receipt, heading, failed, checked, task: Some(task), ready });
     }
 
     pub(super) fn worktree_watch(&self, p: &Project) -> Option<(&Source, &Watch)> {
-        let watch = self.pr_watch.as_ref()?;
-        let source = &watch.source;
-        (source.tracked.is_some() && source.project == p.name && source.dir == p.path).then_some((source, watch))
+        let watch = self.pr_watches.trees.get(&p.name)?;
+        (watch.source.dir == p.path).then_some((&watch.source, watch))
     }
 
     pub(super) fn displayed_link(&self, source: &Source) -> Option<&Link> {
-        let watch = self.pr_watch.as_ref().filter(|w| same_source(&w.source, source))?;
+        let watch = self.pr_watches.get(source)?;
         watch.heading().map(|pr| &pr.link).or(watch.receipt.as_ref())
     }
 
     pub(super) fn displayed_pr(&self, source: &Source) -> Option<&Incoming> {
-        let watch = self.pr_watch.as_ref().filter(|w| same_source(&w.source, source))?;
-        watch.heading()
+        self.pr_watches.get(source)?.heading()
     }
 
     pub(super) fn watched_pr(&self, source: &Source) -> Option<&Incoming> {
-        self.pr_watch.as_ref().filter(|w| w.source == *source)?.incoming.as_ref()
+        self.pr_watches.get(source).filter(|w| w.source == *source)?.incoming.as_ref()
     }
 
     pub(super) fn linked_pr(&self, source: &Source) -> Option<&Incoming> {
@@ -335,8 +414,8 @@ impl Shell {
             let result = cx.background_executor().spawn(async move { incoming.pull(&target) }).await;
             let _ = this.update(cx, |shell, cx| {
                 shell.pulling_pr = None;
-                if shell.pr_watch.as_ref().is_some_and(|watch| watch.source == source) {
-                    shell.pr_watch = None;
+                if shell.pr_watches.fork.as_ref().is_some_and(|watch| watch.source == source) {
+                    shell.pr_watches.fork = None;
                 }
                 shell.live.poke.store(true, Ordering::Relaxed);
                 if matches!(&shell.landing, Some(Landing::Fork { project, name }) if *project == source.project && *name == source.fork) {
@@ -451,7 +530,7 @@ impl Shell {
                     Ok(draft) => {
                         if let Some(pr) = &draft.existing
                             && draft.outgoing.is_empty()
-                            && let Some(watch) = this.pr_watch.as_mut().filter(|w| w.source == draft.source)
+                            && let Some(watch) = this.pr_watches.get_mut(&draft.source).filter(|w| w.source == draft.source)
                         {
                             let mut found = Incoming::published(&draft, pr.number);
                             found.state = pr.state;
@@ -459,7 +538,9 @@ impl Shell {
                             let now = Instant::now();
                             watch.checked = Some(now);
                             watch.failed = false;
-                            this.recent_prs.save(draft.source.clone(), found.clone(), now);
+                            if draft.source.tracked.is_none() {
+                                this.recent_prs.save(draft.source.clone(), found.clone(), now);
+                            }
                             watch.incoming = Some(found);
                             if pr.state == PrState::Open && !draft.edit_body {
                                 this.close_pr_preview();
@@ -581,7 +662,7 @@ impl Shell {
                         if active {
                             this.close_pr_preview();
                         }
-                        if let Some(watch) = this.pr_watch.as_mut().filter(|w| w.source == draft.source) {
+                        if let Some(watch) = this.pr_watches.get_mut(&draft.source).filter(|w| w.source == draft.source) {
                             let mut linked = Incoming::published(&draft, pr.number);
                             if draft.existing.is_none() {
                                 linked.title = submitted_title;
@@ -623,7 +704,8 @@ impl Shell {
                                         this.preview_pr(draft.source.clone(), cx);
                                         return;
                                     }
-                                    if draft.outgoing.is_empty() && this.pr_watch.as_ref().is_some_and(|w| w.source == draft.source) {
+                                    if draft.outgoing.is_empty() && this.pr_watches.fork.as_ref().is_some_and(|w| w.source == draft.source)
+                                    {
                                         let mut found = Incoming::published(&draft, pr.number);
                                         found.state = pr.state;
                                         found.title = pr.title;
@@ -1097,6 +1179,60 @@ fn compose(
 #[cfg(test)]
 mod watch_tests {
     use super::*;
+
+    #[test]
+    fn worktree_results_survive_navigation_but_never_follow_a_changed_checkout() {
+        use crate::model::{Branch, Worktree};
+
+        let tree = |name: &str| {
+            let upstream = format!("origin/{name}");
+            Project {
+                name: name.into(),
+                path: format!("/repo-{name}"),
+                worktree_of: "/repo".into(),
+                github: "owner/repo".into(),
+                branch: Some(Branch { name: name.into(), upstream: upstream.clone(), ..Default::default() }),
+                worktree: Some(Worktree { base: "main".into(), upstream: Some((upstream, "a".repeat(40))), ..Default::default() }),
+                ..Default::default()
+            }
+        };
+        let mut world = World { projects: vec![tree("patch"), tree("topic")], ..Default::default() };
+        let mut watches = Watches::default();
+        for p in &world.projects {
+            watches.set(Watch {
+                source: Source::worktree(p).unwrap(),
+                repo: p.github.clone(),
+                receipt: None,
+                heading: None,
+                incoming: None,
+                failed: p.name == "topic",
+                checked: Some(Instant::now()),
+                ready: None,
+                task: None,
+            });
+        }
+        watches.sync(&world);
+        let patch = Source::worktree(&world.projects[0]).unwrap();
+        let topic = Source::worktree(&world.projects[1]).unwrap();
+        for source in [&topic, &patch, &topic] {
+            let landing = Landing::Branch { project: source.project.clone() };
+            let selected = watches.selected(Some(&landing)).unwrap();
+            assert!(std::ptr::eq(selected, watches.get(source).unwrap()));
+            assert!(!selected.due(RECHECK), "cache a miss or failure between selections");
+            assert!(watches.get(&patch).is_some() && watches.get(&topic).is_some());
+        }
+
+        let upstream = world.projects[0].worktree.as_mut().unwrap().upstream.as_mut().unwrap();
+        upstream.1 = "b".repeat(40);
+        world.revision += 1;
+        watches.sync(&world);
+        assert!(watches.get_mut(&patch).is_none(), "reject an out-of-date reply");
+        assert!(watches.get(&topic).is_some());
+        world.projects[1].github = "other/repo".into();
+        world.revision += 1;
+        watches.sync(&world);
+        assert!(watches.trees.is_empty());
+    }
 
     #[test]
     fn a_review_supplies_the_head_once_and_only_for_its_own_fork() {

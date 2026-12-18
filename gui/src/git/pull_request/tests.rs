@@ -795,10 +795,11 @@ fn worktree_pr_follows_open_branch_and_only_matches_history_at_the_exact_tip() {
     let merged = json!({"number":33,"state":"closed","merged_at":"2026-12-17T00:00:00Z","title":"Patch",
         "head":{"ref":branch,"sha":tip,"repo":{"full_name":"example/product"}},
         "base":{"ref":"main","repo":{"full_name":repo}}});
-    assert_eq!(lookup(vec![merged.clone()]).unwrap().state, PrState::Merged);
+    assert!(lookup(vec![merged.clone()]).unwrap().merged_at_tip());
     let mut closed = merged.clone();
     closed["merged_at"] = Value::Null;
     assert_eq!(lookup(vec![closed.clone()]).unwrap().state, PrState::Closed);
+    assert!(!lookup(vec![closed.clone()]).unwrap().merged_at_tip());
     for (side, field) in [("head", "repo"), ("base", "repo"), ("head", "ref"), ("head", "sha")] {
         let mut other = merged.clone();
         other[side][field] = if field == "repo" { json!({"full_name":"someone/product"}) } else { json!("b".repeat(40)) };

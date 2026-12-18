@@ -128,6 +128,35 @@ func TestStatusWatchPrintsOnChange(t *testing.T) {
 	}
 }
 
+func TestDesktopForkApprovals(t *testing.T) {
+	repo := initRepo(t)
+	writeForkNetworkPreflightProject(t, repo)
+	commitForkNetworkPreflightFixture(t, repo)
+	a := forkNetworkPreflightApp(t, repo)
+	store := openForkApprovalSnapshotStore(t)
+	approveForkApprovalSnapshotProject(t, store, repo)
+	dir := createForkApprovalSnapshotBoundary(t, repo, "topic", false)
+	if got := a.statusForkApprovals(repo); len(got) != 0 {
+		t.Fatalf("approved checkout: %v", got)
+	}
+	before := statusStamp(repo, nil, "", true)
+	writeForkApprovalSnapshotRule(t, dir, "changed.example")
+	if statusStamp(repo, nil, "", true) == before {
+		t.Fatal("desktop watch missed fork config change")
+	}
+	if got := a.statusForkApprovals(repo); len(got) != 1 || got[dir].Reason == "" || got[dir].Refused {
+		t.Fatalf("expected one pending fork at %s: %v", dir, got)
+	}
+	before = statusStamp(repo, nil, "", true)
+	approveForkApprovalSnapshotProject(t, store, dir)
+	if statusStamp(repo, nil, "", true) == before {
+		t.Fatal("desktop watch missed fork approval")
+	}
+	if got := a.statusForkApprovals(repo); len(got) != 0 {
+		t.Fatalf("stale fork approval: %v", got)
+	}
+}
+
 func TestDesktopCheckoutStatus(t *testing.T) {
 	repo := initRepo(t)
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
@@ -536,12 +565,12 @@ func TestStatusWatchPrintsOnApproval(t *testing.T) {
 // dispatching goroutine. The next full read will try again.
 func TestStatusStampUsesOnlyTheReadersGitDir(t *testing.T) {
 	repo := initRepo(t)
-	before := statusStamp(repo, nil, "")
+	before := statusStamp(repo, nil, "", false)
 	later := time.Now().Add(time.Hour)
 	if err := os.Chtimes(filepath.Join(repo, ".git", "refs", "heads"), later, later); err != nil {
 		t.Fatal(err)
 	}
-	if statusStamp(repo, nil, "") != before {
+	if statusStamp(repo, nil, "", false) != before {
 		t.Fatal("tick resolved the Git directory after a failed lookup")
 	}
 }
@@ -560,14 +589,14 @@ func TestStatusStampSeesAPushedBranch(t *testing.T) {
 		}
 	}
 	for _, ref := range []string{"refs/remotes/origin/main", "refs/remotes/origin/chore/bump"} {
-		before := statusStamp(repo, nil, gitDir)
+		before := statusStamp(repo, nil, gitDir, false)
 		// git writes <ref>.lock and renames it over the ref, which moves the folder's time.
 		dir := filepath.Dir(filepath.Join(gitDir, ref))
 		later := time.Now().Add(time.Hour)
 		if err := os.Chtimes(dir, later, later); err != nil {
 			t.Fatal(err)
 		}
-		if statusStamp(repo, nil, gitDir) == before {
+		if statusStamp(repo, nil, gitDir, false) == before {
 			t.Errorf("the stamp did not change when %s was replaced", ref)
 		}
 	}
@@ -604,7 +633,7 @@ func TestStatusBoxBuild(t *testing.T) {
 	}
 	t.Run("a Dockerfile nobody built", func(t *testing.T) {
 		a, repo := project(t, "box:\n  egress: filtered\n", true)
-		stamp := statusStamp(repo, nil, "")
+		stamp := statusStamp(repo, nil, "", false)
 		var code int
 		var err error
 		out := captureStdout(t, func() { code, err = a.cmdStatus([]string{"--json"}) })
@@ -631,7 +660,7 @@ func TestStatusBoxBuild(t *testing.T) {
 		if err := os.Chtimes(filepath.Join(repo, ".agent", "Dockerfile"), later, later); err != nil {
 			t.Fatal(err)
 		}
-		if statusStamp(repo, nil, "") == stamp {
+		if statusStamp(repo, nil, "", false) == stamp {
 			t.Error("the stamp did not move with the box Dockerfile")
 		}
 	})

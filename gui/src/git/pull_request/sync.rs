@@ -283,6 +283,11 @@ impl Incoming {
         Self { link, title, remote: draft.source.head.clone(), count: 0, diverged: false, state: PrState::Open }
     }
 
+    /// A prior merge on a branch that has moved is not evidence that the current tip shipped.
+    pub fn merged_at_tip(&self) -> bool {
+        self.state == PrState::Merged && !self.diverged && self.link.synced == self.remote
+    }
+
     pub fn local_changes(&self, source: &Source) -> bool {
         !self.diverged && self.link.synced == self.remote && self.remote != source.head
     }
@@ -512,6 +517,11 @@ mod tests {
         respond(&pr, &Value::Null);
         let done = link.check(&source, &gh).unwrap().unwrap();
         assert_eq!((done.link.number(), done.state, done.count), (42, PrState::Merged, 0));
+        assert!(!done.merged_at_tip(), "a different remote tip must not offer local cleanup");
+        pr["head"]["sha"] = source.head.clone().into();
+        respond(&pr, &Value::Null);
+        assert!(link.check(&source, &gh).unwrap().unwrap().merged_at_tip());
+        pr["head"]["sha"] = done.remote.clone().into();
         pr["state"] = "open".into();
         pr["merged"] = false.into();
         pr["merged_at"] = Value::Null;

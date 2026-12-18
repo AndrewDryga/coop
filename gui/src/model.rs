@@ -314,6 +314,8 @@ impl Task {
 
 #[derive(Clone, Default)]
 pub struct Fork {
+    /// Menu hint only. The review itself is always read from this fork's checkout.
+    pub approval: Option<Box<Pending>>,
     pub name: String,
     pub state: String,
     pub running: bool,

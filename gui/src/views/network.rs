@@ -960,63 +960,118 @@ pub fn render(shell: &mut Shell, w: &World, window: &mut Window, cx: &mut Contex
         .scrolled(&shell.scroll("network"))
 }
 
-/// Opening settings and reviewing access use the same checkout-specific
-/// drawer. Keep the parent accessible when only its worktree needs review.
-pub fn header_action(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<Div> {
-    let mut requests: Vec<_> = w.projects.iter().filter(|p| shell.scope.has_project(&p.name) && p.waits_on_network()).collect();
-    let pending = requests.len();
-    if let Some(parent) = shell.scope.project.as_deref().and_then(|name| w.project(name)).filter(|p| !p.waits_on_network()) {
-        requests.insert(0, parent);
+type AccessTarget<'a> = (&'a Project, Option<&'a Fork>);
+
+/// One entry per checkout, shared by the sidebar and the Network menu.
+pub(crate) fn pending_access<'a>(w: &'a World, scope: &'a Scope) -> impl Iterator<Item = AccessTarget<'a>> {
+    let parent = scope.project.as_deref().and_then(|name| w.project(name));
+    w.projects
+        .iter()
+        .filter(move |p| scope.has_project(&p.name) || parent.is_some_and(|main| !p.worktree_of.is_empty() && p.worktree_of == main.path))
+        .flat_map(|p| {
+            let project = p.waits_on_network().then_some((p, None));
+            let forks = p.forks.iter().filter(|f| f.approval.is_some() && !f.path.is_empty()).map(move |f| (p, Some(f)));
+            project.into_iter().chain(forks)
+        })
+}
+
+fn access_menu<'a>(w: &'a World, scope: &'a Scope) -> (Vec<AccessTarget<'a>>, usize) {
+    let mut rows: Vec<_> = pending_access(w, scope).collect();
+    let pending = rows.len();
+    // Keep ordinary settings last when only a child checkout needs review.
+    if let Some(parent) = scope.project.as_deref().and_then(|name| w.project(name)).filter(|p| !p.waits_on_network()) {
+        rows.push((parent, None));
     }
-    let trigger = button("network-settings", if pending > 0 { "Review access" } else { "Network settings" }, false)
-        .gap(px(7.))
-        .when(pending > 0, |d| {
-            d.text_color(theme::warning()).border_color(alpha(theme::warning(), 0.32)).bg(alpha(theme::warning(), 0.07))
-        });
+    (rows, pending)
+}
+
+pub fn header_action(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<Div> {
+    let (mut requests, pending) = access_menu(w, &shell.scope);
+    let open = |p: &Project, fork: Option<&Fork>| {
+        let project = p.name.clone();
+        let target = fork.map(|f| (f.name.clone(), f.path.clone()));
+        move |this: &mut Shell, _: &gpui::ClickEvent, _: &mut Window, cx: &mut Context<Shell>| {
+            this.run_menu = None;
+            if let Some((name, dir)) = &target {
+                this.open_fork_approval(&project, name, dir, cx);
+            } else {
+                this.open_approval(&project, cx);
+            }
+        }
+    };
+    let title: SharedString = match pending {
+        0 => "Network settings".into(),
+        1 => "1 pending approval".into(),
+        n => format!("{n} pending approvals").into(),
+    };
+    let trigger = button("network-settings", title, false).gap(px(7.)).when(pending > 0, |d| {
+        d.text_color(theme::warning()).border_color(alpha(theme::warning(), 0.32)).bg(alpha(theme::warning(), 0.07))
+    });
     let wrap = div().relative().flex_none();
     if requests.len() <= 1 {
-        let p = requests.pop()?;
-        let project = p.name.clone();
-        let hint = p
-            .network_ask()
-            .map(|(a, _)| format!("{} · {}", project, a.reason))
-            .or_else(|| p.policy.as_ref().map(|p| p.summary.clone()))
-            .filter(|s| !s.is_empty());
-        return Some(
-            wrap.child(
-                trigger
-                    .when_some(hint, |b, text| b.tooltip(tip(text)))
-                    .on_click(cx.listener(move |this, _, _, cx| this.open_approval(&project, cx))),
-            ),
-        );
+        let (p, fork) = requests.pop()?;
+        let hint = match fork {
+            Some(f) => f.approval.as_ref().map(|a| format!("{} / {} · {}", p.name, f.name, a.reason)),
+            None => {
+                p.network_ask().map(|(a, _)| format!("{} · {}", p.name, a.reason)).or_else(|| p.policy.as_ref().map(|p| p.summary.clone()))
+            }
+        };
+        return Some(wrap.child(
+            trigger.when_some(hint.filter(|s| !s.is_empty()), |b, text| b.tooltip(tip(text))).on_click(cx.listener(open(p, fork))),
+        ));
     }
     const MENU: &str = "network-access";
     Some(
         wrap.child(
             trigger
-                .child(num(pending.to_string()))
                 .child(icon("chevron-down", 13., theme::warning()))
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_run_menu(MENU, "", cx))),
         )
         .when(shell.run_menu == Some(MENU), |d| {
-            let menu = super::tasks::menu_card("menu-network-access", 360., cx);
-            let rows = requests.into_iter().enumerate().map(|(i, p)| {
-                let project = p.name.clone();
-                let ask = p.network_ask().map(|(ask, _)| ask);
-                let color = if ask.as_ref().is_some_and(|a| a.refused) { theme::danger() } else { theme::muted() };
-                let reason = ask.map_or_else(|| "Network settings".into(), |a| a.reason);
+            let menu = super::tasks::menu_card("menu-network-access", 390., cx);
+            let rows = requests.into_iter().enumerate().map(|(i, (p, fork))| {
+                let (name, kind, ask) = match fork {
+                    Some(f) => (format!("{} / {}", p.name, f.name), "Fork", f.approval.as_deref().cloned()),
+                    None => {
+                        (p.name.clone(), if p.worktree_of.is_empty() { "Project" } else { "Worktree" }, p.network_ask().map(|(a, _)| a))
+                    }
+                };
+                let label = match &ask {
+                    Some(a) if a.refused => status("Needs changes", theme::danger()),
+                    Some(_) => status("Needs approval", theme::warning()),
+                    None => div().flex_none().text_size(px(12.)).text_color(theme::muted()).child("No pending approval"),
+                };
+                let detail =
+                    ask.filter(|a| !a.reason.is_empty()).map_or_else(|| format!("{kind} settings"), |a| format!("{kind} · {}", a.reason));
                 action(("pending-project", i))
-                    .h(px(50.))
+                    .h(px(52.))
                     .flex_none()
                     .flex()
                     .flex_col()
                     .justify_center()
+                    .gap(px(2.))
                     .px(px(10.))
                     .rounded(px(6.))
                     .hover(|s| s.bg(theme::white(0.07)))
-                    .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).clipped(project.clone()))
-                    .child(div().text_size(px(12.)).text_color(color).clipped(reason))
-                    .on_click(cx.listener(move |this, _, _, cx| this.open_approval(&project, cx)))
+                    .tooltip(tip(format!("{name}\n{detail}")))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(10.))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_size(px(13.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(theme::text())
+                                    .clipped(name),
+                            )
+                            .child(label),
+                    )
+                    .child(div().text_size(px(12.)).text_color(theme::muted()).clipped(detail))
+                    .on_click(cx.listener(open(p, fork)))
             });
             d.child(gpui::deferred(menu.top(relative(1.)).right_0().mt(px(6.)).children(rows)))
         }),
@@ -2265,6 +2320,28 @@ mod tests {
 
     fn narrowed(project: &str, also: &[&str]) -> Scope {
         Scope { project: Some(project.into()), run: None, also: also.iter().map(|a| a.to_string()).collect() }
+    }
+
+    #[test]
+    fn network_approvals_distinguish_pending_checkouts_from_parent_settings() {
+        let mut main = project("main", "", &[], &[]);
+        main.forks = vec![
+            Fork { name: "topic".into(), path: "/forks/topic".into(), approval: Some(Box::default()), ..Default::default() },
+            Fork { name: "clean".into(), path: "/forks/clean".into(), ..Default::default() },
+        ];
+        let child = project("child", "main", &[], &["work.example"]);
+        let other = project("other", "", &[], &["elsewhere.example"]);
+        let w = World { projects: vec![main, child, other], ..Default::default() };
+        let scope = narrowed("main", &[]);
+        let (rows, pending) = access_menu(&w, &scope);
+        assert_eq!(pending, 2);
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0].1.unwrap().path, "/forks/topic");
+        assert_eq!(rows[1].0.name, "child");
+        assert_eq!(rows[2].0.name, "main");
+        assert!(rows[2].1.is_none());
+        assert_eq!(pending_access(&w, &narrowed("main", &["child"])).count(), 2);
+        assert_eq!(pending_access(&w, &Scope::default()).count(), 3);
     }
 
     // Seen on 2026-12-14: a worktree listed before its repository asked for the rules the

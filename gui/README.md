@@ -349,8 +349,8 @@ is available. The ≥ sign marks a lower bound.
 ## The policy on the network map
 
 Select a project and open **Network settings** at the top right of Network.
-If access needs approval, choose **Review access** there instead. Both open
-the same panel. Choose **Filtered**, **Open** or **Offline**.
+When a checkout needs approval, the button shows the pending count.
+Choose the checkout to review its settings. Choose **Filtered**, **Open** or **Offline**.
 Turn off **Use project services** if the box doesn't need the project's Compose
 services. Offline boxes can't reach services or the agent's provider.
 
@@ -370,8 +370,8 @@ may reach.
   what new runs can reach when no approval is pending.
   The small chart behind a destination's traffic shows the last 30 seconds
   of activity across the live sessions in view.
-  **Review access** opens a single request directly. With several projects
-  or worktrees, its menu shows which ones need approval and why. A project
+  The menu lists projects, worktrees and forks that need approval first.
+  If only one checkout is available, the button opens it directly. A project
   with missing service rules opens Coop's offer to add them. You can also
   open a request from Needs you. The panel shows
   the review `coop approve --json` prints:

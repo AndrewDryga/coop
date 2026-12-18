@@ -41,6 +41,8 @@ type statusJSON struct {
 	Backlog []tasks.ProjectBacklogItem `json:"backlog"`
 	// Forks is coop fork ls --json's, without Compose service URLs.
 	Forks any `json:"forks"`
+	// Desktop only. A fork can request different access from its parent.
+	ForkApprovals map[string]statusForkApproval `json:"fork_approvals,omitempty"`
 	// Runs are the boxes running now and who works in each.
 	Runs []statusRun `json:"runs"`
 	// Loop is the project's background loop (coop loop -d): the one running now, else how the last
@@ -396,7 +398,7 @@ func (a *app) watchStatus(ctx context.Context, projects func() []string, every t
 				if w.busy || w.gitDir == "" {
 					reread = statusRefresh
 				}
-				if time.Since(w.readAt) >= reread || statusStamp(repo, a.statusQueues(repo), w.gitDir) != w.stamp {
+				if time.Since(w.readAt) >= reread || statusStamp(repo, a.statusQueues(repo), w.gitDir, a.desktopStatus) != w.stamp {
 					due = append(due, repo)
 				}
 			}
@@ -424,7 +426,7 @@ func (a *app) watchStatus(ctx context.Context, projects func() []string, every t
 					if read.gitDir == "" {
 						read.gitDir = w.gitDir // keep watching refs across a transient Git failure
 					}
-					read.stamp = statusStamp(repo, a.statusQueues(repo), read.gitDir)
+					read.stamp = statusStamp(repo, a.statusQueues(repo), read.gitDir, a.desktopStatus)
 					read.doc = a.statusDocument(repo)
 					<-slots
 					select {
@@ -455,7 +457,7 @@ const (
 // (box_build), and the project's network approval records and its uses: and mcp: approval (an
 // approve or a forget, which change no file in the project but its marker). Only a reader starts
 // Git, even when the last lookup failed and gitDir is empty.
-func statusStamp(repo string, roots []string, gitDir string) string {
+func statusStamp(repo string, roots []string, gitDir string, desktop bool) string {
 	var b strings.Builder
 	b.WriteString(tasks.QueueStamps(roots))
 	b.WriteString(tasks.OpenTaskStamps(roots))
@@ -473,7 +475,15 @@ func statusStamp(repo string, roots []string, gitDir string) string {
 	}
 	names, _ := forkspace.Names(repo)
 	for _, name := range names {
-		stamp(filepath.Join(forkspace.Workspace(repo, name), ".git", "logs", "HEAD"))
+		dir := forkspace.Workspace(repo, name)
+		stamp(filepath.Join(dir, ".git", "logs", "HEAD"))
+		if !desktop {
+			continue
+		}
+		stamp(filepath.Join(dir, ".agent", "project.yaml"))
+		for _, path := range append(box.NetworkApprovalFiles(dir), box.UsesApprovalFile(dir)) {
+			stamp(path)
+		}
 	}
 	if gitDir != "" {
 		for _, path := range []string{"HEAD", "packed-refs", filepath.Join("logs", "HEAD"), "refs/heads"} {
@@ -557,6 +567,10 @@ func (a *app) statusDocument(repo string) statusJSON {
 		listed, use, err := statusContainersRead(rt, busy)
 		return statusContainersPart{listed, use, err}
 	})
+	var forkApprovals func() map[string]statusForkApproval
+	if desktop {
+		forkApprovals = statusInBackground(func() map[string]statusForkApproval { return a.statusForkApprovals(repo) })
+	}
 	forks := statusInBackground(func() statusForksPart {
 		forks, err := a.forkctl().ForkStatuses(repo, false)
 		if err != nil {
@@ -638,6 +652,9 @@ func (a *app) statusDocument(repo string) statusJSON {
 		problem("loop", err)
 	} else {
 		doc.Loop = background
+	}
+	if forkApprovals != nil {
+		doc.ForkApprovals = forkApprovals()
 	}
 	if read := forks(); read.err != nil {
 		problem("forks", read.err)
@@ -730,6 +747,36 @@ type (
 		err error
 	}
 )
+
+type statusForkApproval struct {
+	Reason  string `json:"reason"`
+	Refused bool   `json:"refused,omitempty"`
+}
+
+// Only send the menu hint. Opening a row reads the actual review in that checkout.
+func (a *app) statusForkApprovals(repo string) map[string]statusForkApproval {
+	pending := make(map[string]statusForkApproval)
+	names, _ := forkspace.Names(repo)
+	ctx := context.Background()
+	for _, name := range names {
+		dir := forkspace.Workspace(repo, name)
+		access, err := box.ProjectNetworkAccess(ctx, a.cfg, dir)
+		if err == nil && access.Pending != nil {
+			pending[dir] = statusForkApproval{Reason: access.Pending.Sentence(), Refused: access.Refused != nil}
+			continue
+		}
+		if deps, _ := a.reviewProjectDependencies(ctx, dir); deps.mcp != nil {
+			pending[dir] = statusForkApproval{Reason: "MCP server access"}
+		} else if deps.uses != nil {
+			pending[dir] = statusForkApproval{Reason: "Project dependencies"}
+		} else if err == nil {
+			if services, _ := box.ServicesRefusalUnder(a.cfg, dir, access); services != nil {
+				pending[dir] = statusForkApproval{Reason: services.Headline()}
+			}
+		}
+	}
+	return pending
+}
 
 // statusInBackground starts read in a goroutine of its own and returns what waits for its value.
 func statusInBackground[T any](read func() T) func() T {

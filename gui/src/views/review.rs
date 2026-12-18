@@ -2790,16 +2790,40 @@ fn review_route(name: impl IntoElement, detail: Div, destination: (Div, Div)) ->
         .child(pair(destination.0.into_any_element(), destination.1).flex_1())
 }
 
+fn confirm_removal(this: &mut Shell, _: &gpui::ClickEvent, _: &mut gpui::Window, cx: &mut Context<Shell>) {
+    this.run_menu = None;
+    this.confirm_merge = false;
+    this.confirm_discard = true;
+    cx.notify();
+}
+
+fn delete_locally(held: Option<&'static str>, cx: &Context<Shell>) -> Stateful<Div> {
+    let label = "Delete locally…";
+    if let Some(why) = held {
+        return idle_button("delete-local", label, why);
+    }
+    button("delete-local", label, false)
+        .text_color(theme::danger())
+        .tooltip(tip("Review what will be deleted on this Mac. GitHub stays unchanged."))
+        .on_click(cx.listener(confirm_removal))
+}
+
+fn github_row(pr: &Incoming, cx: &Context<Shell>) -> Stateful<Div> {
+    let url = pr.link.url();
+    menu_row("open-merged-pr", None, "Open on GitHub".into(), None, false).child(icon("external", 13., theme::muted())).on_click(
+        cx.listener(move |this, _, _, cx| {
+            this.run_menu = None;
+            cx.open_url(&url);
+            cx.notify();
+        }),
+    )
+}
+
 fn removal_row(id: &'static str, label: &'static str, held: Option<&'static str>, cx: &Context<Shell>) -> Stateful<Div> {
     if let Some(why) = held {
         return disabled_menu_row(id, label, why);
     }
-    menu_row(id, None, label.into(), None, false).text_color(theme::danger()).on_click(cx.listener(|this, _, _, cx| {
-        this.run_menu = None;
-        this.confirm_merge = false;
-        this.confirm_discard = true;
-        cx.notify();
-    }))
+    menu_row(id, None, label.into(), None, false).text_color(theme::danger()).on_click(cx.listener(confirm_removal))
 }
 
 fn checks_button(id: &'static str, cx: &Context<Shell>) -> Stateful<Div> {
@@ -2858,8 +2882,9 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
         }
     };
     let published = shell.watched_pr(&source);
+    let cleanup = published.filter(|pr| pr.merged_at_tip());
     let destination = shell.displayed_link(&source);
-    let verifying = destination.is_some() && published.is_none() && !shell.pr_watch.as_ref().is_some_and(|watch| watch.failed);
+    let verifying = destination.is_some() && published.is_none() && !shell.pr_watches.fork.as_ref().is_some_and(|watch| watch.failed);
     let linked = shell.linked_pr(&source);
     let incoming = linked.filter(|pr| pr.count > 0 || pr.diverged);
     let ahead = linked.is_some_and(|pr| pr.local_changes(&source));
@@ -2912,18 +2937,17 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
             d.child(button("fork-stop", "Stop", false).tooltip(tip("Stops the fork's loop. Its work and its task are kept.")).on_click(cx.listener(move |this, _, _, cx| this.stop_fork(&project, &name, cx))))
         })
         .children(checkout)
-        .when(shell.pr_watch.as_ref().is_some_and(|w| w.failed), |d| d.child(
-            icon_button("pr-retry", "alert", "Couldn’t check for PR updates. Click to retry.")
-                .on_click(cx.listener(|this, _, _, cx| {
+        .when(shell.pr_watches.fork.as_ref().is_some_and(|w| w.failed), |d| {
+            d.child(icon_button("pr-retry", "alert", "Couldn’t check for PR updates. Click to retry.").on_click(cx.listener(
+                |this, _, _, cx| {
                     this.refresh_linked_pr(std::time::Duration::ZERO, cx);
-                }))))
+                },
+            )))
+        })
         .child({
+            let discard_hold =
+                if busy { Some("Wait for the current command to finish") } else { review.is_none().then_some("Still reading the fork…") };
             let choices = (shell.run_menu == Some("merge-more")).then(|| {
-                let discard_hold = if busy {
-                    Some("Wait for the current command to finish")
-                } else {
-                    review.is_none().then_some("Still reading the fork…")
-                };
                 let publish = shell.mode == Mode::Live
                     && held("publish").is_none()
                     && (destination.is_none() || (broken && ahead) || (reopen && recovery.is_some()));
@@ -2931,6 +2955,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                 let checks = can_merge && !direct && destination.is_some();
                 let retry = can_merge && standing == "Checks failed";
                 super::tasks::menu_card("menu-merge", 238., cx)
+                    .when_some(cleanup, |d, pr| d.child(github_row(pr, cx)))
                     .when(checks, |d| {
                         d.child(menu_row("merge-checks", None, "Run checks".into(), None, false).on_click(cx.listener(|this, _, _, cx| {
                             this.run_menu = None;
@@ -2956,8 +2981,10 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                     .when(retry, |d| {
                         d.child(menu_row("fork-restart", None, "Restart loop".into(), None, false).on_click(cx.listener(restart.clone())))
                     })
-                    .when(checks || publish || merge || retry, |d| d.child(div().my(px(4.)).h(px(1.)).flex_none().bg(theme::rule())))
-                    .child(removal_row("fork-discard", "Discard fork…", discard_hold, cx))
+                    .when(cleanup.is_none(), |d| {
+                        d.when(checks || publish || merge || retry, |d| d.child(div().my(px(4.)).h(px(1.)).flex_none().bg(theme::rule())))
+                            .child(removal_row("fork-discard", "Discard fork…", discard_hold, cx))
+                    })
             });
             let (face, primary) = if pulling {
                 (busy_button("pulling-pr", "Pulling…"), false)
@@ -2997,6 +3024,8 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                     };
                     (pull.gap(px(4.)).child(count), why.is_none())
                 }
+            } else if cleanup.is_some() {
+                (delete_locally(discard_hold, cx), false)
             } else if let Some((id, label, hint)) = recovery {
                 if busy {
                     (idle_button(id, label, "Wait for the current command to finish"), false)
@@ -3177,10 +3206,13 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
             // The second press. It says everything the fork holds that goes with it.
             let returning = tasks_total.saturating_sub(f.blocked);
             let mut lost = Vec::new();
-            if commits > 0 {
+            if commits > 0 && cleanup.is_none() {
                 lost.push(format!("{commits} unmerged {}", if commits == 1 { "commit" } else { "commits" }));
             }
-            let dirty = shell.fork_count().and_then(Result::ok).map_or(f.uncommitted, |n| n > 0);
+            let dirty = shell
+                .fork_count()
+                .and_then(Result::ok)
+                .map_or_else(|| f.uncommitted || review.as_ref().is_some_and(|r| r.uncommitted), |n| n > 0);
             if dirty {
                 lost.push("uncommitted changes".to_string());
             }
@@ -3207,9 +3239,14 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
             }
             if let Some(link) = destination {
                 said.push_str(&format!(" PR #{} stays on GitHub.", link.number()));
-            } else if shell.pr_watch.as_ref().is_some_and(|watch| watch.failed) {
+            } else if shell.pr_watches.fork.as_ref().is_some_and(|watch| watch.failed) {
                 said.push_str(" GitHub is unchanged.");
             }
+            let (question, confirm) = if cleanup.is_some() {
+                (format!("Delete fork {} locally?", f.name), "Delete locally")
+            } else {
+                (format!("Discard fork {}? This cannot be undone.", f.name), "Discard the fork")
+            };
             let (project_d, name_d) = (project.name.clone(), f.name.clone());
             d.child(
                 div()
@@ -3228,14 +3265,17 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                             .flex()
                             .flex_col()
                             .gap(px(2.))
-                            .child(div().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(format!("Discard fork {}? This cannot be undone.", f.name)))
+                            .child(div().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(question))
                             .child(div().text_size(px(12.5)).text_color(theme::body()).child(said)),
                     )
                     .child(button("discard-cancel", "Cancel", false).on_click(cx.listener(|this, _, _, cx| {
                         this.confirm_discard = false;
                         cx.notify();
                     })))
-                    .child(danger_button("discard-go", "Discard the fork").on_click(cx.listener(move |this, _, _, cx| this.discard_fork(&project_d, &name_d, cx)))),
+                    .child(
+                        danger_button("discard-go", confirm)
+                            .on_click(cx.listener(move |this, _, _, cx| this.discard_fork(&project_d, &name_d, cx))),
+                    ),
             )
         });
 
@@ -3477,7 +3517,7 @@ fn branch_count(n: usize, label: &str) -> Div {
 }
 
 fn merged_worktree<'a>(p: &Project, b: &Branch, pr: Option<&'a Incoming>) -> Option<&'a Incoming> {
-    pr.filter(|pr| b.ahead.is_empty() && pr.state == PrState::Merged && p.worktree.as_ref().is_some_and(|w| w.base == pr.link.base()))
+    pr.filter(|pr| b.ahead.is_empty() && pr.merged_at_tip() && p.worktree.as_ref().is_some_and(|w| w.base == pr.link.base()))
 }
 
 fn worktree_standing(p: &Project, b: &Branch, pr: Option<&Incoming>) -> Div {
@@ -3794,6 +3834,7 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
         return pull_request::render(shell, w, form, watched.map_or(previous, |(source, _)| source), held, cx);
     }
     let linked = pr.filter(|_| published);
+    let cleanup = linked.filter(|pr| pr.merged_at_tip());
     let offer = watched.filter(|_| can_create && !syncing && pr.is_none());
     let held = if busy {
         Some("Another command is running. Wait for it to finish.")
@@ -3822,6 +3863,8 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
             busy_button("branch-sign", "Signing")
         } else if shell.running_on(OpKind::Push, &project.name) {
             busy_button("branch-push", if unsigned > 0 { "Signing and pushing" } else { "Pushing" })
+        } else if cleanup.is_some() {
+            delete_locally(remove_hold, cx)
         } else if let Some(pr) = linked {
             pull_request::visit(pr.link.url(), true, cx)
         } else if let Some((source, watch)) = offer {
@@ -3847,6 +3890,7 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
             let (fetch, pull, terminal) = (project.name.clone(), project.name.clone(), project.name.clone());
             let push = project.name.clone();
             super::tasks::menu_card("menu-push", 262., cx)
+                .when_some(cleanup, |d, pr| d.child(github_row(pr, cx)))
                 .when(unsigned == 0, |d| {
                     let why = if b.ahead.is_empty() { "No commits to sign" } else { "All commits signed" };
                     d.child(disabled_menu_row("branch-all-signed", "Sign", why))
@@ -3874,7 +3918,7 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
                         this.push_in_terminal(&terminal, cx)
                     },
                 )))
-                .when(worktree, |d| {
+                .when(worktree && cleanup.is_none(), |d| {
                     d.child(div().my(px(4.)).h(px(1.)).flex_none().bg(theme::rule())).child(removal_row(
                         "worktree-remove",
                         "Remove worktree…",
@@ -3883,7 +3927,7 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
                     ))
                 })
         });
-        let primary = held.is_none() || linked.is_some() || offer.is_some_and(|(_, w)| !w.failed && !w.checking());
+        let primary = held.is_none() || (linked.is_some() && cleanup.is_none()) || offer.is_some_and(|(_, w)| !w.failed && !w.checking());
         split_action(face, "push", choices, primary, "More branch actions", cx)
     });
     let failure = push_error(shell, &project.name, b);
@@ -3984,6 +4028,11 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
                     ),
                 );
             };
+            let (question, confirm) = if cleanup.is_some() {
+                (format!("Delete worktree {} locally?", project.name), "Delete locally")
+            } else {
+                (format!("Remove worktree {}?", project.name), "Remove the worktree")
+            };
             let (dirty, n) = (state.dirty, state.missing.len());
             let open = project.counts[0] + project.counts[1] + project.counts[2];
             // (nothing is lost by it, what it says)
@@ -4020,7 +4069,7 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
                             .flex()
                             .flex_col()
                             .gap(px(4.))
-                            .child(div().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(format!("Remove worktree {}?", project.name)))
+                            .child(div().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(question))
                             .child(div().text_size(px(12.5)).text_color(theme::body()).child(said))
                             .children(facts.into_iter().map(|(fine, text)| div().flex().items_center().gap(px(8.)).text_size(px(12.5)).child(icon(if fine { "check-circle" } else { "alert" }, 13., if fine { theme::success() } else { theme::warning() })).child(div().min_w_0().text_color(if fine { theme::body() } else { theme::text() }).child(text)))),
                     )
@@ -4028,7 +4077,10 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
                         this.confirm_discard = false;
                         cx.notify();
                     })))
-                    .child(danger_button("worktree-go", "Remove the worktree").on_click(cx.listener(move |this, _, _, cx| this.remove_worktree(&name, dirty, cx)))),
+                    .child(
+                        danger_button("worktree-go", confirm)
+                            .on_click(cx.listener(move |this, _, _, cx| this.remove_worktree(&name, dirty, cx))),
+                    ),
             )
         });
 
@@ -4426,6 +4478,16 @@ fn branch_found(p: &Project, b: &Branch, typed: &str) -> Option<Option<Vec<usize
     (!found.is_empty()).then_some(Some(found))
 }
 
+// The Back link remembers where the commit was opened. Only use its own
+// branch as a fallback when the commit has no row in the current list.
+fn selected_entry<'a>(landing: Option<&'a Landing>, shipped: &[&Shipped]) -> Option<&'a str> {
+    match landing? {
+        Landing::Branch { project } => Some(project),
+        Landing::Commit { project, sha } if !shipped.iter().any(|c| c.project == *project && c.sha == *sha) => Some(project),
+        _ => None,
+    }
+}
+
 /// A section's count: all of it, or what the search shows of it.
 fn shown_of(shown: usize, total: usize) -> String {
     if shown == total { total.to_string() } else { format!("{shown} of {total}") }
@@ -4625,7 +4687,13 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
                 .into_any_element(),
         );
     }
+    let shown = shell.rows_shown("landing", page_size(window, 44.), commits.len());
+    // A worktree with outgoing commits also has a row under Not pushed.
+    // That section owns selection for the branch and its folded commits.
     entries.sort_by_key(|p| !p.worktree_of.is_empty());
+    let selected = selected_entry(shell.landing.as_ref(), &commits[..shown.min(commits.len())])
+        .filter(|project| !branches.iter().any(|(p, _, _)| p.name == *project))
+        .and_then(|project| entries.iter().position(|p| p.name == project));
     let roots = entries.partition_point(|p| p.worktree_of.is_empty());
     for (i, p) in entries.iter().enumerate() {
         let root = p.worktree_of.is_empty();
@@ -4633,10 +4701,12 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
             list.push(section("Branch", roots).into_any_element());
         } else if i == roots {
             list.push(section("Worktrees", entries.len() - roots).into_any_element());
+            if shell.mode == Mode::Live && !shell.dock_full {
+                shell.sync_worktree_rows(&entries[roots..], list.len(), poll, cx);
+            }
         }
         let Some(b) = p.branch.as_ref() else { continue };
-        let on = shell.landing == Some(Landing::Branch { project: p.name.clone() })
-            || (matches!(shell.landing, Some(Landing::Commit { .. })) && shell.commit_from.as_deref() == Some(p.name.as_str()));
+        let on = selected == Some(i);
         let project = p.name.clone();
         let pr = shell.worktree_watch(p).and_then(|(_, watch)| watch.current());
         let count = p.worktree.as_ref().filter(|tree| !tree.unknown && !tree.missing.is_empty() && merged_worktree(p, b, pr).is_none());
@@ -4859,7 +4929,6 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
             section(&shipped_title(w, &shell.scope, &commits), count).child(div().flex_1()).child(sync.flex_none()).into_any_element(),
         );
     }
-    let shown = shell.rows_shown("landing", page_size(window, 44.), commits.len());
     if poll {
         shell.sync_actions(w, &commits[..shown.min(commits.len())], list.len(), cx);
     }
@@ -5100,6 +5169,18 @@ mod shipped_tests {
             landed: None,
             fork: None,
         }
+    }
+
+    #[test]
+    fn a_shipped_commit_has_one_selection_even_when_opened_from_a_branch() {
+        let branch = Landing::Branch { project: "patch".into() };
+        let detail = Landing::Commit { project: "patch".into(), sha: "abc".into() };
+        let row = commit("patch", "abc", 0, "");
+        assert_eq!(selected_entry(Some(&branch), &[&row]), Some("patch"));
+        assert_eq!(selected_entry(Some(&detail), &[&row]), None);
+        assert_eq!(selected_entry(Some(&detail), &[]), Some("patch"));
+        let sibling = commit("other", "abc", 0, "");
+        assert_eq!(selected_entry(Some(&detail), &[&sibling]), Some("patch"));
     }
 
     /// The search finds a commit by its subject, the start of its sha, its task or its project, in

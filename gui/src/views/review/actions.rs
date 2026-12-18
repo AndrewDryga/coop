@@ -160,8 +160,8 @@ impl Shell {
             let target = match landing {
                 Landing::Commit { sha, .. } => Some((sha.as_str(), false)),
                 Landing::Branch { .. } | Landing::Fork { .. } => self
-                    .pr_watch
-                    .as_ref()
+                    .pr_watches
+                    .selected(self.landing.as_ref())
                     .and_then(|watch| watch.heading())
                     .filter(|pr| repo.eq_ignore_ascii_case(pr.link.repository()))
                     .map(|pr| (pr.remote_head(), true))
@@ -326,7 +326,7 @@ impl Shell {
                 {
                     self.actions.commit(p, &c.sha)
                 } else {
-                    let pr = self.pr_watch.as_ref()?.current()?;
+                    let pr = self.pr_watches.fork.as_ref()?.current()?;
                     self.actions.pr(pr, project, dir)
                 }
             }

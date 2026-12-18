@@ -404,6 +404,7 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
     ];
     projects[1].forks = vec![fork("ledger", "csv-export", "codex@work", "idle", false, false, "2 hours ago", 2)];
     let mut calendar = fork("orbit-web", "calendar", "claude@personal", "failed", false, false, "yesterday", 1);
+    calendar.approval = Some(Box::new(Pending { reason: "Allow registry.yarnpkg.com".into(), ..Default::default() }));
     calendar.uncommitted = true;
     calendar.error = "iteration failed 5 times since the last success".into();
     calendar.last_checks = last("orbit-web", &calendar, "merge", 26 * 60, true);

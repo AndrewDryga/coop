@@ -1610,7 +1610,7 @@ fn qualify_cards(tasks: &mut [Task], backlog: &mut [Task], status: &Value, runs:
     }
 }
 
-fn forks_from(workspaces: &[Value]) -> Vec<Fork> {
+fn forks_from(workspaces: &[Value], approvals: &Value) -> Vec<Fork> {
     let mut forks = Vec::new();
     for ws in workspaces {
         let Some(status) = ws.get("status") else { continue };
@@ -1622,9 +1622,15 @@ fn forks_from(workspaces: &[Value]) -> Vec<Fork> {
         let state = text(status, "state");
         let detached = flag(status, "detached_running");
         let changed = time_of(status, "updated_at");
+        let path = text(ws, "path");
+        let approval = approvals
+            .get(path.as_str())
+            .filter(|a| a.is_object())
+            .map(|a| Box::new(Pending { reason: text(a, "reason"), refused: flag(a, "refused"), ..Default::default() }));
         forks.push(Fork {
             name: text(ws, "name"),
-            path: text(ws, "path"),
+            path,
+            approval,
             running: detached || number(status, "active_sandboxes") > 0,
             detached,
             launch_wait: list(status, "launch_wait").iter().filter_map(Value::as_str).collect::<Vec<_>>().join("\n"),
@@ -4472,7 +4478,7 @@ fn document(path: &str, line: &str, v: Value) -> Option<Document> {
         qualify_cards(&mut tasks, &mut backlog, &v, &mut running);
         (tasks, backlog, counts)
     });
-    let forks = forks_from(list(&v, "forks"));
+    let forks = forks_from(list(&v, "forks"), &v["fork_approvals"]);
     let policy = v.get("network").filter(|n| !n.is_null()).map(policy_from);
     let box_build = box_build_from(&v);
     let unapproved: Vec<String> = list(&v, "unapproved").iter().filter_map(|n| n.as_str().map(str::to_string)).collect();
@@ -6210,15 +6216,28 @@ mod tests {
     }
 
     #[test]
+    fn fork_approval_matches_the_checkout_path_only() {
+        let rows = [json!({"name":"topic","path":"/a/topic","status":{}}), json!({"name":"topic","path":"/b/topic","status":{}})];
+        let approvals = json!({"/b/topic":{"reason":"New rule","refused":true}});
+        let forks = forks_from(&rows, &approvals);
+        assert!(forks[0].approval.is_none());
+        let ask = forks[1].approval.as_ref().unwrap();
+        assert!(ask.refused && ask.reason == "New rule");
+        assert!(forks_from(&rows, &Value::Null).iter().all(|f| f.approval.is_none()));
+    }
+
+    #[test]
     fn fork_status_separates_review_progress_activity_and_merge_readiness() {
         let forks = forks_from(&[
             json!({"name":"waiting","status":{"state":"launch-wait","detached_running":true,"launch_wait":["Database busy"],
                 "tasks":{"done":3},"phases":{"ready":1,"reviewing":2,"blocked":1,"in_progress":1},"requested_changes":{"state":"working"}}}),
-            json!({"name":"session","status":{"state":"active","active_sandboxes":1}}),
-            json!({"name":"conflict","status":{"state":"conflict","candidate":true}}),
-            json!({"name":"ready","status":{"state":"ready","candidate":true,"tasks":{"done":3}}}),
-            json!({"name":"broken","status":{"state":"idle","start_error":"not configured"}}),
-        ]);
+                json!({"name":"session","status":{"state":"active","active_sandboxes":1}}),
+                json!({"name":"conflict","status":{"state":"conflict","candidate":true}}),
+                json!({"name":"ready","status":{"state":"ready","candidate":true,"tasks":{"done":3}}}),
+                json!({"name":"broken","status":{"state":"idle","start_error":"not configured"}}),
+            ],
+            &Value::Null,
+        );
         let f = &forks[0];
         assert_eq!(f.progress(), (1, 5));
         assert!(f.detached && f.running && f.request_label().is_some());
@@ -6235,14 +6254,17 @@ mod tests {
     #[test]
     fn a_fork_changed_after_review_is_reviewed_again_only_where_coop_says_its_loop_does() {
         let line = "Changed: new commits since its review; review them: coop fork a --loop";
-        let forks = forks_from(&[
-            json!({"name":"a","status":{"state":"changed","candidate":true,"drift":"ahead","drift_line":line}}),
-            json!({"name":"b","status":{"state":"changed","candidate":true,"drift":"rebased","drift_line":"…"}}),
-            json!({"name":"c","status":{"state":"changed","candidate":true,"drift":"skipped","drift_line":"coop fork merge c says how"}}),
-            json!({"name":"d","status":{"state":"changed","candidate":true,"drift":"changed","isolated":true,"drift_line":"…"}}),
-            json!({"name":"e","status":{"state":"changed","candidate":true,"drift":"ahead","detached_running":true}}),
-            json!({"name":"f","status":{"state":"ready","candidate":true}}),
-        ]);
+        let forks = forks_from(
+            &[
+                json!({"name":"a","status":{"state":"changed","candidate":true,"drift":"ahead","drift_line":line}}),
+                json!({"name":"b","status":{"state":"changed","candidate":true,"drift":"rebased","drift_line":"…"}}),
+                json!({"name":"c","status":{"state":"changed","candidate":true,"drift":"skipped","drift_line":"coop fork merge c says how"}}),
+                json!({"name":"d","status":{"state":"changed","candidate":true,"drift":"changed","isolated":true,"drift_line":"…"}}),
+                json!({"name":"e","status":{"state":"changed","candidate":true,"drift":"ahead","detached_running":true}}),
+                json!({"name":"f","status":{"state":"ready","candidate":true}}),
+            ],
+            &Value::Null,
+        );
         assert_eq!((forks[0].drift.as_str(), forks[0].drift_line.as_str()), ("ahead", line));
         let again: Vec<bool> = forks.iter().map(|f| f.reviews_again()).collect();
         assert_eq!(again, [true, true, false, false, false, false]);
