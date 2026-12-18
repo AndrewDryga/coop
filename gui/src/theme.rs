@@ -108,6 +108,10 @@ pub fn alpha(c: Hsla, a: f32) -> Hsla {
 pub fn wash_hover() -> Hsla {
     white(0.04)
 }
+/// An area a file held over it will take when let go.
+pub fn wash_drop() -> Hsla {
+    alpha(cyan(), 0.07)
+}
 /// The fill of a secondary button or a tag.
 pub fn fill_control() -> Hsla {
     white(0.06)

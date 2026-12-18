@@ -7024,6 +7024,7 @@ impl Shell {
         Some(
             div()
                 // A file dropped on the drawer is named in the message being written.
+                .drag_over::<gpui::ExternalPaths>(|s, _, _, _| s.bg(theme::wash_drop()))
                 .on_drop(cx.listener(|this, dropped: &gpui::ExternalPaths, _, cx| this.attach_files(dropped.paths().to_vec(), 1, cx)))
                 // The drawer slides up as it opens: one key for the agent and the console, so
                 // moving between them does not open it again.
@@ -14023,7 +14024,7 @@ impl Shell {
                     .min_h_0()
                     .overflow_y_scroll()
                     // A folder dropped here from the Finder becomes a project.
-                    .drag_over::<gpui::ExternalPaths>(|s, _, _, _| s.bg(alpha(theme::cyan(), 0.07)))
+                    .drag_over::<gpui::ExternalPaths>(|s, _, _, _| s.bg(theme::wash_drop()))
                     .on_drop(cx.listener(|this, dropped: &gpui::ExternalPaths, _, cx| this.add_projects(dropped.paths().to_vec(), cx)))
                     .on_drop(cx.listener(|this, d: &DragProject, _, cx| this.move_project(&d.name, None, cx)))
                     .px(px(theme::SPACE_8))

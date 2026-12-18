@@ -1553,7 +1553,36 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         "a task's description is held by such fields, and the task shown before has none left",
         held(cx, "does not do this today") && !held(cx, "A hashed key cannot be shown again"),
     );
+    // A file let go over the panel's foot is named in the message; over the task above it, it is
+    // offered to the task's pictures, which take only pictures.
     let _ = window.update(cx, |shell, _, cx| {
+        shell.go(Page::Tasks, cx);
+        shell.message_files.clear();
+        shell.toast = None;
+    });
+    draw(cx);
+    let drop_at = |cx: &mut gpui::AsyncApp, y: f32| {
+        let position = point(px(1190.), px(y));
+        let paths = gpui::ExternalPaths(vec![std::env::current_exe().unwrap_or_default()].into());
+        // GPUI counts no file event as pointer input, so after the keys above the panel would not
+        // be under the pointer: the pointer moves there first. Then the file is held over the
+        // panel for a frame, as a hand holds it, and let go.
+        let moved = MouseMoveEvent { position, pressed_button: None, modifiers: Modifiers::default() };
+        send(cx, vec![PlatformInput::MouseMove(moved), PlatformInput::FileDrop(gpui::FileDropEvent::Entered { position, paths })]);
+        send(cx, vec![PlatformInput::FileDrop(gpui::FileDropEvent::Submit { position })]);
+    };
+    let foot = window.update(cx, |shell, _, _| shell.composer_top.get()).unwrap_or(f32::MAX);
+    drop_at(cx, foot + 4.);
+    let named = window.update(cx, |shell, _, _| shell.message_files.len() == 1 && shell.toast.is_none()).unwrap_or(false);
+    drop_at(cx, foot - 40.);
+    let offered = window
+        .update(cx, |shell, _, _| shell.message_files.len() == 1 && shell.toast.as_ref().is_some_and(|t| t.text.contains("Drop pictures here")))
+        .unwrap_or(false);
+    check("a file dropped on the task panel's foot goes in the message, and above it to the task", foot < 900. && named && offered);
+    let _ = window.update(cx, |shell, _, cx| {
+        shell.message_files.clear();
+        shell.thread_input.update(cx, |i, cx| i.set_text("", cx));
+        shell.toast = None;
         shell.put_label("billing".into(), cx);
         shell.remove_label("billing", cx);
         shell.close_task(cx);

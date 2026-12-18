@@ -2356,6 +2356,19 @@ fn main() {
                     cx.background_executor().timer(Duration::from_millis(900)).await;
                     continue;
                 }
+                // "file-over=<x>x<y>": a file from Finder is held there, not let go, as the system
+                // reports a real drag over the window; a later step moves the pointer on.
+                if mode == Mode::Demo && kind == "file-over" {
+                    let Some((Ok(x), Ok(y))) = at.split_once('x').map(|(x, y)| (x.parse::<f32>(), y.parse::<f32>())) else { continue };
+                    let paths = gpui::ExternalPaths(vec![std::path::PathBuf::from("/tmp/screenshot.png")].into());
+                    let _ = cx.update_window(any, |_, window, cx| {
+                        let position = gpui::point(gpui::px(x), gpui::px(y));
+                        window.dispatch_event(gpui::PlatformInput::FileDrop(gpui::FileDropEvent::Entered { position, paths }), cx);
+                        window.draw(cx).clear(cx);
+                    });
+                    cx.background_executor().timer(Duration::from_millis(400)).await;
+                    continue;
+                }
                 // "drafting=on": the open Uncommitted changes is writing a commit message, in its
                 // place among the clicks (a click that changes the staged files ends a draft).
                 if mode == Mode::Demo && kind == "drafting" {

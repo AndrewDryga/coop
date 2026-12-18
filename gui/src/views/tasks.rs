@@ -878,12 +878,18 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
     if !waiting && shell.want_focus.take() && answering {
         window.focus(&answer_focus, cx);
     }
+    // A file held over the panel lights the part that takes it, as the drop decides: the
+    // message box at the foot, or the task's pictures above it.
+    let top = shell.composer_top.clone();
+    let over_message = move |window: &Window| f32::from(window.mouse_position().y) >= top.get();
+    let message_over = over_message.clone();
     div()
         .w(px(PANEL_WIDTH))
         .flex_none()
         .h_full()
         .flex()
         .flex_col()
+        .relative()
         .bg(theme::rail())
         .border_l_1()
         .border_color(theme::rule())
@@ -1110,6 +1116,10 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                 cx,
             )
         })
+        // Over the head and the sections, under the foot, which draws over it.
+        .child(div().absolute().inset_0().drag_over::<gpui::ExternalPaths>(move |s, _, window, _| {
+            if over_message(window) { s } else { s.bg(theme::wash_drop()) }
+        }))
         .child(
             div()
                 .flex_none()
@@ -1121,6 +1131,12 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                 .border_t_1()
                 .border_color(theme::rule())
                 .bg(theme::rail())
+                .drag_over::<gpui::ExternalPaths>(move |s, _, window, _| if message_over(window) { s.bg(theme::wash_drop()) } else { s })
+                .when(!answering, |d| {
+                    // Where the message area starts: a file dropped under this line is named in the message.
+                    let top = shell.composer_top.clone();
+                    d.relative().child(gpui::canvas(move |bounds, _, _| top.set(f32::from(bounds.top())), |_, _, _, _| {}).absolute().top_0().size(px(1.)))
+                })
                 .when(shell.confirm_delete.iter().any(|(p, id, _)| *p == project.name && *id == t.id), |d| d.child(delete_card(shell, cx)))
                 // Who works on the task and who answers, with the button that starts the work.
                 .child({
@@ -1135,7 +1151,7 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                         .children(run_bar(shell, w, project, t, cx))
                 })
                 .when(question_open, |d| d.child(box_switch(answering, cx)))
-                .child(if answering { answer_box(shell, &typed, cx) } else { composer(shell, thread.as_ref(), cx) }),
+                .child(if answering { answer_box(shell, &typed, cx) } else { composer_box(shell, thread.as_ref(), cx) }),
         )
 }
 
@@ -5490,15 +5506,6 @@ fn picked_actions(shell: &Shell, tasks: &[(&Project, &Task)], why_not: Option<&'
 }
 
 /// Where a message to the task's agent is typed, with the agent that will answer.
-fn composer(shell: &Shell, thread: Option<&std::sync::Arc<crate::acp::Thread>>, cx: &mut Context<Shell>) -> Div {
-    // Where the message area starts: a file dropped under that line is named in the message.
-    let top = shell.composer_top.clone();
-    div()
-        .relative()
-        .child(gpui::canvas(move |bounds, _, _| top.set(f32::from(bounds.top()) - 60.0), |_, _, _, _| {}).absolute().size(px(1.)))
-        .child(composer_box(shell, thread, cx))
-}
-
 fn composer_box(shell: &Shell, thread: Option<&std::sync::Arc<crate::acp::Thread>>, cx: &mut Context<Shell>) -> Div {
     let to = shell.task.clone().map(|(project, id)| crate::queue::To::Task(project, id));
     let editing = to.as_ref().and_then(|to| shell.queues.editing(to)).is_some();
