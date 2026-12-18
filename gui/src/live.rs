@@ -3007,8 +3007,6 @@ fn parse_refusal(d: &Value) -> Refused {
 /// look up a program on PATH for this local, host-only projection.
 pub struct BlockedHistory {
     pub sources: Vec<NetSource>,
-    pub partial: u64,
-    pub unreadable: u64,
 }
 
 fn desktop_reader() -> Option<PathBuf> {
@@ -3044,7 +3042,7 @@ pub fn blocked_history() -> Option<BlockedHistory> {
             ..Default::default()
         });
     }
-    Some(BlockedHistory { sources, partial: number(&data, "partial"), unreadable: number(&data, "unreadable") })
+    Some(BlockedHistory { sources })
 }
 
 /// Turns byte totals into rates by comparing with the previous update.
@@ -3189,7 +3187,6 @@ fn network_loop(live: Arc<Live>) {
             {
                 let (runs, paths) = network_runs(&v);
                 live.update_aux(|parts| {
-                    parts.note("history", flag(&v, "incomplete").then(|| "Network history is incomplete.".into()));
                     parts.runs = Arc::new(runs);
                     parts.run_paths = paths;
                     parts.note("coop", None);

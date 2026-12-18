@@ -506,28 +506,6 @@ fn worked_end<'a>(lanes: impl IntoIterator<Item = &'a Item<'a>>) -> Option<f64> 
     lanes.into_iter().filter(|i| !i.t.more.backlog).filter_map(|i| i.due).fold(None, |best: Option<f64>, end| Some(best.map_or(end, |b| b.max(end))))
 }
 
-/// When the queued work of these projects is expected to be done, as the timeline's "queue
-/// empties" figure says it: when the last task a run works is due. None when nothing runs,
-/// nothing is queued, every queued task waits for a person, or the history that gives a task's
-/// length is still being read the first time.
-pub fn queue_empties(shell: &Shell, w: &World, projects: &[&Project]) -> Option<String> {
-    if shell.histories.is_empty() && shell.history_loading {
-        return None;
-    }
-    let now = day_frac(SystemTime::now());
-    let length = typical_length(shell, projects);
-    let end = projects
-        .iter()
-        .flat_map(|p| {
-            // The same tasks the chart places, so both give the same time; a backlog task is never drawn.
-            let open: Vec<&Task> = p.tasks.iter().filter(|t| t.state != TaskState::Done).collect();
-            let (lanes, _) = lanes(p, &open, &w.runs, now, now, length, length, 0.0);
-            worked_end(lanes.iter().flat_map(|l| &l.1))
-        })
-        .fold(None, |best: Option<f64>, end| Some(best.map_or(end, |b| b.max(end))))?;
-    Some(clock(end, now))
-}
-
 pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Project, &Task)], tall: f32, cx: &mut Context<Shell>) -> Div {
     let now = day_frac(SystemTime::now());
     let span = span(shell);
@@ -1761,7 +1739,7 @@ fn a_task_in_progress_that_no_run_takes_is_listed_as_in_progress_not_todo() {
 }
 
 #[test]
-fn the_overview_estimate_is_the_charts_at_any_zoom() {
+fn the_queue_empties_figure_is_the_same_at_any_zoom() {
     let (tasks, _) = crate::live::tasks_from(&serde_json::json!({"tasks":[
         {"id":"first","state":"todo"},{"id":"second","state":"todo","waits_on":"first"},{"id":"host","state":"todo","needs_host":"Needs local login"}
     ]}));
@@ -1792,7 +1770,7 @@ fn the_overview_estimate_is_the_charts_at_any_zoom() {
         let (lanes, _) = lanes(&p, &all, runs, now, now + gap * 2.0, slot, 0.125, gap);
         worked_end(lanes.iter().flat_map(|l| &l.1))
     };
-    // queue_empties places the queue with no gap and a bar as long as a task.
+    // The figure is the same with no gap and a bar as long as a task as at any zoom.
     assert_eq!(end(&looping, 0.125, 0.0), end(&looping, 4.0, 0.1));
     assert_eq!(end(&looping, 0.125, 0.0), Some(now + 2.0 * 0.125), "two tasks one after another; the one that waits for a person has no date");
     // Nothing runs: the queue keeps its planned slots but nothing empties it, so there is no time.

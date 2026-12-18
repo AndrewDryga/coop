@@ -124,7 +124,6 @@ impl Activity {
         let archive = self.archive.as_ref().filter(|_| !w.demo);
         let snapshot = archive.filter(|_| self.view.history);
         let pinned = shell.record.as_ref().filter(|_| !self.view.history).map(|r| r.1.as_str());
-        let mut partial = pinned.is_none() && w.missing_network_records(scope);
 
         // A project filter follows its known forks and worktrees. Basenames
         // alone cannot distinguish two retained checkouts with the same name.
@@ -140,7 +139,7 @@ impl Activity {
         // World revisions include every traffic sample. Only hash the
         // fields used by this view. A new archive invalidates the cache in received().
         let mut h = DefaultHasher::new();
-        (self.oldest, self.setup, self.view.history, &self.filters, &search, pinned, &scope.project, &scope.run, &paths, partial).hash(&mut h);
+        (self.oldest, self.setup, self.view.history, &self.filters, &search, pinned, &scope.project, &scope.run, &paths).hash(&mut h);
         for s in &w.net.sources {
             (&s.record, &s.run, &s.project, &s.detail, &s.agent, s.aside, &s.refusals.session).hash(&mut h);
             if snapshot.is_none() {
@@ -148,7 +147,7 @@ impl Activity {
                 // and the times at both ends stand for them all without reading each at every frame.
                 let r = &s.refusals;
                 let ends = (r.events.first().map(|e| e.at), r.events.last().map(|e| (e.at, &e.name, &e.host)));
-                (s.totals.incomplete, r.setup, r.started, r.through, r.events.len(), ends).hash(&mut h);
+                (r.setup, r.started, r.through, r.events.len(), ends).hash(&mut h);
                 (r.dns, r.tls, r.packets, r.guard_lower, r.packets_lower).hash(&mut h);
             }
         }
@@ -176,9 +175,7 @@ impl Activity {
                     continue;
                 }
                 sources.push((s, live));
-                partial |= s.totals.incomplete;
             }
-            partial |= history.unreadable > 0 || history.partial > 0;
         } else {
             for s in w.net.sources.iter().filter(|s| selected(s)) {
                 let stored = archive.and_then(|a| a.sources.iter().find(|p| p.record == s.record));
@@ -186,20 +183,15 @@ impl Activity {
                     continue;
                 }
                 sources.push((s, stored));
-                partial |= s.totals.incomplete;
             }
             if sources.is_empty()
                 && let Some(id) = pinned
+                && let Some(s) = archive.and_then(|a| a.sources.iter().find(|s| s.record == id && in_scope(s)))
             {
-                if let Some(s) = archive.and_then(|a| a.sources.iter().find(|s| s.record == id && in_scope(s))) {
-                    sources.push((s, None));
-                    partial |= s.totals.incomplete;
-                } else {
-                    partial = true;
-                }
+                sources.push((s, None));
             }
         }
-        let results = Rc::new(Results::from_sources(&sources, &search, &self.filters, self.oldest, self.setup, partial));
+        let results = Rc::new(Results::from_sources(&sources, &search, &self.filters, self.oldest, self.setup));
         self.cached.replace(Some((key, results.clone())));
         results
     }
@@ -239,7 +231,6 @@ struct Host {
 struct Results {
     attempts: Vec<Row>,
     hosts: Vec<Host>,
-    partial: bool,
     /// Coop's own setup checks left out of the list, while they are hidden.
     hidden_setup: usize,
     distribution: Option<Distribution>,
@@ -266,7 +257,6 @@ impl Results {
         filters: &[Filter],
         oldest: bool,
         with_setup: bool,
-        partial: bool,
     ) -> Self {
         let mut attempts = Vec::new();
         let mut charted = Vec::new();
@@ -389,7 +379,7 @@ impl Results {
         let mut hosts: Vec<_> = by_host.into_values().collect();
         hosts.sort_by_key(|h| (std::cmp::Reverse(h.count), h.latest));
         let distribution = Distribution::new(&charted);
-        Self { attempts, hosts, partial, hidden_setup, distribution }
+        Self { attempts, hosts, hidden_setup, distribution }
     }
 }
 
@@ -397,7 +387,7 @@ impl Results {
 #[cfg(test)]
 pub(crate) fn listed(sources: &[&NetSource]) -> (usize, Vec<(String, usize)>) {
     let sources: Vec<_> = sources.iter().map(|s| (*s, None)).collect();
-    let r = Results::from_sources(&sources, "", &[], false, false, false);
+    let r = Results::from_sources(&sources, "", &[], false, false);
     (r.attempts.len(), r.hosts.iter().map(|h| (r.attempts[h.latest].event.host.clone(), h.count)).collect())
 }
 
@@ -865,22 +855,7 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
         .child(tab("activity-hosts", "By site", hosts, true, cx))
         .child(tab("activity-attempts", "Every try", count, false, cx))
         .child(div().flex_1())
-        .when(a.loading && view.history && !loading, |d| d.child(caption("Reading history…".into())))
-        // Some records were cut short or could not be read: the counts are what was kept.
-        .when(rows.partial && !loading, |d| {
-            d.child(
-                div()
-                    .id("activity-partial")
-                    .flex()
-                    .items_center()
-                    .gap(px(theme::SPACE_6))
-                    .text_size(px(theme::TEXT_SM))
-                    .text_color(theme::muted())
-                    .tooltip(tip("Some runs kept only part of their network record, so a few attempts may be missing from these counts."))
-                    .child(icon("question", theme::ICON_SM, theme::muted()))
-                    .child("Some records are incomplete"),
-            )
-        });
+        .when(a.loading && view.history && !loading, |d| d.child(caption("Reading history…".into())));
     let summary = summary
         .when(!view.hosts && hosts == 1 && a.filters.iter().any(|f| matches!(f, Filter::Host(_))), |d| d.child(rule_action(shell, &rows, w, cx)))
         .child(
@@ -1036,7 +1011,7 @@ mod tests {
         let fork = source("branch", "/fork/app", 443, 12, false);
         let sources = [(&old, None), (&probe, None), (&first, None), (&live, Some(&stored)), (&other_port, None), (&fork, None), (&lookup, None)];
         for oldest in [false, true] {
-            let rows = Results::from_sources(&sources, "", &[], oldest, true, false);
+            let rows = Results::from_sources(&sources, "", &[], oldest, true);
             assert_eq!(rows.attempts.len(), sources.len());
             let targets = rows.hosts[0].targets(&rows, &w);
             assert_eq!(targets.len(), 3);
@@ -1044,10 +1019,10 @@ mod tests {
             assert_eq!((targets[1].record.as_str(), targets[1].port), ("alt", 8443));
             assert_eq!(targets[2].fork.as_deref(), Some("work"));
         }
-        let rows = Results::from_sources(&sources[..2], "", &[], false, true, false);
+        let rows = Results::from_sources(&sources[..2], "", &[], false, true);
         assert!(rows.hosts[0].targets(&rows, &w).is_empty());
         assert_eq!(rows.hosts[0].count, 2);
-        let dns = Results::from_sources(&[(&lookup, None)], "", &[], false, true, false);
+        let dns = Results::from_sources(&[(&lookup, None)], "", &[], false, true);
         assert_eq!(dns.hosts[0].targets(&dns, &w)[0].port, 443);
     }
 
@@ -1072,16 +1047,16 @@ mod tests {
             ..Default::default()
         };
         let sources = [(&run, Some(&known)), (&other, None)];
-        let all = Results::from_sources(&sources, "", &[], true, true, true);
+        let all = Results::from_sources(&sources, "", &[], true, true);
         assert_eq!((all.attempts.len(), all.hosts.len()), (5, 1));
-        assert!(all.partial && all.attempts.last().unwrap().event.at.is_none());
+        assert!(all.attempts.last().unwrap().event.at.is_none());
         let h = &all.hosts[0];
         assert_eq!((h.count, h.unknown, h.agents.len()), (4, 1, 1));
         assert_eq!(all.attempts[h.latest].event.at, event(50).at);
         let filters = [Filter::Time(10, 50), Filter::Host("docs.example".into()), Filter::Run("first".into())];
-        let found = Results::from_sources(&sources, "codex approved", &filters, false, true, false);
+        let found = Results::from_sources(&sources, "codex approved", &filters, false, true);
         assert_eq!(found.attempts.len(), 2);
-        assert!(Results::from_sources(&sources, "coop", &[Filter::Host("other".into())], false, true, false).attempts.is_empty());
+        assert!(Results::from_sources(&sources, "coop", &[Filter::Host("other".into())], false, true).attempts.is_empty());
     }
 
     /// With 200 days of attempts the chart widens its bars rather than piling the oldest days into
@@ -1092,16 +1067,16 @@ mod tests {
         let at = |n: u64| Some(SystemTime::UNIX_EPOCH + Duration::from_secs(start + n * 28_800));
         let events = (0..200 * 3).map(|n| Refused { host: "a.example".into(), at: at(n), ..Default::default() });
         let run = NetSource { refusals: Refusals { events: events.collect(), ..Default::default() }, ..Default::default() };
-        let all = Results::from_sources(&[(&run, None)], "", &[], true, true, true);
+        let all = Results::from_sources(&[(&run, None)], "", &[], true, true);
         let d = all.distribution.as_ref().unwrap();
         assert!(d.bins.len() <= 120 && d.step == 2 * 86400, "{} bars of {} s", d.bins.len(), d.step);
         for (i, n) in d.bins.iter().enumerate() {
             let range = Filter::Time(d.low + d.step * i as i64, d.low + d.step * (i as i64 + 1));
-            assert_eq!(Results::from_sources(&[(&run, None)], "", &[range], true, true, true).attempts.len(), *n, "bar {i}");
+            assert_eq!(Results::from_sources(&[(&run, None)], "", &[range], true, true).attempts.len(), *n, "bar {i}");
         }
         assert_eq!(d.bins.iter().sum::<usize>(), 600);
         // A bar's filter keeps the chart whole, so the picked bar can stay bright among the others.
-        let picked = Results::from_sources(&[(&run, None)], "", &[Filter::Time(d.low, d.low + d.step)], true, true, true);
+        let picked = Results::from_sources(&[(&run, None)], "", &[Filter::Time(d.low, d.low + d.step)], true, true);
         assert_eq!(picked.distribution.as_ref().map(|p| &p.bins), Some(&d.bins));
     }
 }

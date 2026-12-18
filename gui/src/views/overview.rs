@@ -718,36 +718,12 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
     runs.sort_by_key(|(_, trouble)| trouble.is_none());
     let calm = !runs.is_empty() && runs[0].1.is_none();
     let projects: Vec<&Project> = w.projects.iter().filter(|p| scope.has_project(&p.name)).collect();
-    // The estimate comes from how long finished tasks took: while that is read the first time it is not known.
-    let reading = shell.histories.is_empty() && shell.history_loading;
-    let empties = super::timeline::queue_empties(shell, w, &projects).map(|at| num(at).text_size(px(theme::TEXT_BASE)).text_color(theme::text()));
-    // With nothing running, nothing empties the queue: no time, and nothing to read for one.
-    let empties = if reading && !runs.is_empty() { Some(scramble(5, 7).text_size(px(theme::TEXT_BASE))) } else { empties };
     let running = panel()
         .flex_1()
         .min_w_0()
         .flex()
         .flex_col()
-        .child(panel_head(
-            "Running",
-            div()
-                .flex()
-                .items_center()
-                .gap(px(theme::SPACE_12))
-                .when_some(empties, |d, at| {
-                    d.child(
-                        div()
-                            .id("queue-empties")
-                            .flex()
-                            .items_baseline()
-                            .gap(px(theme::SPACE_6))
-                            .tooltip(tip("When the last queued task is expected to end, from how long finished tasks took. Tasks that wait for you are not counted."))
-                            .child(div().text_size(px(theme::TEXT_BASE)).text_color(theme::muted()).child("Queue empties"))
-                            .child(at),
-                    )
-                })
-                .child(page_link("all-running", all_of(runs.len(), "Boxes"), Page::Boxes, cx)),
-        ))
+        .child(panel_head("Running", page_link("all-running", all_of(runs.len(), "Boxes"), Page::Boxes, cx)))
         .when(calm, |d| d.child(div().flex_none().px(px(theme::SPACE_16)).pb(px(theme::SPACE_8)).child(status("All running normally", theme::success()))))
         .children(if runs.is_empty() {
             vec![

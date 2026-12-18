@@ -2474,9 +2474,6 @@ pub fn record_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option
                     .px(px(theme::SPACE_20))
                     .pb(px(theme::SPACE_20))
                     .when(failed, |d| d.child(empty_state("x-circle", "Could not read this network record", "Coop is trying again.")))
-                    .when(totals.incomplete, |d| {
-                        d.child(notice(Tone::Warn, "This record is not complete", "Coop kept only part of this run's details. The hosts and blocked attempts it did record are listed.").mb(px(theme::SPACE_12)))
-                    })
                     .when(!failed, |d| {
                         d.child(section("Hosts", hosts.len()))
                             .child(if !loaded {
