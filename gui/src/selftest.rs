@@ -3859,6 +3859,32 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     };
     draw_until(any, cx, "the timeline draws the open task's row", drawn_open).await;
     send(cx, vec![]);
+    // A trackpad pinch over the chart zooms it; one over the task titles beside it does nothing.
+    let pinch = |cx: &mut gpui::AsyncApp, x: f32, y: f32| {
+        let position = point(px(x), px(y));
+        let modifiers = Modifiers::default();
+        send(
+            cx,
+            vec![
+                PlatformInput::MouseMove(MouseMoveEvent { position, pressed_button: None, modifiers }),
+                PlatformInput::Pinch(gpui::PinchEvent { position, delta: 0.3, modifiers, phase: gpui::TouchPhase::Moved }),
+            ],
+        );
+    };
+    let zoom_now = |cx: &mut gpui::AsyncApp| window.update(cx, |shell, _, _| (shell.timeline_scale, shell.timeline_pan)).unwrap_or_default();
+    let chart = window.update(cx, |shell, _, _| shell.timeline_box.get()).unwrap_or_default();
+    let (left, top, wide) = (f32::from(chart.origin.x), f32::from(chart.origin.y), f32::from(chart.size.width));
+    pinch(cx, left - 40., top + 200.);
+    let beside = zoom_now(cx);
+    pinch(cx, left + wide * 0.25, top + 200.);
+    let over = zoom_now(cx);
+    check("a trackpad pinch over the timeline's chart zooms it in, and one over the titles does not", beside == (1.0, 0.0) && over.0 < 1.0);
+    if !(beside == (1.0, 0.0) && over.0 < 1.0) { println!("      chart {chart:?} beside {beside:?} over {over:?}"); }
+    let _ = window.update(cx, |shell, _, cx| {
+        (shell.timeline_scale, shell.timeline_pan) = (1.0, 0.0);
+        cx.notify();
+    });
+    send(cx, vec![]);
     // Scrolled down to the task, as a person looking at it is.
     let _ = window.update(cx, |shell, _, cx| {
         let anchor = shell.timeline_anchor.take();

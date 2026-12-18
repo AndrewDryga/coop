@@ -10,7 +10,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::SystemTime;
 
 use gpui::{
-    Context, Div, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ScrollEvent, SharedString, canvas, div,
+    Context, Div, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PinchEvent, ScrollEvent, SharedString, canvas, div,
     linear_color_stop, linear_gradient, point, prelude::*, px,
 };
 
@@ -123,6 +123,21 @@ fn filed_of(t: &Task) -> Option<f64> {
         (None, Some(p)) => Some(day_frac(p.since)),
         _ => date,
     }
+}
+
+/// The scale and pan that show `by` times fewer days than `old`, within the chart's limits, with the
+/// moment at `at` (a share of the chart's width) where it was.
+fn zoomed(old: f64, pan: f64, days: u32, by: f64, at: f64) -> (f64, f64) {
+    // Against now, which the chart and the pan both count from, so the clock cancels out.
+    let under = -old + pan + at * old * (1.0 + AHEAD);
+    let new = (old / by).clamp(SPAN.0, SPAN.1);
+    (new / days.max(1) as f64, under - at * new * (1.0 + AHEAD) + new)
+}
+
+/// How many times closer one step of a pinch brings the chart. Never zero or less, however far
+/// one step reports.
+fn pinch_by(delta: f32) -> f64 {
+    (1.0 + delta as f64).max(0.1)
 }
 
 /// The days before now the chart shows.
@@ -384,14 +399,23 @@ impl Shell {
         cx.notify();
     }
 
+    /// A trackpad pinch over the chart zooms about the pointer, as Command and the scroll wheel do.
+    fn timeline_pinch(&mut self, ev: &PinchEvent, cx: &mut Context<Self>) {
+        let area = self.timeline_box.get();
+        let width = f32::from(area.size.width);
+        if width < 40. || ev.position.x < area.origin.x {
+            return;
+        }
+        // The event's delta is how much larger the picture grows in this step: 0.1 is 10% closer.
+        self.zoom_about(pinch_by(ev.delta), (f32::from(ev.position.x - area.origin.x) / width) as f64);
+        cx.stop_propagation();
+        cx.notify();
+    }
+
     /// Shows `by` times fewer days, keeping the moment at `at` (a share of the chart's width) in place.
     fn zoom_about(&mut self, by: f64, at: f64) {
-        let old = span(self);
-        let now = day_frac(SystemTime::now());
-        let under = now - old + self.timeline_pan + at * old * (1.0 + AHEAD);
-        let new = (old / by).clamp(SPAN.0, SPAN.1);
-        self.timeline_scale = new / self.timeline_days.max(1) as f64;
-        self.timeline_pan = under - at * new * (1.0 + AHEAD) - now + new;
+        let (scale, pan) = zoomed(span(self), self.timeline_pan, self.timeline_days, by, at);
+        (self.timeline_scale, self.timeline_pan) = (scale, pan);
     }
 
     /// The zoom buttons beside the range chips: about the middle of the chart.
@@ -852,6 +876,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
         .border_b_1()
         .border_color(theme::rule())
         .on_scroll(cx.listener(|this, ev: &ScrollEvent, _, cx| this.timeline_wheel(ev, cx)))
+        .on_pinch(cx.listener(|this, ev: &PinchEvent, _, cx| this.timeline_pinch(ev, cx)))
         .child(div().w(px(titles)).flex_none())
         .child(
             div()
@@ -1517,6 +1542,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                             .flex_col()
                             .pb(px(theme::SPACE_24))
                             .on_scroll(cx.listener(|this, ev: &ScrollEvent, _, cx| this.timeline_wheel(ev, cx)))
+                            .on_pinch(cx.listener(|this, ev: &PinchEvent, _, cx| this.timeline_pinch(ev, cx)))
                             .child(under)
                             .child(gap(first))
                             .children(rows)
@@ -1699,6 +1725,27 @@ fn tick_fits(x: f32, width: f32, badge: f32, badge_width: f32) -> bool {
     let left = x + 6.;
     let right = left + 40.;
     left >= 0. && right <= width && (right + 4. <= badge || left >= badge + badge_width + 4.)
+}
+
+#[test]
+fn a_pinch_zooms_about_the_pointer_within_the_limits() {
+    // The moment under a share of the chart, counted from now, as `render` places it.
+    let moment = |span: f64, pan: f64, at: f64| -span + pan + at * span * (1.0 + AHEAD);
+    let span_of = |scale: f64| scale * 7.0;
+    let near = |a: f64, b: f64| (a - b).abs() < 1e-9;
+    for (delta, at) in [(0.25f32, 0.2), (-0.2, 0.8), (0.5, 0.5)] {
+        let (scale, pan) = zoomed(7.0, 0.0, 7, pinch_by(delta), at);
+        assert!(near(moment(span_of(scale), pan, at), moment(7.0, 0.0, at)), "the moment under the pointer stays at {at}");
+        assert_eq!(span_of(scale) < 7.0, delta > 0.0, "spreading the fingers comes closer");
+    }
+    // A pinch of zero changes nothing.
+    let (scale, pan) = zoomed(7.0, 1.5, 7, pinch_by(0.0), 0.3);
+    assert!(near(scale, 1.0) && near(pan, 1.5));
+    // The limits are the buttons': never closer than SPAN.0 nor farther than SPAN.1, and a step
+    // that reports more than the whole picture still zooms out, never through zero.
+    assert!(near(span_of(zoomed(0.3, 0.0, 7, pinch_by(5.0), 0.5).0), SPAN.0));
+    assert!(near(span_of(zoomed(150.0, 0.0, 7, pinch_by(-3.0), 0.5).0), SPAN.1));
+    assert!(pinch_by(-3.0) > 0.0);
 }
 
 #[test]

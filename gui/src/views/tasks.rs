@@ -2780,11 +2780,11 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                                     .items_center()
                                     .gap(px(theme::SPACE_2))
                                     .child(
-                                        icon_button_if("timeline-zoom-out", "minus", "Zooms out  ⌘ scroll", less, "Zoomed out as far as the chart goes")
+                                        icon_button_if("timeline-zoom-out", "minus", "Zooms out  ⌘ scroll or pinch", less, "Zoomed out as far as the chart goes")
                                             .when(less, |d| d.on_click(cx.listener(|this, _, _, cx| this.timeline_zoom(1.0 / 1.5, cx)))),
                                     )
                                     .child(
-                                        icon_button_if("timeline-zoom-in", "plus", "Zooms in  ⌘ scroll", more, "Zoomed in as far as the chart goes")
+                                        icon_button_if("timeline-zoom-in", "plus", "Zooms in  ⌘ scroll or pinch", more, "Zoomed in as far as the chart goes")
                                             .when(more, |d| d.on_click(cx.listener(|this, _, _, cx| this.timeline_zoom(1.5, cx)))),
                                     )
                                     .child(
