@@ -2206,7 +2206,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     );
     press_drawn(cx, "fork primary").await;
     snap(cx, "merge-confirm");
-    let contrast = ring_contrast(cx, 1228., 176., 180., 28.);
+    let contrast = ring_contrast(cx, 1228., 170., 180., 28.);
     check(&format!("the focus ring on an amber button stands apart from its fill ({contrast:.1}:1)"), contrast >= 3.);
     press_drawn(cx, "merge go").await;
     let merged = wait_op(cx).await == Some(0);
