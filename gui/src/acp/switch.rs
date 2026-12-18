@@ -243,7 +243,7 @@ mod tests {
     use super::*;
     #[test]
     fn switching_requires_provider_then_model_then_effort_and_never_assumes_an_account() {
-        let argv = ["coop", "acp", "--label", "Super agent", "codex:m/high"].map(String::from);
+        let argv = ["coop", "acp", "--label", "Super Agent", "codex:m/high"].map(String::from);
         let goal = target(&argv).unwrap();
         let mut toolbar = json!([
             {"id":"coop_provider","currentValue":"claude","options":[{"value":"codex"}]},

@@ -123,10 +123,10 @@ fn consumers(w: &World, owner: &str) -> Vec<String> {
 
 fn session_idle(shell: &Shell, w: &World, b: &BoxStat) -> Option<String> {
     let session = b.session.as_ref()?;
-    if !matches!(b.session_label.as_str(), "Super agent" | "Project agent")
+    if !is_super_agent_label(&b.session_label)
         || !b.session_fork.is_empty()
         || w.boxes.iter().any(|other| {
-            other.group == b.group && other.session != b.session && matches!(other.session_label.as_str(), "Super agent" | "Project agent")
+            other.group == b.group && other.session != b.session && is_super_agent_label(&other.session_label)
         })
     {
         return None;

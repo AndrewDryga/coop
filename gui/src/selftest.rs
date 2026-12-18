@@ -696,7 +696,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
                     && shell.lightbox.as_ref().is_some_and(|v| v.notes == 1 && v.mark.is_none())
             })
             .unwrap_or(false);
-        check("a comment from the Screens view goes to the Super agent, names its task, and same-named pictures both attach", sent);
+        check("a comment from the Screens view goes to the Super Agent, names its task, and same-named pictures both attach", sent);
         let _ = window.update(cx, |shell, _, cx| {
             shell.close_lightbox(cx);
             shell.agent_input.update(cx, |i, cx| i.set_text("", cx));

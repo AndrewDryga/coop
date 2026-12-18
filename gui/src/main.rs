@@ -504,7 +504,7 @@ OPTIONS
 KEYS
   cmd-1 to cmd-7    Overview, Needs you, Tasks, Review, Network, Boxes, Accounts
   cmd-[ and cmd-]   back and forward
-  cmd-j             ask the project agent
+  cmd-j             ask the Super Agent
   cmd-,             settings
   cmd-k             go to a project, fork, task or command tab by typing
   cmd-shift-u       next file in a checkout, next unviewed file or comment in a review

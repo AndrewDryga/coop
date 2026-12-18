@@ -1719,7 +1719,7 @@ fn review_bar(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
         // button opens a card: who reviews, what to look for if anything, and the start.
         .children(match &shell.landing {
             Some(landing @ (Landing::Fork { project, .. } | Landing::Commit { project, .. })) => Some(if shell.first_reads.contains_key(landing) {
-                idle_button("fork-first-read", "Reviewing…", "The super agent is reviewing this. Its findings will appear as comments on the lines.").into_any_element()
+                idle_button("fork-first-read", "Reviewing…", "The Super Agent is reviewing this. Its findings will appear as comments on the lines.").into_any_element()
             } else {
                 let open = shell.auto_review_open;
                 let dir = w.project(project).map(|p| p.path.clone()).unwrap_or_default();
@@ -1731,7 +1731,7 @@ fn review_bar(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                             .chevron()
                             .button("fork-first-read", "Auto review", false)
                             .when(open, |d| d.bg(theme::wash_control_hover()))
-                            .when(!open, |d| d.tooltip(tip("Has the super agent review this before you do. Its findings appear as comments on the lines they are about. You choose which to keep as your comments and which to dismiss. It changes nothing.")))
+                            .when(!open, |d| d.tooltip(tip("Has the Super Agent review this before you do. Its findings appear as comments on the lines they are about. You choose which to keep as your comments and which to dismiss. It changes nothing.")))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.run_menu = None;
                                 // The press that just closed the card from outside is not a press to open it.

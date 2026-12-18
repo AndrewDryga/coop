@@ -1150,21 +1150,17 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                 .border_color(theme::rule())
                 .bg(theme::rail())
                 // Who works on the task and who answers, with the button that starts the work.
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .child(pickers_label("Agent", "The agent that answers in this conversation, and the one Run starts."))
-                        .child(run_pickers(shell, w, 0, project.path.clone(), cx))
-                        .children(thread.as_ref().and_then(|th| shell.context_meter("context-task", th, cx)))
-                        .children(thread.as_ref().filter(|th| th.state() == crate::acp::State::Waiting).map(|_| {
-                            icon_button("agent-end", "power", "Stop this task's agent. It stops by itself after ten quiet minutes.")
-                                .on_click(cx.listener(|this, _, _, cx| this.end_thread(cx)))
-                        }))
+                .child({
+                    let meter = thread.as_ref().and_then(|th| shell.context_meter("context-task", th, cx));
+                    let stop = thread.as_ref().filter(|th| th.state() == crate::acp::State::Waiting).map(|_| {
+                        agent_stop("agent-end", "Stop this task's agent. It stops by itself after ten quiet minutes.")
+                            .on_click(cx.listener(|this, _, _, cx| this.end_thread(cx)))
+                    });
+                    let says = "The agent that answers in this conversation, and the one Run starts.";
+                    agent_row(shell, w, 0, project.path.clone(), says, meter, stop, cx)
                         .child(div().flex_1())
-                        .children(run_bar(shell, w, project, t, cx)),
-                )
+                        .children(run_bar(shell, w, project, t, cx))
+                })
                 .when(question_open, |d| d.child(box_switch(answering, cx)))
                 .child(if answering { answer_box(shell, &typed, cx) } else { composer(shell, thread.as_ref(), cx) }),
         )
@@ -4579,6 +4575,35 @@ pub(super) fn model_row(
     menu_row(id, icon, models.label(model).to_owned(), default, selected).when(model.is_none(), |d| d.tooltip(tip(models.hint(provider))))
 }
 
+/// The row over a message box, the same in a task's panel and the Super Agent drawer: who
+/// answers, how full its context is, and, while it idles, the button that stops it. The caller
+/// adds what only its place has after it, and the scroll steps float over the conversation.
+pub fn agent_row(
+    shell: &Shell,
+    w: &World,
+    at: u8,
+    dir: String,
+    says: &'static str,
+    meter: Option<Div>,
+    stop: Option<gpui::Stateful<Div>>,
+    cx: &mut Context<Shell>,
+) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(theme::SPACE_8))
+        .min_w_0()
+        .child(pickers_label("Agent", says))
+        .child(run_pickers(shell, w, at, dir, cx))
+        .children(meter)
+        .children(stop)
+}
+
+/// The button in `agent_row` that stops an idle agent; the caller says what stops and how.
+pub fn agent_stop(id: &'static str, says: &'static str) -> gpui::Stateful<Div> {
+    IconSize::SMALL.button(id, "power", says)
+}
+
 /// What a row of agent pickers is for, in front of it: without it the row reads as loose settings.
 fn pickers_label(text: &'static str, says: &'static str) -> gpui::Stateful<Div> {
     div().id(text).flex_none().text_size(px(12.)).text_color(theme::muted()).tooltip(tip(says)).child(text)
@@ -5238,6 +5263,34 @@ fn composer_box(shell: &Shell, thread: Option<&std::sync::Arc<crate::acp::Thread
 
 /// The messages queued in a conversation, oldest first, over its message box. A press on one
 /// loads it into the composer. Only saving replaces the queued copy.
+/// The one card inside a conversation, for the agent's plan and for what coop says.
+fn talk_card() -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .p(px(theme::SPACE_12))
+        .rounded(px(theme::RADIUS_10))
+        .bg(theme::white(0.03))
+        .border_1()
+        .border_color(theme::ring())
+}
+
+/// A queued message as it is read: each `[@name]` tag is its name alone, with the range to draw
+/// as a file's tag. The row stays one press that edits it, so it is not a selectable reader.
+fn queued_tags(text: &str) -> (String, Vec<std::ops::Range<usize>>) {
+    let (mut shown, mut tags, mut at) = (String::new(), Vec::new(), 0);
+    for range in crate::markdown::chip_ranges(text) {
+        shown.push_str(&text[at..range.start]);
+        let start = shown.len();
+        // A thin space each side gives the name room inside its tint, as in the message box.
+        shown.push_str(&format!("\u{2009}{}\u{2009}", &text[range.start + 2..range.end - 1]));
+        tags.push(start..shown.len());
+        at = range.end;
+    }
+    shown.push_str(&text[at..]);
+    (shown, tags)
+}
+
 pub fn queued(shell: &Shell, to: crate::queue::To, cx: &mut Context<Shell>) -> Option<Div> {
     let line = shell.queues.line(&to)?;
     // Tab stops: these are the only way to edit or remove a queued message from the keyboard.
@@ -5277,7 +5330,12 @@ pub fn queued(shell: &Shell, to: crate::queue::To, cx: &mut Context<Shell>) -> O
             .hover(|s| s.bg(theme::white(0.03)))
             .on_click(cx.listener(move |this, _, window, cx| this.edit_queued(press.clone(), id, window, cx)))
             .child(div().mt(px(3.)).flex_none().child(icon("clock", 13., theme::muted())))
-            .child(text.clamped(3, message.text.clone()))
+            .child({
+                let (shown, tags) = queued_tags(&message.text);
+                let chip = gpui::HighlightStyle { color: Some(theme::text()), background_color: Some(theme::white(0.10)), ..Default::default() };
+                let styled = gpui::StyledText::new(shown.clone()).with_highlights(tags.into_iter().map(|r| (r, chip)));
+                text.clamped_styled(3, styled, shown.into())
+            })
             .child(
                 small(("queued-edit", key))
                     .tooltip(tip("Edit this message"))
@@ -6632,8 +6690,7 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
                 let fix = thread_command(w, &thread.spec, text).filter(|_| ix + 2 >= items.len());
                 let note = Doc::of_note(shell, key, ix);
                 let said = prose(text, &note, cx);
-                let mut card =
-                    div().px(px(10.)).pb(px(8.)).flex().flex_col().gap(px(8.)).rounded(px(8.)).bg(theme::white(0.03)).child(said);
+                let mut card = talk_card().gap(px(theme::SPACE_8)).child(said);
                 if let Some((checkout, argv)) = fix {
                     let origin = thread.spec.dir.clone();
                     let dir = checkout.to_string();
@@ -6717,16 +6774,7 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
     // The steps the agent listed for this answer, ticked as it goes.
     let plan = thread.plan();
     if state == State::Working && !plan.is_empty() {
-        let mut steps = div()
-            .flex()
-            .flex_col()
-            .gap(px(5.))
-            .px(px(12.))
-            .py(px(10.))
-            .rounded(px(10.))
-            .bg(theme::white(0.03))
-            .border_1()
-            .border_color(theme::white(0.07));
+        let mut steps = talk_card().gap(px(5.));
         for (text, at) in &plan {
             let mark = div().mt(px(3.)).size(px(14.)).flex_none().flex().items_center().justify_center().rounded_full();
             let mark = match at {
@@ -7500,6 +7548,20 @@ pub fn fork_ask(shell: &Shell, cx: &mut Context<Shell>) -> Option<gpui::Stateful
             .justify_center()
             .child(card),
     )
+}
+
+#[cfg(test)]
+mod queued_tests {
+    use super::queued_tags;
+
+    #[test]
+    fn a_queued_message_shows_its_file_tags_without_brackets() {
+        let (shown, tags) = queued_tags("[@before.png] why can I not select text there? [@a.txt]");
+        assert!(!shown.contains('[') && !shown.contains(']'), "{shown}");
+        assert_eq!(tags.iter().map(|r| shown[r.clone()].trim_matches('\u{2009}')).collect::<Vec<_>>(), ["before.png", "a.txt"]);
+        // Text with no tag, or a bracket that is not one, stays as written.
+        assert_eq!(queued_tags("see [@] and [x]"), ("see [@] and [x]".to_string(), Vec::new()));
+    }
 }
 
 #[cfg(test)]

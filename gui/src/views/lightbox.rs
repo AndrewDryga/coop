@@ -256,7 +256,7 @@ impl Lightbox {
             (true, _, _) => ("Add to the review", "Add to the review  ⏎", "the review"),
             // No task or fork named: the project's own conversation, or the Screens view's.
             (false, _, name) if name.is_empty() => {
-                ("Add to the Super agent's message", "Add to the Super agent's message  ⏎", "the Super agent's message")
+                ("Add to the Super Agent's message", "Add to the Super Agent's message  ⏎", "the Super Agent's message")
             }
             _ => ("Add to the task's message", "Add to the task's message  ⏎", "the task's message"),
         })
@@ -1239,7 +1239,7 @@ mod tests {
         view.about = Some((false, "atlas-api".into(), "2026-12-14-a".into()));
         assert_eq!(view.note_place().map(|p| p.0), Some("Add to the task's message"));
         view.about = Some((false, "atlas-api".into(), String::new()));
-        assert_eq!(view.note_place().map(|p| p.0), Some("Add to the Super agent's message"));
+        assert_eq!(view.note_place().map(|p| p.0), Some("Add to the Super Agent's message"));
     }
 
     #[test]

@@ -12,6 +12,10 @@ drawer reuses the session or starts one on demand. If the box idles out while th
 drawer is open, typing starts it again. Drafts stay local until you send them.
 In a task conversation, typing starts the box for that task. Opening the task alone
 starts nothing. If the task belongs to a fork, sending uses the fork's conversation.
+The drawer and a task's panel have the same row over the message box: **Agent**, the agent
+and model pickers, the options, the context meter and, while the agent idles, a button that
+stops it. The arrows to the start, previous, next and newest message float at the
+conversation's lower right. Drag the small handle on the drawer's top edge to resize it.
 Click **Startup** in a task, the Super Agent drawer or **Review → Conversation** for
 the time spent on each step. **View logs** opens the startup terminal for that agent.
 A fork has its own log even while the parent project is building. After 20 seconds on one
