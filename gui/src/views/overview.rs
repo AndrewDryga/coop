@@ -97,9 +97,24 @@ pub fn facts(ix: usize, r: &Run) -> Div {
         })
 }
 
+/// Why a run may need the person: it failed, it stopped, or its task has not
+/// changed for a long time. None for a run that works as it should.
+pub fn run_trouble(w: &World, r: &Run) -> Option<String> {
+    if matches!(r.step.as_str(), "Failed" | "Merge conflict") {
+        return Some(r.step.clone());
+    }
+    let p = w.project(&r.project)?;
+    let t = p.tasks.iter().find(|t| if r.task.is_empty() { t.title == r.title } else { t.id == r.task })?;
+    if t.state == TaskState::Blocked {
+        return Some("Blocked".into());
+    }
+    // As if nobody worked on it: a run that has not changed its task for hours reads as stalled.
+    t.stuck(false)
+}
+
 /// One running agent: whose mark it carries, what it works on, what it did
-/// last, and how long and how much so far.
-pub fn run_row(ix: usize, r: &Run) -> Div {
+/// last, and how long and how much so far. A run in trouble says why.
+pub fn run_row(ix: usize, r: &Run, trouble: Option<String>) -> Div {
     div()
         .flex_none()
         .min_h(px(76.))
@@ -151,6 +166,7 @@ pub fn run_row(ix: usize, r: &Run) -> Div {
                                 .text_color(theme::text())
                                 .clipped(r.title.clone()),
                         )
+                        .when_some(trouble, |d, why| d.child(status(why, theme::warning())))
                         .when_some(r.started, |d, at| {
                             d.child(num(fmt_dur(elapsed(at))).flex_none().text_color(theme::text()).font_weight(FontWeight::MEDIUM))
                         }),
@@ -496,26 +512,68 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
             needs.iter().take(5).enumerate().map(|(i, n)| need_row(shell, w, i, n, true, i == 0, cx).into_any_element()).collect()
         });
 
+    // What stalled, failed or sat idle comes first, so it is never past the fifth row.
+    let mut runs: Vec<(&Run, Option<String>)> = runs.iter().map(|r| (*r, run_trouble(w, r))).collect();
+    runs.sort_by_key(|(_, trouble)| trouble.is_none());
+    let calm = !runs.is_empty() && runs[0].1.is_none();
+    let projects: Vec<&Project> = w.projects.iter().filter(|p| scope.has_project(&p.name)).collect();
+    // The estimate comes from how long finished tasks took: while that is read the first time it is not known.
+    let reading = shell.histories.is_empty() && shell.history_loading;
+    let empties = super::timeline::queue_empties(shell, w, &projects).map(|at| num(at).text_size(px(12.5)).text_color(theme::text()));
+    let empties = if reading { Some(scramble(5, 7).text_size(px(12.5))) } else { empties };
     let running = panel()
         .flex_1()
         .min_w_0()
         .flex()
         .flex_col()
-        .child(panel_head("Running", page_link("all-running", format!("{} now", runs.len()), Page::Boxes, cx)))
+        .child(panel_head(
+            "Running",
+            div()
+                .flex()
+                .items_center()
+                .gap(px(12.))
+                .when_some(empties, |d, at| {
+                    d.child(
+                        div()
+                            .id("queue-empties")
+                            .flex()
+                            .items_baseline()
+                            .gap(px(6.))
+                            .tooltip(tip("When the last queued task is expected to end, from how long finished tasks took. Tasks that wait for you are not counted."))
+                            .child(div().text_size(px(12.5)).text_color(theme::muted()).child("Queue empties"))
+                            .child(at),
+                    )
+                })
+                .child(page_link("all-running", format!("{} now", runs.len()), Page::Boxes, cx)),
+        ))
+        .when(calm, |d| d.child(div().flex_none().px(px(16.)).pb(px(8.)).child(status("All running normally", theme::success()))))
         .children(if runs.is_empty() {
             vec![empty_state("play", "Nothing is running", "").into_any_element()]
         } else {
-            runs.iter().take(5).enumerate().map(|(i, r)| run_row(i, r).into_any_element()).collect()
+            runs.into_iter().take(5).enumerate().map(|(i, (r, trouble))| run_row(i, r, trouble).into_any_element()).collect()
         });
 
+    // What may need the person first: approvals that hold work back, then the sites that were
+    // refused. The traffic chart is the panel's small picture under them.
+    let asks = super::network::pending_access(w, scope).count();
+    let blocked_sites = if counts.has_blocks { format!("{} sites · {} attempts", counts.hosts, counts.attempts) } else { "None".into() };
     let network = panel()
         .flex_1()
         .min_w_0()
         .flex()
         .flex_col()
         .child(panel_head("Network", page_link("to-network", "Connections", Page::Network, cx)))
-        .child(div().px(px(16.)).child(throughput(shell, w, window, &traffic, 124., 90.0)))
-        .child(div().px(px(16.)).py(px(12.)).flex().items_center().justify_end().child(legend(&traffic)));
+        .child(net_line(
+            0,
+            "lock",
+            "Waiting for approval",
+            asks.to_string(),
+            if asks > 0 { theme::warning() } else { theme::muted() },
+            cx,
+        ))
+        .child(net_line(1, "ban", "Blocked", blocked_sites, if counts.has_blocks { theme::danger() } else { theme::muted() }, cx))
+        .child(div().px(px(16.)).pt(px(12.)).border_t_1().border_color(theme::rule()).child(throughput(shell, w, window, &traffic, 84., 90.0)))
+        .child(div().px(px(16.)).py(px(10.)).flex().items_center().justify_end().child(legend(&traffic)));
 
     // Accounts are this Mac's, not a project's, so the scope does not narrow
     // them. The ones that stop work come first: a lost sign-in, then the
@@ -554,10 +612,29 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
         .flex_col()
         .gap(px(16.))
         .child(tiles)
+        // Problems first: they are never below the fold.
+        .children(notes(w, cx))
         .child(div().flex().flex_none().items_stretch().gap(px(16.)).child(needs_panel).child(running))
         .child(div().flex().flex_none().items_stretch().gap(px(16.)).child(network).child(limits))
-        .children(notes(w, cx))
         .scrolled(&shell.scroll("overview"))
+}
+
+/// One figure of the Network panel: what it counts, and how many. The row opens the Network page.
+fn net_line(ix: usize, glyph: &'static str, label: &'static str, value: String, color: gpui::Hsla, cx: &mut Context<Shell>) -> Stateful<Div> {
+    action(("net-line", ix))
+        .h(px(40.))
+        .flex_none()
+        .px(px(16.))
+        .flex()
+        .items_center()
+        .gap(px(10.))
+        .hover(|s| s.bg(theme::white(0.03)))
+        .border_t_1()
+        .border_color(theme::rule())
+        .on_click(cx.listener(|this, _, _, cx| this.go(Page::Network, cx)))
+        .child(icon(glyph, 14., color))
+        .child(div().flex_1().min_w_0().text_size(px(12.5)).text_color(theme::text()).clipped(label))
+        .child(num(value).flex_none().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).text_color(color))
 }
 
 /// One account: the limit that will stop it first, and when that limit
@@ -672,4 +749,51 @@ pub(super) fn read_notices(w: &World, notes: &[String], cx: &mut Context<Shell>)
         })
     });
     Some(div().flex_none().flex().flex_col().gap(px(8.)).children(runtime).children(rest))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run_on(task: &str, step: &str) -> Run {
+        Run {
+            id: "b1".into(),
+            project: "app".into(),
+            kind: RunKind::Loop,
+            name: "loop".into(),
+            agent: "claude".into(),
+            title: String::new(),
+            step: step.into(),
+            target: String::new(),
+            started: None,
+            tokens: None,
+            cost: None,
+            last: String::new(),
+            progress: None,
+            egress: String::new(),
+            task: task.into(),
+            peers: Vec::new(),
+            load: Series::default(),
+            loading: false,
+        }
+    }
+
+    #[test]
+    fn a_failed_blocked_or_idle_run_says_why_and_a_working_one_says_nothing() {
+        let (mut tasks, _) = crate::live::tasks_from(&serde_json::json!({"tasks":[
+            {"id":"busy","state":"in_progress"},{"id":"held","state":"blocked"},{"id":"idle","state":"in_progress"}
+        ]}));
+        let hours_ago = |h: u64| Some(std::time::SystemTime::now() - std::time::Duration::from_secs(h * 3600));
+        for t in tasks.iter_mut() {
+            t.more.changed = if t.id == "idle" { hours_ago(3) } else { hours_ago(0) };
+        }
+        let mut w = World::default();
+        w.projects.push(Project { name: "app".into(), tasks: tasks.into(), ..Default::default() });
+        assert_eq!(run_trouble(&w, &run_on("busy", "work")), None);
+        assert_eq!(run_trouble(&w, &run_on("held", "work")).as_deref(), Some("Blocked"));
+        assert!(run_trouble(&w, &run_on("idle", "work")).is_some_and(|why| why.starts_with("No change for 3h")));
+        assert_eq!(run_trouble(&w, &run_on("", "Failed")).as_deref(), Some("Failed"));
+        // A run whose task is not known is not called stalled.
+        assert_eq!(run_trouble(&w, &run_on("gone", "work")), None);
+    }
 }

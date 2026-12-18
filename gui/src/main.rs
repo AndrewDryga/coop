@@ -1546,6 +1546,19 @@ fn main() {
                                     r.warnings.push(("No project checks are configured".into(), "The project names no checks, so a merge runs none.".into()));
                                 }
                             }
+                            // "stalled": the task of the last running agent that names one has not changed for three hours.
+                            ("stalled", _) => shell.shared().update(|w| {
+                                let runs = w.runs.clone();
+                                for r in runs.iter().rev() {
+                                    let Some(p) = w.projects.iter_mut().find(|p| p.name == r.project) else { continue };
+                                    let mine = |t: &model::Task| if r.task.is_empty() { t.title == r.title } else { t.id == r.task };
+                                    if let Some(t) = p.tasks.iter_mut().find(|t| mine(t)) {
+                                        (t.state, t.more.standing) = (model::TaskState::InProgress, None);
+                                        t.more.changed = Some(std::time::SystemTime::now() - std::time::Duration::from_secs(3 * 3600));
+                                        return;
+                                    }
+                                }
+                            }),
                             // "conflict=<project>/<fork>": that fork's reviewed commits conflict
                             // with the project branch.
                             ("conflict", at) => {

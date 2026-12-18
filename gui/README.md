@@ -126,7 +126,13 @@ role's mode, which coop defines: an eye for `consult` (it reads and answers), a 
 beside the icon while that role works.
 
 On the Overview, each of the four figures at the top opens the page behind it: Boxes, Needs you,
-Review and Network. The Account limits panel lists the four accounts nearest to stopping work: an
+Review and Network. A problem notice, such as a stopped container runtime or a status that could
+not be read, sits directly under the figures, above the panels. The Running panel lists first the
+runs that failed, whose task is blocked, or whose task has not changed for two hours, each with
+the reason; with none it says **All running normally**. Its header shows when the queued work is
+expected to finish, the same time as **queue empties** on the Tasks timeline. The Network panel
+counts what waits for an approval and the sites that were blocked, above a small traffic chart.
+The Account limits panel lists the four accounts nearest to stopping work: an
 account that needs a sign-in first, then the fullest limits. Each line shows the one limit that
 account will reach first and when it resets. Point at a line to read all of that account's limits,
 or click it to open Accounts. The scope does not narrow this panel, because accounts belong to
@@ -1124,6 +1130,8 @@ stands in for the updater the demo lacks, so the sheet shows its update options 
 control's focus ring in the shot.
 `COOP_GUI_DO=settings` opens the Settings sheet; `settings:configuration` or `settings:reader`
 shows that runtime problem and `settings:changed` another runtime chosen than the one running.
+`stalled` in `COOP_GUI_TASKS` makes one running agent's task show no change for three hours, so
+the Overview lists that run first with its reason.
 `COOP_GUI_DIFF=<file>` shows that file's diff, for example `git show` output, in place of every
 simulated one.
 `COOP_GUI_GROW` gives the simulation more than it has, for a picture of a crowded page: a comma

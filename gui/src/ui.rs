@@ -685,7 +685,7 @@ pub struct Shell {
     /// records coop keeps, in the background, while the timeline is on screen.
     pub histories: HashMap<String, Arc<crate::history::History>>,
     history_at: f64,
-    history_loading: bool,
+    pub(crate) history_loading: bool,
     pub show_backlog: bool,
     /// The form that files a task: open or not, its project, and its title, context,
     /// acceptance and approach fields.
@@ -7968,10 +7968,12 @@ impl Shell {
         true
     }
 
-    /// Keeps the timeline's history of loop stages fresh while the timeline is on screen: read
-    /// again every twenty seconds, off the window's own thread.
+    /// Keeps the history of loop stages fresh while the timeline or the Overview, whose queue
+    /// estimate comes from it, is on screen: read again every twenty seconds, off the window's
+    /// own thread.
     fn want_history(&mut self, cx: &mut Context<Self>) {
-        if self.page != Page::Tasks || self.task_group != TaskGroup::Timeline || self.history_loading || now() - self.history_at < 20.0 {
+        let shown = self.page == Page::Overview || (self.page == Page::Tasks && self.task_group == TaskGroup::Timeline);
+        if !shown || self.history_loading || now() - self.history_at < 20.0 {
             return;
         }
         self.history_at = now();

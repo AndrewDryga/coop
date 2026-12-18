@@ -432,6 +432,88 @@ impl Shell {
     }
 }
 
+/// How long a queued task is expected to take: the typical time a finished one took an agent,
+/// where that is recorded.
+fn typical_length(shell: &Shell, projects: &[&Project]) -> f64 {
+    let mut typical: Vec<f64> = projects.iter().filter_map(|p| shell.histories.get(&p.name).and_then(|h| h.typical_days())).collect();
+    typical.sort_by(f64::total_cmp);
+    typical.get(typical.len() / 2).copied().unwrap_or(3.0 / 24.0)
+}
+
+/// The open work of one project as its runs take it: each run with the tasks it holds and the
+/// queue it takes, then the started and queued tasks no run takes. `all` is every task of the
+/// project the chart may draw.
+#[allow(clippy::too_many_arguments)]
+fn lanes<'a>(
+    p: &'a Project,
+    all: &[&'a Task],
+    runs: &'a [Run],
+    now: f64,
+    from: f64,
+    slot: f64,
+    length: f64,
+    gap: f64,
+) -> (Vec<(&'a Run, Vec<Item<'a>>)>, Vec<Item<'a>>) {
+    // When each open task ends, and whether it is stuck behind a person.
+    let mut ends: HashMap<String, Ends> = p
+        .tasks
+        .iter()
+        .filter(|t| matches!(t.state, TaskState::Blocked | TaskState::InProgress))
+        .map(|t| (t.id.clone(), Ends { bar: now, due: now, held: t.state == TaskState::Blocked || t.more.needs_host.is_some() }))
+        .collect();
+    let mut lanes = Vec::new();
+    let mut taken = HashSet::new();
+    // The project's own loop takes the queue; a fork takes the tasks it was given.
+    let mut queue_taken = false;
+    for r in runs.iter().filter(|r| r.project == p.name) {
+        let fork = r.name.strip_prefix("fork ");
+        let mine = |t: &Task| t.run(&p.name, runs).is_some_and(|held| held.id == r.id) || (fork.is_some() && t.fork.as_deref() == fork);
+        let mut items: Vec<Item> = all
+            .iter()
+            .copied()
+            .filter(|t| matches!(t.state, TaskState::InProgress | TaskState::Blocked) && mine(t))
+            .map(|t| open_item(p, t, now))
+            .collect();
+        let queue: Vec<&Task> = match r.kind {
+            RunKind::Loop if !queue_taken => {
+                queue_taken = true;
+                all.iter().copied().filter(|t| t.state == TaskState::Todo && t.fork.is_none()).collect()
+            }
+            RunKind::Fork => all.iter().copied().filter(|t| t.state == TaskState::Todo && mine(t)).collect(),
+            _ => Vec::new(),
+        };
+        items.extend(plan(p, queue, true, now, from, slot, length, gap, &mut ends));
+        taken.extend(items.iter().map(|i| i.t.id.clone()));
+        lanes.push((r, items));
+    }
+    let rest: Vec<&Task> = all.iter().copied().filter(|t| !taken.contains(&t.id)).collect();
+    let mut queued: Vec<Item> = rest.iter().copied().filter(|t| t.state == TaskState::InProgress).map(|t| open_item(p, t, now)).collect();
+    queued.extend(plan(p, rest.iter().copied().filter(|t| t.state == TaskState::Todo).collect(), false, now, from, slot, length, gap, &mut ends));
+    (lanes, queued)
+}
+
+/// When the queued work of these projects is expected to be done, as the timeline's "queue
+/// empties" figure says it: when the last task placed in a queue is due. None when nothing is
+/// queued, every queued task waits for a person, or the history that gives a task's length is
+/// still being read the first time.
+pub fn queue_empties(shell: &Shell, w: &World, projects: &[&Project]) -> Option<String> {
+    if shell.histories.is_empty() && shell.history_loading {
+        return None;
+    }
+    let now = day_frac(SystemTime::now());
+    let length = typical_length(shell, projects);
+    let end = projects
+        .iter()
+        .flat_map(|p| {
+            // The same tasks the chart places, so both give the same time; a backlog task is never drawn.
+            let open: Vec<&Task> = p.tasks.iter().filter(|t| t.state != TaskState::Done).collect();
+            let (lanes, queued) = lanes(p, &open, &w.runs, now, now, length, length, 0.0);
+            lanes.into_iter().flat_map(|l| l.1).chain(queued).filter(|i| !i.t.more.backlog).filter_map(|i| i.due).collect::<Vec<_>>()
+        })
+        .fold(None, |best: Option<f64>, end| Some(best.map_or(end, |b| b.max(end))))?;
+    Some(clock(end, now))
+}
+
 pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Project, &Task)], tall: f32, cx: &mut Context<Shell>) -> Div {
     let now = day_frac(SystemTime::now());
     let span = span(shell);
@@ -445,11 +527,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
     let end = start + total;
     let x = move |d: f64| ((d - start) / total) as f32 * width;
     // A queued task has no length yet. It gets a slot wide enough to read at any zoom.
-    // A queued task is as long as a finished one typically took an agent, where that is recorded.
-    let mut typical: Vec<f64> = projects.iter().filter_map(|p| shell.histories.get(&p.name).and_then(|h| h.typical_days())).collect();
-    typical.sort_by(f64::total_cmp);
-    let typical = typical.get(typical.len() / 2).copied();
-    let length = typical.unwrap_or(3.0 / 24.0);
+    let length = typical_length(shell, projects);
     let slot = length.max(46.0 * total / width as f64);
     let gap = 8.0 * total / width as f64;
 
@@ -471,37 +549,10 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
         // A filter hides rows, never the work ahead of them.
         let all: Vec<_> = p.tasks.iter().filter(|t| t.state != TaskState::Done || visible.contains(t.id.as_str())).collect();
         let shown = |item: &Item| visible.contains(item.t.id.as_str());
-        // When each open task ends, and whether it is stuck behind a person.
-        let mut ends: HashMap<String, Ends> = p
-            .tasks
-            .iter()
-            .filter(|t| matches!(t.state, TaskState::Blocked | TaskState::InProgress))
-            .map(|t| (t.id.clone(), Ends { bar: now, due: now, held: t.state == TaskState::Blocked || t.more.needs_host.is_some() }))
-            .collect();
+        let (lanes, queued) = lanes(p, &all, &w.runs, now, now + gap * 2.0, slot, length, gap);
         let mut body: Vec<Line> = Vec::new();
-        let mut taken = HashSet::new();
-        // The project's own loop takes the queue; a fork takes the tasks it was given.
-        let mut queue_taken = false;
-        for r in w.runs.iter().filter(|r| r.project == p.name) {
-            let fork = r.name.strip_prefix("fork ");
-            let mine =
-                |t: &Task| t.run(&p.name, &w.runs).is_some_and(|held| held.id == r.id) || (fork.is_some() && t.fork.as_deref() == fork);
-            let mut items: Vec<Item> = all
-                .iter()
-                .copied()
-                .filter(|t| matches!(t.state, TaskState::InProgress | TaskState::Blocked) && mine(t))
-                .map(|t| open_item(p, t, now))
-                .collect();
-            let queue: Vec<&Task> = match r.kind {
-                RunKind::Loop if !queue_taken => {
-                    queue_taken = true;
-                    all.iter().copied().filter(|t| t.state == TaskState::Todo && t.fork.is_none()).collect()
-                }
-                RunKind::Fork => all.iter().copied().filter(|t| t.state == TaskState::Todo && mine(t)).collect(),
-                _ => Vec::new(),
-            };
-            items.extend(plan(p, queue, true, now, now + gap * 2.0, slot, length, gap, &mut ends));
-            taken.extend(items.iter().map(|i| i.t.id.as_str()));
+        let taken: HashSet<&str> = lanes.iter().flat_map(|(_, items)| items.iter().map(|i| i.t.id.as_str())).collect();
+        for (r, mut items) in lanes {
             items.retain(shown);
             if items.is_empty() {
                 continue;
@@ -510,19 +561,6 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
             body.extend(items.into_iter().map(Line::Task));
         }
         let rest: Vec<&Task> = all.iter().copied().filter(|t| !taken.contains(t.id.as_str())).collect();
-        let mut queued: Vec<Item> =
-            rest.iter().copied().filter(|t| t.state == TaskState::InProgress).map(|t| open_item(p, t, now)).collect();
-        queued.extend(plan(
-            p,
-            rest.iter().copied().filter(|t| t.state == TaskState::Todo).collect(),
-            false,
-            now,
-            now + gap * 2.0,
-            slot,
-            length,
-            gap,
-            &mut ends,
-        ));
         let blocked: Vec<Item> = rest.iter().copied().filter(|t| t.state == TaskState::Blocked).map(|t| open_item(p, t, now)).collect();
         let mut done: Vec<Item> = rest
             .iter()
@@ -1684,6 +1722,23 @@ fn a_queued_task_starts_when_it_can_and_the_estimate_ignores_the_zoom() {
     assert_eq!(due(&near), due(&far));
     assert_eq!(due(&near), day_frac(at) + 0.125);
     assert_eq!(near.iter().find(|i| i.t.id == "third").unwrap().due, Some(now + 3.0 * 0.125));
+}
+
+#[test]
+fn the_overview_estimate_is_the_charts_at_any_zoom() {
+    let (tasks, _) = crate::live::tasks_from(&serde_json::json!({"tasks":[
+        {"id":"first","state":"todo"},{"id":"second","state":"todo","waits_on":"first"},{"id":"host","state":"todo","needs_host":"Needs local login"}
+    ]}));
+    let p = Project { tasks: tasks.into(), ..Default::default() };
+    let all: Vec<&Task> = p.tasks.iter().collect();
+    let now = day_frac(SystemTime::now());
+    let end = |slot: f64, gap: f64| {
+        let (lanes, queued) = lanes(&p, &all, &[], now, now + gap * 2.0, slot, 0.125, gap);
+        lanes.into_iter().flat_map(|l| l.1).chain(queued).filter_map(|i| i.due).fold(0.0, f64::max)
+    };
+    // queue_empties places the queue with no gap and a bar as long as a task.
+    assert_eq!(end(0.125, 0.0), end(4.0, 0.1));
+    assert_eq!(end(0.125, 0.0), now + 2.0 * 0.125, "two tasks one after another; the one that waits for a person has no date");
 }
 
 #[test]
