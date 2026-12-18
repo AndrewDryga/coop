@@ -10995,7 +10995,12 @@ impl Shell {
     /// Runs `git push` in a terminal, offered only after a push failed because Git needed a
     /// password or a passphrase it could not ask for in the app.
     pub fn push_in_terminal(&mut self, project: &str, cx: &mut Context<Self>) {
-        let Some(dir) = self.project_path(project) else { return };
+        // The demo's folders are not on this Mac: `console` says what it would run instead.
+        let dir = match self.project_path(project) {
+            Some(dir) => dir,
+            None if self.mode == Mode::Demo => String::new(),
+            None => return self.warn("That project's folder is not here any more.", cx),
+        };
         self.console(&format!("Push · {project}"), &dir, &words("git push"), false, cx);
     }
 

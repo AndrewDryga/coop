@@ -2946,9 +2946,21 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     let _ = window.update(cx, |shell, _, cx| shell.close_consoles(cx));
     // A push that failed because Git needed a password offers a terminal, and only it does.
     let _ = window.update(cx, |shell, _, cx| shell.stage_push_failed("dispatch", true, cx));
-    let offered = press_drawn(cx, "branch push in a terminal").await;
-    let ran = window.update(cx, |s, _, _| s.toast.as_ref().is_some_and(|t| t.text.contains("git push"))).unwrap_or(false);
+    // Pressed once the failure has settled, as a person sees it: its log open below the page,
+    // which moves the button.
+    let settled = draw_until(any, cx, "the failed push's log", |cx| {
+        window.update(cx, |s, _, _| s.consoles.iter().any(|c| c.label == "Push · dispatch")).unwrap_or(false)
+    })
+    .await;
+    let _ = crate::controls::take_place("branch push in a terminal");
+    send(cx, Vec::new());
+    let offered = settled && press_drawn(cx, "branch push in a terminal").await;
+    // A failure's toast still on screen holds the simulated run's line back until it goes.
+    let ran = window
+        .update(cx, |s, _, _| [&s.toast, &s.toast_next].into_iter().flatten().any(|t| t.text.contains("git push")))
+        .unwrap_or(false);
     check("a push that needs a password offers Push in a terminal, which runs git push", offered && ran);
+    let _ = window.update(cx, |shell, _, cx| shell.close_consoles(cx));
     // Push in the branch's menu runs the push the Push button runs, in the app.
     let _ = window.update(cx, |shell, _, cx| {
         shell.open_branch("atlas-api", cx);
