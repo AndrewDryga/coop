@@ -1999,6 +1999,16 @@ pub struct DiffRow {
 /// The note under a line that ends its file without a newline.
 pub const NO_NEWLINE: &str = "No newline at the end of the file";
 
+/// The notes that say a file was added or deleted, from Git's "new file mode" and "deleted file
+/// mode" lines. They repeat what the file's lines already say, so a file's Viewed sum skips them.
+pub const NEW_FILE: &str = "New file";
+pub const NEW_EMPTY_FILE: &str = "New empty file";
+pub const DELETED_FILE: &str = "Deleted";
+
+pub fn is_file_kind_note(row: &DiffRow) -> bool {
+    row.kind == RowKind::Note && matches!(row.text.as_str(), NEW_FILE | NEW_EMPTY_FILE | DELETED_FILE)
+}
+
 /// A file's mode change in words: whether it became executable, from Git's octal modes.
 fn mode_words(old: &str, new: &str) -> &'static str {
     let exec = |mode: &str| u32::from_str_radix(mode, 8).is_ok_and(|m| m & 0o111 != 0);
@@ -2176,8 +2186,17 @@ fn parse_patch(text: &str, max_rows: Option<usize>, local: bool) -> Diff {
     let mut file_row: Option<usize> = None;
     let mut in_hunk = false;
     let mut old_mode: Option<String> = None;
+    // The "New file" note of the file being read, until a hunk or a binary line shows it has content.
+    let mut new_note: Option<usize> = None;
+    let say_empty = |rows: &mut Vec<DiffRow>, note: &mut Option<usize>| {
+        if let Some(i) = note.take() {
+            rows[i].text = NEW_EMPTY_FILE.into();
+        }
+    };
     for line in text.lines() {
         if max_rows.is_some_and(|limit| rows.len() >= limit) {
+            // The file may go on past the cut: do not call it empty.
+            new_note = None;
             rows.push(DiffRow {
                 kind: RowKind::Note,
                 text: if local { "Preview truncated" } else { "The rest of this diff is not shown. git show prints all of it." }.into(),
@@ -2225,6 +2244,13 @@ fn parse_patch(text: &str, max_rows: Option<usize>, local: bool) -> Diff {
             rows.push(DiffRow { kind: RowKind::Note, text: NO_NEWLINE.into(), old: None, new: None, counts: (0, 0), detail: Some(side.into()) });
         } else if let (Some(from), Some(i)) = (line.strip_prefix("rename from "), file_row.filter(|_| !in_hunk)) {
             rows[i].detail = Some(git_path(from));
+        } else if let (false, Some(mode), Some(_)) = (local, line.strip_prefix("new file mode "), file_row.filter(|_| !in_hunk)) {
+            // Uncommitted changes says a file is new in its file list, and reads its own "New file"
+            // note as the start of an untracked file's lines: only commit and fork diffs add these.
+            new_note = Some(rows.len());
+            rows.push(DiffRow { kind: RowKind::Note, text: NEW_FILE.into(), old: None, new: None, counts: (0, 0), detail: Some(format!("Mode {mode}")) });
+        } else if let (false, Some(mode), Some(_)) = (local, line.strip_prefix("deleted file mode "), file_row.filter(|_| !in_hunk)) {
+            rows.push(DiffRow { kind: RowKind::Note, text: DELETED_FILE.into(), old: None, new: None, counts: (0, 0), detail: Some(format!("Mode {mode}")) });
         } else if local
             && (matches!(line, "Staged" | "Working tree" | "New file" | "Preview truncated")
                 || (file_row.is_none() && !in_hunk && !line.starts_with("diff --git ")))
@@ -2235,6 +2261,7 @@ fn parse_patch(text: &str, max_rows: Option<usize>, local: bool) -> Diff {
             }
             rows.push(DiffRow { kind: RowKind::Note, text: line.into(), old: None, new: None, counts: (0, 0), detail: None });
         } else if let Some(rest) = line.strip_prefix("diff --git ") {
+            say_empty(&mut rows, &mut new_note);
             in_hunk = false;
             old_mode = None;
             let path = header_path(rest);
@@ -2243,6 +2270,7 @@ fn parse_patch(text: &str, max_rows: Option<usize>, local: bool) -> Diff {
             rows.push(DiffRow { kind: RowKind::File, text: path, old: None, new: None, counts: (0, 0), detail: None });
         } else if line.starts_with("@@") {
             in_hunk = true;
+            new_note = None;
             // @@ -12,7 +12,9 @@ func name
             let mut parts = line.split(' ');
             let from = parts.nth(1).unwrap_or("-0");
@@ -2259,6 +2287,7 @@ fn parse_patch(text: &str, max_rows: Option<usize>, local: bool) -> Diff {
         {
             continue;
         } else if line.starts_with("Binary files") {
+            new_note = None;
             rows.push(DiffRow { kind: RowKind::Note, text: "Binary file".into(), old: None, new: None, counts: (0, 0), detail: None });
         } else if let Some(body) = line.strip_prefix('+') {
             d.added += 1;
@@ -2280,6 +2309,7 @@ fn parse_patch(text: &str, max_rows: Option<usize>, local: bool) -> Diff {
             new += 1;
         }
     }
+    say_empty(&mut rows, &mut new_note);
     if local {
         rows.retain(|r| r.kind != RowKind::File);
     } else if max_rows.is_none() {
@@ -2507,7 +2537,7 @@ pub fn file_spans(rows: &[DiffRow]) -> Vec<FileSpan> {
                 from.hash(&mut hasher);
             }
             out.push(FileSpan { row: ix, end: rows.len(), path: row.text.clone(), sum: 0 });
-        } else {
+        } else if !is_file_kind_note(row) {
             (row.kind as u8, &row.text).hash(&mut hasher);
         }
     }

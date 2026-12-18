@@ -289,10 +289,10 @@ fn fix_staged(plan: Plan, stage: &str) -> ToolFix {
     fix
 }
 
-/// A change as the rows the setup page draws: a new file is all added lines.
+/// A change as the rows the setup page draws: a new file is all added lines, with no note above.
 fn change_rows(c: &setup::Change) -> Arc<Vec<crate::model::DiffRow>> {
     let rows = crate::model::parse_diff(&setup::diff_text(c), 4000).rows;
-    Arc::new(rows.iter().filter(|r| r.kind != crate::model::RowKind::File).cloned().collect())
+    Arc::new(rows.iter().filter(|r| r.kind != crate::model::RowKind::File && !crate::model::is_file_kind_note(r)).cloned().collect())
 }
 
 /// The AGENTS.md change a plan writes.

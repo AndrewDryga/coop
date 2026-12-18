@@ -1827,7 +1827,7 @@ pub fn diff_for(project: &str, sha: &str) -> String {
 }
 
 /// A sample diff for a picture of the diff views: "kinds" holds a binary, a renamed, a deleted,
-/// a mode-only and an empty file, a line with no newline at its end, tabs and wide characters;
+/// a mode-only, an empty and a new file, a line with no newline at its end, tabs and wide characters;
 /// "long" is one file with 3,000 changed lines.
 fn sample_diff(kind: &str) -> Option<String> {
     match kind {
@@ -1838,6 +1838,7 @@ fn sample_diff(kind: &str) -> Option<String> {
                 "diff --git a/src/legacy.rs b/src/legacy.rs\ndeleted file mode 100644\nindex 9a8b7c6..0000000\n--- a/src/legacy.rs\n+++ /dev/null\n@@ -1,4 +0,0 @@\n-// The old limiter, kept for one release.\n-pub fn allow(n: u32) -> bool {\n-    n < 5\n-}\n",
                 "diff --git a/scripts/release.sh b/scripts/release.sh\nold mode 100644\nnew mode 100755\n",
                 "diff --git a/docs/.keep b/docs/.keep\nnew file mode 100644\nindex 0000000..e69de29\n",
+                "diff --git a/docs/quota.md b/docs/quota.md\nnew file mode 100644\nindex 0000000..7c4a013\n--- /dev/null\n+++ b/docs/quota.md\n@@ -0,0 +1,2 @@\n+# Quota\n+Ten requests per minute per customer.\n",
                 "diff --git a/docs/limits.md b/docs/limits.md\nindex 2b3c4d5..6e7f8a9 100644\n--- a/docs/limits.md\n+++ b/docs/limits.md\n@@ -1,3 +1,3 @@\n # Limits\n-Five requests per minute.\n+Ten requests per minute. 每分钟十个请求。 \u{1F680}\n-\tTabs:\tone\ttwo\n\\ No newline at end of file\n+\tTabs:\tone\ttwo\tthree\n\\ No newline at end of file\n",
             ]
             .concat(),

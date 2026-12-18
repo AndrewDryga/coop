@@ -5951,6 +5951,42 @@ mod shipped_tests {
         assert_ne!(plain.spans[0].sum, diff.spans[4].sum);
     }
 
+    /// `git show --format=` (git 2.50) of a new file with lines, a new empty file, a deleted file,
+    /// a new binary file and a deleted empty file.
+    const ADDED_AND_DELETED: &str = "diff --git a/a.txt b/a.txt\nnew file mode 100644\nindex 0000000..5626abf\n--- /dev/null\n+++ b/a.txt\n@@ -0,0 +1 @@\n+one\ndiff --git a/docs/.keep b/docs/.keep\nnew file mode 100644\nindex 0000000..e69de29\ndiff --git a/old.rs b/old.rs\ndeleted file mode 100755\nindex 9a8b7c6..0000000\n--- a/old.rs\n+++ /dev/null\n@@ -1 +0,0 @@\n-gone\ndiff --git a/logo.png b/logo.png\nnew file mode 100644\nindex 0000000..a4c2f09\nBinary files /dev/null and b/logo.png differ\ndiff --git a/blank b/blank\ndeleted file mode 100644\nindex e69de29..0000000\ndiff --git a/last b/last\nnew file mode 100644\nindex 0000000..e69de29\n";
+
+    #[test]
+    fn a_diff_names_new_deleted_and_empty_files_in_words() {
+        use crate::model::{DELETED_FILE, NEW_EMPTY_FILE, NEW_FILE};
+        let diff = parse_review_diff(ADDED_AND_DELETED);
+        let rows = &diff.rows;
+        let after = |path: &str| -> Vec<(RowKind, &str, Option<&str>)> {
+            let at = rows.iter().position(|r| r.kind == RowKind::File && r.text == path).unwrap();
+            rows[at + 1..].iter().take_while(|r| r.kind != RowKind::File).map(|r| (r.kind, r.text.as_str(), r.detail.as_deref())).collect()
+        };
+        assert_eq!(after("a.txt")[0], (RowKind::Note, NEW_FILE, Some("Mode 100644")));
+        assert_eq!(after("a.txt")[1].0, RowKind::Hunk);
+        assert_eq!(after("docs/.keep"), vec![(RowKind::Note, NEW_EMPTY_FILE, Some("Mode 100644"))]);
+        assert_eq!(after("old.rs")[0], (RowKind::Note, DELETED_FILE, Some("Mode 100755")));
+        assert_eq!(after("logo.png"), vec![(RowKind::Note, NEW_FILE, Some("Mode 100644")), (RowKind::Note, "Binary file", None)]);
+        assert_eq!(after("blank"), vec![(RowKind::Note, DELETED_FILE, Some("Mode 100644"))]);
+        // The last file of the diff is empty too.
+        assert_eq!(after("last"), vec![(RowKind::Note, NEW_EMPTY_FILE, Some("Mode 100644"))]);
+        // Git's header lines never show as text, and the totals count only lines.
+        assert!(!rows.iter().any(|r| r.text.contains("file mode")));
+        assert_eq!((diff.files, diff.added, diff.removed), (6, 1, 1));
+        // The notes repeat the lines: a file marked viewed before they existed stays viewed.
+        let bare = parse_review_diff(&ADDED_AND_DELETED.replace("new file mode 100644\n", "").replace("deleted file mode 100755\n", "").replace("deleted file mode 100644\n", ""));
+        let sums = |d: &crate::model::Diff| d.spans.iter().map(|s| s.sum).collect::<Vec<_>>();
+        assert_eq!(sums(&diff), sums(&bare));
+        // A diff cut right after the note may go on: it is not called empty.
+        let cut = crate::model::parse_diff("diff --git a/a.txt b/a.txt\nnew file mode 100644\n@@ -0,0 +1 @@\n+one\n", 2);
+        assert_eq!(cut.rows[1].text, NEW_FILE);
+        // Uncommitted changes names a new file in its own list and keeps its rows as they were.
+        let local = crate::model::parse_checkout_diff(&format!("Staged\n{ADDED_AND_DELETED}"));
+        assert!(!local.rows.iter().any(|r| matches!(r.text.as_str(), NEW_FILE | NEW_EMPTY_FILE | DELETED_FILE)));
+    }
+
     #[test]
     fn every_fork_standing_has_a_rank_and_decisions_sort_first() {
         // Every standing coop's fork states give, and the two `standing_of` adds.
