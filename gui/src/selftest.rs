@@ -2980,12 +2980,9 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     let _ = window.update(cx, |shell, _, cx| shell.close_consoles(cx));
     // A push that failed because Git needed a password offers a terminal, and only it does.
     let _ = window.update(cx, |shell, _, cx| shell.stage_push_failed("dispatch", true, cx));
-    // Pressed once the failure has settled, as a person sees it: its log open below the page,
-    // which moves the button.
-    let settled = draw_until(any, cx, "the failed push's log", |cx| {
-        window.update(cx, |s, _, _| s.consoles.iter().any(|c| c.label == "Push · dispatch")).unwrap_or(false)
-    })
-    .await;
+    // Pressed once the failure has settled, as a person sees it: its toast is up and the page
+    // has drawn the reason, which places the button.
+    let settled = draw_until(any, cx, "the failed push to settle", |cx| window.update(cx, |s, _, _| s.op_settled()).unwrap_or(false)).await;
     let _ = crate::controls::take_place("branch push in a terminal");
     send(cx, Vec::new());
     let offered = settled && press_drawn(cx, "branch push in a terminal").await;
