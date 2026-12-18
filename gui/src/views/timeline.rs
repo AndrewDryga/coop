@@ -859,7 +859,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
     let mut under = div().absolute().top_0().bottom_0().left(px(titles)).right_0().overflow_hidden();
     for (at, _, weekend, major) in &ticks {
         if *weekend {
-            under = under.child(div().absolute().top_0().bottom_0().left(px(x(*at))).w(px(x(*at + 1.0) - x(*at))).bg(theme::white(0.018)));
+            under = under.child(div().absolute().top_0().bottom_0().left(px(x(*at))).w(px(x(*at + 1.0) - x(*at))).bg(theme::white(0.018))); // wash: a weekend's band behind the timeline
         }
         under = under.child(div().absolute().top_0().bottom_0().left(px(x(*at))).w(px(1.)).bg(theme::white(if *major {
             0.055
@@ -1053,7 +1053,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                 .rounded(px(theme::RADIUS_6))
                 .text_size(px(theme::TEXT_BASE))
                 .text_color(theme::muted())
-                .hover(|s| s.bg(theme::white(0.04)).text_color(theme::text()))
+                .hover(|s| s.bg(theme::wash_hover()).text_color(theme::text()))
                 .child(format!("+{} more finished in this window", fmt_count(more as u64)))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if !std::mem::take(&mut this.timeline_moved) {
@@ -1181,7 +1181,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                 .items_center()
                 .rounded(px(theme::RADIUS_6))
                 .when(on, |d| d.bg(alpha(theme::cyan(), 0.08)))
-                .hover(|s| s.bg(theme::white(0.04)))
+                .hover(|s| s.bg(theme::wash_hover()))
                 .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| {
                     // The end of a drag over the chart is not a click on the row under it.
                     if std::mem::take(&mut this.timeline_moved) {

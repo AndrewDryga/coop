@@ -262,7 +262,7 @@ pub fn time_chart(
             let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
             for i in 0..=rules {
                 let y = y0 + (h - 1.0) * i as f32 / rules.max(1) as f32;
-                let c = if i == rules { theme::white(0.10) } else { theme::white(0.045) };
+                let c = if i == rules { theme::white(0.10) } else { theme::white(0.045) }; // wash: a chart's baseline and its grid lines
                 window.paint_quad(fill(Bounds { origin: pt(x0, y.round()), size: size(px(w), px(1.0)) }, c));
             }
             let end = now() - lag;
@@ -404,7 +404,7 @@ pub fn flow(links: Vec<FlowLink>, g: FlowGeometry) -> impl IntoElement + Styled 
                             b.line_to(pt(q.0, q.1));
                         }
                         if let Ok(p) = b.build() {
-                            window.paint_path(p, theme::white(0.09));
+                            window.paint_path(p, theme::white(0.09)); // wash: a blocked try's dashed path on the network map
                         }
                         // A short bar across the path: the attempt ends here.
                         let bar = Bounds { origin: pt(at_edge.0 - 1.5, at_edge.1 - 5.0), size: size(px(3.0), px(10.0)) };
@@ -426,7 +426,7 @@ pub fn flow(links: Vec<FlowLink>, g: FlowGeometry) -> impl IntoElement + Styled 
                         b.move_to(pt(p0.0, p0.1));
                         b.cubic_bezier_to(pt(p1.0, p1.1), pt(c0.0, c0.1), pt(c1.0, c1.1));
                         if let Ok(p) = b.build() {
-                            window.paint_path(p, theme::white(0.07 + 0.09 * wgt));
+                            window.paint_path(p, theme::white(0.07 + 0.09 * wgt)); // wash: a link on the network map, brighter as it carries more
                         }
                         // Every dot moves at one fixed speed, so a changing rate
                         // never moves a dot. A busier link lights more of its
