@@ -874,7 +874,7 @@ impl PrState {
         match self {
             Self::Open => ("Open", "pull-request", theme::success()),
             Self::Closed => ("Closed", "pull-request-closed", theme::danger()),
-            Self::Merged => ("Merged", "merge", theme::cyan()),
+            Self::Merged => ("Merged", "merge", theme::success()),
         }
     }
 
@@ -936,12 +936,13 @@ fn branch_details(repo: &str, base: &str, head: &str) -> String {
 
 pub(super) fn destination(shell: &Shell, project: &Project, link: &Link, pr: Option<&Incoming>, cx: &Context<Shell>) -> (Div, Div) {
     let checks = pr.and_then(|pr| shell.actions.pr(pr, &project.name, &project.path));
-    let (glyph, status) = match pr {
+    let (glyph, hint) = match pr {
         Some(pr) => (pr.state.glyph(theme::ICON_MD), format!("Pull request #{} · {}", link.number(), pr.state.look().0)),
         None => (icon("pull-request", theme::ICON_MD, theme::muted()), format!("Pull request #{}", link.number())),
     };
     let title = linked_title(pr.map_or("", |pr| &pr.title), link.number(), link.url(), theme::TEXT_LG, cx).text_color(theme::body());
-    let identity = super::review::destination_title(shell, glyph, status, title, checks, cx);
+    let identity = super::review::destination_title(shell, glyph, hint, title, checks, cx)
+        .when(pr.is_some_and(|pr| pr.diverged), |d| d.child(status("Versions differ", theme::warning())));
     let target = branch_target(link.repository(), link.base(), cx).id("pr-target").tooltip(tip(branch_details(
         link.repository(),
         link.base(),

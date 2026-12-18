@@ -3460,11 +3460,15 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
         // server, started from the fork's folder.
         .when(project.dev_server, |d| d.child(second_place(super::preview::control(shell, w, project, Some(&f.name), cx))))
         .when(shell.pr_watches.fork.as_ref().is_some_and(|w| w.failed), |d| {
-            d.child(icon_button("pr-retry", "alert", "Couldn’t check for PR updates. Click to retry.").on_click(cx.listener(
-                |this, _, _, cx| {
-                    this.refresh_linked_pr(std::time::Duration::ZERO, cx);
-                },
-            )))
+            // A word for the state and a Retry that runs the same check again.
+            d.child(div().id("pr-unchecked").child(status("Not checked", theme::warning())).tooltip(tip("Couldn’t check the pull request for updates.")))
+                .child(
+                    ButtonSize::REGULAR
+                        .icon(icon("retry", theme::ICON_SM, theme::body()))
+                        .button("pr-retry", "Retry", false)
+                        .tooltip(tip("Checks the pull request for updates again."))
+                        .on_click(cx.listener(|this, _, _, cx| this.refresh_linked_pr(std::time::Duration::ZERO, cx))),
+                )
         })
         .child({
             let discard_hold =
@@ -3561,13 +3565,12 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                 (busy_button("pulling-pr", "Getting the latest…"), false)
             } else if let Some(pr) = incoming {
                 if pr.diverged {
+                    // The status word beside the title says the versions differ; the pull request
+                    // is where the person compares them.
                     (
-                        idle_button(
-                            "pr-diverged",
-                            "Versions differ",
-                            "Open the pull request to compare the branches. Coop will keep your local commits.",
-                        ),
-                        false,
+                        pull_request::visit(pr.link.url(), true, cx)
+                            .tooltip(tip("Open the pull request to compare the branches. Coop keeps your local commits.")),
+                        true,
                     )
                 } else {
                     let count = if pr.count == 1 { "1 commit".to_owned() } else { format!("{} commits", pr.count) };

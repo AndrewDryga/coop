@@ -1359,8 +1359,8 @@ request in memory, with no git, gh or network: the panel as `draft` (title and s
 `changed` (the fork changed under it), `unavailable`, `publishing`, `publish-failed`, `existing` (an
 open pull request whose description is updated), `closed` (Reopen PR), `push` and `pushing` (commits
 to send to an open one) or `merged`; the header as `published` (the title links to GitHub),
-`incoming` (Get the latest), `pulling`, `diverged`, `ahead` (Push commits…), `reopen`, `merged-tip`
-(Delete locally…), `verifying` or `unchecked` (the check for updates failed). `publishing`,
+`incoming` (Get the latest), `pulling`, `diverged` (Versions differ, Open on GitHub), `ahead` (Push
+commits…), `reopen`, `merged-tip` (Delete locally…), `verifying` or `unchecked` (Not checked, Retry). `publishing`,
 `pushing` and `pulling` hold until the window closes.
 `COOP_GUI_DO=push` on simulated data pushes every branch that waits; `push:<project>` pushes that one
 branch, signing first when it has unsigned commits (`dispatch`); `push-refused:<project>` ends that
