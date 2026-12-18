@@ -924,7 +924,7 @@ A `gate:` that names its checks (`lint: make lint`) gets one line per name. A on
 gets one line, "Project checks". A project with no `gate:` shows that line as a caution with
 **Ask the agent to set up checks**, which adds a self-contained task to the project's queue once.
 
-Click the rebase or a check to read that step's output. **Run checks** runs
+Click **Fits on the latest <branch>** or a check to read that step's output. **Run checks** runs
 `coop fork review <name> --stat --gate --json`: each check's result and time come from its
 `checks.list`, and its output from what coop prints on stderr as it runs. A merge has no JSON
 form, so its output is split at the lines coop prints for each check ("Running <name>: …" or
