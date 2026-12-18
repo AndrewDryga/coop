@@ -74,9 +74,9 @@ impl Shell {
                             .map(|l| plain_line(&l))
                             .unwrap_or_else(|| "Coop did not add the task.".into());
                         let all = format!("{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-                        this.say_failed(said, &at, &all, cx);
+                        this.say_failed("Undo change", said, &at, &all, cx);
                     }
-                    None => this.say_failed("Could not run coop.", &at, "", cx),
+                    None => this.say_failed("Undo change", "Could not run coop.", &at, "", cx),
                 }
                 cx.notify();
             });

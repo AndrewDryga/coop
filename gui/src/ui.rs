@@ -275,13 +275,20 @@ impl Console {
     /// with None, for a staged page.
     #[cfg(feature = "shots")]
     pub fn staged(label: &str, dir: &str, lines: &[&str], exit: Option<i32>) -> Arc<Console> {
+        Self::ran(label, "coop up --serve", dir, lines, exit)
+    }
+
+    /// A command `title` run in `dir` that printed these lines and ended with `exit`, or still
+    /// runs with None, for a staged page.
+    #[cfg(feature = "shots")]
+    pub fn ran(label: &str, title: &str, dir: &str, lines: &[&str], exit: Option<i32>) -> Arc<Console> {
         let mut text = live::ConsoleText::default();
         text.lines = lines.iter().map(|l| l.to_string()).collect();
         text.exit = exit;
         Arc::new(Console {
             operation: Default::default(),
             label: label.to_string(),
-            title: "coop up --serve".into(),
+            title: title.into(),
             text: Arc::new(std::sync::Mutex::new(text)),
             follows: false,
             asks_nothing: Default::default(),
@@ -2106,10 +2113,6 @@ impl Shell {
     }
 
     pub fn go_back(&mut self, cx: &mut Context<Self>) {
-        if self.diagnostics.open && self.diagnostics.clear_selection() {
-            cx.notify();
-            return;
-        }
         if self.diagnostics.open && self.back.is_empty() {
             self.diagnostics.close();
             cx.notify();
@@ -2626,20 +2629,27 @@ impl Shell {
         }
     }
 
+    /// A problem the app found itself, where the caller cannot name what the person was doing:
+    /// Diagnostics lists it as an "App message".
     pub fn warn(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
-        self.say_failed(text, "", "", cx);
+        self.warn_as("App message", text, cx);
+    }
+
+    /// A problem the app found itself while the person was `doing` something, such as "Create task".
+    pub fn warn_as(&mut self, doing: &str, text: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.say_failed(doing, text, "", "", cx);
     }
 
     /// Says that a command run in `dir` failed, with the command coop names to fix it when
-    /// `output` names one.
-    pub fn say_failed(&mut self, text: impl Into<SharedString>, dir: &str, output: &str, cx: &mut Context<Self>) {
+    /// `output` names one. Diagnostics keeps it under `doing`: what the person was doing.
+    pub fn say_failed(&mut self, doing: &str, text: impl Into<SharedString>, dir: &str, output: &str, cx: &mut Context<Self>) {
         // A failed first launch can report its fork before status lists it.
         // Keep the hint and resolve it against fresh status at render time.
         let fix = fix_for(output, dir);
         let text = text.into();
         // A toast goes away, so Diagnostics keeps every failure for later.
         let reason = output.lines().rev().map(str::trim).find(|l| !l.is_empty()).unwrap_or_default();
-        crate::diagnostics::note(dir, "Failed", 0., &if reason.is_empty() { text.to_string() } else { format!("{text} · {reason}") });
+        crate::diagnostics::note(dir, doing, 0., &if reason.is_empty() { text.to_string() } else { format!("{text} · {reason}") });
         (self.toast_held, self.toast_copied, self.toast_confirm) = (false, false, false);
         self.toast = Some(Toast { text, at: now(), failed: true, fix, open: None, report: None, output: toast_output(output) });
         cx.notify();
@@ -4621,9 +4631,10 @@ impl Shell {
                                         .map(|l| plain_line(&l))
                                         .unwrap_or_else(|| "The command failed and printed nothing.".into()),
                                     format!("{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)),
+                                    crate::diagnostics::command(&argv),
                                 ));
                             }
-                            Err(_) => return Some((format!("Could not run {}", shell_line(&argv)), String::new())),
+                            Err(_) => return Some((format!("Could not run {}", shell_line(&argv)), String::new(), crate::diagnostics::command(&argv))),
                         }
                     }
                     None
@@ -4632,7 +4643,7 @@ impl Shell {
             shared.poke.store(true, Ordering::Relaxed);
             let _ = this.update(cx, |this, cx| match failed {
                 None => this.say(done, cx),
-                Some((said, all)) => this.say_failed(said, &at, &all, cx),
+                Some((said, all, doing)) => this.say_failed(doing, said, &at, &all, cx),
             });
         })
         .detach();
@@ -4683,6 +4694,7 @@ impl Shell {
         let shared = self.live.clone();
         self.say(format!("Running  {}", shell_line(&argv)), cx);
         let closing = (argv.len() == 4 && argv[..3] == ["coop", "tasks", "done"]).then(|| argv[3].clone());
+        let doing = crate::diagnostics::command(&argv);
         let at = dir.clone();
         cx.spawn(async move |this, cx| {
             let result = cx
@@ -4700,14 +4712,14 @@ impl Shell {
                         .map(|l| plain_line(&l))
                         .unwrap_or_else(|| "The command failed and printed nothing.".into());
                     let all = format!("{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-                    this.say_failed(said, &at, &all, cx);
+                    this.say_failed(doing, said, &at, &all, cx);
                     if let Some(id) = closing.filter(|id| close_retry(&all, id))
                         && let Some(toast) = &mut this.toast
                     {
                         toast.fix = Some(Fix { label: "Close anyway", origin: at.clone(), dir: at, argv: Vec::new(), force: Some(id) });
                     }
                 }
-                None => this.say_failed("Could not run the command.", &at, "", cx),
+                None => this.say_failed(doing, "Could not run the command.", &at, "", cx),
             });
         })
         .detach();
@@ -5094,7 +5106,7 @@ impl Shell {
                 Some(out) => {
                     let all = format!("{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
                     let said = command_failure(&out.stdout, &out.stderr).map(|l| plain_line(&l)).unwrap_or_else(|| "Coop could not delete the fork.".into());
-                    this.say_failed(said, &at, &all, cx);
+                    this.say_failed("Discard fork", said, &at, &all, cx);
                 }
                 None => this.warn("Could not run coop.", cx),
             });
@@ -6355,7 +6367,7 @@ impl Shell {
                 .await;
             let _ = this.update(cx, |this, cx| match sent {
                 Some(_) => this.say("The loop stops after the task it is on", cx),
-                None => this.say_failed("No loop is running in this project", "", "", cx),
+                None => this.say_failed("Stop loop", "No loop is running in this project", "", "", cx),
             });
         })
         .detach();
@@ -8179,11 +8191,11 @@ impl Shell {
                             .map(|l| plain_line(&l))
                             .unwrap_or_else(|| "The command failed and printed nothing.".into());
                         let all = format!("{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-                        this.say_failed(said, &at, &all, cx);
+                        this.say_failed("Reopen task", said, &at, &all, cx);
                     }
                     None => {
                         this.offers_taken.remove(&key);
-                        this.say_failed("Could not run coop.", &at, "", cx);
+                        this.say_failed("Reopen task", "Could not run coop.", &at, "", cx);
                     }
                 }
                 cx.notify();
@@ -8239,9 +8251,9 @@ impl Shell {
                             .map(|l| plain_line(&l))
                             .unwrap_or_else(|| "Coop did not add the task.".into());
                         let all = format!("{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-                        this.say_failed(said, &at, &all, cx);
+                        this.say_failed("Create task", said, &at, &all, cx);
                     }
-                    (None, None) => this.say_failed("Could not run coop.", &at, "", cx),
+                    (None, None) => this.say_failed("Create task", "Could not run coop.", &at, "", cx),
                 }
                 cx.notify();
             });
@@ -8288,11 +8300,11 @@ impl Shell {
                             .map(|l| plain_line(&l))
                             .unwrap_or_else(|| "Coop did not add the task.".into());
                         let all = format!("{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-                        this.say_failed(said, &at, &all, cx);
+                        this.say_failed("Ask for checks", said, &at, &all, cx);
                     }
                     None => {
                         this.checks_asked.remove(&project);
-                        this.say_failed("Could not run coop.", &at, "", cx);
+                        this.say_failed("Ask for checks", "Could not run coop.", &at, "", cx);
                     }
                 }
                 cx.notify();
@@ -9408,7 +9420,7 @@ impl Shell {
         let row = self.composing.or_else(|| self.open_comments().get(self.replying?)?.row);
         if row.is_some_and(|row| row > file.row && row < file.end) {
             if self.editing.is_some() || !self.comment_input.read(cx).content.is_empty() {
-                self.warn("Finish or cancel your comment before folding this file.", cx);
+                self.warn_as("Fold file", "Finish or cancel your comment before folding this file.", cx);
                 return false;
             }
             self.cancel_comment(cx);
@@ -10576,7 +10588,7 @@ impl Shell {
                             let world = self.live.world.lock().unwrap_or_else(|e| e.into_inner());
                             world.project(name).and_then(|p| p.branch.clone())
                         };
-                        let Some(b) = branch else { return self.say_failed(format!("Cannot read the branch for {name}."), &dir, "", cx) };
+                        let Some(b) = branch else { return self.say_failed(&format!("{kind:?}"), format!("Cannot read the branch for {name}."), &dir, "", cx) };
                         let run = |command| Step { push: Some((name.clone(), b.name.clone())), ..Step::run(&dir, words(command)) };
                         let commits = |n: usize| format!("{n} {}", if n == 1 { "commit" } else { "commits" });
                         steps.push(Step::say(format!("{name} · {}", b.name)));
@@ -10864,7 +10876,7 @@ impl Shell {
             // git's reason in one line; the copy button adds all it printed.
             let _ = this.update(cx, |this, cx| match result {
                 Ok(done) => this.say(done, cx),
-                Err((said, all)) => this.say_failed(said, &dir, &all, cx),
+                Err((said, all)) => this.say_failed("Update branch", said, &dir, &all, cx),
             });
         })
         .detach();
@@ -10994,7 +11006,7 @@ impl Shell {
                 said.extend(skipped);
                 match failed {
                     None => this.say(said.join(" "), cx),
-                    Some((dir, all)) => this.say_failed(said.join(" "), &dir, &all, cx),
+                    Some((dir, all)) => this.say_failed("Get updates", said.join(" "), &dir, &all, cx),
                 }
                 if let Some(toast) = this.toast.as_mut() {
                     toast.report = pull_report(&failures, &skipped_names);
@@ -12152,19 +12164,19 @@ impl Shell {
             let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
             world.project(&project).and_then(|p| self.draft_queue(p).map(|q| (p.path.clone(), q.to_owned())))
         };
-        let Some((dir, queue)) = destination else { return self.warn("Choose an available subproject first.", cx) };
+        let Some((dir, queue)) = destination else { return self.warn_as("Create task", "Choose an available subproject first.", cx) };
         if title.is_empty() {
-            return self.warn("Give the task a title first.", cx);
+            return self.warn_as("Create task", "Give the task a title first.", cx);
         }
         let filled = [&context, &acceptance, &approach].iter().filter(|f| !f.is_empty()).count();
         // coop files a task with all three or with none. An agent finishes a form that has
         // less: the task is filed by its title, and what is written goes to the agent.
         let noted = investigate && filled != 3;
         if !noted && filled != 3 && (!self.create_subtasks.is_empty() || !self.subtask_input.read(cx).content.trim().is_empty()) {
-            return self.warn("Tasks with subtasks need context, acceptance and approach.", cx);
+            return self.warn_as("Create task", "Tasks with subtasks need context, acceptance and approach.", cx);
         }
         if !noted && filled != 0 && filled != 3 {
-            return self.warn("Fill in context, acceptance and approach together, or leave all three empty.", cx);
+            return self.warn_as("Create task", "Fill in context, acceptance and approach together, or leave all three empty.", cx);
         }
         let subtask = self.subtask_input.read(cx).text().trim().to_string();
         if !subtask.is_empty() {
@@ -12347,12 +12359,12 @@ impl Shell {
                             }
                         }
                         if let Some(err) = failure {
-                            this.say_failed(format!("{done}. Check the attachments: {err}"), "", "", cx)
+                            this.say_failed("Create task", format!("{done}. Check the attachments: {err}"), "", "", cx)
                         } else {
                             this.say(done, cx)
                         }
                     }
-                    Err(why) => this.say_failed(why, "", "", cx),
+                    Err(why) => this.say_failed("Create task", why, "", "", cx),
                 }
             });
         })
@@ -13148,7 +13160,7 @@ impl Shell {
             }
             cx.notify();
         } else if self.diagnostics.open {
-            if !self.diagnostics.dismiss_detail(cx) {
+            if !self.diagnostics.clear_search(cx) {
                 self.go_back(cx);
             }
         } else if self.armed_action().is_some() {

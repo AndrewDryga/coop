@@ -973,7 +973,10 @@ fn main() {
     let live = Arc::new(Shared::default());
     let demo = Arc::new(Shared::default());
     match args.mode {
-        Mode::Demo => demo::spawn_once(demo.clone()),
+        Mode::Demo => {
+            diagnostics::simulate();
+            demo::spawn_once(demo.clone());
+        }
         Mode::Live => {
             // Readers can load saved projects while AppKit prepares the first window.
             live.active.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -1708,7 +1711,11 @@ fn main() {
                             // events first, in memory only (demo).
                             ("diagnostics", how) => {
                                 if how == "events" && mode == Mode::Demo {
-                                    diagnostics::stage_demo_events();
+                                    let dir = shell.project_path("ledger").unwrap_or_default();
+                                    let lines = ["Running the project checks", "test ledger::balance ... FAILED", "1 of 214 tests failed", "exit status 2"];
+                                    let checks = ui::Console::ran("Project checks · ledger", "make check", &dir, &lines, Some(2));
+                                    diagnostics::stage_demo_events(&checks.text);
+                                    shell.consoles.push(checks);
                                 }
                                 shell.open_diagnostics(cx);
                             }

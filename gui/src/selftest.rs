@@ -1885,6 +1885,24 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     let restored = diagnostics(cx);
     press_drawn(cx, "page root").await;
     check("Diagnostics shares the Boxes header and navigation history", opened && returned && restored && !diagnostics(cx));
+    // A row opens what Coop kept of its event; a row the table already shows in full opens nothing.
+    let checks = crate::ui::Console::ran("Project checks · ledger", "make check", "", &["1 of 214 tests failed"], Some(2));
+    crate::diagnostics::stage_demo_events(&checks.text);
+    let _ = window.update(cx, |s, _, cx| {
+        s.consoles.push(checks.clone());
+        s.console = None;
+        s.open_diagnostics(cx);
+    });
+    press_drawn(cx, "diagnostic row Loop").await;
+    let inert = window.update(cx, |s, _, _| s.console.is_none()).unwrap_or(false);
+    press_drawn(cx, "diagnostic row Project checks").await;
+    let shown = window.update(cx, |s, _, _| s.console.as_ref().is_some_and(|c| std::sync::Arc::ptr_eq(c, &checks))).unwrap_or(false);
+    check("A Diagnostics row opens the output Coop kept, and a row with none opens nothing", inert && shown);
+    let _ = window.update(cx, |s, _, cx| {
+        s.remove_console(&checks);
+        s.diagnostics.close();
+        cx.notify();
+    });
     // Rows and their buttons are pressed where they were last drawn, by name, so a layout change
     // never moves a press onto another control.
     let place = |cx: &mut gpui::AsyncApp, key: &str| {

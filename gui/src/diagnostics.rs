@@ -13,7 +13,7 @@ use std::{
     path::Path,
     sync::{
         Arc, LazyLock, Mutex, OnceLock, Weak,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         mpsc,
     },
     time::{Instant, SystemTime, UNIX_EPOCH},
@@ -51,6 +51,22 @@ struct Entry {
 // Scrolling only needs a handle to the current snapshot. Only the writer mutates history.
 static LOG: LazyLock<Mutex<Arc<VecDeque<Entry>>>> = LazyLock::new(Default::default);
 static WRITE: OnceLock<mpsc::SyncSender<Entry>> = OnceLock::new();
+// A window on simulated data (the demo, the self-test, a screenshot) keeps its events in memory.
+// Its staged failures once landed in this Mac's history as rows such as "Failed · A".
+static SIMULATED: AtomicBool = AtomicBool::new(false);
+
+/// Keeps this window's events in memory only: it shows simulated data.
+pub fn simulate() {
+    SIMULATED.store(true, Ordering::Relaxed);
+}
+
+/// The history file this window reads and writes, or none when it shows simulated data.
+fn history_file() -> Option<std::path::PathBuf> {
+    if SIMULATED.load(Ordering::Relaxed) {
+        return None;
+    }
+    home().ok().map(|d| d.join("recent.json"))
+}
 
 fn home() -> std::io::Result<std::path::PathBuf> {
     let dir = live::state_dir().join("diagnostics");
@@ -65,7 +81,7 @@ fn writer() -> &'static mpsc::SyncSender<Entry> {
     WRITE.get_or_init(|| {
         let (tx, rx) = mpsc::sync_channel::<Entry>(MAX);
         std::thread::spawn(move || {
-            let path = home().ok().map(|d| d.join("recent.json"));
+            let path = history_file();
             if let Some(p) = path.as_ref()
                 && p.symlink_metadata().is_ok_and(|m| m.is_file() && m.len() < 512 * 1024)
                 && let Ok(bytes) = fs::read(p)
@@ -120,8 +136,9 @@ pub fn record(project_dir: &str, step: &str, elapsed_secs: f64, detail: &str, so
 
 /// Simulated events for the demo's Diagnostics page: repeated readings, failures, warnings,
 /// timed steps and startup phases, so each tab and the details panel have something to show.
-/// Held in memory only; nothing is written to this Mac's diagnostics file.
-pub fn stage_demo_events() {
+/// Held in memory only; nothing is written to this Mac's diagnostics file. The failed project
+/// checks keep `checks`, the output of a console, so their row opens it.
+pub fn stage_demo_events(checks: &Arc<Mutex<live::ConsoleText>>) {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
     // (minutes ago, project, step, seconds, detail), newest first.
     let rows: [(u64, &str, &str, f64, &str); 14] = [
@@ -144,7 +161,7 @@ pub fn stage_demo_events() {
         .iter()
         .map(|&(ago, project, step, seconds, detail)| Entry {
             id: next_id(),
-            source: None,
+            source: (step == "Project checks").then(|| Source::Terminal(Arc::downgrade(checks))),
             at: now.saturating_sub(ago * 60),
             project: project.into(),
             step: step.into(),
@@ -286,6 +303,13 @@ mod tests {
         assert!(restored.source.is_none());
         assert_ne!(restored.id, entry.id);
         assert_eq!(Arc::strong_count(&output), 1);
+    }
+
+    #[test]
+    fn a_simulated_window_neither_reads_nor_writes_this_macs_history() {
+        // Only the simulated side: the other would make the real folder.
+        simulate();
+        assert!(history_file().is_none());
     }
 
     #[test]

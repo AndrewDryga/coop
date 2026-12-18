@@ -97,7 +97,6 @@ pub struct View {
     query: String,
     order: Order,
     expanded: Option<usize>,
-    selected: Option<usize>,
     scroll: UniformListScrollHandle,
 }
 
@@ -126,31 +125,21 @@ impl View {
             query: String::new(),
             order: Order::Recent,
             expanded: None,
-            selected: None,
             scroll: UniformListScrollHandle::new(),
         }
     }
 
     pub fn close(&mut self) {
         self.open = false;
-        self.selected = None;
-    }
-
-    pub fn clear_selection(&mut self) -> bool {
-        self.selected.take().is_some()
     }
 
     fn top(&mut self) {
-        self.selected = None;
         self.expanded = None;
         self.scroll.0.borrow().base_handle.set_offset(Default::default());
     }
 
-    pub fn dismiss_detail(&mut self, cx: &mut Context<Shell>) -> bool {
-        if self.clear_selection() {
-            cx.notify();
-            return true;
-        }
+    /// Empties the search, when it holds something.
+    pub fn clear_search(&mut self, cx: &mut Context<Shell>) -> bool {
         if self.search.read(cx).content.is_empty() {
             return false;
         }
@@ -282,12 +271,11 @@ fn titles(order: Order, cx: &mut Context<Shell>) -> Div {
         .child(div().w(px(24.)).flex_none())
 }
 
-fn event_row(position: usize, row: &Row, events: &VecDeque<Entry>, peak: f64, view: &View, cx: &mut Context<Shell>) -> gpui::Stateful<Div> {
+fn event_row(row: &Row, events: &VecDeque<Entry>, peak: f64, shell: &Shell, cx: &mut Context<Shell>) -> gpui::Stateful<Div> {
     let i = row.index;
     let event = &events[i];
     let id = event.id;
-    let selected = view.selected == Some(id);
-    let order = view.order;
+    let order = shell.diagnostics.order;
     let (symbol, tint) = event.look();
     let glyph = match event.step.as_str() {
         "Memory pressure" => "chip",
@@ -300,21 +288,19 @@ fn event_row(position: usize, row: &Row, events: &VecDeque<Entry>, peak: f64, vi
     let timestamp = event.timestamp();
     let duration = event.duration();
     let copy = format!("{timestamp} · {} · {} · {} · {duration}", event.project, event.step, event.detail);
-    interactive(line().id(("diagnostic-row", id)))
-        .group("diagnostic-row")
-        .when(selected, |d| d.bg(theme::wash_selected()))
-        .on_click(cx.listener(move |shell, _, _, cx| {
-            let view = &mut shell.diagnostics;
-            view.selected = (!selected).then_some(id);
-            if !selected {
-                view.scroll.scroll_to_item(position, gpui::ScrollStrategy::Nearest);
-            }
-            cx.notify();
-        }))
+    // Only a row whose output Coop still keeps opens anything: the table shows all the rest.
+    let base = crate::controls::probe(line().id(("diagnostic-row", id)), || format!("diagnostic row {}", event.step));
+    let base = match kept(shell, event) {
+        Some(output) => interactive(base)
+            .hover(|s| s.bg(theme::wash_hover()))
+            .tooltip(tip("Show output"))
+            .on_click(cx.listener(move |this, _, _, cx| output.open(this, cx))),
+        None => base,
+    };
+    base.group("diagnostic-row")
         .h(px(HEIGHT))
         .border_b_1()
         .border_color(theme::rule())
-        .when(!selected, |d| d.hover(|s| s.bg(theme::wash_hover())))
         .child(
             event_column()
                 .flex()
@@ -332,7 +318,6 @@ fn event_row(position: usize, row: &Row, events: &VecDeque<Entry>, peak: f64, vi
                             .tooltip(tip(if open { "Collapse readings" } else { "Show each reading" }))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();
-                                this.diagnostics.selected = None;
                                 this.diagnostics.expanded = (!open).then_some(oldest);
                                 cx.notify();
                             })),
@@ -386,87 +371,64 @@ fn event_row(position: usize, row: &Row, events: &VecDeque<Entry>, peak: f64, vi
         )
 }
 
-fn log_button(shell: &Shell, event: &Entry, cx: &mut Context<Shell>) -> Option<gpui::Stateful<Div>> {
-    let button = button("diagnostic-log", "View log", false);
+/// What Coop still keeps of an event beyond its row: a command's output, an agent's startup
+/// steps or a branch action's log. Only this session's events can have it.
+#[derive(Clone)]
+enum Kept {
+    Console(Arc<Console>),
+    Startup(Arc<crate::acp::Thread>, std::time::Instant, String),
+    Operation(Arc<crate::model::Op>),
+}
+
+impl Kept {
+    fn open(&self, shell: &mut Shell, cx: &mut Context<Shell>) {
+        match self {
+            Kept::Console(tab) => shell.show_console(tab.clone(), cx),
+            Kept::Startup(agent, started, project) => {
+                if agent.is_startup(*started) {
+                    shell.show_startup_log(agent, project, cx);
+                }
+            }
+            Kept::Operation(op) => shell.show_operation_log(op, cx),
+        }
+    }
+}
+
+fn kept(shell: &Shell, event: &Entry) -> Option<Kept> {
+    let printed = |text: &std::sync::Mutex<crate::live::ConsoleText>| {
+        text.try_lock().is_ok_and(|t| t.lines.iter().any(|l| !l.trim().is_empty()) || !t.partial.trim().is_empty())
+    };
     Some(match event.source.as_ref()? {
         Source::Terminal(output) => {
-            let tab = shell.consoles.iter().find(|c| output.ptr_eq(&Arc::downgrade(&c.text)))?.clone();
-            button.on_click(cx.listener(move |this, _, _, cx| this.show_console(tab.clone(), cx)))
+            let tab = shell.consoles.iter().find(|c| output.ptr_eq(&Arc::downgrade(&c.text)))?;
+            if !printed(&tab.text) {
+                return None;
+            }
+            Kept::Console(tab.clone())
         }
         Source::Startup { thread, started } => {
-            let started = *started;
             let agent = shell
                 .threads
                 .values()
                 .chain(shell.fork_threads.values())
                 .chain(shell.project_threads.values())
-                .find(|a| a.key() == *thread && a.is_startup(started))?
-                .clone();
-            let project = event.project.clone();
-            button.on_click(cx.listener(move |this, _, _, cx| {
-                if agent.is_startup(started) {
-                    this.show_startup_log(&agent, &project, cx);
-                }
-            }))
+                .find(|a| a.key() == *thread && a.is_startup(*started))?;
+            if !printed(&agent.startup_output) {
+                return None;
+            }
+            Kept::Startup(agent.clone(), *started, event.project.clone())
         }
         Source::Operation(source) => {
             if let Some(tab) = shell.operation_console(source) {
-                return Some(button.on_click(cx.listener(move |this, _, _, cx| this.show_console(tab.clone(), cx))));
+                return Some(Kept::Console(tab));
             }
             let op = source.upgrade()?;
             if op.state.try_lock().ok()?.lines.is_empty() {
                 return None;
             }
-            button.on_click(cx.listener(move |this, _, _, cx| this.show_operation_log(&op, cx)))
+            Kept::Operation(op)
         }
     })
-}
-
-fn inspector(index: usize, events: &VecDeque<Entry>, shell: &Shell, cx: &mut Context<Shell>) -> Div {
-    let event = &events[index];
-    let (symbol, tint) = event.look();
-    let mut meta = format!("{} · {}", event.project, event.timestamp());
-    if event.seconds > 0. {
-        meta.push_str(&format!(" · {}", event.duration()));
-    }
-    let mut body = div()
-        .flex_1()
-        .min_w_0()
-        .flex()
-        .flex_col()
-        .gap(px(theme::SPACE_4))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(theme::SPACE_8))
-                .child(icon(symbol, theme::ICON_MD, tint).flex_none())
-                .child(div().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(event.step.clone()))
-                .child(div().child(event.detail.clone())),
-        )
-        .child(div().text_size(px(theme::TEXT_SM)).text_color(theme::muted()).child(meta));
-    if event.step == "Memory pressure" {
-        let memory = |e: &&Entry| e.step == event.step && e.project == event.project;
-        let prev = events.range(index + 1..).find(memory);
-        let next = events.range(..index).rev().find(memory);
-        let nearby = [("Previous", prev), ("Next", next)]
-            .into_iter()
-            .filter_map(|(label, adjacent)| {
-                let reading = adjacent?;
-                let level = reading.detail.split(" · ").next()?;
-                Some(format!("{label}: {level} at {}", reading.timestamp()))
-            })
-            .collect::<Vec<_>>();
-        if !nearby.is_empty() {
-            body = body.child(div().text_size(px(theme::TEXT_SM)).child(nearby.join(" · ")));
-        }
-    }
-    panel().flex().items_center().gap(px(theme::SPACE_12)).px(px(theme::SPACE_16)).py(px(theme::SPACE_12)).child(body).children(log_button(shell, event, cx)).child(
-        icon_button("diagnostic-close", "x", "Closes the details  Esc").on_click(cx.listener(|this, _, _, cx| {
-            this.diagnostics.clear_selection();
-            cx.notify();
-        })),
-    )
 }
 
 fn recovery(shell: &Shell, cx: &mut Context<Shell>) -> Option<gpui::Stateful<Div>> {
@@ -512,13 +474,9 @@ fn recovery(shell: &Shell, cx: &mut Context<Shell>) -> Option<gpui::Stateful<Div
 }
 
 pub fn render(shell: &mut Shell, cx: &mut Context<Shell>) -> Div {
-    let view = &mut shell.diagnostics;
+    let view = &shell.diagnostics;
     let events = LOG.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let (items, counts) = rows(&events, view.filter, &view.query, view.order, view.expanded);
-    // A new reading can regroup the selected row or evict it from the history.
-    let selected = view.selected.and_then(|id| items.iter().find(|r| events[r.index].id == id).map(|r| r.index));
-    view.selected = selected.map(|i| events[i].id);
-    let view = &shell.diagnostics;
     let mut tabs = tab_bar();
     for (filter, label) in
         [(Filter::Activity, "Activity"), (Filter::Failures, "Failures"), (Filter::Warnings, "Warnings"), (Filter::Steps, "Startup steps")]
@@ -560,12 +518,11 @@ pub fn render(shell: &mut Shell, cx: &mut Context<Shell>) -> Div {
         return page.child(div().flex_1().flex().items_center().child(empty_state(glyph, title, hint)));
     }
     let peak = items.iter().map(|r| events[r.index].seconds).fold(0., f64::max);
-    let detail = selected.map(|i| inspector(i, &events, shell, cx));
     let list = uniform_list(
         "diagnostics-history",
         total,
         cx.processor(move |this: &mut Shell, range: std::ops::Range<usize>, _, cx| {
-            range.map(|i| event_row(i, &items[i], &events, peak, &this.diagnostics, cx)).collect()
+            range.map(|i| event_row(&items[i], &events, peak, this, cx)).collect()
         }),
     )
     .track_scroll(&view.scroll)
@@ -588,7 +545,6 @@ pub fn render(shell: &mut Shell, cx: &mut Context<Shell>) -> Div {
                     .child(shell.scroll("diagnostics-history").uniform_bar(&view.scroll)),
             ),
     )
-    .children(detail)
 }
 
 #[cfg(test)]

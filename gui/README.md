@@ -1173,10 +1173,12 @@ does not name it back is not read, nor is one whose object or ref store links el
   device across all projects. Search by project, event or result. Select **Failures** or
   **Warnings** to narrow the list. Open **Startup steps** and click **Duration** to
   find the slowest step. Click a repeat count to see individual memory readings.
-  Click any event to see its exact time and details. For memory pressure, you can also
-  see the previous and next readings. **View log** opens the original terminal,
-  operation or agent startup output when it's still available in this session.
-  Hover a row to copy the event. You can review paused messages and reopen quiet
+  Click an event whose output Coop still keeps in this session (a command's terminal, a
+  branch action's log or an agent's startup steps) to open that output in a console tab.
+  A row with nothing more than the table shows opens nothing. Hover the time for the exact
+  time, and hover a row to copy the event. A failure message the app shows is listed under
+  what you were doing, such as **Create task**, or as **App message** where the app cannot
+  tell; a window on simulated data keeps its events in memory only. You can review paused messages and reopen quiet
   terminals above the list, even with filters active. History records project names,
   operation labels, timing and outcomes. It excludes prompts, arguments, command
   output and credentials.
@@ -1412,8 +1414,8 @@ the empty state "Nothing is recorded for this site yet", from coop's real answer
 runs, boxes, forks, needs, commits, backlog, network sessions or recorded runs, and only the setup task; `fresh=open` also opens that task, as
 setup does. `no-needs` leaves nothing waiting for the person, for the empty Needs you page.
 `diagnostics` opens Diagnostics, and `diagnostics=events` fills it first with simulated events
-(repeated readings, failures, warnings, startup steps), held in memory only; a `click=` on a row
-then opens its details. `stalled` makes one running agent's task show no change for three hours, so
+(repeated readings, failures, warnings, startup steps), held in memory only; the failed project
+checks keep their output, so a `click=` on that row opens it in a console tab. `stalled` makes one running agent's task show no change for three hours, so
 the Overview lists that run first with its reason. `quiet` stops every run, so their boxes and all traffic stop too, and makes the first
 project's first Todo task wait an hour, as coop's `not_before` does; `quiet=<label>` also gives that
 task the label.
