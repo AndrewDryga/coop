@@ -222,7 +222,7 @@ const DURATION: f32 = 122.;
 const TIME: f32 = 74.;
 
 fn line() -> Div {
-    div().flex().items_center().w_full().px(px(16.)).gap(px(12.))
+    div().flex().items_center().w_full().px(px(theme::SPACE_16)).gap(px(theme::SPACE_12))
 }
 
 fn column() -> Div {
@@ -254,10 +254,10 @@ fn titles(order: Order, cx: &mut Context<Shell>) -> Div {
             .flex()
             .justify_end()
             .items_center()
-            .gap(px(5.))
+            .gap(px(theme::SPACE_6))
             .hover(|s| s.text_color(theme::text()))
             .tooltip(tip(hint))
-            .when(active, |d| d.child(icon(if up { "up" } else { "down" }, 12., theme::muted())))
+            .when(active, |d| d.child(icon(if up { "up" } else { "down" }, theme::ICON_SM, theme::muted())))
             .child(label)
             .on_click(cx.listener(move |shell, _, _, cx| {
                 shell.diagnostics.order = next;
@@ -268,7 +268,7 @@ fn titles(order: Order, cx: &mut Context<Shell>) -> Div {
     line()
         .flex_none()
         .h(px(38.))
-        .text_size(px(12.))
+        .text_size(px(theme::TEXT_SM))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(theme::muted())
         .border_b_1()
@@ -318,8 +318,8 @@ fn event_row(position: usize, row: &Row, events: &VecDeque<Entry>, peak: f64, vi
             event_column()
                 .flex()
                 .items_center()
-                .gap(px(9.))
-                .child(icon(glyph, 15., theme::muted()).flex_none())
+                .gap(px(theme::SPACE_8))
+                .child(icon(glyph, theme::ICON_MD, theme::muted()).flex_none())
                 .child(div().min_w_0().font_weight(FontWeight::MEDIUM).text_color(theme::text()).clipped(event.step.clone()))
                 .when(row.repeats > 1, |d| {
                     let oldest = if order == Order::Oldest { event.id } else { events[i + row.repeats - 1].id };
@@ -340,7 +340,7 @@ fn event_row(position: usize, row: &Row, events: &VecDeque<Entry>, peak: f64, vi
         )
         .child(column().clipped(event.project.clone()))
         .child(
-            result_column().flex().items_center().gap(px(7.)).child(icon(symbol, 14., tint).flex_none()).child(
+            result_column().flex().items_center().gap(px(theme::SPACE_6)).child(icon(symbol, theme::ICON_SM, tint).flex_none()).child(
                 div()
                     .min_w_0()
                     .when(matches!(event.outcome(), Outcome::Failed | Outcome::Warning), |d| d.text_color(tint))
@@ -354,7 +354,7 @@ fn event_row(position: usize, row: &Row, events: &VecDeque<Entry>, peak: f64, vi
                 .flex()
                 .items_center()
                 .justify_end()
-                .gap(px(10.))
+                .gap(px(theme::SPACE_8))
                 .when(event.seconds > 0., |d| {
                     d.child(div().flex_1().child(meter((event.seconds / peak) as f32, theme::alpha(theme::cyan(), 0.68))))
                 })
@@ -433,17 +433,17 @@ fn inspector(index: usize, events: &VecDeque<Entry>, shell: &Shell, cx: &mut Con
         .min_w_0()
         .flex()
         .flex_col()
-        .gap(px(5.))
+        .gap(px(theme::SPACE_4))
         .child(
             div()
                 .flex()
                 .items_center()
-                .gap(px(9.))
-                .child(icon(symbol, 15., tint).flex_none())
+                .gap(px(theme::SPACE_8))
+                .child(icon(symbol, theme::ICON_MD, tint).flex_none())
                 .child(div().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(event.step.clone()))
                 .child(div().child(event.detail.clone())),
         )
-        .child(div().text_size(px(12.)).text_color(theme::muted()).child(meta));
+        .child(div().text_size(px(theme::TEXT_SM)).text_color(theme::muted()).child(meta));
     if event.step == "Memory pressure" {
         let memory = |e: &&Entry| e.step == event.step && e.project == event.project;
         let prev = events.range(index + 1..).find(memory);
@@ -457,10 +457,10 @@ fn inspector(index: usize, events: &VecDeque<Entry>, shell: &Shell, cx: &mut Con
             })
             .collect::<Vec<_>>();
         if !nearby.is_empty() {
-            body = body.child(div().text_size(px(12.)).child(nearby.join(" · ")));
+            body = body.child(div().text_size(px(theme::TEXT_SM)).child(nearby.join(" · ")));
         }
     }
-    panel().flex().items_center().gap(px(10.)).px(px(16.)).py(px(12.)).child(body).children(log_button(shell, event, cx)).child(
+    panel().flex().items_center().gap(px(theme::SPACE_12)).px(px(theme::SPACE_16)).py(px(theme::SPACE_12)).child(body).children(log_button(shell, event, cx)).child(
         icon_button("diagnostic-close", "x", "Closes the details  Esc").on_click(cx.listener(|this, _, _, cx| {
             this.diagnostics.clear_selection();
             cx.notify();
@@ -470,7 +470,7 @@ fn inspector(index: usize, events: &VecDeque<Entry>, shell: &Shell, cx: &mut Con
 
 fn recovery(shell: &Shell, cx: &mut Context<Shell>) -> Option<gpui::Stateful<Div>> {
     let mut actions = Vec::new();
-    let item = |text: String| line().h(px(44.)).child(icon("alert", 15., theme::warning())).child(column().clipped(text));
+    let item = |text: String| line().h(px(44.)).child(icon("alert", theme::ICON_MD, theme::warning())).child(column().clipped(text));
     for (index, (to, queue)) in shell.queues.lines().enumerate() {
         use crate::queue::To;
         if queue.paused.is_none() || queue.items.is_empty() {
@@ -537,9 +537,9 @@ pub fn render(shell: &mut Shell, cx: &mut Context<Shell>) -> Div {
         .min_h_0()
         .flex()
         .flex_col()
-        .px(px(28.))
-        .pb(px(20.))
-        .gap(px(14.))
+        .px(px(theme::SPACE_28))
+        .pb(px(theme::SPACE_20))
+        .gap(px(theme::SPACE_16))
         .children(recovery(shell, cx))
         .child(tabs.child(div().flex_1()).child(search_field("diagnostic-clear", &view.search, cx).w(px(SUB_PAGE_SEARCH))));
     let total = items.len();

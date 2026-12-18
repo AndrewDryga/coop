@@ -478,7 +478,6 @@ mod tests {
     /// Files still drawn with sizes off the scales. Each leaves this list in its own task; every
     /// other file under src/ is checked, new ones included.
     const NOT_YET: &[&str] = &[
-        "diagnostics/view.rs",
     ];
 
     /// The shared drawing functions of ui.rs, checked one by one while the rest of it waits.
