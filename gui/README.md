@@ -398,8 +398,9 @@ and yellow marks time blocked. Hover a segment for its dates and duration. The
 in-progress total adds separate claims and excludes waits. Older tasks may only
 have recorded loop work or no timing information.
 The − and + buttons beside 24h, 7d and 30d zoom the chart, as Cmd or Ctrl with the scroll wheel
-does over it; **Fit** is lit while the chart is zoomed and returns it to the range. A line under
-the figures names the planned slot, the waits-for arrow and the line for now.
+does over it; **Fit** is lit while the chart is zoomed and returns it to the range. At the right end of
+the figures' row a legend names the planned slot, the waits-for arrow and the line for now; when
+the row cannot hold the figures and the whole legend, the legend is left out.
 
 The toolbar keeps two rows at every width, so the board does not move when a task's panel opens:
 the views, search and **New task** on the first, the labels on the second. Short of room the

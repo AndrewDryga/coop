@@ -856,6 +856,9 @@ pub struct Shell {
     pub release_card: Rc<RefCell<Option<Vec<String>>>>,
     /// Where the timeline's chart is on screen, as last drawn.
     pub timeline_box: Rc<Cell<Bounds<Pixels>>>,
+    /// The timeline's figures row as last drawn: how wide its figures and whole legend are on one
+    /// line, and how wide the row is. The legend shows only when the first fits in the second.
+    pub timeline_legend: Rc<Cell<(f32, f32)>>,
     /// A drag over the chart: where it began, the pan it began from, and where the pointer last was.
     pub timeline_drag: Option<(gpui::Point<Pixels>, f64, gpui::Point<Pixels>)>,
     /// The pointer moved during the press, so its release opens no task.
@@ -1618,6 +1621,7 @@ impl Shell {
             timeline_releases: RefCell::new(Vec::new()),
             release_card: Rc::new(RefCell::new(None)),
             timeline_box: Rc::new(Cell::new(Bounds::default())),
+            timeline_legend: Rc::new(Cell::new((0., 0.))),
             timeline_drag: None,
             timeline_moved: false,
             ask_inputs: RefCell::new(HashMap::new()),

@@ -645,26 +645,108 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
         }
     }
     let per_day = finished.len() as f64 / (now - start).max(1.0 / 24.0);
-    let figure = |value: String, label: &'static str, says: &'static str, tint: gpui::Hsla| {
-        div().id(label).flex().items_baseline().gap(px(theme::SPACE_6)).tooltip(tip(says)).child(num(value).text_size(px(theme::TEXT_MD)).font_weight(FontWeight::SEMIBOLD).text_color(tint)).child(div().text_size(px(theme::TEXT_SM)).text_color(theme::muted()).child(label))
+    // Each figure: its value, its words, and what its tooltip says.
+    let mut shown: Vec<(String, &'static str, &'static str, gpui::Hsla)> = vec![(
+        if per_day >= 10.0 { format!("{per_day:.0}") } else { format!("{per_day:.1}") },
+        "finished a day",
+        "Tasks closed by a commit in the time the chart shows, per day.",
+        theme::text(),
+    )];
+    if let Some(days) = took.get(took.len() / 2).copied() {
+        shown.push((fmt_dur((days * 86_400.0) as u64), "start to done", "The typical time from an agent's first stage on a task to its last, for the tasks finished in view.", theme::text()));
+    }
+    if open_time > 0.0 {
+        let tint = if waited / open_time > 0.25 { theme::attention() } else { theme::text() };
+        shown.push((format!("{:.0}%", waited / open_time * 100.0), "waiting for you", "Of the time the open tasks in view have existed, the share spent waiting for your answer.", tint));
+    }
+    if recorded > 0 {
+        shown.push((format!("{sent_back} of {recorded}"), "sent back by review", "Finished tasks in view whose final review sent the work back at least once.", theme::text()));
+    }
+    if recorded > 0 && spent > 0.0 {
+        shown.push((format!("${:.2}", spent / recorded as f32), "a task", "What the agents' stages cost per finished task in view.", theme::text()));
+    }
+    if let Some(end) = queue_end {
+        shown.push((clock(end, now), "queue empties", "When the last queued task is expected to end, from how long finished tasks took. Tasks that wait for you are not counted.", theme::text()));
+    }
+    let face = |value: &str, label: &'static str, tint: gpui::Hsla| {
+        div().flex().flex_none().items_baseline().gap(px(theme::SPACE_6)).child(num(value.to_string()).text_size(px(theme::TEXT_MD)).font_weight(FontWeight::SEMIBOLD).text_color(tint)).child(div().text_size(px(theme::TEXT_SM)).text_color(theme::muted()).child(label))
     };
+    // The legend sits at the right end of the figures' row when the figures and the whole legend
+    // fit on one line, and is left out when they do not: never cut, never on a row of its own.
+    // A copy of the row on one line, drawn clear and under nothing, measures that width at every
+    // frame, whether the legend shows or not.
+    let (natural, room) = shell.timeline_legend.get();
+    let with_legend = natural <= room;
+    let measured = shell.timeline_legend.clone();
+    let probe = div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .opacity(0.)
+        .whitespace_nowrap()
+        .flex()
+        .items_center()
+        .gap_x(px(theme::SPACE_24))
+        .px(px(theme::SPACE_4))
+        .children(shown.iter().map(|(value, label, _, tint)| face(value, label, *tint)))
+        .child(legend())
+        .child(
+            canvas(
+                move |bounds, window, _| {
+                    let (natural, room) = measured.get();
+                    let now = f32::from(bounds.size.width);
+                    if now != natural {
+                        measured.set((now, room));
+                        if (now <= room) != (natural <= room) {
+                            window.on_next_frame(|window, _| window.refresh());
+                        }
+                    }
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .size_full(),
+        );
+    let measured = shell.timeline_legend.clone();
+    let row_width = canvas(
+        move |bounds, window, _| {
+            let (natural, room) = measured.get();
+            let now = f32::from(bounds.size.width);
+            if now != room {
+                measured.set((natural, now));
+                if (natural <= now) != (natural <= room) {
+                    window.on_next_frame(|window, _| window.refresh());
+                }
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .size_full();
     // The figures wrap onto a second line in a narrow window, never cut in a word.
     let figures = div()
+        .relative()
         .flex_none()
         .min_h(px(34.))
         .py(px(theme::SPACE_6))
         .px(px(theme::SPACE_4))
         .flex()
-        .flex_wrap()
         .items_center()
         .gap_x(px(theme::SPACE_24))
-        .gap_y(px(theme::SPACE_4))
-        .child(figure(if per_day >= 10.0 { format!("{per_day:.0}") } else { format!("{per_day:.1}") }, "finished a day", "Tasks closed by a commit in the time the chart shows, per day.", theme::text()))
-        .when_some(took.get(took.len() / 2).copied(), |d, days| d.child(figure(fmt_dur((days * 86_400.0) as u64), "start to done", "The typical time from an agent's first stage on a task to its last, for the tasks finished in view.", theme::text())))
-        .when(open_time > 0.0, |d| d.child(figure(format!("{:.0}%", waited / open_time * 100.0), "waiting for you", "Of the time the open tasks in view have existed, the share spent waiting for your answer.", if waited / open_time > 0.25 { theme::attention() } else { theme::text() })))
-        .when(recorded > 0, |d| d.child(figure(format!("{sent_back} of {recorded}"), "sent back by review", "Finished tasks in view whose final review sent the work back at least once.", theme::text())))
-        .when(recorded > 0 && spent > 0.0, |d| d.child(figure(format!("${:.2}", spent / recorded as f32), "a task", "What the agents' stages cost per finished task in view.", theme::text())))
-        .when_some(queue_end, |d, end| d.child(figure(clock(end, now), "queue empties", "When the last queued task is expected to end, from how long finished tasks took. Tasks that wait for you are not counted.", theme::cyan())));
+        .child(row_width)
+        .child(probe)
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_x(px(theme::SPACE_24))
+                .gap_y(px(theme::SPACE_4))
+                .children(shown.iter().map(|(value, label, says, tint)| face(value, label, *tint).id(*label).tooltip(tip(*says)))),
+        )
+        .when(with_legend, |d| d.child(legend()));
 
     // Where each task's bar sits, to draw an arrow from a task to the one that waits on it.
     let mut bars: HashMap<(&str, &str), (usize, f32, f32, Kind)> = HashMap::new();
@@ -1419,7 +1501,6 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
             .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| this.timeline_move(ev, cx)))
             .on_mouse_up(MouseButton::Left, cx.listener(|this, _: &MouseUpEvent, _, _| this.timeline_drag = None))
             .child(figures)
-            .child(legend())
             .child(axis)
             .child(
                 div()
@@ -1581,7 +1662,7 @@ pub fn can_zoom(shell: &Shell) -> (bool, bool) {
     (days > SPAN.0 * 1.001, days < SPAN.1 * 0.999)
 }
 
-/// One line that names the marks the chart draws without words: a queued task's planned
+/// The names of the marks the chart draws without words, on one line: a queued task's planned
 /// slot, the line from a task to the one it waits for, and the line for now.
 fn legend() -> Div {
     let item = |sample: Div, label: &'static str| {
@@ -1589,13 +1670,9 @@ fn legend() -> Div {
     };
     div()
         .flex_none()
-        .px(px(theme::SPACE_4))
-        .pb(px(theme::SPACE_4))
         .flex()
-        .flex_wrap()
         .items_center()
         .gap_x(px(theme::SPACE_16))
-        .gap_y(px(theme::SPACE_4))
         .text_size(px(theme::TEXT_XS))
         .text_color(theme::muted())
         .child(item(
