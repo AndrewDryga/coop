@@ -1214,7 +1214,8 @@ does not name it back is not read, nor is one whose object or ref store links el
   ("2 questions from …"), its oldest time and its first item's button; click the row to see
   the affected tasks and the items under it. The Overview's Needs you panel shows the first
   five rows of the same list, in the same order: what stops running work first, then the
-  longest wait. It lists required box builds and opens approvals on **Network**.
+  longest wait. It lists required box builds and opens approvals on **Network**. When nothing
+  waits, Overview draws no Needs you panel and the Running panel takes the row.
   Only the first row's button is filled, here and in the Overview's list; the others are plain.
   Opening a project starts a missing Docker image rebuild in the background when
   the exact inputs are already approved. New or changed build inputs need a click

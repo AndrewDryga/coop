@@ -319,6 +319,16 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         s.diagnostics.open = false;
         s.go(Page::Overview, cx);
     });
+    // Overview lists what waits in a panel, and draws no panel when nothing waits.
+    check("Overview shows the Needs you panel while something waits", drawn_at(any, cx, "overview needs").await.is_some());
+    let waiting = window.update(cx, |s, _, _| s.shared().world.lock().map(|w| w.needs.clone()).unwrap_or_default()).unwrap_or_default();
+    let _ = window.update(cx, |s, _, _| s.shared().update(|w| w.needs.clear()));
+    let _ = crate::controls::take_place("overview needs");
+    for _ in 0..3 {
+        let _ = cx.update_window(any, |_, window, cx| window.draw(cx).clear(cx));
+    }
+    check("Overview draws no Needs you panel when nothing waits", crate::controls::take_place("overview needs").is_none());
+    let _ = window.update(cx, |s, _, _| s.shared().update(|w| w.needs = waiting));
     let wrong = markdown::selftest();
     if !wrong.is_empty() {
         println!("     markdown: {}", wrong.join(", "));
