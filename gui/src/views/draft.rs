@@ -150,7 +150,7 @@ impl Purpose {
             .min_w_0()
             .gap(px(theme::SPACE_2))
             .child(generate)
-            .child(div().flex_none().w(px(1.)).h(px(14.)).bg(theme::white(0.14)))
+            .child(div().flex_none().w(px(1.)).h(px(14.)).bg(theme::border_control()))
             .child(picker)
     }
 }

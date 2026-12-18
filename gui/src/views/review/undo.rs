@@ -144,7 +144,7 @@ pub(in crate::views) fn card(shell: &Shell, w: &World, project: &str, sha: &str,
             .rounded(px(theme::RADIUS_10))
             .bg(theme::raised())
             .border_1()
-            .border_color(theme::white(0.12))
+            .border_color(theme::ring())
             .child(
                 div()
                     .flex_1()
