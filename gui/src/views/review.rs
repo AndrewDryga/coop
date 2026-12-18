@@ -1840,6 +1840,8 @@ struct RunRead {
     /// A merge coop refused before any step, because the person's checkout has uncommitted
     /// changes. Nothing ran, so nothing about the fork failed.
     refused: bool,
+    /// The project folder's changed files a refused merge named.
+    checkout_files: usize,
 }
 
 /// Whether an op is a merge coop refused for the person's checkout, not for the fork.
@@ -1889,7 +1891,46 @@ fn run_read(shell: &Shell, project: &str, f: &Fork) -> Option<RunRead> {
         exit: state.exit,
         stale: state.exit.is_some() && checks_changed(f, &head, Some(&op)),
         refused: refused_for_checkout(&op, state.exit),
+        checkout_files: state.checkout.len(),
     })
+}
+
+/// How long a check took: coop's own figure, else the time between the output lines around it.
+fn check_took(c: &Check, at: &[f64], ended: Option<f64>) -> f64 {
+    match c.ms {
+        Some(ms) => ms as f64 / 1000.0,
+        None => {
+            let from = c.lines.start.checked_sub(1).and_then(|i| at.get(i)).copied();
+            let to = at.get(c.lines.end).copied().or(ended).unwrap_or_else(now);
+            from.map(|from| (to - from).max(0.0)).unwrap_or(0.0)
+        }
+    }
+}
+
+fn failed_says(c: &Check, secs: f64) -> String {
+    format!("Failed after {}{}", lasted(secs), c.exit.map(|code| format!(", exit code {code}")).unwrap_or_default())
+}
+
+/// The check that failed on what the fork is now, from this window's last run or else from the
+/// fork's last review or merge: its name and how it failed.
+fn failed_check(shell: &Shell, project: &str, f: &Fork, head: &str) -> Option<(String, String)> {
+    if let Some(op) = displayed_run(shell, project, f, head) {
+        let mut state = op.state.lock().unwrap_or_else(|e| e.into_inner());
+        if state.exit.is_none() || refused_for_checkout(&op, state.exit) || checks_changed(f, head, Some(&op)) {
+            return None;
+        }
+        let read = state.read();
+        if read.rebase == StepState::Failed {
+            return Some(("rebase".into(), "The fork's commits did not apply on the project branch".into()));
+        }
+        let c = read.checks.iter().find(|c| c.state == StepState::Failed)?;
+        // The run's own exit code stands in for a check that did not report one.
+        let c = Check { exit: c.exit.or(state.exit.filter(|code| *code != 0)), ..c.clone() };
+        return Some((c.title(), failed_says(&c, check_took(&c, &state.at, state.ended))));
+    }
+    let last = f.last_checks.as_ref().filter(|l| !l.passed && !checks_changed(f, head, None))?;
+    let c = last.list.iter().find(|c| c.state == StepState::Failed)?;
+    Some((c.title(), failed_says(c, check_took(c, &[], None))))
 }
 
 /// The checks a fork goes through before it lands, each with how it stands,
@@ -1973,6 +2014,24 @@ fn fork_unread(project: &Project, f: &Fork, why: &str, cx: &mut Context<Shell>) 
 
 const FORK_EDITS: &str = "Commit the edits you want to include in this review and merge.";
 
+/// What stops a merge coop refused for the project folder's uncommitted edits: the title names how
+/// many files, the detail names them and what to do. A loop at work there is its own reason.
+fn refusal_words(project: &str, files: &[String], looping: bool) -> (String, String) {
+    let title = match files.len() {
+        0 => format!("Merge paused: {project} has uncommitted edits"),
+        1 => format!("Merge paused: 1 file changed in {project}"),
+        n => format!("Merge paused: {n} files changed in {project}"),
+    };
+    let named = match files {
+        [] => "The project folder has edits that are not committed.".to_string(),
+        [a] => format!("{a} has edits that are not committed."),
+        [a, b] => format!("{a} and {b} have edits that are not committed."),
+        [a, b, rest @ ..] => format!("{a}, {b} and {} more have edits that are not committed.", rest.len()),
+    };
+    let loop_edits = if looping { " A loop works in this folder, so some edits can be its own." } else { "" };
+    (title, format!("{named} Commit or discard them, then merge again.{loop_edits}"))
+}
+
 fn checks_tab(
     shell: &Shell,
     project: &Project,
@@ -1996,43 +2055,28 @@ fn checks_tab(
     };
     let merge = run.as_ref().is_some_and(|op| op.kind == OpKind::Merge);
     let stale = (run.is_none() || exit.is_some()) && checks_changed(f, head, run.as_deref());
-    // A merge coop refused for the checkout: nothing ran, and these files are why.
+    // A merge coop refused for the checkout: nothing ran, and these files are why. The steps
+    // still show below it, not run.
     let refused = run.as_ref().is_some_and(|op| refused_for_checkout(op, exit));
-    if refused {
-        let count = guard.as_ref().map_or(0, |s| s.checkout.len());
-        let clean = count == 0 && guard.as_ref().is_some_and(|s| s.checkout_reviewed);
-        let title = match count {
-            0 => "Commit or stash changes in the project checkout before merging".to_string(),
-            1 => "1 tracked file changed in the project checkout".to_string(),
-            n => format!("{n} tracked files changed in the project checkout"),
-        };
-        let row = if clean {
-            div()
+    let refusal = refused.then(|| {
+        let files = guard.as_ref().map(|s| s.checkout.as_slice()).unwrap_or_default();
+        let clean = files.is_empty() && guard.as_ref().is_some_and(|s| s.checkout_reviewed);
+        if clean {
+            return div()
+                .mx(px(20.))
+                .mb(px(10.))
                 .flex()
                 .items_center()
                 .gap(px(8.))
+                .text_size(px(12.5))
                 .child(icon("check-circle", 14., theme::success()))
-                .child("No tracked changes in the project root.")
-        } else {
-            notice(Tone::Warn, title, if looping { "Loop running · read only" } else { "" }).items_center()
-        };
-        let row = row.when(!clean, |d| d.child(checkout_button("merge-checkout", &project.name, None, cx)));
-        return div().mx(px(20.)).flex_1().min_h_0().flex().flex_col().gap(px(10.)).child(row).when(
-            !clean && count == 0 && !lines.is_empty(),
-            |d| {
-                d.child(
-                    div()
-                        .id("checkout-detail")
-                        .min_h_0()
-                        .overflow_y_scroll()
-                        .font_family(MONO)
-                        .text_size(px(12.))
-                        .text_color(theme::muted())
-                        .children(lines.iter().rev().take(8).rev().map(|line| div().child(line.clone()))),
-                )
-            },
-        );
-    }
+                .child("No tracked changes in the project root.");
+        }
+        let (title, detail) = refusal_words(&project.name, files, looping);
+        div().mx(px(20.)).mb(px(10.)).flex().flex_col().child(
+            notice(Tone::Warn, title, detail).items_center().child(checkout_button("merge-checkout", &project.name, None, cx)),
+        )
+    });
 
     // The project's checks, one row each: as this window's run read them, else as the fork's last
     // review or merge left them, else as coop lists them for a merge. A check the run has not
@@ -2052,14 +2096,7 @@ fn checks_tab(
             r.warnings.iter().map(|w| &w.0).chain(r.notes.iter()).any(|n| n.contains("No project checks are configured"))
         }) || read.gate == StepState::Attention);
     // How long a check took: coop's own figure, else the time between the lines around it.
-    let took = |c: &Check| match c.ms {
-        Some(ms) => ms as f64 / 1000.0,
-        None => {
-            let from = c.lines.start.checked_sub(1).and_then(|i| at.get(i)).copied();
-            let to = at.get(c.lines.end).copied().or(ended).unwrap_or_else(now);
-            from.map(|from| (to - from).max(0.0)).unwrap_or(0.0)
-        }
-    };
+    let took = |c: &Check| check_took(c, at, ended);
     let check_says = |c: &Check| match c.state {
         StepState::NotRun if read.conflict => "Did not run, because the rebase stopped.".to_string(),
         StepState::NotRun if run.is_some() && exit.is_none() => "Waiting for the checks before it".to_string(),
@@ -2067,17 +2104,21 @@ fn checks_tab(
         StepState::NotRun => "Not run yet. The checks also run when you merge.".to_string(),
         StepState::Running => format!("Running for {}", lasted(took(c))),
         StepState::Passed => format!("Passed in {}", lasted(took(c))),
-        StepState::Failed => {
-            format!("Failed after {}{}", lasted(took(c)), c.exit.map(|code| format!(", exit code {code}")).unwrap_or_default())
-        }
+        StepState::Failed => failed_says(c, took(c)),
         StepState::Attention => String::new(),
     };
-    // A last run that reached the checks had rebased cleanly.
+    // A last run that reached the checks had rebased cleanly. A fork coop now lists as in
+    // conflict no longer does, whatever an earlier run found.
+    let conflict = f.state == "conflict";
     let rebase = match last {
+        _ if conflict => StepState::Failed,
+        _ if refused => StepState::NotRun,
         Some(_) => StepState::Passed,
         None => read.rebase,
     };
     let rebase_says = match rebase {
+        StepState::Failed if conflict && !read.conflict => format!("The fork no longer applies on {into}. Rebase the fork to fix it."),
+        StepState::NotRun if refused => "Did not run: the merge stopped before it.".to_string(),
         StepState::Passed if last.is_some() => format!("The fork's commits applied on {into} with no conflict when the checks last ran."),
         StepState::NotRun => format!("Not run yet. Run checks rebases a temporary copy of the fork onto {into}."),
         StepState::Running => "Rebasing a temporary copy".to_string(),
@@ -2117,7 +2158,8 @@ fn checks_tab(
         failed.or_else(|| checks.iter().rposition(&printed)).map(|i| format!("check:{i}")).unwrap_or_else(|| "rebase".into())
     });
     let row = |key: String, state: StepState, name: String, chip: Option<String>, says: String, right: String, has_output: bool| {
-        let on = has_output && picked == key;
+        // A failed step is picked even when no output of it was kept.
+        let on = picked == key && (has_output || state == StepState::Failed);
         let first = key == "rebase";
         action_if(SharedString::from(key.clone()), has_output)
             .flex_none()
@@ -2277,9 +2319,13 @@ fn checks_tab(
             }),
     }
     .flex_wrap()
-    .when(stale, |d| d.child(status("Run checks again for the current changes.", theme::warning())));
+    .when(conflict && !read.conflict, |d| d.child(status(format!("Out of date: the fork conflicts with {into} now."), theme::warning())))
+    .when(stale && !conflict, |d| d.child(status("Run checks again for the current changes.", theme::warning())));
 
-    let output = if !ran {
+    let output = if !ran && last.is_some() {
+        // coop kept no output of that run: one line, not an empty frame.
+        div().mx(px(20.)).mt(px(12.)).text_size(px(12.5)).text_color(theme::muted()).child("This run's output was not kept. Run checks to see it again.")
+    } else if !ran {
         well().mt(px(12.)).child(blank("No output yet", ""))
     } else {
         let check = picked.strip_prefix("check:").and_then(|i| i.parse::<usize>().ok()).and_then(|i| checks.get(i));
@@ -2344,6 +2390,7 @@ fn checks_tab(
                 .min_h_0()
                 .max_h(relative(0.67))
                 .overflow_y_scroll()
+                .children(refusal)
                 .child(
                     div()
                         .px(px(20.))
@@ -2939,7 +2986,10 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
     let standing = standing_of(shell, &project.name, f);
     let broken = standing == "Failed";
     // coop refused the last merge for the person's checkout: once it is clean, the same merge goes.
-    let refused = run_read(shell, &project.name, f).is_some_and(|r| r.refused && !r.stale);
+    let refusal = run_read(shell, &project.name, f).filter(|r| r.refused && !r.stale);
+    let refused = refusal.is_some();
+    // The files that stopped it: Merge again waits until none are left.
+    let refused_files = refusal.map_or(0, |r| r.checkout_files);
     let merge_label = if refused { "Merge again" } else { "Merge" };
     let hold = held("merge");
     let can_merge = !verifying && !broken && incoming.is_none() && !pulling && hold.is_none();
@@ -3084,6 +3134,9 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                 (pull_request::visit(pr.url(), true, cx), true)
             } else if !can_merge {
                 (idle_button("fork-merge", merge_label, hold.unwrap_or_else(|| "Restart the failed loop first.".into())), false)
+            } else if refused_files > 0 {
+                let files = if refused_files == 1 { "changed file".to_string() } else { format!("{refused_files} changed files") };
+                (idle_button("fork-merge", merge_label, format!("Commit or discard the {files} in {} first.", project.name)), false)
             } else if direct {
                 (
                     button("fork-merge", merge_label, true)
@@ -3331,6 +3384,8 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
     let ran = run_read(shell, &project.name, f);
     let check_mark = match &ran {
         Some(r) if r.exit.is_none() => Mark::Busy,
+        // coop lists the fork as in conflict: no earlier pass stands.
+        _ if f.state == "conflict" => Mark::Dot(theme::danger()),
         Some(r) if r.stale || r.refused => Mark::Dot(theme::warning()),
         Some(r) if r.read.gate == StepState::Failed || r.read.rebase == StepState::Failed => Mark::Dot(theme::danger()),
         // With no run from this window, the fork's last review or merge tells.
@@ -3378,6 +3433,10 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
     // A file of an ordinary fork opens from the fork's folder. An isolated
     // fork's editor gets a private copy from coop, so only the whole fork opens.
     let editor = (!f.isolated).then(live::editor_name);
+    // The check that failed, for the Summary: only while the fork waits for the person.
+    let failed = (shell.tab == Tab::Summary && !f.running && !f.detached && f.state != "conflict")
+        .then(|| failed_check(shell, &project.name, f, &head))
+        .flatten();
     let body = match (shell.tab, &review, edits) {
         (Tab::Files, _, Some(local)) => super::checkout::render(shell, local, w, cx),
         (Tab::Activity, _, _) => fork_activity(shell, w, project, f, cx),
@@ -3394,7 +3453,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
             cx,
         )),
         (Tab::Summary, Some(r), _) if f.tasks.is_empty() && f.launch_wait.is_empty() && f.error.is_empty()
-            && asked.is_none() && !dirty && r.warnings.is_empty() && r.notes.is_empty()
+            && failed.is_none() && asked.is_none() && !dirty && r.warnings.is_empty() && r.notes.is_empty()
             && shell.fork_shots.is_empty() && shell.fork_files.is_empty() => {
             if r.commits.is_empty() {
                 blank("No commits yet", "")
@@ -3422,6 +3481,20 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                 .when(!f.error.is_empty(), |d| {
                     let reason = if f.state == "idle" { "The fork could not start" } else { "The fork's loop stopped" };
                     d.child(callout(theme::danger(), reason.into(), f.error.clone()))
+                })
+                .when_some(failed, |d, (name, how)| {
+                    d.child(
+                        notice(
+                            Tone::Fail,
+                            format!("Checks failed: {name}"),
+                            format!("{how}. Restart loop puts the fork's agent back to work on its tasks, and the checks run again when it is done."),
+                        )
+                        .items_center()
+                        .child(button("failed-checks", "Go to checks", false).h(px(26.)).flex_none().on_click(cx.listener(|this, _, _, cx| {
+                            this.tab = Tab::Checks;
+                            cx.notify();
+                        }))),
+                    )
                 })
                 .when_some(asked, |d, a| {
                     let noun = if a.count == 1 { "comment" } else { "comments" };
@@ -5564,6 +5637,21 @@ mod layout_tests {
             question: false,
             suggested: false,
         }
+    }
+
+    #[test]
+    fn a_refused_merge_names_the_files_that_stop_it_in_plain_words() {
+        let files = ["a.rs", "b.rs", "c.rs"].map(String::from);
+        let (title, detail) = refusal_words("atlas-api", &files, false);
+        assert_eq!(title, "Merge paused: 3 files changed in atlas-api");
+        assert_eq!(detail, "a.rs, b.rs and 1 more have edits that are not committed. Commit or discard them, then merge again.");
+        let (title, detail) = refusal_words("atlas-api", &[], true);
+        assert_eq!(title, "Merge paused: atlas-api has uncommitted edits");
+        assert!(detail.starts_with("The project folder has edits that are not committed.") && detail.contains("A loop works"));
+        assert_eq!(refusal_words("p", &files[..1], false).0, "Merge paused: 1 file changed in p");
+        assert!(!format!("{:?}", refusal_words("p", &files, true)).contains("stash"));
+        let failed = Check { exit: Some(2), ms: Some(14_000), ..Default::default() };
+        assert_eq!(failed_says(&failed, check_took(&failed, &[], None)), "Failed after 14s, exit code 2");
     }
 
     #[test]

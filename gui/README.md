@@ -721,7 +721,12 @@ from a review or a merge outside this window, has results but no output.
 A run is kept while the window is open and its fork exists. Of each step's output the tab shows
 the newest 1,000 to 2,000 lines, under a line that counts the earlier ones; the whole output is
 in its file in `~/.cache/coop-gui/run`. When the fork gets a newer commit, the tab says
-the run is out of date. A fork whose last run failed reads "Checks failed" in the list until then.
+the run is out of date. A fork whose last run failed reads "Checks failed" in the list until then,
+and its Summary opens with the failed check, its time and exit code, and **Go to checks**. A run
+with no kept output shows one line under the steps, and its failed step is picked. A fork coop
+lists as in conflict shows its rebase step failed, and earlier results as out of date. A merge
+refused for the project folder's uncommitted edits keeps its steps, not run, under a notice that
+names the changed files; **Merge again** stays off until none are left.
 
 ## Comments for an agent
 
