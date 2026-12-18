@@ -84,6 +84,10 @@ Git history is read for up to 40 projects: every project you added, every one wi
 then the ones coop ran in most recently. The rest show their coop status, and a project's history
 is read once you open it, as are the last three you opened.
 
+With Reduce Motion on in macOS, or while the window is not the active one, every animation holds
+still: a working mark keeps one ring, loading text and map dots rest, and a toast comes and goes
+without a fade.
+
 Switching pages restores a maximized conversation to its usual height. Changing projects
 clears selections and pending confirmations from the previous project. A hidden New Task
 draft keeps the project it was started in. × closes the form and keeps the draft on the board.

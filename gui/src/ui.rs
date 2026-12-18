@@ -1853,12 +1853,19 @@ impl Shell {
 
     /// Moves the value stored under `key` part of the way to `target` and returns it, so a figure
     /// that arrives in steps changes smoothly. `speed` is the share of the way covered per second.
+    /// Whether the window holds its motion: it is not the active window, or macOS asks to
+    /// reduce motion. Every animation drawn from the clock has a still form for it.
+    pub fn still(&self, cx: &App) -> bool {
+        !self.focused || cx.reduce_motion()
+    }
+
     pub fn ease_at(&self, key: impl Hash, target: f32, speed: f32) -> f32 {
         let mut hasher = DefaultHasher::new();
         key.hash(&mut hasher);
         let mut eased = self.eased.borrow_mut();
         let (value, drawn) = eased.entry(hasher.finish()).or_insert((target, self.last_frame));
-        *value += (target - *value) * (1.0 - (-self.frame_dt * speed).exp());
+        // Held still, it is at once where it is going.
+        *value = if charts::still() { target } else { *value + (target - *value) * (1.0 - (-self.frame_dt * speed).exp()) };
         *drawn = self.last_frame;
         *value
     }
@@ -13339,6 +13346,7 @@ impl Render for Shell {
         let at = window.bounds();
         self.window_at.set((f32::from(at.origin.x), f32::from(at.origin.y), f32::from(at.size.width), f32::from(at.size.height)));
         self.focused = window.is_window_active();
+        charts::set_still(self.still(cx));
         if std::mem::take(&mut self.focus_subtask) {
             window.focus(&self.subtask_input.read(cx).focus_handle(cx), cx);
         }
@@ -13568,12 +13576,13 @@ impl Render for Shell {
             .when_some(self.sheet, |d, sheet| d.child(gpui::deferred(self.settings_sheet(sheet, w, cx)).with_priority(10)))
             .when_some(self.toast.clone(), |d, toast| {
                 let age = (now() - toast.at) as f32;
-                let fade = if self.toast_held {
+                // Held still, it shows and goes without a fade.
+                let fade = if self.toast_held || charts::still() {
                     1.0
                 } else {
                     toast.lasts().map(|secs| ((secs as f32 - age) / 0.3).clamp(0.0, 1.0)).unwrap_or(1.0)
                 };
-                let o = (age / 0.15).min(1.0) * fade;
+                let o = if charts::still() { 1.0 } else { (age / 0.15).min(1.0) * fade };
                 let toast_left = if bare { 0. } else { RAIL };
                 let stays = toast.lasts().is_none();
                 // Never over a message box: above an open drawer or console, and under the
@@ -14979,7 +14988,7 @@ fn page_rows((count, away): (usize, bool), at: f32, max: f32, page: usize, avail
 /// Stands where a figure will be while it is read: characters that keep changing.
 pub fn scramble(chars: usize, seed: usize) -> Div {
     const GLYPHS: &[u8] = b"abcdef0123456789#%&*+=<>/\\";
-    let tick = (now() * 14.0) as u64;
+    let tick = if charts::still() { 0 } else { (now() * 14.0) as u64 };
     let text: String = (0..chars)
         .map(|i| {
             // Each place changes at its own pace, so the line shimmers and does not blink.

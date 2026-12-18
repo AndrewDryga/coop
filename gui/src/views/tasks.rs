@@ -6913,7 +6913,7 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
         num(took).flex_none().text_size(px(12.)).text_color(alpha(theme::muted(), 0.7))
     };
     let doing = |color: gpui::Hsla, text: String, mono: bool| {
-        let breath = 0.62 + 0.30 * ((secs * 2.2).sin() as f32 * 0.5 + 0.5);
+        let breath = if charts::still() { 0.8 } else { 0.62 + 0.30 * ((secs * 2.2).sin() as f32 * 0.5 + 0.5) };
         div()
             .h(px(24.))
             .flex()

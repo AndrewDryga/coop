@@ -194,6 +194,26 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
 
     let ticks = window.update(cx, |shell, _, _| shell.ticks).unwrap_or(0);
     check("the repaint timer runs", ticks >= 5);
+    // Under Reduce Motion every mark drawn from the clock holds still: two frames half a second
+    // apart on the Overview, with agents at work, draw the sidebar's marks alike.
+    let marks = |cx: &mut gpui::AsyncApp| {
+        let image = cx.update_window(any, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            capture(window)
+        });
+        image.ok().and_then(Result::ok).map(|image| {
+            // The column of the sidebar's state marks and agent icons, window points 10 to 60.
+            let scale = image.width() / 1440;
+            image::imageops::crop_imm(&image, 10 * scale, 0, 50 * scale, image.height()).to_image()
+        })
+    };
+    let _ = cx.update(|cx| cx.set_reduce_motion(true));
+    let first = marks(cx);
+    cx.background_executor().timer(Duration::from_millis(500)).await;
+    let second = marks(cx);
+    let _ = cx.update(|cx| cx.set_reduce_motion(false));
+    let at_work = window.update(cx, |shell, _, _| shell.page == Page::Overview && !shell.shared().world.lock().unwrap().runs.is_empty()).unwrap_or(false);
+    check("under Reduce Motion two frames 500 ms apart draw the same marks", at_work && first.is_some() && first == second);
     key(cx, "cmd-,");
     check("Command-comma opens Settings", window.update(cx, |s, _, _| s.sheet == Some(ui::Sheet::Settings)).unwrap_or(false));
     // Simulate a scheduled offer in the hidden window. No actual updater runs here.

@@ -13,6 +13,19 @@ use gpui::{
 use crate::model::{Verdict, now};
 use crate::theme::{self, alpha};
 
+/// The window holds its motion: it is not the active window, or macOS asks to reduce motion.
+/// Each frame sets it before anything is drawn (`Shell::still`); every drawing that moves with
+/// the clock reads it and draws its still form.
+static STILL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_still(still: bool) {
+    STILL.store(still, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn still() -> bool {
+    STILL.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 fn pt(x: f32, y: f32) -> Point<Pixels> {
     point(px(x), px(y))
 }
@@ -376,7 +389,9 @@ pub fn flow(links: Vec<FlowLink>, g: FlowGeometry) -> impl IntoElement + Styled 
                         // A short bar across the path: the attempt ends here.
                         let bar = Bounds { origin: pt(at_edge.0 - 1.5, at_edge.1 - 5.0), size: size(px(3.0), px(10.0)) };
                         window.paint_quad(fill(bar, alpha(theme::danger(), 0.55 + 0.45 * hot)).corner_radii(px(1.5)));
-                        if age < 0.7 {
+                        if still() {
+                            // The attempt's flight and its ring are motion; the bar says it all.
+                        } else if age < 0.7 {
                             let s = (age / 0.7).clamp(0.0, 1.0);
                             let q = cubic(p0, c0, c1, p1, te * s);
                             dot(window, q.0, q.1, 2.4, theme::danger());
@@ -404,7 +419,9 @@ pub fn flow(links: Vec<FlowLink>, g: FlowGeometry) -> impl IntoElement + Styled 
                             if lit <= 0.01 {
                                 continue;
                             }
-                            let s = (now() * speed + (k as f64 / DOTS as f64) + l.phase as f64).fract() as f32;
+                            // Held still, each dot rests where the clock's start puts it.
+                            let clock = if still() { 0.0 } else { now() * speed };
+                            let s = (clock + (k as f64 / DOTS as f64) + l.phase as f64).fract() as f32;
                             let edge = (s / 0.07).min((1.0 - s) / 0.07).clamp(0.0, 1.0);
                             for (back, r, a) in [(0.0, 2.4, 0.95), (0.016, 1.8, 0.42), (0.032, 1.3, 0.18)] {
                                 let q = cubic(p0, c0, c1, p1, (s - back).max(0.0));
@@ -418,7 +435,8 @@ pub fn flow(links: Vec<FlowLink>, g: FlowGeometry) -> impl IntoElement + Styled 
     )
 }
 
-/// A dot that breathes, for something that is working right now.
+/// A dot that breathes, for something that is working right now. Held still, its ring rests
+/// at one size, so it still differs in shape from a plain dot.
 pub fn pulse(color: Hsla, phase: f32) -> impl IntoElement + Styled {
     canvas(
         |_, _, _| {},
@@ -426,7 +444,7 @@ pub fn pulse(color: Hsla, phase: f32) -> impl IntoElement + Styled {
             let c = bounds.center();
             let (cx, cy) = (f32::from(c.x), f32::from(c.y));
             let r = f32::from(bounds.size.width).min(f32::from(bounds.size.height)) / 2.0;
-            let s = ((now() as f32 * 0.9 + phase).fract()).clamp(0.0, 1.0);
+            let s = if still() { 0.6 } else { ((now() as f32 * 0.9 + phase).fract()).clamp(0.0, 1.0) };
             ring(window, cx, cy, r * (0.45 + 0.55 * s), 1.0, alpha(color, 0.55 * (1.0 - s)));
             dot(window, cx, cy, r * 0.42, color);
         },
