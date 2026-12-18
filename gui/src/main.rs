@@ -256,6 +256,7 @@ pub fn guide() -> Vec<(&'static str, Vec<GuideRow>)> {
             "Screens",
             vec![
                 row("Previous or next screenshot", vec![Box::new(StepLeft), Box::new(StepRight)]),
+                row("Comment on the change chosen with the arrows", vec![Box::new(OpenStep)]),
                 row("Zoom in, zoom out, fit", vec![Box::new(ZoomIn), Box::new(ZoomOut), Box::new(ZoomFit)]),
             ],
         ),
@@ -2371,15 +2372,18 @@ fn main() {
                             ("warn", text) => shell.warn(text.to_string(), cx),
                             ("say", text) => shell.say(text.to_string(), cx),
                             // A box drawn on the open picture, waiting for its comment; "note=fork" as
-                            // on a fork's pictures, where the comment goes to the review.
+                            // on a fork's pictures, where the comment goes to the review; "note=ready"
+                            // takes comments with no box drawn yet, for a click on a change.
                             ("note", how) => {
                                 if let Some(view) = shell.lightbox.as_mut() {
                                     if how == "fork" {
                                         view.about = Some((true, "atlas-api".into(), "quota".into()));
                                     }
                                     view.about.get_or_insert((false, "atlas-api".into(), "x".into()));
-                                    view.noting = true;
-                                    view.mark = Some((300.0, 200.0, 900.0, 520.0));
+                                    if how != "ready" {
+                                        view.noting = true;
+                                        view.mark = Some((300.0, 200.0, 900.0, 520.0));
+                                    }
                                 }
                             }
                             ("shots", list) => shell.open_lightbox(list.split(';').map(String::from).collect(), 0, cx),

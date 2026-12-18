@@ -1341,6 +1341,77 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     let focused = note_in_field(cx, "");
     let closed = window.update(cx, |shell, _, _| shell.lightbox.as_ref().is_some_and(|v| v.asking.is_none() && v.mark.is_none()));
     check("escape in an empty comment's field closes its box at once", focused && closed.unwrap_or(false));
+    // A click on a marked change opens the comment form with its box on that change; a click
+    // beside it does not; Return does the same for the change the arrows went to.
+    let pair = std::env::temp_dir().join(format!("coop-gui-change-{}/screenshots/card", std::process::id()));
+    let _ = std::fs::create_dir_all(&pair);
+    let (before, after) = (pair.join("before.png"), pair.join("v1.png"));
+    let mut picture = image::RgbaImage::from_pixel(400, 240, image::Rgba([20, 20, 24, 255]));
+    let _ = picture.save(&before);
+    for (x, y) in (120..200).flat_map(|x| (80..120).map(move |y| (x, y))) {
+        picture.put_pixel(x, y, image::Rgba([240, 240, 240, 255]));
+    }
+    let _ = picture.save(&after);
+    let _ = window.update(cx, |shell, _, cx| {
+        shell.close_lightbox(cx);
+        shell.open_lightbox(vec![before.to_string_lossy().into_owned(), after.to_string_lossy().into_owned()], 1, cx);
+        if let Some(view) = shell.lightbox.as_mut() {
+            view.about = Some((false, "atlas-api".into(), "x".into()));
+        }
+        shell.lightbox_compare(cx);
+    });
+    let region = |cx: &mut gpui::AsyncApp| {
+        window
+            .update(cx, |shell, _, _| {
+                let d = shell.lightbox.as_ref()?.diff.as_ref()?;
+                d.result.as_ref()?.as_ref().ok()?.regions.first().copied()
+            })
+            .ok()
+            .flatten()
+    };
+    draw_until(any, cx, "the two pictures are compared", |cx| region(cx).is_some()).await;
+    let boxed = drawn_box(any, cx, "change box 0").await;
+    let on_change = |cx: &mut gpui::AsyncApp| {
+        let want = region(cx).map(|(x, y, w, h)| (x as f32, y as f32, (x + w) as f32, (y + h) as f32));
+        window
+            .update(cx, |shell, window, cx| {
+                let view = shell.lightbox.as_ref()?;
+                let focused = gpui::Focusable::focus_handle(shell.shot_input.read(cx), cx).is_focused(window);
+                Some(view.noting && view.mark.is_some() && view.mark == want && view.change == Some(0) && focused)
+            })
+            .ok()
+            .flatten()
+            .unwrap_or(false)
+    };
+    let clear = |cx: &mut gpui::AsyncApp| {
+        let _ = window.update(cx, |shell, window, cx| {
+            if let Some(view) = shell.lightbox.as_mut() {
+                (view.noting, view.mark, view.change) = (false, None, None);
+            }
+            window.blur(cx);
+            cx.notify();
+        });
+        send(cx, vec![]);
+    };
+    if let Some(b) = boxed {
+        // Left of the outline, on the picture's unchanged part.
+        click(cx, f32::from(b.left()) - 12.0, f32::from(b.center().y));
+        let beside = window.update(cx, |shell, _, _| shell.lightbox.as_ref().is_some_and(|v| !v.noting && v.mark.is_none())).unwrap_or(false);
+        click(cx, f32::from(b.center().x), f32::from(b.center().y));
+        let clicked = on_change(cx);
+        clear(cx);
+        let _ = window.update(cx, |shell, window, cx| shell.lightbox_change(1, window, cx));
+        key(cx, "enter");
+        let keyed = on_change(cx);
+        check("a click on a marked change opens the comment form on it, and Return on the chosen one", beside && clicked && keyed);
+        if !(beside && clicked && keyed) {
+            println!("     beside {beside}, clicked {clicked}, Return {keyed}");
+        }
+    } else {
+        check("a compared pair draws its change box", false);
+    }
+    let _ = window.update(cx, |shell, _, cx| shell.discard_shot_note(cx));
+    let _ = std::fs::remove_dir_all(pair.ancestors().nth(2).unwrap_or(&pair));
     let _ = window.update(cx, |shell, _, cx| shell.close_lightbox(cx));
     let _ = window.update(cx, |shell, _, cx| shell.open_lightbox(vec!["/x/after-login.png".into(), "/x/other.png".into()], 0, cx));
     key(cx, "escape");

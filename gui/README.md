@@ -84,6 +84,7 @@ and skips the real project, account, network and container readers.
 | Return | On Needs you, with no button or field focused: open the need chosen with Up and Down |
 | Escape | Dismiss a menu, editor, selection, viewer or confirm card. In the agent drawer or the console, the first Escape leaves the text field and the second puts the drawer away |
 | Left and Right | The previous or next screenshot in the viewer |
+| Return | In the viewer, with Differences on: open the comment form on the change chosen with the arrows. A click on a marked change does the same |
 | cmd-=, cmd-minus, cmd-0 | Zoom in, zoom out or fit a screenshot |
 | cmd-w | Close the open sheet, menu, panel or bottom tab; with none open, close the window |
 | cmd-m, cmd-q | Minimize and quit |
@@ -1482,7 +1483,8 @@ command tabs (`consoles-failed=<n>`: the one before the last fails). `work=runni
 work for the bottom bar's list (two running, one finished), `work=failed` one failed the person has not
 seen, `work=seen` the same once seen, and `work-list` opens the list. And `picker=<dir>` opens the screenshot viewer on that folder's pictures, choosing one to compare.
 `shots=<a>;<b>` opens the viewer on those files, then `compare`, `change=<n>` (go to change n),
-`note` (a box drawn for a comment on a task's picture; `note=fork` on a fork's) and
+`note` (a box drawn for a comment on a task's picture; `note=fork` on a fork's; `note=ready` takes
+comments with no box drawn, for a `click` on a change) and
 `send-note=<text>` (add the comment).
 `bare=<project>` in `COOP_GUI_TASKS` takes every label off that project's tasks and drops its
 releases, for the Tasks toolbar with no label row.

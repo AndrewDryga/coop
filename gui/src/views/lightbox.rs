@@ -303,20 +303,42 @@ impl Lightbox {
         self.fit();
     }
 
+    /// The changes marked on the pictures shown: none unless Differences is on and the comparison
+    /// of this pair found some.
+    fn regions(&self) -> Option<&[(u32, u32, u32, u32)]> {
+        let (a, b) = self.pair().filter(|_| self.marks)?;
+        let d = self.diff.as_ref().filter(|d| d.a == a && d.b == b)?;
+        d.result.as_ref()?.as_ref().ok().map(|m| m.regions.as_slice()).filter(|r| !r.is_empty())
+    }
+
+    /// Opens the comment form with its box on change `i`, as if the person had drawn it there.
+    /// False when no such change is marked.
+    pub fn note_change(&mut self, i: usize) -> bool {
+        if self.note_place().is_none() || self.picking {
+            return false;
+        }
+        let Some(&(x, y, w, h)) = self.regions().and_then(|r| r.get(i)) else { return false };
+        self.noting = true;
+        self.boxing = None;
+        self.mark = Some((x as f32, y as f32, (x + w) as f32, (y + h) as f32));
+        self.change = Some(i);
+        true
+    }
+
+    /// A click at a point of the picture, in its pixels: opens the comment form on the marked
+    /// change there. False when the point is in no change.
+    pub fn note_change_at(&mut self, p: (f32, f32)) -> bool {
+        // A change's outline stands a few points outside it, and a click on the outline counts.
+        let slack = CHANGE_PAD / self.place.get().2.max(0.01);
+        match self.regions().and_then(|r| change_at(r, p, slack)) {
+            Some(i) => self.note_change(i),
+            None => false,
+        }
+    }
+
     /// Goes to the next or previous change: centers it and zooms until it is easy to read.
     pub fn go_change(&mut self, by: isize, scale_factor: f32) {
-        let Some((a, b)) = self.pair().filter(|_| self.marks) else { return };
-        let Some(regions) = self
-            .diff
-            .as_ref()
-            .filter(|d| d.a == a && d.b == b)
-            .and_then(|d| d.result.as_ref())
-            .and_then(|r| r.as_ref().ok())
-            .map(|m| m.regions.clone())
-            .filter(|r| !r.is_empty())
-        else {
-            return;
-        };
+        let Some(regions) = self.regions().map(|r| r.to_vec()) else { return };
         let n = regions.len() as isize;
         let at = match self.change {
             Some(at) => (at as isize + by).rem_euclid(n) as usize,
@@ -364,6 +386,19 @@ impl Lightbox {
             self.fit();
         }
     }
+}
+
+/// How far a change's outline stands outside the change, in points.
+const CHANGE_PAD: f32 = 5.0;
+
+/// The change a point is in, with `slack` pixels around each: the smallest when they overlap,
+/// none when the point is in no change. Points and changes are in picture pixels.
+fn change_at(regions: &[(u32, u32, u32, u32)], (px, py): (f32, f32), slack: f32) -> Option<usize> {
+    let inside = |&(x, y, w, h): &(u32, u32, u32, u32)| {
+        let (x, y, w, h) = (x as f32, y as f32, w as f32, h as f32);
+        px >= x - slack && px <= x + w + slack && py >= y - slack && py <= y + h + slack
+    };
+    regions.iter().enumerate().filter(|(_, r)| inside(r)).min_by_key(|(_, r)| r.2 as u64 * r.3 as u64).map(|(i, _)| i)
 }
 
 pub fn compare(a: &str, b: &str) -> Result<Marks, String> {
@@ -473,6 +508,8 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
     let origin = (pw / 2.0 - bw * view.zoom / 2.0 + view.pan.0, ph / 2.0 - bh * view.zoom / 2.0 + view.pan.1);
     view.place.set((EDGE + origin.0, BAR + origin.1, scale));
     let noting = view.noting && !picking;
+    // Comments go to a conversation; pictures that belong to none take no comment.
+    let commenting = view.note_place().is_some() && !picking;
     let marks = view
         .diff
         .as_ref()
@@ -494,9 +531,9 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
     // What marks the changes on a picture: everything else dimmed, and a box around each. The
     // one the view went to is drawn heavier; it and the one under the pointer carry their
     // numbers, placed so they stay in the pane and clear of each other.
-    const PAD: f32 = 5.0;
     let boxed = |(x, y, w, h): (u32, u32, u32, u32)| {
-        (origin.0 + x as f32 * scale - PAD, origin.1 + y as f32 * scale - PAD, w as f32 * scale + 2.0 * PAD, h as f32 * scale + 2.0 * PAD)
+        let pad = CHANGE_PAD;
+        (origin.0 + x as f32 * scale - pad, origin.1 + y as f32 * scale - pad, w as f32 * scale + 2.0 * pad, h as f32 * scale + 2.0 * pad)
     };
     let numbers: Vec<(usize, (f32, f32))> = marks
         .as_ref()
@@ -526,7 +563,7 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
         .children(m.regions.iter().enumerate().take(400).chain(current).map(|(i, r)| {
             let on = view.change == Some(i);
             let (l, t, w, h) = boxed(*r);
-            div()
+            crate::controls::probe(div(), || format!("change box {i}"))
                 .id(("change-box", i))
                 .absolute()
                 .left(px(l))
@@ -536,6 +573,9 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                 .rounded(px(theme::RADIUS_6))
                 .map(|d| if on { d.border_2() } else { d.border_1() })
                 .border_color(if on { pink } else { alpha(pink, 0.75) })
+                // A click on a change opens the comment form on it: see the window's mouse up.
+                .when(commenting && !noting && view.drag.is_none(), |d| d.cursor_pointer())
+                .when(commenting, |d| d.tooltip(tip(if on { "Starts a comment on this change  ⏎" } else { "Starts a comment on this change" })))
                 .on_hover(cx.listener(move |this, over: &bool, _, cx| {
                     if let Some(view) = this.lightbox.as_mut() {
                         if *over {
@@ -656,7 +696,9 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                     let at = (f32::from(e.position.x), f32::from(e.position.y));
                     let sf = window.scale_factor();
                     if let Some(view) = this.lightbox.as_mut() {
-                        if view.noting && !view.picking {
+                        if view.noting && !view.picking && e.click_count > 1 {
+                            // A double click draws nothing, and keeps the box its first click put on a change.
+                        } else if view.noting && !view.picking {
                             // The second pane of a comparison shows the same place, one pane over.
                             view.box_shift = if view.swipe { 0.0 } else { i as f32 * (pw + GAP) };
                             let p = view.pixel_at(at.0 - view.box_shift, at.1);
@@ -859,17 +901,27 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
             }))
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(|this, _, window, cx| {
+                cx.listener(move |this, e: &gpui::MouseUpEvent, window, cx| {
                     let mut drawn = false;
                     if let Some(view) = this.lightbox.as_mut() {
-                        view.drag = None;
+                        let up = (f32::from(e.position.x), f32::from(e.position.y));
+                        let pressed = view.drag.take();
                         view.sliding = false;
-                        if view.boxing.take().is_some() {
-                            // A click with no drag clears the box.
+                        if let Some(from) = view.boxing.take() {
                             match view.marked() {
                                 Some((l, t, r, b)) if r - l >= 4 && b - t >= 4 => drawn = true,
-                                _ => view.mark = None,
+                                // A click with no drag puts the box on the marked change there, or clears it.
+                                _ => {
+                                    view.mark = None;
+                                    drawn = view.note_change_at(from);
+                                }
                             }
+                        } else if let Some((at, _)) = pressed.filter(|(at, pan)| {
+                            (up.0 - at.0).abs() < 4.0 && (up.1 - at.1).abs() < 4.0 && view.pan == *pan
+                        }) {
+                            // A click that moved nothing: on a marked change it opens the comment form there.
+                            let shift = if view.swipe || at.0 < EDGE + pw + GAP / 2.0 { 0.0 } else { pw + GAP };
+                            drawn = view.note_change_at(view.pixel_at(up.0 - shift, up.1));
                         }
                     }
                     if drawn {
@@ -953,6 +1005,7 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                                 .on_click(cx.listener(|this, _, window, cx| this.lightbox_change(-1, window, cx))),
                             div()
                                 .id("change-count")
+                                .when(view.change.is_some() && commenting, |d| d.tooltip(tip("The change shown. Return starts a comment on it")))
                                 .min_w(px(46.))
                                 .flex()
                                 .items_center()
@@ -1188,7 +1241,7 @@ mod tests {
         assert_eq!(super::discard_note_detail("  \n"), "The box you drew is lost.");
     }
 
-    use super::{Lightbox, NUMBER, number_spot};
+    use super::{Lightbox, NUMBER, change_at, number_spot};
 
     #[test]
     fn escape_closes_the_front_layer_first() {
@@ -1235,6 +1288,20 @@ mod tests {
             assert!(apart, "{b:?} put its number at {x},{y} over {first:?}");
             assert!(x >= 0.0 && x + 26.0 <= pane.0 && y >= 0.0 && y + NUMBER <= pane.1);
         }
+    }
+
+    #[test]
+    fn a_click_finds_the_smallest_change_it_is_in_and_none_outside() {
+        // A large change with a small one inside it, and one apart.
+        let regions = [(0, 0, 200, 100), (40, 20, 30, 10), (300, 300, 20, 20)];
+        assert_eq!(change_at(&regions, (50.0, 25.0), 0.0), Some(1));
+        assert_eq!(change_at(&regions, (150.0, 80.0), 0.0), Some(0));
+        assert_eq!(change_at(&regions, (310.0, 310.0), 0.0), Some(2));
+        assert_eq!(change_at(&regions, (250.0, 250.0), 0.0), None);
+        // The outline stands outside the change: a click on it counts, one past it does not.
+        assert_eq!(change_at(&regions, (296.0, 310.0), 5.0), Some(2));
+        assert_eq!(change_at(&regions, (294.0, 310.0), 5.0), None);
+        assert_eq!(change_at(&[], (1.0, 1.0), 5.0), None);
     }
 
     #[test]

@@ -11736,6 +11736,17 @@ impl Shell {
         cx.notify();
     }
 
+    /// Return in the viewer: opens the comment form on the change the change keys went to, with
+    /// the cursor in it. Not while the question about a typed comment shows.
+    pub fn lightbox_note_change(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(view) = self.lightbox.as_mut().filter(|v| v.asking.is_none()) else { return };
+        if view.change.is_some_and(|i| view.note_change(i)) {
+            let focus = self.shot_input.read(cx).focus_handle(cx);
+            window.focus(&focus, cx);
+            cx.notify();
+        }
+    }
+
     pub fn lightbox_swipe(&mut self, on: bool, cx: &mut Context<Self>) {
         if let Some(view) = self.lightbox.as_mut() {
             view.set_swipe(on);
@@ -13448,8 +13459,12 @@ impl Shell {
     }
 
     /// Return with no button or field holding the keyboard: opens the need Up and Down chose.
-    /// A Review row, a task card and a scope are open already.
-    pub fn open_step(&mut self, window: &Window, cx: &mut Context<Self>) {
+    /// A Review row, a task card and a scope are open already. In the screenshot viewer it opens
+    /// the comment form on the chosen change; its own comment field takes Return first.
+    pub fn open_step(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.lightbox.is_some() {
+            return self.lightbox_note_change(window, cx);
+        }
         let free = window.focused(cx).is_none_or(|at| at == self.rail_focus);
         if free && self.page == Page::Needs && self.sheet.is_none() && self.steps.borrow().iter().any(|(s, ..)| self.step_on(s)) {
             self.open_chosen_need(cx);
