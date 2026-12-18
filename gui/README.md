@@ -728,8 +728,11 @@ The Review page follows work from a fork to the remote:
 ### GitHub Actions in Review
 
 With a GitHub.com origin and a signed-in GitHub CLI, Review shows workflow
-results beside commits and published PRs. Click a status to see the jobs,
-with failures first. Each row shows the workflow, job, trigger, result and
+results beside commits and published PRs. Rest the pointer on a status, or click it,
+to see the jobs, with failures first. The card a rest opens stays while the pointer is
+on the status or the card and closes shortly after it leaves both; a click keeps it
+open. The jobs are read only after the pointer rests, and a card already loaded is
+reused. Each row shows the workflow, job, trigger, result and
 elapsed time when available. **View run** opens the job on GitHub. If GitHub
 can’t list the jobs, the workflow link stays available. The Checks tab shows
 local checks.
@@ -1363,7 +1366,8 @@ the comment field on one. `signing=off` or `signing=key` in `COOP_GUI_TASKS` sta
 Git does not sign commits, without or with a signing key. `checkout=<project>` opens that project's
 Uncommitted changes over the open fork; after `merge-dirty=<project>/<fork>` it holds the simulated
 files that stopped the merge. `actions-jobs=<n>` opens the GitHub Actions jobs panel on Review with
-`n` simulated jobs (12 when no number follows), read from no GitHub. `no-checks` stages a project that names no checks
+`n` simulated jobs (12 when no number follows), read from no GitHub; the first commit not yet
+pushed shows the same checks mark, and `key=escape,hover=<x>x<y>` on it shows the card a rest opens. `no-checks` stages a project that names no checks
 on the open fork's Checks tab, where **Ask the agent to set up checks** files a task for it. `merged=<project>/<fork>`
 finishes that fork's merge and opens the branch with the note that offers the push.
 `users=writing`, `users=answered` or `users=missing` asks the open fork's agent what changes for
@@ -1381,7 +1385,7 @@ name files in that folder in the project conversation, with one file missing; `h
 `click=` then rest on or press a tag. `dock=<pt>` sets the drawer height a person dragged earlier,
 before `agent` opens the drawer: a short window draws it shorter so the page keeps 240 points.
 The pointer and key steps in `COOP_GUI_TASKS` run in their order, in window points:
-`hover=<x>x<y>` (rests there first, and again in its place after earlier steps), `click=<x>x<y>` (also `right-click=`, `cmd-click=`, `shift-click=`),
+`hover=<x>x<y>` (rests there first, and again in its place after earlier steps, over what they drew), `click=<x>x<y>` (also `right-click=`, `cmd-click=`, `shift-click=`),
 `wheel=<x>x<y>x<dy>` (or `wheel=<x>x<y>x<dy>x<dx>`, which also turns it sideways), `file-over=<x>x<y>` (a file from Finder held
 there and not let go, as the system reports a real drag, so the area that would take it lights), `type=<text>` and `key=<name>`. `key=` presses and releases one key:
 `tab`, `shift-tab`, `escape`, `enter`, `up`, `down` or `settings` (presses Command-comma, which opens Settings), or a

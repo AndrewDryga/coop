@@ -2488,6 +2488,8 @@ fn main() {
                 if kind == "hover" && steps.split(',').next() != Some(step) {
                     let Some((Ok(x), Ok(y))) = at.split_once('x').map(|(x, y)| (x.parse::<f32>(), y.parse::<f32>())) else { continue };
                     let _ = cx.update_window(any, |_, window, cx| {
+                        // Drawn first, so the pointer lands on what a timer opened since the last frame.
+                        window.draw(cx).clear(cx);
                         window.dispatch_event(gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent { position: gpui::point(gpui::px(x), gpui::px(y)), pressed_button: None, modifiers: Default::default() }), cx);
                     });
                     cx.background_executor().timer(Duration::from_millis(900)).await;

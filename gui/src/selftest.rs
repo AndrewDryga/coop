@@ -5903,6 +5903,40 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     if clear.is_none() {
         println!("     the jobs list and a job: {list:?} {job:?}");
     }
+    // Resting the pointer on a commit's checks mark opens the card a press opens, with the jobs it
+    // already holds; a pass of the pointer opens nothing, the pointer can move into the card, and
+    // leaving both closes it.
+    let _ = window.update(cx, |s, _, cx| {
+        s.stage_demo_jobs(12, cx);
+        s.shut_run_menu(cx);
+    });
+    let move_to = |cx: &mut gpui::AsyncApp, position: gpui::Point<gpui::Pixels>| {
+        send(cx, vec![PlatformInput::MouseMove(MouseMoveEvent { position, pressed_button: None, modifiers: Modifiers::default() })]);
+    };
+    let jobs_open = |cx: &mut gpui::AsyncApp| window.update(cx, |s, _, _| s.run_menu == Some(views::review::actions::MENU)).unwrap_or(false);
+    let away = point(px(900.), px(20.));
+    let (mut passed, mut rested, mut stays, mut closed) = (true, false, false, false);
+    if let Some(mark) = drawn_at(any, cx, "github checks mark").await {
+        move_to(cx, mark);
+        move_to(cx, away);
+        cx.background_executor().timer(Duration::from_millis(800)).await;
+        send(cx, vec![]);
+        passed = jobs_open(cx);
+        move_to(cx, mark);
+        rested = draw_until(any, cx, "the jobs card after a rest on the mark", |cx| jobs_open(cx)).await;
+        if let Some(job) = drawn_at(any, cx, "github job").await.filter(|_| rested) {
+            move_to(cx, job);
+            cx.background_executor().timer(Duration::from_millis(600)).await;
+            send(cx, vec![]);
+            stays = jobs_open(cx);
+        }
+        move_to(cx, away);
+        closed = draw_until(any, cx, "the jobs card closes after the pointer left", |cx| !jobs_open(cx)).await;
+    }
+    check("a rest on a commit's checks mark shows its jobs, the card stays under the pointer and closes after it leaves", !passed && rested && stays && closed);
+    if passed || !(rested && stays && closed) {
+        println!("     opened by a pass {passed}, by a rest {rested}, kept {stays}, closed {closed}");
+    }
     let _ = window.update(cx, |s, _, cx| {
         s.shut_run_menu(cx);
         if let Some(page) = page {

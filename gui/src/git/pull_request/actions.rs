@@ -244,6 +244,24 @@ impl Runs {
         Self { boundary: Some("boundary".into()), ..Default::default() }
     }
 
+    /// One commit's finished push workflows for simulated data, read from no GitHub: each one's
+    /// run id, name and whether it passed.
+    pub fn simulated(repo: &str, sha: &str, workflows: &[(u64, &str, bool)]) -> Self {
+        let run = |&(id, name, passed): &(u64, &str, bool)| Run {
+            id,
+            workflow_id: id,
+            name: Some(name.to_owned()),
+            head_sha: sha.to_owned(),
+            head_branch: Some("main".into()),
+            head_repository: Some(Repository { full_name: repo.to_owned() }),
+            event: "push".into(),
+            pull_requests: Vec::new(),
+            status: "completed".into(),
+            conclusion: Some(if passed { "success" } else { "failure" }.into()),
+        };
+        Self { by_sha: HashMap::from([(sha.to_owned(), workflows.iter().map(run).collect())]), ..Default::default() }
+    }
+
     pub fn outside_page(&self, sha: &str) -> bool {
         self.boundary.is_some() && !self.by_sha.contains_key(sha)
     }

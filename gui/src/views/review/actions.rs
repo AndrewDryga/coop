@@ -22,7 +22,16 @@ pub struct Actions {
     repos: HashMap<String, Cached>,
     pending: HashMap<String, gpui::Task<()>>,
     panel: Option<Panel>,
+    // Whether the pointer is on a checks mark and on the card, and a count of its moves on and
+    // off a mark, so a rest that a later move ended opens nothing.
+    hover: (bool, bool),
+    rests: u64,
 }
+
+/// How long the pointer rests on a mark before its card opens and its jobs are read.
+const REST: Duration = Duration::from_millis(500);
+/// How long the card stays after the pointer left both the mark and the card.
+const LEAVE: Duration = Duration::from_millis(240);
 
 pub(crate) const MENU: &str = "github-checks";
 
@@ -46,6 +55,8 @@ struct Panel {
     scroll: gpui::UniformListScrollHandle,
     opened: Instant,
     loading: Option<gpui::Task<()>>,
+    // Opened by a press, so it stays when the pointer leaves; a rest opens it unpinned.
+    pinned: bool,
 }
 
 impl Panel {
@@ -265,6 +276,13 @@ impl Shell {
 
 impl Shell {
     fn open_checks(&mut self, target: Target, position: gpui::Point<gpui::Pixels>, cx: &mut Context<Self>) {
+        // A press on the mark keeps the card that resting the pointer opened.
+        if self.run_menu == Some(MENU)
+            && let Some(panel) = self.actions.panel.as_mut().filter(|p| p.target == target && !p.pinned)
+        {
+            panel.pinned = true;
+            return;
+        }
         self.toggle_run_menu(MENU, "", cx);
         let same = self.actions.panel.as_mut().filter(|p| p.target == target);
         if self.run_menu != Some(MENU) {
@@ -278,6 +296,78 @@ impl Shell {
             && panel.reusable()
         {
             panel.position = position;
+            panel.pinned = true;
+            return;
+        }
+        self.load_checks(target, position, true, cx);
+    }
+
+    /// The pointer moved onto a checks mark or off it. Only a rest opens the card, so a pass of
+    /// the pointer asks nothing of GitHub; leaving closes a card a rest opened, unless the
+    /// pointer went on into it.
+    fn hover_checks(&mut self, target: Target, position: gpui::Point<gpui::Pixels>, inside: bool, cx: &mut Context<Self>) {
+        self.actions.hover.0 = inside;
+        self.actions.rests += 1;
+        if !inside {
+            return self.leave_checks(cx);
+        }
+        let rest = self.actions.rests;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(REST).await;
+            let _ = this.update(cx, |this, cx| {
+                // Another menu or card that is open stays.
+                if this.actions.rests == rest && this.actions.hover.0 && this.run_menu.is_none() {
+                    this.rest_on_checks(target, position, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn hover_checks_card(&mut self, inside: bool, cx: &mut Context<Self>) {
+        self.actions.hover.1 = inside;
+        if !inside {
+            self.leave_checks(cx);
+        }
+    }
+
+    fn leave_checks(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(LEAVE).await;
+            let _ = this.update(cx, |this, cx| {
+                let rested = this.actions.panel.as_ref().is_some_and(|p| !p.pinned);
+                if this.actions.hover == (false, false) && this.run_menu == Some(MENU) && rested {
+                    this.shut_run_menu(cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Opens the card a rest on the mark asks for, with what is already loaded when it is fresh.
+    fn rest_on_checks(&mut self, target: Target, position: gpui::Point<gpui::Pixels>, cx: &mut Context<Self>) {
+        self.run_menu = Some(MENU);
+        cx.notify();
+        if let Some(panel) = self.actions.panel.as_mut().filter(|p| p.target == target && p.reusable()) {
+            panel.position = position;
+            panel.pinned = false;
+            return;
+        }
+        self.load_checks(target, position, false, cx);
+    }
+
+    fn load_checks(&mut self, target: Target, position: gpui::Point<gpui::Pixels>, pinned: bool, cx: &mut Context<Self>) {
+        // Simulated data asks no GitHub: the card shows the workflows the mark knows.
+        if self.mode == Mode::Demo {
+            self.actions.panel = Some(Panel {
+                scroll: gpui::UniformListScrollHandle::new(),
+                checks: target.workflows.clone(),
+                target,
+                position,
+                opened: Instant::now(),
+                loading: None,
+                pinned,
+            });
             return;
         }
         let request = target.clone();
@@ -346,38 +436,45 @@ impl Shell {
             position,
             opened: Instant::now(),
             loading: Some(loading),
+            pinned,
         });
     }
 
     /// The jobs panel on Review with `jobs` simulated jobs of four workflows, read from no GitHub,
-    /// for the demo and the self-test.
+    /// for the demo and the self-test. The first commit not yet pushed shows a checks mark with
+    /// the same workflows, so a rest on it reuses these jobs.
     pub(crate) fn stage_demo_jobs(&mut self, jobs: usize, cx: &mut Context<Self>) {
-        let check = |run, job: Option<u64>, outcome| actions::Check {
+        let newest = self.shared().world.lock().ok().and_then(|w| {
+            w.projects.iter().filter(|p| !p.github.is_empty()).find_map(|p| {
+                let c = p.branch.as_ref()?.ahead.first()?;
+                Some((p.name.clone(), p.path.clone(), p.github.clone(), c.sha.clone()))
+            })
+        });
+        let (project, dir, repo, sha) = newest.unwrap_or_else(|| ("ledger".into(), String::new(), "acme/ledger".into(), "0a1b2c3d4e".into()));
+        let runs = Runs::simulated(&repo, &sha, &[(1, "workflow 1", true), (2, "workflow 2", false), (3, "workflow 3", true), (4, "workflow 4", true)]);
+        let Some(workflows) = runs.summary(&repo, &sha, None) else { return };
+        let now = Instant::now();
+        let recent = Some(Arc::new(runs));
+        self.actions.repos.insert(repo.to_ascii_lowercase(), Cached { checked: now, received: now, recent, details: HashMap::new() });
+        let check = |run, id: u64| actions::Check {
             run,
-            job,
-            name: job.map_or_else(|| format!("workflow {run}"), |id| format!("test shard {id}")),
+            job: Some(id),
+            name: format!("test shard {id}"),
             event: "push".into(),
-            outcome,
+            outcome: if id == 1 { Outcome::Failed } else { Outcome::Passed },
             seconds: Some(95),
         };
-        let workflows = Summary {
-            repo: "example/ledger".into(),
-            sha: "0a1b2c3d4e".into(),
-            pr: None,
-            outcome: Outcome::Failed,
-            rows: (1..=4).map(|run| check(run, None, Outcome::Passed)).collect(),
-            partial: false,
-        };
-        let rows = (1..=jobs as u64).map(|id| check(1 + id % 4, Some(id), if id == 1 { Outcome::Failed } else { Outcome::Passed })).collect();
+        let rows = (1..=jobs as u64).map(|id| check(1 + id % 4, id)).collect();
         self.go(Page::Review, cx);
         self.run_menu = Some(MENU);
         self.actions.panel = Some(Panel {
-            target: Target { project: "ledger".into(), dir: String::new(), workflows: workflows.clone() },
+            target: Target { project, dir, workflows: workflows.clone() },
             position: gpui::point(px(560.), px(160.)),
             checks: Summary { rows, ..workflows },
             scroll: gpui::UniformListScrollHandle::new(),
-            opened: Instant::now(),
+            opened: now,
             loading: None,
+            pinned: true,
         });
         cx.notify();
     }
@@ -472,7 +569,8 @@ pub(in crate::views) fn badge(
     cx: &Context<Shell>,
 ) -> Stateful<Div> {
     let outcome = target.workflows.outcome;
-    action(id)
+    let open = shell.run_menu == Some(MENU) && shell.actions.panel.as_ref().is_some_and(|p| p.target == target);
+    probe(action(id), || "github checks mark")
         .flex_none()
         .flex()
         .items_center()
@@ -484,7 +582,12 @@ pub(in crate::views) fn badge(
         .h(px(18.))
         .when(compact, |d| d.w(px(18.)))
         .hover(|s| s.bg(theme::wash_control_hover()))
-        .when(shell.run_menu != Some(MENU), |d| d.tooltip(tip(format!("GitHub Actions · {}\nView checks", outcome.label()))))
+        .when(open, |d| d.bg(theme::wash_control_hover()))
+        // Resting the pointer here opens the same card a press opens.
+        .on_hover(cx.listener({
+            let target = target.clone();
+            move |this, inside: &bool, window, cx| this.hover_checks(target.clone(), window.mouse_position(), *inside, cx)
+        }))
         .on_click(cx.listener(move |this, e: &gpui::ClickEvent, _, cx| {
             cx.stop_propagation();
             this.open_checks(target.clone(), e.position(), cx);
@@ -567,7 +670,9 @@ pub(crate) fn panel(shell: &Shell, cx: &mut Context<Shell>) -> Option<gpui::AnyE
             .when(long, |l| l.pr(px(crate::views::tasks::MENU_BAR_STRIP)));
             d.child(list.size_full()).child(check).child(shell.scroll("github-jobs").uniform_bar(&panel.scroll))
         });
-    let card = crate::views::tasks::menu_card(MENU, 450., cx).relative().text_size(px(theme::TEXT_SM)).max_h(px(380.)).child(heading).child(rows);
+    let card = crate::views::tasks::menu_card(MENU, 450., cx)
+        .on_hover(cx.listener(|this, inside: &bool, _, cx| this.hover_checks_card(*inside, cx)))
+        .relative().text_size(px(theme::TEXT_SM)).max_h(px(380.)).child(heading).child(rows);
     let position = gpui::point(panel.position.x - px(14.), panel.position.y + px(15.));
     Some(
         gpui::deferred(gpui::anchored().position(position).snap_to_window_with_margin(px(10.)).child(card))
@@ -643,6 +748,7 @@ mod tests {
             opened: Instant::now(),
             checks: Summary { partial: true, ..workflows },
             loading: None,
+            pinned: true,
         };
         (p, panel)
     }
@@ -683,6 +789,19 @@ mod tests {
         cache.panel.as_mut().unwrap().opened -= REFRESH * 3;
         assert!(!cache.brief(&p, target.clone()).unwrap().partial);
         assert!(cache.brief(&Project { github: "other/project".into(), ..p }, target).is_none());
+    }
+
+    #[test]
+    fn simulated_runs_give_the_commit_its_mark_and_nothing_else() {
+        let (p, _) = fixture();
+        let sha = "d".repeat(40);
+        let mut cache = Actions::default();
+        cache.record(p.github.clone(), None, Some(Runs::simulated(&p.github, &sha, &[(1, "ci", true), (2, "lint", false)])));
+        let target = cache.commit(&p, &sha).unwrap();
+        assert_eq!(target.workflows.outcome, Outcome::Failed);
+        assert_eq!(target.workflows.rows.len(), 2);
+        assert!(!target.workflows.partial);
+        assert!(cache.commit(&p, &"e".repeat(40)).is_none());
     }
 
     #[test]
