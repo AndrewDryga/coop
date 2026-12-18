@@ -352,9 +352,12 @@ fn row(shell: &Shell, mut i: usize, cx: &mut Context<Shell>) -> AnyElement {
                         .child(div().text_size(px(theme::TEXT_MD)).font_weight(FontWeight::MEDIUM).clipped(title))
                         .child(
                             div()
+                                .id(("discard-when", i))
                                 .text_size(px(theme::TEXT_SM))
                                 .text_color(theme::muted())
-                                .clipped(format!("{kind}  ·  {}", crate::model::weekday_time(time))),
+                                .truncate()
+                                .child(discard_line(&kind, time, SystemTime::now()))
+                                .tooltip(tip(crate::model::weekday_time(time))),
                         ),
                 )
                 .on_click(cx.listener(move |shell, _, _, cx| shell.expand_discard(i, inspect.clone(), cx))),
@@ -376,6 +379,12 @@ fn row(shell: &Shell, mut i: usize, cx: &mut Context<Shell>) -> AnyElement {
         );
     }
     row.into_any_element()
+}
+
+/// A discarded change's second line: what was discarded and how long ago, as every card says it;
+/// the row's tooltip has the full date and time.
+fn discard_line(kind: &str, at: SystemTime, now: SystemTime) -> String {
+    format!("{kind}  ·  {}", crate::model::fmt_ago_from(at, now))
 }
 
 fn detail(open: &Expanded, i: usize, cx: &mut Context<Shell>) -> AnyElement {
@@ -410,4 +419,18 @@ fn detail(open: &Expanded, i: usize, cx: &mut Context<Shell>) -> AnyElement {
         }
     };
     div().w_full().px(px(theme::SPACE_32)).py(px(theme::SPACE_8)).text_color(theme::muted()).text_size(px(theme::TEXT_SM)).child(note.to_owned()).into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::discard_line;
+    use std::time::{Duration, SystemTime};
+
+    #[test]
+    fn a_discarded_change_says_how_long_ago() {
+        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000);
+        assert_eq!(discard_line("File", now - Duration::from_secs(20), now), "File  ·  now");
+        assert_eq!(discard_line("Hunk · Line 12", now - Duration::from_secs(5 * 60), now), "Hunk · Line 12  ·  5m ago");
+        assert_eq!(discard_line("3 files", now - Duration::from_secs(3 * 86_400), now), "3 files  ·  3d ago");
+    }
 }

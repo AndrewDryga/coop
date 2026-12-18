@@ -42,3 +42,7 @@ when a card's time or the helper's form changes. Review catches a new card that 
   were away panel, which 2026-12-18-while-you-were-away-count-time-without-any-input removes.
   Discarded changes rows (`checkout/history.rs`) write "kind · <weekday time>" in the row: left
   for review, a history list where the exact time names the change.
+- 2026-12-18 — Discarded changes rows (`checkout/history.rs`) now write "kind · <time ago>" through
+  `fmt_ago_from` with the weekday and time on hover (task
+  2026-12-18-discarded-changes-write-a-row-s-time-as-time-ago); test
+  `a_discarded_change_says_how_long_ago`.
