@@ -5273,7 +5273,7 @@ fn repo_name(w: &World, project: &str) -> String {
 
 /// A list row's project label, or None when the window is scoped to that project: every row would
 /// repeat it. A worktree listed under its repository's scope keeps its own name, which tells rows apart.
-fn shown_label(w: &World, scope: &Scope, label: String) -> Option<String> {
+pub(crate) fn shown_label(w: &World, scope: &Scope, label: String) -> Option<String> {
     match scope.project.as_deref() {
         Some(s) if label == s || label == repo_name(w, s) => None,
         _ => Some(label),

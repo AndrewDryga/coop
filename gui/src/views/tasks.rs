@@ -1367,7 +1367,7 @@ fn screens_feed(
     list: Vec<Screen>,
     unknown: Vec<String>,
     empty: (&str, &str),
-    one: bool,
+    (w, one): (&World, bool),
     cx: &mut Context<Shell>,
 ) -> gpui::AnyElement {
     let picked = shell.screens_pick.is_some();
@@ -1462,7 +1462,7 @@ fn screens_feed(
                                             .child(t.state.label())
                                             .child(dot_sep())
                                     })
-                                    .when(!one || picked, |d| {
+                                    .when(names_project(w, &shell.scope, &p.name, one) || picked, |d| {
                                         d.child(div().text_color(theme::body()).child(p.name.clone())).child(dot_sep())
                                     })
                                     .child(task_when(SharedString::from(format!("screens-when-{i}")), t)),
@@ -1747,6 +1747,13 @@ fn card_lines(lines: u32) -> String {
         1_000_000..=999_999_999 => format!("{}M", lines / 1_000_000),
         _ => format!("{}B", lines / 1_000_000_000),
     }
+}
+
+/// Whether a task's card or row names its project. Not when one project is in view, and not when
+/// it is the chosen project, which every card would repeat; a card of one of that project's
+/// worktrees keeps the worktree's name, so the person can tell them apart.
+fn names_project(w: &World, scope: &Scope, project: &str, one: bool) -> bool {
+    !one && super::review::shown_label(w, scope, project.to_string()).is_some()
 }
 
 /// A task's time on its card or row: how long ago it last changed, with that time and the day it
@@ -2363,13 +2370,13 @@ struct ReleaseChoice {
 }
 
 /// The Release menu, newest first: Unreleased, then each counted release tag of the projects in
-/// view, named with its project when more than one is in view. None when no project in view has a
-/// release tag.
+/// view, named with its project when more than one in view has release tags. None when no project
+/// in view has a release tag.
 fn release_choices(projects: &[&Project]) -> Option<Vec<ReleaseChoice>> {
     if projects.iter().all(|p| p.releases.is_empty()) {
         return None;
     }
-    let named = projects.len() > 1;
+    let named = releasing(projects) > 1;
     let mut tags: Vec<ReleaseChoice> = projects
         .iter()
         .flat_map(|p| {
@@ -2385,6 +2392,13 @@ fn release_choices(projects: &[&Project]) -> Option<Vec<ReleaseChoice>> {
     let count = projects.iter().filter_map(|p| p.unreleased.as_ref()).map(|ids| ids.len()).sum();
     let unreleased = ReleaseChoice { pick: ReleasePick::Unreleased, name: "Unreleased".into(), count, at: None };
     Some([unreleased].into_iter().chain(tags).collect())
+}
+
+/// How many repositories in view have release tags. A worktree whose repository is in view counts
+/// with it, so a chosen project with worktrees names no project in its release names.
+fn releasing(projects: &[&Project]) -> usize {
+    let repository_in_view = |p: &Project| !p.worktree_of.is_empty() && projects.iter().any(|m| m.path == p.worktree_of);
+    projects.iter().filter(|p| !p.releases.is_empty() && !repository_in_view(p)).count()
 }
 
 /// A picked release's words when the menu no longer lists it.
@@ -2405,7 +2419,7 @@ fn release_empty(pick: &ReleasePick, projects: &[&Project], narrowed: bool) -> S
             _ => "No tasks shipped since the last release".into(),
         },
         ReleasePick::Tag(project, tag) => {
-            let name = if projects.len() > 1 { format!("{project} {tag}") } else { tag.clone() };
+            let name = if releasing(projects) > 1 { format!("{project} {tag}") } else { tag.clone() };
             if narrowed { format!("Nothing in {name} matches") } else { format!("No tasks shipped in {name}") }
         }
     }
@@ -3118,7 +3132,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                             .flex()
                             .flex_col()
                             .gap(px(theme::SPACE_8))
-                            .child(draft_card(d, !one_project && shell.task_group != TaskGroup::Project, cx))
+                            .child(draft_card(d, shell.task_group != TaskGroup::Project && d.project.as_deref().is_none_or(|name| names_project(w, &shell.scope, name, one_project)), cx))
                             .when(shell.draft_asking == Some(d.at), |c| c.child(discard_draft_card(shell, d, Some(d.at), cx)))
                     }))
                     .children(col.tasks.iter().take(shell.rows_shown(&format!("column-{}", col.key), cards_page, col.tasks.len()))
@@ -3127,7 +3141,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                         shell.step_row(ListStep::Task(p.name.clone(), t.id.clone()), &format!("column-{}", col.key), col_drafts.len() + i);
                         let picked = shell.picked.iter().any(|(project, id)| *project == p.name && *id == t.id);
                         let on = picked || selected.as_ref().is_some_and(|(project, id)| *project == p.name && *id == t.id);
-                        let it = card(Some(shell), w, p, t, CardStyle { labeled: !one && shell.task_group != TaskGroup::Project, show_state: !by_state, on, picked, column: &col.key, index: i }, Some(cx));
+                        let it = card(Some(shell), w, p, t, CardStyle { labeled: shell.task_group != TaskGroup::Project && names_project(w, &shell.scope, &p.name, one), show_state: !by_state, on, picked, column: &col.key, index: i }, Some(cx));
                         // While it is dragged, the card's place is an outline of the same size.
                         if held.as_ref().is_some_and(|(project, id)| (*project == p.name && *id == t.id) || (picked && shell.picked.iter().any(|(pp, pi)| pp == project && pi == id))) {
                             div().relative().flex_none().child(it.opacity(0.)).child(div().absolute().top_0().left_0().right_0().bottom_0().rounded(px(theme::RADIUS_10)).border_1().border_dashed().border_color(theme::border_outline()).bg(theme::white(0.02))).into_any_element() // wash: the faint ground of a dragged card's place
@@ -3158,7 +3172,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
             } else if shell.task_group == TaskGroup::Timeline {
                 timeline.into_any_element()
             } else if shell.task_group == TaskGroup::Screens {
-                screens_feed(shell, screens, unknown, empty, one, cx)
+                screens_feed(shell, screens, unknown, empty, (w, one), cx)
             } else {
                 // The last column's scrollbar gutter sits in the page's padding, so its cards end
                 // at the toolbar's right edge.
@@ -7942,6 +7956,27 @@ mod board_tests {
         // A path alone names no fork, however it looks.
         assert_eq!(queue_label(&Project::default(), fork), fork);
         assert_eq!(queue_heading(&p), "Queue");
+    }
+
+    #[test]
+    fn a_card_names_its_project_only_when_that_tells_it_apart() {
+        let project = |name: &str, path: &str, of: &str| Project { name: name.into(), path: path.into(), worktree_of: of.into(), ..Default::default() };
+        let w = World {
+            projects: vec![project("ledger", "/src/ledger", ""), project("ledger-rollout", "/src/ledger-rollout", "/src/ledger"), project("atlas", "/src/atlas", "")],
+            ..Default::default()
+        };
+        let all = Scope::default();
+        // All projects: every card names its project, unless only one is in view.
+        assert!(names_project(&w, &all, "ledger", false));
+        assert!(!names_project(&w, &all, "ledger", true));
+        // One project without worktrees in view: no name.
+        let ledger = Scope { project: Some("ledger".into()), ..Default::default() };
+        assert!(!names_project(&w, &ledger, "ledger", true));
+        // The same project with a worktree in view: its own cards say nothing, the worktree's
+        // cards keep the worktree's name.
+        let with_worktree = Scope { also: vec!["ledger-rollout".into()], ..ledger.clone() };
+        assert!(!names_project(&w, &with_worktree, "ledger", false));
+        assert!(names_project(&w, &with_worktree, "ledger-rollout", false));
     }
 
     #[test]
