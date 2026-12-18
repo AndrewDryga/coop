@@ -12836,6 +12836,7 @@ impl Shell {
                             .child(figure.clone()),
                     )
                 })
+                .child(rail_slot())
         });
 
         // The scope list: every project, then each project with the agents
@@ -12863,6 +12864,7 @@ impl Shell {
                 .when(!w.runs.is_empty(), |d| {
                     d.child(num(format!("{} running", w.runs.len())).text_size(px(12.)).text_color(theme::muted()))
                 })
+                .child(rail_slot())
                 .into_any_element(),
         );
         // A git worktree is listed under the repository it belongs to, when that is listed too.
@@ -12892,7 +12894,7 @@ impl Shell {
                     .group("project")
                     .h(px(30.))
                     .mt(px(2.))
-                    .when(main.is_some(), |d| d.ml(px(16.)))
+                    .when(main.is_some(), |d| d.ml(px(RAIL_INDENT)))
                     // Dragged onto another row, it takes the place just above it.
                     .on_drag(DragProject { name: p.name.clone() }, |drag, _, _, cx| cx.new(|_| drag.clone()))
                     .drag_over::<DragProject>(|s, _, _, _| s.border_t_2().border_color(theme::cyan()))
@@ -12936,7 +12938,7 @@ impl Shell {
                         )
                     })
                     // Shown while the pointer is on the row: takes the project off the list.
-                    .child(
+                    .child(rail_slot().child(
                         action(("project-remove", i))
                             .size(px(18.))
                             .flex()
@@ -12954,7 +12956,7 @@ impl Shell {
                                 this.remove_project(&gone, cx)
                             }))
                             .child(icon("x", 12., theme::muted())),
-                    )
+                    ))
                     .into_any_element(),
             );
             let runs: Vec<&Run> = w.runs.iter().filter(|r| r.project == p.name).collect();
@@ -12967,11 +12969,42 @@ impl Shell {
             for (k, r) in shown.into_iter().map(|k| (k, runs[k])) {
                 let on = self.scope.run.as_deref() == Some(r.id.as_str());
                 let (project, run) = (p.name.clone(), r.id.clone());
-                let talk = self.run_talk(w, &p.name, &r.name).map(|task| (p.name.clone(), task));
+                let talk = self.run_talk(w, &p.name, &r.name).map(|task| (p.name.clone(), task)).map(|(project, task)| {
+                    small_icon_button(SharedString::from(format!("agent-talk-{i}-{k}")))
+                        .opacity(0.3)
+                        .child(icon("comment", 12., theme::text()))
+                        .tooltip(tip("Open the conversation"))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.open_talk(&project, &task, cx)
+                        }))
+                });
+                // The row's own button sits in the slot every rail row keeps at its end, so the
+                // steps line up; the conversation's button goes before the step when both show.
+                let own = match r.kind {
+                    RunKind::Run => w.main_container(r).map(|b| self.main_log_button("rail", b, cx)),
+                    // Straight to a loop's or a fork's output in the console.
+                    RunKind::Loop | RunKind::Fork => {
+                        let (project, fork) =
+                            (p.name.clone(), (r.kind == RunKind::Fork).then(|| r.name.trim_start_matches("fork ").to_string()));
+                        Some(
+                            small_icon_button(SharedString::from(format!("agent-output-{i}-{k}")))
+                                .opacity(0.3)
+                                .tooltip(tip("Show its output"))
+                                .child(icon("terminal", 12., theme::body()))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.show_run_output(&project, fork.as_deref(), cx)
+                                })),
+                        )
+                    }
+                    _ => None,
+                };
+                let (before, last) = if own.is_some() { (talk, own) } else { (None, talk) };
                 tree.push(
                     interactive(row(on).id(SharedString::from(format!("agent-{i}-{k}"))))
                         .h(px(26.))
-                        .pl(px(36.))
+                        .pl(px(36. + if main.is_some() { RAIL_INDENT } else { 0. }))
                         .on_click(cx.listener(move |this, _, _, cx| this.set_scope(Some(project.clone()), Some(run.clone()), cx)))
                         .child(agent_icon(&r.agent, r.kind, 13., if on { theme::text() } else { theme::body() }))
                         .child(
@@ -12982,40 +13015,12 @@ impl Shell {
                                 .text_color(if on { theme::text() } else { theme::body() })
                                 .clipped(r.name.clone()),
                         )
+                        // Straight to the conversation this window has with that agent.
+                        .children(before)
                         .when(!r.step.is_empty(), |d| {
                             d.child(div().flex_none().text_size(px(12.)).text_color(theme::muted()).child(r.step.clone()))
                         })
-                        .when(r.kind == RunKind::Run, |d| {
-                            d.when_some(w.main_container(r), |d, b| d.child(self.main_log_button("rail", b, cx)))
-                        })
-                        // Straight to a loop's or a fork's output in the console.
-                        .when(matches!(r.kind, RunKind::Loop | RunKind::Fork), |d| {
-                            let (project, fork) =
-                                (p.name.clone(), (r.kind == RunKind::Fork).then(|| r.name.trim_start_matches("fork ").to_string()));
-                            d.child(
-                                small_icon_button(SharedString::from(format!("agent-output-{i}-{k}")))
-                                    .opacity(0.3)
-                                    .tooltip(tip("Show its output"))
-                                    .child(icon("terminal", 12., theme::body()))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        cx.stop_propagation();
-                                        this.show_run_output(&project, fork.as_deref(), cx)
-                                    })),
-                            )
-                        })
-                        // Straight to the conversation this window has with that agent.
-                        .when_some(talk, |d, (project, task)| {
-                            d.child(
-                                small_icon_button(SharedString::from(format!("agent-talk-{i}-{k}")))
-                                    .opacity(0.3)
-                                    .child(icon("comment", 12., theme::text()))
-                                    .tooltip(tip("Open the conversation"))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        cx.stop_propagation();
-                                        this.open_talk(&project, &task, cx)
-                                    })),
-                            )
-                        })
+                        .child(rail_slot().children(last))
                         .into_any_element(),
                 );
             }
@@ -13025,7 +13030,7 @@ impl Shell {
                 tree.push(
                     interactive(row(false).id(("agents-more", i)))
                         .h(px(26.))
-                        .pl(px(36.))
+                        .pl(px(36. + if main.is_some() { RAIL_INDENT } else { 0. }))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             if !this.rail_open.remove(&project) {
                                 this.rail_open.insert(project.clone());
@@ -13061,7 +13066,8 @@ impl Shell {
                     .mt(px(22.))
                     .mb(px(6.))
                     .pl(px(20.))
-                    .pr(px(14.))
+                    // The add button sits in the rows' trailing slot below it.
+                    .pr(px(20.))
                     .flex()
                     .items_center()
                     .text_size(px(12.))
@@ -13223,14 +13229,6 @@ impl Shell {
                             .size(px(26.))
                             .on_click(cx.listener(|this, _, _, cx| this.go_forward(cx))),
                     )
-                    // Review is the page with a list beside what is open; this hides the list.
-                    .when(self.page == Page::Review && self.standalone_checkout().is_none(), |d| {
-                        d.child(
-                            icon_button("nav-list", "sidebar", if self.wide_diff { "Show the list  ⌘\\" } else { "Hide the list  ⌘\\" })
-                                .size(px(26.))
-                                .on_click(cx.listener(|this, _, _, cx| this.toggle_list(cx))),
-                        )
-                    })
                     .child(
                         div().flex().min_w_0().items_end().gap(px(4.))
                             .when(detail.is_some() && !(self.diagnostics.open && self.bare(w)), |d| {
@@ -13275,7 +13273,17 @@ impl Shell {
                             .when(self.mode == Mode::Demo, |d| {
                                 d.child(header_text(div(), SANS, 12., FontWeight::NORMAL, cx).ml(px(8.)).text_color(theme::amber()).child("Simulated"))
                             }),
-                    ),
+                    )
+                    // Review is the page with a list beside what is open; this hides the list. It
+                    // follows the title, which so starts where it does on every page.
+                    .when(self.page == Page::Review && self.standalone_checkout().is_none(), |d| {
+                        d.child(
+                            icon_button("nav-list", "sidebar", if self.wide_diff { "Show the list  ⌘\\" } else { "Hide the list  ⌘\\" })
+                                .size(px(26.))
+                                .ml(px(8.))
+                                .on_click(cx.listener(|this, _, _, cx| this.toggle_list(cx))),
+                        )
+                    }),
             )
             .when(self.diagnostics.open && side == 0., |d| {
                 d.child(button("diagnostic-logs", "Show logs in Finder", false).on_click(cx.listener(|this, _, _, cx| this.show_logs(cx))))
@@ -14559,6 +14567,16 @@ pub fn section(id: impl Into<ElementId>, first: bool, tint: Option<Hsla>) -> Sta
 }
 
 // Keep each tab's icon in place as its status changes between a dot and a pulse.
+/// The room every sidebar row keeps at its right end for its one button, so the counts and
+/// steps of all rows end at one edge.
+pub(crate) fn rail_slot() -> Div {
+    div().w(px(20.)).flex_none().flex().items_center().justify_center()
+}
+
+/// How far a worktree sits in from its repository in the sidebar: an icon and its gap, so its
+/// name starts where the agents' names do.
+const RAIL_INDENT: f32 = 23.;
+
 /// What a tab in the strip at the foot of the window shows about its work.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum TabState {

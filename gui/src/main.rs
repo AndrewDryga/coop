@@ -1680,6 +1680,11 @@ fn main() {
                                 shell.open_lightbox(shots, n.parse().unwrap_or(0), cx);
                             }
                             // The viewer on the files named, then "compare" and "zoom=<times>" for a shot.
+                            // The sidebar's update row: "update=offered" or "update=ready".
+                            ("update", how) => {
+                                let ready = how == "ready";
+                                shell.update_status = Some(updater::Status { checks: true, downloads: true, offered: !ready, ready, last_check: None });
+                            }
                             // A toast: "warn=<text>" a failure, "say=<text>" a success.
                             ("warn", text) => shell.warn(text.to_string(), cx),
                             ("say", text) => shell.say(text.to_string(), cx),

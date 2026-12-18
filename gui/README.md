@@ -123,7 +123,7 @@ Without paths, the window follows the projects known to Coop and the folders you
 
 A Mac where coop knows no project opens on a welcome page with two buttons: **Open a project**
 (cmd-o, or drop a folder on the window) and **Try a demo project**. The demo opens the simulated
-data in the same window, and **Leave the demo** in the header returns.
+data in the same window, and **Leave the demo** at the bottom of the sidebar returns.
 
 Opening a folder Coop has not set up shows the setup page. A folder that is already set up joins
 the project list at once. The main button follows the first unfinished step.
@@ -238,11 +238,11 @@ applies to the desktop and its commands, leaving commands in your terminal alone
 
 **Updates.** The released app uses [Sparkle](https://sparkle-project.org) to check on
 launch and every four hours. Turn checks off in Settings or check manually from
-**co:op → Check for Updates…**. An **Update available** link in the sidebar opens
-the offer. **About co:op** shows the app version, build and a link to release notes.
+**co:op → Check for Updates…**. An **Update available** row in the sidebar, under the
+pages, opens the offer. **About co:op** shows the app version, build and a link to release notes.
 
 Downloads and idle restarts are off by default. Enable downloads to install on quit,
-or choose **Install and restart** in the sidebar once a download is ready. You can
+or choose **Install update** (marked **Ready**) in the sidebar once a download is ready; the app restarts. You can
 also enable **Install and restart when idle**. Coop then waits for a minute in the
 background with no active agents, services, commands or queued messages in any project.
 If it cannot confirm that work has stopped or save drafts, the update waits.
@@ -1058,7 +1058,8 @@ command tabs (`consoles-failed=<n>`: the one before the last fails), and `picker
 `shots=<a>;<b>` opens the viewer on those files, then `compare`, `change=<n>` (go to change n),
 `note` (a box drawn for a comment on a task's picture; `note=fork` on a fork's) and
 `send-note=<text>` (add the comment).
-`warn=<text>` and `say=<text>` in `COOP_GUI_TASKS` raise a failure or a success toast.
+`warn=<text>` and `say=<text>` in `COOP_GUI_TASKS` raise a failure or a success toast, and
+`update=offered` or `update=ready` shows the sidebar's update row.
 `release=<tag>` or `release=unreleased` picks that release on the Tasks page, and `releases` opens
 the Release menu.
 

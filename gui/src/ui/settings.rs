@@ -328,22 +328,32 @@ impl Shell {
 
     pub(super) fn update_link(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let s = self.update_status.filter(|s| s.offered || s.ready)?;
+        // A row like the pages above it, with its state in their figure column.
         Some(
             action("update-available")
                 .mx(px(10.))
-                .mt(px(8.))
+                .mt(px(2.))
                 .px(px(10.))
-                .h(px(30.))
-                .rounded(px(7.))
+                .h(px(32.))
+                .rounded(px(8.))
                 .flex()
                 .flex_none()
                 .items_center()
-                .gap(px(7.))
-                .text_color(theme::cyan())
-                .text_size(px(13.))
-                .hover(|d| d.bg(theme::white(0.05)))
-                .child(icon("arrow", 14., theme::cyan()))
-                .child(if s.ready { "Install and restart" } else { "Update available" })
+                .gap(px(10.))
+                .text_color(theme::muted())
+                .font_weight(FontWeight::MEDIUM)
+                .hover(|d| d.bg(theme::white(0.035)).text_color(theme::body()))
+                .child(icon("arrow", 16., theme::cyan()))
+                .child(div().flex_1().min_w_0().clipped(if s.ready { "Install update" } else { "Update available" }))
+                .child(
+                    div()
+                        .flex_none()
+                        .text_size(px(11.5))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme::cyan())
+                        .child(if s.ready { "Ready" } else { "New" }),
+                )
+                .child(super::rail_slot())
                 .on_click(cx.listener(move |this, _, window, cx| this.update_now(s.ready, window, cx))),
         )
     }
