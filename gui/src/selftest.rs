@@ -1355,6 +1355,12 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     let _ = window.update(cx, |s, _, cx| s.close_task(cx));
     draw(cx);
     check("the board starts at one height with a task's panel open or closed", top_open.is_some() && board_top(cx) == top_open);
+    // A search that matches no task: one empty state whose button takes the search away.
+    let typed = |cx: &mut gpui::AsyncApp| window.update(cx, |s, _, cx| s.task_search.read(cx).content.to_string()).unwrap_or_default();
+    let _ = window.update(cx, |s, _, cx| s.task_search.update(cx, |i, cx| i.set_text("zzzz", cx)));
+    draw(cx);
+    click(cx, 842., 519.);
+    check("Clear search under a search that matches no task empties the search", typed(cx).is_empty());
     let _ = window.update(cx, |s, _, cx| s.open_task_titled("Store API keys hashed", cx));
     draw(cx);
     click(cx, 1404.0, 45.0);

@@ -2493,6 +2493,26 @@ fn release_empty(pick: &ReleasePick, projects: &[&Project], narrowed: bool) -> S
     }
 }
 
+/// What the board says when the search and the labels let no task through: the typed text, and a
+/// button that takes the search and the labels away.
+fn no_match(shell: &Shell, cx: &mut Context<Shell>) -> Div {
+    let typed = shell.task_search.read(cx).content.trim().to_string();
+    let labels = !shell.task_labels.is_empty();
+    let title = if typed.is_empty() { "No task has these labels".to_string() } else { format!("No task matches “{typed}”") };
+    let clear = match (typed.is_empty(), labels) {
+        (false, true) => "Clear search and labels",
+        (false, false) => "Clear search",
+        _ => "Clear labels",
+    };
+    empty_state("search", &title, "").child(div().mt(px(theme::SPACE_12)).child(button("tasks-clear-filters", clear, false).on_click(
+        cx.listener(|this, _, _, cx| {
+            this.task_search.update(cx, |i, cx| i.set_text("", cx));
+            this.task_labels.clear();
+            cx.notify();
+        }),
+    )))
+}
+
 /// The releases to pick from, with a check on the picked one. A long list scrolls.
 fn release_menu(picked: Option<&ReleasePick>, choices: &[ReleaseChoice], cx: &mut Context<Shell>) -> gpui::Stateful<Div> {
     menu_card("menu-releases", 240., cx).top(relative(1.)).left_0().mt(px(6.)).children(choices.iter().enumerate().map(|(i, c)| {
@@ -2991,6 +3011,12 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
     let release_gone = release
         .filter(|_| shell.task_group != TaskGroup::Screens && lists.shown.is_empty() && lists.ideas.is_empty())
         .map(|r| release_empty(r, &projects, narrowed));
+    // A search or labels that let no task through: one empty state for the board, not one a column.
+    let unmatched = narrowed
+        && release_gone.is_none()
+        && matches!(shell.task_group, TaskGroup::State | TaskGroup::Project | TaskGroup::Label)
+        && lists.shown.is_empty()
+        && lists.ideas.is_empty();
 
     let timeline = if shell.task_group == TaskGroup::Timeline {
         let shown: Vec<(&Project, &Task)> = lists.shown.iter().map(|a| a.of(&projects)).collect();
@@ -3007,6 +3033,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
     let selected = shell.task.clone();
     let by_state = shell.task_group == TaskGroup::State;
     let drafts = shell.draft_cards(cx);
+    let unmatched = unmatched && drafts.is_empty();
     let one_project = projects.len() == 1;
     // Side panels can leave less space than a single card per column.
     // Leave room for a date and commit together in Done. Other columns
@@ -3167,7 +3194,10 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                         }
                     }))
                     .when(col.tasks.is_empty() && col_drafts.is_empty() && !col.form, |d| {
-                        d.child(div().h(px(64.)).flex_none().flex().items_center().justify_center().rounded(px(10.)).border_1().border_dashed().border_color(theme::white(0.10)).text_size(px(12.5)).text_color(theme::muted()).child(if filtering { "Nothing matches" } else { col.empty }))
+                        // An empty queue offers the way to fill it.
+                        let fill = !filtering && col.key == format!("s{}", TaskState::Todo.index());
+                        d.child(div().min_h(px(64.)).flex_none().flex().flex_col().items_center().justify_center().gap(px(theme::SPACE_8)).py(px(theme::SPACE_12)).rounded(px(10.)).border_1().border_dashed().border_color(theme::white(0.10)).text_size(px(12.5)).text_color(theme::muted()).child(if filtering { "Nothing matches" } else { col.empty })
+                            .when(fill, |d| d.child(crate::controls::ButtonSize::SMALL.button("tasks-empty-new", "New task", false).on_click(cx.listener(|this, _, window, cx| this.start_task(window, cx))))))
                     })
                     .scrolled(&shell.scroll(&format!("column-{}",col.key))),
             ))
@@ -3180,6 +3210,8 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
         .child(div().flex_1().min_w_0().h_full().flex().flex_col().px(px(28.)).child(toolbar).child(
             if let Some(empty) = release_gone {
                 page_state(empty_state("tasks", &empty, "")).into_any_element()
+            } else if unmatched {
+                page_state(no_match(shell, cx)).into_any_element()
             } else if shell.task_group == TaskGroup::Timeline {
                 timeline.into_any_element()
             } else if shell.task_group == TaskGroup::Screens {

@@ -331,6 +331,9 @@ search is an icon that opens the field over the row, and the Backlog chip leads 
 Opening a task scrolls the board to its column. Where the edge cuts a column, an arrow shows the
 columns past it, and a scrollbar runs under the board.
 
+A search or labels that match no task show one empty state with the typed text and a button
+that clears the search and the labels. An empty Todo column has a **New task** button.
+
 Search covers the whole task archive, including cards beyond the first page. When two
 queues use the same task ID, the cards show their queue and actions use that queue.
 If a selection would still be ambiguous, run the queues separately.
