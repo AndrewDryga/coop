@@ -845,7 +845,9 @@ no Compose file, <code>compose</code> and <code>compose_sha256</code> are empty 
 dev-server review and a plain one never share a digest: each starts only what it showed. When
 the box starts the services itself, in a filtered or offline project, the review covers no Compose
 file. Under <code>--watch</code>, the yes covers only the Compose file it reviewed. After a change to that
-file, the services don&#39;t start again until you review it again.</p>
+file, the services don&#39;t start again until you review it again. In an open project the watch also
+rebuilds the box, as <code>coop build --egress open</code> does, when the box&#39;s build files change, as a
+<code>--watch</code> start at a terminal does.</p>
 <div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="Reviewed starts for programs table"><table class="ref">
 <thead>
 <tr>
@@ -900,7 +902,7 @@ file, the services don&#39;t start again until you review it again.</p>
 </tr>
 <tr>
 <td><code>restart_<wbr/>uses</code></td>
-<td>The <code>uses:</code> dependencies that <code>coop up</code> started before <code>coop approve</code> changed the ports this project uses from them. The yes restarts them. At a terminal, <code>coop up</code> asks about each.</td>
+<td>The <code>uses:</code> dependencies that <code>coop up</code> started before <code>coop approve</code> changed the ports this project uses from them. Only <code>--restart-uses</code> restarts them. At a terminal, <code>coop up</code> asks about each.</td>
 </tr>
 <tr>
 <td><code>serve</code></td>
@@ -922,11 +924,15 @@ file, the services don&#39;t start again until you review it again.</p>
 <tbody>
 <tr>
 <td><code>--yes</code></td>
-<td>Approves the review&#39;s volumes when it asks about them, restarts the dependencies in <code>restart_<wbr/>uses</code>, and starts. Without a digest it is refused.</td>
+<td>Approves the review&#39;s volumes when it asks about them, and starts. Without a digest it is refused.</td>
 </tr>
 <tr>
 <td><code>--allow-secret-files</code></td>
 <td>Lets the services read the review&#39;s secret files. Without it they stay hidden.</td>
+</tr>
+<tr>
+<td><code>--restart-uses</code></td>
+<td>Stops and starts again the dependencies in <code>restart_<wbr/>uses</code>. Without it they keep running, and the start prints the command that restarts each.</td>
 </tr>
 </tbody>
 </table></div></div>
@@ -1094,7 +1100,7 @@ command&#39;s.</p>
 <p>A filtered box starts only the services its approved network rules name, on its own network, so in
 a filtered project the box starts them and <code>coop up --serve</code> skips <code>coop up</code>. An offline project
 starts no services.</p>
-<p>A program, such as the desktop app, starts the dev server with the digest of its review, as
+<p>A program starts the dev server with the digest of its review, as
 <a href="#reviewed-starts-for-programs">Reviewed starts for programs</a> describes.</p>
 <p><code>serve.command</code> is split into words like <code>gate:</code> and never runs through a shell. For pipes,
 variables or <code>&amp;&amp;</code>, put the steps in a script, or use <code>bash -c &#39;...&#39;</code>. It must be one line of at
@@ -1354,7 +1360,7 @@ running when you approved a consumer&#39;s dependencies, restart it once with <c
 box the consumer starts says so until then. When the consumer&#39;s <code>coop up</code> started that producer
 and <code>coop approve</code> changed the ports the consumer uses from it, <code>coop up</code> asks at a terminal
 whether to restart it. Without a terminal, it prints the command that does:
-<code>coop down --with-deps &amp;&amp; coop up</code>. A producer you started yourself is never restarted. Withdrawing a dependency also takes effect when the
+<code>coop down --with-deps &amp;&amp; coop up</code>. A start with <code>--digest</code> restarts it only with <code>--restart-uses</code>. A producer you started yourself is never restarted. Withdrawing a dependency also takes effect when the
 producer&#39;s box restarts. An editor session&#39;s boxes don&#39;t hold the stable ports, so they don&#39;t serve
 consumers. <code>coop down</code> removes the networks that no box is on and no starting box is about to join.</p>
 <p>When the box can&#39;t reach a producer, it gets

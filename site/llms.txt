@@ -1860,8 +1860,8 @@ Usage:
   its ports: 2 minutes, or its ready_timeout, from when that dev server
   starts, and longer while it keeps writing output. That dev server keeps
   running after this one stops. When coop approve changed the ports used
-  from a dev server coop up started, it offers to restart it. See coop help
-  uses.
+  from a dev server coop up started, it offers to restart it. A start with
+  --digest restarts it only with --restart-uses. See coop help uses.
 
 OPTIONS
   --serve               then run serve.command in a box, as
@@ -1883,10 +1883,11 @@ OPTIONS
                         dev server, and only a --serve start takes its digest
   --digest <digest>     with --yes, start with the review --json printed, only
                         while it still has that digest
-  --yes                 with --digest, approve the review's Docker volumes and
-                        restart the uses: dependencies it lists
+  --yes                 with --digest, approve the review's Docker volumes
   --allow-secret-files  with --digest, let the services read the review's secret
                         files; without it they stay hidden
+  --restart-uses        with --digest, restart the uses: dependencies the review
+                        lists in restart_uses; without it they keep running
 
 DEV SERVER: .agent/project.yaml
   serve:
@@ -1907,11 +1908,10 @@ APPROVALS
   Declining a volume or a changed image stops startup. Declining a first
   secret-file approval starts the services with the file hidden.
   Automatic and filtered starts, and a start with neither a terminal nor
-  --digest, refuse such volumes even after approval. A program such as the
-  desktop app shows the review from --json and answers it with --digest,
-  for coop up and coop up --serve alike. An
-  approval applies to this checkout's exact Compose file and the service's
-  local image, so any change asks again.
+  --digest, refuse such volumes even after approval. A program shows the
+  review from --json and answers it with --digest, for coop up and
+  coop up --serve alike. An approval applies to this checkout's exact
+  Compose file and the service's local image, so any change asks again.
 
 Add services:  coop init --services
 Stop services: coop down

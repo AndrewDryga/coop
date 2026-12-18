@@ -10,6 +10,7 @@ import (
 
 	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/config"
+	"github.com/AndrewDryga/coop/internal/ui"
 )
 
 // upReviewProject is a project whose services attach an external Docker volume and bind a secret
@@ -257,6 +258,34 @@ func TestUpReviewDigestCoversEveryField(t *testing.T) {
 	}
 }
 
+// JSON carries every serve.command that is not valid UTF-8 as the same U+FFFD text, so no digest
+// could tell two of them apart: such a review needs a terminal, and its digest starts nothing.
+func TestUpReviewOfAServeCommandThatIsNotUTF8NeedsATerminal(t *testing.T) {
+	scope := func(command string) upReviewScope {
+		return upReviewScope{serve: &upServeJSON{Command: command, Egress: "offline"}}
+	}
+	if doc := upScopeDocument("/p", scope("npm run dev")); doc.NeedsTerminal != "" {
+		t.Fatalf("a valid command needs a terminal: %q", doc.NeedsTerminal)
+	}
+	for _, command := range []string{"dev \xff", "dev \xfe"} {
+		doc := upScopeDocument("/p", scope(command))
+		if !strings.Contains(doc.NeedsTerminal, "serve.command is not valid UTF-8") {
+			t.Fatalf("review of %q needs no terminal: %+v", command, doc)
+		}
+		var err error
+		out := captureTerminal(t, func() { err = upAnswerable(doc, &upAnswers{digest: doc.Digest, scope: scope(command)}) })
+		if err == nil || !strings.Contains(out, "Run coop up --serve at a terminal.") {
+			t.Fatalf("reviewed start of %q = %v:\n%s", command, err, out)
+		}
+	}
+	// A Compose review that already needs a terminal keeps its reason and adds the command's.
+	doc := upReviewJSON{NeedsTerminal: "The path \"\\xff\" is not valid UTF-8, so JSON cannot carry it exactly."}
+	scope("dev \xff").fill(&doc, ui.SafeInline)
+	if !strings.HasPrefix(doc.NeedsTerminal, "The path") || !strings.HasSuffix(doc.NeedsTerminal, "serve.command is not valid UTF-8, so JSON cannot carry it exactly.") {
+		t.Fatalf("needs_terminal = %q", doc.NeedsTerminal)
+	}
+}
+
 func TestUpReviewOptionsNeedTheirPair(t *testing.T) {
 	digest := strings.Repeat("a", 64)
 	for _, tc := range []struct {
@@ -268,6 +297,13 @@ func TestUpReviewOptionsNeedTheirPair(t *testing.T) {
 		{[]string{"--digest", digest}, "--yes"},
 		{[]string{"--yes"}, "--digest"},
 		{[]string{"--allow-secret-files"}, "--digest"},
+		{[]string{"--restart-uses"}, `"--restart-uses" needs "--digest"`},
+		{[]string{"--yes", "--restart-uses"}, `"--yes" needs "--digest"`},
+		{[]string{"--digest", digest, "--restart-uses"}, `"--digest" needs "--yes"`},
+		{[]string{"--json", "--restart-uses"}, `Cannot combine "--json" and "--restart-uses"`},
+		{[]string{"--serve", "--restart-uses"}, `"--restart-uses" needs "--digest"`},
+		{[]string{"--serve", "--digest", digest, "--restart-uses"}, `"--digest" needs "--yes"`},
+		{[]string{"--serve", "--json", "--restart-uses"}, `Cannot combine "--json" and "--restart-uses"`},
 		{[]string{"--serve", "--yes"}, "--digest"},
 		{[]string{"--serve", "--watch", "--allow-secret-files"}, "--digest"},
 		{[]string{"--serve", "--digest", digest}, "--yes"},

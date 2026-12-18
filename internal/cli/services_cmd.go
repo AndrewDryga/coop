@@ -30,10 +30,10 @@ import (
 // upSyntax is coop up's usage line, and upOptions the options a mistyped one is measured against.
 const upSyntax = "coop up [--serve [--watch]] [--json | --digest <digest> --yes]"
 
-var upOptions = []string{"--serve", "--watch", "--json", "--digest", "--yes", "--allow-secret-files"}
+var upOptions = []string{"--serve", "--watch", "--json", "--digest", "--yes", "--allow-secret-files", "--restart-uses"}
 
 func (a *app) cmdUp(args []string) (int, error) {
-	var serve, watch, asJSON, yes, secretFiles bool
+	var serve, watch, asJSON, yes, secretFiles, restartUses bool
 	var digest *string
 	for i := 0; i < len(args); i++ {
 		if value, n, ok, err := flagValue(args, i, "--digest"); ok {
@@ -61,6 +61,8 @@ func (a *app) cmdUp(args []string) (int, error) {
 			yes = true
 		case "--allow-secret-files":
 			secretFiles = true
+		case "--restart-uses":
+			restartUses = true
 		default:
 			return 2, extraArgErr(args[i], "coop up", upSyntax, upOptions)
 		}
@@ -75,21 +77,26 @@ func (a *app) cmdUp(args []string) (int, error) {
 		reviewed = "--yes"
 	case secretFiles:
 		reviewed = "--allow-secret-files"
+	case restartUses:
+		reviewed = "--restart-uses"
 	}
 	switch {
 	case watch && !serve:
 		return 2, ui.OptionNeedsAnother("--watch", "--serve", "coop up")
-	case asJSON && (digest != nil || yes || secretFiles):
-		other := "--yes"
-		if digest != nil {
+	case asJSON && (digest != nil || yes || secretFiles || restartUses):
+		other := "--restart-uses"
+		switch {
+		case digest != nil:
 			other = "--digest"
-		} else if !yes {
+		case yes:
+			other = "--yes"
+		case secretFiles:
 			other = "--allow-secret-files"
 		}
 		return 2, ui.ConflictingOptions("--json", other, "coop up")
 	case digest != nil && !yes:
 		return 2, ui.OptionNeedsAnother("--digest", "--yes", "coop up")
-	case (yes || secretFiles) && digest == nil:
+	case (yes || secretFiles || restartUses) && digest == nil:
 		return 2, ui.OptionNeedsAnother(reviewed, "--digest", "coop up")
 	}
 	repo, p, err := loadProject(a.cfg.RepoOverride)
@@ -112,7 +119,7 @@ func (a *app) cmdUp(args []string) (int, error) {
 	}
 	var answers *upAnswers
 	if digest != nil {
-		answers = &upAnswers{digest: *digest, secretFiles: secretFiles}
+		answers = &upAnswers{digest: *digest, secretFiles: secretFiles, restartUses: restartUses}
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -153,7 +160,11 @@ func (a *app) cmdUp(args []string) (int, error) {
 			return 1, err
 		}
 		if len(p.Uses) > 0 {
-			if err := a.startApprovedUses(ctx, repo, p, uses, restarts); err != nil {
+			// A restart stops a running process the review only listed, so the yes restarts it only
+			// with --restart-uses: an older reader's yes never showed restart_uses.
+			answer := &reviewedRestarts{producers: restarts, restart: answers.restartUses,
+				next: scope.command("--json") + ", then " + scope.command("--digest <digest> --yes --restart-uses")}
+			if err := a.startApprovedUses(ctx, repo, p, uses, answer); err != nil {
 				return 1, err
 			}
 		}

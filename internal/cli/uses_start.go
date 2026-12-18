@@ -94,10 +94,18 @@ func (a *app) startUses(ctx context.Context, repo string, p *project.Project) er
 	return a.startApprovedUses(ctx, repo, p, review, nil)
 }
 
-// startApprovedUses starts the dependencies review approved. restarts are a reviewed start's: the
-// producers its review listed under restart_uses, restarted without a question, and no other. With
-// nil restarts, a person at a terminal is asked about each (offerRestart).
-func (a *app) startApprovedUses(ctx context.Context, repo string, p *project.Project, review box.UsesReview, restarts map[string]box.StartedProducer) error {
+// reviewedRestarts is a reviewed start's answer to the restarts its review listed under restart_uses:
+// the producers, and whether the yes carried --restart-uses. Without it none restarts, and each gets a
+// note naming next, the reviewed form that restarts it.
+type reviewedRestarts struct {
+	producers map[string]box.StartedProducer
+	restart   bool
+	next      string
+}
+
+// startApprovedUses starts the dependencies review approved. A reviewed start (reviewed not nil) asks
+// nothing; otherwise a person at a terminal is asked about each restart (offerRestart).
+func (a *app) startApprovedUses(ctx context.Context, repo string, p *project.Project, review box.UsesReview, reviewed *reviewedRestarts) error {
 	if cycle := box.StartCycle(ctx, repo, p); cycle != "" {
 		return &ui.UsageError{ExitCode: 1,
 			Headline: "uses: with start: auto forms a cycle: " + cycle,
@@ -113,7 +121,7 @@ func (a *app) startApprovedUses(ctx context.Context, repo string, p *project.Pro
 		case use.URL != "":
 			continue
 		case use.Running():
-			offered, err := a.offerRestart(ctx, repo, use, restarts)
+			offered, err := a.offerRestart(ctx, repo, use, reviewed)
 			if err != nil {
 				return err
 			}
@@ -335,7 +343,7 @@ func lastLogLine(path string) string {
 // approve changed the ports the project uses from it: until it starts again it has no network or
 // route for them, and requests on those ports find nothing. A producer someone else started is not
 // Coop's to restart. A reviewed start (reviewed not nil) asks nothing: its review listed the restarts.
-func (a *app) offerRestart(ctx context.Context, consumer string, use box.ResolvedUse, reviewed map[string]box.StartedProducer) (offered bool, err error) {
+func (a *app) offerRestart(ctx context.Context, consumer string, use box.ResolvedUse, reviewed *reviewedRestarts) (offered bool, err error) {
 	if reviewed != nil {
 		return a.restartReviewed(ctx, consumer, use, reviewed)
 	}
@@ -357,12 +365,16 @@ func (a *app) offerRestart(ctx context.Context, consumer string, use box.Resolve
 	return true, a.startProducer(ctx, consumer, use)
 }
 
-// restartReviewed restarts a running producer the reviewed start's restart_uses named, without asking:
-// the yes to that review answered the question offerRestart asks.
-func (a *app) restartReviewed(ctx context.Context, consumer string, use box.ResolvedUse, restarts map[string]box.StartedProducer) (bool, error) {
-	producer, ok := restarts[use.Name]
+// restartReviewed restarts a running producer the reviewed start's restart_uses named, without asking,
+// when the yes carried --restart-uses, the answer to the question offerRestart asks.
+func (a *app) restartReviewed(ctx context.Context, consumer string, use box.ResolvedUse, reviewed *reviewedRestarts) (bool, error) {
+	producer, ok := reviewed.producers[use.Name]
 	if !ok {
 		return false, nil
+	}
+	if !reviewed.restart {
+		ui.Note("uses.%s has been running since before coop approve changed its ports. Restart it: %s", use.Name, reviewed.next)
+		return true, nil
 	}
 	ui.Note("uses.%s has been running since before coop approve changed its ports; restarting it.", use.Name)
 	if err := a.stopProducer(producer); err != nil {

@@ -49,9 +49,10 @@ for its first snapshot. Report a failed read only after the reader fails.
 ## Changelog
 - 2026-12-18 — `coop up --serve [--watch]` gained the program form: `--json` reviews the dev server
   (`serve`: command, watch, egress, whether coop up starts the services) with the services'
-  questions, and `--digest <digest> --yes [--allow-secret-files]` starts it asking nothing. A `uses:`
-  restart is now in every review (`restart_uses`), so a plain reviewed start no longer asks it at a
-  terminal either. Swept `internal/cli` for questions a reviewed start could still reach: none left
+  questions, and `--digest <digest> --yes [--allow-secret-files] [--restart-uses]` starts it asking
+  nothing. A `uses:` restart is now in every review (`restart_uses`), and a reviewed start, plain or
+  `--serve`, restarts only with `--restart-uses`: a released app's yes never showed the field, so
+  without the flag it restarts nothing, asks nothing and prints the command. Swept `internal/cli` for questions a reviewed start could still reach: none left
   (`offerRestart`, `askServiceVolumes`, `askServiceSecrets` all take the reviewed answers). The app's
   Start dev server still runs the interactive form until its own task switches it.
 - 2026-12-18 — Start services had gone back to an interactive `coop up` in the console. It now asks

@@ -741,7 +741,9 @@ no Compose file, `compose` and `compose_sha256` are empty and only the dependenc
 dev-server review and a plain one never share a digest: each starts only what it showed. When
 the box starts the services itself, in a filtered or offline project, the review covers no Compose
 file. Under `--watch`, the yes covers only the Compose file it reviewed. After a change to that
-file, the services don't start again until you review it again.
+file, the services don't start again until you review it again. In an open project the watch also
+rebuilds the box, as `coop build --egress open` does, when the box's build files change, as a
+`--watch` start at a terminal does.
 
 | Field | Meaning |
 |---|---|
@@ -756,14 +758,15 @@ file, the services don't start again until you review it again.
 | `secret_files` | The hidden files the services ask to read: `path`, `requested` when `.agent/project.yaml` lists it, and `new` since your last approval. |
 | `hidden` | The files that stay hidden whatever the answer, each with its `reason`. |
 | `renewal` | A service image changed since the secret files were approved. Declining them then stops the start, as it does at a terminal. |
-| `restart_uses` | The `uses:` dependencies that `coop up` started before `coop approve` changed the ports this project uses from them. The yes restarts them. At a terminal, `coop up` asks about each. |
+| `restart_uses` | The `uses:` dependencies that `coop up` started before `coop approve` changed the ports this project uses from them. Only `--restart-uses` restarts them. At a terminal, `coop up` asks about each. |
 | `serve` | In a `--serve` review only: the dev server's `command`, `watch`, the project's `egress` (`open`, `filtered` or `offline`) and `services`, true when `coop up` starts the Compose services itself. |
 | `needs_terminal` | Why only `coop up` at a terminal can answer this review, such as a path that is not valid UTF-8. |
 
 | Answer | Meaning |
 |---|---|
-| `--yes` | Approves the review's volumes when it asks about them, restarts the dependencies in `restart_uses`, and starts. Without a digest it is refused. |
+| `--yes` | Approves the review's volumes when it asks about them, and starts. Without a digest it is refused. |
 | `--allow-secret-files` | Lets the services read the review's secret files. Without it they stay hidden. |
+| `--restart-uses` | Stops and starts again the dependencies in `restart_uses`. Without it they keep running, and the start prints the command that restarts each. |
 
 Each string from Docker or the Compose file is escaped for display, as the terminal shows it, and the
 digest covers the values themselves. A start with neither a terminal nor a digest is still refused
@@ -936,7 +939,7 @@ A filtered box starts only the services its approved network rules name, on its 
 a filtered project the box starts them and `coop up --serve` skips `coop up`. An offline project
 starts no services.
 
-A program, such as the desktop app, starts the dev server with the digest of its review, as
+A program starts the dev server with the digest of its review, as
 [Reviewed starts for programs](#reviewed-starts-for-programs) describes.
 
 `serve.command` is split into words like `gate:` and never runs through a shell. For pipes,
@@ -1162,7 +1165,7 @@ running when you approved a consumer's dependencies, restart it once with `coop 
 box the consumer starts says so until then. When the consumer's `coop up` started that producer
 and `coop approve` changed the ports the consumer uses from it, `coop up` asks at a terminal
 whether to restart it. Without a terminal, it prints the command that does:
-`coop down --with-deps && coop up`. A producer you started yourself is never restarted. Withdrawing a dependency also takes effect when the
+`coop down --with-deps && coop up`. A start with `--digest` restarts it only with `--restart-uses`. A producer you started yourself is never restarted. Withdrawing a dependency also takes effect when the
 producer's box restarts. An editor session's boxes don't hold the stable ports, so they don't serve
 consumers. `coop down` removes the networks that no box is on and no starting box is about to join.
 

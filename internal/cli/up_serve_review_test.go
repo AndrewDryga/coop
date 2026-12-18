@@ -199,44 +199,75 @@ func TestUpServeReviewOfAFilteredProjectLeavesTheServicesToTheBox(t *testing.T) 
 	if code, out := upStart(t, a, "--serve", "--digest", doc.Digest, "--yes", "--allow-secret-files"); code != 1 || !strings.Contains(out, "coop up --serve --digest "+doc.Digest+" --yes") {
 		t.Fatalf("--allow-secret-files with none to allow = %d:\n%s", code, out)
 	}
+	*launched = nil
+	if code, out := upStart(t, a, "--serve", "--digest", doc.Digest, "--yes", "--restart-uses"); code != 1 || *launched != nil ||
+		!strings.Contains(out, "This review restarts no dependencies.") || !strings.Contains(out, "Start without --restart-uses: coop up --serve --digest "+doc.Digest+" --yes\n") {
+		t.Fatalf("--restart-uses with none to restart = %d, launched %q:\n%s", code, *launched, out)
+	}
 }
 
-// A uses: dependency that coop up started before coop approve changed its ports is in the review, and
-// the reviewed start restarts it without asking, in a plain start and a dev-server start alike.
-func TestUpReviewedStartRestartsTheReviewedUses(t *testing.T) {
-	consumer, producer, hostPorts := tcpPair(t)
-	yaml, err := os.ReadFile(filepath.Join(consumer, ".agent", "project.yaml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	writeProjectYAML(t, consumer, string(yaml)+"box:\n  egress: offline\n"+devServer)
-	old := runningProducer(t, consumer, producer, hostPorts, true, time.Now().Add(-time.Hour))
-	dirs, _ := fakeProducer(t, "exec sleep 30")
-	shortReadyWait(t, 5*time.Second, 5*time.Second, 5*time.Second)
-	a, launched := serveReviewApp(t, consumer, composeShim{})
-	if plain := upReview(t, a); !slices.Equal(plain.RestartUses, []string{"api"}) {
-		t.Fatalf("plain review restart_uses = %q", plain.RestartUses)
-	}
-	doc := serveReview(t, a)
-	if !slices.Equal(doc.RestartUses, []string{"api"}) || doc.Serve == nil || doc.UsesSHA256 == "" {
-		t.Fatalf("serve review = %+v", doc)
-	}
-	// A terminal that would answer no is not asked: the review's yes restarts the dependency.
-	t.Cleanup(ui.AnswerConfirmationsFrom(strings.NewReader("n\n")))
-	var code int
-	out := captureTerminal(t, func() { code, _ = a.cmdUp([]string{"--serve", "--digest", doc.Digest, "--yes"}) })
-	deadline := time.Now().Add(2 * time.Second)
-	for alive(old) && time.Now().Before(deadline) {
-		time.Sleep(20 * time.Millisecond)
-	}
-	if code != 7 || *launched == nil || alive(old) || len(*dirs) != 1 || strings.Contains(out, "Restart uses.api?") ||
-		!strings.Contains(out, "uses.api has been running since before coop approve changed its ports; restarting it.") {
-		t.Fatalf("reviewed start = %d, launched %q, old alive %v, started %v:\n%s", code, *launched, alive(old), *dirs, out)
-	}
-	// Restarted, it is no longer due, so the review that listed it no longer matches.
-	*launched = nil
-	if code, out := upStart(t, a, "--serve", "--digest", doc.Digest, "--yes"); code != 1 || *launched != nil || len(*dirs) != 1 || !strings.Contains(out, "review changed") {
-		t.Fatalf("start with the stale restart review = %d, started %v:\n%s", code, *dirs, out)
+// A uses: dependency that coop up started before coop approve changed its ports is in the review, in a
+// plain start and a dev-server start alike. A yes without --restart-uses, the yes a released app sends
+// without showing restart_uses, restarts nothing and asks nothing, even at a terminal that would say
+// yes, and prints the reviewed command that restarts it. Only --restart-uses restarts exactly it.
+func TestUpReviewedStartRestartsTheReviewedUsesOnlyWithTheFlag(t *testing.T) {
+	for _, serve := range []bool{false, true} {
+		name, command, code := "plain", "coop up", 0
+		if serve {
+			name, command, code = "serve", "coop up --serve", 7
+		}
+		t.Run(name, func(t *testing.T) {
+			consumer, producer, hostPorts := tcpPair(t)
+			yaml, err := os.ReadFile(filepath.Join(consumer, ".agent", "project.yaml"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeProjectYAML(t, consumer, string(yaml)+"box:\n  egress: offline\n"+devServer)
+			old := runningProducer(t, consumer, producer, hostPorts, true, time.Now().Add(-time.Hour))
+			dirs, _ := fakeProducer(t, "exec sleep 30")
+			shortReadyWait(t, 5*time.Second, 5*time.Second, 5*time.Second)
+			a, launched := serveReviewApp(t, consumer, composeShim{})
+			var doc upReviewJSON
+			var args []string
+			if serve {
+				doc, args = serveReview(t, a), []string{"--serve"}
+			} else {
+				doc = upReview(t, a)
+			}
+			if !slices.Equal(doc.RestartUses, []string{"api"}) || (doc.Serve != nil) != serve || doc.UsesSHA256 == "" {
+				t.Fatalf("review = %+v", doc)
+			}
+			yes := append(slices.Clone(args), "--digest", doc.Digest, "--yes")
+			note := "uses.api has been running since before coop approve changed its ports. Restart it: " +
+				command + " --json, then " + command + " --digest <digest> --yes --restart-uses"
+			kept := func(how, out string, got int) {
+				t.Helper()
+				if got != code || (*launched != nil) != serve || !alive(old) || len(*dirs) != 0 ||
+					strings.Contains(out, "Restart uses.api?") || strings.Contains(out, "restarting it") || !strings.Contains(out, note) {
+					t.Fatalf("%s without --restart-uses = %d, launched %q, old alive %v, started %v:\n%s", how, got, *launched, alive(old), *dirs, out)
+				}
+				*launched = nil
+			}
+			got, out := atTerminal(t, a, yes...)
+			kept("at a terminal", out, got)
+			got, out = upStart(t, a, yes...)
+			kept("without a terminal", out, got)
+
+			got, out = upStart(t, a, append(yes, "--restart-uses")...)
+			deadline := time.Now().Add(2 * time.Second)
+			for alive(old) && time.Now().Before(deadline) {
+				time.Sleep(20 * time.Millisecond)
+			}
+			if got != code || (*launched != nil) != serve || alive(old) || len(*dirs) != 1 || strings.Contains(out, "Restart uses.api?") ||
+				!strings.Contains(out, "uses.api has been running since before coop approve changed its ports; restarting it.") {
+				t.Fatalf("reviewed start with --restart-uses = %d, launched %q, old alive %v, started %v:\n%s", got, *launched, alive(old), *dirs, out)
+			}
+			// Restarted, it is no longer due, so the review that listed it no longer matches.
+			*launched = nil
+			if got, out := upStart(t, a, append(yes, "--restart-uses")...); got != 1 || *launched != nil || len(*dirs) != 1 || !strings.Contains(out, "review changed") {
+				t.Fatalf("start with the stale restart review = %d, started %v:\n%s", got, *dirs, out)
+			}
+		})
 	}
 }
 

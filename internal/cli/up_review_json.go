@@ -9,6 +9,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/ui"
@@ -107,11 +108,13 @@ type upHiddenFileJSON struct {
 }
 
 // upAnswers are a reviewed start's answers: the digest of the review shown, which the yes answers,
-// and whether the services may read the secret files. scope is what the review bound besides the
-// Compose file, carried to the services start so its second review is the same document.
+// whether the services may read the secret files, and whether the dependencies in restart_uses restart.
+// scope is what the review bound besides the Compose file, carried to the services start so its second
+// review is the same document.
 type upAnswers struct {
 	digest      string
 	secretFiles bool
+	restartUses bool
 	scope       upReviewScope
 }
 
@@ -123,13 +126,18 @@ type upReviewScope struct {
 	serve       *upServeJSON
 }
 
-// fill sets the scope's fields in doc, passing serve.command through text.
+// fill sets the scope's fields in doc, passing serve.command through text. A command JSON cannot carry
+// exactly needs a terminal.
 func (s upReviewScope) fill(doc *upReviewJSON, text func(string) string) {
 	doc.UsesSHA256, doc.RestartUses = s.usesSHA256, s.restartUses
 	if s.serve != nil {
 		serve := *s.serve
 		serve.Command = text(serve.Command)
 		doc.Serve = &serve
+		// JSON would carry two different invalid commands as the same U+FFFD text, and so one digest.
+		if !utf8.ValidString(s.serve.Command) {
+			doc.NeedsTerminal = strings.TrimSpace(doc.NeedsTerminal + " serve.command is not valid UTF-8, so JSON cannot carry it exactly.")
+		}
 	}
 }
 
@@ -255,6 +263,13 @@ func printUpReview(doc upReviewJSON) error {
 // upAnswerable refuses a reviewed start whose review is not the one shown, or whose answers do not
 // fit it. Nothing is saved or started before it passes.
 func upAnswerable(doc upReviewJSON, answers *upAnswers) error {
+	start := func(without, keep string, kept bool) string {
+		rest := "--digest " + answers.digest + " --yes"
+		if kept {
+			rest += " " + keep
+		}
+		return "Start without " + without + ": " + answers.scope.command(rest)
+	}
 	switch {
 	case doc.NeedsTerminal != "":
 		return reported("Services were not started", doc.NeedsTerminal, "Run "+strings.TrimSpace(answers.scope.command(""))+" at a terminal.")
@@ -263,7 +278,10 @@ func upAnswerable(doc upReviewJSON, answers *upAnswers) error {
 			"Review it again: "+answers.scope.command("--json"))
 	case answers.secretFiles && len(doc.SecretFiles) == 0:
 		return reported("Services were not started", "This review asks about no secret files.",
-			"Start without --allow-secret-files: "+answers.scope.command("--digest "+answers.digest+" --yes"))
+			start("--allow-secret-files", "--restart-uses", answers.restartUses))
+	case answers.restartUses && len(doc.RestartUses) == 0:
+		return reported("Services were not started", "This review restarts no dependencies.",
+			start("--restart-uses", "--allow-secret-files", answers.secretFiles))
 	}
 	return nil
 }
