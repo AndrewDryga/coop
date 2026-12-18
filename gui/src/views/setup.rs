@@ -792,12 +792,12 @@ fn next_buttons(which: usize, next: &[setup::NextAction], s: &Setup, w: &World, 
         .collect()
 }
 
-/// A file the box Dockerfile copies that the last commit lacks and setup did not write, in coop's
-/// own words. Where coop can commit that file alone, the press shows it first and its preview
-/// commits it; otherwise the words keep the command that commits it.
 /// The title of the notice when committing .tool-versions alone failed.
 const TOOL_VERSIONS_UNSAVED: &str = "Coop could not save the tool versions";
 
+/// A file the box Dockerfile copies that the last commit lacks and setup did not write, in coop's
+/// own words. Where coop can commit that file alone, the press shows it first and its preview
+/// commits it; otherwise the words keep the command that commits it.
 fn fork_box_row(shell: &Shell, s: &Setup, w: &World, cx: &mut Context<Shell>) -> Option<Part> {
     let plan = s.plan.as_ref().filter(|p| p.set_up())?;
     let (title, detail) = plan.notices.iter().find(|(title, _)| title.starts_with("A fork's box cannot be built"))?.clone();
@@ -981,14 +981,14 @@ fn ready_says(s: &Setup) -> &'static str {
     }
 }
 
-/// The Sandbox line while the repair of its missing tools runs, at each of its stages: the
-/// changes for a yes, the writing, the rebuild with its progress, the check after it, and where
-/// it stopped.
 /// The line above a failed fix's notice: which tools were being added. The notice says what failed.
 fn fix_stopped(names: &str) -> String {
     format!("Adding {names} stopped.")
 }
 
+/// The Sandbox line while the repair of its missing tools runs, at each of its stages: the
+/// changes for a yes, the writing, the rebuild with its progress, the check after it, and where
+/// it stopped.
 fn fix_part(shell: &Shell, s: &Setup, w: &World, fix: &ToolFix, check: Option<&setup::ToolCheck>, cx: &mut Context<Shell>) -> Part {
     let names = setup::list(&fix.tools);
     let close = |label: &'static str, cx: &mut Context<Shell>| {
