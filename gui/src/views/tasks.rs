@@ -3428,7 +3428,7 @@ fn queue_menu(shell: &Shell, w: &World, names: &[&str], cx: &mut Context<Shell>)
         };
         placed(row, format!("queue start {name}"))
     }).collect::<Vec<_>>();
-    let menu = menu_card("menu-queue-projects", 220., cx).top(relative(1.)).right_0().mt(px(theme::SPACE_6)).child(menu_head("Start agents on")).children(rows);
+    let menu = menu_card("menu-queue-projects", 220., cx).top(relative(1.)).right_0().below_gap(theme::SPACE_6).child(menu_head("Start agents on")).children(rows);
     div()
         .relative()
         .flex()

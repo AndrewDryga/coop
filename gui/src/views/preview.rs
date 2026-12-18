@@ -10,6 +10,7 @@ use gpui::{Context, Div, IntoElement, SharedString, div, prelude::*, px, relativ
 
 use super::boxes::PortLink;
 use crate::controls::{ButtonSize, menu_row, split_button};
+use crate::views::tasks::MenuGap as _;
 use crate::model::*;
 use crate::start::console_label;
 use crate::theme::{self, MONO};
@@ -198,7 +199,7 @@ fn open_button(shell: &Shell, links: &[PortLink], named: &str, cx: &mut Context<
         })),
     )
     .when(open, |d| {
-        let card = super::tasks::menu_card("menu-preview", 300., cx).top(relative(1.)).right_0().mt(px(theme::SPACE_4));
+        let card = super::tasks::menu_card("menu-preview", 300., cx).top(relative(1.)).right_0().below_gap(theme::SPACE_4);
         d.child(gpui::deferred(card.children(rows)).with_priority(2))
     })
 }
