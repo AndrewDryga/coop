@@ -2916,7 +2916,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     // A push the remote refused for its new commits makes Update from the remote the main
     // button, and once that update ends Push is the main button again.
     let _ = window.update(cx, |shell, _, cx| {
-        shell.stage_push_refused("atlas-api", cx);
+        shell.stage_push_failed("atlas-api", false, cx);
         shell.open_branch("atlas-api", cx);
     });
     let pressed = std::time::Instant::now();
@@ -2944,6 +2944,22 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         offered && updating && ended && cleared && back,
     );
     let _ = window.update(cx, |shell, _, cx| shell.close_consoles(cx));
+    // A push that failed because Git needed a password offers a terminal, and only it does.
+    let _ = window.update(cx, |shell, _, cx| shell.stage_push_failed("dispatch", true, cx));
+    let offered = press_drawn(cx, "branch push in a terminal").await;
+    let ran = window.update(cx, |s, _, _| s.toast.as_ref().is_some_and(|t| t.text.contains("git push"))).unwrap_or(false);
+    check("a push that needs a password offers Push in a terminal, which runs git push", offered && ran);
+    // Push in the branch's menu runs the push the Push button runs, in the app.
+    let _ = window.update(cx, |shell, _, cx| {
+        shell.open_branch("atlas-api", cx);
+        shell.toggle_run_menu("push", "", cx);
+    });
+    let pressed = press_drawn(cx, "branch menu push").await;
+    let started = window
+        .update(cx, |s, _, _| s.op.as_ref().is_some_and(|op| op.kind == model::OpKind::Push && op.projects == ["atlas-api"]))
+        .unwrap_or(false);
+    let pushed = wait_op(cx).await == Some(0);
+    check("Push in the branch's menu pushes in the app with no terminal", pressed && started && pushed && quiet_push(cx));
     let _ = window.update(cx, |shell, _, cx| shell.ask_push(vec!["atlas-api".to_string(), "dispatch".to_string()], true, cx));
     // Two branches wait for the card that names them; its button starts the push.
     let asked = window.update(cx, |shell, _, _| shell.confirm_push.as_ref().is_some_and(|(p, _)| p.len() == 2) && !shell.op_running()).unwrap_or(false);

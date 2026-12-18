@@ -10753,9 +10753,10 @@ impl Shell {
     }
 
     /// The demo's "push-refused:<project>": that branch's push as it ends when the remote has
-    /// commits this Mac lacks, with git's own lines in its log. Nothing runs; on live projects it
-    /// does nothing.
-    pub fn stage_push_refused(&mut self, project: &str, cx: &mut Context<Self>) {
+    /// commits this Mac lacks, with git's own lines in its log; with `auth` ("push-auth:<project>")
+    /// as it ends when Git needed a password it could not ask for. Nothing runs; on live projects
+    /// it does nothing.
+    pub fn stage_push_failed(&mut self, project: &str, auth: bool, cx: &mut Context<Self>) {
         if self.mode != Mode::Demo || self.op_running() {
             return;
         }
@@ -10765,9 +10766,11 @@ impl Shell {
         };
         let Some(b) = branch else { return };
         let n = b.ahead.len();
-        let lines = [
+        let mut lines = vec![
             format!("{project} · {}", b.name),
             format!("  Pushing {n} {} to {}", if n == 1 { "commit" } else { "commits" }, b.upstream),
+        ];
+        let refused = [
             format!("To github.com:acme/{project}.git"),
             format!(" ! [rejected]        {0} -> {0} (non-fast-forward)", b.name),
             format!("error: failed to push some refs to 'github.com:acme/{project}.git'"),
@@ -10775,6 +10778,10 @@ impl Shell {
             "hint: its remote counterpart. Integrate the remote changes (e.g.".to_string(),
             "hint: 'git pull ...') before pushing again.".to_string(),
         ];
+        match auth {
+            true => lines.push("fatal: could not read Username for 'https://github.com': terminal prompts disabled".to_string()),
+            false => lines.extend(refused),
+        }
         let op = Arc::new(Op {
             kind: OpKind::Push,
             project: project.to_string(),
@@ -10985,7 +10992,8 @@ impl Shell {
         .detach();
     }
 
-    /// Runs `git push` in the console, for a remote that asks for a password or a key.
+    /// Runs `git push` in a terminal, offered only after a push failed because Git needed a
+    /// password or a passphrase it could not ask for in the app.
     pub fn push_in_terminal(&mut self, project: &str, cx: &mut Context<Self>) {
         let Some(dir) = self.project_path(project) else { return };
         self.console(&format!("Push · {project}"), &dir, &words("git push"), false, cx);

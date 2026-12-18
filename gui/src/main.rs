@@ -815,7 +815,7 @@ const TASK_STEPS: &[&str] = &[
 ];
 
 /// Every name `COOP_GUI_DO` knows, written `name` or `name:<value>`.
-const DO_STEPS: &[&str] = &["rework", "discard", "autoreview", "pr-preview", "pr", "fork-edits", "pull", "pulling", "end", "push", "push-refused", "resume", "settings", "visit"];
+const DO_STEPS: &[&str] = &["rework", "discard", "autoreview", "pr-preview", "pr", "fork-edits", "pull", "pulling", "end", "push", "push-refused", "push-auth", "resume", "settings", "visit"];
 
 /// The first step in `list` whose name `known` lacks: steps are split at `split` when given,
 /// and a name ends at `ends`. Only the name is returned, never the value after it.
@@ -1193,7 +1193,9 @@ fn main() {
                         shell.ask_push(projects, true, cx);
                     }
                     // "push-refused:<project>": that branch's push as the remote refuses it (demo only).
-                    ("push-refused", project) => shell.stage_push_refused(project, cx),
+                    ("push-refused", project) => shell.stage_push_failed(project, false, cx),
+                    // "push-auth:<project>": that branch's push as Git needs a password it cannot ask for.
+                    ("push-auth", project) => shell.stage_push_failed(project, true, cx),
                     // A setup the last window was closed on, as the next window opens it again.
                     ("resume", dir) => shell.resume_setup(dir.to_string(), cx),
                     // The Settings sheet; "settings:configuration" or "settings:reader" with that runtime

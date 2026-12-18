@@ -1076,7 +1076,9 @@ keeps the newest 1 MB, so after a restart an older step shows its title alone.
   helper set explicitly. The fork's own Git configuration stays out of that directory.
 - **Merge**, **Sign** and **Sign and push**, on the Review page, as described above. A push runs
   with `GIT_TERMINAL_PROMPT=0`, so Git fails and says why where it would have asked for a
-  password. For an interactive retry, choose **Push in a terminal** from the push menu.
+  password. **Push** in the push menu runs the same push as the button. A push that failed for a
+  password or a passphrase offers **Push in a terminal** beside its reason, where you can type it;
+  a branch not on the remote yet keeps that row in the push menu, to publish it.
 - **Check the remote** and **Get the latest**, in the push menu, run `git fetch` and `git pull --ff-only`.
   Get the latest only moves the branch forward: it never merges or rebases. Like **Update from the
   remote**, neither asks
@@ -1414,6 +1416,7 @@ commits…), `reopen`, `merged-tip` (Delete locally…), `verifying` or `uncheck
 `COOP_GUI_DO=push` on simulated data pushes every branch that waits; `push:<project>` pushes that one
 branch, signing first when it has unsigned commits (`dispatch`); `push-refused:<project>` ends that
 branch's push as the remote refuses it for commits this Mac lacks, with Update from the remote as its main button.
+`push-auth:<project>` ends that branch's push as Git needs a password it cannot ask for, with **Push in a terminal** beside the reason.
 `pulling:<project>` holds that project as an Update from the remote does, until the window closes: its
 branch's actions wait and say why.
 `COOP_GUI_DO=fork-edits` with `--land fork:<project>/<name>` shows that fork's own uncommitted

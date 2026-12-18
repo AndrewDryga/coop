@@ -4610,18 +4610,19 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
                     };
                     d.child(crate::controls::probe(row, || "branch menu sign and push"))
                 })
-                // After the refusal, Update from the remote is the main button and Push waits here.
-                .when(refused, |d| {
+                // The push the Push button runs, in the app; after a refusal, Update from the remote
+                // is the main button and Push waits here. Sign and push stands for it while commits
+                // are unsigned.
+                .when(refused || unsigned == 0, |d| {
                     let push = project.name.clone();
-                    d.child(match held {
-                        Some(why) => disabled_menu_row("push-again", "Push", why).into_any_element(),
-                        None => menu_row("push-again", None, "Push".into(), None, false)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.run_menu = None;
-                                this.ask_push(vec![push.clone()], false, cx);
-                            }))
-                            .into_any_element(),
-                    })
+                    let row = match held {
+                        Some(why) => disabled_menu_row("push-again", "Push", why),
+                        None => menu_row("push-again", None, "Push".into(), None, false).on_click(cx.listener(move |this, _, _, cx| {
+                            this.run_menu = None;
+                            this.ask_push(vec![push.clone()], false, cx);
+                        })),
+                    };
+                    d.child(crate::controls::probe(row, || "branch menu push"))
                 })
                 .child(uncommit::menu_entry(shell, project, cx))
                 .child(
@@ -4632,13 +4633,18 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
                     menu_row("push-pull", None, "Get the latest".into(), Some("if nothing conflicts".into()), false)
                         .on_click(cx.listener(move |this, _, _, cx| this.sync_branch(&pull, true, cx))),
                 )
-                .child(div().my(px(theme::SPACE_4)).h(px(1.)).flex_none().bg(theme::rule()))
-                .child(menu_row("push-terminal-row", None, "Push in a terminal".into(), None, false).tooltip(command_tip("Opens a terminal in the project and runs", "git push")).on_click(cx.listener(
-                    move |this, _, _, cx| {
-                        this.run_menu = None;
-                        this.push_in_terminal(&terminal, cx)
-                    },
-                )))
+                // The app pushes only a branch that follows one on the remote; a new branch is
+                // published from a terminal, where Git can set that up.
+                .when(b.upstream.is_empty(), |d| {
+                    d.child(div().my(px(theme::SPACE_4)).h(px(1.)).flex_none().bg(theme::rule())).child(
+                        menu_row("push-terminal-row", None, "Push in a terminal".into(), None, false)
+                            .tooltip(command_tip("Opens a terminal in the project and runs", "git push"))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.run_menu = None;
+                                this.push_in_terminal(&terminal, cx)
+                            })),
+                    )
+                })
                 .when(worktree && cleanup.is_none(), |d| {
                     d.child(div().my(px(theme::SPACE_4)).h(px(1.)).flex_none().bg(theme::rule())).child(removal_row(
                         "worktree-remove",
@@ -4659,10 +4665,21 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
             this.op_console(&op, cx);
         }
     }));
+    // Git needed a password or a passphrase, which the app cannot ask for: a terminal can.
+    let in_terminal = (failure == Some(crate::model::AUTH_FAILED)).then(|| {
+        let terminal = project.name.clone();
+        crate::controls::probe(ButtonSize::SMALL.button("push-terminal", "Push in a terminal", false), || "branch push in a terminal")
+            .flex_none()
+            .tooltip(command_tip("Git needs a password or a passphrase, which you can type in a terminal. Opens one in the project and runs", "git push"))
+            .on_click(cx.listener(move |this, _, _, cx| this.push_in_terminal(&terminal, cx)))
+    });
     // The branch's own status word turns into the reason; a worktree has no such word, so it gets the notice.
     let (inline, notice) = match failure {
-        Some(reason) if worktree => (None, Some(notice(Tone::Fail, "The push failed", reason).items_center().child(log))),
-        Some(reason) => (Some(div().flex().flex_none().items_center().gap(px(theme::SPACE_8)).child(status(reason, theme::danger())).child(log)), None),
+        Some(reason) if worktree => (None, Some(notice(Tone::Fail, "The push failed", reason).items_center().child(log).children(in_terminal))),
+        Some(reason) => (
+            Some(div().flex().flex_none().items_center().gap(px(theme::SPACE_8)).child(status(reason, theme::danger())).child(log).children(in_terminal)),
+            None,
+        ),
         None => (None, None),
     };
     let min_width = if pr.is_some() || offer.is_some() { 985. } else { 850. };

@@ -4556,6 +4556,9 @@ pub fn github_repo(url: &str) -> Option<String> {
 
 /// Why a push failed when the remote has commits this Mac lacks.
 pub const REMOTE_AHEAD: &str = "Remote has new commits";
+/// Why a push failed when Git needed a password or a passphrase it could not ask for: the one
+/// push failure a terminal can fix, so only it offers one.
+pub const AUTH_FAILED: &str = "Authentication failed";
 
 /// Why a project whose loop is running cannot be updated from the remote: its agent commits on
 /// that branch.
@@ -4603,7 +4606,7 @@ pub fn push_reason(lines: &[String]) -> &'static str {
             return REMOTE_AHEAD;
         }
         if has(&["authentication failed", "permission denied (publickey)", "terminal prompts disabled"]) {
-            return "Authentication failed";
+            return AUTH_FAILED;
         }
         if has(&["could not resolve host", "unable to connect", "failed to connect", "connection refused", "connection timed out"]) {
             return "Remote unreachable";
@@ -6083,8 +6086,9 @@ mod op_tests {
         assert_eq!(reason(" ! [remote rejected] main -> main (hook declined)"), "Push rejected");
         assert_eq!(
             reason("git@host: Permission denied (publickey).\nfatal: Could not read from remote repository."),
-            "Authentication failed"
+            AUTH_FAILED
         );
+        assert_eq!(reason("fatal: could not read Username for 'https://github.com': terminal prompts disabled"), AUTH_FAILED);
         assert_eq!(reason("fatal: unable to access 'https://user:password@host/repo'"), "Push failed");
         assert_eq!(reason(""), "Push failed");
     }
