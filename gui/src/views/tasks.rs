@@ -4032,7 +4032,7 @@ fn create_button(shell: &Shell, placed: bool, titled: bool, cx: &mut Context<She
         .when(open, |d| {
             d.child(
                 gpui::deferred(
-                    menu_card("menu-create", 210., cx).bottom(relative(1.)).right_0().mb(px(6.)).child(
+                    menu_left("menu-create", 210., cx).child(
                         menu_row("create-other", None, other.into(), None, false)
                             .on_click(cx.listener(move |this, _, _, cx| file(this, !investigate, cx))),
                     ),
@@ -4652,6 +4652,12 @@ fn menu(id: &'static str, width: f32, cx: &mut Context<Shell>) -> gpui::Stateful
     menu_card(id, width, cx).bottom(relative(1.)).left_0().mb(px(6.))
 }
 
+/// A menu that opens above the control it belongs to and grows to the left from the control's
+/// right edge: for a control near the window's right edge, such as one in a side panel's footer.
+fn menu_left(id: &'static str, width: f32, cx: &mut Context<Shell>) -> gpui::Stateful<Div> {
+    menu_card(id, width, cx).bottom(relative(1.)).right_0().mb(px(6.))
+}
+
 /// A menu's card, for its owner to place.
 pub fn menu_card(id: &'static str, width: f32, cx: &mut Context<Shell>) -> gpui::Stateful<Div> {
     div()
@@ -4944,7 +4950,8 @@ pub fn run_pickers(shell: &Shell, w: &World, at: u8, dir: String, cx: &mut Conte
         .when(on("options"), |d| {
             d.child(
                 gpui::deferred(
-                    menu("menu-options", 230., cx)
+                    // The last control of the row, which ends at a side panel's right edge.
+                    menu_left("menu-options", 230., cx)
                         .when(speed, |d| d.max_h(px(412.)))
                         .child(menu_head("Account"))
                         .child(
