@@ -443,6 +443,8 @@ of every project with a filter field. Projects with multiple queues show the des
 Subprojects follow the same rule: up to five destinations, Root included, are buttons; with more,
 the subproject button opens a list of every queue with a filter field, and an unavailable one is
 listed but cannot be chosen.
+A menu longer than it can show draws a scrollbar beside its rows, and a filter field stays at its
+top while the rows scroll under it.
 The window remembers the last queue for each checkout, including when filing a backlog
 idea. If the selected queue disappears, choose another before saving.
 Opening a card puts any unfinished form aside. **Resume draft** shows its project and

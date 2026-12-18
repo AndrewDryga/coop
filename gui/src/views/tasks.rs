@@ -2298,11 +2298,11 @@ fn label_menu(shell: &Shell, labels: &[String], counts: &[usize], cx: &mut Conte
         .below_gap(theme::SPACE_6)
         .child(search_field("menu-filter-clear", &shell.menu_filter, cx).mb(px(theme::SPACE_4)))
         .when(found.is_empty(), |d| d.child(menu_head("No label matches")))
-        .children(found.into_iter().map(|i| {
+        .child(menu_rows("label-rows").children(found.into_iter().map(|i| {
             let label = labels[i].clone();
             menu_row(("label-row", i), None, label.clone(), Some(counts[i].to_string()), shell.task_labels.contains(&label))
                 .on_click(cx.listener(move |this, _, _, cx| this.toggle_task_label(&label, cx)))
-        }))
+        })))
 }
 
 /// A choice in the Release menu: what it picks, its words, how many tasks it holds, and when its
@@ -3441,9 +3441,9 @@ fn project_picker(shell: &Shell, projects: &[&Project], chosen: &str, cx: &mut C
         .top(relative(1.))
         .left_0()
         .below_gap(theme::SPACE_6)
-        .child(search_field("menu-filter-clear", &shell.menu_filter, cx).mb(px(theme::SPACE_4)))
+        .child(crate::controls::placed(search_field("menu-filter-clear", &shell.menu_filter, cx).mb(px(theme::SPACE_4)), "project menu filter"))
         .when(found.is_empty(), |d| d.child(menu_head("No project matches")))
-        .children(found.into_iter().map(|i| {
+        .child(menu_rows("create-project-rows").children(found.into_iter().map(|i| {
             let (name, dir) = (projects[i].name.clone(), projects[i].path.clone());
             menu_row(("create-project", i), None, name.clone(), None, name == chosen).on_click(cx.listener(move |this, _, window, cx| {
                 (this.run_menu, this.menu_return) = (None, None);
@@ -3452,7 +3452,7 @@ fn project_picker(shell: &Shell, projects: &[&Project], chosen: &str, cx: &mut C
                 let title = this.create_inputs[0].read(cx).focus_handle(cx);
                 window.focus(&title, cx);
             }))
-        }));
+        })));
     div()
         .relative()
         .flex()
@@ -3490,7 +3490,7 @@ fn queue_picker(shell: &Shell, p: &Project, chosen: Option<&str>, cx: &mut Conte
         .below_gap(theme::SPACE_6)
         .child(search_field("menu-filter-clear", &shell.menu_filter, cx).mb(px(theme::SPACE_4)))
         .when(found.is_empty(), |d| d.child(menu_head("No subproject matches")))
-        .children(found.into_iter().map(|i| {
+        .child(menu_rows("create-queue-rows").children(found.into_iter().map(|i| {
             let (path, ok) = p.queues[i].clone();
             let label = queue_label(&path).to_owned();
             // Out of the Tab order, as it takes no press.
@@ -3510,7 +3510,7 @@ fn queue_picker(shell: &Shell, p: &Project, chosen: Option<&str>, cx: &mut Conte
                     window.focus(&title, cx);
                 },
             ))
-        }));
+        })));
     div()
         .relative()
         .flex()
@@ -4577,6 +4577,51 @@ thread_local! {
     static MENU_SHIFT: std::cell::RefCell<std::collections::HashMap<&'static str, f32>> = Default::default();
     /// How far up each open menu was moved to stay above the window's bottom edge, by its id.
     static MENU_LIFT: std::cell::RefCell<std::collections::HashMap<&'static str, f32>> = Default::default();
+    /// Where each open menu's rows are scrolled, by id, and the frame they were last drawn in.
+    static MENU_SCROLL: std::cell::RefCell<std::collections::HashMap<&'static str, (Scroll, u64)>> = Default::default();
+}
+
+/// The scroll place of a menu's rows. A menu opened again starts at its first row.
+fn menu_scroll(key: &'static str) -> Scroll {
+    let frame = crate::controls::frame();
+    MENU_SCROLL.with_borrow_mut(|m| {
+        let (scroll, last) = m.entry(key).or_default();
+        if *last + 1 < frame {
+            *scroll = Scroll::default();
+        }
+        *last = frame;
+        scroll.clone()
+    })
+}
+
+/// Gives menu rows that scroll the shared scrollbar, with a strip on the right kept clear for it
+/// while there are more rows than fit, so a press on the bar never lands on a row. A menu that
+/// fits looks as it did. Whether the rows overflow is read from the frame before; when that
+/// changes, one more frame is drawn.
+fn menu_scrolled(area: gpui::Stateful<Div>, key: &'static str) -> gpui::Stateful<Div> {
+    let scroll = menu_scroll(key);
+    let long = scroll.handle.max_offset().y > px(0.);
+    let handle = scroll.handle.clone();
+    let check = move |_: gpui::Bounds<gpui::Pixels>, window: &mut Window, _: &mut gpui::App| {
+        if (handle.max_offset().y > px(0.)) != long {
+            window.on_next_frame(|window, _| window.refresh());
+        }
+    };
+    area.overflow_y_scroll()
+        .when(long, |d| d.pr(px(theme::SPACE_12)))
+        .child(gpui::canvas(check, |_, _, _, _| {}).absolute().size_0())
+        .scrolled(&scroll)
+}
+
+/// How far a menu's rows are scrolled down, for the self-test.
+pub fn menu_scrolled_by(key: &'static str) -> f32 {
+    MENU_SCROLL.with_borrow(|m| m.get(key).map_or(0., |(s, _)| -f32::from(s.handle.offset().y)))
+}
+
+/// The rows of a menu under a head that stays in view, such as its filter field: they scroll
+/// on their own, with the shared scrollbar. `key` names the list.
+pub fn menu_rows(key: &'static str) -> gpui::Stateful<Div> {
+    menu_scrolled(div().id(key).min_h_0().flex().flex_col(), key)
 }
 
 /// How far up a menu drawn from `top` to `bottom` with `lift` already applied must move so it
@@ -4630,7 +4675,11 @@ fn menu_shift(left: f32, right: f32, shift: f32, width: f32) -> f32 {
 pub fn menu_card(id: &'static str, width: f32, cx: &mut Context<Shell>) -> gpui::Stateful<Div> {
     let shift = MENU_SHIFT.with_borrow(|m| m.get(id).copied().unwrap_or(0.));
     let lift = MENU_LIFT.with_borrow(|m| m.get(id).copied().unwrap_or(0.));
-    let fit = move |bounds: gpui::Bounds<gpui::Pixels>, window: &mut Window, _: &mut gpui::App| {
+    // The card's place, as its scroll handle took it this frame. A measuring child stretched over
+    // the card would count as content and make every menu scroll by its padding.
+    let card = menu_scroll(id).handle;
+    let fit = move |_: gpui::Bounds<gpui::Pixels>, window: &mut Window, _: &mut gpui::App| {
+        let bounds = card.bounds();
         let room = window.viewport_size();
         let next = menu_shift(f32::from(bounds.left()), f32::from(bounds.right()), shift, f32::from(room.width));
         let up = menu_lift(f32::from(bounds.top()), f32::from(bounds.bottom()), lift, f32::from(room.height));
@@ -4652,11 +4701,12 @@ pub fn menu_card(id: &'static str, width: f32, cx: &mut Context<Shell>) -> gpui:
         .mb(px(lift))
         .w(px(width))
         .max_h(px(340.))
-        .overflow_y_scroll()
         .p(px(theme::SPACE_4))
         .flex()
         .flex_col()
-        .child(gpui::canvas(fit, |_, _, _, _| {}).absolute().inset_0())
+        // A menu with a head that stays in view scrolls its `menu_rows`; this card then fits.
+        .map(|d| menu_scrolled(d, id))
+        .child(gpui::canvas(fit, |_, _, _, _| {}).absolute().size_0())
         // It fades in as it opens; `menu` and `menu_left` also lift it into place.
         .opacity(opening(id, OPEN_QUICK)) // opacity: a menu fades in as it opens
         .child(opening_frames().absolute())

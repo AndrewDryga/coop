@@ -129,6 +129,11 @@ pub fn next_frame() {
     FRAME.with(|f| f.set(f.get() + 1));
 }
 
+/// The window's frame count: an element drawn again after a frame without it is new.
+pub fn frame() -> u64 {
+    FRAME.with(|f| f.get())
+}
+
 /// How far an element is through opening, 0 to 1 and eased out, `secs` after the first frame it
 /// was drawn in. It opens again only when a frame went by without it. Held still (Reduce Motion,
 /// or a window that is not active, such as a screenshot's) it is open from the first frame.

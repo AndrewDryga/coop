@@ -4677,6 +4677,49 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         })
         .unwrap_or(false);
     check("five subprojects stay chips; past five a filtered menu skips an unavailable one and files there", chips && menu && filed);
+    // A menu of 40 projects scrolls its rows under its filter field, which stays where it was.
+    let had = window
+        .update(cx, |s, window, cx| {
+            let had = s.shared().world.lock().map(|w| w.projects.len()).unwrap_or(0);
+            s.shared().update(|w| {
+                for i in (had..40).filter(|_| had > 0) {
+                    let mut p = w.projects[i % had].clone();
+                    (p.name, p.path) = (format!("{}-{i}", p.name), format!("{}-{i}", p.path));
+                    w.projects.push(p);
+                }
+            });
+            s.shut_run_menu(cx);
+            s.start_task(window, cx);
+            s.toggle_filter_menu("create-project", window, cx);
+            had
+        })
+        .unwrap_or(0);
+    let any: gpui::AnyWindowHandle = window.into();
+    let filter = drawn_at(any, cx, "project menu filter").await;
+    if let Some(at) = filter {
+        send(
+            cx,
+            vec![PlatformInput::Scroll(gpui::ScrollEvent {
+                position: point(at.x, at.y + px(150.)),
+                delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-400.))),
+                modifiers: Modifiers::default(),
+                touch_phase: gpui::TouchPhase::Moved,
+                source: Default::default(),
+            })],
+        );
+    }
+    let after = drawn_at(any, cx, "project menu filter").await;
+    let scrolled = views::tasks::menu_scrolled_by("create-project-rows");
+    let _ = window.update(cx, |s, _, cx| {
+        s.shut_run_menu(cx);
+        s.discard_create(cx);
+        s.shared().update(|w| w.projects.truncate(had));
+    });
+    send(cx, vec![]);
+    check(
+        "a long menu scrolls its rows under a filter field that stays in view",
+        filter.is_some() && after == filter && scrolled > 100.,
+    );
     // The form's main button follows what is written: it investigates until all three are.
     let follows = window
         .update(cx, |s, window, cx| {

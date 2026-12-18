@@ -191,7 +191,7 @@ fn model_picker(purpose: Purpose, shell: &Shell, w: &World, chosen: &Choice, cx:
         )
         .when(open, |d| {
             let query = shell.menu_filter.read(cx).content.trim().to_lowercase();
-            let mut results = div().id("commit-model-list").min_h_0().overflow_y_scroll().flex().flex_col();
+            let mut results = super::tasks::menu_rows("commit-model-list");
             let mut n = 0usize;
             let mut accounts = false;
             for pr in w.providers.iter().filter(|pr| pr.accounts.iter().any(|a| a.ok)) {
