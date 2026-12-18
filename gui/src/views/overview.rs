@@ -444,6 +444,125 @@ pub fn legend(t: &Throughput) -> Div {
         .child(item("up", theme::amber(), format!("{} sent", fmt_rate(tx as f64))))
 }
 
+/// How long the window goes without use before Overview sums up what happened meanwhile.
+pub const AWAY_AFTER: std::time::Duration = std::time::Duration::from_secs(4 * 3600);
+
+/// The one thing the window keeps for this: when it was last in use, in seconds since 1970.
+fn last_active_file() -> std::path::PathBuf {
+    crate::live::state_dir().join("last-active.txt")
+}
+
+/// Keeps the time the window was last in use. Only a live window keeps it: a simulated one
+/// never touches this Mac's state.
+pub fn stamp_active(shell: &Shell) {
+    if shell.mode != Mode::Live {
+        return;
+    }
+    let file = last_active_file();
+    if let Some(dir) = file.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let _ = std::fs::write(file, format!("{}\n", unix(std::time::SystemTime::now())));
+}
+
+/// The window became active. After `AWAY_AFTER` without use, Overview sums up what happened since
+/// it was last in use, until the person dismisses it.
+pub fn came_back(shell: &mut Shell) {
+    if shell.mode != Mode::Live {
+        return;
+    }
+    let now = std::time::SystemTime::now();
+    let last = std::fs::read_to_string(last_active_file()).ok().and_then(|t| t.trim().parse::<u64>().ok());
+    if let Some(last) = last.map(|s| std::time::UNIX_EPOCH + std::time::Duration::from_secs(s)) {
+        if now.duration_since(last).is_ok_and(|d| d >= AWAY_AFTER) {
+            shell.away = Some(last);
+        }
+    }
+    stamp_active(shell);
+}
+
+/// What happened in scope since `since`, from what the window already reads.
+#[derive(Debug, Default, PartialEq)]
+pub struct Away {
+    pub done: usize,
+    pub forks: usize,
+    pub failed: usize,
+    pub needs: usize,
+    /// What the finished tasks cost, when coop reports it for any of them.
+    pub cost: Option<f32>,
+}
+
+impl Away {
+    pub fn anything(&self) -> bool {
+        self.done + self.forks + self.failed + self.needs > 0
+    }
+}
+
+pub fn away_summary(w: &World, scope: &Scope, since: std::time::SystemTime) -> Away {
+    let after = |at: Option<std::time::SystemTime>| at.is_some_and(|at| at > since);
+    let mut away = Away::default();
+    for p in w.projects.iter().filter(|p| scope.has_project(&p.name)) {
+        for t in p.tasks.iter() {
+            // When it entered the state it is in; a task coop gives no periods for has its files' time.
+            let entered = t.more.state_periods.last().filter(|s| s.state == t.state).map(|s| s.since).or(t.more.changed);
+            let stopped = t.more.standing.as_ref().filter(|s| s.section == "stopped");
+            if t.state == TaskState::Done && after(entered) {
+                away.done += 1;
+                if let Some(c) = t.more.cost {
+                    *away.cost.get_or_insert(0.0) += c;
+                }
+            } else if (t.state == TaskState::Blocked && after(entered)) || stopped.is_some_and(|s| after(s.since.or(t.more.changed))) {
+                away.failed += 1;
+            }
+        }
+        away.forks += p.forks.iter().filter(|f| f.needs_review() && after(f.updated_at)).count();
+    }
+    // A fork to review is counted once, as a fork.
+    away.needs = w.needs_in(scope).filter(|n| n.kind != NeedKind::Review && after(n.since)).count();
+    away
+}
+
+/// The "While you were away" panel: each count opens its page, and Dismiss puts it away until the
+/// window comes back after another long absence. Nothing that happened, no panel.
+fn away_panel(w: &World, scope: &Scope, since: std::time::SystemTime, cx: &mut Context<Shell>) -> Option<Div> {
+    let away = away_summary(w, scope, since);
+    if !away.anything() {
+        return None;
+    }
+    let lines = [
+        (away.done, "check-circle", "Tasks done", theme::success(), Page::Tasks),
+        (away.forks, "branch", "Forks ready to review", theme::attention(), Page::Review),
+        (away.failed, "x-circle", "Tasks that failed or stopped", theme::danger(), Page::Tasks),
+        (away.needs, "inbox", "New items that need you", theme::attention(), Page::Needs),
+    ];
+    let head = div()
+        .flex()
+        .items_center()
+        .gap(px(12.))
+        .child(num(format!("Since {}", weekday_time(since))).text_size(px(12.5)).text_color(theme::muted()))
+        .when_some(away.cost, |d, c| {
+            d.child(num(format!("${c:.2} spent")).id("away-cost").text_size(px(12.5)).text_color(theme::text()).tooltip(tip("What the finished tasks cost, as coop reports it.")))
+        })
+        // The self-test presses the panel's controls where they were drawn, by these names.
+        .child(crate::controls::placed(
+            ButtonSize::SMALL.button("away-dismiss", "Dismiss", false).on_click(cx.listener(|this, _, _, cx| {
+                this.away = None;
+                cx.notify();
+            })),
+            "away dismiss",
+        ));
+    Some(
+        panel()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .child(panel_head("While you were away", head))
+            .children(lines.into_iter().filter(|l| l.0 > 0).enumerate().map(|(i, (n, glyph, label, color, page))| {
+                crate::controls::placed(figure_line(("away-line", i), glyph, label, n.to_string(), color, page, cx), format!("away line {i}"))
+            })),
+    )
+}
+
 pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>) -> impl IntoElement {
     let scope = &shell.scope;
     let runs: Vec<&Run> = w.runs_in(scope).collect();
@@ -628,15 +747,24 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
             "Network",
             page_link("to-network", if counts.has_blocks { format!("All {} blocked", counts.attempts) } else { "Network".into() }, Page::Network, cx),
         ))
-        .child(net_line(
-            0,
+        .child(figure_line(
+            ("net-line", 0),
             "lock",
             "Waiting for approval",
             asks.to_string(),
             if asks > 0 { theme::warning() } else { theme::muted() },
+            Page::Network,
             cx,
         ))
-        .child(net_line(1, "ban", "Blocked", blocked_sites, if counts.has_blocks { theme::danger() } else { theme::muted() }, cx))
+        .child(figure_line(
+            ("net-line", 1),
+            "ban",
+            "Blocked",
+            blocked_sites,
+            if counts.has_blocks { theme::danger() } else { theme::muted() },
+            Page::Network,
+            cx,
+        ))
         .child(div().px(px(16.)).pt(px(12.)).border_t_1().border_color(theme::rule()).child(throughput(shell, w, window, &traffic, 84., 90.0)))
         .child(div().px(px(16.)).py(px(10.)).flex().items_center().justify_end().child(legend(&traffic)));
 
@@ -682,6 +810,8 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
         // Problems first: they are never below the fold.
         .children(disk_notice(w, cx))
         .children(notes(w, cx))
+        // What happened while the window was not in use comes first among the panels.
+        .children(shell.away.and_then(|since| away_panel(w, scope, since, cx)))
         .child(div().flex().flex_none().items_stretch().gap(px(16.)).child(needs_panel).child(running))
         .child(div().flex().flex_none().items_stretch().gap(px(16.)).child(network).child(limits))
         .scrolled(&shell.scroll("overview"))
@@ -692,9 +822,17 @@ fn all_of(n: usize, page: &str) -> String {
     if n == 0 { page.to_string() } else { format!("All {n}") }
 }
 
-/// One figure of the Network panel: what it counts, and how many. The row opens the Network page.
-fn net_line(ix: usize, glyph: &'static str, label: &'static str, value: String, color: gpui::Hsla, cx: &mut Context<Shell>) -> Stateful<Div> {
-    action(("net-line", ix))
+/// One figure of a panel: what it counts, and how many. The row opens the page that lists them.
+fn figure_line(
+    id: (&'static str, usize),
+    glyph: &'static str,
+    label: impl Into<SharedString>,
+    value: String,
+    color: gpui::Hsla,
+    page: Page,
+    cx: &mut Context<Shell>,
+) -> Stateful<Div> {
+    action(id)
         .h(px(40.))
         .flex_none()
         .px(px(16.))
@@ -704,9 +842,9 @@ fn net_line(ix: usize, glyph: &'static str, label: &'static str, value: String, 
         .hover(|s| s.bg(theme::white(0.03)))
         .border_t_1()
         .border_color(theme::rule())
-        .on_click(cx.listener(|this, _, _, cx| this.go(Page::Network, cx)))
+        .on_click(cx.listener(move |this, _, _, cx| this.go(page, cx)))
         .child(icon(glyph, 14., color))
-        .child(div().flex_1().min_w_0().text_size(px(12.5)).text_color(theme::text()).clipped(label))
+        .child(div().flex_1().min_w_0().text_size(px(12.5)).text_color(theme::text()).clipped(label.into()))
         .child(num(value).flex_none().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).text_color(color))
 }
 
@@ -935,6 +1073,51 @@ mod tests {
         // With no subtasks the line is what the agent did last, with no tooltip.
         r.task = "bare".into();
         assert_eq!(run_doing(&w, &r), ("Edit internal/deliver.go".to_string(), String::new()));
+    }
+
+    #[test]
+    fn while_you_were_away_counts_only_what_happened_since_the_window_was_last_used() {
+        use std::time::{Duration, SystemTime};
+        let ago = |h: u64| Some(SystemTime::now() - Duration::from_secs(h * 3600));
+        let (mut tasks, _) = crate::live::tasks_from(&serde_json::json!({"tasks":[
+            {"id":"new-done","state":"done"},{"id":"old-done","state":"done"},{"id":"held","state":"blocked"},
+            {"id":"stopped","state":"in_progress","standing":{"section":"stopped","reason":"claim_ended"}},{"id":"busy","state":"in_progress"}
+        ]}));
+        for t in tasks.iter_mut() {
+            t.more.changed = if t.id == "old-done" { ago(30) } else { ago(1) };
+            t.more.cost = Some(2.5);
+        }
+        let mut w = World::default();
+        w.projects.push(Project {
+            name: "app".into(),
+            tasks: tasks.into(),
+            forks: vec![
+                Fork { name: "new".into(), candidate: true, updated_at: ago(2), ..Default::default() },
+                Fork { name: "old".into(), candidate: true, updated_at: ago(30), ..Default::default() },
+            ],
+            ..Default::default()
+        });
+        let need = |kind, since| Need {
+            kind,
+            title: String::new(),
+            project: "app".into(),
+            detail: String::new(),
+            since,
+            action: "Answer",
+            argv: Vec::new(),
+            task: None,
+            fork: None,
+        };
+        w.needs = vec![need(NeedKind::Decision, ago(1)), need(NeedKind::Decision, ago(30)), need(NeedKind::Review, ago(1)), need(NeedKind::Disk, None)];
+        let scope = Scope::default();
+        let away = away_summary(&w, &scope, ago(5).unwrap());
+        // The review need is the fork already counted; a need with no time is not called new.
+        assert_eq!(away, Away { done: 1, forks: 1, failed: 2, needs: 1, cost: Some(2.5) });
+        // Nothing happened since a minute ago: no panel.
+        assert!(!away_summary(&w, &scope, SystemTime::now() - Duration::from_secs(60)).anything());
+        // Another project's work is not this scope's.
+        assert!(!away_summary(&w, &Scope { project: Some("other".into()), ..Default::default() }, ago(5).unwrap()).anything());
+        assert_eq!(AWAY_AFTER, Duration::from_secs(4 * 3600));
     }
 
     #[test]

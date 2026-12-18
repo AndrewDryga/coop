@@ -2292,6 +2292,34 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         shell.scroll("accounts").handle.set_offset(point(px(0.), px(0.)));
     });
 
+    // Back after five hours: Overview's first panel sums up what happened. Its forks line opens
+    // Review, and Dismiss puts the panel away.
+    let away = |cx: &mut gpui::AsyncApp| window.update(cx, |shell, _, _| shell.away.is_some()).unwrap_or(false);
+    let _ = window.update(cx, |shell, _, cx| {
+        shell.away = Some(std::time::SystemTime::now() - Duration::from_secs(5 * 3600));
+        shell.go(Page::Overview, cx);
+        shell.scroll("overview").handle.set_offset(point(px(0.), px(0.)));
+    });
+    let press_placed = |cx: &mut gpui::AsyncApp, name: &str| {
+        let _ = crate::controls::take_place(name);
+        send(cx, Vec::new());
+        match crate::controls::take_place(name).map(|b| b.center()) {
+            Some(at) => click(cx, f32::from(at.x), f32::from(at.y)),
+            None => println!("      {name} was not drawn"),
+        }
+    };
+    snap(cx, "overview-away");
+    // The first line, whichever count it is, opens the page that lists what it counts.
+    press_placed(cx, "away line 0");
+    let page = window.update(cx, |shell, _, _| shell.page).ok();
+    check(
+        "A While you were away count opens its page",
+        matches!(page, Some(Page::Tasks | Page::Review | Page::Needs)) && away(cx),
+    );
+    let _ = window.update(cx, |shell, _, cx| shell.go(Page::Overview, cx));
+    press_placed(cx, "away dismiss");
+    check("Dismiss puts the While you were away panel away", !away(cx));
+
     // Comment on a line of a commit that landed, and send it as a task.
     let comments = |cx: &mut gpui::AsyncApp| {
         window.update(cx, |shell, _, _| (shell.composing.is_some(), shell.open_comments().to_vec())).unwrap_or((false, Vec::new()))

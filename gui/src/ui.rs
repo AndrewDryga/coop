@@ -682,6 +682,9 @@ pub struct Shell {
     /// The need cmd-shift-n opened last, so the next press opens the one after it.
     pub need_cursor: Option<String>,
     pub open_needs: HashSet<String>,
+    /// When the window was last in use before it came back after a long absence: Overview sums up
+    /// what happened since, until the person dismisses it.
+    pub away: Option<std::time::SystemTime>,
     /// A task the app filed and opens once it is read: its project, its title, and when it was filed.
     pub open_filed: Option<(String, String, std::time::Instant)>,
     pub task_group: TaskGroup,
@@ -1154,7 +1157,7 @@ pub struct Shell {
     /// The items a notification has already been sent for.
     notified: HashSet<String>,
     /// Whether this is the frontmost window, as of the last frame.
-    focused: bool,
+    pub focused: bool,
     /// Values that glide toward their target from frame to frame, by key, with the frame each was last
     /// drawn in. One a frame no longer draws, such as the path of a run that ended, is dropped.
     eased: RefCell<HashMap<u64, (f32, f64)>>,
@@ -1606,6 +1609,7 @@ impl Shell {
             needs_kind: None,
             need_cursor: None,
             open_needs: HashSet::new(),
+            away: None,
             open_filed: None,
             task_group: TaskGroup::State,
             histories: HashMap::new(),

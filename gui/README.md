@@ -136,7 +136,13 @@ beside the icon while that role works.
 On the Overview, each of the four figures at the top opens the page behind it: Boxes, Needs you,
 Review and Network. A project with nothing running, waiting or shipped yet shows no figures,
 and its Running panel offers **New task**. A problem notice, such as a stopped container runtime or a status that could
-not be read, sits directly under the figures, above the panels. The Running panel lists first the
+not be read, sits directly under the figures, above the panels. When the window becomes active after four hours or
+more without use, the first panel under them is **While you were away**: the tasks done, the forks
+ready to review, the tasks that failed or stopped and the new items that need the person since the
+window was last used, each opening its page, with what the finished tasks cost when coop reports it.
+A count of zero is left out, and with nothing to count there is no panel. **Dismiss** puts it away
+until the next long absence. The window keeps only the time it was last used, in
+`~/.local/state/coop-gui/last-active.txt`; it reads nothing new and asks no model or outside service. The Running panel lists first the
 runs that failed, whose task is blocked, or whose task has not changed for two hours, each with
 the reason; with none it says **All running normally**. Its header shows when the queued work is
 expected to finish, the same time as **queue empties** on the Tasks timeline. The Network panel
@@ -1186,6 +1192,8 @@ runs, forks, needs or commits, and only the setup task; `fresh=open` also opens 
 setup does. `stalled` makes one running agent's task show no change for three hours, so
 the Overview lists that run first with its reason.
 `offline` shows the window as it is while this Mac has no network.
+`away=<hours>` makes the window last used that many hours ago, five when no number follows, so
+Overview shows **While you were away**.
 `disk=<GB>` gives this Mac that much free disk space, 4 GB when no number follows, so the
 low-disk warning shows.
 `COOP_GUI_DIFF=<file>` shows that file's diff, for example `git show` output, in place of every
