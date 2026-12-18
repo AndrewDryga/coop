@@ -108,7 +108,7 @@ enum Mark {
 fn mark(m: Mark) -> AnyElement {
     match m {
         Mark::Done => icon("check-circle", theme::ICON_LG, theme::success()).into_any_element(),
-        Mark::Todo => icon("ring", theme::ICON_LG, theme::white(0.32)).into_any_element(),
+        Mark::Todo => icon("ring", theme::ICON_LG, theme::glyph_idle()).into_any_element(),
         Mark::Problem => icon("alert", theme::ICON_LG, theme::warning()).into_any_element(),
         Mark::Failed => icon("x-circle", theme::ICON_LG, theme::danger()).into_any_element(),
         // A ring that breathes: the app's clock draws it, as it draws every pulse.
@@ -228,7 +228,7 @@ fn progress_bar(step: Option<(u32, u32)>) -> AnyElement {
         .h(px(4.))
         .w_full()
         .rounded(px(theme::RADIUS_2))
-        .bg(theme::white(0.08))
+        .bg(theme::white(0.08)) // wash: a progress bar's empty track
         .child(div().h_full().w(gpui::relative(done)).rounded(px(theme::RADIUS_2)).bg(theme::cyan()))
         .into_any_element()
 }
@@ -1299,7 +1299,7 @@ fn change_viewer(
                 .items_center()
                 .gap(px(theme::SPACE_6))
                 .rounded(px(theme::RADIUS_6))
-                .hover(|s| s.bg(theme::white(0.06)))
+                .hover(|s| s.bg(theme::wash_hover()))
                 .text_size(px(theme::TEXT_SM))
                 .tooltip(tip(if unfold { "Fold these files" } else { "Show these files" }))
                 .on_click(cx.listener(move |this, _, _, cx| fold(this, purpose, cx)))
@@ -1333,8 +1333,8 @@ fn change_viewer(
                     .items_center()
                     .gap(px(theme::SPACE_8))
                     .rounded(px(theme::RADIUS_6))
-                    .when(on, |d| d.bg(theme::white(0.08)))
-                    .hover(|s| s.bg(theme::white(0.06)))
+                    .when(on, |d| d.bg(theme::wash_selected()))
+                    .hover(|s| s.bg(theme::wash_hover()))
                     .font_family(MONO)
                     .text_size(px(theme::TEXT_SM))
                     .child(
@@ -1747,9 +1747,9 @@ fn new_project(shell: &Shell, form: &crate::onboard::NewProject, cx: &mut Contex
         .px(px(theme::SPACE_8))
         .py(px(theme::SPACE_6))
         .rounded(px(theme::RADIUS_8))
-        .bg(theme::white(0.04))
+        .bg(theme::wash_hover())
         .border_1()
-        .border_color(crate::input::frame(&form.idea, theme::white(0.08)))
+        .border_color(crate::input::frame(&form.idea, theme::ring()))
         .child(form.idea.clone());
     // The whole path, before anything is made, and what is there now.
     let creates = match &target {
