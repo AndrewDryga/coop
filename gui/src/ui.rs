@@ -12503,14 +12503,10 @@ impl Shell {
             c
         });
         let open: u32 = queue.iter().sum();
-        let beat = 0.72 + 0.28 * ((now() * 2.6).sin() as f32);
         let nav = Page::ALL.into_iter().map(|page| {
             let on = self.page == page;
             // A row ends in a number, and in a bar split by kind where the split says something:
-            // the queue, and how much the accounts have left. Green parts
-            // are running now and breathe; the number is amber when it counts things that wait
-            // for a person.
-            let live = theme::success().opacity(beat);
+            // the queue, and how much the accounts have left. Only work in progress pulses.
             let mut figure = String::new();
             let (parts, number, wants): (Vec<(u32, Hsla)>, u32, bool) = match page {
                 Page::Overview => (Vec::new(), 0, false),
@@ -12524,7 +12520,7 @@ impl Shell {
                     (Vec::new(), asks as u32, true)
                 }
                 Page::Needs => (Vec::new(), waiting as u32, true),
-                Page::Tasks => (vec![(queue[0], live), (queue[1], theme::amber()), (queue[2], theme::white(0.22))], open, false),
+                Page::Tasks => (vec![(queue[0], theme::success()), (queue[1], theme::amber()), (queue[2], theme::white(0.22))], open, false),
                 Page::Review => {
                     // The forks a person can act on: ready to read, or failed.
                     let waits = w
@@ -12577,10 +12573,17 @@ impl Shell {
                 .child(icon(page.icon(), 16., if on { theme::amber() } else { theme::muted() }))
                 .child(div().flex_1().child(page.title()))
                 .when(total > 0, |d| {
-                    let room = 34.0 - 2.0 * parts.iter().filter(|p| p.0 > 0).count().saturating_sub(1) as f32;
+                    let gaps = parts.iter().filter(|p| p.0 > 0).count().saturating_sub(1) as f32;
+                    let room = 34. - 2. * gaps;
                     d.child(div().w(px(34.)).h(px(4.)).flex_none().flex().justify_end().gap(px(2.)).children(
-                        parts.iter().filter(|p| p.0 > 0).map(|(n, color)| {
-                            div().h_full().w(px((room * *n as f32 / total as f32).max(3.0))).flex_shrink(1.).rounded(px(2.)).bg(*color)
+                        parts.iter().enumerate().filter(|(_, p)| p.0 > 0).map(|(i, (n, color))| {
+                            let width = room * *n as f32 / total as f32;
+                            if page == Page::Tasks && i == 0 {
+                                // The mask has a fixed width. Reserve the minimum for each other segment.
+                                running_segment(width.round().clamp(3., room - 3. * gaps), *color, self.focused).into_any_element()
+                            } else {
+                                div().h_full().w(px(width)).min_w(px(3.)).flex_shrink(1.).rounded(px(2.)).bg(*color).into_any_element()
+                            }
                         }),
                     ))
                 })
@@ -14383,6 +14386,24 @@ fn session_label(kind: &str, about: &str) -> String {
     let about =
         if about.chars().count() > room { format!("{}…", about.chars().take(room - 1).collect::<String>().trim_end()) } else { about };
     format!("{kind}: {about}")
+}
+
+/// Let GPUI fade the painted segment between frames, even when the rest of the window is idle.
+fn running_segment(width: f32, color: Hsla, focused: bool) -> Svg {
+    use gpui::{Easing, TimedTransformation, Transformation};
+
+    // GPUI scales SVGs by width. Match the aspect ratio to keep the bar four points high.
+    let mask =
+        format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="4"><rect width="{width}" height="4" rx="2"/></svg>"#);
+    svg().data(mask.as_bytes()).w(px(width)).h(px(4.)).flex_none().text_color(color).when(focused, |bar| {
+        bar.with_timed_transformation(
+            TimedTransformation::new(Duration::from_millis(2400))
+                .to(Transformation::alpha(0.44))
+                .alternate()
+                .with_easing(Easing::EaseInOut)
+                .with_max_fps(30.),
+        )
+    })
 }
 
 pub fn meter(frac: f32, color: Hsla) -> Div {
