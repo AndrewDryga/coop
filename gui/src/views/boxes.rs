@@ -258,7 +258,9 @@ fn row(cols: Columns, shell: &Shell, w: &World, b: &BoxStat, place: Place, cx: &
     let mark = box_mark(&format!("{total}-{}", b.container), if service || w.runtime_down { state } else { ServiceState::Running });
     // A refresh can reorder rows between a press and its release. Keep focus and
     // the pending click with their container, distinguishing its total from its log.
-    action(SharedString::from(format!("box-{total}-{container}")))
+    // The self-test presses a row where it was drawn, by the same name.
+    let id = format!("box-{total}-{container}");
+    crate::controls::placed(action(SharedString::from(id.clone())), id)
         .h(px(if why.is_some() { 56. } else { 44. }))
         .flex_none()
         .px(px(ROW_PAD))
@@ -486,7 +488,7 @@ fn row(cols: Columns, shell: &Shell, w: &World, b: &BoxStat, place: Place, cx: &
                     None if ids.len() > 1 => format!("Asks each of its {} boxes to stop and waits up to 15 seconds for each.", ids.len()),
                     None => "Asks the box to stop and waits up to 15 seconds.".to_string(),
                 };
-                cell.child(
+                cell.child(crate::controls::placed(
                     IconSize::SMALL
                         .button_if(
                             "box-stop",
@@ -502,7 +504,8 @@ fn row(cols: Columns, shell: &Shell, w: &World, b: &BoxStat, place: Place, cx: &
                                 this.arm_box(&key, cx);
                             }
                         })),
-                )
+                    format!("box-stop {}", b.container),
+                ))
                 .when(armed, |d| {
                     d.child(
                         float_card()
@@ -893,11 +896,13 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
             }
         }
         if let Some(dir) = stop.filter(|_| !related) {
-            header = header.child(
+            let place = format!("stop-services {name}");
+            header = header.child(crate::controls::placed(
                 ButtonSize::SMALL.button(SharedString::from(format!("down-{gi}")), "Stop services", false)
                     .tooltip(tip("Stops persistent services and any dev server another project started here. Keeps saved data."))
                     .on_click(cx.listener(move |this, _, _, cx| this.services(&name, &dir, ServiceAction::Stop, cx))),
-            );
+                place,
+            ));
         }
         if !related || !single_consumer {
             rows.push(header.into_any_element());

@@ -7,7 +7,7 @@ use gpui::{Context, Div, FontWeight, IntoElement, SharedString, Window, div, pre
 use crate::views::tasks::MenuGap as _;
 use crate::charts::{self, FlowGeometry, FlowLink};
 use crate::model::*;
-use crate::theme::{self, DISPLAY, MONO, alpha};
+use crate::theme::{self, MONO, alpha};
 use crate::ui::*;
 
 /// Destination groups in the order the diagram lists them, each with its
@@ -170,6 +170,15 @@ pub(crate) fn blocked_attempts(w: &World, scope: &Scope, project: &str, host: &s
     }
 }
 
+/// The panel's Attempts figure. Where the page also shows other projects' attempts at the host, the
+/// map's row sums them all, so the panel names the one project its own number counts.
+fn attempts_words(w: &World, scope: &Scope, project: &str, host: &str) -> String {
+    let n = blocked_attempts(w, scope, project, host);
+    let sources = w.sources_in(scope);
+    let shown = Refusals::attempts_at(sources.iter().filter_map(|&i| w.net.sources.get(i)), host);
+    if shown > n { format!("{} in {project}", fmt_count(n as u64)) } else { fmt_count(n as u64) }
+}
+
 /// The map's Blocked group: each host and the attempts its row shows.
 #[cfg(test)]
 pub(crate) fn blocked_rows(w: &World, scope: &Scope) -> Vec<(String, u32)> {
@@ -293,18 +302,9 @@ fn inspect(link: ActivityLink, tile: Div, cx: &mut Context<Shell>) -> gpui::Stat
         ActivityLink::Record => "record-denials",
     };
     let opens = "Opens the blocked activity";
-    let linked = match link {
-        // The page's stat tiles; the record drawer's figures sit in one panel.
-        ActivityLink::Attempts | ActivityLink::Hosts => linked_tile(id, tile, opens),
-        ActivityLink::Record => interactive(tile.id(id)).rounded(px(8.)).hover(|s| s.bg(theme::white(0.05))).tooltip(tip(opens)),
-    };
-    linked.on_click(cx.listener(move |this, _, _, cx| {
+    linked_tile(id, tile, opens).on_click(cx.listener(move |this, _, _, cx| {
         this.open_activity(matches!(link, ActivityLink::Hosts), matches!(link, ActivityLink::Record), cx)
     }))
-}
-
-fn rule_v() -> Div {
-    div().w(px(1.)).my(px(14.)).bg(theme::rule())
 }
 
 // Watches emit independently and only on changes. Align each session's
@@ -1980,7 +1980,7 @@ pub fn blocked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
                     .child(fact("Request", asked, false))
                     // The number the map's row and the strip show, over all of the project's runs on
                     // the page; coop's own counts cover only the one run it read.
-                    .child(fact("Tries", blocked_attempts(w, &shell.scope, &project, &host).to_string(), false)),
+                    .child(fact("Tries", attempts_words(w, &shell.scope, &project, &host), false)),
             );
             // Several causes keep coop's split of the run it read, said to be that run's.
             let split = b.causes.len() > 1;
@@ -2018,7 +2018,7 @@ pub fn blocked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
                 };
                 body = body
                     .child(head("Rule".into()))
-                    .when_some(draft.as_ref(), |d, _| {
+                    .when_some(draft.as_ref(), |d, draft| {
                         d.child(
                             div()
                                 .mt(px(theme::SPACE_8))
@@ -2026,7 +2026,11 @@ pub fn blocked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
                                 .items_center()
                                 .gap(px(theme::SPACE_12))
                                 .child(div().text_size(px(theme::TEXT_MD)).text_color(theme::body()).child("Port"))
-                                .child(crate::controls::text_field(&shell.blocked_port).w(px(96.)).text_size(px(theme::TEXT_MD)).font_family(MONO)),
+                                .child(crate::controls::text_field(&shell.blocked_port).w(px(96.)).text_size(px(theme::TEXT_MD)).font_family(MONO))
+                                // A host tried on several ports: coop fills none, the person picks one.
+                                .children(draft.tried_words().map(|tried| {
+                                    div().min_w_0().text_size(px(theme::TEXT_MD)).text_color(theme::muted()).clipped(tried)
+                                })),
                         )
                     })
                     .when(checking, |d| d.child(div().mt(px(theme::SPACE_8)).child(scramble_rows(1, 70, 19.))))
@@ -2211,32 +2215,16 @@ pub fn record_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option
     let blocked: usize = sources.iter().map(|&i| w.net.sources[i].refusals.events.len()).sum();
     let bytes: u64 = hosts.iter().map(|r| r.bytes).sum();
     let live = run.is_some_and(|r| r.live);
-    let figure = |label: &str, value: String, color: gpui::Hsla, seed: usize| {
-        let d = div()
-            .flex_1()
-            .min_w_0()
-            .px(px(18.))
-            .flex()
-            .flex_col()
-            .justify_center()
-            .child(div().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).text_color(theme::muted()).clipped(label.to_string()));
-        if failed {
-            d.child("—")
+    // The page's stat tile, with the figure still read drawn as a placeholder of its size.
+    let tile = |glyph: &str, label: &str, value: String, color: gpui::Hsla, seed: usize| {
+        let value = if failed {
+            crate::ui::figure("—")
         } else if loaded {
-            d.child(
-                div()
-                    .font_family(DISPLAY)
-                    .font_features(theme::tnum())
-                    .text_size(px(21.))
-                    .line_height(px(28.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(color)
-                    .whitespace_nowrap()
-                    .child(value),
-            )
+            crate::ui::figure(value).text_color(color)
         } else {
-            d.child(scramble(4, seed).text_size(px(17.)).line_height(px(28.)))
-        }
+            scramble(4, seed).text_size(px(theme::TEXT_LG)).line_height(px(theme::LINE_FIGURE))
+        };
+        stat_tile_of(glyph, label, value, String::new(), div())
     };
     let section = |title: &str, count: usize| section_label(title.to_string(), loaded.then(|| count.to_string())).flex_none().mt(px(18.)).mb(px(8.));
     let waiting = |rows: usize, seed: usize| panel().bg(theme::bg()).child(scramble_rows(rows, seed, 34.));
@@ -2301,14 +2289,11 @@ pub fn record_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option
                 div()
                     .mx(px(20.))
                     .child(
-                        panel().child(panel_head("SSH activity", div())).child(
-                            div()
-                                .flex()
-                                .h(px(74.))
-                                .child(figure("Sign-ins", fmt_count(signed), theme::text(), 1))
-                                .child(rule_v())
-                                .child(figure("Refused", fmt_count(refused), theme::text(), 2)),
-                        ),
+                        div()
+                            .flex()
+                            .gap(px(theme::SPACE_12))
+                            .child(tile("key", "SSH sign-ins", fmt_count(signed), theme::text(), 1))
+                            .child(tile("ban", "SSH refused", fmt_count(refused), theme::text(), 2)),
                     )
                     .child(div().mt(px(12.)).text_color(theme::muted()).child("Only the SSH log is available for this run.")),
             ),
@@ -2317,30 +2302,24 @@ pub fn record_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option
     Some(
         drawer
             .child(
-                div().flex_none().mx(px(20.)).child(
-                    panel()
-                        .h(px(74.))
-                        .flex()
-                        .child(figure(
-                            "Connections",
-                            if w.demo { fmt_count(allowed) } else { totals.connections_label() },
-                            theme::text(),
-                            1,
-                        ))
-                        .child(rule_v())
-                        .child(inspect(
-                            ActivityLink::Record,
-                            figure(
-                                "Blocked",
-                                recorded(blocked as u64, !sources.is_empty(), totals.incomplete),
-                                if blocked > 0 { theme::danger() } else { theme::text() },
-                                2,
-                            ),
-                            cx,
-                        ))
-                        .child(rule_v())
-                        .child(figure("Data", if w.demo { fmt_bytes(bytes as f64) } else { totals.bytes_label() }, theme::text(), 3)),
-                ),
+                div()
+                    .flex_none()
+                    .mx(px(20.))
+                    .flex()
+                    .gap(px(theme::SPACE_12))
+                    .child(tile("network", "Connections", if w.demo { fmt_count(allowed) } else { totals.connections_label() }, theme::text(), 1))
+                    .child(inspect(
+                        ActivityLink::Record,
+                        tile(
+                            "ban",
+                            "Blocked",
+                            recorded(blocked as u64, !sources.is_empty(), totals.incomplete),
+                            if blocked > 0 { theme::danger() } else { theme::text() },
+                            2,
+                        ),
+                        cx,
+                    ))
+                    .child(tile("layers", "Data", if w.demo { fmt_bytes(bytes as f64) } else { totals.bytes_label() }, theme::text(), 3)),
             )
             .child(
                 div()
@@ -2661,7 +2640,7 @@ mod tests {
         assert_eq!(strip, crate::model::fmt_count(7));
         assert_eq!(panel, 7, "both runs, not the one coop read");
         // One run picked on the page: all three count that run alone.
-        let one = Scope { run: Some("r2".into()), ..scope };
+        let one = Scope { run: Some("r2".into()), ..scope.clone() };
         assert_eq!((blocked_rows(&w, &one)[0].1, blocked_attempts(&w, &one, "api", "pypi.org")), (4, 4));
         // Opened from Needs you while the page shows a run that never tried the host: no row there,
         // so the panel counts the project's every run, never 0 and never another project's.
@@ -2670,6 +2649,11 @@ mod tests {
         assert!(blocked_rows(&w, &one).is_empty());
         assert_eq!(blocked_attempts(&w, &one, "api", "pypi.org"), 3);
         assert_eq!(blocked_attempts(&w, &one, "api", "example.org"), 0);
+        // All projects: the row sums api's and web's attempts, so the panel names its project.
+        let all = Scope::default();
+        assert_eq!(blocked_rows(&w, &all), [("pypi.org".to_string(), 8)]);
+        assert_eq!(attempts_words(&w, &all, "api", "pypi.org"), "3 in api");
+        assert_eq!(attempts_words(&w, &scope, "api", "pypi.org"), "3");
     }
 
     /// A refusal whose destination coop could not read is an attempt, but no host: the map's

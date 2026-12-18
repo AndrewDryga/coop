@@ -68,15 +68,19 @@ fn diagnose(dir: &str, host: &str, target: Option<&RuleTarget>) -> Result<Blocke
     if !info.host.eq_ignore_ascii_case(host) || target.is_some_and(|t| info.run_id != t.record) {
         return Err("This run no longer matches the selected destination.".into());
     }
-    if let Some(draft) = blocked_draft(&info, host) {
-        let typed = draft.port().map(|p| p.to_string()).unwrap_or_default();
-        match settings(Some(dir), &draft, &typed, None) {
+    // A draft for a host tried on several ports has no port to preview until one is typed.
+    if let Some((draft, port)) = blocked_draft(&info, host).and_then(|d| d.port().map(|p| (d, p))) {
+        match settings(Some(dir), &draft, &port.to_string(), None) {
             Ok(edit) => info.edit = Some(edit),
             Err(err) => info.edit_error = err,
         }
     }
     Ok(info)
 }
+
+/// A simulated address its box tried on several ports: opened with no port chosen, coop's draft
+/// lists all of them.
+pub const DEMO_TRIED_SEVERAL: &str = "203.0.113.7";
 
 /// What the simulated data says about a blocked host: the TLS rule for a name, the TCP rule for a
 /// public address, and coop's reason for a private one, which gets no rule.
@@ -88,6 +92,7 @@ fn demo_blocked(host: &str, port: Option<u16>) -> Blocked {
         return Blocked { host: host.into(), causes, how: "TCP".into(), port: port.or(Some(22)), no_fix, ..Default::default() };
     }
     let yaml = match address {
+        Some(_) if host == DEMO_TRIED_SEVERAL && port.is_none() => format!("  - to: {{cidr: \"{host}/32\"}}\n    protocol: tcp\n    ports: [22, 80, 5432]\n"),
         Some(_) => format!("  - to: {{cidr: \"{host}/32\"}}\n    protocol: tcp\n    ports: [{}]\n", port.unwrap_or(5432)),
         None => format!("  - to: {{domain: \"{host}\"}}\n    protocol: tls\n    ports: [{}]\n", port.unwrap_or(443)),
     };
@@ -96,12 +101,12 @@ fn demo_blocked(host: &str, port: Option<u16>) -> Blocked {
         host: host.to_string(),
         causes,
         how: if address.is_some() { "TCP" } else if port.is_some() { "TLS" } else { "DNS lookup" }.into(),
-        port: if address.is_some() { port.or(Some(5432)) } else { port },
+        port: if address.is_some() && host != DEMO_TRIED_SEVERAL { port.or(Some(5432)) } else { port },
         fix: Some(fix),
         ..Default::default()
     };
-    if let Some(draft) = blocked_draft(&info, host) {
-        match settings(None, &draft, &draft.port().map(|p| p.to_string()).unwrap_or_default(), None) {
+    if let Some((draft, port)) = blocked_draft(&info, host).and_then(|d| d.port().map(|p| (d, p))) {
+        match settings(None, &draft, &port.to_string(), None) {
             Ok(edit) => info.edit = Some(edit),
             Err(err) => info.edit_error = err,
         }

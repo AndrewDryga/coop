@@ -505,7 +505,10 @@ built-in list of package registries, GitHub, and documentation and API hosts;
 any other host is an unknown site), which task or session asked when the record
 names it, and the rule in words. coop proposes TLS for a host name and TCP for a
 public address the box dialed; the **Port** field holds coop's port and is the only
-part you can change. Each port is previewed with `coop net settings --json --add-rule`,
+part you can change. A host tried on several ports opens with the field empty and the ports
+it tried named beside it; **Allow** waits until you type one, and only that port is asked for.
+The Attempts figure counts the panel's project; when the map's row also counts other projects,
+it says "in <project>". Each port is previewed with `coop net settings --json --add-rule`,
 and the rule is stated in coop's words for what the file gains. A rule for an address
 says that it allows every service at that address. **Allow** saves exactly the previewed
 rule in the checkout's `.agent/project.yaml` by the preview's digest and opens the access
@@ -1308,6 +1311,8 @@ shows that runtime problem and `settings:changed` another runtime chosen than th
 while its preview is prepared.
 `COOP_GUI_DO=fork-edits` with `--land fork:<project>/<name>` shows that fork's own uncommitted
 edits; on simulated data they are two sample files.
+`blocked=<project>:203.0.113.7` in `COOP_GUI_TASKS` opens the blocked panel for an address tried on
+several ports.
 `problem` in `COOP_GUI_TASKS` stages a status read that timed out, as an Overview notice, and
 `problem=<text>` one with that text. `fresh` leaves one project as first setup leaves it: no
 runs, forks, needs, commits, network sessions or recorded runs, and only the setup task; `fresh=open` also opens that task, as

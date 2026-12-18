@@ -15940,6 +15940,11 @@ pub fn more_mark(n: usize) -> Div {
 
 /// A figure with its label above, its trend beside it and one line of context below.
 pub fn stat_tile(glyph: &str, label: &str, value: String, caption: String, chart: impl IntoElement) -> Div {
+    stat_tile_of(glyph, label, figure(value), caption, chart)
+}
+
+/// The same tile around a figure the caller draws, such as one still loading.
+pub fn stat_tile_of(glyph: &str, label: &str, value: Div, caption: String, chart: impl IntoElement) -> Div {
     panel()
         .flex_1()
         .min_w_0()
@@ -15955,7 +15960,7 @@ pub fn stat_tile(glyph: &str, label: &str, value: String, caption: String, chart
                 .flex()
                 .items_end()
                 .gap(px(theme::SPACE_12))
-                .child(figure(value).flex_none())
+                .child(value.flex_none())
                 .child(div().flex_1().min_w_0().flex().justify_end().child(div().w_full().max_w(px(124.)).h(px(36.)).child(chart))),
         )
         // One line, so the tiles of a row keep one height; a cut caption shows in full on hover.

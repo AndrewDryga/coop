@@ -6,7 +6,8 @@
 //! writes the typed port, re-formatted from a number, as the only thing inside `ports: [..]`.
 //! `coop net settings` then previews that exact text, and `checked_preview` refuses a preview
 //! that names any other rule. coop refuses text that is not its own canonical form, so a
-//! mistake here fails closed.
+//! mistake here fails closed. A draft that lists several ports, for a host tried on several, keeps
+//! none of them: the person types the one to allow, and the text always holds exactly one.
 
 use std::net::Ipv4Addr;
 
@@ -40,6 +41,8 @@ pub struct Rule {
     pub protocol: String,
     /// Sorted, each once. Empty means every port.
     pub ports: Vec<u64>,
+    /// An ICMP rule's message types, as coop names them ("echo-request" or a number).
+    pub types: Vec<String>,
 }
 
 impl Rule {
@@ -67,7 +70,11 @@ impl Rule {
         }
         ports.sort_unstable();
         ports.dedup();
-        Some(Rule { to, protocol, ports })
+        let mut types = Vec::new();
+        for t in v.get("types").and_then(Value::as_array).into_iter().flatten() {
+            types.push(t.as_str()?.to_string());
+        }
+        Some(Rule { to, protocol, ports, types })
     }
 
     /// A rule that reaches an address or a range with raw TCP or UDP: coop checks no name.
@@ -98,11 +105,17 @@ impl Rule {
             To::Other(text) => text.clone(),
         };
         let ports = match self.ports.as_slice() {
+            // ICMP has message types, not ports.
+            [] if self.protocol == "icmp" => match self.types.as_slice() {
+                [] => String::new(),
+                [one] => format!("for type {one}"),
+                [rest @ .., last] => format!("for types {} and {last}", rest.join(", ")),
+            },
             [] => "on every port".to_string(),
             [one] => format!("on port {one}"),
             [rest @ .., last] => format!("on ports {} and {last}", rest.iter().map(u64::to_string).collect::<Vec<_>>().join(", ")),
         };
-        let words = format!("{how} to {to} {ports}");
+        let words = if ports.is_empty() { format!("{how} to {to}") } else { format!("{how} to {to} {ports}") };
         if private { format!("{words}. {PRIVATE_SENTENCE}") } else { words }
     }
 }
@@ -157,10 +170,13 @@ pub struct Draft {
     to: To,
     protocol: &'static str,
     port: Option<u16>,
+    /// The ports coop's draft listed when it listed several: said beside the empty field, never sent.
+    tried: Vec<u16>,
 }
 
 impl Draft {
-    /// coop's draft (`fix.yaml`), or None when it is not exactly one of the three shapes.
+    /// coop's draft (`fix.yaml`), or None when it is not exactly one of the three shapes. A draft
+    /// that lists several ports, each a valid port, is taken with no port filled in.
     pub fn parse(yaml: &str) -> Option<Draft> {
         let lines: Vec<&str> = yaml.split_inclusive('\n').collect();
         let [to_line, protocol_line, ports_line] = lines.as_slice() else { return None };
@@ -183,9 +199,22 @@ impl Draft {
         if *protocol_line != format!("    protocol: {protocol}\n") {
             return None;
         }
-        let port = port(ports_line.strip_prefix("    ports: [")?.strip_suffix("]\n")?);
-        port?;
-        Some(Draft { head: format!("{to_line}{protocol_line}"), to, protocol, port })
+        let listed: Option<Vec<u16>> = ports_line.strip_prefix("    ports: [")?.strip_suffix("]\n")?.split(", ").map(port).collect();
+        let (port, tried) = match listed?.as_slice() {
+            [one] => (Some(*one), Vec::new()),
+            [] => return None,
+            several => {
+                let mut tried = several.to_vec();
+                tried.sort_unstable();
+                tried.dedup();
+                // coop lists each port once: one port twice is not its draft.
+                if tried.len() < 2 {
+                    return None;
+                }
+                (None, tried)
+            }
+        };
+        Some(Draft { head: format!("{to_line}{protocol_line}"), to, protocol, port, tried })
     }
 
     /// The rule for a project service whose port coop does not know. The label comes from
@@ -199,12 +228,20 @@ impl Draft {
             to: To::Service(label.to_string()),
             protocol: "tcp",
             port: None,
+            tried: Vec::new(),
         })
     }
 
     /// The port coop drafted, to fill the field with.
     pub fn port(&self) -> Option<u16> {
         self.port
+    }
+
+    /// The ports a host was tried on, when coop's draft listed several: "Tried on ports 22 and 80".
+    pub fn tried_words(&self) -> Option<String> {
+        let words: Vec<String> = self.tried.iter().map(u16::to_string).collect();
+        let (last, rest) = words.split_last()?;
+        Some(format!("Tried on ports {} and {last}", rest.join(", ")))
     }
 
     /// The rule text for a typed port, or None when the port is not one.
@@ -216,7 +253,7 @@ impl Draft {
     /// The rule the text asks coop to add, to compare with what coop says it adds.
     pub fn request(&self, typed: &str) -> Option<Rule> {
         let port = port(typed)?;
-        Some(Rule { to: self.to.clone(), protocol: self.protocol.into(), ports: vec![u64::from(port)] })
+        Some(Rule { to: self.to.clone(), protocol: self.protocol.into(), ports: vec![u64::from(port)], types: Vec::new() })
     }
 
     /// The name, address or service label coop drafted the rule for: the `--add-rule` host.
@@ -305,7 +342,7 @@ mod tests {
     #[test]
     fn only_coops_three_single_port_drafts_are_taken() {
         for yaml in [
-            // Wildcards, ranges, a second entry, a second port, other protocols, extra fields.
+            // Wildcards, ranges, a second entry, other protocols, extra fields.
             "  - to: {domain: \"*.hex.pm\"}\n    protocol: tls\n    ports: [443]\n",
             "  - to: {cidr: \"93.184.216.0/24\"}\n    protocol: tcp\n    ports: [5432]\n",
             "  - to: {cidr: \"093.184.216.34/32\"}\n    protocol: tcp\n    ports: [5432]\n",
@@ -314,7 +351,6 @@ mod tests {
             "  - to: {cidr: \"93.184.216.34/32\"}\n    protocol: tls\n    ports: [443]\n",
             "  - to: {cidr: \"93.184.216.34/32\"}\n    protocol: udp\n    ports: [53]\n",
             "  - to: {service: \"Worker\"}\n    protocol: tcp\n    ports: [8080]\n",
-            "  - to: {service: \"worker\"}\n    protocol: tcp\n    ports: [8080, 22]\n",
             "  - to: {domain: \"repo.hex.pm\"}\n    protocol: tls\n    ports: [443]\n  - to: {cidr: \"0.0.0.0/0\"}\n",
             "  - to: {domain: \"repo.hex.pm\"}\n    protocol: tls\n    ports: [443]\n    types: [x]\n",
             "  - to: {domain: \"repo.hex.pm\\\"}\"}\n    protocol: tls\n    ports: [443]\n",
@@ -326,6 +362,41 @@ mod tests {
         }
         for label in ["", "Worker", "db\"}", "db x", "db\n", "db_1"] {
             assert_eq!(Draft::service(label), None, "{label:?}");
+        }
+    }
+
+    #[test]
+    fn a_draft_with_several_ports_fills_none_and_sends_only_the_typed_one() {
+        let several = "  - to: {domain: \"repo.hex.pm\"}\n    protocol: tls\n    ports: [8443, 443]\n";
+        let draft = Draft::parse(several).unwrap();
+        assert_eq!(draft.port(), None);
+        assert_eq!(draft.tried_words().as_deref(), Some("Tried on ports 443 and 8443"));
+        // Nothing to send until one port is typed, and then that port alone.
+        assert_eq!(draft.text(""), None);
+        assert_eq!(draft.text("443, 8443"), None);
+        assert_eq!(draft.text("8443").as_deref(), Some("  - to: {domain: \"repo.hex.pm\"}\n    protocol: tls\n    ports: [8443]\n"));
+        assert_eq!(draft.request("8443").map(|r| r.ports), Some(vec![8443]));
+        let address = Draft::parse("  - to: {cidr: \"93.184.216.34/32\"}\n    protocol: tcp\n    ports: [22, 80, 5432]\n").unwrap();
+        assert_eq!(address.tried_words().as_deref(), Some("Tried on ports 22, 80 and 5432"));
+        assert_eq!(Draft::parse(ADDRESS).unwrap().tried_words(), None);
+        // Every other check still holds for a list.
+        for yaml in [
+            "  - to: {domain: \"repo.hex.pm\"}\n    protocol: tls\n    ports: [443, x]\n",
+            "  - to: {domain: \"repo.hex.pm\"}\n    protocol: tls\n    ports: [443, 8443\"]\n",
+            "  - to: {domain: \"repo.hex.pm\"}\n    protocol: tls\n    ports: [443, 0]\n",
+            "  - to: {domain: \"repo.hex.pm\"}\n    protocol: tls\n    ports: [443, 65536]\n",
+            "  - to: {domain: \"repo.hex.pm\"}\n    protocol: tls\n    ports: [443,8443]\n",
+            "  - to: {domain: \"repo.hex.pm\"}\n    protocol: tls\n    ports: [443, ]\n",
+            "  - to: {domain: \"repo.hex.pm\"}\n    protocol: tls\n    ports: []\n",
+            "  - to: {domain: \"repo.hex.pm\"}\n    protocol: tls\n    ports: [443, 443]\n",
+            "  - to: {domain: \"repo.hex.pm\"}\n    protocol: tls\n    ports: [443, 8443]\n    types: [x]\n",
+            "  - to: {domain: \"repo.hex.pm\"}\n    protocol: tls\n    ports: [443, 8443]\n  - to: {cidr: \"0.0.0.0/0\"}\n",
+            "  - to: {domain: \"repo.hex.pm\"}\n    protocol: tcp\n    ports: [443, 8443]\n",
+            "  - to: {cidr: \"93.184.216.34/32\"}\n    protocol: udp\n    ports: [53, 5353]\n",
+            "  - to: {cidr: \"93.184.216.0/24\"}\n    protocol: tcp\n    ports: [22, 80]\n",
+            "  - to: {domain: \"*.hex.pm\"}\n    protocol: tls\n    ports: [443, 8443]\n",
+        ] {
+            assert_eq!(Draft::parse(yaml), None, "{yaml:?}");
         }
     }
 
@@ -363,6 +434,14 @@ mod tests {
         assert!(planted.by_address());
         assert!(!rule(json!({"to": {"domain": "repo.hex.pm"}, "protocol": "tls", "ports": [443]})).by_address());
         assert_eq!(rule(json!({"to": {"cidr": "93.184.216.0/24"}, "protocol": "udp"})).words(), "UDP to 256 addresses (93.184.216.0 to 93.184.216.255) on every port");
+        // ICMP has message types, not ports.
+        assert_eq!(rule(json!({"to": {"cidr": "93.184.216.34/32"}, "protocol": "icmp"})).words(), "ICMP to 93.184.216.34");
+        assert_eq!(
+            rule(json!({"to": {"cidr": "10.42.9.0/24"}, "protocol": "icmp", "types": ["echo-request"]})).words(),
+            "ICMP to 256 addresses (10.42.9.0 to 10.42.9.255) for type echo-request. It includes private network addresses, such as a home router."
+        );
+        assert_eq!(rule(json!({"to": {"cidr": "93.184.216.34/32"}, "protocol": "icmp", "types": ["echo-request", "3"]})).words(), "ICMP to 93.184.216.34 for types echo-request and 3");
+        assert_eq!(Rule::from_json(&json!({"to": {"cidr": "1.2.3.4/32"}, "protocol": "icmp", "types": [8]})), None);
         assert_eq!(Rule::from_json(&json!({"to": {}, "protocol": "tcp"})), None);
         assert_eq!(Rule::from_json(&json!({"to": {"cidr": "1.2.3.4/32"}, "ports": ["22"]})), None);
     }

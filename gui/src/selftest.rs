@@ -1663,10 +1663,17 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     let restored = diagnostics(cx);
     click(cx, 371., 36.);
     check("Diagnostics shares the Boxes header and navigation history", opened && returned && restored && !diagnostics(cx));
-    // The tiles start at the top of the page, as on Overview, so the table's rows sit 30pt higher.
-    let services_y = 264.0;
-    let container_y = 312.0;
-    click(cx, 1383.0, container_y);
+    // Rows and their buttons are pressed where they were last drawn, by name, so a layout change
+    // never moves a press onto another control.
+    let place = |cx: &mut gpui::AsyncApp, key: &str| {
+        let _ = crate::controls::take_place(key);
+        send(cx, vec![]);
+        crate::controls::take_place(key)
+    };
+    let loop_box = "atlas-api-loop-a41c";
+    if let Some(at) = place(cx, &format!("box-stop {loop_box}")).map(|b| b.center()) {
+        click(cx, f32::from(at.x), f32::from(at.y));
+    }
     let armed = window.update(cx, |shell, _, _| shell.delete_armed.is_some()).unwrap_or(false);
     key(cx, "tab");
     key(cx, "escape");
@@ -1675,7 +1682,10 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         "Escape cancels a focused Stop choice even if Return follows",
         armed && boxes(cx).4 == before_stop && window.update(cx, |shell, _, _| shell.delete_armed.is_none()).unwrap_or(false),
     );
-    click(cx, 500.0, container_y);
+    // The row's name, left of its figures and its stop button.
+    if let Some(row) = place(cx, &format!("box-false-{loop_box}")) {
+        click(cx, f32::from(row.left()) + 120., f32::from(row.center().y));
+    }
     snap(cx, "boxes-log");
     check("a click on a container opens the end of its log", boxes(cx).3.is_some_and(|lines| lines > 0));
     send(
@@ -1738,7 +1748,9 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         shell.close_log();
         cx.notify();
     });
-    click(cx, 1341.0, services_y);
+    if let Some(at) = place(cx, "stop-services atlas-api").map(|b| b.center()) {
+        click(cx, f32::from(at.x), f32::from(at.y));
+    }
     check(
         "Stop services stops a project's services",
         boxes(cx).1 == 0
@@ -2621,6 +2633,19 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         .ok()
         .flatten();
     check("a request a planted range covers adds nothing and names both covering rules", covered == Some((true, 2)));
+    // A host tried on several ports: coop's draft lists them all, so the field starts empty, nothing
+    // is previewed and Allow does nothing until one port is typed; then only that port is asked for.
+    let several = crate::ui::blocked::DEMO_TRIED_SEVERAL;
+    let _ = window.update(cx, |shell, _, cx| shell.open_blocked("orbit-web", several, None, cx));
+    let empty = window.update(cx, |s, _, cx| s.blocked_port.read(cx).text().is_empty()).unwrap_or(false) && rule(cx).is_none();
+    press_named(cx, "blocked-save");
+    let waited = empty && window.update(cx, |s, _, _| s.blocked.is_some() && s.approval.is_none()).unwrap_or(false);
+    check("a host tried on several ports opens with an empty port field and Allow waits for one", waited);
+    let _ = window.update(cx, |s, _, cx| s.blocked_port.update(cx, |f, cx| f.set_text("80", cx)));
+    let one = rule(cx).is_some_and(|(yaml, words)| {
+        yaml == format!("  - to: {{cidr: \"{several}/32\"}}\n    protocol: tcp\n    ports: [80]\n") && words == Some(format!("TCP to {several} on port 80"))
+    });
+    check("a port typed for a host tried on several ports asks for that port alone", one);
     let _ = window.update(cx, |shell, _, cx| shell.close_blocked(cx));
     // Create rule… on Blocked activity opens the panel beside the list: the page, its filter and
     // the sidebar's All projects stay, and closing the panel shows the list again.
