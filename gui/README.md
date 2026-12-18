@@ -335,7 +335,7 @@ with the search and the labels in every view, and the label chips then count its
 a release label on the timeline picks that release. Without a release tag there is no Release chip.
 
 On the Tasks timeline, gray marks time in the queue, green marks time in progress
-and amber marks time blocked. Hover a segment for its dates and duration. The
+and yellow marks time blocked. Hover a segment for its dates and duration. The
 in-progress total adds separate claims and excludes waits. Older tasks may only
 have recorded loop work or no timing information.
 The − and + buttons beside 24h, 7d and 30d zoom the chart, as Cmd or Ctrl with the scroll wheel

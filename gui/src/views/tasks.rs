@@ -20,7 +20,7 @@ pub(super) fn state_color(s: TaskState) -> gpui::Hsla {
     match s {
         TaskState::Todo => theme::body(),
         TaskState::InProgress => theme::working(),
-        TaskState::Blocked => theme::amber(),
+        TaskState::Blocked => theme::attention(),
         TaskState::Done => theme::muted(),
     }
 }
@@ -136,7 +136,7 @@ fn task_facts(text: &str) -> Option<Div> {
                 .flex()
                 .items_center()
                 .gap(px(5.))
-                .child(icon("clock", 13., theme::amber()))
+                .child(icon("clock", 13., theme::muted()))
                 .child(format!("Waits until {}", fmt_when(at))),
         );
         any = true;
@@ -977,11 +977,11 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                                             .items_start()
                                             .gap(px(8.))
                                             .rounded(px(7.))
-                                            .when(on, |d| d.bg(alpha(theme::amber(), 0.08)))
+                                            .when(on, |d| d.bg(alpha(theme::attention(), 0.08)))
                                             .when(!q.answered && !on, |d| {
                                                 d.cursor_pointer().hover(|s| s.bg(theme::white(0.05))).tooltip(tip("Answer this one next")).on_click(cx.listener(move |this, _, window, cx| this.pick_question(number, window, cx)))
                                             })
-                                            .child(div().mt(px(2.)).flex_none().child(if q.answered { icon("check", 13., theme::success()) } else { icon("question", 13., if on { theme::amber() } else { theme::muted() }) }))
+                                            .child(div().mt(px(2.)).flex_none().child(if q.answered { icon("check", 13., theme::success()) } else { icon("question", 13., if on { theme::attention() } else { theme::muted() }) }))
                                             .child(
                                                 div()
                                                     .flex_1()
@@ -1004,9 +1004,9 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                                     .mt(px(4.))
                                     .p(px(14.))
                                     .rounded(px(10.))
-                                    .bg(alpha(theme::amber(), 0.06))
+                                    .bg(alpha(theme::attention(), 0.06))
                                     .border_1()
-                                    .border_color(alpha(theme::amber(), 0.35))
+                                    .border_color(alpha(theme::attention(), 0.35))
                                     .child(
                                         div()
                                             .flex()
@@ -1014,8 +1014,8 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                                             .gap(px(7.))
                                             .text_size(px(12.))
                                             .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(theme::amber())
-                                            .child(icon("question", 13., theme::amber()))
+                                            .text_color(theme::attention())
+                                            .child(icon("question", 13., theme::attention()))
                                             .child(match (asking, decision) {
                                                 (Some(q), Some(d)) => format!("Question {} of {}", q.number, d.total),
                                                 (_, d) => d.map(OpenDecision::label).unwrap_or_else(|| "Needs your answer".into()),
@@ -1904,7 +1904,7 @@ fn card(
         .map(|(shown, new)| (shown.iter().filter(|s| s.key.is_some()).count(), new));
     let has_talk = talk.as_ref().is_some_and(|th| !th.is_empty() && th.state() == crate::acp::State::Off && !th.unread())
         || talk.is_none() && shell.is_some_and(|s| s.talks_let_go.contains(&(p.name.clone(), t.id.clone())));
-    let accent = if stuck.is_some() || t.needs_answer { Some(theme::amber()) } else { None };
+    let accent = if stuck.is_some() || t.needs_answer { Some(theme::attention()) } else { None };
     action_if(SharedString::from(format!("task-{key}")), shell.is_some())
         // An idea can be dragged to Todo, and a todo or blocked task to the backlog. A task an
         // agent is describing for the queue is dragged as the Todo card it looks like: dropped
@@ -2059,7 +2059,7 @@ fn card(
                     .flex()
                     .items_start()
                     .gap(px(6.))
-                    .child(div().mt(px(2.)).flex_none().child(icon(name, 12., theme::amber())))
+                    .child(div().mt(px(2.)).flex_none().child(icon(name, 12., theme::attention())))
                     .child(div().flex_1().min_w_0().line_height(px(17.)).child(text))
             };
             d.child(
@@ -2073,11 +2073,11 @@ fn card(
                     .justify_center()
                     .gap(px(4.))
                     .border_t_1()
-                    .border_color(alpha(theme::amber(), 0.22))
-                    .bg(alpha(theme::amber(), 0.08))
+                    .border_color(alpha(theme::attention(), 0.22))
+                    .bg(alpha(theme::attention(), 0.08))
                     .text_size(px(12.))
                     .font_weight(FontWeight::MEDIUM)
-                    .text_color(theme::amber())
+                    .text_color(theme::attention())
                     .when(t.needs_answer, |d| d.child(line("question", "Needs your answer".into())))
                     .when_some(stuck.clone(), |d, why| d.child(line("alert", why))),
             )
@@ -2086,7 +2086,7 @@ fn card(
         .when_some(investigating.filter(|mark| *mark != Investigating::Runs && !talk.as_ref().is_some_and(|th| th.unread())), |d, mark| {
             let (color, text, glyph) = match mark {
                 Investigating::Waits => (theme::cyan(), "Waiting to investigate", "clock"),
-                _ => (theme::amber(), "Waiting for you", "comment"),
+                _ => (theme::attention(), "Waiting for you", "comment"),
             };
             d.child(
                 div()
@@ -2112,7 +2112,7 @@ fn card(
                 .filter(|th| th.unread() || (th.state() != crate::acp::State::Off && investigating != Some(Investigating::NeedsYou))),
             |d, th| {
                 let unread = th.unread();
-                let color = if unread { theme::amber() } else { theme::cyan() };
+                let color = if unread { theme::attention() } else { theme::cyan() };
                 let agent = th.spec.argv.get(4).map(|a| a.split([':', '@', '/']).next().unwrap_or("").to_string()).unwrap_or_default();
                 d.child(
                     div()
@@ -2127,7 +2127,7 @@ fn card(
                         .bg(alpha(color, 0.08))
                         .text_size(px(12.))
                         .font_weight(FontWeight::MEDIUM)
-                        .text_color(if unread { theme::amber() } else { theme::text() })
+                        .text_color(if unread { theme::attention() } else { theme::text() })
                         .child(if agent.is_empty() || unread {
                             icon("comment", 13., color)
                         } else {
@@ -4804,7 +4804,7 @@ pub fn run_pickers(shell: &Shell, w: &World, at: u8, dir: String, cx: &mut Conte
                             d.child(
                                 menu_row(
                                     "agent-sign-in",
-                                    Some(icon("key", 14., theme::warning()).into_any_element()),
+                                    Some(icon("key", 14., theme::attention()).into_any_element()),
                                     "Sign in to an account".into(),
                                     None,
                                     false,
@@ -4841,7 +4841,7 @@ pub fn run_pickers(shell: &Shell, w: &World, at: u8, dir: String, cx: &mut Conte
                                     };
                                     let marks = div().flex().flex_none().items_center().gap(px(5.)).children(needs.iter().map(|a| {
                                         let out = w.usage_loaded && !signed_in.contains(a);
-                                        agent_icon(a, RunKind::Run, 13., if out { theme::warning() } else { theme::muted() })
+                                        agent_icon(a, RunKind::Run, 13., if out { theme::attention() } else { theme::muted() })
                                     }));
                                     let usable = missing.is_empty();
                                     let row = menu_row(
@@ -6284,7 +6284,7 @@ fn rich_view(
                 let live = asking.filter(|_| answered.is_none());
                 let mut card = div().flex().flex_col().p(px(14.)).rounded(px(10.)).border_1();
                 card = if live.is_some() {
-                    card.bg(alpha(theme::amber(), 0.05)).border_color(alpha(theme::amber(), 0.28))
+                    card.bg(alpha(theme::attention(), 0.05)).border_color(alpha(theme::attention(), 0.28))
                 } else {
                     card.bg(theme::white(0.03)).border_color(theme::white(0.08))
                 };
@@ -6302,7 +6302,7 @@ fn rich_view(
                     let ask_key = (key.0, key.1, *qpart);
                     let answer = answered.and_then(|all| all.iter().find(|a| a.question == **question));
                     let sign = match (live.is_some(), answer.is_some()) {
-                        (true, _) => icon("question", 14., theme::amber()),
+                        (true, _) => icon("question", 14., theme::attention()),
                         (_, true) => icon("check", 14., theme::success()),
                         _ => icon("question", 14., theme::muted()),
                     };
@@ -7044,7 +7044,7 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
             Some(Item::Agent(_)) => out.child(doing(theme::working(), "Writing".into(), false)),
             // coop holds the message until something is done on this Mac: the agent is not thinking.
             Some(Item::Coop(text)) if thread_command(w, &thread.spec, text).is_some() => {
-                out.child(doing(theme::amber(), "Waiting for you: see above".into(), false))
+                out.child(doing(theme::attention(), "Waiting for you: see above".into(), false))
             }
             _ => out.child(doing(theme::working(), "Thinking".into(), false)),
         },
@@ -7144,8 +7144,8 @@ fn activity(w: &World, p: &Project, t: &Task, log: &[String], talking: bool, cx:
     let run = t.run(&p.name, &w.runs);
     let now = match t.state {
         _ if t.more.backlog => None,
-        TaskState::Blocked if t.needs_answer => Some(("question", theme::amber(), "Waiting for your answer".to_string())),
-        TaskState::Blocked => Some(("ban", theme::amber(), "Blocked".to_string())),
+        TaskState::Blocked if t.needs_answer => Some(("question", theme::attention(), "Waiting for your answer".to_string())),
+        TaskState::Blocked => Some(("ban", theme::attention(), "Blocked".to_string())),
         TaskState::InProgress => Some(match run {
             Some(r) => (
                 "bot",

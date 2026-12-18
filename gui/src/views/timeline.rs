@@ -719,7 +719,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
         }
         let picked = selected.as_ref().is_some_and(|(project, id)| *project == it.p.name && (*id == it.t.id || id == on));
         let color = match (other.3, it.kind) {
-            (Kind::Blocked, _) | (_, Kind::Plan { held: true, .. }) => alpha(theme::amber(), if picked { 1.0 } else { 0.75 }),
+            (Kind::Blocked, _) | (_, Kind::Plan { held: true, .. }) => alpha(theme::attention(), if picked { 1.0 } else { 0.75 }),
             _ => alpha(theme::cyan(), if picked { 1.0 } else { 0.7 }),
         };
         joins.push(charts::Join {
@@ -1056,7 +1056,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
             let stuck = t.stuck(working);
             let done = it.kind == Kind::Done;
             let held = matches!(it.kind, Kind::Plan { held: true, .. });
-            let color = if stuck.is_some() || held { theme::amber() } else { state_color(t.state) };
+            let color = if stuck.is_some() || held { theme::attention() } else { state_color(t.state) };
             let (left, right) = (x(it.begin).clamp(-12., width + 12.), x(it.end).clamp(-12., width + 12.));
             let cut = x(it.begin) < 0.0;
             let on = selected.as_ref().is_some_and(|(project, id)| *project == p.name && *id == t.id);
@@ -1074,12 +1074,12 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                 let line = div().flex().min_w_0().items_center().gap(px(5.)).text_size(px(11.5)).whitespace_nowrap();
                 match it.kind {
                     _ if t.more.needs_host.is_some() => line
-                        .text_color(theme::amber())
-                        .child(icon("alert", 12., theme::amber()))
+                        .text_color(theme::attention())
+                        .child(icon("terminal", 12., theme::attention()))
                         .child(div().min_w_0().clipped("Needs a host session")),
                     Kind::Plan { held: true, .. } => line
-                        .text_color(theme::amber())
-                        .child(icon("ban", 12., theme::amber()))
+                        .text_color(theme::attention())
+                        .child(icon("ban", 12., theme::attention()))
                         .child(div().min_w_0().max_w(px(220.)).clipped(super::tasks::waits_line(p, t).unwrap_or_else(|| "Waits for another task".into()))),
                     Kind::Plan { order, led, .. } => {
                         let days = (now - it.filed).floor() as i64;
@@ -1090,8 +1090,8 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                         })
                     }
                     Kind::Blocked => line
-                        .text_color(theme::amber())
-                        .child(icon(if t.needs_answer { "question" } else { "ban" }, 12., theme::amber()))
+                        .text_color(theme::attention())
+                        .child(icon(if t.needs_answer { "question" } else { "ban" }, 12., theme::attention()))
                         .child(if t.needs_answer { "Needs your answer" } else { "Blocked" }),
                     Kind::Done => {
                         let c = proof(w, &p.name, t);
@@ -1107,7 +1107,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                     }
                     Kind::Open => match stuck.clone() {
                         Some(why) => {
-                            line.text_color(theme::amber()).child(icon("alert", 12., theme::amber())).child(div().min_w_0().clipped(why))
+                            line.text_color(theme::attention()).child(icon("alert", 12., theme::attention())).child(div().min_w_0().clipped(why))
                         }
                         None if working => {
                             let agent = run

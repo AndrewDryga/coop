@@ -381,7 +381,7 @@ fn diagram(shell: &Shell, w: &World, sources: &[usize], hosts: &[Reached], cx: &
         };
         let right = match d.verdict {
             _ if r.pending => {
-                div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::warning()).child("Needs approval")
+                div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::attention()).child("Needs approval")
             }
             _ if r.unused => div(),
             Verdict::Blocked => {
@@ -478,14 +478,14 @@ fn diagram(shell: &Shell, w: &World, sources: &[usize], hosts: &[Reached], cx: &
         let open = shell.run_menu == Some("net-hosts");
         let rows = hidden.iter().enumerate().map(|(i, r)| {
             let color = match r.dest.verdict {
-                _ if r.pending => theme::warning(),
+                _ if r.pending => theme::attention(),
                 Verdict::Allowed => theme::success(),
                 Verdict::Blocked => theme::danger(),
                 Verdict::Unknown => theme::muted(),
             };
             let dot = div().size(px(6.)).flex_none().rounded(px(3.));
             let name = div().flex_1().min_w_0().font_family(MONO).text_size(px(12.)).text_color(theme::text());
-            let said = div().flex_none().text_size(px(12.)).text_color(if r.pending { theme::warning() } else { theme::muted() });
+            let said = div().flex_none().text_size(px(12.)).text_color(if r.pending { theme::attention() } else { theme::muted() });
             div()
                 .id(("hidden-host", i))
                 .h(px(28.))
@@ -598,7 +598,7 @@ fn diagram(shell: &Shell, w: &World, sources: &[usize], hosts: &[Reached], cx: &
         .when(sources.is_empty(), |d| {
             let status = div().flex().items_center().gap(px(7.)).text_color(theme::body()).font_weight(FontWeight::MEDIUM);
             let status = match w.unread_in(&shell.scope) {
-                Some(r) if r.failed => status.child(icon("alert", 14., theme::amber())).child("Details unavailable"),
+                Some(r) if r.failed => status.child(icon("alert", 14., theme::warning())).child("Details unavailable"),
                 // Two cards where the sessions will be, while their details are read.
                 Some(_) => {
                     return d.children((0..2).map(|i| {
@@ -1124,9 +1124,7 @@ pub fn header_action(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
         1 => "1 pending approval".into(),
         n => format!("{n} pending approvals").into(),
     };
-    let trigger = button("network-settings", title, false).gap(px(7.)).when(pending > 0, |d| {
-        d.text_color(theme::warning()).border_color(alpha(theme::warning(), 0.32)).bg(alpha(theme::warning(), 0.07))
-    });
+    let trigger = if pending > 0 { attention_button("network-settings", title) } else { button("network-settings", title, false) }.gap(px(7.));
     let wrap = div().relative().flex_none();
     if requests.len() <= 1 {
         let (p, fork) = requests.pop()?;
@@ -1144,7 +1142,7 @@ pub fn header_action(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
     Some(
         wrap.child(
             trigger
-                .child(icon("chevron-down", 13., theme::warning()))
+                .child(icon("chevron-down", 13., theme::attention()))
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_run_menu(MENU, "", cx))),
         )
         .when(shell.run_menu == Some(MENU), |d| {
@@ -1158,7 +1156,7 @@ pub fn header_action(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
                 };
                 let label = match &ask {
                     Some(a) if a.refused => status("Needs changes", theme::danger()),
-                    Some(_) => status("Needs approval", theme::warning()),
+                    Some(_) => status("Needs approval", theme::attention()),
                     None => div().flex_none().text_size(px(12.)).text_color(theme::muted()).child("No pending approval"),
                 };
                 let detail =
@@ -1530,7 +1528,7 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
         _ if review.settled || review.working.is_some() => ("Project", theme::muted()),
         _ if !review.loaded && pending.is_some_and(|p| p.refused) => ("Cannot start", theme::danger()),
         _ if !review.loaded => ("Reading settings", theme::muted()),
-        _ => ("Needs approval", theme::warning()),
+        _ => ("Needs approval", theme::attention()),
     };
 
     let body = div()
@@ -1745,7 +1743,7 @@ pub fn services_panel(shell: &Shell, cx: &mut Context<Shell>) -> Option<Div> {
     let (label, color) = match review.done {
         Some(true) => ("Started", theme::success()),
         Some(false) => ("Not started", theme::danger()),
-        None if review.question.is_some() || review.needs_terminal.is_some() => ("Needs approval", theme::warning()),
+        None if review.question.is_some() || review.needs_terminal.is_some() => ("Needs approval", theme::attention()),
         None => ("Starting", theme::cyan()),
     };
     let body = div()

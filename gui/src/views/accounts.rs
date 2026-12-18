@@ -224,8 +224,8 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
             .items_center()
             .justify_center()
             .rounded(px(7.))
-            .bg(if out { theme::alpha(theme::warning(), 0.12) } else { theme::white(0.06) })
-            .child(agent_icon(&p.name, RunKind::Run, 14., if out { theme::warning() } else { theme::text() }))
+            .bg(if out { theme::alpha(theme::attention(), 0.12) } else { theme::white(0.06) })
+            .child(agent_icon(&p.name, RunKind::Run, 14., if out { theme::attention() } else { theme::text() }))
     }))
     .when(more > 0, |d| d.child(more_mark(more)));
     // One thin column per account: how much of its tightest limit is used, filling upward with use.
@@ -237,7 +237,7 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
                 return div().w(px(7.)).h_full().rounded(px(2.)).bg(if a.ok {
                     theme::white(0.08)
                 } else {
-                    theme::alpha(theme::warning(), 0.35)
+                    theme::alpha(theme::attention(), 0.35)
                 });
             };
             let color = if used >= 99.5 {

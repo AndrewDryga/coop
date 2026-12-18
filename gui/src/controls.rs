@@ -387,6 +387,19 @@ pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>, primary:
     ButtonSize::REGULAR.button(id, label, primary)
 }
 
+/// A button that opens what waits for the person, such as pending approvals: tinted in the
+/// attention color, so it reads as a state to act on beside the one amber main button.
+pub fn attention_button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Stateful<Div> {
+    ButtonSize::REGULAR
+        .frame(action(id))
+        .child(label.into())
+        .bg(theme::tint_bg(theme::attention()))
+        .border_1()
+        .border_color(theme::tint_border(theme::attention()))
+        .text_color(theme::attention())
+        .hover(|s| s.bg(theme::tint_chip(theme::attention())))
+}
+
 pub fn danger_button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Stateful<Div> {
     ButtonSize::REGULAR.danger(id, label)
 }

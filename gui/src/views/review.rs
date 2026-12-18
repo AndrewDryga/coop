@@ -168,7 +168,7 @@ fn standing_look(standing: &str) -> Option<(Hsla, bool, u8)> {
     let working = theme::cyan();
     Some(match standing {
         "Ready to merge" => (theme::success(), false, 0),
-        "Changes requested" | "To review" => (theme::amber(), false, 1),
+        "Changes requested" | "To review" => (theme::attention(), false, 1),
         "Checks failed" => (theme::danger(), false, 2),
         "Merge conflict" => (theme::warning(), false, 3),
         "Changed after review" => (theme::warning(), false, 4),
@@ -225,7 +225,7 @@ fn branch_word(shell: &Shell, project: &str, b: &Branch) -> Div {
     }
     match b.unsigned() {
         0 => status(to_push(b.ahead.len()), theme::warning()),
-        n => status(format!("{n} unsigned"), theme::warning()),
+        n => status(format!("{n} unsigned"), theme::attention()),
     }
 }
 
@@ -820,7 +820,7 @@ fn note_row(shell: &Shell, ix: usize, c: &Comment, cx: &mut Context<Shell>) -> A
     let (word, tint) = match state {
         ThreadState::Waiting if filed.is_some() => match filed.as_ref().map(|f| f.2) {
             Some(TaskState::InProgress) => ("An agent is working on its task".to_string(), theme::working()),
-            Some(TaskState::Blocked) => ("Its task is blocked".to_string(), theme::amber()),
+            Some(TaskState::Blocked) => ("Its task is blocked".to_string(), theme::attention()),
             Some(TaskState::Done) => ("Its task is done".to_string(), theme::success()),
             _ => ("Filed as a task, waiting in the queue".to_string(), theme::muted()),
         },
@@ -1866,7 +1866,7 @@ fn tasks_block(project: &Project, f: &Fork, cx: &mut Context<Shell>) -> Option<D
         let known = project.tasks.iter().any(|p| p.id == t.id);
         let color = match word {
             "Reviewed" | "Done" => theme::success(),
-            "Blocked" => theme::amber(),
+            "Blocked" => theme::attention(),
             "Todo" => theme::muted(),
             _ => theme::cyan(),
         };
@@ -3349,7 +3349,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                     part(d)
                         .child(div().flex().flex_none().items_center().gap(px(7.)).child(meter(tasks_done as f32 / tasks_total as f32, theme::success()).w(px(40.))).child(num(format!("{tasks_done} of {tasks_total} {} done", if tasks_total == 1 { "task" } else { "tasks" }))))
                         .when(f.reviewing > 0, |d| d.child(status(format!("{} in review", f.reviewing), theme::cyan())))
-                        .when(f.blocked > 0, |d| d.child(status(format!("{} blocked", f.blocked), theme::amber())))
+                        .when(f.blocked > 0, |d| d.child(status(format!("{} blocked", f.blocked), theme::attention())))
                 })
                 .when_some(f.request_label(), |d, label| part(d).child(label))
                 .when(destination.is_none() && !f.updated.is_empty(), |d| {
@@ -3992,7 +3992,7 @@ fn commit_row(
             d.child(div().w(px(78.)).flex_none().child(if c.signed {
                 status("Signed", theme::success())
             } else {
-                status("Unsigned", theme::warning())
+                status("Unsigned", theme::attention())
             }))
         })
         .child(short_id(sha, 8).flex_none().text_color(theme::muted()))

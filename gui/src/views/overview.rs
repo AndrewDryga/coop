@@ -753,7 +753,7 @@ fn limit_line(ix: usize, provider: &str, a: &Account, loaded: bool, cx: &mut Con
         .child(agent_icon(provider, RunKind::Run, 14., theme::text()))
         .child(div().flex_none().max_w(px(230.)).font_family(MONO).text_size(px(12.5)).text_color(theme::text()).clipped(name))
         .child(div().flex_1().min_w_0().text_size(px(12.)).text_color(theme::muted()).clipped(about))
-        .when(!a.ok, |d| d.child(status("Sign in again", theme::warning())))
+        .when(!a.ok, |d| d.child(status("Sign in again", theme::attention())))
         .when_some(tight.filter(|_| a.ok), |d, l| {
             let used = l.used.unwrap_or(0.0);
             d.child(meter(used / 100.0, color).w(px(56.)).flex_none()).child(

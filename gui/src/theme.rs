@@ -59,6 +59,11 @@ pub fn success() -> Hsla {
 pub fn warning() -> Hsla {
     hex(0xFCD34D)
 }
+/// Waits for the person: a blocked task, a decision, a sign-in, an approval, a fork to review.
+/// The brand's "needs attention" yellow; amber is kept for the main button and the selected tab.
+pub fn attention() -> Hsla {
+    warning()
+}
 pub fn danger() -> Hsla {
     hex(0xFDA4AF)
 }

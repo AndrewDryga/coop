@@ -12942,13 +12942,10 @@ impl Shell {
                 Page::Overview => (Vec::new(), 0, false),
                 Page::Network => {
                     let asks = views::network::pending_access(w, &self.scope).count();
-                    if asks > 0 {
-                        figure = "Approve".into();
-                    }
                     (Vec::new(), asks as u32, true)
                 }
                 Page::Needs => (Vec::new(), waiting as u32, true),
-                Page::Tasks => (vec![(queue[0], theme::working()), (queue[1], theme::amber()), (queue[2], theme::white(0.22))], open, false),
+                Page::Tasks => (vec![(queue[0], theme::working()), (queue[1], theme::attention()), (queue[2], theme::white(0.22))], open, false),
                 Page::Review => {
                     // The forks a person can act on: ready to read, or failed.
                     let waits = w
@@ -12966,7 +12963,8 @@ impl Shell {
                     if let Some(used) = q.average_used() {
                         figure = format!("{used:.0}%");
                     }
-                    if w.signed_out() {
+                    // A signed-out account waits for the person: the row says so in words.
+                    if q.signed_out > 0 || w.signed_out() {
                         figure = "Sign in".into();
                     }
                     (
@@ -12974,7 +12972,7 @@ impl Shell {
                             (q.used.round() as u32, theme::danger().opacity(0.8)),
                             (q.left.round() as u32, theme::success().opacity(0.75)),
                             (q.unknown * 100, theme::white(0.22)),
-                            (q.signed_out * 100, theme::amber()),
+                            (q.signed_out * 100, theme::attention()),
                         ],
                         0,
                         q.signed_out > 0 || w.signed_out(),
@@ -13023,7 +13021,7 @@ impl Shell {
                             .text_size(px(11.5))
                             .font_features(tnum())
                             .font_weight(if warn { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
-                            .text_color(if warn { theme::amber() } else { theme::muted() })
+                            .text_color(if warn { theme::attention() } else { theme::muted() })
                             .child(figure.clone()),
                     )
                 })
@@ -13116,7 +13114,7 @@ impl Shell {
                                 .flex_none()
                                 .text_size(px(12.))
                                 .font_features(tnum())
-                                .text_color(theme::amber())
+                                .text_color(theme::attention())
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .child(format!("{needs} waiting")),
                         )
@@ -15286,20 +15284,20 @@ pub fn empty_state(picture: &str, title: &str, hint: &str) -> Div {
         })
 }
 
-/// A button that cannot be pressed now. It keeps its place and its words,
-/// loses its fill, and says why when the pointer rests on it.
+/// A need's icon, one per kind, and its color: each waits for the person, and a blocked host
+/// is red as on the Network page.
 pub fn need_look(kind: NeedKind) -> (&'static str, Hsla) {
     match kind {
-        NeedKind::Decision => ("question", theme::amber()),
-        NeedKind::Host => ("alert", theme::amber()),
-        NeedKind::Review => ("branch", theme::cyan()),
-        NeedKind::SignIn => ("key", theme::warning()),
+        NeedKind::Decision => ("question", theme::attention()),
+        NeedKind::Host => ("terminal", theme::attention()),
+        NeedKind::Review => ("branch", theme::attention()),
+        NeedKind::SignIn => ("key", theme::attention()),
         NeedKind::Blocked => ("ban", theme::danger()),
-        NeedKind::Build => ("boxes", theme::amber()),
-        NeedKind::Approval => ("lock", theme::cyan()),
-        NeedKind::Unsigned => ("commit", theme::text()),
-        NeedKind::Files => ("alert", theme::amber()),
-        NeedKind::Reply => ("comment", theme::cyan()),
+        NeedKind::Build => ("boxes", theme::attention()),
+        NeedKind::Approval => ("lock", theme::attention()),
+        NeedKind::Unsigned => ("commit", theme::attention()),
+        NeedKind::Files => ("file", theme::attention()),
+        NeedKind::Reply => ("comment", theme::attention()),
     }
 }
 
@@ -16391,6 +16389,27 @@ mod page_tests {
             shown = page_rows(shown, 0.0, max(shown.0).max(1.0), page, short);
         }
         assert_eq!(shown, (250, false));
+    }
+}
+
+#[cfg(test)]
+mod need_look_tests {
+    use crate::model::NeedKind;
+
+    /// Each kind of need has its own icon, and every one that waits for the person is in the
+    /// attention color; a blocked host stays red.
+    #[test]
+    fn every_need_kind_has_its_own_icon_and_one_color() {
+        use NeedKind::*;
+        let kinds = [Decision, Host, Review, SignIn, Blocked, Build, Approval, Unsigned, Files, Reply];
+        let mut glyphs: Vec<&str> = kinds.iter().map(|k| super::need_look(*k).0).collect();
+        glyphs.sort();
+        glyphs.dedup();
+        assert_eq!(glyphs.len(), kinds.len(), "two kinds share an icon");
+        for kind in kinds {
+            let want = if kind == Blocked { crate::theme::danger() } else { crate::theme::attention() };
+            assert_eq!(super::need_look(kind).1, want);
+        }
     }
 }
 
