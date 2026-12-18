@@ -774,9 +774,8 @@ pub struct Shell {
     queue_choices: HashMap<String, String>,
     task_drafts: Vec<TaskDraft>,
     draft_opened: std::time::Instant,
-    /// The open form asks "Discard this draft?" in its footer, with Keep editing focused.
+    /// The open form asks in a confirm card in its footer before its typed draft is discarded.
     pub discard_asking: bool,
-    pub keep_editing: gpui::FocusHandle,
     /// The button a confirm card focuses when it opens: Cancel on a card that destroys work.
     pub confirm_focus: gpui::FocusHandle,
     /// The buttons that open a confirm card: the Review header's, Push all, Fetch and rebase.
@@ -787,9 +786,10 @@ pub struct Shell {
     /// Escape left a field of the agent drawer or the console, and nothing took the keyboard
     /// since: the next Escape closes the drawer.
     drawer_escaped: bool,
-    /// The confirm card open in the last frame (merge, discard, push, sync, delete tasks), so each new one is focused once.
-    confirm_was_open: (bool, bool, bool, bool, bool),
-    /// The draft card whose × asks "Discard this draft?" in a menu under it.
+    /// The confirm card open in the last frame (merge, discard, push, sync, delete tasks, the
+    /// form's discard, a draft card's discard), so each new one is focused once.
+    confirm_was_open: (bool, bool, bool, bool, bool, bool, bool),
+    /// The draft card whose × asks in a confirm card under it.
     pub draft_asking: Option<usize>,
     pub create_inputs: Vec<gpui::Entity<crate::input::TextInput>>,
     /// The field in the open task's panel that adds a label.
@@ -1741,12 +1741,11 @@ impl Shell {
             task_drafts: Vec::new(),
             draft_opened: std::time::Instant::now(),
             discard_asking: false,
-            keep_editing: cx.focus_handle(),
             confirm_focus: cx.focus_handle(),
             confirm_opener: [cx.focus_handle(), cx.focus_handle(), cx.focus_handle()],
             confirm_return: None,
             drawer_escaped: false,
-            confirm_was_open: (false, false, false, false, false),
+            confirm_was_open: (false, false, false, false, false, false, false),
             draft_asking: None,
             create_inputs,
             run_target,
@@ -2189,6 +2188,7 @@ impl Shell {
         self.confirm_discard = false;
         self.confirm_push = None;
         self.confirm_delete.clear();
+        self.draft_asking = None;
         self.undo_ask = None;
         self.run_menu = None;
         self.auto_review_open = false;
@@ -11584,36 +11584,41 @@ impl Shell {
         cx.notify();
     }
 
-    /// A draft card's ×. A draft with anything typed asks first; the open form's card asks in
-    /// the form's footer, any other in a menu under the ×.
-    pub fn ask_discard_draft(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
+    /// A draft card's ×. A draft with anything typed asks first in the confirm card: the open
+    /// form's card in the form's footer, any other under its card.
+    pub fn ask_discard_draft(&mut self, at: usize, cx: &mut Context<Self>) {
         if self.creating && (self.editing_draft() == Some(at) || (self.editing_draft().is_none() && at == self.task_drafts.len())) {
-            return self.ask_discard_create(window, cx);
+            return self.ask_discard_create(cx);
         }
         if !self.task_drafts.get(at).is_some_and(TaskDraft::has_content) {
             return self.discard_draft(at, cx);
         }
+        self.run_menu = None;
         self.draft_asking = Some(at);
-        self.toggle_run_menu("draft-discard", "", cx);
-    }
-
-    /// The form's Discard draft. A form with anything typed asks first, an empty one goes at once.
-    pub fn ask_discard_create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.task_draft(cx).has_content() {
-            return self.discard_create(cx);
-        }
-        self.discard_asking = true;
-        window.focus(&self.keep_editing, cx);
         cx.notify();
     }
 
+    /// The form's Discard draft. A form with anything typed asks first, an empty one goes at once.
+    pub fn ask_discard_create(&mut self, cx: &mut Context<Self>) {
+        if !self.task_draft(cx).has_content() {
+            return self.discard_create(cx);
+        }
+        self.draft_asking = None;
+        self.discard_asking = true;
+        cx.notify();
+    }
+
+    /// Closes the discard question, in the form or under a draft's card, and keeps the draft.
     pub fn keep_draft(&mut self, cx: &mut Context<Self>) {
         self.discard_asking = false;
+        self.draft_asking = None;
         cx.notify();
     }
 
     /// Throws one unsaved task form away. The open form's own card closes the form.
     pub fn discard_draft(&mut self, at: usize, cx: &mut Context<Self>) {
+        // The question names one draft by its place, which this removal changes.
+        self.draft_asking = None;
         if self.creating && (self.editing_draft() == Some(at) || (self.editing_draft().is_none() && at == self.task_drafts.len())) {
             return self.discard_create(cx);
         }
@@ -12900,7 +12905,7 @@ impl Shell {
             self.lightbox_change(by, window, cx)
         } else if self.run_menu.is_some() {
             self.tab(by > 0, window, cx)
-        } else if self.sheet.is_none() && self.confirm_was_open == (false, false, false, false, false) {
+        } else if self.sheet.is_none() && self.confirm_was_open == (false, false, false, false, false, false, false) {
             let rail = self.rail_focus.is_focused(window);
             let steps: Vec<_> = self.steps.borrow().iter().filter(|(s, ..)| matches!(s, ListStep::Scope(..)) == rail).cloned().collect();
             let at = steps.iter().position(|(s, ..)| self.step_on(s));
@@ -13025,6 +13030,8 @@ impl Shell {
         } else if !self.confirm_delete.is_empty() {
             self.confirm_delete.clear();
             cx.notify();
+        } else if self.discard_asking || self.draft_asking.is_some() {
+            self.keep_draft(cx)
         } else if self.auto_review_open {
             self.auto_review_open = false;
             cx.notify();
@@ -14246,9 +14253,16 @@ impl Render for Shell {
             self.drawer_escaped = false;
         }
         // A confirm card takes the keyboard when it opens, so Tab is not needed to reach it.
-        let confirming =
-            (self.confirm_merge, self.confirm_discard, self.confirm_push.is_some(), self.confirm_sync, !self.confirm_delete.is_empty());
-        let closed = (false, false, false, false, false);
+        let confirming = (
+            self.confirm_merge,
+            self.confirm_discard,
+            self.confirm_push.is_some(),
+            self.confirm_sync,
+            !self.confirm_delete.is_empty(),
+            self.discard_asking,
+            self.draft_asking.is_some(),
+        );
+        let closed = (false, false, false, false, false, false, false);
         if confirming != self.confirm_was_open {
             if confirming != closed {
                 if self.confirm_was_open == closed {

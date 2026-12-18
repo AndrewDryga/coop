@@ -2179,8 +2179,8 @@ fn main() {
                             // The open form left unsaved: it becomes a draft's card.
                             ("hide", _) => shell.hide_create(cx),
                             // "discard-form": the form's Discard draft pressed; "discard-draft=<n>": a draft card's ×.
-                            ("discard-form", _) => shell.ask_discard_create(window, cx),
-                            ("discard-draft", n) => shell.ask_discard_draft(n.parse().unwrap_or(0), window, cx),
+                            ("discard-form", _) => shell.ask_discard_create(cx),
+                            ("discard-draft", n) => shell.ask_discard_draft(n.parse().unwrap_or(0), cx),
                             ("activity", how) => shell.open_activity(how == "hosts", false, cx),
                             ("lightbox", n) => {
                                 let shots = shell.docs.as_ref().map(|d| d.shots.clone()).unwrap_or_default();

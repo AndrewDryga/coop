@@ -36,7 +36,7 @@ and nothing (an 18-point tab × stopped a working agent). The owner's design dec
 
 **How to apply:** `make desktop-test` runs `confirm_questions_use_the_shared_card`, which fails
 when a view tints its own strip (`bg(alpha(theme::danger(), 0.08))` or the amber one); the
-self-test checks that the discard card and the delete task card focus Cancel, that Return there
+self-test checks that the discard card, the delete task card and a draft's discard card focus Cancel, that Return there
 keeps the task, and that a working agent's tab × needs a second press. Review catches a new action placed in the wrong tier.
 
 ## Changelog
@@ -50,3 +50,8 @@ keeps the task, and that a working agent's tab × needs a second press. Review c
 - 2026-12-18 — Delete task moved onto the card: a task's menus ask with its title, a selection of
   several picked tasks asks once with the count (new Delete row in the selection's menu). Kill a
   box stays a second press: it interrupts running work, so it is listed under tier 2.
+- 2026-12-18 — A typed draft moved onto the card: the New task form's Discard draft asks in its
+  footer and a draft card's × under that card, both naming the draft by its title or first
+  words, with Cancel focused; an empty draft still goes at once. Swept `gui/src/views` for other
+  hand-built "Discard ...?" questions: left are the file discard inside its menu and the
+  lightbox's "Discard this comment?" (a typed comment), left for a later task.
