@@ -846,7 +846,7 @@ pub fn menu_row(
             d.child(div().min_w_0().max_w(gpui::relative(0.46)).text_size(px(theme::TEXT_SM)).text_color(theme::muted()).clipped(note))
         })
         .child(div().flex_1())
-        .when(on, |d| d.child(icon("check", theme::ICON_SM, theme::amber())))
+        .when(on, |d| d.child(icon("check", theme::ICON_SM, theme::cyan())))
 }
 
 #[cfg(all(test, feature = "shots"))]

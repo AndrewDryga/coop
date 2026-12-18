@@ -11,7 +11,7 @@ pub(super) fn single_hunk(targets: &Selection) -> bool {
 pub(super) fn check(on: bool, partial: bool, enabled: bool) -> Div {
     let (edge, ink) = match (on, enabled) {
         (_, false) => (theme::ring(), theme::text_disabled()),
-        (true, true) => (theme::amber(), theme::on_accent()),
+        (true, true) => (theme::cyan(), theme::on_accent()),
         (false, true) => (theme::white(0.25), theme::on_accent()),
     };
     div()
@@ -24,7 +24,7 @@ pub(super) fn check(on: bool, partial: bool, enabled: bool) -> Div {
         .items_center()
         .justify_center()
         .when(on, |d| {
-            d.when(enabled, |d| d.bg(theme::amber()))
+            d.when(enabled, |d| d.bg(theme::cyan()))
                 .when(partial, |d| d.child(div().w(px(8.)).h(px(2.)).bg(ink)))
                 .when(!partial, |d| d.child(icon("check", 12., ink)))
         })

@@ -717,8 +717,8 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                                 .h(px((b - t) as f32 * scale))
                                 .rounded(px(3.))
                                 .border_2()
-                                .border_color(theme::amber())
-                                .bg(alpha(theme::amber(), 0.10)),
+                                .border_color(theme::attention())
+                                .bg(alpha(theme::attention(), 0.10)),
                         )
                     })
                     .child(
@@ -773,8 +773,8 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                                 .h(px((b - t) as f32 * scale))
                                 .rounded(px(3.))
                                 .border_2()
-                                .border_color(theme::amber())
-                                .bg(alpha(theme::amber(), 0.10)),
+                                .border_color(theme::attention())
+                                .bg(alpha(theme::attention(), 0.10)),
                         )
                     },
                 )

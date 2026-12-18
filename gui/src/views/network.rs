@@ -1243,7 +1243,7 @@ fn network_settings(mode: &str, services: bool, locked: Option<&'static str>, cx
                 .gap(px(6.))
                 .text_size(px(12.))
                 .text_color(if mode == "open" { theme::body() } else { theme::muted() })
-                .child(icon(symbol, 14., if mode == "open" { theme::amber() } else { theme::muted() }))
+                .child(icon(symbol, 14., if mode == "open" { theme::warning() } else { theme::muted() }))
                 .child(hint),
         )
         .child(

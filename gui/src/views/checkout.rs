@@ -915,7 +915,7 @@ fn file_list(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div {
                             "??" => ("New", theme::success()),
                             "A" | "AM" => ("Added", theme::success()),
                             "D" | "MD" => ("Deleted", theme::danger()),
-                            _ => ("Modified", theme::amber()),
+                            _ => ("Modified", theme::body()),
                         };
                         let ticket = r.snapshot.clone();
                         let preview = ticket.clone();

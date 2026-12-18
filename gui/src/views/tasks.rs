@@ -849,10 +849,10 @@ fn option_row(ix: usize, option: &str, recommended: bool, on: bool) -> gpui::Sta
                     .flex()
                     .items_center()
                     .rounded(px(9.))
-                    .bg(alpha(theme::amber(), 0.14))
+                    .bg(theme::tint_chip(theme::cyan()))
                     .text_size(px(11.))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(theme::amber())
+                    .text_color(theme::cyan())
                     .child("Recommended"),
             )
         })
@@ -1243,7 +1243,7 @@ fn followup_card(key: (usize, usize, usize), f: &FollowUp, uid: usize, cx: &mut 
 
 /// The color of the mark on an opened screenshot.
 fn opened_color() -> gpui::Hsla {
-    theme::amber()
+    theme::body()
 }
 
 /// The paths of a task's screenshots the person has opened.
@@ -1676,7 +1676,7 @@ fn draft_card(d: &DraftCard, labeled: bool, asking: bool, cx: &mut Context<Shell
                 .items_start()
                 .gap(px(7.))
                 .pr(px(18.))
-                .when(d.priority == "high", |d| d.child(div().mt(px(3.)).flex_none().child(icon("up", 13., theme::amber()))))
+                .when(d.priority == "high", |d| d.child(div().mt(px(3.)).flex_none().child(icon("up", 13., theme::text()))))
                 .when(d.priority == "low", |d| d.child(div().mt(px(3.)).flex_none().child(icon("down", 13., theme::muted()))))
                 .child(
                     div()
@@ -1944,7 +1944,7 @@ fn card(
                         .flex()
                         .items_start()
                         .gap(px(7.))
-                        .when(t.more.priority == "high", |d| d.child(div().mt(px(3.)).flex_none().child(icon("up", 13., theme::amber()))))
+                        .when(t.more.priority == "high", |d| d.child(div().mt(px(3.)).flex_none().child(icon("up", 13., theme::text()))))
                         .when(t.more.priority == "low", |d| d.child(div().mt(px(3.)).flex_none().child(icon("down", 13., theme::muted()))))
                         .child(
                             div()
@@ -2047,7 +2047,7 @@ fn card(
         // An agent is to describe it, and has not started or has stopped short of that.
         .when_some(investigating.filter(|mark| *mark != Investigating::Runs && !talk.as_ref().is_some_and(|th| th.unread())), |d, mark| {
             let (color, text, glyph) = match mark {
-                Investigating::Waits => (theme::cyan(), "Waiting to investigate", "clock"),
+                Investigating::Waits => (theme::muted(), "Waiting to investigate", "clock"),
                 _ => (theme::attention(), "Waiting for you", "comment"),
             };
             d.child(
@@ -2911,7 +2911,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                 columns.push(Column {
                     key: format!("p{i}"),
                     title: p.name.clone(),
-                    color: theme::amber(),
+                    color: theme::muted(),
                     count: lists.active[i],
                     tasks,
                     empty: "No open task",
@@ -4411,7 +4411,8 @@ fn delivery(shell: &Shell, w: &World, p: &Project, t: &Task, cx: &mut Context<Sh
         let color = match standing {
             "Ready to merge" => theme::success(),
             "Running" => theme::cyan(),
-            "Failed" | "Changed after review" => theme::amber(),
+            "Failed" => theme::danger(),
+            "Changed after review" => theme::warning(),
             _ => theme::body(),
         };
         let (project, name) = (p.name.clone(), f.name.clone());
@@ -4653,7 +4654,7 @@ pub fn run_pickers(shell: &Shell, w: &World, at: u8, dir: String, cx: &mut Conte
         .flex_none()
         .child(
             picker("pick-agent", on("agent"))
-                .child(if preset { icon("layers", 14., theme::amber()) } else { agent_icon(&target, RunKind::Run, 14., theme::text()) })
+                .child(if preset { icon("layers", 14., theme::text()) } else { agent_icon(&target, RunKind::Run, 14., theme::text()) })
                 .child(target.clone())
                 .child(chevron())
                 .on_click({
@@ -4712,7 +4713,7 @@ pub fn run_pickers(shell: &Shell, w: &World, at: u8, dir: String, cx: &mut Conte
                                     let usable = missing.is_empty();
                                     let row = menu_row(
                                         ("preset", i),
-                                        Some(icon("layers", 14., if usable { theme::amber() } else { theme::muted() }).into_any_element()),
+                                        Some(icon("layers", 14., if usable { theme::text() } else { theme::muted() }).into_any_element()),
                                         name.clone(),
                                         None,
                                         *name == target,
@@ -4777,7 +4778,7 @@ pub fn run_pickers(shell: &Shell, w: &World, at: u8, dir: String, cx: &mut Conte
         .child(
             picker("pick-options", on("options"))
                 .px(px(7.))
-                .child(icon("sliders", 14., if changed { theme::amber() } else { theme::body() }))
+                .child(icon("sliders", 14., if changed { theme::cyan() } else { theme::body() }))
                 .when(!on("options"), |d| d.tooltip(tip(if speed { "Account, speed and effort" } else { "Account and effort" })))
                 .on_click({
                     let dir = dir.clone();
@@ -5319,7 +5320,7 @@ pub fn queued(shell: &Shell, to: crate::queue::To, cx: &mut Context<Shell>) -> O
         let text = div().flex_1().min_w_0().text_size(px(13.)).line_height(px(19.)).text_color(theme::body());
         if open {
             return row
-                .child(div().mt(px(3.)).flex_none().child(icon("pencil", 13., theme::amber())))
+                .child(div().mt(px(3.)).flex_none().child(icon("pencil", 13., theme::body())))
                 .child(text.child("Editing queued message"))
                 .child(
                     action(("queued-cancel", key))
@@ -5839,14 +5840,14 @@ fn rich_view(
                                         .flex_col()
                                         .gap(px(2.))
                                         .border_l_2()
-                                        .border_color(alpha(theme::amber(), 0.6))
+                                        .border_color(theme::border_input())
                                         .child(
                                             div()
                                                 .flex()
                                                 .items_center()
                                                 .gap(px(8.))
                                                 .text_size(px(11.5))
-                                                .child(div().font_weight(FontWeight::MEDIUM).text_color(theme::amber()).child("You"))
+                                                .child(div().font_weight(FontWeight::MEDIUM).text_color(theme::text()).child("You"))
                                                 .child(div().text_color(theme::muted()).child("goes out with your next message"))
                                                 .child(
                                                     action(("note-reply-edit", uid))
@@ -6085,10 +6086,10 @@ fn rich_view(
                             ))
                         })
                         .when(live && !armed && !opens, |d| {
-                            d.border_color(alpha(theme::amber(), 0.45))
+                            d.border_color(theme::tint_border(theme::attention()))
                                 .text_color(theme::text())
-                                .hover(|s| s.bg(alpha(theme::amber(), 0.10)))
-                                .child(icon(glyph, 12., theme::amber()))
+                                .hover(|s| s.bg(theme::tint_chip(theme::attention())))
+                                .child(icon(glyph, 12., theme::attention()))
                         })
                         .when(live, |d| d.on_click(cx.listener(move |this, _, _, cx| this.take_offer(offer_key, &dir, &kind, &about, cx))))
                         .child(div().min_w_0().when(wraps, |d| d.line_height(px(18.))).clipped_when(!wraps, label));
@@ -6212,7 +6213,7 @@ fn rich_view(
                                         .hover(|s| s.bg(theme::white(0.05)))
                                         .when(on, |d| d.bg(theme::white(0.05)))
                                         .on_click(cx.listener(move |this, _, _, cx| this.pick_ask(ask_key, k, of, multi, cx)))
-                                        .child(box_of(on, theme::amber()))
+                                        .child(box_of(on, theme::cyan()))
                                         .child(div().flex_1().min_w_0().child(option.clone())),
                                 );
                             }
@@ -6831,7 +6832,7 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
     match state {
         State::Preparing | State::Starting => {
             let slow = secs >= 20.0;
-            let mut line = doing(if slow { theme::amber() } else { theme::cyan() }, thread.startup_label().into(), false);
+            let mut line = doing(if slow { theme::warning() } else { theme::cyan() }, thread.startup_label().into(), false);
             if slow {
                 let agent = thread.clone();
                 line =

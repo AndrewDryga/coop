@@ -4254,7 +4254,7 @@ impl Shell {
         let stalled = console.waiting_for_output(w, &text);
         let state = match text.exit {
             None if stalled => {
-                div().text_color(theme::amber()).text_size(px(12.)).child(format!("No output for {quiet}s · check the last step"))
+                div().text_color(theme::warning()).text_size(px(12.)).child(format!("No output for {quiet}s · check the last step"))
             }
             None if console.stops.is_some() && !at_work => {
                 div().flex_none().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::muted()).child(
@@ -6595,7 +6595,7 @@ impl Shell {
             .h(px(7.))
             .occlude()
             .cursor(gpui::CursorStyle::ResizeUpDown)
-            .when(self.dock_drag.is_some(), |d| d.bg(theme::alpha(theme::amber(), 0.5)))
+            .when(self.dock_drag.is_some(), |d| d.bg(theme::alpha(theme::cyan(), 0.5)))
             .hover(|s| s.bg(theme::white(0.14)))
             // A small handle at rest says the edge can be dragged.
             .child(div().absolute().top(px(2.)).left(gpui::relative(0.5)).ml(px(-16.)).w(px(32.)).h(px(3.)).rounded_full().bg(theme::white(0.18)))
@@ -13026,7 +13026,7 @@ impl Shell {
                 .map(|d| selected_row(d, on))
                 .when(!on, |d| d.hover(|s| s.bg(theme::white(0.035)).text_color(theme::body())))
                 .on_click(cx.listener(move |this, _, _, cx| this.go(page, cx)))
-                .child(icon(page.icon(), 16., if on { theme::amber() } else { theme::muted() }))
+                .child(icon(page.icon(), 16., if on { theme::text() } else { theme::muted() }))
                 .child(div().flex_1().child(page.title()))
                 .when(total > 0, |d| {
                     let gaps = parts.iter().filter(|p| p.0 > 0).count().saturating_sub(1) as f32;
@@ -13081,7 +13081,7 @@ impl Shell {
             interactive(row(all).id("scope-all"))
                 .h(px(30.))
                 .on_click(cx.listener(|this, _, _, cx| this.set_scope(None, None, cx)))
-                .child(icon("layers", 16., if all { theme::amber() } else { theme::muted() }))
+                .child(icon("layers", 16., if all { theme::text() } else { theme::muted() }))
                 .child(div().flex_1().min_w_0().text_color(if all { theme::text() } else { theme::body() }).clipped("All projects"))
                 .when(!w.runs.is_empty(), |d| {
                     d.child(num(format!("{} running", w.runs.len())).text_size(px(12.)).text_color(theme::muted()))
@@ -13388,16 +13388,16 @@ impl Shell {
                         .justify_center()
                         .gap(px(7.))
                         .rounded(px(9.))
-                        .bg(alpha(theme::amber(), 0.16))
+                        .bg(theme::fill_control())
                         .border_1()
-                        .border_color(alpha(theme::amber(), 0.55))
+                        .border_color(theme::border_control())
                         .text_size(px(13.))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme::amber())
-                        .hover(|s| s.bg(alpha(theme::amber(), 0.26)))
+                        .text_color(theme::text())
+                        .hover(|s| s.bg(theme::wash_control_hover()))
                         .tooltip(tip("Close the sample project and return to this Mac's own projects."))
                         .on_click(cx.listener(|this, _, window, cx| this.leave_demo(window, cx)))
-                        .child(icon("left", 13., theme::amber()))
+                        .child(icon("left", 13., theme::text()))
                         .child("Leave the demo"),
                 )
             })
@@ -13507,7 +13507,7 @@ impl Shell {
                             )
                             .when_some(checkout, |d, review| d.child(review.heading(cx)))
                             .when(self.mode == Mode::Demo, |d| {
-                                d.child(header_text(div(), SANS, 12., FontWeight::NORMAL, cx).ml(px(8.)).text_color(theme::amber()).child("Simulated"))
+                                d.child(header_text(div(), SANS, 12., FontWeight::NORMAL, cx).ml(px(8.)).text_color(theme::muted()).child("Simulated"))
                             }),
                     )
                     // Review is the page with a list beside what is open; this hides the list. It
@@ -15283,7 +15283,7 @@ impl Shell {
     pub fn spinner(&self, size: f32) -> Svg {
         use gpui::{TimedTransformation, Transformation};
 
-        icon("spinner", size, theme::amber()).when(self.focused, |ring| {
+        icon("spinner", size, theme::working()).when(self.focused, |ring| {
             ring.with_timed_transformation(
                 TimedTransformation::rotation(Duration::from_millis(1100), Transformation::default()).with_max_fps(60.),
             )
@@ -16111,7 +16111,7 @@ impl Scroll {
                     .child(step("log-prev", "chevron-up", "A page up", !at_top, -1, cx))
                     .child(step("log-next", "chevron-down", "A page down", !at_end, 1, cx))
                     .child(step("log-end", "chevrons-down", newest, !at_end || fresh > 0, 2, cx).when(fresh > 0, |d| {
-                        d.child(div().absolute().top(px(3.)).right(px(3.)).size(px(6.)).rounded_full().bg(theme::amber()))
+                        d.child(div().absolute().top(px(3.)).right(px(3.)).size(px(6.)).rounded_full().bg(theme::working()))
                     })),
             ),
         )

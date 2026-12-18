@@ -173,7 +173,7 @@ fn row(cols: Columns, shell: &Shell, w: &World, b: &BoxStat, place: Place, cx: &
     let top = matches!(place, Place::Alone | Place::Total(_) | Place::SubTotal(_)) && !b.is_service() && !b.internal;
     let armed = top && shell.delete_waits(&format!("box:{}", b.container));
     let busy = b.cpu > 150.0;
-    let hue = if busy { theme::amber() } else { theme::success() };
+    let hue = if busy { theme::warning() } else { theme::success() };
     let mem_frac = if b.mem_limit > 0 { b.mem as f32 / b.mem_limit as f32 } else { 0.0 };
     let figure = |value: String| if b.stats_missing { "—".to_string() } else { value };
     let rate = |v: f32| {
@@ -376,7 +376,7 @@ fn row(cols: Columns, shell: &Shell, w: &World, b: &BoxStat, place: Place, cx: &
                 .gap(px(10.))
                 .child(div().w(px(cols.graph)).h(px(22.)).child(charts::sparkline(b.cpu_hist.tail(ROW_SPARK), hue).size_full()))
                 .child(num(figure(format!("{:.0}%", b.cpu))).flex_1().text_align(gpui::TextAlign::Right).text_color(if busy {
-                    theme::amber()
+                    theme::warning()
                 } else {
                     theme::body()
                 })),

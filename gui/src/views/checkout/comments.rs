@@ -350,10 +350,10 @@ fn card(r: &Review, ix: usize, note: &Note, cx: &mut Context<Shell>) -> Div {
         )
         .child(review::comment_link(("remove-note", ix), "Remove", theme::muted()).on_click(cx.listener(move |this, _, _, cx| remove(this, ix, cx))))
     });
-    let parts = vec![status("Not sent yet", theme::amber()).into_any_element(), review::comment_fact(location.to_owned()).into_any_element()];
+    let parts = vec![status("Not sent yet", theme::attention()).into_any_element(), review::comment_fact(location.to_owned()).into_any_element()];
     review::comment_band(
-        review::comment_card(theme::alpha(theme::amber(), if current { 0.8 } else { 0.4 }))
-            .child(review::comment_header("comment", theme::amber(), parts, actions))
+        review::comment_card(theme::alpha(theme::attention(), if current { 0.8 } else { 0.4 }))
+            .child(review::comment_header("comment", theme::attention(), parts, actions))
             .child(
                 action_if(("checkout-comment", ix), available)
                     .child(review::comment_text(note.text.clone(), false))
@@ -376,9 +376,9 @@ fn editor(r: &Review, q: &Quote, cx: &mut Context<Shell>) -> Div {
                 .flex()
                 .items_center()
                 .gap(px(8.))
-                .child(icon("comment", 14., theme::amber()))
+                .child(icon("comment", 14., theme::attention()))
                 .child(review::comment_fact(q.location.clone()))
-                .when(earlier, |d| d.child(div().text_size(px(11.5)).text_color(theme::amber()).child("Earlier diff"))),
+                .when(earlier, |d| d.child(div().text_size(px(11.5)).text_color(theme::attention()).child("Earlier diff"))),
         )
         .when(earlier, |d| {
             d.child(
@@ -527,9 +527,9 @@ pub(super) fn toolbar(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div
                 .items_center()
                 .gap(px(6.))
                 .px(px(5.))
-                .text_color(theme::amber())
+                .text_color(theme::attention())
                 .font_features(theme::tnum())
-                .child(icon("comment", 14., theme::amber()))
+                .child(icon("comment", 14., theme::attention()))
                 // Keep both arrows in place when the first jump reveals the position.
                 .child(div().min_w(px(14. + 16. * order.len().to_string().len() as f32)).child(counter)),
         );

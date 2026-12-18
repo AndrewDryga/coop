@@ -9,7 +9,7 @@ use crate::ui::*;
 fn step_of(step: &str) -> (usize, gpui::Hsla, &'static str) {
     match step {
         "work" => (1, theme::text(), "the agent is making the change"),
-        "gate" => (2, theme::amber(), "the project's checks are running"),
+        "gate" => (2, theme::working(), "the project's checks are running"),
         "review" => (3, theme::cyan(), "a reviewer is reading the diff"),
         _ => (0, theme::text(), ""),
     }
@@ -531,7 +531,7 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
                 "Shipped today",
                 today.to_string(),
                 format!("{total} in the last {} days", shipped.len()),
-                charts::bars(shipped, theme::white(0.16), theme::amber()).size_full(),
+                charts::bars(shipped, theme::white(0.16), theme::success()).size_full(),
             ),
             cx,
         ))

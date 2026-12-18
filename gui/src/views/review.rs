@@ -654,7 +654,7 @@ pub(super) fn diff_row(
                         }
                     })
                 })
-                .bg(if marked { alpha(theme::amber(), 0.16) } else { bg })
+                .bg(if marked { alpha(theme::attention(), 0.12) } else { bg })
                 .when(local && matches!(kind, RowKind::Add | RowKind::Del), |d| {
                     let tint = if kind == RowKind::Add { theme::success() } else { theme::danger() };
                     let stripe = if staged { theme::cyan() } else { alpha(tint, 0.65) };
@@ -698,7 +698,7 @@ pub(super) fn diff_row(
                             }),
                         )
                 })
-                .when(marked, |d| d.child(div().absolute().left(px(if staged { 3. } else { 0. })).top_0().bottom_0().w(px(2.)).bg(theme::amber())))
+                .when(marked, |d| d.child(div().absolute().left(px(if staged { 3. } else { 0. })).top_0().bottom_0().w(px(2.)).bg(theme::attention())))
                 .when(can_comment, |d| {
                     d.cursor_pointer()
                         // The keyboard's line: Return comments on it.
@@ -958,7 +958,7 @@ fn note_row(shell: &Shell, ix: usize, c: &Comment, cx: &mut Context<Shell>) -> A
             Some(TaskState::Done) => ("Its task is done".to_string(), theme::success()),
             _ => ("Filed as a task, waiting in the queue".to_string(), theme::muted()),
         },
-        ThreadState::Draft => ("Not sent yet".to_string(), theme::amber()),
+        ThreadState::Draft => ("Not sent yet".to_string(), theme::attention()),
         ThreadState::Waiting if working => ("The agent is working on it".to_string(), theme::working()),
         ThreadState::Waiting => ("Sent, not answered yet".to_string(), theme::muted()),
         ThreadState::Fixed => (
@@ -968,7 +968,7 @@ fn note_row(shell: &Shell, ix: usize, c: &Comment, cx: &mut Context<Shell>) -> A
         ThreadState::Disagrees => ("The agent disagrees".to_string(), theme::warning()),
         ThreadState::Asks if c.noted && c.replies.is_empty() => ("A note from the agent".to_string(), theme::cyan()),
         ThreadState::Asks => ("Needs your answer".to_string(), theme::cyan()),
-        ThreadState::Replying => ("Reply not sent yet".to_string(), theme::amber()),
+        ThreadState::Replying => ("Reply not sent yet".to_string(), theme::attention()),
         ThreadState::Answered => ("The agent answered".to_string(), theme::cyan()),
         ThreadState::Suggested => ("Found by the agent's review".to_string(), theme::cyan()),
         ThreadState::Resolved => ("Resolved".to_string(), theme::muted()),
@@ -1048,7 +1048,7 @@ fn note_row(shell: &Shell, ix: usize, c: &Comment, cx: &mut Context<Shell>) -> A
                 .when(!closed, |d| {
                     d.children(c.replies.iter().enumerate().map(|(ri, r)| {
                         let (who, color) = match (r.mine, r.kind) {
-                            (true, _) => ("You", theme::amber()),
+                            (true, _) => ("You", theme::text()),
                             (false, ReplyKind::Fixed) => ("Agent · fixed", theme::success()),
                             (false, ReplyKind::Disagrees) => ("Agent · disagrees", theme::warning()),
                             (false, ReplyKind::Asks) => ("Agent · asks", theme::cyan()),
@@ -1638,13 +1638,13 @@ fn review_bar(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                     .items_center()
                     .gap(px(6.))
                     .rounded(px(6.))
-                    .bg(alpha(theme::amber(), 0.10))
-                    .hover(|s| s.bg(alpha(theme::amber(), 0.18)))
+                    .bg(theme::tint_bg(theme::attention()))
+                    .hover(|s| s.bg(theme::tint_chip(theme::attention())))
                     .text_size(px(12.))
                     .font_weight(FontWeight::MEDIUM)
-                    .text_color(theme::amber())
+                    .text_color(theme::attention())
                     .tooltip(tip("Comments that still wait for the agent or for you. Goes to the next one."))
-                    .child(icon("comment", 12., theme::amber()))
+                    .child(icon("comment", 12., theme::attention()))
                     .child(format!("{} open", open.len()))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         // The one after the row last gone to, and the first again after the last.
@@ -3402,9 +3402,9 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                     .items_center()
                     .gap(px(12.))
                     .rounded(px(10.))
-                    .bg(alpha(theme::amber(), 0.08))
+                    .bg(theme::tint_bg(theme::attention()))
                     .border_1()
-                    .border_color(alpha(theme::amber(), 0.4))
+                    .border_color(theme::tint_border(theme::attention()))
                     .child(
                         div()
                             .flex_1()
@@ -3559,7 +3559,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
             (Tab::Summary, "Summary", None, Mark::None),
             (Tab::Commits, "Commits", Some(commits), Mark::None),
             (Tab::Checks, "Checks", None, check_mark),
-            (Tab::Files, "Files changed", Some(files as usize), if show_local { Mark::Dot(theme::amber(), "Uncommitted edits in the fork") } else { Mark::None }),
+            (Tab::Files, "Files changed", Some(files as usize), if show_local { Mark::Dot(theme::warning(), "Uncommitted edits in the fork") } else { Mark::None }),
             (Tab::Activity, "Conversation", None, if thread.as_ref().is_some_and(|t| t.busy()) { Mark::Busy("The agent is working") } else { Mark::None }),
             (Tab::Output, "Loop output", None, if shell.fork_loop_runs(&project.name, f) { Mark::Busy("The loop is running") } else { Mark::None }),
         ],
@@ -5111,8 +5111,8 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
                                 .gap(px(8.))
                                 .child(if let Some(pr) = published.filter(|_| standing == "Ready to merge") {
                                     match pr.state {
-                                        PrState::Open if pr.diverged => status("Branches differ", theme::amber()),
-                                        PrState::Open if pr.count > 0 => status("PR updated", theme::amber()),
+                                        PrState::Open if pr.diverged => status("Branches differ", theme::warning()),
+                                        PrState::Open if pr.count > 0 => status("PR updated", theme::attention()),
                                         _ => pr.state.badge(Some(pr.link.number())),
                                     }
                                 } else if standing == "Ready to merge"

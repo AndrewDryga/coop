@@ -474,7 +474,7 @@ pub(crate) fn panel(shell: &Shell, cx: &mut Context<Shell>) -> Option<gpui::AnyE
     let summary = &panel.checks;
     let target = summary.pr.map_or_else(|| summary.sha.chars().take(8).collect::<String>(), |n| format!("PR #{n}"));
     let ready = panel.loading.is_none();
-    let ask = ButtonSize::SMALL.icon(icon("sparkles", theme::ICON_SM, theme::amber()));
+    let ask = ButtonSize::SMALL.icon(icon("sparkles", theme::ICON_SM, theme::text()));
     let ask = if ready {
         ask.ghost("ask-about-checks", "Ask Super Agent", false)
             .tooltip(tip("Send these checks to the project Super Agent"))

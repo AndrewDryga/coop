@@ -672,7 +672,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
         .gap_y(px(4.))
         .child(figure(if per_day >= 10.0 { format!("{per_day:.0}") } else { format!("{per_day:.1}") }, "finished a day", "Tasks closed by a commit in the time the chart shows, per day.", theme::text()))
         .when_some(took.get(took.len() / 2).copied(), |d, days| d.child(figure(fmt_dur((days * 86_400.0) as u64), "start to done", "The typical time from an agent's first stage on a task to its last, for the tasks finished in view.", theme::text())))
-        .when(open_time > 0.0, |d| d.child(figure(format!("{:.0}%", waited / open_time * 100.0), "waiting for you", "Of the time the open tasks in view have existed, the share spent waiting for your answer.", if waited / open_time > 0.25 { theme::amber() } else { theme::text() })))
+        .when(open_time > 0.0, |d| d.child(figure(format!("{:.0}%", waited / open_time * 100.0), "waiting for you", "Of the time the open tasks in view have existed, the share spent waiting for your answer.", if waited / open_time > 0.25 { theme::attention() } else { theme::text() })))
         .when(recorded > 0, |d| d.child(figure(format!("{sent_back} of {recorded}"), "sent back by review", "Finished tasks in view whose final review sent the work back at least once.", theme::text())))
         .when(recorded > 0 && spent > 0.0, |d| d.child(figure(format!("${:.2}", spent / recorded as f32), "a task", "What the agents' stages cost per finished task in view.", theme::text())))
         .when_some(queue_end, |d, end| d.child(figure(clock(end, now), "queue empties", "When the last queued task is expected to end, from how long finished tasks took. Tasks that wait for you are not counted.", theme::cyan())));
@@ -719,7 +719,9 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
         }
         let picked = selected.as_ref().is_some_and(|(project, id)| *project == it.p.name && (*id == it.t.id || id == on));
         let color = match (other.3, it.kind) {
-            (Kind::Blocked, _) | (_, Kind::Plan { held: true, .. }) => alpha(theme::attention(), if picked { 1.0 } else { 0.75 }),
+            (Kind::Blocked, _) => alpha(theme::attention(), if picked { 1.0 } else { 0.75 }),
+            // Held back by another task: it waits, but not for the person.
+            (_, Kind::Plan { held: true, .. }) => alpha(theme::muted(), if picked { 1.0 } else { 0.7 }),
             _ => alpha(theme::cyan(), if picked { 1.0 } else { 0.7 }),
         };
         joins.push(charts::Join {
@@ -921,7 +923,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
             .items_center()
             .gap(px(8.))
             .px(px(4.))
-            .child(div().size(px(7.)).rounded(px(4.)).bg(theme::amber()))
+            .child(div().size(px(7.)).rounded(px(4.)).bg(theme::muted()))
             .child(div().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(p.name.clone()))
             .child(div().text_size(px(12.)).text_color(theme::muted()).child(format!("{open} open")))
             .when(live > 0, |d| d.child(div().text_size(px(12.)).text_color(theme::working()).child(format!("{live} running"))))
@@ -1056,7 +1058,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
             let stuck = t.stuck(working);
             let done = it.kind == Kind::Done;
             let held = matches!(it.kind, Kind::Plan { held: true, .. });
-            let color = if stuck.is_some() || held { theme::attention() } else { state_color(t.state) };
+            let color = if stuck.is_some() { theme::attention() } else if held { theme::muted() } else { state_color(t.state) };
             let (left, right) = (x(it.begin).clamp(-12., width + 12.), x(it.end).clamp(-12., width + 12.));
             let cut = x(it.begin) < 0.0;
             let on = selected.as_ref().is_some_and(|(project, id)| *project == p.name && *id == t.id);
@@ -1078,8 +1080,8 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                         .child(icon("terminal", 12., theme::attention()))
                         .child(div().min_w_0().clipped("Needs a host session")),
                     Kind::Plan { held: true, .. } => line
-                        .text_color(theme::attention())
-                        .child(icon("ban", 12., theme::attention()))
+                        .text_color(theme::muted())
+                        .child(icon("clock", 12., theme::muted()))
                         .child(div().min_w_0().max_w(px(220.)).clipped(super::tasks::waits_line(p, t).unwrap_or_else(|| "Waits for another task".into()))),
                     Kind::Plan { order, led, .. } => {
                         let days = (now - it.filed).floor() as i64;
@@ -1296,7 +1298,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                                     .left(px(a))
                                     .w(px((b - a).max(4.)))
                                     .rounded(px(4.))
-                                    .bg(alpha(theme::amber(), 0.55))
+                                    .bg(alpha(theme::attention(), 0.55))
                                     .tooltip(lines_tip(
                                         std::iter::once(says).chain(span_says.iter().skip(2).cloned()).collect(),
                                         shell.span_card.clone(),
@@ -1329,7 +1331,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                                     shell.span_card.clone(),
                                 ))
                                 // A review that sent the work back ends in a mark of its own.
-                                .when(s.sent_back, |d| d.child(div().absolute().top(px(-3.)).right(px(-4.)).size(px(8.)).rounded(px(2.)).bg(theme::amber()).border_1().border_color(theme::rail())))
+                                .when(s.sent_back, |d| d.child(div().absolute().top(px(-3.)).right(px(-4.)).size(px(8.)).rounded(px(2.)).bg(theme::warning()).border_1().border_color(theme::rail())))
                         }))
                         // Each commit of the task: a filled mark when it reached main, and a ring when it was
                         // written, drawn when it is apart from the filled mark or off main. The line between
