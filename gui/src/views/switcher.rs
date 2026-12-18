@@ -9,7 +9,7 @@ use gpui::{AnyElement, Context, Focusable, FontWeight, IntoElement, Window, div,
 use crate::controls::{menu_row, search_field};
 use crate::model::*;
 use crate::theme;
-use crate::ui::{Console, RAIL, Scrolled, Shell, agent_icon, icon};
+use crate::ui::{Console, RAIL, Shell, agent_icon, icon};
 
 type Matches = (Vec<usize>, usize);
 
@@ -239,11 +239,10 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
         .max_h(px(460.))
         .child(search_field("menu-filter-clear", &shell.menu_filter, cx).mb(px(theme::SPACE_4)))
         .when(shown.is_empty(), |d| d.child(line("Nothing matches".into())));
-    // The rows scroll under the filter field, which stays in view.
+    // The rows scroll under the filter field, which stays in view, and keep clear of the bar's strip.
     let list = div()
         .id("switch-rows")
         .min_h_0()
-        .overflow_y_scroll()
         .flex()
         .flex_col()
         .children(shown.iter().enumerate().map(|(n, &i)| {
@@ -262,8 +261,8 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
         }))
         .when(total > shown.len(), |d| {
             d.child(line(format!("{} more. Type to narrow the list.", total - shown.len())).font_weight(FontWeight::MEDIUM))
-        })
-        .scrolled(&scroll);
+        });
+    let list = crate::views::tasks::menu_scrolled_with(list, &scroll);
     let card = card.child(list);
     div().absolute().top(px(64.)).left(px(RAIL)).right_0().flex().justify_center().child(card).into_any_element()
 }

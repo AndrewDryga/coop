@@ -5568,6 +5568,49 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     key(cx, "escape");
     send(cx, vec![]);
     check("Down through the switcher scrolls the focused row into view", scrolled.0 == Some(19) && scrolled.1 < 0.0);
+    // A press on the switcher's scrollbar, beside its thumb or on it and dragged, scrolls the
+    // rows and opens none: the rows keep clear of the bar's strip.
+    key(cx, "cmd-k");
+    send(cx, vec![]);
+    let rows = window.update(cx, |s, _, _| s.scroll("switch-rows").handle).ok();
+    // From the first row, so the thumb is at the top of its strip.
+    if let Some(h) = &rows {
+        h.set_offset(point(px(0.), px(0.)));
+    }
+    send(cx, vec![]);
+    let (bounds, long) = rows.as_ref().map_or((gpui::Bounds::default(), false), |h| (h.bounds(), h.max_offset().y > px(0.)));
+    let before = window.update(cx, |s, _, _| (s.page, s.task.clone(), s.landing.clone())).ok();
+    let lane = bounds.right() - px(4.);
+    let modifiers = Modifiers::default();
+    let press = |cx: &mut gpui::AsyncApp, from: gpui::Point<gpui::Pixels>, to: gpui::Point<gpui::Pixels>| {
+        send(
+            cx,
+            vec![
+                PlatformInput::MouseMove(MouseMoveEvent { position: from, pressed_button: None, modifiers }),
+                PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position: from, modifiers, click_count: 1, first_mouse: false }),
+                PlatformInput::MouseMove(MouseMoveEvent { position: to, pressed_button: Some(MouseButton::Left), modifiers }),
+                PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position: to, modifiers, click_count: 1 }),
+            ],
+        );
+    };
+    let beside = point(lane, bounds.bottom() - px(12.));
+    press(cx, beside, beside);
+    press(cx, point(lane, bounds.top() + px(12.)), point(lane, bounds.top() + px(60.)));
+    let kept = window
+        .update(cx, |s, _, _| {
+            let same = before.as_ref() == Some(&(s.page, s.task.clone(), s.landing.clone()));
+            (s.run_menu == Some(views::switcher::MENU), same, f32::from(s.scroll("switch-rows").handle.offset().y))
+        })
+        .ok();
+    key(cx, "escape");
+    send(cx, vec![]);
+    check(
+        "a press or drag on the switcher's scrollbar scrolls its rows and opens none",
+        long && kept.is_some_and(|(open, same, at)| open && same && at < 0.0),
+    );
+    if !kept.is_some_and(|(open, same, _)| open && same) {
+        println!("     switcher open and on the same page after the presses: {kept:?}");
+    }
     // The switcher's empty field says where it goes; a menu that shares the field still says "Filter".
     let placeholder = |cx: &mut gpui::AsyncApp| window.update(cx, |s, _, cx| s.menu_filter.read(cx).placeholder().to_string()).unwrap_or_default();
     key(cx, "cmd-k");

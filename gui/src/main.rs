@@ -2397,10 +2397,10 @@ fn main() {
                 }
                 // "key=<name>" presses one key and lets it go, as a hand does: "tab", "shift-tab",
                 // "escape", "enter", "up", "down", "settings" (Command-comma: a comma would end the step),
-                // or a shortcut for a daily action: "cmd-n", "cmd-shift-n", "cmd-f", "cmd-r", "cmd-w", "cmd-/",
+                // or a shortcut for a daily action: "cmd-n", "cmd-shift-n", "cmd-f", "cmd-k", "cmd-r", "cmd-w", "cmd-/",
                 // "cmd-enter". Tab lights the focus ring for a picture.
                 if mode == Mode::Demo && kind == "key" {
-                    let keys = ["tab", "shift-tab", "escape", "enter", "up", "down", "settings", "cmd-n", "cmd-shift-n", "cmd-f", "cmd-r", "cmd-w", "cmd-/", "cmd-enter"];
+                    let keys = ["tab", "shift-tab", "escape", "enter", "up", "down", "settings", "cmd-n", "cmd-shift-n", "cmd-f", "cmd-k", "cmd-r", "cmd-w", "cmd-/", "cmd-enter"];
                     let Some(name) = keys.into_iter().find(|k| *k == at) else { continue };
                     let Ok(keystroke) = gpui::Keystroke::parse(if name == "settings" { "cmd-," } else { name }) else { continue };
                     let _ = cx.update_window(any, |_, window, cx| {

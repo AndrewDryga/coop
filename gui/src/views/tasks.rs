@@ -4629,7 +4629,12 @@ fn menu_scroll(key: &'static str) -> Scroll {
 /// fits looks as it did. Whether the rows overflow is read from the frame before; when that
 /// changes, one more frame is drawn.
 fn menu_scrolled(area: gpui::Stateful<Div>, key: &'static str) -> gpui::Stateful<Div> {
-    let scroll = menu_scroll(key);
+    menu_scrolled_with(area, &menu_scroll(key))
+}
+
+/// `menu_scrolled` for rows whose owner keeps their scroll place, such as the switcher's, which
+/// scrolls the row Up or Down reached into view.
+pub fn menu_scrolled_with(area: gpui::Stateful<Div>, scroll: &Scroll) -> gpui::Stateful<Div> {
     let long = scroll.handle.max_offset().y > px(0.);
     let handle = scroll.handle.clone();
     let check = move |_: gpui::Bounds<gpui::Pixels>, window: &mut Window, _: &mut gpui::App| {
@@ -4640,7 +4645,7 @@ fn menu_scrolled(area: gpui::Stateful<Div>, key: &'static str) -> gpui::Stateful
     area.overflow_y_scroll()
         .when(long, |d| d.pr(px(theme::SPACE_12)))
         .child(gpui::canvas(check, |_, _, _, _| {}).absolute().size_0())
-        .scrolled(&scroll)
+        .scrolled(scroll)
 }
 
 /// How far a menu's rows are scrolled down, for the self-test.

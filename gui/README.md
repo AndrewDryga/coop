@@ -1362,7 +1362,7 @@ The pointer and key steps in `COOP_GUI_TASKS` run in their order, in window poin
 `wheel=<x>x<y>x<dy>` (or `wheel=<x>x<y>x<dy>x<dx>`, which also turns it sideways), `file-over=<x>x<y>` (a file from Finder held
 there and not let go, as the system reports a real drag, so the area that would take it lights), `type=<text>` and `key=<name>`. `key=` presses and releases one key:
 `tab`, `shift-tab`, `escape`, `enter`, `up`, `down` or `settings` (presses Command-comma, which opens Settings), or a
-daily shortcut: `cmd-n`, `cmd-shift-n`, `cmd-f`, `cmd-r`, `cmd-w`, `cmd-/` or `cmd-enter`. After `settings`, `updates=off`, `checks` or `on`
+daily shortcut: `cmd-n`, `cmd-shift-n`, `cmd-f`, `cmd-k` (opens the switcher), `cmd-r`, `cmd-w`, `cmd-/` or `cmd-enter`. After `settings`, `updates=off`, `checks` or `on`
 stands in for the updater the demo lacks, so the sheet shows its update options in that state. A `key=tab` after a click shows that
 control's focus ring in the shot.
 `COOP_GUI_DO=settings` opens the Settings sheet; `settings:configuration` or `settings:reader`
