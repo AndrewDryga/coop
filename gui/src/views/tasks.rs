@@ -799,7 +799,7 @@ fn decision_label(text: &'static str) -> Div {
 }
 
 /// One option of a decision as a row to press: its letter, its text, and a mark on the one the
-/// recommendation names. Lit while the answer field holds exactly its text.
+/// recommendation names. Lit with a check while it is the chosen answer.
 fn option_row(ix: usize, option: &str, recommended: bool, on: bool) -> gpui::Stateful<Div> {
     let (letter, text) = match crate::model::option_letter(option) {
         Some((letter, text)) => (Some(letter.to_string()), text.to_string()),
@@ -830,6 +830,8 @@ fn option_row(ix: usize, option: &str, recommended: bool, on: bool) -> gpui::Sta
         .when(recommended, |d| {
             d.child(chip_sized(PillSize::Small, theme::cyan()).mt(px(theme::SPACE_1)).child("Recommended"))
         })
+        // Chosen is said by a mark as well as by the row's look.
+        .when(on, |d| d.child(div().mt(px(theme::SPACE_2)).flex_none().child(icon("check", theme::ICON_MD, theme::text()))))
 }
 
 fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Window, cx: &mut Context<Shell>) -> Div {
@@ -865,15 +867,15 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
     // switched it to writing to the task's agent.
     let question_open = question_ready && t.state == TaskState::Blocked;
     let answering = question_open && !shell.asking_agent;
+    let chosen = shell.chosen_option().map(str::to_string);
     if answering {
-        let named = asking.map(|q| q.question.trim().to_string()).unwrap_or_else(|| {
-            decision_text.lines().map(|l| l.trim().trim_start_matches('#').trim().trim_matches('*').trim()).find(|l| !l.is_empty()).unwrap_or_default().to_string()
-        });
-        let named = match named.char_indices().nth(90) {
-            Some((at, _)) => format!("{}…", named[..at].trim_end()),
-            None => named,
+        // The app's own words: nothing read from the task's files goes in a placeholder.
+        let says = match (&chosen, offered.options.is_empty()) {
+            (Some(_), _) => "Add words to your choice, or send it as it is",
+            (None, true) => "Type your answer",
+            (None, false) => "Type your answer, or choose an option above",
         };
-        shell.answer_input.update(cx, |i, _| i.set_placeholder(&format!("Your answer to: {named}")));
+        shell.answer_input.update(cx, |i, _| i.set_placeholder(says));
     }
     if !waiting && shell.want_focus.take() && answering {
         window.focus(&answer_focus, cx);
@@ -1026,9 +1028,9 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                                                 let marked = !offered.recommended.is_empty()
                                                     && crate::model::option_letter(option).is_some_and(|(l, _)| l == offered.recommended);
                                                 let pick = option.clone();
-                                                // It fills the field and does not send: a mis-press is read before it goes.
-                                                option_row(i, option, marked, typed == option.trim())
-                                                    .on_click(cx.listener(move |this, _, window, cx| this.use_as_answer(&pick, window, cx)))
+                                                // It chooses and does not send: a mis-press is seen before it goes.
+                                                option_row(i, option, marked, chosen.as_deref() == Some(option.trim()))
+                                                    .on_click(cx.listener(move |this, _, window, cx| this.choose_option(&pick, window, cx)))
                                             }),
                                         ))
                                     })
@@ -1038,12 +1040,20 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                                         d.child(decision_label("Recommendation"))
                                             .child(div().mt(px(theme::SPACE_4)).text_color(theme::body()).line_height(relative(1.6)).child(said))
                                     })
-                                    // It fills the answer box at the panel's foot.
+                                    // It chooses the option the recommendation names; with none named, it
+                                    // fills the answer field with the recommendation.
                                     .when(!recommendation.is_empty(), |d| {
-                                        let pick = recommendation.clone();
-                                        let on = typed == recommendation;
+                                        let named = offered.options.iter().find(|o| {
+                                            !offered.recommended.is_empty()
+                                                && crate::model::option_letter(o).is_some_and(|(l, _)| l == offered.recommended)
+                                        });
+                                        let on = match named {
+                                            Some(o) => chosen.as_deref() == Some(o.trim()),
+                                            None => typed == recommendation,
+                                        };
+                                        let (pick, choose) = (named.cloned().unwrap_or_else(|| recommendation.clone()), named.is_some());
                                         let press = cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
-                                            this.use_as_answer(&pick, window, cx)
+                                            if choose { this.choose_option(&pick, window, cx) } else { this.use_as_answer(&pick, window, cx) }
                                         });
                                         let chip = toggle_chip("use-recommendation", "Use recommendation", None, on, theme::cyan());
                                         d.child(div().mt(px(theme::SPACE_12)).flex().child(chip.on_click(press)))
@@ -1138,47 +1148,58 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                     d.relative().child(gpui::canvas(move |bounds, _, _| top.set(f32::from(bounds.top())), |_, _, _, _| {}).absolute().top_0().size(px(1.)))
                 })
                 .when(shell.confirm_delete.iter().any(|(p, id, _)| *p == project.name && *id == t.id), |d| d.child(delete_card(shell, cx)))
-                // Who works on the task and who answers, with the button that starts the work.
-                .child({
-                    let meter = thread.as_ref().and_then(|th| shell.context_meter("context-task", th, cx));
-                    let stop = thread.as_ref().filter(|th| th.state() == crate::acp::State::Waiting).map(|_| {
-                        agent_stop("agent-end", "Stops this task's agent. It stops by itself after ten quiet minutes.")
-                            .on_click(cx.listener(|this, _, _, cx| this.end_thread(cx)))
-                    });
-                    let says = "The agent that answers in this conversation, and the one Run starts.";
-                    agent_row(shell, w, 0, project.path.clone(), says, meter, stop, cx)
-                        .child(div().flex_1())
-                        .children(run_bar(shell, w, project, t, cx))
+                // Who works on the task and who answers, with the button that starts the work. While
+                // the person answers a question, no agent control stands in the answer area.
+                .when(!answering, |d| {
+                    d.child({
+                        let meter = thread.as_ref().and_then(|th| shell.context_meter("context-task", th, cx));
+                        let stop = thread.as_ref().filter(|th| th.state() == crate::acp::State::Waiting).map(|_| {
+                            agent_stop("agent-end", "Stops this task's agent. It stops by itself after ten quiet minutes.")
+                                .on_click(cx.listener(|this, _, _, cx| this.end_thread(cx)))
+                        });
+                        let says = "The agent that answers in this conversation, and the one Run starts.";
+                        agent_row(shell, w, 0, project.path.clone(), says, meter, stop, cx)
+                            .child(div().flex_1())
+                            .children((!question_open).then(|| run_bar(shell, w, project, t, cx)).flatten())
+                    })
                 })
-                .when(question_open, |d| d.child(box_switch(answering, cx)))
-                .child(if answering { answer_box(shell, &typed, cx) } else { composer_box(shell, thread.as_ref(), cx) }),
+                .when(answering, |d| {
+                    d.child(div().text_size(px(theme::TEXT_MD)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child("Your answer"))
+                        .when_some(shell.answer_refused(), |d, why| d.child(notice(Tone::Fail, "Coop did not take the answer", why.to_string())))
+                })
+                .child(if answering { answer_box(shell, cx) } else { composer_box(shell, thread.as_ref(), cx) })
+                // The switch between answering and asking the agent, in the same place in both,
+                // with the task's other actions.
+                .when(question_open, |d| {
+                    d.child(div().flex().items_center().gap(px(theme::SPACE_8)).child(box_switch(answering, cx)).child(div().flex_1()).children(run_bar(shell, w, project, t, cx)))
+                }),
         )
 }
 
-/// The quiet control over a blocked task's one text box: it answers the question, or it writes
-/// to the task's agent, which leaves the task blocked.
+/// The button under a blocked task's one text box that switches it: from answering the question
+/// to writing to the task's agent, which leaves the task blocked, and back.
 fn box_switch(answering: bool, cx: &mut Context<Shell>) -> gpui::Stateful<Div> {
-    let (glyph, says) = if answering { ("comment", "Ask an agent instead") } else { ("question", "Answer the question instead") };
-    action("box-switch")
-        .flex()
-        .items_center()
-        .gap(px(theme::SPACE_6))
-        .text_size(px(theme::TEXT_SM))
-        .text_color(theme::muted())
-        .hover(|s| s.text_color(theme::text()))
-        .child(icon(glyph, theme::ICON_SM, theme::muted()))
-        .child(says)
+    let (says, does) = if answering {
+        ("Ask an agent instead", "Writes to the task's agent instead. The task stays blocked, and your answer is kept.")
+    } else {
+        ("Answer the question", "Shows your answer to the question again.")
+    };
+    button("box-switch", says, false)
+        .tooltip(tip(does))
         .on_click(cx.listener(move |this, _, window, cx| this.ask_agent_instead(answering, window, cx)))
 }
 
-/// A blocked task's answer box, pinned where the message box is: Return or Send answer sends.
-fn answer_box(shell: &Shell, typed: &str, cx: &mut Context<Shell>) -> Div {
+/// A blocked task's answer box, pinned where the message box is: Return or Send answer sends the
+/// chosen option, the typed words, or both. The button names the chosen option's letter.
+fn answer_box(shell: &Shell, cx: &mut Context<Shell>) -> Div {
+    let letter = shell.chosen_option().and_then(|o| crate::model::option_letter(o).map(|(l, _)| l.to_string()));
     let send = if shell.sending {
-        button("send-answer", "Sending…", false)
-    } else if typed.is_empty() {
-        idle_button("send-answer", "Send answer", "Type your answer first.")
+        busy_button("send-answer", "Sending answer")
+    } else if shell.answer_text(cx).is_empty() {
+        idle_button("send-answer", "Send answer", "Choose an option or type your answer first.")
     } else {
-        button("send-answer", "Send answer", true).on_click(cx.listener(|this, _, _, cx| this.send_answer(cx)))
+        let says = letter.map_or_else(|| "Send answer".to_string(), |l| format!("Send answer {l}"));
+        button("send-answer", says, true).on_click(cx.listener(|this, _, _, cx| this.send_answer(cx)))
     };
     compose_card(shell.answer_input.clone(), None, send, 12.)
 }

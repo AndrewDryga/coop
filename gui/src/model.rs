@@ -2748,6 +2748,16 @@ pub fn task_answer_command(key: &str, answer: &str) -> Vec<String> {
     argv
 }
 
+/// The answer a blocked task's panel sends: the chosen option's text, the words the person
+/// typed, or the option then a blank line then the words.
+pub fn answer_with_choice(choice: Option<&str>, typed: &str) -> String {
+    match (choice.map(str::trim).filter(|c| !c.is_empty()), typed.trim()) {
+        (Some(choice), "") => choice.to_string(),
+        (Some(choice), typed) => format!("{choice}\n\n{typed}"),
+        (None, typed) => typed.to_string(),
+    }
+}
+
 /// Select a task for a fork or loop without passing a qualified key as a folder name.
 pub fn task_flags(key: &str) -> Vec<String> {
     let (queue, id) = task_target(key);
@@ -4077,11 +4087,7 @@ pub fn subtasks_of(task_md: &str) -> Vec<(bool, String)> {
 /// comments, headings, quotes and code fences. Read once with the task's files, not per frame.
 pub fn log_entries(log: &str) -> Vec<String> {
     // A log starts as a template whose instructions sit in comments, some over several lines.
-    let mut log = log.to_string();
-    while let Some(a) = log.find("<!--") {
-        let b = log[a..].find("-->").map(|i| a + i + 3).unwrap_or(log.len());
-        log.replace_range(a..b, "");
-    }
+    let log = without_comments(log);
     // A log that quotes its decision file repeats what the panel shows above: quoted lines stay out.
     log.lines()
         .map(str::trim)
@@ -4116,6 +4122,18 @@ pub fn without_template(task_md: &str) -> String {
         out.push(line);
     }
     out.join("\n")
+}
+
+/// A task file without its `<!-- … -->` comments, which hold coop's instructions to the agent
+/// that writes it (decision.md starts with one), so no comment is ever read as the file's text.
+/// A comment left open runs to the end of the file.
+pub fn without_comments(text: &str) -> String {
+    let mut out = text.to_string();
+    while let Some(a) = out.find("<!--") {
+        let b = out[a..].find("-->").map(|i| a + i + 3).unwrap_or(out.len());
+        out.replace_range(a..b, "");
+    }
+    out
 }
 
 /// A line coop's task template leaves for the writer to replace, such as "<a small step>".

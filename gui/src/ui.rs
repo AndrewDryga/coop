@@ -915,6 +915,11 @@ pub struct Shell {
     pub run_preset_agents: HashMap<String, Vec<String>>,
     pub preset_agents_cache: HashMap<String, HashMap<String, Vec<String>>>,
     pub sending: bool,
+    /// The option the person chose for the open question, with the answer field's draft key it
+    /// belongs to: another question or task does not show it.
+    answer_choice: Option<(String, String)>,
+    /// Coop's reason for refusing the last answer, keyed the same way. The answer stays.
+    answer_refused: Option<(String, String)>,
     /// Comments on a commit that closed a task go out as a new task, not as that task reopened.
     pub review_as_new: bool,
     /// What is open on the Review page, and what was read for it.
@@ -1840,6 +1845,8 @@ impl Shell {
             asking_agent: false,
             want_focus: Cell::new(false),
             sending: false,
+            answer_choice: None,
+            answer_refused: None,
             review_as_new: false,
             checkout: None,
             checkout_notes: HashMap::new(),
@@ -5711,11 +5718,44 @@ impl Shell {
 
     pub fn use_as_answer(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.answer_input.update(cx, |i, cx| i.set_text(text.trim(), cx));
+        // The field then holds the whole answer: no option chosen before is added to it.
+        self.answer_choice = None;
         // The answer box is the panel's only text box again, at its foot.
         self.asking_agent = false;
         let focus = self.answer_input.read(cx).focus_handle(cx);
         window.focus(&focus, cx);
         cx.notify();
+    }
+
+    /// The option chosen for the open question, if one is.
+    pub fn chosen_option(&self) -> Option<&str> {
+        self.answer_choice.as_ref().filter(|(key, _)| *key == self.answer_key).map(|(_, o)| o.as_str())
+    }
+
+    /// Why coop refused the open question's last answer, if it did.
+    pub fn answer_refused(&self) -> Option<&str> {
+        self.answer_refused.as_ref().filter(|(key, _)| *key == self.answer_key).map(|(_, why)| why.as_str())
+    }
+
+    /// What Send answer sends: the chosen option, the words typed, or both.
+    pub fn answer_text(&self, cx: &App) -> String {
+        answer_with_choice(self.chosen_option(), &self.answer_input.read(cx).text())
+    }
+
+    /// Chooses one option of the open question, or clears it when it is the chosen one. It sends
+    /// nothing: a mis-press is seen before it goes.
+    pub fn choose_option(&mut self, option: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let again = self.chosen_option() == Some(option.trim());
+        self.answer_choice = (!again).then(|| (self.answer_key.clone(), option.trim().to_string()));
+        self.asking_agent = false;
+        let focus = self.answer_input.read(cx).focus_handle(cx);
+        window.focus(&focus, cx);
+        cx.notify();
+    }
+
+    /// For demo stages: coop's refusal of the open question's answer, shown as a real one is.
+    pub fn stage_answer_refused(&mut self, why: &str) {
+        self.answer_refused = Some((self.answer_key.clone(), why.to_string()));
     }
 
     /// A blocked task's panel: the box at its foot answers the question, or writes to its agent.
@@ -8704,7 +8744,7 @@ impl Shell {
 
     /// Record the answer against the question the person actually saw.
     pub fn send_answer(&mut self, cx: &mut Context<Self>) {
-        let answer = self.answer_input.read(cx).text().trim().to_string();
+        let answer = self.answer_text(cx);
         let Some((project, id)) = self.task.clone() else { return };
         if answer.is_empty() || self.sending {
             return;
@@ -8714,6 +8754,7 @@ impl Shell {
             let mut left = 0;
             self.demo.update(|w| left = demo::answer(w, &project, &id, number, &answer));
             self.answer_input.update(cx, |i, cx| i.set_text("", cx));
+            (self.answer_choice, self.answer_refused) = (None, None);
             self.question_pick = None;
             // A task that asks several things stays open until the last one is answered.
             if left > 0 {
@@ -8737,8 +8778,10 @@ impl Shell {
         };
         let key = self.answer_key.clone();
         self.sending = true;
+        self.answer_refused = None;
         let answered = (project.clone(), id.clone());
         let submitted = self.answer_input.read(cx).text();
+        let chosen = self.answer_choice.clone();
         let root = dir.clone();
         cx.spawn(async move |this, cx| {
             let result = cx
@@ -8772,6 +8815,9 @@ impl Shell {
                         if this.task.as_ref() == Some(&answered) && this.answer_key == key && this.answer_input.read(cx).text() == submitted
                         {
                             this.answer_input.update(cx, |i, cx| i.set_text("", cx));
+                            if this.answer_choice == chosen {
+                                this.answer_choice = None;
+                            }
                             if this.page == Page::Tasks {
                                 let waiting = this
                                     .live
@@ -8796,9 +8842,14 @@ impl Shell {
                             .next()
                             .unwrap_or("Coop refused the answer")
                             .to_string();
-                        this.warn(said, cx);
+                        // Drawn over the answer, which stays to be sent again.
+                        this.answer_refused = Some((key, said));
+                        cx.notify();
                     }
-                    Err(err) => this.warn(format!("Could not run coop: {err}"), cx),
+                    Err(err) => {
+                        this.answer_refused = Some((key, format!("Could not run coop: {err}")));
+                        cx.notify();
+                    }
                 }
             });
         })
@@ -15328,7 +15379,8 @@ fn read_docs(path: &str) -> TaskDocs {
     TaskDocs {
         task: without_template(&read("task.md")),
         state: read("state.md"),
-        decision: read("decision.md"),
+        // Coop writes decision.md under a comment of instructions: its first line is not the question.
+        decision: without_comments(&read("decision.md")),
         log: log_entries(&read("log.md")),
         shots,
         files: read_files(&std::path::Path::new(path).join("artifacts")),
@@ -18197,6 +18249,42 @@ mod artifact_tests {
         assert!(!in_folders(&roots, &at(project.join("../elsewhere/secret.pdf"))));
         assert!(!in_folders(&roots, &at(project.join("artifacts/gone.pdf"))));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// decision.md as coop writes it starts with a comment of instructions; the panel, its
+    /// answer field and Needs you must never show that comment as the question.
+    #[test]
+    fn a_decision_is_read_without_the_comment_coop_writes_above_it() {
+        let dir = std::env::temp_dir().join(format!("coop-gui-decision-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let first_line = |text: &str| text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or_default().to_string();
+        std::fs::write(
+            dir.join("decision.md"),
+            "<!-- Explain each choice and your recommendation. A human supplies the answers.\n     To answer the first open question:   coop tasks unblock x \"<answer>\" -->\n\n# Decision: keep the button?\n\n**Options:**\n\n- **A.** Drop it.\n",
+        )
+        .unwrap();
+        let docs = read_docs(&dir.to_string_lossy());
+        assert!(!docs.decision.contains("<!--") && !docs.decision.contains("-->"), "{:?}", docs.decision);
+        assert_eq!(first_line(&docs.decision), "# Decision: keep the button?");
+        assert!(docs.decision.contains("- **A.** Drop it."));
+        // A decision written with no comment is read as it is.
+        let plain = "# Decision: which date library?\n\n## Options\n\n- **A.** Temporal.\n";
+        std::fs::write(dir.join("decision.md"), plain).unwrap();
+        assert_eq!(read_docs(&dir.to_string_lossy()).decision, plain);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The answer sent is what the person chose and wrote, as one argument of the same command.
+    #[test]
+    fn an_answer_is_the_chosen_option_the_typed_words_or_both() {
+        let b = "B. Keep the button for 24 hours.";
+        assert_eq!(answer_with_choice(Some(b), ""), b);
+        assert_eq!(answer_with_choice(Some(b), "  Only for admins. "), "B. Keep the button for 24 hours.\n\nOnly for admins.");
+        assert_eq!(answer_with_choice(None, " Ship it on Monday "), "Ship it on Monday");
+        assert_eq!(answer_with_choice(None, "  "), "", "nothing chosen and nothing typed sends nothing");
+        let argv = task_answer_command("2026-01-01-x", &answer_with_choice(Some(b), "Only for admins."));
+        assert_eq!(argv[..4], ["coop", "tasks", "unblock", "2026-01-01-x"]);
+        assert_eq!(argv.len(), 5, "the answer is one argument: {argv:?}");
     }
 
     #[test]

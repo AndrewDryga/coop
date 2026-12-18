@@ -428,10 +428,14 @@ Search covers the whole task archive, including cards beyond the first page. Whe
 queues use the same task ID, the cards show their queue and actions use that queue.
 If a selection would still be ambiguous, run the queues separately.
 
-A blocked task's panel has one text box at its foot. While a question is open it answers that
-question (the picked one when there are several) with **Send answer** or Return; an option or
-**Use recommendation** fills it. **Ask an agent instead** turns it into the message box to the
-task's agent, which leaves the task blocked, and **Answer the question instead** turns it back.
+A blocked task's panel ends in its answer area while a question is open (the picked one when there
+are several): the field and **Send answer**, with no agent controls. A press on an option chooses it
+(a check marks it; a second press clears it), and **Use recommendation** chooses the option the
+recommendation names. The button then names the choice, as in **Send answer B**. Words typed in the
+field are sent alone, or under the chosen option. Return sends too. When coop refuses the answer,
+its reason shows over the field and the answer stays. **Ask an agent instead** turns the area into
+the message box to the task's agent, which leaves the task blocked, and **Answer the question**
+turns it back.
 
 When a task's agent stops, its notice has the button that fixes the cause: **Open Accounts** when
 the reason is a sign-in, **Start again** otherwise. Sending a message also starts it again. In the
@@ -1361,7 +1365,9 @@ In `COOP_GUI_TASKS`, `queue=|<text>|<text>` sends each text in the open task whi
 works (after `thread=working`; an empty one sends what is typed), `queue-stop` presses Stop and
 `queue-edit=<n>` opens a queued message for editing. `thread=failed` (a sign-in) and `thread=crashed`
 show a stopped agent. `opening=<title>` shows the panel of a task just filed while it waits to be listed, and
-`opening-late=<title>` that panel after the wait ran out. `stuck=<title part>` gives that task a claim whose session has ended, with its
+`opening-late=<title>` that panel after the wait ran out. After `open=<title>` of a blocked task,
+`answer-sending` holds its answer as being sent, until the window closes, and `answer-refused` (or
+`answer-refused=<reason>`) shows coop's refusal of it. `stuck=<title part>` gives that task a claim whose session has ended, with its
 **Free this task** button. `said-files=<folder>` puts messages that
 name files in that folder in the project conversation, with one file missing; `hover=` and
 `click=` then rest on or press a tag. `dock=<pt>` sets the drawer height a person dragged earlier,

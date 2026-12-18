@@ -809,7 +809,7 @@ const TASK_STEPS: &[&str] = &[
     "tag", "run-as", "search", "title", "context", "described", "details", "subtask", "typing", "create",
     "idea", "investigate", "create-menu", "hide", "discard-form", "discard-draft", "activity", "lightbox",
     "update", "warn", "say", "note", "shots", "compare", "swipe", "run-menu", "change", "files",
-    "fork-shots", "answer", "label",
+    "fork-shots", "answer", "answer-sending", "answer-refused", "label",
     "pull", "fetch", "hover", "wheel", "type", "file-over", "drafting", "updates", "key", "click",
     "right-click", "cmd-click", "shift-click", "wait", "then-as", "then-say", "then-wait", "grow",
 ];
@@ -2398,6 +2398,10 @@ fn main() {
                             ("zoom", by) => shell.lightbox_zoom(by.parse().unwrap_or(2.0), cx),
                             // "answer=<file>": the file's text goes into a blocked task's answer field.
                             ("answer", file) => shell.use_as_answer(&std::fs::read_to_string(file).unwrap_or_default(), window, cx),
+                            // The open answer while coop takes it, held until the window closes.
+                            ("answer-sending", _) => shell.sending = true,
+                            // "answer-refused=<reason>": coop's refusal of the open answer, which stays.
+                            ("answer-refused", why) => shell.stage_answer_refused(if why.is_empty() { "decision.md no longer asks question 1 as it did" } else { why }),
                             ("label", typed) => {
                                 shell.label_input.update(cx, |i, cx| i.set_text(typed, cx));
                                 let focus = gpui::Focusable::focus_handle(shell.label_input.read(cx), cx);

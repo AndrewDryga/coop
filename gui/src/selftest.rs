@@ -2866,9 +2866,23 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
             .unwrap_or(0)
     };
     let before_answer = blocked(cx);
-    let _ = window.update(cx, |shell, _, cx| shell.open_first_blocked(cx));
+    // A Todo task's empty message box ends its panel at the window's bottom edge: Tab's reason for
+    // its disabled send button shows above it, never over it or outside the window. (A blocked
+    // task's Send answer has the switch to its agent under it, so it is not at the edge.)
+    let _ = window.update(cx, |shell, _, cx| {
+        let todo = shell.shared().world.lock().ok().and_then(|w| {
+            w.projects.iter().find_map(|p| p.tasks.iter().find(|t| t.state == model::TaskState::Todo && !t.more.backlog).map(|t| (p.name.clone(), t.id.clone())))
+        });
+        if let Some((project, id)) = todo {
+            shell.open_task(&project, &id, cx);
+        }
+    });
     send(cx, Vec::new());
-    // Send answer sits at the window's bottom edge: Tab's reason shows above it, never over it.
+    let _ = window.update(cx, |shell, window, cx| {
+        shell.thread_input.update(cx, |i, cx| i.set_text("", cx));
+        window.focus(&gpui::Focusable::focus_handle(shell.thread_input.read(cx), cx), cx);
+    });
+    send(cx, Vec::new());
     let _ = crate::controls::take_place("focused why");
     key(cx, "tab");
     let _ = cx.update_window(any, |_, window, cx| window.draw(cx).clear(cx));
@@ -2882,6 +2896,8 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
             at.bottom() + card.size.height > room && card.bottom() <= at.top() && card.top() >= px(0.)
         }),
     );
+    let _ = window.update(cx, |shell, _, cx| shell.open_first_blocked(cx));
+    send(cx, Vec::new());
     let _ = window.update(cx, |shell, window, cx| window.focus(&gpui::Focusable::focus_handle(shell.answer_input.read(cx), cx), cx));
     send(cx, Vec::new());
     // The panel's one text box is the answer box, and it has the keyboard: a typed key lands in it.
@@ -2940,15 +2956,22 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     let field = window.update(cx, |shell, _, cx| shell.answer_input.read(cx).text()).unwrap_or_default();
     check("Use recommendation puts the whole recommendation in the answer field", field == "Drop it. It is the smallest change.");
     check("filling the field sends nothing", blocked(cx) == before_answer);
+    // An option is chosen, not typed: the field stays for words of the person's own, a second
+    // press clears the choice, and what goes is the option's whole text.
     let _ = window.update(cx, |shell, window, cx| {
+        shell.answer_input.update(cx, |i, cx| i.set_text("", cx));
         let offered = shell.open_choices();
-        shell.use_as_answer(&offered.options[0], window, cx);
+        shell.choose_option(&offered.options[1], window, cx);
+        shell.choose_option(&offered.options[1], window, cx);
+        shell.choose_option(&offered.options[0], window, cx);
     });
     send(cx, Vec::new());
-    let field = window.update(cx, |shell, _, cx| shell.answer_input.read(cx).text()).unwrap_or_default();
+    let (field, answer, chosen) = window
+        .update(cx, |shell, _, cx| (shell.answer_input.read(cx).text(), shell.answer_text(cx), shell.chosen_option().map(str::to_string)))
+        .unwrap_or_default();
     check(
-        "pressing an option that has no letter puts its whole text in the answer field",
-        field == "Yes, drop the button: a lost key is replaced.",
+        "pressing an option that has no letter chooses it, one at a time, and its whole text is the answer",
+        field.is_empty() && answer == "Yes, drop the button: a lost key is replaced." && chosen.as_deref() == Some(answer.as_str()),
     );
     send(
         cx,
