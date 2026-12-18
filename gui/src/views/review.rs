@@ -391,10 +391,19 @@ pub(super) fn diff_row(
         if wrap { base.min_h(px(ROW)).items_start().line_height(px(ROW)) } else { base.h(px(ROW)).items_center().whitespace_nowrap() };
     match row.kind {
         RowKind::File => div().into_any_element(),
-        RowKind::Hunk => {
-            base.px(px(14.)).bg(alpha(theme::cyan(), 0.06)).text_color(theme::muted()).child(row.text.clone()).into_any_element()
-        }
-        RowKind::Note => base.px(px(14.)).font_family(theme::SANS).text_color(theme::muted()).child(row.text.clone()).into_any_element(),
+        // With wrap off, a line wider than the pane ends in an ellipsis and shows in full on hover.
+        RowKind::Hunk => base
+            .px(px(14.))
+            .bg(alpha(theme::cyan(), 0.06))
+            .text_color(theme::muted())
+            .child(div().flex_1().min_w_0().clipped_when(!wrap, row.text.clone()))
+            .into_any_element(),
+        RowKind::Note => base
+            .px(px(14.))
+            .font_family(theme::SANS)
+            .text_color(theme::muted())
+            .child(div().flex_1().min_w_0().clipped_when(!wrap, row.text.clone()))
+            .into_any_element(),
         kind => {
             let (bg, sign, color) = match kind {
                 RowKind::Add => (alpha(theme::success(), if staged { 0.19 } else { 0.09 }), "+", theme::text()),
@@ -482,7 +491,7 @@ pub(super) fn diff_row(
                         .text_color(if kind == RowKind::Add { theme::success() } else { theme::danger() })
                         .child(sign),
                 )
-                .child(div().when(wrap || local, |d| d.flex_1().min_w_0()).text_color(color).clipped_when(local && !wrap, row.text.clone()))
+                .child(div().flex_1().min_w_0().text_color(color).clipped_when(!wrap, row.text.clone()))
                 // Keep the floating controls inside the tint. The label gets
                 // the remaining width, so clipped code still has its tooltip.
                 .children(checkout.and_then(|line| line.tools))

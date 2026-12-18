@@ -414,7 +414,8 @@ The Review page follows work from a fork to the remote:
      filter it, and choose a file to go to it. The arrow beside the count, or cmd-shift-u,
      advances to the next unviewed file, then the next outstanding comment. Mark files **Viewed** and send the review separately.
      The wrap button beside **Auto review** wraps long lines onto more rows, so every
-     character can be read; the window remembers the choice.
+     character can be read; the window remembers the choice. With wrap off, a line wider than
+     the pane ends in an ellipsis and shows in full on hover, in every diff.
      When the fork has edits, switch between **Committed** and **Uncommitted**.
      **Review fork edits** opens the fork’s uncommitted files. Stage files or
      hunks and commit directly to the fork. The review refreshes after the commit.
