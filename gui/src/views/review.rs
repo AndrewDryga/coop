@@ -1896,6 +1896,47 @@ fn loop_error_words(error: &str) -> String {
     }
 }
 
+/// What coop and the agent wrote about a fork, one line each; a line that starts with "- " is a
+/// bullet. Commit ids are set in the code font, and so are the bullets when they are the checks the
+/// agent reported. The text is the agent's: drawn as plain text, never acted on.
+fn agent_notes(lines: &[String], checks: bool) -> Div {
+    div().flex().flex_col().gap(px(theme::SPACE_6)).text_size(px(theme::TEXT_BASE)).text_color(theme::body()).children(lines.iter().map(|line| {
+        let line = plain_line(line);
+        match line.strip_prefix("- ") {
+            Some(item) => div()
+                .flex()
+                .gap(px(theme::SPACE_8))
+                .child(div().mt(px(theme::SPACE_8)).size(px(theme::SPACE_4)).flex_none().rounded(px(theme::RADIUS_2)).bg(theme::white(0.35)))
+                .child(if checks {
+                    div().flex_1().min_w_0().font_family(MONO).text_size(px(theme::TEXT_SM)).child(item.to_string())
+                } else {
+                    note_line(item).flex_1().min_w_0()
+                }),
+            None => note_line(&line),
+        }
+    }))
+}
+
+/// One sentence of a note, word by word so that a commit id in it can take the code font.
+fn note_line(text: &str) -> Div {
+    div().flex().flex_wrap().gap_x(px(theme::SPACE_4)).children(text.split_whitespace().map(|word| {
+        let core = word.trim_end_matches([':', ',', '.', ';', ')']);
+        if commit_id(core) {
+            div().flex().child(div().font_family(MONO).text_size(px(theme::TEXT_SM)).text_color(theme::text()).child(core.to_string())).child(word[core.len()..].to_string())
+        } else {
+            div().child(word.to_string())
+        }
+    }))
+}
+
+/// Whether a word is a commit id: 7 to 40 small hex letters with a digit and a letter among them.
+fn commit_id(word: &str) -> bool {
+    (7..=40).contains(&word.len())
+        && word.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        && word.bytes().any(|b| b.is_ascii_digit())
+        && word.bytes().any(|b| b.is_ascii_alphabetic())
+}
+
 /// A titled panel of the Summary tab. `count` sits beside the title.
 fn block(title: &str, count: Option<String>, body: Div) -> Div {
     div()
@@ -2669,10 +2710,14 @@ fn checks_tab(
                 )
                 .child(steps)
                 .when_some(review.filter(|r| r.reviewed.len() > 1), |d, r| {
-                    d.child(div().mx(px(20.)).mt(px(10.)).text_size(px(12.5)).text_color(theme::muted()).child(r.reviewed[1..].join(
-                        "
-",
-                    )))
+                    d.child(
+                        panel()
+                            .mx(px(20.))
+                            .mt(px(theme::SPACE_12))
+                            .bg(theme::bg())
+                            .child(panel_head("Agent notes", div()))
+                            .child(div().px(px(theme::SPACE_16)).pb(px(theme::PAD_CARD)).child(agent_notes(&r.reviewed[1..], true))),
+                    )
                 })
                 .scrolled(&shell.scroll("fork-check-steps")),
         )
@@ -3749,22 +3794,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                         super::tasks::artifacts(shell, &shell.fork_files, cx).pt(px(0.)),
                     ))
                 })
-                .when(!r.notes.is_empty(), |d| {
-                    d.child(block(
-                        "What coop and the agent say",
-                        None,
-                        div().flex().flex_col().gap(px(5.)).children(r.notes.iter().map(|line| {
-                            match line.strip_prefix("- ") {
-                                Some(item) => div()
-                                    .flex()
-                                    .gap(px(9.))
-                                    .child(div().mt(px(8.)).size(px(4.)).flex_none().rounded(px(2.)).bg(theme::white(0.35)))
-                                    .child(div().flex_1().min_w_0().text_color(theme::body()).child(item.to_string())),
-                                None => div().text_color(theme::body()).child(line.clone()),
-                            }
-                        })),
-                    ))
-                })
+                .when(!r.notes.is_empty(), |d| d.child(block("Agent notes", None, agent_notes(&r.notes, false))))
                 .scrolled(&shell.scroll("fork-summary")),
         ),
     };
@@ -5506,6 +5536,13 @@ fn outside_search(typed: &str) -> Div {
 mod shipped_tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn a_note_sets_only_commit_ids_apart() {
+        assert!(commit_id("4c1d9e2") && commit_id("25d51599"));
+        // Hex letters alone are a word, digits alone a number, and a short id is not marked.
+        assert!(!commit_id("defaced") && !commit_id("1234567") && !commit_id("4c1d9e") && !commit_id("4C1D9E2"));
+    }
 
     #[test]
     fn a_commit_row_knows_its_task_and_size_from_the_history_only() {

@@ -4453,6 +4453,25 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     send(cx, vec![]);
     let cleared = window.update(cx, |s, _, cx| s.review_search.read(cx).content.is_empty()).unwrap_or(false);
     check("Clear search under a Review search that matches nothing empties the search", cleared);
+    // The pull request panel closes from the one close at its top right, while it is prepared too.
+    let landed = window.update(cx, |s, _, cx| {
+        let landed = s.landing.clone();
+        s.open_fork("atlas-api", "quota", cx);
+        s.stage_pr_preview(cx);
+        landed
+    });
+    let _ = crate::controls::take_place("pr close");
+    send(cx, vec![]);
+    let staged = window.update(cx, |s, _, _| s.pull_request.is_some()).unwrap_or(false);
+    press(cx, "pr close");
+    send(cx, vec![]);
+    let closed = window.update(cx, |s, _, _| s.pull_request.is_none()).unwrap_or(false);
+    check("the pull request panel's close at the top right closes it while the preview is prepared", staged && closed);
+    // The commit opened above stays open for the diff checks below.
+    if let Ok(Some(ui::Landing::Commit { project, sha })) = landed {
+        let _ = window.update(cx, |s, _, cx| s.open_commit(&project, &sha, cx));
+        send(cx, vec![]);
+    }
 
     // The diff by keyboard: the arrows move a line and Return opens a comment on it.
     let _ = window.update(cx, |s, window, cx| {

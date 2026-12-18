@@ -479,6 +479,31 @@ impl Shell {
         self.pull_request = None;
     }
 
+    /// The demo's "pr-preview": the open fork's pull request panel while its preview is prepared.
+    pub(crate) fn stage_pr_preview(&mut self, cx: &mut Context<Self>) {
+        let Some(Landing::Fork { project, name }) = self.landing.clone() else { return };
+        let source = {
+            let w = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+            let Some((p, f)) = w.project(&project).and_then(|p| p.forks.iter().find(|f| f.name == name).map(|f| (p, f))) else { return };
+            source(p, f, self.review.as_deref())
+        };
+        let title = cx.new(|cx| TextInput::new("Pull request title", cx));
+        let summary = cx.new(|cx| TextInput::new("Describe what changed and why", cx).area().bare().low());
+        self.pull_request = Some(Form {
+            source,
+            title,
+            draft: None,
+            existing: None,
+            images: true,
+            error: None,
+            summary,
+            drafting: None,
+            generated: None,
+            draft_error: None,
+        });
+        cx.notify();
+    }
+
     pub fn preview_pr(&mut self, source: Source, cx: &mut Context<Self>) {
         if self.mode != Mode::Live || self.op_running() {
             return;
@@ -845,12 +870,13 @@ fn preview_heading(shell: &Shell, draft: &Draft, existing: Option<&ExistingPr>, 
 }
 
 pub fn render(shell: &Shell, w: &World, form: &Form, source: &Source, held: Option<String>, cx: &mut Context<Shell>) -> Div {
-    let close = |label, cx: &mut Context<Shell>| {
-        button("close-pr", label, false).on_click(cx.listener(|this, _, _, cx| {
-            this.close_pr_preview();
-            cx.notify();
-        }))
-    };
+    // One close at the top right in every state: it cancels a preview being prepared, and hides
+    // the panel while a publish goes on.
+    let close = icon_button("close-pr", "x", "Close").on_click(cx.listener(|this, _, _, cx| {
+        this.close_pr_preview();
+        cx.notify();
+    }));
+    let with_close = |heading: Div| div().flex_none().flex().items_start().gap(px(theme::SPACE_12)).child(heading.flex_1().min_w_0()).child(placed(div().flex_none().mt(px(theme::SPACE_4)), "pr close").child(close));
     let pane = div().flex_1().min_w_0().min_h_0().flex().flex_col().px(px(20.)).pb(px(16.)).gap(px(14.));
     let reload = |cx: &mut Context<Shell>| {
         let source = source.clone();
@@ -864,9 +890,9 @@ pub fn render(shell: &Shell, w: &World, form: &Form, source: &Source, held: Opti
         let heading = super::review::review_heading(
             icon("pull-request", 19., theme::body()),
             header_text(div(), DISPLAY, 18., FontWeight::SEMIBOLD, cx).child("Pull request"),
-            div().flex().child(close("Cancel", cx)),
+            None,
         );
-        return pane.child(heading).child(match &form.error {
+        return pane.child(with_close(heading)).child(match &form.error {
             Some(e) if source.tracked.is_some() && matches!(form.issue(), Some(PreviewIssue::Branch(_))) => {
                 notice(Tone::Warn, "Preview unavailable", format!("{e:#}"))
             }
@@ -928,9 +954,8 @@ pub fn render(shell: &Shell, w: &World, form: &Form, source: &Source, held: Opti
         } else {
             div().child("Keeps your local fork open.")
         }))
-        .when(stale.is_some() || !view_only, |d| d.child(close(if shell.publishing_pr { "Hide" } else { "Cancel" }, cx)))
-        .child(if shell.publishing_pr {
-            busy_button(
+        .children(if shell.publishing_pr {
+            Some(busy_button(
                 "pr-busy",
                 if push {
                     "Updating…"
@@ -941,20 +966,21 @@ pub fn render(shell: &Shell, w: &World, form: &Form, source: &Source, held: Opti
                 } else {
                     "Publishing…"
                 },
-            )
+            ))
         } else if let Some(pr) = shell.watched_pr(source).filter(|_| source.tracked.is_some()) {
-            visit(pr.link.url(), true, cx)
+            Some(visit(pr.link.url(), true, cx))
         } else if stale.is_some() {
-            reload(cx)
+            Some(reload(cx))
         } else if branch.is_some() {
             let project = source.project.clone();
-            button("pr-review-base", "Review branch", true).on_click(cx.listener(move |this, _, _, cx| {
+            Some(button("pr-review-base", "Review branch", true).on_click(cx.listener(move |this, _, _, cx| {
                 this.close_pr_preview();
                 this.open_branch(&project, cx)
-            }))
+            })))
         } else if let Some(pr) = &form.existing {
+            // Nothing to do on a merged or view-only pull request: the header's close ends it.
             if view_only {
-                close("Done", cx)
+                None
             } else {
                 let label = if push {
                     if pr.state == PrState::Closed { "Reopen and push" } else { "Push" }
@@ -977,18 +1003,18 @@ pub fn render(shell: &Shell, w: &World, form: &Form, source: &Source, held: Opti
                     1 => "1 commit".to_owned(),
                     n => format!("{n} commits"),
                 };
-                action.gap(px(4.)).child(suffix)
+                Some(action.gap(px(4.)).child(suffix))
             }
         } else if let Some(why) = &held {
-            idle_button("publish-pr", "Create pull request", why.clone())
+            Some(idle_button("publish-pr", "Create pull request", why.clone()))
         } else if form.drafting.is_some() {
-            idle_button("publish-pr", "Create pull request", "Review the summary before publishing.")
+            Some(idle_button("publish-pr", "Create pull request", "Review the summary before publishing."))
         } else if form.title.read(cx).content.trim().is_empty() {
-            idle_button("publish-pr", "Create pull request", "Enter a title.")
+            Some(idle_button("publish-pr", "Create pull request", "Enter a title."))
         } else {
-            button("publish-pr", "Create pull request", true).on_click(cx.listener(|this, _, _, cx| this.publish_pr(cx)))
+            Some(button("publish-pr", "Create pull request", true).on_click(cx.listener(|this, _, _, cx| this.publish_pr(cx))))
         });
-    pane.child(preview_heading(shell, draft, form.existing.as_ref(), cx))
+    pane.child(with_close(preview_heading(shell, draft, form.existing.as_ref(), cx)))
         .child(body)
         .when_some(form.error.as_ref().filter(|_| form.issue().is_none()), |d, error| {
             d.child(notice(Tone::Fail, "Could not confirm the pull request", format!("{error:#}")))

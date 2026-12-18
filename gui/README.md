@@ -1229,6 +1229,8 @@ stands in for the updater the demo lacks, so the sheet shows its update options 
 control's focus ring in the shot.
 `COOP_GUI_DO=settings` opens the Settings sheet; `settings:configuration` or `settings:reader`
 shows that runtime problem and `settings:changed` another runtime chosen than the one running.
+`COOP_GUI_DO=pr-preview` with `--land fork:<project>/<fork>` opens that fork's pull request panel
+while its preview is prepared.
 `problem` in `COOP_GUI_TASKS` stages a status read that timed out, as an Overview notice, and
 `problem=<text>` one with that text. `fresh` leaves one project as first setup leaves it: no
 runs, forks, needs or commits, and only the setup task; `fresh=open` also opens that task, as
