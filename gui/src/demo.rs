@@ -1081,7 +1081,8 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
 /// "runs" (atlas-api gets twenty more boxes), "long-name" (a need from a project with a
 /// 60-character name), "accounts" (twenty accounts), "providers" (a fifth provider), "needs"
 /// (thirty more needs, of every kind), "hosts" (sixteen more hosts reached), "net-runs" (forty
-/// ended network runs) and "ports" (five ports on atlas-api's database).
+/// ended network runs), "ports" (five ports on atlas-api's database) and "low-ports" (five
+/// on ledger's, whose ports menu opens near the bottom of a short window).
 fn grow(w: &mut World, spec: Option<&str>) {
     let Some(spec) = spec else { return };
     for key in spec.split(',') {
@@ -1137,8 +1138,9 @@ fn grow(w: &mut World, spec: Option<&str>) {
                     }
                 }
             }
-            "ports" => {
-                if let Some(b) = w.boxes.iter_mut().find(|b| b.container == "atlas-api-postgres") {
+            "ports" | "low-ports" => {
+                let at = if key == "ports" { "atlas-api-postgres" } else { "ledger-postgres" };
+                if let Some(b) = w.boxes.iter_mut().find(|b| b.container == at) {
                     b.ports = (0..5).map(|i| format!("localhost:{}", 31372 + i)).collect();
                 }
             }

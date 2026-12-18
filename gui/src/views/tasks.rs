@@ -2314,7 +2314,7 @@ fn label_menu(shell: &Shell, labels: &[String], counts: &[usize], cx: &mut Conte
     menu_card("menu-labels", theme::MENU_PICKER, cx)
         .top(relative(1.))
         .right_0()
-        .mt(px(theme::SPACE_6))
+        .below_gap(theme::SPACE_6)
         .child(search_field("menu-filter-clear", &shell.menu_filter, cx).mb(px(theme::SPACE_4)))
         .when(found.is_empty(), |d| d.child(menu_head("No label matches")))
         .children(found.into_iter().map(|i| {
@@ -2404,7 +2404,7 @@ fn no_match(shell: &Shell, cx: &mut Context<Shell>) -> Div {
 
 /// The releases to pick from, with a check on the picked one. A long list scrolls.
 fn release_menu(picked: Option<&ReleasePick>, choices: &[ReleaseChoice], cx: &mut Context<Shell>) -> gpui::Stateful<Div> {
-    menu_card("menu-releases", theme::MENU_PICKER, cx).top(relative(1.)).left_0().mt(px(theme::SPACE_6)).children(choices.iter().enumerate().map(|(i, c)| {
+    menu_card("menu-releases", theme::MENU_PICKER, cx).top(relative(1.)).left_0().below_gap(theme::SPACE_6).children(choices.iter().enumerate().map(|(i, c)| {
         let (pick, at) = (c.pick.clone(), c.at);
         menu_row(("release-row", i), None, c.name.clone(), Some(c.count.to_string()), picked == Some(&c.pick))
             .on_click(cx.listener(move |this, _, _, cx| this.pick_release(Some(pick.clone()), at, cx)))
@@ -3453,7 +3453,7 @@ fn project_picker(shell: &Shell, projects: &[&Project], chosen: &str, cx: &mut C
     let menu = menu_card("menu-create-project", theme::MENU_LIST, cx)
         .top(relative(1.))
         .left_0()
-        .mt(px(theme::SPACE_6))
+        .below_gap(theme::SPACE_6)
         .child(search_field("menu-filter-clear", &shell.menu_filter, cx).mb(px(theme::SPACE_4)))
         .when(found.is_empty(), |d| d.child(menu_head("No project matches")))
         .children(found.into_iter().map(|i| {
@@ -3500,7 +3500,7 @@ fn queue_picker(shell: &Shell, p: &Project, chosen: Option<&str>, cx: &mut Conte
     let menu = menu_card("menu-create-queue", theme::MENU_LIST, cx)
         .top(relative(1.))
         .left_0()
-        .mt(px(theme::SPACE_6))
+        .below_gap(theme::SPACE_6)
         .child(search_field("menu-filter-clear", &shell.menu_filter, cx).mb(px(theme::SPACE_4)))
         .when(found.is_empty(), |d| d.child(menu_head("No subproject matches")))
         .children(found.into_iter().map(|i| {
@@ -4557,13 +4557,13 @@ fn menu_rise(id: &'static str) -> f32 {
 
 /// A menu that opens above the control it belongs to and closes on a click anywhere else.
 fn menu(id: &'static str, width: f32, cx: &mut Context<Shell>) -> gpui::Stateful<Div> {
-    menu_card(id, width, cx).bottom(relative(1.)).left_0().mb(px(6. - menu_rise(id)))
+    menu_card(id, width, cx).bottom(relative(1.)).left_0().above_gap(6. - menu_rise(id))
 }
 
 /// A menu that opens above the control it belongs to and grows to the left from the control's
 /// right edge: for a control near the window's right edge, such as one in a side panel's footer.
 fn menu_left(id: &'static str, width: f32, cx: &mut Context<Shell>) -> gpui::Stateful<Div> {
-    menu_card(id, width, cx).bottom(relative(1.)).right_0().mb(px(6. - menu_rise(id)))
+    menu_card(id, width, cx).bottom(relative(1.)).right_0().above_gap(6. - menu_rise(id))
 }
 
 /// How far a menu keeps from every edge of the window.
@@ -4572,6 +4572,44 @@ const MENU_EDGE: f32 = theme::SPACE_8;
 thread_local! {
     /// How far left each open menu was moved to stay inside the window, by its id.
     static MENU_SHIFT: std::cell::RefCell<std::collections::HashMap<&'static str, f32>> = Default::default();
+    /// How far up each open menu was moved to stay above the window's bottom edge, by its id.
+    static MENU_LIFT: std::cell::RefCell<std::collections::HashMap<&'static str, f32>> = Default::default();
+}
+
+/// How far up a menu drawn from `top` to `bottom` with `lift` already applied must move so it
+/// stays `MENU_EDGE` above the bottom of a window `height` tall, and never so far that it leaves
+/// the top edge. It never moves down: a menu that opens upward keeps its place.
+fn menu_lift(top: f32, bottom: f32, lift: f32, height: f32) -> f32 {
+    menu_shift(top, bottom, lift, height).max(0.)
+}
+
+/// The gap between a menu's card and its control, kept together with how far the card was moved
+/// up to stay inside the window's bottom edge. An owner sets these in place of `mt` and `mb`, which
+/// would undo the move: the card would then be measured as moved and moved again on every frame.
+pub trait MenuGap {
+    /// The gap above a menu that opens below its control.
+    fn below_gap(self, gap: f32) -> Self;
+    /// The gap under a menu that opens above its control.
+    fn above_gap(self, gap: f32) -> Self;
+}
+
+impl MenuGap for gpui::Stateful<Div> {
+    fn below_gap(mut self, gap: f32) -> Self {
+        let lift = lift_of(&mut self);
+        self.mt(px(gap - lift))
+    }
+
+    fn above_gap(mut self, gap: f32) -> Self {
+        let lift = lift_of(&mut self);
+        self.mb(px(gap + lift))
+    }
+}
+
+fn lift_of(card: &mut gpui::Stateful<Div>) -> f32 {
+    match &card.interactivity().element_id {
+        Some(gpui::ElementId::Name(id)) => MENU_LIFT.with_borrow(|m| m.get(id.as_ref()).copied()).unwrap_or(0.),
+        _ => 0.,
+    }
 }
 
 /// How far left a menu drawn from `left` to `right` with `shift` already applied must move so it
@@ -4583,15 +4621,19 @@ fn menu_shift(left: f32, right: f32, shift: f32, width: f32) -> f32 {
     over.min((left - MENU_EDGE).max(0.)) - (MENU_EDGE - left).max(0.)
 }
 
-/// A menu's card, for its owner to place. Wherever it is placed, it moves left to stay inside the
-/// window, as measured on the frame before, so a menu near the right edge is never cut.
+/// A menu's card, for its owner to place. Wherever it is placed, it moves left and up to stay
+/// inside the window, as measured on the frame before, so a menu near the right or the bottom
+/// edge is never cut. An owner that sets the gap above the card uses `below_gap`, not `mt`.
 pub fn menu_card(id: &'static str, width: f32, cx: &mut Context<Shell>) -> gpui::Stateful<Div> {
     let shift = MENU_SHIFT.with_borrow(|m| m.get(id).copied().unwrap_or(0.));
+    let lift = MENU_LIFT.with_borrow(|m| m.get(id).copied().unwrap_or(0.));
     let fit = move |bounds: gpui::Bounds<gpui::Pixels>, window: &mut Window, _: &mut gpui::App| {
-        let room = f32::from(window.viewport_size().width);
-        let next = menu_shift(f32::from(bounds.left()), f32::from(bounds.right()), shift, room);
-        if (next - shift).abs() > 0.5 {
+        let room = window.viewport_size();
+        let next = menu_shift(f32::from(bounds.left()), f32::from(bounds.right()), shift, f32::from(room.width));
+        let up = menu_lift(f32::from(bounds.top()), f32::from(bounds.bottom()), lift, f32::from(room.height));
+        if (next - shift).abs() > 0.5 || (up - lift).abs() > 0.5 {
             MENU_SHIFT.with_borrow_mut(|m| m.insert(id, next));
+            MENU_LIFT.with_borrow_mut(|m| m.insert(id, up));
             // A refresh while drawing is dropped: draw the moved card on the next frame.
             window.on_next_frame(|window, _| window.refresh());
         }
@@ -4603,6 +4645,8 @@ pub fn menu_card(id: &'static str, width: f32, cx: &mut Context<Shell>) -> gpui:
         // A margin moves an absolute card whether its owner pins its left or its right edge.
         .ml(px(-shift))
         .mr(px(shift))
+        .mt(px(-lift))
+        .mb(px(lift))
         .w(px(width))
         .max_h(px(340.))
         .overflow_y_scroll()
@@ -5153,7 +5197,7 @@ fn run_bar(shell: &Shell, w: &World, p: &Project, t: &Task, cx: &mut Context<She
                             menu_card("menu-task-more", theme::MENU_PICKER, cx)
                                 .bottom(relative(1.))
                                 .right_0()
-                                .mb(px(theme::SPACE_6))
+                                .above_gap(theme::SPACE_6)
                                 .when(!done, |d| {
                                     d.child(menu_row("more-done", None, "Move to done".into(), None, false).on_click(cx.listener(
                                         move |this, _, _, cx| {
@@ -5226,7 +5270,7 @@ fn run_bar(shell: &Shell, w: &World, p: &Project, t: &Task, cx: &mut Context<She
                         menu_card("menu-task-run", theme::MENU_PICKER, cx)
                             .bottom(relative(1.))
                             .right_0()
-                            .mb(px(theme::SPACE_6))
+                            .above_gap(theme::SPACE_6)
                             .child(menu_row("run-loop", None, "Run in the project folder".into(), None, false).on_click(cx.listener(
                                 move |this, _, _, cx| {
                                     this.run_menu = None;
@@ -5324,7 +5368,7 @@ fn picked_actions(shell: &Shell, tasks: &[(&Project, &Task)], why_not: Option<&'
                     menu_card("menu-picked-run", theme::MENU_PICKER, cx)
                         .bottom(relative(1.))
                         .right_0()
-                        .mb(px(theme::SPACE_6))
+                        .above_gap(theme::SPACE_6)
                         .when(why_not.is_none(), |d| {
                             d.child(menu_row("picked-loop", None, "Run in the project folder".into(), None, false).on_click(cx.listener(
                                 |this, _, _, cx| {
@@ -7707,7 +7751,7 @@ pub fn fork_ask(shell: &Shell, cx: &mut Context<Shell>) -> Option<gpui::Stateful
 
 #[cfg(test)]
 mod menu_tests {
-    use super::menu_shift;
+    use super::{menu_lift, menu_shift};
 
     #[test]
     fn a_menu_moves_left_to_stay_eight_points_inside_the_window() {
@@ -7722,6 +7766,19 @@ mod menu_tests {
         assert_eq!(menu_shift(20., 520., 0., 400.), 12.);
         // Past the left edge it moves right.
         assert_eq!(menu_shift(-10., 220., 0., 1440.), -18.);
+    }
+
+    #[test]
+    fn a_menu_moves_up_to_stay_eight_points_above_the_bottom_edge() {
+        // 160 tall from y 590 in a 720 window: 30 past the edge, moved 38 up.
+        assert_eq!(menu_lift(590., 750., 0., 720.), 38.);
+        // Already moved: it stays where it is; once the window is taller it goes back.
+        assert_eq!(menu_lift(552., 712., 38., 720.), 38.);
+        assert_eq!(menu_lift(552., 712., 38., 900.), 0.);
+        // Taller than the window: its top stays inside, so every row from the first is reached.
+        assert_eq!(menu_lift(300., 1100., 0., 720.), 292.);
+        // A menu that opens upward past the top edge is never moved down by this.
+        assert_eq!(menu_lift(-20., 200., 0., 720.), 0.);
     }
 }
 

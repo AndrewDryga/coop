@@ -113,7 +113,10 @@ is read once you open it, as are the last three you opened.
 
 Menus and popovers fade in and rise 4 points over 160 ms, as does the toast (8 points); a
 confirm card fades in; a side panel slides in from the right edge and the drawer slides
-up over 200 ms. Closing and page switches are instant.
+up over 200 ms. Closing and page switches are instant. A menu that would run past the window's
+right or bottom edge moves left or up to stay 8 points inside it, so every row can be reached.
+A fork's tabs on the Review page mark checks that passed with a check, failed with an x and
+need a look with a warning sign.
 
 With Reduce Motion on in macOS, or while the window is not the active one, every animation holds
 still: a working mark keeps one ring, loading text and map dots rest, a toast comes and goes
@@ -1330,7 +1333,8 @@ mode-only and an empty file, a last line with no newline, tabs and wide characte
 list of `runs` (twenty more boxes in one project), `long-name` (a need from a project with a
 60-character name), `accounts` (twenty accounts), `providers` (a fifth provider), `needs`
 (thirty more needs of every kind), `hosts` (sixteen more hosts on the network map),
-`net-runs` (forty ended network runs) and `ports` (five ports on one database). `consoles=<n>` in `COOP_GUI_TASKS` opens that many
+`net-runs` (forty ended network runs), `ports` (five ports on one database) and `low-ports` (five ports on
+a database whose ports menu opens near the bottom of a 720-point window). `consoles=<n>` in `COOP_GUI_TASKS` opens that many
 command tabs (`consoles-failed=<n>`: the one before the last fails), and `picker=<dir>` opens the screenshot viewer on that folder's pictures, choosing one to compare.
 `shots=<a>;<b>` opens the viewer on those files, then `compare`, `change=<n>` (go to change n),
 `note` (a box drawn for a comment on a task's picture; `note=fork` on a fork's) and

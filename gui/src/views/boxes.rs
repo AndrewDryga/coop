@@ -1,5 +1,6 @@
 use gpui::{AnyElement, Context, Div, FontWeight, IntoElement, SharedString, div, prelude::*, px, relative};
 
+use crate::views::tasks::MenuGap as _;
 use crate::charts;
 use crate::model::*;
 use crate::theme::{self, MONO};
@@ -401,7 +402,7 @@ fn row(cols: Columns, shell: &Shell, w: &World, b: &BoxStat, place: Place, cx: &
                                     let menu = super::tasks::menu_card("menu-ports", if project.is_some() { theme::MENU_LIST } else { theme::MENU_PICKER }, cx)
                                         .top(relative(1.))
                                         .right_0()
-                                        .mt(px(4.));
+                                        .below_gap(4.);
                                     d.child(gpui::deferred(menu.children(rows(cx))))
                                 }),
                         )

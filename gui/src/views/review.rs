@@ -20,6 +20,7 @@ use gpui::{
 };
 
 use super::pull_request;
+use crate::views::tasks::MenuGap as _;
 use crate::charts;
 use crate::demo;
 use crate::git::pull_request::{Incoming, PrState};
@@ -1407,7 +1408,7 @@ fn file_menu(shell: &Shell, files: &Arc<Vec<FileSpan>>, cx: &mut Context<Shell>)
     super::tasks::menu_card("menu-files", theme::MENU_WIDE, cx)
         .top(relative(1.))
         .left_0()
-        .mt(px(6.))
+        .below_gap(6.)
         .max_h(px(400.))
         .gap(px(4.))
         .child(search_field("files-filter-clear", &shell.file_filter, cx))
@@ -1539,7 +1540,7 @@ pub(super) fn review_menu(
     super::tasks::menu_card("menu-review", theme::MENU_WIDE, cx)
         .top(relative(1.))
         .right_0()
-        .mt(px(6.))
+        .below_gap(6.)
         .max_h(px(460.))
         .p(px(12.))
         .gap(px(10.))
@@ -3082,7 +3083,7 @@ fn split_action(
         .when(!open, |d| d.tooltip(tip(hint)))
         .on_click(cx.listener(move |this, _, _, cx| this.toggle_run_menu(menu, "", cx)));
     split_button(face, arrow)
-        .when_some(choices, |d, choices| d.child(gpui::deferred(choices.top(relative(1.)).right_0().mt(px(6.))).with_priority(2)))
+        .when_some(choices, |d, choices| d.child(gpui::deferred(choices.top(relative(1.)).right_0().below_gap(6.)).with_priority(2)))
 }
 
 fn checkout_button(id: &'static str, project: &str, fork: Option<&str>, cx: &mut Context<Shell>) -> Stateful<Div> {
@@ -3789,16 +3790,16 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
     let check_mark = match &ran {
         Some(r) if r.exit.is_none() => Mark::Busy("Checks are running"),
         // coop lists the fork as in conflict: no earlier pass stands.
-        _ if f.state == "conflict" => Mark::Dot(theme::danger(), "The fork conflicts with main"),
-        Some(r) if r.stale || r.refused => Mark::Dot(theme::warning(), "Checks out of date"),
-        Some(r) if r.read.gate == StepState::Failed || r.read.rebase == StepState::Failed => Mark::Dot(theme::danger(), "Checks failed"),
+        _ if f.state == "conflict" => Mark::Failed("The fork conflicts with main"),
+        Some(r) if r.stale || r.refused => Mark::Warn("Checks out of date"),
+        Some(r) if r.read.gate == StepState::Failed || r.read.rebase == StepState::Failed => Mark::Failed("Checks failed"),
         // With no run from this window, the fork's last review or merge tells.
-        None if checks_changed(f, &head, None) => Mark::Dot(theme::warning(), "Checks out of date"),
-        None if f.last_checks.as_ref().is_some_and(|l| !l.passed) => Mark::Dot(theme::danger(), "Checks failed"),
+        None if checks_changed(f, &head, None) => Mark::Warn("Checks out of date"),
+        None if f.last_checks.as_ref().is_some_and(|l| !l.passed) => Mark::Failed("Checks failed"),
         // A check that reads the fork asks for a look even when the run passed or never ran.
-        _ if dirty || review.as_ref().is_some_and(|r| !r.warnings.is_empty()) => Mark::Dot(theme::warning(), "A check asks for a look"),
-        Some(r) if r.read.gate == StepState::Passed => Mark::Dot(theme::success(), "Checks passed"),
-        None if f.last_checks.as_ref().is_some_and(|l| l.passed) => Mark::Dot(theme::success(), "Checks passed"),
+        _ if dirty || review.as_ref().is_some_and(|r| !r.warnings.is_empty()) => Mark::Warn("A check asks for a look"),
+        Some(r) if r.read.gate == StepState::Passed => Mark::Passed("Checks passed"),
+        None if f.last_checks.as_ref().is_some_and(|l| l.passed) => Mark::Passed("Checks passed"),
         _ => Mark::None,
     };
     let thread = shell.fork_thread(&project.name, &f.name);
@@ -3809,7 +3810,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
             (Tab::Summary, "Summary", None, Mark::None),
             (Tab::Commits, "Commits", Some(commits), Mark::None),
             (Tab::Checks, "Checks", None, check_mark),
-            (Tab::Files, "Files changed", Some(files as usize), if show_local { Mark::Dot(theme::warning(), "Unsaved edits in the fork") } else { Mark::None }),
+            (Tab::Files, "Files changed", Some(files as usize), if show_local { Mark::Warn("Unsaved edits in the fork") } else { Mark::None }),
             (Tab::Activity, "Conversation", None, if thread.as_ref().is_some_and(|t| t.busy()) { Mark::Busy("The agent is working") } else { Mark::None }),
             (Tab::Output, "Loop output", None, if shell.fork_loop_runs(&project.name, f) { Mark::Busy("The loop is running") } else { Mark::None }),
         ],

@@ -4,6 +4,7 @@ use std::sync::{Arc, Weak};
 
 use gpui::{Context, Div, FontWeight, IntoElement, SharedString, Window, div, prelude::*, px, relative};
 
+use crate::views::tasks::MenuGap as _;
 use crate::charts::{self, FlowGeometry, FlowLink};
 use crate::model::*;
 use crate::theme::{self, DISPLAY, MONO, alpha};
@@ -508,7 +509,7 @@ fn diagram(shell: &Shell, w: &World, sources: &[usize], hosts: &[Reached], cx: &
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_run_menu("net-hosts", "", cx)))
                     .when(open, |d| {
                         d.child(gpui::deferred(
-                            super::tasks::menu_card("menu-net-hosts", DEST_W, cx).top(relative(1.)).left_0().mt(px(4.)).children(rows),
+                            super::tasks::menu_card("menu-net-hosts", DEST_W, cx).top(relative(1.)).left_0().below_gap(4.).children(rows),
                         ))
                     }),
             ),
@@ -1188,7 +1189,7 @@ pub fn header_action(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
                     .child(div().text_size(px(12.)).text_color(theme::muted()).clipped(detail))
                     .on_click(cx.listener(open(p, fork)))
             });
-            d.child(gpui::deferred(menu.top(relative(1.)).right_0().mt(px(6.)).children(rows)))
+            d.child(gpui::deferred(menu.top(relative(1.)).right_0().below_gap(6.).children(rows)))
         }),
     )
 }

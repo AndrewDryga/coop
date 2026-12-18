@@ -381,14 +381,19 @@ pub fn tab_button(id: impl Into<ElementId>, on: bool) -> Stateful<Div> {
     tab_frame(action(id), on).text_color(if on { theme::text() } else { theme::muted() }).hover(|s| s.text_color(theme::text()))
 }
 
-/// What a tab carries after its name and count. Each mark says what it means when the pointer
-/// is on the tab, so a color is never the only sign.
+/// What a tab carries after its name and count: a shape for each state, the status icons'
+/// meanings, so the states differ without their colors. Each mark also says what it means when
+/// the pointer is on the tab.
 pub enum Mark {
     None,
     /// Work going on, as a pulse.
     Busy(&'static str),
-    /// A state, as a dot of its color.
-    Dot(gpui::Hsla, &'static str),
+    /// Passed, as a check.
+    Passed(&'static str),
+    /// Something to look at that has not failed, as a warning sign.
+    Warn(&'static str),
+    /// Failed, as an x.
+    Failed(&'static str),
 }
 
 /// A tab: its name, then its count in the shared count style, then its mark.
@@ -409,14 +414,16 @@ pub fn tab_if(
     let base = if enabled { tab_button(id, on) } else { disabled(tab_frame(action_if(id, false), on), why) };
     let says = match mark {
         Mark::None => None,
-        Mark::Busy(says) | Mark::Dot(_, says) => Some(says),
+        Mark::Busy(says) | Mark::Passed(says) | Mark::Warn(says) | Mark::Failed(says) => Some(says),
     };
     base.child(label.into())
         .when_some(count, |d, n| d.child(crate::ui::count_num(n)))
         .map(|d| match mark {
             Mark::None => d,
             Mark::Busy(_) => d.child(crate::charts::pulse(theme::working(), 0.0).size(px(12.))),
-            Mark::Dot(color, _) => d.child(div().size(px(6.)).rounded_full().bg(color)),
+            Mark::Passed(_) => d.child(icon("check-circle", theme::ICON_XS, theme::success())),
+            Mark::Warn(_) => d.child(icon("alert", theme::ICON_XS, theme::warning())),
+            Mark::Failed(_) => d.child(icon("x-circle", theme::ICON_XS, theme::danger())),
         })
         .when_some(says.filter(|_| enabled), |d, says| d.tooltip(tip(says)))
 }
@@ -1212,7 +1219,7 @@ mod tests {
         impl Render for Tabs {
             fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
                 tab_bar()
-                    .child(tab("checks", "Checks", None, Mark::Dot(theme::danger(), "Checks failed"), false).debug_selector(|| "checks".into()))
+                    .child(tab("checks", "Checks", None, Mark::Failed("Checks failed"), false).debug_selector(|| "checks".into()))
                     .child(
                         tab_if("files", "Files changed", Some("5".into()), Mark::None, false, false, "Opens after the first run")
                             .debug_selector(|| "files".into()),

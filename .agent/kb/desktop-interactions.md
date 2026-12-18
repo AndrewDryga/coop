@@ -849,6 +849,11 @@ field's `Up`/`Down` first. Any other field in a menu, such as the review's note,
 0.3 s guard against a click outside reopening a menu would otherwise swallow a quick second cmd-k.
 Shot hook: `COOP_GUI_TASKS=switch=<typed>`.
 
+`menu_card` keeps a menu inside the window by margins it measured on the frame before: `ml`/`mr`
+past the right edge, `mt`/`mb` past the bottom. An owner's own `mt` or `mb` replaces that margin,
+and the card, measured as moved when it was not, would move further on every frame: an owner sets
+its gap with `below_gap`/`above_gap` (`MenuGap`), never `mt`/`mb`.
+
 The open task's documents (task, subtasks, decision, state) are cut into `Prose` blocks by
 `parse_prose` and drawn by `draw_prose`. `kept_prose` keeps the blocks in `Shell::task_prose` by
 the document's `Doc` slot and a hash of the file's text, so an edit made in place (a docs refresh,
@@ -995,6 +1000,7 @@ Use the new document for the heading even if the previous status still mentions
 missing service rules.
 
 ## Changelog
+- 2026-12-18 — `menu_card` also moves up past the bottom edge; owners set the gap with `MenuGap`.
 - 2026-12-18 — Self-test presses by measured place (`placed`/`take_place`); timeline commit-mark hovers hold the simulation.
 - 2026-12-17 — Checked GitHub refreshes, desktop policy and status reads, and container inventory before the first resource sample.
 - 2026-12-17 — Checked desktop launch, status updates, Review history invalidation and Actions requests after a push. The simulated self-test needs the development build's setup fixtures.

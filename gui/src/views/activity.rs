@@ -8,6 +8,7 @@ use std::time::{Duration, SystemTime};
 
 use gpui::{Context, Div, Entity, FontWeight, IntoElement, UniformListScrollHandle, div, prelude::*, px, relative, uniform_list};
 
+use crate::views::tasks::MenuGap as _;
 use crate::input::TextInput;
 use crate::live::{self, BlockedHistory};
 use crate::model::*;
@@ -768,7 +769,7 @@ fn rule_action(shell: &Shell, rows: &Results, w: &World, cx: &mut Context<Shell>
                         .tooltip(tip(target.path.clone()))
                         .on_click(cx.listener(move |this, _, _, cx| this.open_blocked_target(&host, &target, cx)))
                 });
-                d.child(gpui::deferred(menu.top(relative(1.)).right_0().mt(px(6.)).children(items)))
+                d.child(gpui::deferred(menu.top(relative(1.)).right_0().below_gap(6.).children(items)))
             }),
     }
 }

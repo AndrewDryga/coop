@@ -16,6 +16,7 @@ use gpui::{
 
 use gpui::{Bounds, Pixels, point, size};
 
+use crate::views::tasks::MenuGap as _;
 use crate::acp::Speed;
 use crate::charts;
 pub use crate::controls::*;
@@ -3306,7 +3307,7 @@ impl Shell {
                         views::tasks::menu_card("menu-context", theme::MENU_PICKER, cx)
                             .bottom(relative(1.))
                             .left_0()
-                            .mb(px(4.))
+                            .above_gap(4.)
                             .on_hover(cx.listener(move |this, inside: &bool, _, cx| this.context_hover(menu, true, *inside, cx)))
                             .child(div().px(px(8.)).py(px(7.)).flex().flex_col().gap(px(3.)).child(label("Context")).child(
                                 if known.is_some() {
@@ -3932,7 +3933,7 @@ impl Shell {
                 }))
                 .when(menu, |d| {
                     d.child(gpui::deferred(
-                        views::tasks::menu_card("menu-strip-project", theme::MENU_LIST, cx).bottom(relative(1.)).left(px(8.)).mb(px(6.)).children(
+                        views::tasks::menu_card("menu-strip-project", theme::MENU_LIST, cx).bottom(relative(1.)).left(px(8.)).above_gap(6.).children(
                             w.projects.iter().filter(|p| p.worktree_of.is_empty()).enumerate().map(|(i, p)| {
                                 let pick = p.name.clone();
                                 let note = self.project_threads.get(&p.name).filter(|t| !t.is_empty()).map(|t| {
@@ -4197,7 +4198,7 @@ impl Shell {
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_run_menu("strip-more", "", cx)))
                 .when(fold_menu, |d| {
                     d.child(gpui::deferred(
-                        views::tasks::menu_card("menu-strip-more", theme::MENU_LIST, cx).bottom(relative(1.)).right(px(8.)).mb(px(6.)).children(
+                        views::tasks::menu_card("menu-strip-more", theme::MENU_LIST, cx).bottom(relative(1.)).right(px(8.)).above_gap(6.).children(
                             folded.into_iter().enumerate().map(|(i, (label, project, tab, state))| {
                                 let mark = Some(tab_mark(state, i as f32 * 0.31).into_any_element());
                                 let note = match state {
@@ -4251,7 +4252,7 @@ impl Shell {
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_run_menu("strip-others", "", cx)))
                 .when(menu, |d| {
                     d.child(gpui::deferred(
-                        views::tasks::menu_card("menu-strip-others", theme::MENU_LIST, cx).bottom(relative(1.)).right(px(8.)).mb(px(6.)).children(
+                        views::tasks::menu_card("menu-strip-others", theme::MENU_LIST, cx).bottom(relative(1.)).right(px(8.)).above_gap(6.).children(
                             others.iter().enumerate().map(|(i, (label, project, tab))| {
                                 let (project, tab) = (project.clone(), tab.clone());
                                 menu_row(("strip-other", i), None, label.clone(), Some(project.clone()), false).on_click(cx.listener(
@@ -13791,7 +13792,7 @@ impl Shell {
                                 views::tasks::menu_card("menu-project-add", 200., cx)
                                     .top(relative(1.))
                                     .right_0()
-                                    .mt(px(theme::SPACE_4))
+                                    .below_gap(theme::SPACE_4)
                                     .child(menu_row("project-add-open", Some(icon("folder", theme::ICON_SM, theme::muted()).into_any_element()), "Open a folder…".into(), None, false).on_click(
                                         cx.listener(|this, _, _, cx| {
                                             this.run_menu = None;
