@@ -42,7 +42,7 @@ finish the ones others wait on, and the self-test reaches a check later under lo
 reads the world it changed holds the simulation still with `hold` (the `Shared::active` flag, which
 the simulation reads under the world's lock before each step) and builds the data it needs itself.
 
-GPUI 0.3 keeps an input kind per window (`Window::dispatch_event`, window.rs near line 6613): a
+GPUI 0.3 keeps an input kind per window (`Window::dispatch_event` in window.rs): a
 `KeyDown` sets it to keyboard, only `MouseMove` and `MouseDown` set it back to mouse, and every
 other event keeps the one before. `Hitbox::is_hovered` returns false while it is keyboard, and both
 `drag_over` styles and `on_drop` listeners ask it. A file from Finder arrives as
