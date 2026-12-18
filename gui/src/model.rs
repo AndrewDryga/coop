@@ -3073,6 +3073,57 @@ pub fn correction_task(sha: &str, subject: &str, closed: &str, comments: &[Comme
 /// could not finish it again: a new task carries the feedback instead.
 pub const REOPEN_SEVERAL_COMMITS: i32 = 3;
 
+/// The exit code of `coop tasks reopen` when another co:op process kept the checkout busy for the
+/// whole of its wait. Nothing changed, so the same reopen can be sent again.
+pub const REOPEN_BUSY: i32 = 4;
+
+/// Where a Reopen pressed in an agent's message stands, shown at that button.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Reopening {
+    /// co:op is reopening it, after waiting for another co:op job when one holds the project.
+    Running,
+    /// Another co:op job kept the project busy, so nothing changed: the offer can be pressed again.
+    Busy,
+    /// co:op did not reopen it: why, in its own words, and all it printed for Copy details.
+    Failed { said: String, output: String },
+}
+
+/// How a `coop tasks reopen` ended.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ReopenEnd {
+    Reopened,
+    /// Refused because several commits carry the task's trailer: a follow-up task carries the feedback.
+    SeveralCommits,
+    /// Not reopened: busy, or refused or failed for another reason.
+    Not(Reopening),
+}
+
+/// How a `coop tasks reopen --json` ended, by its exit code (None when it could not run) and
+/// output. A failure's words are coop's reason only, never its headline or the commands it names:
+/// those say what to run in a terminal, and the button is already here. An error without a reason
+/// (a failure, not a refusal) can name folders and processes, so it shows only in the details.
+pub fn reopen_end(code: Option<i32>, stdout: &[u8], stderr: &[u8]) -> ReopenEnd {
+    match code {
+        Some(0) => ReopenEnd::Reopened,
+        Some(REOPEN_SEVERAL_COMMITS) => ReopenEnd::SeveralCommits,
+        Some(REOPEN_BUSY) => ReopenEnd::Not(Reopening::Busy),
+        _ => {
+            let text = String::from_utf8_lossy(stdout);
+            let cause = text
+                .lines()
+                .rev()
+                .find_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+                .and_then(|v| v.pointer("/error/cause").and_then(|c| c.as_str()).map(|c| plain_line(&c.replace('\n', " "))))
+                .filter(|c| !c.is_empty());
+            let said = cause.unwrap_or_else(|| {
+                if code.is_none() { "co:op could not be started." } else { "Something went wrong. Copy details shows what co:op printed." }.into()
+            });
+            let output = format!("{}\n{}", text, String::from_utf8_lossy(stderr)).trim().to_string();
+            ReopenEnd::Not(Reopening::Failed { said, output })
+        }
+    }
+}
+
 /// A paragraph of a task file by its bold key ("**Acceptance criteria:** …"), up to the next
 /// blank line or key, or empty.
 pub fn task_paragraph(text: &str, key: &str) -> String {
@@ -6769,6 +6820,27 @@ mod world_index_tests {
 #[cfg(test)]
 mod followup_tests {
     use super::*;
+
+    #[test]
+    fn a_reopen_ends_by_coops_exit_code_and_shows_only_its_reason() {
+        assert_eq!(reopen_end(Some(0), b"{\"id\":\"t\"}", b""), ReopenEnd::Reopened);
+        assert_eq!(reopen_end(Some(REOPEN_SEVERAL_COMMITS), b"", b""), ReopenEnd::SeveralCommits);
+        // A busy checkout is told by its exit code, whatever coop printed.
+        let busy = b"Waiting for another co:op process to finish with this checkout\xe2\x80\xa6\n(pid 4075)";
+        assert_eq!(reopen_end(Some(REOPEN_BUSY), b"", busy), ReopenEnd::Not(Reopening::Busy));
+        // A refusal shows its reason, not its headline or the command it names; the details keep all.
+        let refused = br#"{"error":{"headline":"Could not reopen t","cause":"It is blocked. Your answer to its decision is the feedback.","rows":[["Answer it:","coop tasks unblock t"]],"exit_code":1}}"#;
+        let ReopenEnd::Not(Reopening::Failed { said, output }) = reopen_end(Some(1), refused, b"") else { panic!("a refusal is a failure") };
+        assert_eq!(said, "It is blocked. Your answer to its decision is the feedback.");
+        assert!(output.contains("coop tasks unblock t"));
+        // A failure without a reason can name folders and processes: only the details have it.
+        let raw = br#"{"error":{"headline":"acquire ref authority for /Users/me/app: held (pid 4075)","exit_code":1}}"#;
+        let ReopenEnd::Not(Reopening::Failed { said, output }) = reopen_end(Some(1), raw, b"") else { panic!("a failure") };
+        assert!(!said.contains("/Users") && !said.contains("pid") && !said.contains("acquire"), "{said}");
+        assert!(output.contains("pid 4075"));
+        let ReopenEnd::Not(Reopening::Failed { said, .. }) = reopen_end(None, b"", b"") else { panic!("no run is a failure") };
+        assert_eq!(said, "co:op could not be started.");
+    }
 
     #[test]
     fn a_follow_up_task_keeps_the_whole_feedback_the_finished_task_and_its_queue() {

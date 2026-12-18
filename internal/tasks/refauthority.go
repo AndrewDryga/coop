@@ -26,14 +26,29 @@ func LockRefAuthority(cfg *config.Config, repo string) (func(), error) {
 	}
 	release, holder, err := cfg.TryLock("ref", checkout)
 	if errors.Is(err, config.ErrLockHeld) {
-		if holder != "" {
-			holder = " (" + holder + ")"
-		}
 		// Fail fast rather than block the loop forever.
-		return nil, fmt.Errorf("another coop process is validating or consuming a completion in %s%s — wait for it to finish, then retry", checkout, holder)
+		return nil, &RefAuthorityBusy{Checkout: checkout, Holder: holder}
 	}
 	return release, err
 }
+
+// RefAuthorityBusy is LockRefAuthority's refusal while another process holds the lock. It is typed
+// so a caller that may wait (a person's reopen) tells contention apart from every other failure,
+// which happened before anything was changed, without reading the message.
+type RefAuthorityBusy struct {
+	Checkout string
+	Holder   string // the holder's "pid N" note, or ""
+}
+
+func (e *RefAuthorityBusy) Error() string {
+	holder := ""
+	if e.Holder != "" {
+		holder = " (" + e.Holder + ")"
+	}
+	return fmt.Sprintf("another coop process is validating or consuming a completion in %s%s — wait for it to finish, then retry", e.Checkout, holder)
+}
+
+func (e *RefAuthorityBusy) Unwrap() error { return config.ErrLockHeld }
 
 // ErrRefAuthorityMoved reports that HEAD moved between the value validation is about to trust and
 // the first read inside the ref-authority window — the compare-and-swap failing closed. A sentinel

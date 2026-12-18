@@ -1172,6 +1172,8 @@ pub struct Shell {
     pub offers_taken: std::collections::HashSet<(usize, usize, usize)>,
     /// The follow-up tasks offered in place of reopens coop refused, by the reopen offer.
     pub followups: HashMap<(usize, usize, usize), FollowUp>,
+    /// Where each pressed Reopen offer stands while it runs, or why it did not go through.
+    pub reopening: HashMap<(usize, usize, usize), Reopening>,
     /// The projects whose agent was asked, from a fork's Checks, to set up the project's checks.
     pub checks_asked: HashSet<String>,
     /// The conversation and message of each offered answer that was pressed.
@@ -1726,6 +1728,7 @@ impl Shell {
             asks: HashMap::new(),
             offers_taken: std::collections::HashSet::new(),
             followups: HashMap::new(),
+            reopening: HashMap::new(),
             checks_asked: HashSet::new(),
             answers_taken: Vec::new(),
             names: RefCell::new((u64::MAX, HashMap::new())),
@@ -8655,13 +8658,17 @@ impl Shell {
         cx.notify();
     }
 
-    /// Reopens a finished task from an agent's offer. When coop refuses because several commits
-    /// carry the task's trailer, the offer becomes a follow-up task the person can create. Any
-    /// other failure says why and leaves the offer to press again.
+    /// Reopens a finished task from an agent's offer, with its state shown at the button in this
+    /// conversation, never over the page: Reopening while coop runs (it waits out another co:op job
+    /// holding the project for a short time), Reopened when it went through. When coop refuses
+    /// because several commits carry the task's trailer, the offer becomes a follow-up task the
+    /// person can create. A busy project or another failure says why under the button, with the
+    /// details to copy, and leaves the offer to press again with the same feedback.
     fn reopen_offer(&mut self, key: (usize, usize, usize), project: &str, what: &str, feedback: &str, cx: &mut Context<Self>) {
         let Some(dir) = self.project_path(project) else {
             self.offers_taken.remove(&key);
-            return self.warn("That project's folder is not here any more.", cx);
+            self.reopening.insert(key, Reopening::Failed { said: "That project's folder is not here any more.".into(), output: String::new() });
+            return cx.notify();
         };
         let (title, queue, path) = {
             let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
@@ -8679,36 +8686,37 @@ impl Shell {
             state: FollowUpState::Offered,
         };
         self.followups.remove(&key);
+        self.reopening.insert(key, Reopening::Running);
         // The id and the feedback are one argument each. No shell reads them.
         let mut argv = task_command("reopen", what);
         argv.insert(4, task_text_arg(feedback));
         argv.push("--json".into());
-        self.say(format!("Running  {}", shell_line(&argv)), cx);
         let shared = self.live.clone();
         cx.spawn(async move |this, cx| {
             let at = dir.clone();
             let result = cx.background_executor().spawn(async move { run_coop(&argv, &dir).ok() }).await;
             shared.poke.store(true, Ordering::Relaxed);
             let _ = this.update(cx, |this, cx| {
-                match result {
-                    Some(out) if out.status.success() => this.say("Reopened. The task is back in Todo with the feedback.", cx),
+                let end = match &result {
+                    Some(out) => reopen_end(out.status.code(), &out.stdout, &out.stderr),
+                    None => reopen_end(None, b"", b""),
+                };
+                this.reopening.remove(&key);
+                match end {
+                    ReopenEnd::Reopened => {}
                     // coop's own refusal for this case, by its exit code: the feedback goes to a new task.
-                    Some(out) if out.status.code() == Some(REOPEN_SEVERAL_COMMITS) => {
+                    ReopenEnd::SeveralCommits => {
                         this.offers_taken.remove(&key);
                         this.followups.insert(key, followup);
-                        this.say("co:op cannot reopen this task. A follow-up task can carry your feedback.", cx);
                     }
-                    Some(out) => {
+                    ReopenEnd::Not(state) => {
                         this.offers_taken.remove(&key);
-                        let said = command_failure(&out.stdout, &out.stderr)
-                            .map(|l| plain_line(&l))
-                            .unwrap_or_else(|| "The command failed and printed nothing.".into());
-                        let all = format!("{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-                        this.say_failed("Reopen task", said, &at, &all, cx);
-                    }
-                    None => {
-                        this.offers_taken.remove(&key);
-                        this.say_failed("Reopen task", "Could not run coop.", &at, "", cx);
+                        // Diagnostics keeps every failure, as a toast's would be kept.
+                        if let Reopening::Failed { said, output } = &state {
+                            let reason = output.lines().rev().map(str::trim).find(|l| !l.is_empty()).unwrap_or_default();
+                            crate::diagnostics::note(&at, "Reopen task", 0., &format!("{said} · {reason}"));
+                        }
+                        this.reopening.insert(key, state);
                     }
                 }
                 cx.notify();

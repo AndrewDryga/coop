@@ -933,6 +933,8 @@ OPTIONS
   A blocked task takes your answer instead: coop tasks unblock.
   co:op refuses while a loop's final review is running, and for a task with
   several commits carrying its trailer.
+  While another co:op process is landing or checking commits in this
+  checkout, the reopen waits up to 20 seconds for it, then changes nothing.
 
 EXAMPLES
   coop tasks reopen login-retries "Stop retrying after a 401."
@@ -943,6 +945,7 @@ EXIT STATUS
   1  co:op refused it, or could not read the queue or move the task
   2  invalid arguments, or the ID matches no task or several
   3  the task has more than one commit
+  4  another co:op process kept the checkout busy; nothing was changed
 
 ==============================================================================
 

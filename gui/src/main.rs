@@ -1572,7 +1572,9 @@ fn main() {
                                         )));
                                     }
                                     // "agent=reopen": a Reopen offer coop refused, with its follow-up task;
-                                    // "agent=reopen-made": that task filed.
+                                    // "agent=reopen-made": that task filed. "agent=reopen-running",
+                                    // "agent=reopen-busy" and "agent=reopen-failed": a Reopen at work, one
+                                    // another co:op job kept from going through, and one coop refused.
                                     if how.starts_with("reopen") {
                                         let done = {
                                             let world = shell.shared().world.lock().unwrap_or_else(|e| e.into_inner());
@@ -1588,6 +1590,22 @@ fn main() {
                                                 "I can send that back to the task that added the check.\n\n\
                                                  ```actions\nreopen {id} {feedback}\n```"
                                             )));
+                                            let key = (t.key(), t.items().len() - 1, 1000);
+                                            let reopening = match how {
+                                                "reopen-running" => Some(model::Reopening::Running),
+                                                "reopen-busy" => Some(model::Reopening::Busy),
+                                                "reopen-failed" => Some(model::Reopening::Failed {
+                                                    said: "A loop's final review is running.".into(),
+                                                    output: "Could not reopen the task\n\nA loop's final review is running.".into(),
+                                                }),
+                                                _ => None,
+                                            };
+                                            if let Some(state) = reopening {
+                                                if state == model::Reopening::Running {
+                                                    shell.offers_taken.insert(key);
+                                                }
+                                                shell.reopening.insert(key, state);
+                                            }
                                             let state = if how == "reopen-made" {
                                                 model::FollowUpState::Made(id.clone())
                                             } else {
@@ -1603,7 +1621,9 @@ fn main() {
                                                 feedback: feedback.into(),
                                                 state,
                                             };
-                                            shell.followups.insert((t.key(), t.items().len() - 1, 1000), followup);
+                                            if matches!(how, "reopen" | "reopen-made") {
+                                                shell.followups.insert(key, followup);
+                                            }
                                         }
                                     }
                                     // "agent=md": the agent answers with the markdown file COOP_GUI_MD names.

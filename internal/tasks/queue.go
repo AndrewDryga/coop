@@ -487,11 +487,20 @@ func CmdTasks(host Host, cfg *config.Config, args []string) (int, error) {
 		// the work loop's own validate→consume window, so `coop tasks done` can never land mid-loop
 		// (and a running loop can never make this refuse by moving HEAD underneath it). A reopen
 		// captures its review authority from HEAD, so it takes the same lock.
-		release, lockErr := LockRefAuthority(cfg, repo)
-		if lockErr != nil {
-			return -1, fmt.Errorf("acquire ref authority for %s: %w", repo, lockErr)
+		// A person's reopen waits a bounded time for it (lockForReopen); a close fails fast.
+		if sub == "reopen" {
+			release, code, lockErr := lockForReopen(cfg, repo, rels, rest[1:])
+			if lockErr != nil {
+				return code, lockErr
+			}
+			defer release()
+		} else {
+			release, lockErr := LockRefAuthority(cfg, repo)
+			if lockErr != nil {
+				return -1, fmt.Errorf("acquire ref authority for %s: %w", repo, lockErr)
+			}
+			defer release()
 		}
-		defer release()
 	}
 	if len(rels) > 1 {
 		// A monorepo can configure several queues (COOP_TASKS, or repeated --tasks) — the same set

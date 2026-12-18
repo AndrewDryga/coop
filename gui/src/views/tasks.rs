@@ -1258,6 +1258,23 @@ fn followup_card(key: (usize, usize, usize), f: &FollowUp, uid: usize, cx: &mut 
         }))
 }
 
+/// Under a Reopen that did not go through: why, and that pressing it again sends the same
+/// feedback. coop's whole output is one copy away, never on the page.
+fn reopen_note(shell: &Shell, key: (usize, usize, usize), state: &Reopening, uid: usize, cx: &mut Context<Shell>) -> Div {
+    let (title, detail, output) = match state {
+        Reopening::Busy => (
+            "Not reopened: another co:op job kept this project busy".to_string(),
+            "Nothing changed. Press Reopen again to send the same feedback.".to_string(),
+            String::new(),
+        ),
+        Reopening::Failed { said, output } => ("co:op did not reopen this task".to_string(), said.clone(), output.clone()),
+        Reopening::Running => return div(),
+    };
+    notice(Tone::Warn, title, detail)
+        .w_full()
+        .when(!output.is_empty(), |d| d.child(code_copy(shell, ("reopen-copy", uid), key, output, cx)))
+}
+
 /// The color of the mark on an opened screenshot.
 fn opened_color() -> gpui::Hsla {
     theme::body()
@@ -6476,6 +6493,11 @@ fn rich_view(
                         let press = if id.is_empty() { OfferPress::None } else { OfferPress::OpenTask(project.clone(), id.clone()) };
                         look.now = Some(("Filed a follow-up task with your feedback".into(), press, "Opens the task."));
                     }
+                    // A pressed Reopen says where it stands at the button until coop answers.
+                    let reopening = shell.reopening.get(&offer_key);
+                    if reopening == Some(&Reopening::Running) {
+                        look.now = Some((format!("Reopening {}\u{2026}", look.shown), OfferPress::None, ""));
+                    }
                     let (about_s, of) = (&look.shown, look.other.as_deref());
                     // A decision takes one answer: once one was pressed, the others offered up to
                     // then are closed. Offers in a later message are for a later decision.
@@ -6629,6 +6651,9 @@ fn rich_view(
                     row = if wraps { row.child(div().w_full().flex().child(button)) } else { row.child(button) };
                     if held && let Some(f) = followup {
                         row = row.child(followup_card(offer_key, f, uid + k, cx));
+                    }
+                    if let Some(state) = reopening.filter(|r| **r != Reopening::Running) {
+                        row = row.child(reopen_note(shell, offer_key, state, uid + k, cx));
                     }
                 }
                 row

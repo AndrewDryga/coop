@@ -1,6 +1,8 @@
 package tasks
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/ui"
 )
@@ -29,6 +32,87 @@ const reopenedBy = "Reopened with a person's feedback"
 // ReopenExitSeveralCommits is the exit code of a reopen refused because several commits carry the
 // task's trailer, so a program can offer a new task for the fix without reading the message.
 const ReopenExitSeveralCommits = 3
+
+// ReopenExitBusy is the exit code of a reopen refused because another co:op process held the
+// checkout's ref authority for the whole wait. Nothing was changed, so a program can send the same
+// reopen again.
+const ReopenExitBusy = 4
+
+// reopenLockWait bounds how long a reopen waits for the ref authority. Its holders keep it for a
+// completion's validate-and-consume window, a signing rewrite or a fork's land: seconds, so a
+// person's press outlasts them, and a stuck holder still ends in a refusal. A test shortens it.
+var reopenLockWait = 20 * time.Second
+
+const reopenLockPoll = 200 * time.Millisecond
+
+// lockForReopen takes the ref authority for a reopen, waiting a bounded time while another process
+// holds it. Only that contention is waited out: it is refused before the reopen reads or changes
+// anything, so trying again cannot repeat a change. Every other failure returns at once. After a
+// wait, the task must be as it was when the reopen started (same folder, task.md and log.md), so a
+// reopen pressed for one completion never lands on a newer one or on a task another reopen took.
+// HEAD may move meanwhile (a land or a signing rewrite holds the same lock); the reopen reads its
+// commit under the lock.
+func lockForReopen(cfg *config.Config, repo string, rels, args []string) (func(), int, error) {
+	release, err := LockRefAuthority(cfg, repo)
+	var busy *RefAuthorityBusy
+	if !errors.As(err, &busy) {
+		if err != nil {
+			return nil, -1, fmt.Errorf("acquire ref authority for %s: %w", repo, err)
+		}
+		return release, 0, nil
+	}
+	req, _ := parseTaskReopenArgs(args) // malformed arguments were refused before the lock
+	id := ui.SafeInline(req.id)
+	before := reopenMark(repo, rels, req.id)
+	ui.Note("Waiting for another co:op process to finish with this checkout…")
+	for deadline := time.Now().Add(reopenLockWait); time.Now().Before(deadline); {
+		time.Sleep(reopenLockPoll)
+		release, err = LockRefAuthority(cfg, repo)
+		if errors.As(err, &busy) {
+			continue
+		}
+		if err != nil {
+			return nil, -1, fmt.Errorf("acquire ref authority for %s: %w", repo, err)
+		}
+		if reopenMark(repo, rels, req.id) != before {
+			release()
+			return nil, 1, ui.CommandFailed("Could not reopen "+id,
+				"It changed while co:op waited for another co:op process. Look at it again before you reopen it.")
+		}
+		return release, 0, nil
+	}
+	rows := [][2]string{{"Try again:", fmt.Sprintf("coop tasks reopen %s %q", id, "<feedback>")}}
+	if busy.Holder != "" {
+		rows = append(rows, [2]string{"Busy with:", ui.SafeInline(busy.Holder)})
+	}
+	refusal := ui.CommandFailed("Could not reopen "+id,
+		fmt.Sprintf("Another co:op process kept this checkout busy for %s. Nothing was changed.", reopenLockWait.Round(time.Second)), rows...)
+	refusal.ExitCode = ReopenExitBusy
+	return nil, ReopenExitBusy, refusal
+}
+
+// reopenMark is what a reopen checks did not change while it waited: which queue and folder hold
+// task id, and its task.md and log.md. "" when no queue has it.
+func reopenMark(repo string, rels []string, id string) string {
+	h, found := sha256.New(), false
+	for _, rel := range rels {
+		t, err := FindTask(filepath.Join(repo, rel), id)
+		if err != nil {
+			continue
+		}
+		found = true
+		fmt.Fprintf(h, "%s\x00%s\x00", rel, t.Dir)
+		for _, name := range []string{"task.md", "log.md"} {
+			body, _ := os.ReadFile(filepath.Join(t.Dir, name))
+			fmt.Fprintf(h, "%d\x00", len(body))
+			h.Write(body)
+		}
+	}
+	if !found {
+		return ""
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
 
 type reopenRequest struct {
 	id, feedback string
