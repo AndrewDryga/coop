@@ -2342,10 +2342,12 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     // `send` draws before the moved focus is applied; the window draws once after it.
     let _ = cx.update_window(any, |_, window, cx| window.draw(cx).clear(cx));
     let lit_after = message_frame(cx);
-    let why = cx.update_window(any, |_, window, _| crate::controls::focused_why(window).map(|(why, _)| why)).ok().flatten();
+    let why = cx.update_window(any, |_, window, _| crate::controls::focused_why(window)).ok().flatten();
+    let card = crate::controls::take_place("focused why");
     check(
-        "Tab reaches a disabled button and shows why it cannot be pressed",
-        why.as_deref() == Some("Stage files or hunks to generate a commit message."),
+        "Tab reaches a disabled button and shows why it cannot be pressed, under it",
+        why.as_ref().map(|(why, _)| why.as_ref()) == Some("Stage files or hunks to generate a commit message.")
+            && why.zip(card).is_some_and(|((_, at), card)| card.top() >= at.bottom()),
     );
     // The frame is drawn before the field inside it: the frame Tab left is unlit in the very next frame.
     check(
@@ -2502,6 +2504,22 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     };
     let before_answer = blocked(cx);
     let _ = window.update(cx, |shell, _, cx| shell.open_first_blocked(cx));
+    send(cx, Vec::new());
+    // Send answer sits at the window's bottom edge: Tab's reason shows above it, never over it.
+    let _ = crate::controls::take_place("focused why");
+    key(cx, "tab");
+    let _ = cx.update_window(any, |_, window, cx| window.draw(cx).clear(cx));
+    let (why, room) = cx
+        .update_window(any, |_, window, _| (crate::controls::focused_why(window), window.viewport_size().height))
+        .unwrap_or((None, px(0.)));
+    let card = crate::controls::take_place("focused why");
+    check(
+        "Tab's reason for a disabled button at the bottom edge shows above it, inside the window",
+        why.zip(card).is_some_and(|((_, at), card)| {
+            at.bottom() + card.size.height > room && card.bottom() <= at.top() && card.top() >= px(0.)
+        }),
+    );
+    let _ = window.update(cx, |shell, window, cx| window.focus(&gpui::Focusable::focus_handle(shell.answer_input.read(cx), cx), cx));
     send(cx, Vec::new());
     // The panel's one text box is the answer box, and it has the keyboard: a typed key lands in it.
     let type_x = |cx: &mut gpui::AsyncApp| {

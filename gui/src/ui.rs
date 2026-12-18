@@ -14535,11 +14535,16 @@ impl Render for Shell {
                 d.child(gpui::deferred(views::switcher::render(self, w, window, cx)).with_priority(3))
             })
             .when_some(self.sheet, |d, sheet| d.child(gpui::deferred(self.settings_sheet(sheet, w, cx)).with_priority(10)))
-            // Tab on a control that cannot be pressed: its reason under it, as the pointer's tooltip shows it.
+            // Tab on a control that cannot be pressed: its reason under it, as the pointer's tooltip
+            // shows it; above it when the room below is too small, so it never covers the control.
             .when_some(crate::controls::focused_why(window), |d, (why, at)| {
                 let card = tip_frame().when(wraps(window, &why, FontWeight::NORMAL, TIP - TIP_INSIDE), |d| d.w(px(TIP))).child(why);
-                let below = at.bottom_left() + point(px(0.), px(theme::SPACE_4));
-                d.child(gpui::deferred(gpui::anchored().position(below).snap_to_window().child(card)).with_priority(11))
+                let card = gpui::anchored()
+                    .attach(at, gpui::Anchor::BottomLeft)
+                    .offset(point(px(0.), px(theme::SPACE_4)))
+                    .snap_to_window()
+                    .child(placed(card, "focused why"));
+                d.child(gpui::deferred(card).with_priority(11))
             })
             .when_some(self.toast.clone(), |d, toast| {
                 let age = (now() - toast.at) as f32;
