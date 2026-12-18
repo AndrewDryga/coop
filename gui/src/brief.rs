@@ -285,7 +285,14 @@ fn changed(path: &std::path::Path) -> Option<SystemTime> {
 }
 
 impl Cache {
-    pub fn prepare(&self, shared: &Shared, project: &str, dir: &str, background: bool) -> Vec<String> {
+    pub fn prepare(
+        &self,
+        shared: &Shared,
+        project: &str,
+        dir: &str,
+        background: bool,
+        checks: Option<&crate::git::pull_request::actions::Summary>,
+    ) -> Vec<String> {
         let mut saved_state = if background {
             let Ok(guard) = self.ready.try_lock() else { return Vec::new() };
             guard
@@ -302,10 +309,13 @@ impl Cache {
         let copies = copies(dir, &forks);
         let status = {
             let w = world();
-            if !w.project(project).is_some_and(|p| p.path == dir) {
-                return Vec::new();
+            let Some(p) = w.project(project).filter(|p| p.path == dir) else { return Vec::new() };
+            let mut text = status(&w, project, &copies);
+            if let Some(checks) = checks.filter(|c| c.repo.eq_ignore_ascii_case(&p.github)) {
+                text.push_str("\n## ");
+                text.push_str(&checks.report());
             }
-            status(&w, project, &copies)
+            text
         };
         let hash = dir.bytes().fold(0xcbf29ce484222325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3));
         let home = std::env::var("HOME").unwrap_or_default();

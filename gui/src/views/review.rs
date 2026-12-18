@@ -2992,9 +2992,9 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                 .when(destination.is_none(), |d| d.items_end())
                 .gap(px(10.))
                 .child(
-                    header_text(div().id("review-fork-name"), DISPLAY, 18., FontWeight::SEMIBOLD, cx)
+                    header_text(div().id("review-fork-name"), DISPLAY, if destination.is_some() { 16. } else { 18. }, FontWeight::SEMIBOLD, cx)
                         .min_w_0()
-                        .when(destination.is_some(), |d| d.max_w(relative(0.34)))
+                        .when(destination.is_some(), |d| d.max_w(relative(0.36)))
                         .text_color(theme::text())
                         .clipped(f.name.clone())
                         .when(!f.branch.is_empty(), |d| d.tooltip(tip(format!("Branch {}", f.branch)))),
@@ -3002,7 +3002,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                 .when(f.isolated && destination.is_none(), |d| d.child(tag("isolated").self_center()))
                 .child(icon("arrow", 15., theme::muted()).self_center())
                 .child(match destination {
-                    Some(pr) => pull_request::destination(shell, pr, compact, cx),
+                    Some(pr) => pull_request::destination(shell, project, pr, compact, cx),
                     None => branch_label(&into, cx).text_color(theme::body()),
                 });
             review_heading(agent_icon(&agent_of(&f.agent), RunKind::Fork, 18., theme::text()), title, beside)
@@ -3465,7 +3465,7 @@ fn fork_commits(shell: &Shell, project: &Project, fork: &Fork, r: &ForkReview, c
             r.commits.iter().take(shown).enumerate().map(|(i, (sha, title))| {
                 let dir = if fork.isolated { fork.path.clone() } else { project.path.clone() };
                 let id = sha.clone();
-                commit_row(i, sha, title, None, shell.actions.commit(project, sha), cx)
+                commit_row(shell, i, sha, title, None, shell.actions.commit(project, sha), cx)
                     .on_click(cx.listener(move |this, _, _, cx| this.inspect_commit(dir.clone(), id.clone(), cx)))
             }),
         );
@@ -3493,7 +3493,7 @@ fn fork_commits(shell: &Shell, project: &Project, fork: &Fork, r: &ForkReview, c
         )
         .child(short_id(&c.sha, 8).text_color(theme::muted()))
         .child(div().min_w_0().flex_1().clipped(title.clone()))
-        .when_some(shell.actions.commit(project, &c.sha), |d, summary| d.child(actions::badge("fork-commit-actions", summary, false, cx)))
+        .when_some(shell.actions.commit(project, &c.sha), |d, summary| d.child(actions::badge(shell, "fork-commit-actions", summary, false, cx)))
         .child(wrap_button(shell, cx));
     let pane = well().child(head);
     let Some((body, diff)) = &c.loaded else { return pane.child(blank("Reading commit…", "")) };
@@ -3563,11 +3563,12 @@ fn commit_list(shell: &Shell, key: &'static str, rows: impl Iterator<Item = Stat
 }
 
 fn commit_row(
+    shell: &Shell,
     i: usize,
     sha: &str,
     subject: &str,
     metadata: Option<&Ahead>,
-    summary: Option<crate::git::pull_request::actions::Summary>,
+    summary: Option<actions::Target>,
     cx: &Context<Shell>,
 ) -> Stateful<Div> {
     action(("ahead", i))
@@ -3588,7 +3589,7 @@ fn commit_row(
         })
         .child(short_id(sha, 8).flex_none().text_color(theme::muted()))
         .child(div().flex_1().min_w_0().text_color(theme::text()).clipped(subject.to_owned()))
-        .when_some(summary, |d, s| d.child(actions::badge(("row-actions", i), s, true, cx)))
+        .when_some(summary, |d, s| d.child(actions::badge(shell, ("row-actions", i), s, true, cx)))
         .when_some(metadata, |d, c| d.child(num(fmt_ago(c.at)).flex_none().text_size(px(12.)).text_color(theme::muted())))
 }
 
@@ -3857,7 +3858,7 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, cx: &m
         commit_list(shell, "branch-commits", listed.iter().enumerate().map(|(i, c)| {
             let summary = shell.actions.commit(project, &c.sha);
             let (project, sha) = (project.name.clone(), c.sha.clone());
-            commit_row(i, &c.sha, &c.subject, (!plain).then_some(c), summary, cx)
+            commit_row(shell, i, &c.sha, &c.subject, (!plain).then_some(c), summary, cx)
                 .on_click(cx.listener(move |this, _, _, cx| this.open_commit(&project, &sha, cx)))
         }))
     };
@@ -4008,7 +4009,7 @@ fn commit_detail(shell: &Shell, w: &World, project: &str, sha: &str, cx: &mut Co
                         })
                         .when_some(at, |d, at| d.child(dot_sep()).child(num(fmt_ago(at))))
                         .when_some(w.project(project).and_then(|p| shell.actions.commit(p, sha)), |d, summary| {
-                            d.child(dot_sep()).child(actions::badge("commit-actions", summary, false, cx))
+                            d.child(dot_sep()).child(actions::badge(shell, "commit-actions", summary, false, cx))
                         })
                         .when_some(totals, |d, (files, added, removed)| {
                             d.child(
@@ -4415,8 +4416,8 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
                                 } else {
                                     status(standing, standing_color(standing))
                                 })
-                                .when_some(published.and_then(|pr| shell.actions.pr(pr)), |d, summary| {
-                                    d.child(actions::badge(("fork-actions", i), summary, true, cx))
+                                .when_some(published.and_then(|pr| shell.actions.pr(pr, &p.name, &p.path)), |d, summary| {
+                                    d.child(actions::badge(shell, ("fork-actions", i), summary, true, cx))
                                 })
                                 .when(!f.updated.is_empty(), |d| {
                                     d.child(div().min_w_0().text_size(px(12.)).text_color(theme::muted()).clipped(f.updated.clone()))
@@ -4647,7 +4648,7 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
                             .clipped(c.subject.clone()),
                     )
                     .when_some(shell.actions.commit(p, &c.sha), |d, summary| {
-                        d.child(actions::badge(SharedString::from(format!("branch-actions-{i}-{n}")), summary, true, cx))
+                        d.child(actions::badge(shell, SharedString::from(format!("branch-actions-{i}-{n}")), summary, true, cx))
                     })
                     .child(num(fmt_ago(c.at)).flex_none().text_size(px(11.5)).text_color(theme::muted()))
                     .into_any_element(),
@@ -4771,7 +4772,7 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
                                 .child(num(commit_age(c.at)))
                                 .child(div().flex_1())
                                 .when_some(w.project(&c.project).and_then(|p| shell.actions.commit(p, &c.sha)), |d, summary| {
-                                    d.child(actions::badge(("shipped-actions", i), summary, true, cx))
+                                    d.child(actions::badge(shell, ("shipped-actions", i), summary, true, cx))
                                 })
                                 .child(row_counts(c.added, c.removed)),
                         ),

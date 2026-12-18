@@ -457,13 +457,24 @@ impl PrState {
         let (label, _, color) = self.look();
         match number {
             Some(n) => status(format!("PR #{n} {}", label.to_lowercase()), color),
-            None => status(label, color),
+            None => status(label, color).font_weight(FontWeight::MEDIUM).text_color(theme::body()),
         }
     }
 }
 
-fn pr_number(number: u64, cx: &gpui::App) -> Div {
-    header_text(div(), DISPLAY, 17., FontWeight::MEDIUM, cx).flex_none().text_color(theme::muted()).child(format!("#{number}"))
+fn linked_title(title: &str, number: u64, url: String, size: f32, cx: &Context<Shell>) -> gpui::Stateful<Div> {
+    let title = if title.is_empty() { "Pull request" } else { title };
+    header_text(action("linked-pr-title"), DISPLAY, size, FontWeight::MEDIUM, cx)
+        .flex()
+        .min_w_0()
+        .items_center()
+        .gap(px(4.))
+        .text_color(theme::text())
+        .hover(|s| s.text_color(theme::cyan()).underline())
+        .tooltip(tip(format!("{title} (#{number}) · Open on GitHub")))
+        .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)))
+        .child(div().min_w_0().clipped(title.to_owned()))
+        .child(div().flex_none().text_color(theme::muted()).child(format!("(#{number})")))
 }
 
 pub(super) fn visit(url: String, primary: bool, cx: &Context<Shell>) -> gpui::Stateful<Div> {
@@ -479,85 +490,61 @@ pub(super) fn publish_button(source: &Source, label: &'static str, cx: &Context<
 }
 
 fn branches(repo: Option<&str>, head: &str, base: &str, cx: &gpui::App) -> Div {
-    let head = match repo {
-        Some(repo) => super::review::project_branch(repo, head, cx),
-        None => super::review::branch_label(head, cx),
-    };
-    div().flex().items_center().min_w_0().gap(px(7.)).child(head.text_color(theme::body())).child(icon("arrow", 13., theme::muted())).child(
-        div().font_family(theme::MONO).text_size(px(12.)).flex_none().max_w(px(120.)).text_color(theme::text()).clipped(base.to_owned()),
-    )
-}
-
-pub(super) fn destination(shell: &Shell, pr: &Incoming, compact: bool, cx: &Context<Shell>) -> Div {
-    let url = pr.url();
-    let (label, symbol, color) = pr.state.look();
-    let title = if pr.title.is_empty() { "Pull request" } else { &pr.title };
-    let identity = action("linked-pr-number")
-        .flex_none()
+    div()
         .flex()
         .items_center()
-        .gap(px(5.))
-        .text_color(color)
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_size(px(13.))
-        .hover(|s| s.underline())
-        .tooltip(tip(format!("{} #{} · {title}", pr.repository(), pr.number())))
-        .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)))
-        .child(icon(symbol, 15., color))
-        .child(format!("{label} #{}", pr.number()));
-    div()
-        .flex_1()
         .min_w_0()
+        .gap(px(6.))
+        .text_color(theme::body())
+        .when_some(repo, |d, repo| d.child(div().max_w(px(180.)).clipped(repo.to_owned())))
+        .child(super::review::branch_label(base, cx).flex_none().max_w(px(118.)))
+        .child(icon("arrow-left", 13., theme::muted()))
+        .child(
+            header_text(div().id("pr-head"), theme::MONO, 12., FontWeight::NORMAL, cx)
+                .min_w_0()
+                .text_color(theme::muted())
+                .clipped(head.to_owned())
+                .tooltip(tip(format!("{base} ← {head}"))),
+        )
+}
+
+pub(super) fn destination(shell: &Shell, project: &Project, pr: &Incoming, compact: bool, cx: &Context<Shell>) -> Div {
+    let checks = shell.actions.pr(pr, &project.name, &project.path);
+    let identity = div()
         .flex()
-        .flex_col()
-        .gap(px(3.))
-        .child(
-            div().flex().items_center().gap(px(8.)).child(identity).child(
-                div()
-                    .min_w_0()
-                    .font_family(DISPLAY)
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(theme::text())
-                    .text_size(px(15.))
-                    .clipped(title.to_owned()),
-            ),
-        )
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(10.))
-                .child(branches(None, pr.branch(), pr.base(), cx))
-                .when_some(shell.actions.pr(pr), |d, summary| d.child(super::review::actions::badge("pr-actions", summary, compact, cx))),
-        )
+        .max_w_full()
+        .items_center()
+        .gap(px(11.))
+        .child(linked_title(&pr.title, pr.number(), pr.url(), 14., cx))
+        .child(pr.state.badge(None))
+        .when_some(checks, |d, summary| d.child(super::review::actions::badge(shell, "pr-actions", summary, compact, cx)));
+    div().flex_1().min_w_0().flex().flex_col().gap(px(1.)).child(identity).child(branches(None, pr.branch(), pr.base(), cx))
 }
 
 fn preview_heading(shell: &Shell, draft: &Draft, existing: Option<&ExistingPr>, cx: &Context<Shell>) -> Div {
     let mut title = div().flex_1().min_w_0().flex().items_end().gap(px(8.));
-    let mut actions = div().flex().items_center();
     let mut details = div().flex().items_center().gap(px(10.)).min_w_0().text_color(theme::body());
     let name = header_text(div(), DISPLAY, 18., FontWeight::SEMIBOLD, cx).min_w_0().text_color(theme::text());
     let glyph = if let Some(pr) = existing {
-        title = title.child(name.clipped(pr.title.clone())).child(pr_number(pr.number, cx));
+        let url = format!("https://github.com/{}/pull/{}", draft.repository, pr.number);
+        title = title.child(linked_title(&pr.title, pr.number, url, 18., cx));
         details = details.child(pr.state.badge(None));
         if let Some(watched) = shell.displayed_pr(&draft.source).filter(|w| w.number() == pr.number)
-            && let Some(summary) = shell.actions.pr(watched)
+            && let Some(summary) = shell.actions.pr(watched, &draft.source.project, &draft.source.dir)
         {
-            details = details.child(super::review::actions::badge("preview-actions", summary, false, cx));
+            details = details.child(super::review::actions::badge(shell, "preview-actions", summary, false, cx));
         }
-        actions = actions.child(visit(format!("https://github.com/{}/pull/{}", draft.repository, pr.number), false, cx));
         pr.state.glyph()
     } else {
         title = title.child(name.child("New pull request"));
         icon("pull-request", 19., theme::body())
     };
-    div()
-        .flex_none()
-        .flex()
-        .flex_col()
-        .gap(px(6.))
-        .child(super::review::review_heading(glyph, title, actions))
-        .child(details.child(branches(Some(&draft.repository), &draft.branch, &draft.source.base, cx)))
+    div().flex_none().flex().flex_col().gap(px(6.)).child(super::review::review_heading(glyph, title, None)).child(details.child(branches(
+        Some(&draft.repository),
+        &draft.branch,
+        &draft.source.base,
+        cx,
+    )))
 }
 
 pub fn render(shell: &Shell, w: &World, form: &Form, source: &Source, held: Option<String>, cx: &mut Context<Shell>) -> Div {

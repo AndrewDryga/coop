@@ -212,7 +212,7 @@ fn send(shell: &mut Shell, cx: &mut Context<Shell>) {
         return;
     }
     let (project, dir, text) = (r.project.clone(), r.dir.clone(), message(&c.saved, &summary));
-    if shell.send_checkout_comments(&project, &dir, text, cx)
+    if shell.send_review_message(&project, &dir, text, cx)
         && shell.checkout.as_ref().is_some_and(|r| r.dir == dir && r.project == project)
     {
         clear_review(shell, cx);

@@ -450,6 +450,24 @@ The Review page follows work from a fork to the remote:
    A commit a repository and one of its worktrees share is listed under the repository, and a
    commit only a worktree has carries the repository's name.
 
+### GitHub Actions in Review
+
+With a GitHub.com origin and a signed-in GitHub CLI, Review shows workflow
+results beside commits and published PRs. Click a status to see the jobs,
+with failures first. Each row shows the workflow, job, trigger, result and
+elapsed time when available. **View run** opens the job on GitHub. If GitHub
+can’t list the jobs, the workflow link stays available. The Checks tab shows
+local checks.
+
+**Ask Super Agent** sends this snapshot to the project conversation. The agent
+can also read recent results for the selected revision in its project context.
+Coop includes up to 24 results with links and leaves out logs and step output.
+
+While Review is active, Coop refreshes recent runs about every 45 seconds.
+The list covers the latest 100 runs per visible repository. Selecting an older
+commit can fetch its runs when Coop can verify that GitHub has the commit.
+A missing icon means no result is available.
+
 ### Open a GitHub pull request
 
 In **Review**, select a fork and choose **Create pull request…** from the

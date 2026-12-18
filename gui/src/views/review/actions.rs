@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gpui::{Context, Div, ElementId, Stateful, prelude::*, px};
+use gpui::{Context, Div, ElementId, FontWeight, Stateful, div, prelude::*, px};
 
 use crate::git::pull_request::{
     Incoming,
@@ -19,6 +19,42 @@ const REFRESH: Duration = Duration::from_secs(45);
 pub struct Actions {
     repos: HashMap<String, Cached>,
     pending: Option<gpui::Task<()>>,
+    panel: Option<Panel>,
+}
+
+const MENU: &str = "github-checks";
+
+#[derive(Clone, Eq, PartialEq)]
+pub(in crate::views) struct Target {
+    project: String,
+    dir: String,
+    workflows: Summary,
+}
+
+impl Target {
+    fn matches(&self, project: &Project) -> bool {
+        self.project == project.name && self.dir == project.path && self.workflows.repo.eq_ignore_ascii_case(&project.github)
+    }
+}
+
+struct Panel {
+    target: Target,
+    position: gpui::Point<gpui::Pixels>,
+    checks: Summary,
+    scroll: gpui::UniformListScrollHandle,
+    opened: Instant,
+    loading: Option<gpui::Task<()>>,
+}
+
+impl Panel {
+    // Anchor to the known workflow count, even for a large test matrix.
+    fn visible_rows(&self) -> usize {
+        self.target.workflows.rows.len().clamp(3, PLACEHOLDER_WIDTHS.len())
+    }
+
+    fn reusable(&self) -> bool {
+        self.loading.is_some() || (!self.checks.partial && self.opened.elapsed() < REFRESH)
+    }
 }
 
 struct Cached {
@@ -56,12 +92,13 @@ impl Actions {
         }
     }
 
-    pub(super) fn commit(&self, p: &Project, sha: &str) -> Option<Summary> {
-        self.summary(&p.github, sha, None)
+    pub(super) fn commit(&self, p: &Project, sha: &str) -> Option<Target> {
+        Some(Target { project: p.name.clone(), dir: p.path.clone(), workflows: self.summary(&p.github, sha, None)? })
     }
 
-    pub(in crate::views) fn pr(&self, pr: &Incoming) -> Option<Summary> {
-        self.summary(pr.repository(), pr.remote_head(), Some((pr.number(), pr.branch())))
+    pub(in crate::views) fn pr(&self, pr: &Incoming, project: &str, dir: &str) -> Option<Target> {
+        let workflows = self.summary(pr.repository(), pr.remote_head(), Some((pr.number(), pr.branch())))?;
+        Some(Target { project: project.to_owned(), dir: dir.to_owned(), workflows })
     }
 }
 
@@ -153,15 +190,148 @@ impl Shell {
     }
 }
 
-pub(in crate::views) fn badge(id: impl Into<ElementId>, summary: Summary, compact: bool, cx: &Context<Shell>) -> Stateful<Div> {
-    let (symbol, color) = match summary.outcome {
+impl Shell {
+    fn open_checks(&mut self, target: Target, position: gpui::Point<gpui::Pixels>, cx: &mut Context<Self>) {
+        self.toggle_run_menu(MENU, "", cx);
+        let same = self.actions.panel.as_mut().filter(|p| p.target == target);
+        if self.run_menu != Some(MENU) {
+            if same.is_some() {
+                return;
+            }
+            // The previous card closed on mouse-down on a different badge.
+            self.run_menu = Some(MENU);
+        }
+        if let Some(panel) = same
+            && panel.reusable()
+        {
+            panel.position = position;
+            return;
+        }
+        let request = target.clone();
+        let loading = cx.spawn(async move |this, cx| {
+            let gh = cx.background_executor().spawn(async { crate::live::find("gh") }).await;
+            // Workflow rows and job rows differ in both order and count.
+            // Publish the entire list once so no link moves under the pointer.
+            let mut checks = request.workflows.clone();
+            for batch in request.workflows.rows.chunks(2) {
+                let tasks: Vec<_> = batch
+                    .iter()
+                    .map(|run| {
+                        let (dir, repo, run, gh) = (request.dir.clone(), request.workflows.repo.clone(), run.clone(), gh.clone());
+                        cx.background_executor().spawn(async move { actions::jobs(&gh, &dir, &repo, &run) })
+                    })
+                    .collect();
+                for (run, task) in batch.iter().zip(tasks) {
+                    checks.expand(run, task.await);
+                }
+                let active = this.update(cx, |shell, _| {
+                    if shell.actions.panel.as_ref().is_none_or(|p| p.target != request) {
+                        return false;
+                    }
+                    if shell.run_menu != Some(MENU) {
+                        shell.actions.panel = None;
+                        return false;
+                    }
+                    true
+                });
+                if !matches!(active, Ok(true)) {
+                    return;
+                }
+            }
+            let _ = this.update(cx, |shell, cx| {
+                if let Some(panel) = shell.actions.panel.as_mut().filter(|p| p.target == request) {
+                    panel.checks = checks;
+                    panel.loading = None;
+                    cx.notify();
+                }
+            });
+        });
+        self.actions.panel = Some(Panel {
+            scroll: gpui::UniformListScrollHandle::new(),
+            checks: target.workflows.clone(),
+            target,
+            position,
+            opened: Instant::now(),
+            loading: Some(loading),
+        });
+    }
+
+    // Never delay a chat turn for GitHub. Use the selected revision and
+    // enrich it only with job details from those same workflow runs.
+    pub(crate) fn checks_brief(&self, project: &str, dir: &str) -> Option<Summary> {
+        let world = self.live.world.try_lock().ok()?;
+        let p = world.project(project).filter(|p| p.path == dir)?;
+        let selected = match self.landing.as_ref().filter(|l| l.project() == project) {
+            Some(Landing::Commit { sha, .. }) => self.actions.commit(p, sha),
+            Some(Landing::Fork { .. }) => {
+                if self.tab == Tab::Commits
+                    && let Some(c) = &self.fork_commit
+                {
+                    self.actions.commit(p, &c.sha)
+                } else {
+                    let pr = self.pr_watch.as_ref()?.current()?;
+                    self.actions.pr(pr, project, dir)
+                }
+            }
+            _ => world.history.iter().find(|row| row.project == project).and_then(|row| self.actions.commit(p, &row.sha)),
+        }?;
+        self.actions.brief(p, selected)
+    }
+
+    fn ask_about_checks(&mut self, cx: &mut Context<Self>) {
+        let Some(panel) = self.actions.panel.as_ref().filter(|p| p.loading.is_none()) else { return };
+        let target = &panel.target;
+        if self.mode == Mode::Live
+            && !self.live.world.lock().unwrap_or_else(|e| e.into_inner()).project(&target.project).is_some_and(|p| target.matches(p))
+        {
+            self.shut_run_menu(cx);
+            self.warn("The project changed. Open its checks again.", cx);
+            return;
+        }
+        let (project, dir) = (target.project.clone(), target.dir.clone());
+        let text = format!("Explain these checks and what to investigate next.\n\n{}", panel.checks.report());
+        self.shut_run_menu(cx);
+        self.send_review_message(&project, &dir, text, cx);
+    }
+}
+
+impl Actions {
+    fn brief(&self, p: &Project, selected: Target) -> Option<Summary> {
+        if !selected.matches(p) {
+            return None;
+        }
+        if let Some(panel) = &self.panel
+            && panel.target == selected
+            && panel.opened.elapsed() < REFRESH * 2
+            && panel.loading.is_none()
+        {
+            Some(panel.checks.clone())
+        } else {
+            Some(selected.workflows)
+        }
+    }
+}
+
+fn look(outcome: Outcome) -> (&'static str, gpui::Hsla) {
+    match outcome {
         Outcome::Passed => ("check-circle", theme::success()),
         Outcome::Failed => ("x-circle", theme::danger()),
         Outcome::Attention => ("alert", theme::warning()),
         Outcome::Queued => ("clock", theme::amber()),
         Outcome::Running => ("clock", theme::cyan()),
         Outcome::Cancelled | Outcome::Skipped => ("ban", theme::muted()),
-    };
+    }
+}
+
+pub(in crate::views) fn badge(
+    shell: &Shell,
+    id: impl Into<ElementId>,
+    target: Target,
+    compact: bool,
+    cx: &Context<Shell>,
+) -> Stateful<Div> {
+    let outcome = target.workflows.outcome;
+    let (symbol, color) = look(outcome);
     action(id)
         .flex_none()
         .flex()
@@ -169,19 +339,19 @@ pub(in crate::views) fn badge(id: impl Into<ElementId>, summary: Summary, compac
         .justify_center()
         .gap(px(5.))
         .text_size(px(12.))
-        .text_color(color)
+        .text_color(theme::body())
         .rounded(px(4.))
         .h(px(18.))
         .when(compact, |d| d.w(px(18.)))
         .hover(|s| s.bg(theme::white(0.07)))
-        .tooltip(tip(summary.tooltip))
-        .on_click(cx.listener(move |_, _, _, cx| {
+        .when(shell.run_menu != Some(MENU), |d| d.tooltip(tip(format!("GitHub Actions · {}\nView checks", outcome.label()))))
+        .on_click(cx.listener(move |this, e: &gpui::ClickEvent, _, cx| {
             cx.stop_propagation();
-            cx.open_url(&summary.url);
+            this.open_checks(target.clone(), e.position(), cx);
         }))
         .child(icon(symbol, 14., color))
         .when(!compact, |d| {
-            let label = match summary.outcome {
+            let label = match outcome {
                 Outcome::Attention => "Actions need attention".to_owned(),
                 outcome => format!("Actions {}", outcome.label()),
             };
@@ -189,9 +359,200 @@ pub(in crate::views) fn badge(id: impl Into<ElementId>, summary: Summary, compac
         })
 }
 
+pub(crate) fn panel(shell: &Shell, cx: &mut Context<Shell>) -> Option<gpui::AnyElement> {
+    if shell.run_menu != Some(MENU) || shell.page != Page::Review {
+        return None;
+    }
+    let panel = shell.actions.panel.as_ref()?;
+    let summary = &panel.checks;
+    let target = summary.pr.map_or_else(|| summary.sha.chars().take(8).collect::<String>(), |n| format!("PR #{n}"));
+    let (symbol, color) = look(summary.outcome);
+    let ready = panel.loading.is_none();
+    let ask = action_if("ask-about-checks", ready)
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(px(5.))
+        .rounded(px(5.))
+        .px(px(7.))
+        .h(px(26.))
+        .text_size(px(12.))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(theme::body())
+        .child(icon("sparkles", 14., theme::amber()))
+        .child("Ask Super Agent")
+        .when(!ready, |d| d.opacity(0.5))
+        .when(ready, |d| {
+            d.hover(|s| s.bg(theme::white(0.07)).text_color(theme::text()))
+                .tooltip(tip("Send these checks to the project Super Agent"))
+                .on_click(cx.listener(|this, _, _, cx| this.ask_about_checks(cx)))
+        });
+    let heading = div()
+        .flex_none()
+        .px(px(9.))
+        .py(px(7.))
+        .flex()
+        .flex_col()
+        .gap(px(2.))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(7.))
+                .child(icon(symbol, 15., color))
+                .child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child("GitHub Actions"))
+                .child(div().text_color(theme::muted()).child(target))
+                .child(div().flex_1())
+                .child(ask),
+        )
+        .child(
+            div()
+                .flex()
+                .h(px(18.))
+                .items_center()
+                .gap(px(6.))
+                .text_color(theme::body())
+                .when(!ready, |d| d.child(crate::charts::pulse(theme::cyan(), 0.).size(px(10.))).child("Loading checks…"))
+                .when(ready, |d| d.child(div().min_w_0().clipped(summary.counts())))
+                .when(ready && summary.partial, |d| d.child(div().flex_none().text_color(theme::muted()).child("· Partial results"))),
+        );
+    let visible = panel.visible_rows();
+    let rows = div()
+        .relative()
+        .border_t_1()
+        .border_color(theme::rule())
+        .h(px(JOB_HEIGHT * visible as f32 + 1.))
+        .when(!ready, |d| d.children(PLACEHOLDER_WIDTHS.into_iter().take(visible).map(job_placeholder)))
+        .when(ready, |d| {
+            let list = gpui::uniform_list(
+                "github-jobs",
+                summary.rows.len(),
+                cx.processor(|shell: &mut Shell, range: std::ops::Range<usize>, _, cx| {
+                    let Some(panel) = &shell.actions.panel else { return Vec::new() };
+                    range.filter_map(|i| panel.checks.rows.get(i)).map(|check| job_row(check, &panel.checks.repo, cx)).collect::<Vec<_>>()
+                }),
+            )
+            .track_scroll(&panel.scroll);
+            d.child(list.size_full()).child(shell.scroll("github-jobs").uniform_bar(&panel.scroll))
+        });
+    let card = crate::views::tasks::menu_card(MENU, 450., cx).relative().text_size(px(12.)).max_h(px(380.)).child(heading).child(rows);
+    let position = gpui::point(panel.position.x - px(14.), panel.position.y + px(15.));
+    Some(
+        gpui::deferred(gpui::anchored().position(position).snap_to_window_with_margin(px(10.)).child(card))
+            .with_priority(3)
+            .into_any_element(),
+    )
+}
+
+const JOB_HEIGHT: f32 = 50.;
+
+const PLACEHOLDER_WIDTHS: [f32; 5] = [188., 148., 206., 158., 180.];
+
+fn job_placeholder(width: f32) -> Div {
+    let line = |width, opacity| div().h(px(8.)).w(px(width)).rounded(px(3.)).bg(theme::white(opacity));
+    div()
+        .flex()
+        .items_center()
+        .h(px(JOB_HEIGHT))
+        .pl(px(10.))
+        .gap(px(9.))
+        .child(div().size(px(15.)).rounded_full().bg(theme::white(0.06)))
+        .child(div().flex().flex_col().gap(px(9.)).child(line(width, 0.09)).child(line(112., 0.05)))
+}
+
+fn job_row(check: &actions::Check, repo: &str, cx: &Context<Shell>) -> Stateful<Div> {
+    let (symbol, color) = look(check.outcome);
+    let url = check.url(repo);
+    action(gpui::SharedString::from(format!("github-job-{}-{}", check.run, check.job.unwrap_or_default())))
+        .flex()
+        .items_center()
+        .gap(px(9.))
+        .rounded(px(6.))
+        .w_full()
+        .h(px(JOB_HEIGHT))
+        .pl(px(10.))
+        .pr(px(14.))
+        .hover(|s| s.bg(theme::white(0.055)))
+        .when(check.name.chars().count() > 40, |d| d.tooltip(tip(check.name.clone())))
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.shut_run_menu(cx);
+            cx.open_url(&url)
+        }))
+        .child(icon(symbol, 15., color))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .child(div().text_size(px(13.)).text_color(theme::text()).font_weight(FontWeight::MEDIUM).clipped(check.name.clone()))
+                .child(div().text_color(theme::muted()).clipped(check.detail())),
+        )
+        .child(div().flex_none().flex().items_center().gap(px(4.)).text_color(theme::cyan()).child("View run").child(icon(
+            "external",
+            12.,
+            theme::cyan(),
+        )))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn fixture() -> (Project, Panel) {
+        let p = Project { name: "app".into(), path: "/project".into(), github: "org/App".into(), ..Default::default() };
+        let workflows =
+            Summary { repo: "org/app".into(), sha: "abc".into(), pr: Some(8), outcome: Outcome::Failed, rows: vec![], partial: false };
+        let target = Target { project: p.name.clone(), dir: p.path.clone(), workflows: workflows.clone() };
+        let panel = Panel {
+            target: target.clone(),
+            scroll: gpui::UniformListScrollHandle::new(),
+            position: gpui::point(px(0.), px(0.)),
+            opened: Instant::now(),
+            checks: Summary { partial: true, ..workflows },
+            loading: None,
+        };
+        (p, panel)
+    }
+
+    #[test]
+    fn expanding_workflows_keeps_the_same_panel_size_and_only_reuses_fresh_results() {
+        let (_, mut panel) = fixture();
+        let workflow =
+            actions::Check { run: 1, job: None, name: "ci".into(), event: "push".into(), outcome: Outcome::Failed, seconds: None };
+        panel.target.workflows.rows = (1..=4).map(|id| actions::Check { run: id, ..workflow.clone() }).collect();
+        panel.checks = panel.target.workflows.clone();
+        let before = panel.visible_rows();
+        assert_eq!(before, 4);
+        panel.checks.rows = (1..=22).map(|id| actions::Check { job: Some(id), ..workflow.clone() }).collect();
+        assert_eq!(panel.visible_rows(), before);
+        assert!(panel.reusable());
+        panel.checks.partial = true;
+        assert!(!panel.reusable());
+        panel.checks.partial = false;
+        panel.opened -= REFRESH;
+        assert!(!panel.reusable());
+    }
+
+    #[test]
+    fn attach_jobs_only_to_the_matching_project_checkout_and_selection() {
+        let (p, panel) = fixture();
+        let target = panel.target.clone();
+        let mut cache = Actions { panel: Some(panel), ..Default::default() };
+        assert!(cache.brief(&p, target.clone()).unwrap().partial);
+        let mut next = target.clone();
+        next.workflows.sha = "def".into();
+        assert!(!cache.brief(&p, next.clone()).unwrap().partial);
+        next.workflows.sha = "abc".into();
+        next.workflows.pr = Some(9);
+        assert!(!cache.brief(&p, next.clone()).unwrap().partial);
+        next.dir = "/old".into();
+        assert!(cache.brief(&p, next).is_none());
+        cache.panel.as_mut().unwrap().opened -= REFRESH * 3;
+        assert!(!cache.brief(&p, target.clone()).unwrap().partial);
+        assert!(cache.brief(&Project { github: "other/project".into(), ..p }, target).is_none());
+    }
 
     #[test]
     fn keep_repositories_separate_and_do_not_renew_old_results_on_failure() {
