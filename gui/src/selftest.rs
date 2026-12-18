@@ -6258,6 +6258,68 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     press_drawn(cx, "review clear search").await;
     let cleared = window.update(cx, |s, _, cx| s.review_search.read(cx).content.is_empty()).unwrap_or(false);
     check("Clear search under a Review search that matches nothing empties the search", cleared);
+    // At the smallest window a Review list row's second line keeps its counts, its Unsigned mark and
+    // a project's name apart, and the name keeps its first letters: one of dispatch's commits, made
+    // the branch's one unsigned commit (its shipped row shows too), then a commit shipped in atlas-api.
+    let was = window.update(cx, |_, window, _| window.viewport_size()).ok();
+    let (kept, staged) = window
+        .update(cx, |s, window, cx| {
+            let (mut kept, mut staged) = (None, String::new());
+            s.shared().update(|w| {
+                let Some(c) = w.shipped.iter().chain(&w.history).find(|c| c.project == "dispatch").cloned() else { return };
+                if let Some(b) = w.projects.iter_mut().find(|p| p.name == "dispatch").and_then(|p| p.branch.as_mut()) {
+                    kept = Some(b.clone());
+                    b.signing = model::Signing::Always;
+                    b.ahead = vec![model::Ahead { sha: c.sha.clone(), subject: c.subject.clone(), signed: false, at: std::time::SystemTime::now() }];
+                    staged = c.subject;
+                }
+            });
+            window.resize(gpui::size(px(1180.), px(720.)));
+            cx.notify();
+            (kept, staged)
+        })
+        .unwrap_or_default();
+    cx.background_executor().timer(Duration::from_millis(300)).await;
+    let mut seen = (0, 0, true);
+    for query in [staged.as_str(), "Return 404"] {
+        let _ = window.update(cx, |s, _, cx| s.review_search.update(cx, |i, cx| i.set_text(query, cx)));
+        let _ = crate::controls::take_places("");
+        for _ in 0..4 {
+            let _ = cx.update_window(any, |_, window, cx| window.draw(cx).clear(cx));
+        }
+        let places = crate::controls::take_places("");
+        let at = |key: &str| places.iter().find(|(k, _)| k == key).map(|(_, b)| *b);
+        for (key, meta) in places.iter().filter_map(|(k, b)| k.strip_suffix(" meta").map(|id| (id, *b))) {
+            let Some(end) = at(&format!("{key} end")) else { continue };
+            seen.2 &= meta.right() <= end.left();
+            if let Some(sign) = at(&format!("{key} sign")) {
+                seen.0 += 1;
+                seen.2 &= sign.left() >= meta.right() && sign.right() <= end.right();
+            }
+            if let Some(name) = at(&format!("{key} name")) {
+                seen.1 += 1;
+                seen.2 &= name.size.width >= px(39.);
+            }
+        }
+    }
+    let _ = window.update(cx, |s, window, cx| {
+        s.review_search.update(cx, |i, cx| i.set_text("", cx));
+        if let Some(branch) = kept {
+            s.shared().update(|w| {
+                if let Some(p) = w.projects.iter_mut().find(|p| p.name == "dispatch") {
+                    p.branch = Some(branch);
+                }
+            });
+        }
+        if let Some(size) = was {
+            window.resize(size);
+        }
+    });
+    cx.background_executor().timer(Duration::from_millis(300)).await;
+    if seen.0 == 0 || seen.1 == 0 || !seen.2 {
+        println!("     rows with a sign mark {}, with a name {}, apart {}", seen.0, seen.1, seen.2);
+    }
+    check("a Review list row at the smallest window keeps its Unsigned mark, counts and project name apart", seen.0 > 0 && seen.1 > 0 && seen.2);
     // The pull request panel closes from the one close at its top right, while it is prepared too.
     let landed = window.update(cx, |s, _, cx| {
         let landed = s.landing.clone();

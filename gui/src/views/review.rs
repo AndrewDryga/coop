@@ -4395,7 +4395,10 @@ fn commit_list(shell: &Shell, key: &'static str, rows: impl Iterator<Item = Stat
 /// on its branch's row and in the branch's menu, so a commit's row never changes under the pointer.
 fn unpushed_time(c: &Ahead, compact: bool) -> Div {
     let size = px(if compact { theme::TEXT_XS } else { theme::TEXT_SM });
-    div().flex_none().child(ago(SharedString::from(format!("unpushed-at-{}", c.sha)), c.at).text_size(size).text_color(theme::muted()))
+    let time = ago(SharedString::from(format!("unpushed-at-{}", c.sha)), c.at).text_size(size).text_color(theme::muted());
+    // A list row's time is the part of its second line that gives way, to the counts and the sign
+    // mark; the full time stays on hover.
+    if compact { div().min_w_0().child(time.min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis()) } else { div().flex_none().child(time) }
 }
 
 /// A row of a commit list in the detail pane: the fork's commits, or a branch's. `known` is what
@@ -4934,6 +4937,11 @@ fn commit_time(id: impl Into<gpui::ElementId>, at: SystemTime) -> AnyElement {
     ago(id, at).flex_none().into_any_element()
 }
 
+/// The least width of a project's name on a Review list row: a few letters and the ellipsis.
+const LIST_NAME_MIN: f32 = 40.;
+/// The longest project name a Review list row always shows whole.
+const LIST_NAME_WHOLE: usize = 6;
+
 /// The leading box of a row in the Review list, which holds the row's identity glyph.
 fn list_box(size: f32) -> Div {
     div().size(px(size)).flex().flex_none().items_center().justify_center().rounded(px(theme::RADIUS_8)).bg(theme::fill_control())
@@ -4960,18 +4968,30 @@ pub(super) fn commit_line(id: impl Into<SharedString>, f: CommitFacts, density: 
         Density::Detail => div().w(px(16.)).flex().flex_none().justify_center().child(glyph),
     };
     let sign = f.signed.map(|signed| if signed { status("Signed", theme::success()) } else { status("Unsigned", theme::attention()) });
+    // A list row's second line is narrow: a project name or a sign mark there takes the room of the
+    // squares, and the mark stands with the counts, so neither is drawn over the other. The name
+    // keeps a readable start and shows in full on hover.
+    let list = density != Density::Detail;
+    let crowded = list && (f.project.is_some() || sign.is_some());
+    let (sign_in_facts, sign_at_end) = if list { (None, sign) } else { (sign, None) };
     let facts = commit_metadata()
-        .when_some(f.project, |d, name| d.child(div().min_w_0().max_w(px(110.)).text_color(theme::body()).clipped(name)).child(dot_sep()))
+        .when_some(f.project, |d, name| {
+            // A short name is never cut; a longer one keeps its first letters.
+            let least = if list && name.chars().count() > LIST_NAME_WHOLE { LIST_NAME_MIN } else { 0. };
+            let shown = div().when(least == 0. && list, |d| d.flex_none()).min_w(px(least)).max_w(px(110.)).text_color(theme::body()).clipped(name);
+            d.child(crate::controls::probe(shown, || format!("{id} name"))).child(dot_sep())
+        })
         .child(short_id(&f.sha, 7))
         .when_some(f.time, |d, time| d.child(dot_sep()).child(time))
-        .when_some(sign, |d, sign| d.child(sign.ml(px(theme::SPACE_4))));
+        .when_some(sign_in_facts, |d, sign| d.child(sign.ml(px(theme::SPACE_4))));
     let end = div()
         .flex()
         .flex_none()
         .items_center()
         .gap(px(theme::SPACE_8))
         .children(f.actions)
-        .when_some(f.size, |d, (added, removed)| d.child(row_counts(added, removed)));
+        .children(sign_at_end.map(|sign| crate::controls::probe(sign, || format!("{id} sign"))))
+        .when_some(f.size, |d, (added, removed)| d.child(if crowded { numbers(added, removed) } else { row_counts(added, removed) }));
     let subject = div().min_w_0().text_color(if lit || density != Density::Nested { theme::text() } else { theme::body() });
     let row = div().flex_1().min_w_0().flex().items_center().gap(px(theme::SPACE_12));
     match density {
@@ -4994,7 +5014,11 @@ pub(super) fn commit_line(id: impl Into<SharedString>, f: CommitFacts, density: 
                         .font_weight(FontWeight::MEDIUM)
                         .clamped(2, f.subject),
                 )
-                .child(div().flex().items_center().gap(px(theme::SPACE_8)).child(facts.min_w_0()).child(div().flex_1()).child(end)),
+                .child(
+                    div().flex().items_center().justify_between().gap(px(theme::SPACE_8))
+                        .child(crate::controls::probe(facts.min_w_0().overflow_hidden(), || format!("{id} meta")))
+                        .child(crate::controls::probe(end, || format!("{id} end"))),
+                ),
         ),
     }
 }
