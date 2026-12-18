@@ -10937,6 +10937,10 @@ impl Shell {
     fn open_file(&mut self, dir: &str, file: &str, line: u32, cx: &mut Context<Self>) {
         // The name on one line for what is said; the path itself opens.
         let name = path_line(file);
+        // A path from Git's output: never one that leaves the folder.
+        if !path_stays_inside(file) {
+            return self.warn(format!("{name} is not in that folder."), cx);
+        }
         if self.mode == Mode::Demo {
             return self.say(format!("Simulated data. On this Mac this opens {name} at line {line} in {}.", live::editor_name()), cx);
         }

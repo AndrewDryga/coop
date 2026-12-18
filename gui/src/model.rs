@@ -2140,16 +2140,30 @@ fn header_path(rest: &str) -> String {
 }
 
 /// A path on one line, to draw: a name may hold a tab or a newline, which would break the row.
-/// Each control character shows as its visible symbol (␉ for a tab, ␊ for a newline).
+/// Each control character shows as its visible symbol (␉ for a tab, ␊ for a newline). A
+/// character that is invisible or reorders the text around it, such as U+202E that makes
+/// "evil\u{202e}gnp.exe" read as "evilexe.png", shows as U+FFFD, which does neither.
 pub fn path_line(path: &str) -> String {
     path.chars()
         .map(|c| match c {
             '\u{0}'..='\u{1f}' => char::from_u32(0x2400 + c as u32).unwrap_or('\u{fffd}'),
             '\u{7f}' => '\u{2421}',
+            '\u{61c}'
+            | '\u{200b}'..='\u{200f}'
+            | '\u{2028}'..='\u{202e}'
+            | '\u{2060}'..='\u{2069}'
+            | '\u{feff}'
+            | '\u{e0000}'..='\u{e007f}' => '\u{fffd}',
             c if c.is_control() => '\u{fffd}',
             c => c,
         })
         .collect()
+}
+
+/// Whether a path from Git's output names a file inside the folder: not empty, not absolute,
+/// and no empty, `.` or `..` part. A crafted tree can hold a `..` entry.
+pub fn path_stays_inside(path: &str) -> bool {
+    !path.is_empty() && !path.starts_with('/') && path.split('/').all(|part| !matches!(part, "" | "." | ".."))
 }
 
 fn parse_patch(text: &str, max_rows: Option<usize>, local: bool) -> Diff {
@@ -5589,6 +5603,29 @@ mod op_tests {
         assert_eq!(header_path(r#"a/x "b/bad \q""#), r#"a/x "b/bad \q""#);
         // Drawn on one line: control characters show as their symbols.
         assert_eq!(path_line("a\tb\nc\u{7f}d\u{85}e"), "a\u{2409}b\u{240a}c\u{2421}d\u{fffd}e");
+        // Invisible and reordering characters show as U+FFFD, decoded from Git's quoting too.
+        assert_eq!(path_line(&git_path(r#""evil\342\200\256gnp.exe""#)), "evil\u{fffd}gnp.exe");
+        assert_eq!(path_line("zero\u{200b}width"), "zero\u{fffd}width");
+        let hidden: Vec<char> = ['\u{61c}', '\u{2028}', '\u{2029}', '\u{feff}', '\u{e0000}', '\u{e0041}', '\u{e007f}']
+            .into_iter()
+            .chain('\u{200b}'..='\u{200f}')
+            .chain('\u{202a}'..='\u{202e}')
+            .chain('\u{2060}'..='\u{2069}')
+            .collect();
+        let shown = path_line(&hidden.iter().collect::<String>());
+        assert!(!shown.chars().any(|c| hidden.contains(&c)), "{shown:?}");
+        assert_eq!(shown.chars().count(), hidden.len());
+        assert_eq!(path_line("café ünï -x.txt"), "café ünï -x.txt");
+    }
+
+    #[test]
+    fn a_path_from_git_opens_only_inside_its_folder() {
+        for bad in ["", "a/../b", "../x", "..", "/etc/passwd", "a//b", "./a", "a/.", "a/"] {
+            assert!(!path_stays_inside(bad), "{bad}");
+        }
+        for good in ["a.txt", "with space.txt", "-dash", "café/ünï.rs", "dir/..hidden", "...", "a/.env"] {
+            assert!(path_stays_inside(good), "{good}");
+        }
     }
 
     #[test]
