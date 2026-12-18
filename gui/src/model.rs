@@ -626,12 +626,42 @@ pub struct ForkReview {
     pub reviewed: Vec<String>,
     /// Everything else coop printed: the agent's notes, checks, cost.
     pub notes: Vec<String>,
+    /// What the agent says a user of the product will notice, and how to try it: the notes that
+    /// start with `FOR_USERS` and `TRY_IT`, taken out of `notes`.
+    pub for_users: Vec<String>,
+    pub try_it: Vec<String>,
     pub diff: Diff,
     /// The project's checks, when the review came as JSON.
     pub checks: Option<ReviewChecks>,
     /// The pictures and the other files the fork's tasks kept, as paths.
     pub shots: Vec<String>,
     pub artifacts: Vec<String>,
+}
+
+/// The labels coop's loop asks an agent to start these two lines of its log with.
+pub const FOR_USERS: &str = "What changes for your users:";
+pub const TRY_IT: &str = "How to try it:";
+
+/// The text after `label` at the start of a note, as an agent may write it: a bullet, bold, any case.
+fn labelled<'a>(line: &'a str, label: &str) -> Option<&'a str> {
+    let line = line.trim_start_matches("- ").trim_start_matches("**");
+    let head = line.get(..label.len()).filter(|head| head.eq_ignore_ascii_case(label))?;
+    let rest = line[head.len()..].trim_start_matches("**").trim();
+    (!rest.is_empty()).then_some(rest)
+}
+
+/// Takes the agent's lines for the person's users out of the other notes.
+fn split_for_users(r: &mut ForkReview) {
+    let notes = std::mem::take(&mut r.notes);
+    for line in notes {
+        if let Some(text) = labelled(&line, FOR_USERS) {
+            r.for_users.push(text.to_string());
+        } else if let Some(text) = labelled(&line, TRY_IT) {
+            r.try_it.push(text.to_string());
+        } else {
+            r.notes.push(line);
+        }
+    }
 }
 
 /// Reads `coop fork review <name>`. The parts it knows are picked out; any
@@ -689,6 +719,7 @@ pub fn parse_review(text: &str) -> ForkReview {
             }
         }
     }
+    split_for_users(&mut r);
     r
 }
 
@@ -2516,6 +2547,17 @@ pub fn check_fix(check: &str, how: &str, output: &[String]) -> String {
     text
 }
 
+/// What "Ask the agent to describe it" says in a fork's conversation: the plain-words paragraph
+/// for the person's users that coop's loop asks for at the end of a task, in the same two labels.
+pub fn users_question() -> String {
+    format!(
+        "In one to three plain sentences, for a reader who never reads code, say what a user of this \
+         product will notice from this fork's work. Start that line with \"{FOR_USERS}\". If there is \
+         something to try, add a line that starts with \"{TRY_IT}\" and the steps. Answer here. Change \
+         no code."
+    )
+}
+
 /// What "Ask why" says in a fork's conversation about its loop that stopped: coop's reason and the end
 /// of the loop's output. It asks for the cause and a fix, not for changes yet.
 pub fn loop_question(reason: &str, output: &[String]) -> String {
@@ -4229,6 +4271,7 @@ pub fn parse_review_json(text: &str) -> ForkReview {
     }
     r.checks = Some(checks);
     r.diff = parse_review_diff(v["diff"].as_str().unwrap_or_default());
+    split_for_users(&mut r);
     r
 }
 
@@ -5521,6 +5564,19 @@ mod preset_tests {
         assert_eq!(r.warnings.len(), 1);
         assert_eq!(r.warnings[0].1, "Check the workflow");
         assert!(!super::parse_review_json(r#"{"uncommitted":false}"#).uncommitted);
+    }
+
+    /// The agent's lines for the person's users leave the notes and come first, from JSON and from
+    /// text; a label with nothing after it, or in the middle of a line, stays a note.
+    #[test]
+    fn a_review_takes_out_what_changes_for_users() {
+        let json = r#"{"into":"main","notes":[{"title":"Task b","notes":"- Added a test.\n- **What changes for your users:** Lists load twice as fast.\nHow to try it: Open a long list.\nWhat changes for your users:\nNote: What changes for your users: none"}]}"#;
+        let r = super::parse_review_json(json);
+        assert_eq!(r.for_users, ["Lists load twice as fast."]);
+        assert_eq!(r.try_it, ["Open a long list."]);
+        assert_eq!(r.notes, ["Task b", "- Added a test.", "- What changes for your users:", "- Note: What changes for your users: none"]);
+        let r = super::parse_review("Changes in fork b\n  Into: main\n\nAgent's notes\n  Task b:\n    - what changes for your users: Faster lists.\n");
+        assert_eq!((r.for_users, r.try_it.len(), r.notes), (vec!["Faster lists.".to_string()], 0, vec!["Task b:".to_string()]));
     }
 
     /// A rebased round is told apart from the notes written before it, from JSON and from text.

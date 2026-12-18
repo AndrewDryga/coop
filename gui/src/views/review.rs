@@ -1896,6 +1896,43 @@ fn loop_error_words(error: &str) -> String {
     }
 }
 
+/// What the agent says a user of the product will notice, and how to try it, first on the Summary.
+/// Without it, a fork with commits offers to ask the agent. The text is the agent's: plain text only.
+fn for_users(shell: &Shell, project: &str, f: &Fork, r: &ForkReview, cx: &mut Context<Shell>) -> Option<Div> {
+    let lines = |lines: &[String]| {
+        div().flex().flex_col().gap(px(theme::SPACE_6)).children(lines.iter().map(|line| div().child(plain_line(line))))
+    };
+    if !r.for_users.is_empty() {
+        let body = lines(&r.for_users).text_size(px(theme::TEXT_MD)).text_color(theme::text()).when(!r.try_it.is_empty(), |d| {
+            d.child(
+                div()
+                    .mt(px(theme::SPACE_8))
+                    .flex()
+                    .flex_col()
+                    .gap(px(theme::SPACE_6))
+                    .child(section_label("How to try it", None))
+                    .child(lines(&r.try_it).text_size(px(theme::TEXT_BASE)).text_color(theme::body())),
+            )
+        });
+        return Some(block("What changes for your users", None, body));
+    }
+    if r.commits.is_empty() {
+        return None;
+    }
+    let (label, id) = ("Ask the agent to describe it", "ask-for-users");
+    let ask = match agent_held(shell, f) {
+        Some(why) => ButtonSize::SMALL.idle(id, label, why),
+        None => {
+            let (project, name) = (project.to_owned(), f.name.clone());
+            ButtonSize::SMALL
+                .button(id, label, false)
+                .tooltip(tip("Asks the fork's agent, in its conversation, what a user of the product will notice and how to try it."))
+                .on_click(cx.listener(move |this, _, _, cx| this.ask_for_users(&project, &name, cx)))
+        }
+    };
+    Some(notice(Tone::Info, "The agent has not said what changes for your users", "").items_center().child(placed(ask.flex_none(), "ask for users")))
+}
+
 /// What coop and the agent wrote about a fork, one line each; a line that starts with "- " is a
 /// bullet. Commit ids are set in the code font, and so are the bullets when they are the checks the
 /// agent reported. The text is the agent's: drawn as plain text, never acted on.
@@ -3779,6 +3816,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                         })),
                     )
                 }))
+                .children(for_users(shell, &project.name, f, r, cx))
                 .children(tasks_block(project, f, cx))
                 .when(!shell.fork_shots.is_empty(), |d| {
                     d.child(block(

@@ -571,7 +571,10 @@ The Review page follows work from a fork to the remote:
 1. **Forks.** The list sorts forks by the state each row shows: ready to merge, changes
    requested or to review, checks failed, merge conflict, changed after review, failed and
    cleanup needed come before running and waiting forks. A fork opens on **Summary**, with its tasks, screenshots,
-   artifacts and notes. Select **Commits** to see the fork’s history. Click a
+   artifacts and the Agent notes. Under any notice, the Summary starts with **What changes for your users**
+   and **How to try it**: the lines the agent starts with those labels in its task log, as coop's loop
+   asks. A fork without them offers **Ask the agent to describe it**, which asks in the fork's
+   conversation. Select **Commits** to see the fork’s history. Click a
    commit to inspect its own diff. Back returns to the list.
    - **Files changed**: the diff. A file's **Open** button opens it at its first changed line.
      Its header stays at the top while you scroll through the file. Use the

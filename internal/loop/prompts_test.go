@@ -283,6 +283,9 @@ func TestLoopWorkPromptNamesUnrunChecksAtCompletion(t *testing.T) {
 			"Use tasks_block only for a human decision",
 			// A review reopened tasks only for an empty log.md or a template Traps line.
 			"Completion also needs your own log.md entry saying what changed and why (Coop's notes do not count)",
+			// The desktop app shows these two lines first on a fork's Summary, by these exact labels.
+			"ending with a line that starts `What changes for your users:`",
+			"a line that starts `How to try it:`",
 			"real values, not the template's <…> text, in state.md's Done so far and Traps",
 		} {
 			if !strings.Contains(work, want) {

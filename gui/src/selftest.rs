@@ -4538,6 +4538,18 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     send(cx, vec![]);
     let closed = window.update(cx, |s, _, _| s.pull_request.is_none()).unwrap_or(false);
     check("the pull request panel's close at the top right closes it while the preview is prepared", staged && closed);
+    // A fork whose agent has not said what changes for the person's users offers to ask it, in the
+    // fork's conversation, which opens.
+    let _ = window.update(cx, |s, _, cx| s.open_fork("ledger", "csv-export", cx));
+    let _ = crate::controls::take_place("ask for users");
+    send(cx, vec![]);
+    send(cx, vec![]);
+    press(cx, "ask for users");
+    send(cx, vec![]);
+    let asked = window
+        .update(cx, |s, _, _| s.tab == ui::Tab::Activity && s.fork_threads.contains_key(&("ledger".to_string(), "csv-export".to_string())))
+        .unwrap_or(false);
+    check("Ask the agent to describe it sends the question to the fork's conversation and opens it", asked);
     // The commit opened above stays open for the diff checks below.
     if let Ok(Some(ui::Landing::Commit { project, sha })) = landed {
         let _ = window.update(cx, |s, _, cx| s.open_commit(&project, &sha, cx));

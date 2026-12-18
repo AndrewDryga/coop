@@ -6000,6 +6000,16 @@ impl Shell {
         cx.notify();
     }
 
+    /// "Ask the agent to describe it": the fork's agent is asked in its conversation what changes for
+    /// the person's users, and the conversation opens to show the answer.
+    pub fn ask_for_users(&mut self, project: &str, fork: &str, cx: &mut Context<Self>) {
+        let shown = "What changes for your users, and how can I try it?".to_string();
+        if self.say_to_fork(project, fork, crate::model::users_question(), Some(shown), cx) {
+            self.tab = Tab::Activity;
+        }
+        cx.notify();
+    }
+
     pub fn stop_fork_thread(&mut self, cx: &mut Context<Self>) {
         if let Some(Landing::Fork { project, name }) = self.landing.clone() {
             if let Some(t) = self.fork_thread(&project, &name) {

@@ -2098,6 +2098,13 @@ pub fn review_text(w: &World, project: &str, name: &str) -> String {
         for (_, step) in t.subtasks.iter().filter(|s| s.0) {
             out.push_str(&format!("  - {step}.\n"));
         }
+        // What a user of the product notices: the quota fork's agent wrote it, the others did not.
+        if name == "quota" {
+            out.push_str(
+                "  - What changes for your users: A client that sends too many requests now gets a clear answer to wait, with how many seconds, instead of an error.\n  \
+                 - How to try it: Send more than 100 requests in one minute: the next one answers 429 with a Retry-After time.\n",
+            );
+        }
         out.push_str("  - Ran the package's own checks: ok.\n");
     }
     out.push_str("\nFiles\n");
