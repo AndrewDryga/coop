@@ -1221,15 +1221,21 @@ impl Refusals {
 
     /// Attempts and the named hosts they tried.
     pub fn counts<'a>(sources: impl Iterator<Item = &'a NetSource>) -> (usize, usize) {
-        let mut hosts = std::collections::HashSet::new();
         let mut attempts = 0;
-        for target in Self::agent_attempts(sources) {
-            attempts += 1;
-            if !target.unnamed {
-                hosts.insert(&target.host);
-            }
-        }
+        let hosts = Self::by_host(Self::agent_attempts(sources).inspect(|_| attempts += 1));
         (attempts, hosts.len())
+    }
+
+    /// Each blocked host and its attempts: the Hosts blocked figure, the map's Blocked rows and
+    /// Blocked activity's By host. An attempt whose destination coop could not read (`unnamed`, such
+    /// as "Unknown destination") names no host: it counts as an attempt and is listed under Every
+    /// attempt, but is no host row anywhere.
+    pub fn by_host<'a>(attempts: impl Iterator<Item = &'a Refused>) -> std::collections::HashMap<&'a str, u32> {
+        let mut hosts = std::collections::HashMap::new();
+        for target in attempts.filter(|t| !t.unnamed) {
+            *hosts.entry(target.host.as_str()).or_default() += 1;
+        }
+        hosts
     }
 
     /// One host's attempts: the map's row, Blocked activity's host row and the blocked panel.

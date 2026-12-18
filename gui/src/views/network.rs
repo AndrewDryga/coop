@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashSet, VecDeque};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::{Arc, Weak};
 
@@ -132,16 +132,19 @@ fn reached(w: &World, scope: &Scope, sources: &[usize]) -> Vec<Reached> {
             pending: rule.pending,
         });
     }
-    // A blocked host counts the attempts Blocked activity lists for it, not the links' tally.
-    // One pass over the attempts: a run can keep thousands, and the page draws at every frame.
+    // A blocked host counts the attempts Blocked activity lists for it, not the links' tally, and
+    // the Blocked group lists the hosts the Hosts blocked figure counts: none for a destination coop
+    // could not read. One pass over the attempts: a run can keep thousands, and the page draws at
+    // every frame.
     if out.iter().any(|r| r.dest.verdict == Verdict::Blocked) {
-        let mut per_host: HashMap<&str, u32> = HashMap::new();
-        for e in Refusals::agent_attempts(sources.iter().filter_map(|&i| w.net.sources.get(i))) {
-            *per_host.entry(e.host.as_str()).or_default() += 1;
-        }
-        for r in out.iter_mut().filter(|r| r.dest.verdict == Verdict::Blocked) {
+        let per_host = Refusals::by_host(Refusals::agent_attempts(sources.iter().filter_map(|&i| w.net.sources.get(i))));
+        out.retain_mut(|r| {
+            if r.dest.verdict != Verdict::Blocked {
+                return true;
+            }
             r.conns = per_host.get(r.dest.host.as_str()).copied().unwrap_or_default();
-        }
+            r.conns > 0
+        });
     }
     // Grouped, used hosts before unused ones, and otherwise in the order they
     // were first seen, so a row never moves while you read it.
@@ -2526,6 +2529,29 @@ mod tests {
         // One run picked on the page: all three count that run alone.
         let one = Scope { run: Some("r2".into()), ..scope };
         assert_eq!((blocked_rows(&w, &one)[0].1, blocked_attempts(&w, &one, "api", "pypi.org")), (4, 4));
+    }
+
+    /// A refusal whose destination coop could not read is an attempt, but no host: the map's
+    /// Blocked group and the Hosts blocked figure both leave it out, and Attempts blocked counts it.
+    #[test]
+    fn an_unreadable_destination_is_an_attempt_but_no_host_row() {
+        use crate::model::Refused;
+        let named = Refused { host: "pypi.org".into(), ..Default::default() };
+        let unread = Refused { host: "Unknown destination".into(), unnamed: true, ..Default::default() };
+        let source = NetSource { project: "api".into(), refusals: Refusals { events: vec![named, unread.clone(), unread], ..Default::default() }, ..Default::default() };
+        let net = Net {
+            sources: vec![source],
+            dests: vec![reached_host("pypi.org", Verdict::Blocked, false).dest, reached_host("Unknown destination", Verdict::Blocked, false).dest],
+            links: (0..2).map(|dst| Link { src: 0, dst, conns: 1, ..Default::default() }).collect(),
+            ..Default::default()
+        };
+        let w = World { projects: vec![project("api", "", &[], &[])], net, ..Default::default() };
+        let scope = Scope { project: Some("api".into()), ..Default::default() };
+        let counts = w.network_counts(&scope, &w.sources_in(&scope));
+        let map = blocked_rows(&w, &scope);
+        assert_eq!(map, [("pypi.org".to_string(), 1)]);
+        assert_eq!(counts.hosts, crate::model::fmt_count(map.len() as u64));
+        assert_eq!(counts.attempts, crate::model::fmt_count(3));
     }
 
     fn rule(host: &str, pending: bool) -> Rule {

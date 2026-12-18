@@ -1840,6 +1840,9 @@ fn main() {
                                 w.net.sources.iter_mut().filter(|s| s.project == project).for_each(|s| s.aside = true);
                                 w.net.unread.push(model::UnreadRecord { project: project.to_string(), run: "loading".into(), failed: false });
                             }),
+                            // "unread-destination=<project>": one of its runs is refused a destination
+                            // coop could not read.
+                            ("unread-destination", project) => shell.demo.update(|w| demo::unread_destination(w, project)),
                             // "service-rules=<project>": its services have no network rules, so new runs wait.
                             ("service-rules", project) => shell.demo.update(|w| demo::services_need_rules(w, project)),
                             ("approval", project) => shell.open_approval(project, cx),

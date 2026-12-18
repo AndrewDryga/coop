@@ -3053,6 +3053,23 @@ pub fn unapproved(w: &mut World, project: &str) {
     p.unapproved = vec!["uses".into(), "mcp".into()];
 }
 
+/// A project's run is refused a destination coop could not read: no name and no address, as
+/// live.rs labels it.
+pub fn unread_destination(w: &mut World, project: &str) {
+    let Some(src) = w.net.sources.iter().position(|s| s.project == project && !s.aside && !s.refusals.setup) else { return };
+    let host = "Unknown destination";
+    w.net.sources[src].refusals.events.push(Refused {
+        host: host.into(),
+        unnamed: true,
+        kind: "TCP".into(),
+        reason: "direct_tcp_attempt".into(),
+        at: Some(SystemTime::now()),
+        ..Default::default()
+    });
+    w.net.dests.push(Dest { host: host.into(), port: 0, proto: "TCP".into(), verdict: Verdict::Blocked, group: "Blocked", reason: String::new() });
+    w.net.links.push(Link { src, dst: w.net.dests.len() - 1, conns: 1, seen: f64::MIN, ..Default::default() });
+}
+
 /// The project's services lose their rules, so new runs wait for coop's offer to add them.
 pub fn services_need_rules(w: &mut World, project: &str) {
     let Some(policy) = w.projects.iter_mut().find(|p| p.name == project).and_then(|p| p.policy.as_mut()) else { return };
