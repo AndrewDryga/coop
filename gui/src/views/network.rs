@@ -1,4 +1,4 @@
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::{Arc, Weak};
 
@@ -132,10 +132,28 @@ fn reached(w: &World, scope: &Scope, sources: &[usize]) -> Vec<Reached> {
             pending: rule.pending,
         });
     }
+    // A blocked host counts the attempts Blocked activity lists for it, not the links' tally.
+    // One pass over the attempts: a run can keep thousands, and the page draws at every frame.
+    if out.iter().any(|r| r.dest.verdict == Verdict::Blocked) {
+        let mut per_host: HashMap<&str, u32> = HashMap::new();
+        for e in Refusals::agent_attempts(sources.iter().filter_map(|&i| w.net.sources.get(i))) {
+            *per_host.entry(e.host.as_str()).or_default() += 1;
+        }
+        for r in out.iter_mut().filter(|r| r.dest.verdict == Verdict::Blocked) {
+            r.conns = per_host.get(r.dest.host.as_str()).copied().unwrap_or_default();
+        }
+    }
     // Grouped, used hosts before unused ones, and otherwise in the order they
     // were first seen, so a row never moves while you read it.
     out.sort_by_key(|r| (GROUPS.iter().position(|g| g.0 == r.dest.group).unwrap_or(2), r.unused));
     out
+}
+
+/// The map's Blocked group: each host and the attempts its row shows.
+#[cfg(test)]
+pub(crate) fn blocked_rows(w: &World, scope: &Scope) -> Vec<(String, u32)> {
+    let rows = reached(w, scope, &w.sources_in(scope));
+    rows.into_iter().filter(|r| r.dest.verdict == Verdict::Blocked).map(|r| (r.dest.host, r.conns)).collect()
 }
 
 /// The hosts the diagram draws, in the page's order, and the ones past `MAX_DESTS` that the

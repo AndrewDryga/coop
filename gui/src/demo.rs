@@ -847,7 +847,7 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
             }
         })
         .collect();
-    for link in &w.net.links {
+    for link in &mut w.net.links {
         let d = &w.net.dests[link.dst];
         if d.verdict == Verdict::Blocked {
             let refusals = &mut w.net.sources[link.src].refusals;
@@ -858,11 +858,14 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
             if d.proto == "TLS" {
                 *refusals.tls.get_or_insert(0) += link.conns as u64;
             }
-            // Older attempts over the past week, so history has days to chart.
-            for n in 0..(link.conns / 3).max(2) {
+            // Older attempts over the past week, so history has days to chart. The link counts
+            // them too: a link's tally and its source's attempts are the same attempts.
+            let older = (link.conns / 3).max(2);
+            for n in 0..older {
                 let hours = 6 + (n * 37 + link.src as u32 * 11) % 160;
                 refusals.events.push(blocked_attempt(d, SystemTime::now() - Duration::from_secs(hours as u64 * 3600)));
             }
+            link.conns += older;
         }
     }
     // Coop's own check of the rules when a box starts: blocked on purpose, not by an agent.
@@ -1170,16 +1173,9 @@ fn grow(w: &mut World, spec: Option<&str>) {
     }
 }
 
+/// A project's attempts at one host, counted as the map and Blocked activity count them.
 pub fn attempts(net: &Net, project: &str, host: &str) -> u64 {
-    net.links
-        .iter()
-        .filter(|l| {
-            let src = &net.sources[l.src];
-            let dest = &net.dests[l.dst];
-            src.live && src.project == project && dest.verdict == Verdict::Blocked && dest.host == host
-        })
-        .map(|l| u64::from(l.conns))
-        .sum()
+    Refusals::attempts_at(net.sources.iter().filter(|s| !s.aside && s.project == project), host) as u64
 }
 
 fn refresh_blocked(w: &mut World) {
@@ -3126,6 +3122,40 @@ pub fn place_next_to(p: &mut Project, id: &str, target: &str, after: bool) {
             t.more.priority = priority.clone();
         }
     }
+}
+
+#[test]
+fn blocked_counts_agree_on_the_strip_the_map_blocked_activity_and_the_panel() {
+    use crate::views::{activity, network};
+    let (w, _) = seed(&mut Rng(0x9E3779B97F4A7C15));
+    let scopes = std::iter::once(Scope::default())
+        .chain(w.projects.iter().map(|p| Scope { project: Some(p.name.clone()), ..Default::default() }));
+    for scope in scopes {
+        let sources = w.sources_in(&scope);
+        let counts = w.network_counts(&scope, &sources);
+        let shown: Vec<&NetSource> = sources.iter().map(|&i| &w.net.sources[i]).collect();
+        let (listed, by_host) = activity::listed(&shown);
+        let map = network::blocked_rows(&w, &scope);
+        // The strip's figures are what the page they open lists, and the map has a row per host.
+        assert_eq!(counts.attempts, fmt_count(listed as u64), "{:?}", scope.project);
+        assert_eq!(counts.hosts, fmt_count(by_host.len() as u64), "{:?}", scope.project);
+        assert_eq!(map.len(), by_host.len(), "{:?}", scope.project);
+        for (host, n) in &by_host {
+            assert_eq!(map.iter().find(|(h, _)| h == host).map(|r| r.1 as usize), Some(*n), "{host}");
+            if let Some(project) = &scope.project {
+                // The blocked panel's count in the demo.
+                assert_eq!(attempts(&w.net, project, host), *n as u64, "{host}");
+            }
+        }
+    }
+    // Coop's own network checks are in the record but in none of the figures.
+    let setup = w.net.sources.iter().find(|s| s.refusals.setup).expect("the demo has a setup check");
+    let all = w.sources_in(&Scope::default());
+    let without = all.iter().filter(|&&i| !w.net.sources[i].refusals.setup).count();
+    assert!(!setup.refusals.events.is_empty() && without < all.len());
+    let (total, _) = Refusals::counts(all.iter().map(|&i| &w.net.sources[i]));
+    let every: usize = all.iter().map(|&i| w.net.sources[i].refusals.events.len()).sum();
+    assert_eq!(total, every - setup.refusals.events.len());
 }
 
 #[test]

@@ -384,6 +384,14 @@ impl Results {
     }
 }
 
+/// What Blocked activity lists as it opens: every attempt, and each host's count under By host.
+#[cfg(test)]
+pub(crate) fn listed(sources: &[&NetSource]) -> (usize, Vec<(String, usize)>) {
+    let sources: Vec<_> = sources.iter().map(|s| (*s, None)).collect();
+    let r = Results::from_sources(&sources, "", &[], false, false, false);
+    (r.attempts.len(), r.hosts.iter().map(|h| (r.attempts[h.latest].event.host.clone(), h.count)).collect())
+}
+
 fn bound(at: i64) -> String {
     let day = SystemTime::UNIX_EPOCH + Duration::from_secs(at.max(0) as u64);
     format!("{} {}", fmt_day(&iso_day(local_day(day))), clock(day))

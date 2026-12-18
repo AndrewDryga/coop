@@ -1146,18 +1146,29 @@ pub struct Refused {
 }
 
 impl Refusals {
+    /// The attempts an agent made. Coop's own checks of the network setup are blocked on purpose
+    /// and left out, as Blocked activity leaves them out until asked, so every figure that opens
+    /// that page counts what it lists.
+    pub fn agent_attempts<'a>(sources: impl Iterator<Item = &'a NetSource>) -> impl Iterator<Item = &'a Refused> {
+        sources.filter(|s| !s.refusals.setup).flat_map(|s| &s.refusals.events)
+    }
+
+    /// Attempts and the named hosts they tried.
     pub fn counts<'a>(sources: impl Iterator<Item = &'a NetSource>) -> (usize, usize) {
         let mut hosts = std::collections::HashSet::new();
         let mut attempts = 0;
-        for source in sources {
-            attempts += source.refusals.events.len();
-            for target in &source.refusals.events {
-                if !target.unnamed {
-                    hosts.insert(&target.host);
-                }
+        for target in Self::agent_attempts(sources) {
+            attempts += 1;
+            if !target.unnamed {
+                hosts.insert(&target.host);
             }
         }
         (attempts, hosts.len())
+    }
+
+    /// One host's attempts: the map's row, Blocked activity's host row and the blocked panel.
+    pub fn attempts_at<'a>(sources: impl Iterator<Item = &'a NetSource>, host: &str) -> usize {
+        Self::agent_attempts(sources).filter(|e| e.host == host).count()
     }
 }
 

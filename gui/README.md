@@ -328,6 +328,8 @@ On Network, click **Attempts blocked** for the timeline or **Hosts blocked** for
 the host ranking. **Map sessions** follows the map selection. Clicking **Blocked**
 inside a run starts with that run. **All history** includes the retained network
 records and SSH refusals for your selection. Select **All projects** to see everything.
+The blocked figures on Network and Overview, the map's Blocked rows and the blocked panel
+count what this page lists as it opens: coop's own network checks are left out of all of them.
 
 Search by host, agent, project, session or reason. Click a bar to narrow the
 time range, a host to see its attempts, or an attempt to focus on its run.
