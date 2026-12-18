@@ -746,7 +746,7 @@ fn log(shell: &Shell, w: &World, height: f32, cx: &mut Context<Shell>) -> Div {
             .flex_col()
             .justify_center()
             .gap(px(1.))
-            .opacity((age / 0.25).clamp(0.0, 1.0))
+            .opacity((age / 0.25).clamp(0.0, 1.0)) // opacity: a new row fades in
             .bg(alpha(color, 0.07 * fresh))
             .when(i > 0, |d| d.border_t_1().border_color(theme::rule()))
             .child(

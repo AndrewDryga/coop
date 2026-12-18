@@ -13003,8 +13003,8 @@ impl Shell {
                     }
                     (
                         vec![
-                            (q.used.round() as u32, theme::danger().opacity(0.8)),
-                            (q.left.round() as u32, theme::success().opacity(0.75)),
+                            (q.used.round() as u32, theme::danger().opacity(0.8)), // opacity: a chart fill
+                            (q.left.round() as u32, theme::success().opacity(0.75)), // opacity: a chart fill
                             (q.unknown * 100, theme::white(0.22)),
                             (q.signed_out * 100, theme::attention()),
                         ],
@@ -13443,7 +13443,7 @@ impl Shell {
             .gap(px(16.))
             .relative()
             .child(
-                div().absolute().left_0().right_0().bottom_0().h(px(1.)).bg(theme::white(0.10)).opacity((scrolled / 14.0).clamp(0.0, 1.0)),
+                div().absolute().left_0().right_0().bottom_0().h(px(1.)).bg(theme::white(0.10)).opacity((scrolled / 14.0).clamp(0.0, 1.0)), // opacity: the rule fades in as the list scrolls
             )
             .child(
                 div()
@@ -13851,7 +13851,7 @@ impl Render for Shell {
                                 }
                                 cx.notify();
                             }))
-                            .opacity(o)
+                            .opacity(o) // opacity: the toast fades in and out
                             .min_h(px(38.))
                             .max_w(px(760.))
                             .py(px(8.))
@@ -15168,7 +15168,7 @@ impl Render for DragProject {
             .border_color(theme::alpha(theme::cyan(), 0.55))
             .text_color(theme::text())
             .font_weight(FontWeight::MEDIUM)
-            .opacity(0.95)
+            .opacity(0.95) // opacity: a drag preview shows what is under it
             .child(self.name.clone())
     }
 }

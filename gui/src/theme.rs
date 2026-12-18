@@ -45,6 +45,10 @@ pub fn amber() -> Hsla {
 pub fn amber_hover() -> Hsla {
     hex(0xF0B872)
 }
+/// The amber button while it is pressed: about 8% darker, so it reads as pushed in.
+pub fn amber_pressed() -> Hsla {
+    hex(0xD39B54)
+}
 pub fn cyan() -> Hsla {
     hex(0x62D3F0)
 }
@@ -70,6 +74,10 @@ pub fn danger() -> Hsla {
 /// A danger button under the pointer: lighter, as the amber button lightens.
 pub fn danger_hover() -> Hsla {
     hex(0xFEB8C1)
+}
+/// A danger button while it is pressed: about 8% darker, as the amber button darkens.
+pub fn danger_pressed() -> Hsla {
+    hex(0xE997A1)
 }
 pub fn on_accent() -> Hsla {
     hex(0x0E1014)
@@ -592,6 +600,43 @@ mod tests {
             assert!(files.iter().any(|(f, _)| f == name), "{name} is gone: take it off NOT_YET");
         }
         assert!(wrong.is_empty(), "sizes off the scales in theme.rs; use its names:\n{}", wrong.join("\n"));
+    }
+
+    /// Each `.opacity(` in `source` used as a state, as "line: text". Left alone: a shadow or scrim
+    /// color (`black()`/`white()`), a reveal that goes from 0 to 1 on group hover, and a line that
+    /// says `// opacity:` and why (a chart fill, a fade in motion, a drag preview).
+    fn opacity_states(source: &str) -> Vec<String> {
+        source
+            .lines()
+            .enumerate()
+            .filter(|(_, line)| line.contains(".opacity("))
+            .filter(|(_, line)| {
+                let rest = line.replace("black().opacity(", "").replace("white().opacity(", "");
+                let rest = rest.replace(".opacity(0.)", "").replace("s.opacity(1.)", "");
+                rest.contains(".opacity(") && !line.contains("// opacity:")
+            })
+            .map(|(n, line)| format!("{}: {}", n + 1, line.trim()))
+            .collect()
+    }
+
+    #[test]
+    fn no_control_or_card_fades_with_opacity() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = Vec::new();
+        sources(&root, &root, &mut files);
+        let mut wrong = Vec::new();
+        for (name, source) in &files {
+            if name.starts_with("views/") || name == "controls.rs" || name == "ui.rs" || name.starts_with("ui/") {
+                wrong.extend(opacity_states(source).into_iter().map(|w| format!("{name}:{w}")));
+            }
+        }
+        assert!(wrong.is_empty(), "pressed, disabled, quiet and done are fills and colors, not opacity:\n{}", wrong.join("\n"));
+    }
+
+    #[test]
+    fn opacity_states_are_found_and_shadows_and_reveals_pass() {
+        let source = ".active(|s| s.opacity(0.78))\ncolor: gpui::black().opacity(0.5),\n.opacity(0.)\n.group_hover(\"g\", |s| s.opacity(1.))\n.opacity(o) // opacity: the toast fades in";
+        assert_eq!(opacity_states(source), ["1: .active(|s| s.opacity(0.78))"]);
     }
 
     #[test]

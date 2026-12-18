@@ -63,7 +63,7 @@ fn welcome(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                 .child(
                     HERO.button("welcome-open", "Open a project", true)
                         .gap(px(10.))
-                        .child(div().text_size(px(12.)).font_weight(FontWeight::MEDIUM).opacity(0.7).child("⌘O"))
+                        .child(div().text_size(px(12.)).font_weight(FontWeight::MEDIUM).text_color(alpha(theme::on_accent(), 0.7)).child("⌘O"))
                         .on_click(cx.listener(|this, _, _, cx| this.choose_project(cx))),
                 )
                 .child(

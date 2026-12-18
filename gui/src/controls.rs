@@ -74,12 +74,13 @@ pub fn action_if(id: impl Into<ElementId>, enabled: bool) -> Stateful<Div> {
 /// A small remove button inside a row or chip: the mouse reaches it, Tab skips it, so
 /// Tab goes from field to field instead of stopping on every ×.
 pub fn remover(id: impl Into<ElementId>) -> Stateful<Div> {
-    div().id(id).cursor_pointer().active(|s| s.opacity(0.78))
+    div().id(id).cursor_pointer().active(|s| s.bg(theme::wash_pressed()))
 }
 
 pub fn interactive(base: Stateful<Div>) -> Stateful<Div> {
-    // A focus border would move the content and replace the selected tab's underline.
-    base.tab_index(0).cursor_pointer().focus_visible(|s| s.opacity(1.).shadow(focus_ring())).active(|s| s.opacity(0.78))
+    // A focus border would move the content and replace the selected tab's underline. Pressed is a
+    // stronger wash, never an opacity: the amber and danger buttons set their own darker fill.
+    base.tab_index(0).cursor_pointer().focus_visible(|s| s.shadow(focus_ring())).active(|s| s.bg(theme::wash_pressed()))
 }
 
 /// The keyboard focus mark of every control and field: a 2px cyan ring at the inside edge and
@@ -283,11 +284,11 @@ pub fn scroll_steps(id: impl Into<ElementId>, fresh: bool) -> Stateful<Div> {
         .items_center()
         .gap(px(theme::SPACE_1))
         .rounded_full()
-        .bg(theme::raised())
+        // Quiet at rest by its fill and frame, never by an opacity.
+        .bg(if fresh { theme::raised() } else { theme::surface() })
         .border_1()
-        .border_color(theme::border_float())
-        .opacity(if fresh { 0.85 } else { 0.4 })
-        .hover(|s| s.opacity(1.0))
+        .border_color(if fresh { theme::border_float() } else { theme::ring() })
+        .hover(|s| s.bg(theme::raised()).border_color(theme::border_float()))
         .occlude()
 }
 
@@ -608,6 +609,7 @@ impl ButtonSize {
         if primary {
             base.bg(if open { theme::amber_hover() } else { theme::amber() })
                 .hover(|s| s.bg(theme::amber_hover()))
+                .active(|s| s.bg(theme::amber_pressed()))
                 .child(icon("chevron-down", theme::ICON_SM, theme::on_accent()))
         } else {
             base.bg(if open { theme::wash_control_hover() } else { theme::fill_control() })
@@ -659,7 +661,11 @@ impl Face {
     pub fn button(self, id: impl Into<ElementId>, label: impl Into<SharedString>, primary: bool) -> Stateful<Div> {
         let base = self.size.frame(action(id));
         if primary {
-            let base = base.bg(theme::amber()).text_color(theme::on_accent()).hover(|s| s.bg(theme::amber_hover()));
+            let base = base
+                .bg(theme::amber())
+                .text_color(theme::on_accent())
+                .hover(|s| s.bg(theme::amber_hover()))
+                .active(|s| s.bg(theme::amber_pressed()));
             self.dress(base, label.into(), None, theme::on_accent())
         } else {
             let base = base
@@ -673,7 +679,13 @@ impl Face {
     }
 
     pub fn danger(self, id: impl Into<ElementId>, label: impl Into<SharedString>) -> Stateful<Div> {
-        let base = self.size.frame(action(id)).bg(theme::danger()).text_color(theme::on_accent()).hover(|s| s.bg(theme::danger_hover()));
+        let base = self
+            .size
+            .frame(action(id))
+            .bg(theme::danger())
+            .text_color(theme::on_accent())
+            .hover(|s| s.bg(theme::danger_hover()))
+            .active(|s| s.bg(theme::danger_pressed()));
         self.dress(base, label.into(), None, theme::on_accent())
     }
 

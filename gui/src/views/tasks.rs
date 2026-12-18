@@ -1375,7 +1375,8 @@ fn screens_feed(
             .gap(px(8.))
             .p(px(theme::PAD_CARD))
             .border_color(if new > 0 { alpha(theme::cyan(), 0.35) } else { theme::ring() })
-            .when(done, |d| d.opacity(0.6))
+            // Opened already: its text steps back, the card keeps its fill and frame.
+            .when(done, |d| d.text_color(theme::muted()))
             .child(
                 div()
                     .flex()
@@ -5485,7 +5486,7 @@ fn table_view(
                             (Some((_, target)), Some((uid, cx))) => {
                                 let target = target.clone();
                                 action(("cell-link", *uid + at * 64 + c))
-                                    .hover(|s| s.opacity(0.8))
+                                    .hover(|s| s.text_color(theme::text()))
                                     .on_click(cx.listener(move |this, _, _, cx| this.open_link(&target, cx)))
                                     .child(styled(cell))
                                     .into_any_element()
@@ -5523,7 +5524,6 @@ fn code_copy(
 ) -> gpui::Stateful<Div> {
     let copied = shell.code_copied == Some(block);
     small_icon_button(id)
-        .when(!copied, |d| d.opacity(0.55))
         .child(icon(if copied { "check" } else { "copy" }, 13., if copied { theme::success() } else { theme::muted() }))
         .tooltip(tip("Copies the text"))
         .on_click(cx.listener(move |this, _, _, cx| {
@@ -6157,7 +6157,7 @@ fn rich_view(
                             for option in options.iter() {
                                 let on = answer.picks.contains(option);
                                 list = list.child(
-                                    div().flex().gap(px(9.)).when(!on, |d| d.opacity(0.45)).child(box_of(on, false)).child(
+                                    div().flex().gap(px(9.)).child(box_of(on, false)).child(
                                         div()
                                             .flex_1()
                                             .min_w_0()

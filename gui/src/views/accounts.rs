@@ -258,7 +258,7 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
                 .rounded(px(2.))
                 .bg(theme::white(0.08))
                 .overflow_hidden()
-                .child(div().w_full().h(gpui::relative((used / 100.0).clamp(0., 1.))).bg(color.opacity(0.85)))
+                .child(div().w_full().h(gpui::relative((used / 100.0).clamp(0., 1.))).bg(color.opacity(0.85))) // opacity: a chart fill
     }))
     .when(rest > 0, |d| {
         d.child(num(format!("+{rest}")).flex_none().text_size(px(11.)).line_height(px(11.)).text_color(theme::muted()))
