@@ -646,6 +646,39 @@ mod tests {
         assert_eq!(opacity_states(source), ["1: .active(|s| s.opacity(0.78))"]);
     }
 
+    /// Each `white(0.` with a literal alpha in `source`, as "line: text". A line that says
+    /// `// wash:` and what it is (a chart grid line, a quote's bar) is left alone.
+    fn literal_washes(source: &str) -> Vec<String> {
+        source
+            .lines()
+            .enumerate()
+            .filter(|(_, line)| line.contains("white(0.") && !line.contains("// wash:"))
+            .map(|(n, line)| format!("{}: {}", n + 1, line.trim()))
+            .collect()
+    }
+
+    #[test]
+    fn white_washes_use_the_theme_names() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = Vec::new();
+        sources(&root, &root, &mut files);
+        let mut wrong = Vec::new();
+        for (name, source) in files.iter().filter(|(name, _)| name != "theme.rs") {
+            wrong.extend(literal_washes(source).into_iter().map(|w| format!("{name}:{w}")));
+        }
+        assert!(
+            wrong.is_empty(),
+            "white washes with a literal alpha; use the name in theme.rs whose meaning fits, or say `// wash:` and what it is:\n{}",
+            wrong.join("\n")
+        );
+    }
+
+    #[test]
+    fn literal_washes_are_found_and_named_or_said_ones_pass() {
+        let source = ".hover(|s| s.bg(theme::white(0.05)))\n.bg(theme::wash_hover())\n.bg(theme::white(0.018)) // wash: a weekend's band\ntheme::white(opacity)";
+        assert_eq!(literal_washes(source), ["1: .hover(|s| s.bg(theme::white(0.05)))"]);
+    }
+
     /// The verbs that make "coop <verb>" a sentence about the tool rather than a command
     /// (`coop up`, `coop approve`).
     const TOOL_VERBS: &[&str] = &[
