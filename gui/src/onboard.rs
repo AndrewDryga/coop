@@ -2023,8 +2023,7 @@ impl Shell {
     pub fn setup_stop_build(&mut self, image: bool, cx: &mut Context<Self>) {
         let key = Self::setup_stop_key(image);
         if !self.delete_waits(&key) {
-            self.delete_armed = Some((key, std::time::Instant::now()));
-            return cx.notify();
+            return self.arm(key, cx);
         }
         self.delete_armed = None;
         let Some(console) = self.setup.as_mut().and_then(|s| s.stop_build(image)) else { return };

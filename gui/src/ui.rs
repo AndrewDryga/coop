@@ -2221,8 +2221,11 @@ impl Shell {
     /// The first press on a row's stop button: it offers Stop and Kill for six seconds.
     pub fn arm_box(&mut self, key: &str, cx: &mut Context<Self>) {
         let key = format!("box:{key}");
-        self.delete_armed = if self.delete_waits(&key) { None } else { Some((key, std::time::Instant::now())) };
-        cx.notify();
+        if self.delete_waits(&key) {
+            self.delete_armed = None;
+            return cx.notify();
+        }
+        self.arm(key, cx);
     }
 
     /// Stops a row's boxes, on the press that follows `arm_box`. `how` is the kinder way a loop,
@@ -3792,7 +3795,7 @@ impl Shell {
                 .when(thread.is_some_and(|t| !t.busy() && !t.is_empty()), |d| {
                     let gone = project.clone();
                     d.child(
-                        tab_close("agent-tab-close")
+                        tab_close("agent-tab-close", false)
                             .tooltip(tip("Closes this conversation and stops its agent. What was said is kept."))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();
@@ -3886,6 +3889,9 @@ impl Shell {
             let state = TabState::of_thread(thread);
             kept.push((label.clone(), Some(project.clone()), tab.clone(), open, state));
             let (busy, rest, goes) = (thread.busy(), thread.clone(), (project.clone(), tab.clone()));
+            // Stopping an agent at work takes a second press, as on the Boxes page.
+            let stop_key = format!("talk-tab\t{project}\t{label}");
+            let armed = busy && self.delete_waits(&stop_key);
             tabs.push(
                 action(("talk-tab", i))
                     .h_full()
@@ -3919,10 +3925,13 @@ impl Shell {
                         TabState::Failed => "stopped on an error",
                         TabState::Idle => "waits for your next message",
                     })))
-                    .child(tab_close(("talk-tab-close", i)).tooltip(tip("Stops this agent and takes the tab away. The conversation stays, and your next message starts the agent again.")).on_click(cx.listener(move |_, _, _, cx| {
+                    .child(tab_close(("talk-tab-close", i), armed).tooltip(tip(if armed {
+                        "Press again to stop"
+                    } else {
+                        "Stops this agent and takes the tab away. The conversation stays, and your next message starts the agent again."
+                    })).on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
-                        rest.put_away();
-                        cx.notify();
+                        this.close_talk_tab(stop_key.clone(), &rest, cx);
                     })))
                     .child(div().absolute().bottom_0().left_0().right_0().h(px(2.)).bg(if open { theme::amber() } else { gpui::transparent_black() }))
                     .on_click(cx.listener(move |this, _, _, cx| match &goes.1 {
@@ -3995,7 +4004,7 @@ impl Shell {
                     .when(exit.is_some() || console.follows, |d| {
                         let gone = console.clone();
                         d.child(
-                            tab_close(("console-tab-close", i))
+                            tab_close(("console-tab-close", i), false)
                                 .tooltip(tip(if exit.is_none() {
                                     "Closes the tab. What it follows keeps running."
                                 } else {
@@ -7658,8 +7667,7 @@ impl Shell {
         if matches!(kind, "stop" | "stop-queue" | "stop-box") {
             let arm = Self::offer_arm(key);
             if !self.delete_waits(&arm) {
-                self.delete_armed = Some((arm, std::time::Instant::now()));
-                return cx.notify();
+                return self.arm(arm, cx);
             }
             self.delete_armed = None;
         }
@@ -12073,9 +12081,31 @@ impl Shell {
         self.run_quiet(dir, task_command("park", id), "Parked. It is in the backlog now.".into(), cx);
     }
 
+    /// The × of an agent's tab: an agent at work stops on the second press, an idle one at once.
+    pub fn close_talk_tab(&mut self, key: String, thread: &Arc<crate::acp::Thread>, cx: &mut Context<Self>) {
+        if thread.busy() && !self.delete_waits(&key) {
+            return self.arm(key, cx);
+        }
+        self.delete_armed = None;
+        thread.put_away();
+        cx.notify();
+    }
+
     /// Only a second press on the same action during this interval can confirm it.
     fn armed_action(&self) -> Option<&str> {
-        self.delete_armed.as_ref().filter(|(_, at)| at.elapsed().as_secs() < 6).map(|(id, _)| id.as_str())
+        self.delete_armed.as_ref().filter(|(_, at)| at.elapsed() < ARMED_FOR).map(|(id, _)| id.as_str())
+    }
+
+    /// The first press of an action that needs a second one. The window is drawn again the moment
+    /// the arming ends, so the control returns to rest exactly when a press stops confirming.
+    pub fn arm(&mut self, key: String, cx: &mut Context<Self>) {
+        self.delete_armed = Some((key, std::time::Instant::now()));
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(ARMED_FOR).await;
+            let _ = this.update(cx, |_, cx| cx.notify());
+        })
+        .detach();
+        cx.notify();
     }
 
     pub fn delete_waits(&self, id: &str) -> bool {
@@ -12087,8 +12117,7 @@ impl Shell {
     pub fn delete_task(&mut self, project: &str, id: &str, title: &str, cx: &mut Context<Self>) {
         let key = format!("task\t{project}\t{id}");
         if !self.delete_waits(&key) {
-            self.delete_armed = Some((key, std::time::Instant::now()));
-            return cx.notify();
+            return self.arm(key, cx);
         }
         self.delete_armed = None;
         self.run_menu = None;
@@ -14607,6 +14636,9 @@ fn link_tags(text: &mut String, dir: &str, files: &[(String, String)], check: bo
     }
     Ok(())
 }
+
+/// How long a first press arms an action that needs a second one.
+pub const ARMED_FOR: Duration = Duration::from_secs(6);
 
 /// The small box that appears when the pointer rests on something.
 /// How serious a `notice` is: it sets the icon and the tint.

@@ -123,8 +123,10 @@ pub fn small_icon_button(id: impl Into<ElementId>) -> Stateful<Div> {
 
 /// A tab's close mark: 20 points to see, 24 to press. A Tab stop, since stopping an agent
 /// from its tab has no other key.
-pub fn tab_close(id: impl Into<ElementId>) -> Stateful<Div> {
-    interactive(remove_button(id, theme::HEIGHT_INLINE)).child(icon("x", theme::ICON_XS, theme::muted()))
+/// A tab's ×. `armed` after a first press that a second must confirm: the mark turns red.
+pub fn tab_close(id: impl Into<ElementId>, armed: bool) -> Stateful<Div> {
+    let mark = if armed { theme::danger() } else { theme::muted() };
+    interactive(remove_button(id, theme::HEIGHT_INLINE)).when(armed, |d| d.bg(theme::tint_bg(theme::danger()))).child(icon("x", theme::ICON_XS, mark))
 }
 
 /// The one × that takes an item off a list (a label, a release, a subtask, a file): a 16-point

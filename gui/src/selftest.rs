@@ -3152,6 +3152,17 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     send(cx, Vec::new());
     let replied = window.update(cx, |shell, _, _| (shell.project_threads.get("atlas-api").is_some_and(|t| t.items().iter().any(|i| matches!(i, acp::Item::You(text) if text.contains("About your note on `a.py:3`") && text.contains("Then refuse it")))), shell.note_drafts.is_empty())).unwrap_or((false, false));
     check("a reply to an agent's note goes out with the next message and is then forgotten", replied == (true, true));
+    // The × of a working agent's tab arms on the first press and stops it on the second.
+    let tab_stop = window
+        .update(cx, |shell, _, cx| {
+            let busy = acp::Thread::shown(vec![acp::Item::You("Start".into())], acp::State::Working);
+            shell.close_talk_tab("talk-tab\tselftest".into(), &busy, cx);
+            let first = !busy.is_away() && shell.delete_waits("talk-tab\tselftest");
+            shell.close_talk_tab("talk-tab\tselftest".into(), &busy, cx);
+            (first, busy.is_away())
+        })
+        .unwrap_or((false, false));
+    check("a working agent's tab × asks for a second press before it stops the agent", tab_stop == (true, true));
     // Return while the agent works queues the message; each goes out after an answer, in order,
     // to its own conversation even when the drawer shows another project.
     let queued = window
