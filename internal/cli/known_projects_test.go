@@ -1,10 +1,7 @@
 package cli
 
 import (
-	"bufio"
-	"context"
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -161,51 +158,18 @@ func TestStatusWatchFollowsEveryProject(t *testing.T) {
 		return list
 	}
 
-	reader, writer, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	stdout := os.Stdout
-	os.Stdout = writer
-	defer func() { os.Stdout = stdout; _ = writer.Close() }()
-	lines := make(chan string, 16)
-	go func() {
-		defer close(lines)
-		scan := bufio.NewScanner(reader)
-		scan.Buffer(nil, 1<<20)
-		for scan.Scan() {
-			var doc struct{ Project string }
-			if err := json.Unmarshal(scan.Bytes(), &doc); err != nil {
-				lines <- "not a status document: " + scan.Text()
-				continue
-			}
-			lines <- names[doc.Project]
-		}
-	}()
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	watched := make(chan error, 1)
-	go func() {
-		code, err := a.watchStatus(ctx, projects, 50*time.Millisecond)
-		if err == nil && code != 0 {
-			err = fmt.Errorf("exit code %d", code)
-		}
-		watched <- err
-	}()
-
+	watch := startStatusWatch(t, a, projects)
 	var seen []string
 	next := func(want ...string) {
 		t.Helper()
-		select {
-		case line := <-lines:
-			seen = append(seen, line)
-			if !slices.Contains(want, line) {
-				t.Fatalf("watch printed lines for %v, want first and second, then second, then third", seen)
-			}
-		case err := <-watched:
-			t.Fatalf("watch ended after lines for %v: %v", seen, err)
-		case <-time.After(time.Minute):
-			t.Fatalf("watch printed lines for %v, then nothing for a minute", seen)
+		var doc struct{ Project string }
+		line := watch.next()
+		if err := json.Unmarshal([]byte(line), &doc); err != nil {
+			t.Fatalf("a line is not a status document: %v\n%s", err, line)
+		}
+		seen = append(seen, names[doc.Project])
+		if !slices.Contains(want, seen[len(seen)-1]) {
+			t.Fatalf("watch printed lines for %v, want first and second, then second, then third", seen)
 		}
 	}
 	// The first two start in either order; then the change, then the new project.
@@ -216,17 +180,8 @@ func TestStatusWatchFollowsEveryProject(t *testing.T) {
 	next("second")
 	leave.Store(true)
 	next("third")
-
-	cancel()
-	if err := <-watched; err != nil {
-		t.Errorf("watch = %v", err)
-	}
-	os.Stdout = stdout
-	_ = writer.Close()
-	for line := range lines {
-		seen = append(seen, line)
-		t.Errorf("watch printed lines for %v, want nothing after third", seen)
-	}
+	watch.quiet()
+	watch.stop()
 }
 
 // resolved is a test folder's path as the record keeps it; a removed folder keeps the spelling of

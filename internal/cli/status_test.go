@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -123,29 +125,121 @@ func TestStatusWatchPrintsOnChange(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	a := &app{cfg: freshConfig(t), rt: runtime.Runtime{Name: fakeRuntimeScript(t, "", "")}, rtSet: true}
 	a.cfg.RepoOverride = repo
-	ctx, cancel := context.WithCancel(context.Background())
-	out := captureStdout(t, func() {
-		go func() {
-			time.Sleep(1500 * time.Millisecond)
-			// The project's checks are part of the document.
-			_ = os.MkdirAll(filepath.Join(repo, ".agent"), 0o755)
-			_ = os.WriteFile(filepath.Join(repo, ".agent", "project.yaml"), []byte("gate: make check\n"), 0o644)
-			time.Sleep(1500 * time.Millisecond)
-			cancel()
-		}()
-		if code, err := a.watchStatus(ctx, func() []string { return []string{repo} }, 50*time.Millisecond); code != 0 || err != nil {
-			t.Errorf("watch = (%d, %v)", code, err)
-		}
-	})
-	lines := strings.Split(strings.TrimSpace(out), "\n")
-	if len(lines) != 2 {
-		t.Fatalf("watch printed %d lines over a change, want the first and one after the change:\n%s", len(lines), out)
-	}
-	for _, line := range lines {
+	watch := startStatusWatch(t, a, func() []string { return []string{repo} })
+	first := watch.next()
+	watch.quiet()
+	// The project's checks are part of the document.
+	_ = os.MkdirAll(filepath.Join(repo, ".agent"), 0o755)
+	_ = os.WriteFile(filepath.Join(repo, ".agent", "project.yaml"), []byte("gate: make check\n"), 0o644)
+	changed := watch.next()
+	watch.quiet()
+	watch.stop()
+	for _, line := range []string{first, changed} {
 		var doc map[string]any
 		if err := json.Unmarshal([]byte(line), &doc); err != nil || doc["version"] != float64(2) {
 			t.Errorf("a line is not one status document: %v\n%s", err, line)
 		}
+	}
+	if strings.Contains(first, `"make check"`) || !strings.Contains(changed, `"make check"`) {
+		t.Errorf("the line after the change does not carry it:\n%s\n%s", first, changed)
+	}
+}
+
+// statusWatch is a running watchStatus whose output the test reads one line at a time, so each
+// step waits for the line it needs and a slow machine changes only how long the test takes. A
+// line must come within a minute, well inside the watch's timed reread, so a change the stamps
+// miss still fails.
+type statusWatch struct {
+	t       *testing.T
+	lines   chan string
+	listed  chan struct{}
+	watched chan error
+	cancel  context.CancelFunc
+	restore func()
+}
+
+func startStatusWatch(t *testing.T, a *app, projects func() []string) *statusWatch {
+	t.Helper()
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout := os.Stdout
+	os.Stdout = writer
+	w := &statusWatch{t: t, lines: make(chan string, 16), listed: make(chan struct{}, 1), watched: make(chan error, 1)}
+	w.restore = sync.OnceFunc(func() { os.Stdout = stdout; _ = writer.Close() })
+	go func() {
+		defer close(w.lines)
+		scan := bufio.NewScanner(reader)
+		scan.Buffer(nil, 1<<20)
+		for scan.Scan() {
+			w.lines <- scan.Text()
+		}
+	}()
+	ctx, cancel := context.WithCancel(context.Background())
+	w.cancel = cancel
+	t.Cleanup(func() { cancel(); w.restore() })
+	go func() {
+		code, err := a.watchStatus(ctx, func() []string {
+			select {
+			case w.listed <- struct{}{}:
+			default:
+			}
+			return projects()
+		}, 50*time.Millisecond)
+		if err == nil && code != 0 {
+			err = fmt.Errorf("exit code %d", code)
+		}
+		w.watched <- err
+	}()
+	return w
+}
+
+// next is the watch's next line.
+func (w *statusWatch) next() string {
+	w.t.Helper()
+	select {
+	case line := <-w.lines:
+		return line
+	case err := <-w.watched:
+		w.t.Fatalf("watch ended before its next line: %v", err)
+	case <-time.After(time.Minute):
+		w.t.Fatal("watch printed nothing for a minute")
+	}
+	return ""
+}
+
+// quiet fails if the watch prints a line before it has read the project list twice more, which
+// is at least statusRelist ticks with nothing changed.
+func (w *statusWatch) quiet() {
+	w.t.Helper()
+	select {
+	case <-w.listed:
+	default:
+	}
+	for range 2 {
+		select {
+		case <-w.listed:
+		case line := <-w.lines:
+			w.t.Fatalf("watch printed a line with nothing changed:\n%s", line)
+		case err := <-w.watched:
+			w.t.Fatalf("watch ended: %v", err)
+		case <-time.After(time.Minute):
+			w.t.Fatal("watch read no project list for a minute")
+		}
+	}
+}
+
+// stop ends the watch and fails the test on an error or on a line the test did not read.
+func (w *statusWatch) stop() {
+	w.t.Helper()
+	w.cancel()
+	if err := <-w.watched; err != nil {
+		w.t.Errorf("watch = %v", err)
+	}
+	w.restore()
+	for line := range w.lines {
+		w.t.Errorf("watch printed a line the test did not wait for:\n%s", line)
 	}
 }
 
@@ -577,24 +671,15 @@ func TestStatusWatchPrintsOnApproval(t *testing.T) {
 	approve := reviewForkApprovalSnapshotProject(t, store, repo)
 	a := &app{cfg: freshConfig(t), rt: runtime.Runtime{Name: fakeRuntimeScript(t, "", "")}, rtSet: true}
 	a.cfg.RepoOverride = repo
-	ctx, cancel := context.WithCancel(context.Background())
-	out := captureStdout(t, func() {
-		go func() {
-			time.Sleep(1500 * time.Millisecond)
-			approve()
-			time.Sleep(1500 * time.Millisecond)
-			cancel()
-		}()
-		if code, err := a.watchStatus(ctx, func() []string { return []string{repo} }, 50*time.Millisecond); code != 0 || err != nil {
-			t.Errorf("watch = (%d, %v)", code, err)
-		}
-	})
-	lines := strings.Split(strings.TrimSpace(out), "\n")
-	if len(lines) != 2 {
-		t.Fatalf("watch printed %d lines over an approval, want the first and one after it:\n%s", len(lines), out)
-	}
-	if !strings.Contains(lines[0], `"pending"`) || strings.Contains(lines[1], `"pending"`) {
-		t.Errorf("the approval did not clear the pending review:\n%s", out)
+	watch := startStatusWatch(t, a, func() []string { return []string{repo} })
+	pending := watch.next()
+	watch.quiet()
+	approve()
+	approved := watch.next()
+	watch.quiet()
+	watch.stop()
+	if !strings.Contains(pending, `"pending"`) || strings.Contains(approved, `"pending"`) {
+		t.Errorf("the approval did not clear the pending review:\n%s\n%s", pending, approved)
 	}
 }
 
