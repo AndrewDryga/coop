@@ -1936,6 +1936,19 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         "a whole file is discarded from the keyboard: More, the file menu, Discard and its confirm",
         listed && menu && gone && !paths(cx).contains(&"src/quota.rs".to_string()),
     );
+    // Tab stops on a button that cannot be pressed, and the window shows its reason under it.
+    let _ = window.update(cx, |shell, window, cx| {
+        if let Some(r) = &shell.checkout {
+            window.focus(&gpui::Focusable::focus_handle(r.message().read(cx), cx), cx);
+        }
+    });
+    send(cx, vec![]);
+    key(cx, "tab");
+    let why = cx.update_window(any, |_, window, _| crate::controls::focused_why(window).map(|(why, _)| why)).ok().flatten();
+    check(
+        "Tab reaches a disabled button and shows why it cannot be pressed",
+        why.as_deref() == Some("Stage files or hunks to generate a commit message."),
+    );
     let _ = window.update(cx, |shell, _, cx| {
         shell.leave_checkout(cx);
         shell.check_runs.remove(&(true, "dispatch".into(), "leases".into()));

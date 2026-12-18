@@ -461,7 +461,7 @@ fn inspector(index: usize, events: &VecDeque<Entry>, shell: &Shell, cx: &mut Con
         }
     }
     panel().flex().items_center().gap(px(10.)).px(px(16.)).py(px(12.)).child(body).children(log_button(shell, event, cx)).child(
-        icon_button("diagnostic-close", "x", "Close details  Esc").on_click(cx.listener(|this, _, _, cx| {
+        icon_button("diagnostic-close", "x", "Closes the details  Esc").on_click(cx.listener(|this, _, _, cx| {
             this.diagnostics.clear_selection();
             cx.notify();
         })),

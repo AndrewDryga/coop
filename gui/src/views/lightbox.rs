@@ -906,7 +906,7 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                             .min_w(px(56.))
                             .justify_center()
                             .font_features(theme::tnum())
-                            .tooltip(tip("Fit to the window  ⌘0"))
+                            .tooltip(tip("Fits the picture to the window  ⌘0"))
                             .on_click(cx.listener(|this, _, _, cx| this.lightbox_fit(cx))),
                         icon_part("zoom-in", "plus", "Zoom in  ⌘+")
                             .on_click(cx.listener(|this, _, _, cx| this.lightbox_zoom(1.4, cx))),
@@ -917,7 +917,7 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                     .when(many, |d| {
                         d.child(
                             toggle_chip("compare", "Compare", None, comparing || picking, theme::cyan())
-                                .tooltip(tip("Show this picture beside another one and mark where they differ"))
+                                .tooltip(tip("Shows this picture beside another one and marks where they differ"))
                                 .on_click(cx.listener(|this, _, _, cx| this.lightbox_compare(cx))),
                         )
                         .when(comparing, |d| {
@@ -930,7 +930,7 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                             .child(
                                 toggle_chip("marks", "Differences", None, view.marks, theme::cyan())
                                     .child(div().size(px(8.)).rounded(px(2.)).bg(pink))
-                                    .tooltip(tip("Outline each place the two pictures differ and dim the rest"))
+                                    .tooltip(tip("Outlines each place the two pictures differ and dims the rest"))
                                     .on_click(cx.listener(|this, _, _, cx| this.lightbox_marks(cx))),
                             )
                         })
@@ -961,7 +961,7 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                         let lower = add.replacen("Add to", "add it to", 1);
                         d.child(
                             toggle_chip("shot-note", "Comment", None, view.noting, theme::cyan())
-                                .tooltip(tip(format!("Draw a box on the picture, write what should change there, and {lower}")))
+                                .tooltip(tip(format!("Lets you draw a box on the picture, write what should change there, and {lower}")))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     if let Some(view) = this.lightbox.as_mut() {
                                         view.noting = !view.noting;
@@ -972,7 +972,7 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                         )
                     })
                     .child(
-                        icon_button("lightbox-close", "x", "Close  esc").on_click(cx.listener(|this, _, _, cx| this.press_lightbox_close(cx))),
+                        icon_button("lightbox-close", "x", "Closes the viewer  esc").on_click(cx.listener(|this, _, _, cx| this.press_lightbox_close(cx))),
                     ),
             )
             .children(stages)

@@ -99,11 +99,14 @@ thread_local! {
 }
 
 /// Notes where `base` is drawn under `key`, so the window self-test presses a control where
-/// the layout put it, not at a point that holds only while its text wraps the same way.
+/// the layout put it, not at a point that holds only while its text wraps the same way, and the
+/// window shows a disabled control's reason under it.
 pub fn placed<E: ParentElement + Styled>(base: E, key: impl Into<SharedString>) -> E {
     let key = key.into();
     let note = move |bounds, _: &mut gpui::Window, _: &mut gpui::App| PLACES.with_borrow_mut(|m| m.insert(key, bounds));
-    base.relative().child(gpui::canvas(note, |_, _, _, _| {}).absolute().inset_0())
+    // Not `.relative()`: that would undo a caller's `.absolute()`, and Taffy places an absolute
+    // child in its parent's box whatever the parent's position.
+    base.child(gpui::canvas(note, |_, _, _, _| {}).absolute().inset_0())
 }
 
 /// Where the element `placed` under `key` was drawn since the last call, if it was.
@@ -229,8 +232,40 @@ pub const WHY_DELAY: std::time::Duration = std::time::Duration::from_millis(120)
 
 /// The one look of a control that cannot be pressed now: no fill, the disabled text color, and
 /// the reason on hover. A control with a frame keeps it, in `theme::ring()`. Never an opacity.
+/// Tab stops on it too, and the window shows the reason beside it then (`focused_why`): a
+/// tooltip opens only under the pointer.
 pub fn disabled(base: Stateful<Div>, why: impl Into<SharedString>) -> Stateful<Div> {
-    base.text_color(theme::text_disabled()).tooltip(tip(why)).tooltip_show_delay(WHY_DELAY)
+    reasoned(base, why, true)
+}
+
+/// `disabled`, with or without the Tab stop: a menu's rows that cannot be chosen are skipped
+/// by Tab, as a Mac menu skips them.
+fn reasoned(mut base: Stateful<Div>, why: impl Into<SharedString>, stop: bool) -> Stateful<Div> {
+    let why = why.into();
+    let place = format!("{}\t{why}", base.interactivity().element_id.as_ref().map(|id| id.to_string()).unwrap_or_default());
+    let mut context = gpui::KeyContext::default();
+    context.add("Disabled");
+    context.set("why", why.clone());
+    context.set("place", place.clone());
+    let base = base
+        .when(stop, |d| d.tab_index(0).focus_visible(|s| s.shadow(focus_ring())))
+        .key_context(context)
+        .text_color(theme::text_disabled())
+        .tooltip(tip(why))
+        .tooltip_show_delay(WHY_DELAY);
+    placed(base, place)
+}
+
+/// The reason of the control that cannot be pressed and has the keyboard, and where it was
+/// drawn: shown only while the keyboard moved the focus there.
+pub fn focused_why(window: &gpui::Window) -> Option<(SharedString, gpui::Bounds<gpui::Pixels>)> {
+    if !window.last_input_was_keyboard() {
+        return None;
+    }
+    let stack = window.context_stack();
+    let context = stack.last().filter(|c| c.contains("Disabled"))?;
+    let at = PLACES.with_borrow(|m| m.get(context.get("place")?.as_ref()).copied())?;
+    Some((context.get("why")?.clone(), at))
 }
 
 /// Shared floating navigation for conversations and terminal output.
@@ -331,7 +366,7 @@ pub fn search_field(clear: &'static str, field: &gpui::Entity<crate::input::Text
         .when(!field.read(cx).content.is_empty(), |d| {
             d.child(
                 remove_button(clear, 16.)
-                    .tooltip(tip("Clear the search"))
+                    .tooltip(tip("Clears the search"))
                     .child(icon("x", theme::ICON_XS, theme::muted()))
                     .on_click(cx.listener(move |_, _, _, cx| {
                         cx.stop_propagation();
@@ -637,6 +672,9 @@ impl Face {
     }
 
     pub fn idle(self, id: impl Into<ElementId>, label: impl Into<SharedString>, why: impl Into<SharedString>) -> Stateful<Div> {
+        // Its own element: a tooltip it showed goes when the button becomes pressable, rather than
+        // staying with the old reason over the enabled button.
+        let id = ElementId::NamedChild(std::sync::Arc::new(id.into()), "idle".into());
         let base = disabled(self.size.frame(div().id(id)).border_1().border_color(theme::ring()), why);
         self.dress(base, label.into(), Some(theme::text_disabled()), theme::text_disabled())
     }
@@ -813,7 +851,7 @@ pub fn toggle_chip_lead(
 }
 
 pub fn disabled_menu_row(id: impl Into<ElementId>, label: impl Into<SharedString>, why: impl Into<SharedString>) -> Stateful<Div> {
-    disabled(menu_item(id, false), why).child(div().min_w_0().clipped(label))
+    reasoned(menu_item(id, false), why, false).child(div().min_w_0().clipped(label))
 }
 
 fn menu_item(id: impl Into<ElementId>, enabled: bool) -> Stateful<Div> {
@@ -1062,7 +1100,7 @@ mod tests {
                     .flex()
                     .flex_col()
                     .items_start()
-                    .child(icon_button_if("next", "right", "Next file", on, "This is the last file"))
+                    .child(icon_button_if("next", "right", "Shows the next file", on, "This is the last file"))
                     .child(checkbox_if("pick", "Download updates", false, on, "Needs Check for updates"))
                     .child(segmented([segment_if("fast", "Fast", false, on, "Unavailable for this model")]).mt(px(theme::SPACE_8)))
             }

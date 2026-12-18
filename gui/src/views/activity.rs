@@ -883,7 +883,7 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
             search_field("clear-activity", &a.search, cx)
                 .w(px(SUB_PAGE_SEARCH))
                 .id("activity-search")
-                .tooltip(tip("Search by host, project, agent or reason")),
+                .tooltip(tip("Finds attempts by host, project, agent or reason")),
         );
     let total = if view.hosts { hosts } else { count };
     let head = |text: &'static str| div().text_size(px(12.)).font_weight(FontWeight::MEDIUM).text_color(theme::muted()).child(text);

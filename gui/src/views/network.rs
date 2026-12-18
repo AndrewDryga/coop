@@ -293,7 +293,7 @@ fn inspect(link: ActivityLink, tile: Div, cx: &mut Context<Shell>) -> gpui::Stat
         ActivityLink::Hosts => "blocked-host-count",
         ActivityLink::Record => "record-denials",
     };
-    interactive(tile.id(id)).rounded(px(8.)).hover(|s| s.bg(theme::white(0.05))).tooltip(tip("Open blocked activity")).on_click(
+    interactive(tile.id(id)).rounded(px(8.)).hover(|s| s.bg(theme::white(0.05))).tooltip(tip("Opens the blocked activity")).on_click(
         cx.listener(move |this, _, _, cx| {
             this.open_activity(matches!(link, ActivityLink::Hosts), matches!(link, ActivityLink::Record), cx)
         }),
@@ -443,12 +443,12 @@ fn diagram(shell: &Shell, w: &World, sources: &[usize], hosts: &[Reached], cx: &
                 let host = d.host.clone();
                 interactive(card)
                     .hover(|st| st.bg(theme::white(0.09)))
-                    .tooltip(tip("Show why it was blocked and the rule that allows it"))
+                    .tooltip(tip("Shows why it was blocked and the rule that allows it"))
                     .on_click(cx.listener(move |this, _, _, cx| this.open_blocked(&project, &host, fork.as_deref(), cx)))
             }
             Some(HostOpens::Approval(project)) => interactive(card)
                 .hover(|st| st.bg(theme::white(0.09)))
-                .tooltip(tip("Review the request that adds this rule"))
+                .tooltip(tip("Opens the request that adds this rule"))
                 .on_click(cx.listener(move |this, _, _, cx| this.open_approval(&project, cx))),
             None if d.verdict == Verdict::Allowed => card.tooltip(tip(allowed_by(w, d))),
             None => card,
@@ -736,7 +736,7 @@ fn log(shell: &Shell, w: &World, height: f32, cx: &mut Context<Shell>) -> Div {
                 let host = e.host.clone();
                 interactive(d)
                     .hover(|s| s.bg(theme::white(0.04)))
-                    .tooltip(tip("Show why it was blocked and the rule that allows it"))
+                    .tooltip(tip("Shows why it was blocked and the rule that allows it"))
                     .on_click(cx.listener(move |this, _, _, cx| this.open_blocked(&project, &host, fork.as_deref(), cx)))
             })
             .h(px(ROW))
@@ -1578,7 +1578,7 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
                     .child(cancel)
                     .child(if approval.is_some() {
                         save("save-settings", "Save and approve", true, approval)
-                            .tooltip(tip("Save the file and approve this mode for new runs and running editor sessions."))
+                            .tooltip(tip("Saves the file and approves this mode for new runs and running editor sessions."))
                     } else {
                         save("save-settings", "Save settings", true, None)
                     }),
@@ -1709,7 +1709,7 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
     };
 
     let worktree = main_of(w, &name).map(|m| div().min_w_0().text_size(px(12.5)).text_color(theme::muted()).clipped(format!("worktree of {}", m.name)));
-    let close = icon_button("close-approval", "x", "Close approval").on_click(cx.listener(|this, _, _, cx| this.close_approval(cx)));
+    let close = icon_button("close-approval", "x", "Closes the panel. The request keeps waiting.").on_click(cx.listener(|this, _, _, cx| this.close_approval(cx)));
     Some(review_frame((label, color), name, worktree, close, headline, body, foot))
 }
 
@@ -1790,7 +1790,7 @@ pub fn services_panel(shell: &Shell, cx: &mut Context<Shell>) -> Option<Div> {
                 .child(ButtonSize::LARGE.busy("services-yes", "Starting…")),
         ),
     };
-    let close = icon_button("close-services", "x", "Close").on_click(cx.listener(|this, _, _, cx| this.close_services(cx)));
+    let close = icon_button("close-services", "x", "Closes the panel. The services stay stopped.").on_click(cx.listener(|this, _, _, cx| this.close_services(cx)));
     let headline = if session.serve().is_some() { format!("Start {name}'s dev server") } else { format!("Start {name}'s services") };
     Some(review_frame((label, color), name.clone(), None, close, headline, body, foot))
 }
@@ -2038,7 +2038,7 @@ pub fn blocked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
                 Some(("Blocked", theme::danger())),
                 Some(div().child(project.clone())),
                 div().font_family(MONO).child(host),
-                icon_button("close-blocked", "x", "Close blocked host").on_click(cx.listener(|this, _, _, cx| this.close_blocked(cx))),
+                icon_button("close-blocked", "x", "Closes the blocked host").on_click(cx.listener(|this, _, _, cx| this.close_blocked(cx))),
             ))
             .child(body.scrolled(&shell.scroll("blocked-body")))
             .when(info.as_ref().is_some_and(|b| b.fix.is_some()), |d| d.child(foot)),
@@ -2165,7 +2165,7 @@ pub fn record_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option
         Some(if live { ("Live", theme::working()) } else { ("Ended", theme::muted()) }),
         run.map(|r| num(format!("started {}", fmt_ago(r.started)))),
         div().flex().items_center().gap(px(theme::SPACE_8)).child(div().min_w_0().clipped(project.clone())).child(short_id(&id, 8).font_weight(FontWeight::NORMAL).text_color(theme::muted())),
-        icon_button("record-close", "x", "Close network record").on_click(cx.listener(|this, _, _, cx| this.close_record(cx))),
+        icon_button("record-close", "x", "Closes the network record").on_click(cx.listener(|this, _, _, cx| this.close_record(cx))),
     );
     let drawer = div().size_full().flex().flex_col().bg(theme::rail()).border_l_1().border_color(theme::rule()).occlude().child(head.mb(px(theme::SPACE_16)));
     if let Some((signed, refused)) = run.and_then(|r| r.ssh_only) {

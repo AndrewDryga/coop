@@ -388,7 +388,7 @@ impl Shell {
                     } else {
                         heading("Settings").text_size(px(19.)).into_any_element()
                     })
-                    .child(icon_button("settings-close", "x", "Close").on_click(cx.listener(|this, _, _, cx| this.dismiss(cx)))),
+                    .child(icon_button("settings-close", "x", "Closes the sheet").on_click(cx.listener(|this, _, _, cx| this.dismiss(cx)))),
             );
         if about {
             card = card.child(

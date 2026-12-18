@@ -419,7 +419,7 @@ fn editor(r: &Review, q: &Quote, cx: &mut Context<Shell>) -> Div {
     buttons.push(
         review::comment_submit("checkout-comment-add", label, empty, "Write your comment first.")
             .when(!empty, |d| {
-                d.tooltip(tip("Keep this comment and write another before sending.")).on_click(cx.listener(|shell, _, _, cx| {
+                d.tooltip(tip("Keeps this comment and starts another before sending.")).on_click(cx.listener(|shell, _, _, cx| {
                     if let Some(r) = &mut shell.checkout {
                         r.comments.save(cx);
                     }
@@ -504,7 +504,7 @@ pub(super) fn toolbar(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div
         .text_color(theme::muted());
     if files {
         for (back, icon, label, last) in
-            [(true, "left", "Previous file", "This is the first file"), (false, "right", "Next file  ⇧⌘U", "This is the last file")]
+            [(true, "left", "Shows the previous file", "This is the first file"), (false, "right", "Shows the next file  ⇧⌘U", "This is the last file")]
         {
             let enabled = !c.composing() && r.feed.adjacent_file(back).is_some();
             let why = if c.composing() { FINISH_COMMENT } else { last };

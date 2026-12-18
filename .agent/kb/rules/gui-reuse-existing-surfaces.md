@@ -4,7 +4,7 @@ description: reuse existing desktop controls and give detailed investigations a 
 scope: architecture
 sources: [gui/src/diagnostics/view.rs, gui/src/views/boxes.rs, gui/src/git/pull_request/worktree.rs, gui/src/live.rs, gui/src/git/pull_request/actions.rs, gui/src/views/review/actions.rs, gui/src/views/draft.rs, gui/src/controls.rs, gui/src/views/setup.rs, gui/src/views/checkout.rs, gui/src/views/checkout/comments.rs, gui/src/views/checkout/selection.rs, gui/src/views/checkout/feed.rs, gui/src/views/timeline.rs, gui/src/views/accounts.rs, gui/src/views/network.rs, gui/src/views/activity.rs, gui/src/views/review.rs, gui/src/views/pull_request.rs, gui/src/git/pull_request.rs, gui/src/git/pull_request/evidence.rs, gui/src/shot_diff.rs, gui/src/views/tasks.rs, gui/src/ui.rs]
 check: none
-updated: 2026-12-17
+updated: 2026-12-18
 ---
 
 # Keep each desktop detail in one place
@@ -22,6 +22,13 @@ Compare the same view at rest, with the pointer over it and with keyboard
 focus. Keep label bounds fixed across selection, focus and busy states.
 Draw the focus ring inside the control. Match the end segments to the inner
 radius of their shared frame. Leave room for both the tooltip and its target.
+
+A tooltip states what happens, in the third person ("Opens the log", "Closes the
+panel. The request keeps waiting."), then its shortcut after two spaces
+("Goes back  ⌘["). Never the label alone, never an order ("Close", "Copy").
+Never a command, except on a button that opens a terminal (`command_tip(`). Every
+icon-only control has one. A control that cannot be pressed stays a Tab stop and
+shows its reason under it while it has the keyboard (`controls::disabled`).
 
 For a repeating status animation, use GPUI scene timing when only the painted
 icon or bar changes. Check the cadence in a focused window with no input.
@@ -151,6 +158,8 @@ can span many checkouts. Open its recorded attempts first and offer a rule
 only in that detail, scoped to a known checkout and the selected port.
 
 ## Changelog
+
+- 2026-12-18 — Tooltip wording rule. Swept every `tip(` and icon button label: 45 orders and bare labels became results; four × gained tooltips; `command_tip(` has one use, Push in a terminal.
 
 - 2026-12-17 — Checked time columns in Diagnostics, Network and Blocked activity. Only Diagnostics changed format on expansion. Removed its fixed scope label.
 

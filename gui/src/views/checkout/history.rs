@@ -136,7 +136,7 @@ pub(super) fn pane(shell: &Shell, r: &Review, history: &History, cx: &mut Contex
         .when(!waiting, |d| d.child(num(count.to_string()).text_color(theme::muted())))
         .child(div().flex_1())
         .child(div().text_color(theme::muted()).text_size(px(12.)).font_weight(FontWeight::NORMAL).child("Kept for 7 days"))
-        .child(icon_button("close-discards", "x", "Close discarded changes").on_click(cx.listener(|shell, _, _, cx| {
+        .child(icon_button("close-discards", "x", "Closes discarded changes").on_click(cx.listener(|shell, _, _, cx| {
             shell.close_discard_history(cx);
         })));
     let pane = div().flex_1().min_w_0().flex().flex_col().child(header);

@@ -120,13 +120,17 @@ impl Review {
         super::review::project_branch(&self.project, branch, cx).ml(px(12.)).text_color(theme::muted())
     }
 
-    /// The listed files' paths, and the file filter, for the window self-test.
+    /// The listed files' paths, the file filter and the message field, for the window self-test.
     pub fn paths(&self) -> Vec<String> {
         self.snapshot.files.iter().map(|f| f.path.clone()).collect()
     }
 
     pub fn filter(&self) -> &Entity<TextInput> {
         &self.filter
+    }
+
+    pub fn message(&self) -> &Entity<TextInput> {
+        &self.message
     }
 
     fn can_return(&self, cx: &gpui::App) -> bool {
@@ -1001,7 +1005,7 @@ fn file_list(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div {
                                             .opacity(0.)
                                             .group_hover("checkout-row", |s| s.opacity(1.))
                                             .child(icon("more", 13., theme::body()))
-                                            .tooltip(tip("Stage or discard this file"))
+                                            .tooltip(tip("Opens the menu to stage or discard this file"))
                                             .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| {
                                                 this.checkout_menu(&more, i, ev.position(), cx)
                                             })),

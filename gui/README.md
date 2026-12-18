@@ -76,7 +76,7 @@ and skips the real project, account, network and container readers.
 | cmd-shift-u | Go to the next unviewed file, then the next outstanding inline comment |
 | cmd-\\ | Hide or show the Review list |
 | Up and Down, Return | In a diff: move between lines, comment on the line |
-| Tab and Shift-Tab | Move focus forward and backward |
+| Tab and Shift-Tab | Move focus forward and backward. A button that cannot be pressed takes focus too and shows why under it |
 | Return or Space | Activate a focused button |
 | Up and Down | In an open menu, move to the row above or below |
 | Escape | Dismiss a menu, editor, selection or viewer |

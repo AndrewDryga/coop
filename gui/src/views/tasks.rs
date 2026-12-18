@@ -929,7 +929,7 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                 )),
                 Some(div().child(project.name.clone())),
                 t.title.clone(),
-                icon_button("close-task", "x", "Close task").on_click(cx.listener(|this, _, _, cx| this.close_task(cx))),
+                icon_button("close-task", "x", "Closes the task").on_click(cx.listener(|this, _, _, cx| this.close_task(cx))),
             )
             // The facts under the title end the head: with none, it ends as the opening panel's does.
             .pb(px(theme::SPACE_4))
@@ -976,7 +976,7 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                                             .rounded(px(7.))
                                             .when(on, |d| d.bg(alpha(theme::attention(), 0.08)))
                                             .when(!q.answered && !on, |d| {
-                                                d.hover(|s| s.bg(theme::white(0.05))).tooltip(tip("Answer this one next")).on_click(cx.listener(move |this, _, window, cx| this.pick_question(number, window, cx)))
+                                                d.hover(|s| s.bg(theme::white(0.05))).tooltip(tip("Puts this question in the answer field")).on_click(cx.listener(move |this, _, window, cx| this.pick_question(number, window, cx)))
                                             })
                                             .child(div().mt(px(2.)).flex_none().child(if q.answered { icon("check", 13., theme::success()) } else { icon("question", 13., if on { theme::attention() } else { theme::muted() }) }))
                                             .child(
@@ -1151,7 +1151,7 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                 .child({
                     let meter = thread.as_ref().and_then(|th| shell.context_meter("context-task", th, cx));
                     let stop = thread.as_ref().filter(|th| th.state() == crate::acp::State::Waiting).map(|_| {
-                        agent_stop("agent-end", "Stop this task's agent. It stops by itself after ten quiet minutes.")
+                        agent_stop("agent-end", "Stops this task's agent. It stops by itself after ten quiet minutes.")
                             .on_click(cx.listener(|this, _, _, cx| this.end_thread(cx)))
                     });
                     let says = "The agent that answers in this conversation, and the one Run starts.";
@@ -1727,7 +1727,7 @@ fn draft_card(d: &DraftCard, labeled: bool, asking: bool, cx: &mut Context<Shell
                 .absolute()
                 .top(px(8.))
                 .right(px(8.))
-                .tooltip(tip("Discard this draft"))
+                .tooltip(tip("Throws this draft away. One with text asks first."))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     cx.stop_propagation();
                     this.ask_discard_draft(at, window, cx)
@@ -1835,7 +1835,7 @@ fn card_meta(
                         .gap(px(theme::SPACE_4))
                         .rounded(px(5.))
                         .hover(|s| s.bg(theme::white(0.08)))
-                        .tooltip(tip(format!("Open commit {} · +{} −{}", c.sha, c.added, c.removed)))
+                        .tooltip(tip(format!("Opens commit {} · +{} −{}", c.sha, c.added, c.removed)))
                         .map(|d| match cx {
                             Some(cx) => d.on_click(cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();
@@ -2800,11 +2800,11 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                                     .items_center()
                                     .gap(px(2.))
                                     .child(
-                                        icon_button_if("timeline-zoom-out", "minus", "Zoom out  ⌘ scroll", less, "Zoomed out as far as the chart goes")
+                                        icon_button_if("timeline-zoom-out", "minus", "Zooms out  ⌘ scroll", less, "Zoomed out as far as the chart goes")
                                             .when(less, |d| d.on_click(cx.listener(|this, _, _, cx| this.timeline_zoom(1.0 / 1.5, cx)))),
                                     )
                                     .child(
-                                        icon_button_if("timeline-zoom-in", "plus", "Zoom in  ⌘ scroll", more, "Zoomed in as far as the chart goes")
+                                        icon_button_if("timeline-zoom-in", "plus", "Zooms in  ⌘ scroll", more, "Zoomed in as far as the chart goes")
                                             .when(more, |d| d.on_click(cx.listener(|this, _, _, cx| this.timeline_zoom(1.5, cx)))),
                                     )
                                     .child(
@@ -2835,7 +2835,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                                     .relative()
                                     .flex_none()
                                     .child(
-                                        icon_button("search-open", "search", "Search the tasks")
+                                        icon_button("search-open", "search", "Opens the task search  ⌘F")
                                             .when(search_typed, |b| b.bg(alpha(theme::cyan(), 0.14)))
                                             .on_click(cx.listener(move |_, _, window, cx| {
                                                 window.focus(&field.read(cx).focus_handle(cx), cx);
@@ -3096,14 +3096,14 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                         let detached = if shell.mode == Mode::Demo { Some(foreground) } else { w.project(&project).and_then(|p| p.background_loop) };
                         let name = project.clone();
                         if detached == Some(true) {
-                            d.child(div().flex_1()).child(small("queue-stop", "pause", theme::working()).tooltip(tip("Stop the queue after the task the loop is on.")).on_click(cx.listener(move |this, _, _, cx| this.stop_queue(&name, cx))))
+                            d.child(div().flex_1()).child(small("queue-stop", "pause", theme::working()).tooltip(tip("Stops the queue after the task the loop is on.")).on_click(cx.listener(move |this, _, _, cx| this.stop_queue(&name, cx))))
                         } else if foreground || detached.is_none() {
                             let why = if foreground { "The loop is running in a terminal. Stop it there." } else { "Waiting for the loop status." };
                             d.child(div().flex_1()).child(icon_button_if("queue-busy","pause","Stop the queue",false,why))
                         } else if names.is_empty() {
                             d
                         } else {
-                            d.child(div().flex_1()).child(small("queue-run", "play", theme::body()).tooltip(tip(format!("Run {project}'s queue: one loop takes its todo tasks one by one, with the agent picked in a task's run controls."))).on_click(cx.listener(move |this, _, _, cx| this.run_queue(&name, cx))))
+                            d.child(div().flex_1()).child(small("queue-run", "play", theme::body()).tooltip(tip(format!("Runs {project}'s queue: one loop takes its todo tasks one by one, with the agent picked in a task's run controls."))).on_click(cx.listener(move |this, _, _, cx| this.run_queue(&name, cx))))
                         }
                     }),
             )
@@ -3237,7 +3237,7 @@ fn opening_panel(project: &str, title: &str, backlog: bool, cx: &mut Context<She
                 Some(if backlog { ("Backlog", theme::cyan()) } else { ("Todo", theme::body()) }),
                 Some(div().child(project.to_string())),
                 title.to_string(),
-                icon_button("close-task", "x", "Close task").on_click(cx.listener(|this, _, _, cx| {
+                icon_button("close-task", "x", "Closes the task").on_click(cx.listener(|this, _, _, cx| {
                     this.open_when_listed = None;
                     this.close_task(cx)
                 })),
@@ -3337,6 +3337,7 @@ fn label_field(shell: &Shell, w: &World, labels: &[String], boxed: bool, window:
                 .child(l.clone())
                 .child(
                     remove_button(("label-drop", i), 16.)
+                        .tooltip(tip("Removes this label"))
                         .on_click(cx.listener(move |this, _, _, cx| this.remove_label(&label, cx)))
                         .child(icon("x", 10., theme::muted())),
                 )
@@ -3547,7 +3548,7 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
             // Where the new task goes stands where an open task's state does.
             Some(kind),
             "New task",
-            icon_button("create-close", "x", "Close. The draft stays on the board.").on_click(cx.listener(|this, _, _, cx| this.hide_create(cx))),
+            icon_button("create-close", "x", "Closes the form. The draft stays on the board.").on_click(cx.listener(|this, _, _, cx| this.hide_create(cx))),
         ))
         .child(
             div()
@@ -3651,6 +3652,7 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
                                 })
                                 .child(
                                     remove_button(("subtask-drop", i), 18.)
+                                        .tooltip(tip("Removes this subtask"))
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             cx.stop_propagation();
                                             this.subtask_editing = None;
@@ -3677,7 +3679,7 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
                                     .when(typing, |d| {
                                         d.child(
                                             remove_button("subtask-clear", 18.)
-                                                .tooltip(tip("Remove this subtask"))
+                                                .tooltip(tip("Removes this subtask"))
                                                 .on_click(cx.listener(|this, _, _, cx| {
                                                     this.subtask_input.update(cx, |i, cx| i.set_text("", cx));
                                                     cx.notify();
@@ -3728,6 +3730,7 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
                                             .absolute()
                                             .top(px(3.))
                                             .right(px(3.))
+                                            .tooltip(tip("Removes this picture from the task"))
                                             .on_click(cx.listener(move |this, _, _, cx| {
                                                 cx.stop_propagation();
                                                 this.create_files.retain(|f| f.to_string_lossy() != drop);
@@ -3762,6 +3765,7 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
                                 .child(num(size).text_size(px(11.5)).text_color(theme::muted()))
                                 .child(
                                     interactive(remove_button(("file-drop", i), 18.))
+                                        .tooltip(tip("Removes this file from the task"))
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             this.create_files.retain(|f| f.to_string_lossy() != drop);
                                             cx.notify();
@@ -4003,7 +4007,7 @@ pub fn artifacts(shell: &Shell, files: &[Artifact], cx: &mut Context<Shell>) -> 
                                         .opacity(0.)
                                         .group_hover("artifact", |s| s.opacity(1.))
                                         .hover(|s| s.bg(theme::raised()))
-                                        .tooltip(tip("Show in Finder"))
+                                        .tooltip(tip("Shows the file in Finder"))
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             cx.stop_propagation();
                                             this.reveal(&show, cx);
@@ -4939,7 +4943,7 @@ fn picked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
             )
             .child(
                 remove_button(("unpick", i), 22.)
-                    .tooltip(tip("Take it out of the selection"))
+                    .tooltip(tip("Takes the task out of the selection"))
                     .on_click(cx.listener(move |this, _, _, cx| this.pick_task(&project, &id, cx)))
                     .child(icon("x", 13., theme::muted())),
             )
@@ -4958,7 +4962,7 @@ fn picked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                 None,
                 None,
                 format!("{} tasks", tasks.len()),
-                icon_button("clear-picked", "x", "Clear the selection").on_click(cx.listener(|this, _, _, cx| this.clear_picked(cx))),
+                icon_button("clear-picked", "x", "Clears the selection").on_click(cx.listener(|this, _, _, cx| this.clear_picked(cx))),
             )
             .when(total > 0, |d| {
                 d.child(
@@ -5327,7 +5331,7 @@ pub fn queued(shell: &Shell, to: crate::queue::To, cx: &mut Context<Shell>) -> O
                         .text_size(px(12.))
                         .text_color(theme::muted())
                         .hover(|s| s.text_color(theme::text()))
-                        .tooltip(tip("Discard changes  Esc"))
+                        .tooltip(tip("Leaves the queued message as it was  Esc"))
                         .on_click(cx.listener(move |this, _, _, cx| this.cancel_queue_edit(&edit, cx)))
                         .child("Cancel"),
                 );
@@ -5344,7 +5348,7 @@ pub fn queued(shell: &Shell, to: crate::queue::To, cx: &mut Context<Shell>) -> O
             })
             .child(
                 small(("queued-edit", key))
-                    .tooltip(tip("Edit this message"))
+                    .tooltip(tip("Puts the message back in the message box to change it"))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         cx.stop_propagation();
                         this.edit_queued(edit.clone(), id, window, cx)
@@ -5353,7 +5357,7 @@ pub fn queued(shell: &Shell, to: crate::queue::To, cx: &mut Context<Shell>) -> O
             )
             .child(
                 small(("queued-drop", key))
-                    .tooltip(tip("Remove from the queue"))
+                    .tooltip(tip("Takes the message out of the queue; it is not sent"))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
                         this.remove_queued(&drop, id, cx)
@@ -5587,7 +5591,7 @@ fn code_copy(
     small_icon_button(id)
         .when(!copied, |d| d.opacity(0.55))
         .child(icon(if copied { "check" } else { "copy" }, 13., if copied { theme::success() } else { theme::muted() }))
-        .tooltip(tip("Copy"))
+        .tooltip(tip("Copies the text"))
         .on_click(cx.listener(move |this, _, _, cx| {
             cx.write_to_clipboard(gpui::ClipboardItem::new_string(body.clone()));
             this.code_copied = Some(block);

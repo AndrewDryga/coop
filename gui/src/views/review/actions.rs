@@ -477,7 +477,7 @@ pub(crate) fn panel(shell: &Shell, cx: &mut Context<Shell>) -> Option<gpui::AnyE
     let ask = ButtonSize::SMALL.icon(icon("sparkles", theme::ICON_SM, theme::text()));
     let ask = if ready {
         ask.ghost("ask-about-checks", "Ask Super Agent", false)
-            .tooltip(tip("Send these checks to the project Super Agent"))
+            .tooltip(tip("Sends these checks to the project Super Agent"))
             .on_click(cx.listener(|this, _, _, cx| this.ask_about_checks(cx)))
     } else {
         ask.ghost_idle("ask-about-checks", "Ask Super Agent", "Wait for the checks to load")

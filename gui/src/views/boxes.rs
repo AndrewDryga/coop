@@ -625,7 +625,7 @@ fn log_panel(shell: &Shell, tail: &LogTail, cx: &mut Context<Shell>) -> Div {
                         .child(div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::working()).child("Following"))
                         .into_any_element()
                 })
-                .child(icon_button("close-log", "x", "Close log").on_click(cx.listener(|this, _, _, cx| {
+                .child(icon_button("close-log", "x", "Closes the log").on_click(cx.listener(|this, _, _, cx| {
                     this.close_log();
                     cx.notify();
                 }))),

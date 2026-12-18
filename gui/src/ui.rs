@@ -4805,7 +4805,7 @@ impl Shell {
         let open = self.shows_log_of(&container);
         let glyph = icon("terminal", theme::ICON_SM, if open { theme::cyan() } else { theme::muted() });
         small_icon_button(SharedString::from(format!("{place}-log-{container}")))
-            .tooltip(tip(format!("Show main container logs for {project}")))
+            .tooltip(tip(format!("Shows the main container's log for {project}")))
             .child(if open { glyph } else { quiet_glyph(glyph, RAIL_ROW) })
             .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
@@ -13175,7 +13175,7 @@ impl Shell {
                             .opacity(0.)
                             .group_hover("project", |s| s.opacity(1.))
                             .hover(|s| s.bg(theme::white(0.12)))
-                            .tooltip(tip("Remove from this list. The folder is not touched."))
+                            .tooltip(tip("Takes the project off this list. The folder is not touched."))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();
                                 this.remove_project(&gone, cx)
@@ -13314,7 +13314,7 @@ impl Shell {
                     .child(div().flex_1())
                     .child(
                         small_icon_button("project-add")
-                            .tooltip(tip("Add a project folder. You can also drop one here."))
+                            .tooltip(tip("Adds a project folder. You can also drop one here."))
                             .on_click(cx.listener(|this, _, _, cx| this.choose_project(cx)))
                             .child(icon("plus", 13., theme::muted())),
                     ),
@@ -13395,7 +13395,7 @@ impl Shell {
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme::text())
                         .hover(|s| s.bg(theme::wash_control_hover()))
-                        .tooltip(tip("Close the sample project and return to this Mac's own projects."))
+                        .tooltip(tip("Closes the sample project and shows this Mac's own projects again."))
                         .on_click(cx.listener(|this, _, window, cx| this.leave_demo(window, cx)))
                         .child(icon("left", 13., theme::text()))
                         .child("Leave the demo"),
@@ -13451,7 +13451,7 @@ impl Shell {
                         icon_button_if(
                             "nav-back",
                             "left",
-                            "Back  ⌘[",
+                            "Goes back  ⌘[",
                             self.diagnostics.open
                                 || self.standalone_checkout().is_some()
                                 || self.pull_request.is_some()
@@ -13462,7 +13462,7 @@ impl Shell {
                         .on_click(cx.listener(|this, _, _, cx| this.go_back(cx))),
                     )
                     .child(
-                        icon_button_if("nav-forward", "right", "Forward  ⌘]", !self.forward.is_empty(), "No page to go forward to")
+                        icon_button_if("nav-forward", "right", "Goes forward  ⌘]", !self.forward.is_empty(), "No page to go forward to")
                             .on_click(cx.listener(|this, _, _, cx| this.go_forward(cx))),
                     )
                     .child(
@@ -13514,7 +13514,7 @@ impl Shell {
                     // follows the title, which so starts where it does on every page.
                     .when(self.page == Page::Review && self.standalone_checkout().is_none(), |d| {
                         d.child(
-                            icon_button("nav-list", "sidebar", if self.wide_diff { "Show the list  ⌘\\" } else { "Hide the list  ⌘\\" })
+                            icon_button("nav-list", "sidebar", if self.wide_diff { "Shows the list  ⌘\\" } else { "Hides the list  ⌘\\" })
                                 .ml(px(8.))
                                 .on_click(cx.listener(|this, _, _, cx| this.toggle_list(cx))),
                         )
@@ -13808,6 +13808,12 @@ impl Render for Shell {
                 d.child(gpui::deferred(views::switcher::render(self, w, window, cx)).with_priority(3))
             })
             .when_some(self.sheet, |d, sheet| d.child(gpui::deferred(self.settings_sheet(sheet, w, cx)).with_priority(10)))
+            // Tab on a control that cannot be pressed: its reason under it, as the pointer's tooltip shows it.
+            .when_some(crate::controls::focused_why(window), |d, (why, at)| {
+                let card = tip_frame().when(wraps(window, &why, FontWeight::NORMAL, TIP - TIP_INSIDE), |d| d.w(px(TIP))).child(why);
+                let below = at.bottom_left() + point(px(0.), px(theme::SPACE_4));
+                d.child(gpui::deferred(gpui::anchored().position(below).snap_to_window().child(card)).with_priority(11))
+            })
             .when_some(self.toast.clone(), |d, toast| {
                 let age = (now() - toast.at) as f32;
                 // Held still, it shows and goes without a fade.
@@ -13937,7 +13943,7 @@ impl Render for Shell {
                                 d.child(
                                     small_icon_button("toast-close")
                                         .child(icon("x", 13., theme::muted()))
-                                        .tooltip(tip("Dismiss"))
+                                        .tooltip(tip("Closes this message"))
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.toast = None;
                                             cx.notify();

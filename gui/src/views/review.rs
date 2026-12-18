@@ -338,7 +338,7 @@ pub(super) fn review_button(open: bool, count: usize) -> Stateful<Div> {
 }
 
 pub(super) fn wrap_button(shell: &Shell, cx: &mut Context<Shell>) -> Stateful<Div> {
-    icon_button("diff-wrap", "wrap", if shell.wrap_diff { "Show long lines on one row" } else { "Wrap long lines" })
+    icon_button("diff-wrap", "wrap", if shell.wrap_diff { "Shows long lines on one row" } else { "Wraps long lines" })
         .when(shell.wrap_diff, |d| d.bg(theme::white(0.10)))
         .on_click(cx.listener(|this, _, _, cx| {
             this.wrap_diff = !this.wrap_diff;
@@ -404,7 +404,7 @@ fn file_row(
                     .justify_center()
                     .rounded(px(5.))
                     .hover(|s| s.bg(theme::white(0.10)))
-                    .tooltip(tip(format!("Open {} at line {line} in {editor}", row.text)))
+                    .tooltip(tip(format!("Opens {} at line {line} in {editor}", row.text)))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
                         this.open_in_editor(&project, &path, line, cx)
@@ -1518,7 +1518,7 @@ pub(super) fn review_menu(
     } else {
         row.child(if drops.is_some() {
             button("review-discard", "Discard", false)
-                .tooltip(tip("Delete all unsent comments in this review"))
+                .tooltip(tip("Deletes every comment in this review that was not sent"))
                 .on_click(cx.listener(|this, _, _, cx| this.ask_discard_review(cx)))
         } else {
             idle_button("review-discard", "Discard", "No comments to discard")
@@ -1680,7 +1680,7 @@ fn review_bar(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                 .ghost_frame("diff-files", open)
                 .px(px(theme::SPACE_6))
                 .min_w_0()
-                .when(!open, |d| d.tooltip(tip("List the changed files")))
+                .when(!open, |d| d.tooltip(tip("Shows the list of changed files")))
                 .when(shell.round.is_none() && pending == 0 && went.is_none(), |d| {
                     d.child(div().w(px(48.)).min_w_0().child(meter(viewed as f32 / files.len() as f32, theme::success())))
                 })
@@ -1976,7 +1976,7 @@ fn tasks_block(project: &Project, f: &Fork, cx: &mut Context<Shell>) -> Option<D
             .child(div().w(px(96.)).flex_none().flex().justify_end().child(status(word, color)))
             .when(known, |d| {
                 d.hover(|s| s.bg(theme::white(0.03)))
-                    .tooltip(tip("Open this task on the Tasks page"))
+                    .tooltip(tip("Opens this task on the Tasks page"))
                     .on_click(cx.listener(move |this, _, _, cx| this.open_task(&name, &id, cx)))
             });
         div().flex().flex_col().when(i > 0, |d| d.mt(px(6.)).pt(px(6.)).border_t_1().border_color(theme::rule())).child(head).when(
@@ -2884,11 +2884,11 @@ fn split_action(
 fn checkout_button(id: &'static str, project: &str, fork: Option<&str>, cx: &mut Context<Shell>) -> Stateful<Div> {
     let changes = button(id, super::checkout::TITLE, false);
     if let Some(name) = fork {
-        changes.tooltip(tip(format!("Review edits in {name}"))).on_click(cx.listener(|this, _, _, cx| this.show_fork_edits(true, cx)))
+        changes.tooltip(tip(format!("Opens the edits in {name}"))).on_click(cx.listener(|this, _, _, cx| this.show_fork_edits(true, cx)))
     } else {
         let name = project.to_owned();
         changes
-            .tooltip(tip(format!("Open the {name} project checkout")))
+            .tooltip(tip(format!("Opens the {name} project checkout")))
             .on_click(cx.listener(move |this, _, _, cx| this.open_checkout(&name, cx)))
     }
 }
@@ -2918,7 +2918,7 @@ fn checkout_options(watch: Option<&super::checkout::Watch>, project: &str, fork:
     let name = project.to_owned();
     let fork = fork.map(str::to_owned);
     let editor = menu_row("checkout-open", None, "Open in editor".into(), None, false)
-        .tooltip(tip(format!("Open {}", fork.as_ref().unwrap_or(&name))))
+        .tooltip(tip(format!("Opens {}", fork.as_ref().unwrap_or(&name))))
         .on_click(cx.listener(move |this, _, _, cx| {
             this.shut_run_menu(cx);
             if let Some(fork) = &fork {
@@ -3059,7 +3059,7 @@ fn delete_locally(held: Option<&'static str>, cx: &Context<Shell>) -> Stateful<D
     }
     button("delete-local", label, false)
         .text_color(theme::danger())
-        .tooltip(tip("Review what will be deleted on this Mac. GitHub stays unchanged."))
+        .tooltip(tip("Shows what will be deleted on this Mac first. GitHub stays unchanged."))
         .on_click(cx.listener(confirm_removal))
 }
 
@@ -3232,7 +3232,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                         let label = if destination.is_some() { "Merge locally…" } else { "Merge…" };
                         d.child(
                             menu_row("merge-anyway", None, label.into(), None, false)
-                                .tooltip(tip("Confirm before running checks and merging into your local branch."))
+                                .tooltip(tip("Asks before it runs checks and merges into your local branch."))
                                 .on_click(cx.listener(|this, _, _, cx| confirm_merge(this, cx))),
                         )
                     })
@@ -3277,7 +3277,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                         idle_button("pull-pr", "Pull", why)
                     } else {
                         button("pull-pr", "Pull", true)
-                            .tooltip(tip(format!("Update {} from PR #{}", f.name, pr.link.number())))
+                            .tooltip(tip(format!("Brings {} up to date with PR #{}", f.name, pr.link.number())))
                             .on_click(cx.listener(move |this, _, _, cx| this.pull_pr(source.clone(), pr.clone(), cx)))
                     };
                     (pull.gap(px(4.)).child(count), why.is_none())
@@ -3304,7 +3304,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
             } else if direct {
                 (
                     button("fork-merge", merge_label, true)
-                        .when(refused, |d| d.tooltip(tip("Retry the merge after reviewing local changes.")))
+                        .when(refused, |d| d.tooltip(tip("Tries the merge again. Review the local changes first.")))
                         .on_click(cx.listener(|this, _, _, cx| confirm_merge(this, cx))),
                     true,
                 )

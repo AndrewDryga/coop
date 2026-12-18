@@ -129,7 +129,7 @@ pub(super) fn card(shell: &Shell, r: &Review, w: &World, disabled: bool, cx: &mu
         idle_button("checkout-commit", "Commit", "Stage files or hunks and enter a message.")
     } else {
         button("checkout-commit", "Commit", true)
-            .tooltip(tip("Sign and commit only the selected files and hunks."))
+            .tooltip(tip("Signs and commits only the selected files and hunks."))
             .on_click(cx.listener(|this, _, _, cx| this.write_checkout(Edit::Commit, cx)))
     };
     super::super::tasks::compose_card(r.message.clone(), Some(tools), actions, 8.).flex_none()
