@@ -949,7 +949,8 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                 range.map(|i| table_row(i, &items, view.hosts, cx)).collect()
             }),
         )
-        .track_scroll(&a.scroll);
+        .track_scroll(&a.scroll)
+        .reveals_uniform(&a.scroll);
         panel()
             .flex_1()
             .min_h_0()

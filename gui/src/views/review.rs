@@ -1431,6 +1431,7 @@ fn diff_list(shell: &Shell, rows: Arc<Vec<DiffRow>>, project: &str, editor: Opti
             .size_full(),
         )
         .child(titles)
+        .reveals_list(&state)
         .child(shell.scroll("diff").list_bar(&state, move || drag.set(None)));
     div().flex_1().min_h_0().flex().flex_col().child(focused)
 }
@@ -4349,6 +4350,7 @@ fn fork_commits(shell: &Shell, project: &Project, fork: &Fork, r: &ForkReview, c
                 .size_full(),
             )
             .child(headers)
+            .reveals_list(&c.state)
             .child(shell.scroll("fork-commit-diff").list_bar(&c.state, || {})),
     )
 }

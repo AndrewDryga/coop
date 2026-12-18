@@ -1121,6 +1121,7 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                     }),
                 )
                 .track_scroll(&view.picker)
+                .reveals_uniform(&view.picker)
                 .flex_1();
                 d.child(
                     div()

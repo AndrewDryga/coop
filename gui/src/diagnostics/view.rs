@@ -1,3 +1,4 @@
+use crate::controls::Reveals as _;
 use super::{Entry, LOG, Source};
 use crate::{
     input::{Nudge, TextInput},
@@ -567,7 +568,8 @@ pub fn render(shell: &mut Shell, cx: &mut Context<Shell>) -> Div {
             range.map(|i| event_row(i, &items[i], &events, peak, &this.diagnostics, cx)).collect()
         }),
     )
-    .track_scroll(&view.scroll);
+    .track_scroll(&view.scroll)
+    .reveals_uniform(&view.scroll);
     page.child(
         panel()
             .flex_1()

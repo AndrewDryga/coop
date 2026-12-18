@@ -527,7 +527,8 @@ pub(crate) fn panel(shell: &Shell, cx: &mut Context<Shell>) -> Option<gpui::AnyE
                     range.filter_map(|i| panel.checks.rows.get(i)).map(|check| job_row(check, &panel.checks.repo, cx)).collect::<Vec<_>>()
                 }),
             )
-            .track_scroll(&panel.scroll);
+            .track_scroll(&panel.scroll)
+            .reveals_uniform(&panel.scroll);
             d.child(list.size_full()).child(shell.scroll("github-jobs").uniform_bar(&panel.scroll))
         });
     let card = crate::views::tasks::menu_card(MENU, 450., cx).relative().text_size(px(theme::TEXT_SM)).max_h(px(380.)).child(heading).child(rows);

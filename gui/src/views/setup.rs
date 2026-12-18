@@ -903,6 +903,7 @@ fn diff_content(
             .with_width_from_item(widest(&rows))
             .with_horizontal_sizing_behavior(gpui::ListHorizontalSizingBehavior::Unconstrained)
             .track_scroll(scroll)
+            .reveals_uniform(scroll)
             .size_full(),
         )
         .child(shell.scroll(id).uniform_bar(scroll))

@@ -163,6 +163,7 @@ pub(super) fn pane(shell: &Shell, r: &Review, history: &History, cx: &mut Contex
             .min_h_0()
             .overflow_hidden()
             .child(list(list_state.clone(), cx.processor(|shell: &mut Shell, i, _, cx| row(shell, i, cx))).size_full())
+            .reveals_list(list_state)
             .child(shell.scroll("discard-list").list_bar(list_state, || {})),
     )
 }

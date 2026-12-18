@@ -95,7 +95,10 @@ pub fn interactive(base: Stateful<Div>) -> Stateful<Div> {
         .focus_visible(|s| s.shadow(focus_ring()))
         .active(|s| s.bg(theme::wash_pressed()))
         .on_action(move |_: &Reveal, _, cx| {
-            REVEALING.set(noted.get());
+            // The focused control answers first; a row around it must not take its place.
+            if REVEALING.get().is_none() {
+                REVEALING.set(noted.get());
+            }
             cx.propagate();
         })
         .child(gpui::canvas(move |bounds, _, _| note.set(Some(bounds)), |_, _, _, _| {}).absolute().inset_0())
@@ -117,16 +120,51 @@ pub fn reveal_focused(window: &mut gpui::Window, cx: &mut gpui::App) {
     window.dispatch_action(Box::new(Reveal), cx);
 }
 
-/// For a scrolling area that `Reveal` passes through: the offset that shows the focused control,
-/// or None when it shows already or no control is being revealed.
-pub fn revealing(handle: &gpui::ScrollHandle) -> Option<gpui::Point<gpui::Pixels>> {
+/// For a scrolling area that `Reveal` passes through, showing `view` at `from` with `max` to go:
+/// the offset that shows the focused control, or None when it shows already or no control is
+/// being revealed.
+pub fn revealing(
+    view: gpui::Bounds<gpui::Pixels>,
+    from: gpui::Point<gpui::Pixels>,
+    max: gpui::Point<gpui::Pixels>,
+) -> Option<gpui::Point<gpui::Pixels>> {
     let item = REVEALING.get()?;
-    let (from, max) = (handle.offset(), handle.max_offset());
-    let to = reveal_offset(item, handle.bounds(), from, max);
+    let to = reveal_offset(item, view, from, max);
     // The area around this one shows the control where this one moved it.
     REVEALING.set(Some(gpui::Bounds { origin: item.origin + (to - from), size: item.size }));
     (to != from).then_some(to)
 }
+
+/// A list GPUI scrolls itself (`uniform_list`, `list`) shows the control Tab lands on whole, as
+/// `Scrolled::scrolled` does for a scrolling Div. Call it on the list's own element or on the
+/// element that holds the list and its bar: `Reveal` reaches it on its way out from the row.
+pub trait Reveals: InteractiveElement + Sized {
+    fn reveals_uniform(self, list: &gpui::UniformListScrollHandle) -> Self {
+        let handle = list.0.borrow().base_handle.clone();
+        self.on_action(move |_: &Reveal, window, cx| {
+            if let Some(to) = revealing(handle.bounds(), handle.offset(), handle.max_offset()) {
+                handle.set_offset(to);
+                window.refresh();
+            }
+            cx.propagate();
+        })
+    }
+
+    fn reveals_list(self, list: &gpui::ListState) -> Self {
+        let list = list.clone();
+        self.on_action(move |_: &Reveal, window, cx| {
+            let from = list.scroll_px_offset_for_scrollbar();
+            if let Some(to) = revealing(list.viewport_bounds(), from, list.max_offset_for_scrollbar()) {
+                // A list keeps its place as a row and a distance into it: move it by the difference.
+                list.scroll_by(from.y - to.y);
+                window.refresh();
+            }
+            cx.propagate();
+        })
+    }
+}
+
+impl<T: InteractiveElement> Reveals for T {}
 
 /// The offset of an area showing `view` at `offset`, with `max` to go each way, that moves least
 /// to show `item` (drawn at `offset`) whole; its start when the item is larger than the view.
@@ -1315,6 +1353,52 @@ mod tests {
         cx.run_until_parked();
         draw(cx);
         assert_eq!(scroll.handle.offset().y, px(-300.), "the focused last row is revealed again on the next Tab");
+    }
+
+    #[test]
+    fn tab_shows_a_row_a_virtual_list_cuts_whole_and_a_click_does_not() {
+        // 90 points of 20-point rows: the fifth row is cut by the bottom edge, and it is the
+        // last row drawn, so Shift-Tab from no focus lands on it.
+        struct Uniform(gpui::UniformListScrollHandle);
+        impl Render for Uniform {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let rows = gpui::uniform_list("rows", 20, |range, _, _| range.map(|i| action(("row", i)).w_full().h(px(20.))).collect());
+                div().size_full().child(div().h(px(90.)).child(rows.track_scroll(&self.0).reveals_uniform(&self.0).size_full()))
+            }
+        }
+        struct Virtual(gpui::ListState);
+        impl Render for Virtual {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let rows = gpui::list(self.0.clone(), |i, _, _| action(("row", i)).w_full().h(px(20.)).into_any_element());
+                div().size_full().child(div().h(px(90.)).reveals_list(&self.0).child(rows.size_full()))
+            }
+        }
+        let draw = |cx: &mut gpui::VisualTestContext| cx.update(|window, cx| window.draw(cx).clear(cx));
+        // Clicks the cut row's visible part, then Shift-Tab from no focus and Reveal: where the
+        // list stood after each.
+        let press = |cx: &mut gpui::VisualTestContext, at: &dyn Fn() -> f32| {
+            draw(cx);
+            cx.simulate_click(point(px(20.), px(85.)), Default::default());
+            draw(cx);
+            let clicked = at();
+            cx.update(|window, cx| {
+                window.blur(cx);
+                window.focus_prev(cx);
+                reveal_focused(window, cx);
+            });
+            cx.run_until_parked();
+            draw(cx);
+            (clicked, at())
+        };
+        let mut app = gpui::TestAppContext::single();
+        let handle = gpui::UniformListScrollHandle::new();
+        let (_view, cx) = app.add_window_view(|_, _| Uniform(handle.clone()));
+        let base = handle.0.borrow().base_handle.clone();
+        assert_eq!(press(cx, &|| f32::from(base.offset().y)), (0., -10.), "uniform_list");
+        let state = gpui::ListState::new(20, gpui::ListAlignment::Top, px(0.));
+        let mut app = gpui::TestAppContext::single();
+        let (_view, cx) = app.add_window_view(|_, _| Virtual(state.clone()));
+        assert_eq!(press(cx, &|| f32::from(state.scroll_px_offset_for_scrollbar().y)), (0., -10.), "list");
     }
 
     #[test]

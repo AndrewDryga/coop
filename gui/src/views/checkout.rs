@@ -110,6 +110,8 @@ pub struct Review {
     drafting: Option<Arc<()>>,
     generated: Option<String>,
     feed: feed::Feed,
+    /// The file list's place, so Tab can show a file row its edge cuts.
+    files: gpui::UniformListScrollHandle,
     loading: bool,
     read_error: Option<String>,
     error: Option<String>,
@@ -561,6 +563,7 @@ impl Shell {
             drafting: None,
             generated: None,
             feed: feed::Feed::default(),
+            files: gpui::UniformListScrollHandle::new(),
             loading: false,
             read_error: None,
             error: None,
@@ -1077,6 +1080,8 @@ fn file_list(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div {
                     .collect::<Vec<_>>()
             }),
         )
+        .track_scroll(&r.files)
+        .reveals_uniform(&r.files)
         .px(px(theme::SPACE_6))
         .flex_1()
         .min_h_0(),

@@ -73,7 +73,10 @@ GPUI does not scroll a focused element into view, and the focus handle `tab_inde
 private to the Div. `Shell::tab` dispatches `controls::Reveal` once to the focused element:
 `interactive` answers with the bounds its own canvas noted, and each `scrolled` area on the way
 out moves just enough to show them. A bubbling action stops at its first listener unless the
-listener calls `cx.propagate()`. Areas outside `scrolled` (`uniform_list`, `list`) do not take part.
+listener calls `cx.propagate()`, and the innermost control answers first, so a row around a focused
+button keeps out. A `uniform_list` takes `.reveals_uniform(&handle)` and a `list` (not an
+`InteractiveElement`) takes `.reveals_list(&state)` on the Div that holds it; a `ListState` moves
+by `scroll_by(from - to)`, since it keeps its place as a row and a distance into it.
 
 GPUI places a tooltip one point from the pointer and can flip it vertically.
 `pointer_gap` reserves space on both sides of the card so a tooltip leaves
@@ -1026,6 +1029,7 @@ Use the new document for the heading even if the previous status still mentions
 missing service rules.
 
 ## Changelog
+- 2026-12-18 — `Reveals` brings Tab's reveal to `uniform_list` and `list`; the innermost control's place wins.
 - 2026-12-18 — Tab scrolls the focused row into view through `Reveal`, once per move.
 - 2026-12-18 — A tracked focus handle replaces the element's tab stop; `confirm_opener` handles are tab stops.
 - 2026-12-18 — `menu_card` also moves up past the bottom edge; owners set the gap with `MenuGap`.

@@ -746,6 +746,7 @@ pub(super) fn pane(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div {
         list(state.clone(), cx.processor(move |this: &mut Shell, row: usize, window, cx| line(this, row, first, &positions, window, cx))).size_full(),
     )
     .child(pinned)
+    .reveals_list(&state)
     .child(shell.scroll("checkout-diff").list_bar(&state, move || drag.set(None)))
 }
 

@@ -17351,7 +17351,7 @@ impl Scrolled for Stateful<Div> {
         self.track_scroll(&at.handle)
             .on_scroll(move |event, window, _| wheel.wheel(event, window.line_height()))
             .on_action(move |_: &crate::controls::Reveal, window, cx| {
-                if let Some(to) = crate::controls::revealing(&reveal.handle) {
+                if let Some(to) = crate::controls::revealing(reveal.handle.bounds(), reveal.handle.offset(), reveal.handle.max_offset()) {
                     reveal.handle.set_offset(to);
                     reveal.log_scrolled(-to.y);
                     window.refresh();
