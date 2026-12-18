@@ -403,7 +403,7 @@ fn diagram(shell: &Shell, w: &World, sources: &[usize], hosts: &[Reached], cx: &
         let card = div()
                 .id(("net-dest", i))
                 .size_full()
-                .px(px(10.))
+                .px(px(theme::SPACE_12))
                 .flex()
                 .items_center()
                 .gap(px(theme::SPACE_8))
@@ -538,7 +538,7 @@ fn diagram(shell: &Shell, w: &World, sources: &[usize], hosts: &[Reached], cx: &
                 .top(px(src_y(pos) - SRC_H / 2.0))
                 .w(px(CARD_W))
                 .h(px(SRC_H))
-                .px(px(10.))
+                .px(px(theme::SPACE_12))
                 .flex()
                 .items_center()
                 .gap(px(theme::SPACE_8))
@@ -599,9 +599,9 @@ fn diagram(shell: &Shell, w: &World, sources: &[usize], hosts: &[Reached], cx: &
         .children(source_nodes)
         .children(dest_nodes)
         .when(sources.is_empty(), |d| {
-            let status = div().flex().items_center().gap(px(7.)).text_color(theme::body()).font_weight(FontWeight::MEDIUM);
+            let status = div().flex().items_center().gap(px(theme::SPACE_6)).text_color(theme::body()).font_weight(FontWeight::MEDIUM);
             let status = match w.unread_in(&shell.scope) {
-                Some(r) if r.failed => status.child(icon("alert", 14., theme::warning())).child("Details unavailable"),
+                Some(r) if r.failed => status.child(icon("alert", theme::ICON_SM, theme::warning())).child("Details unavailable"),
                 // Two cards where the sessions will be, while their details are read.
                 Some(_) => {
                     return d.children((0..2).map(|i| {
@@ -611,7 +611,7 @@ fn diagram(shell: &Shell, w: &World, sources: &[usize], hosts: &[Reached], cx: &
                             .top(px(src_y(i) - SRC_H / 2.0))
                             .w(px(CARD_W))
                             .h(px(SRC_H))
-                            .px(px(10.))
+                            .px(px(theme::SPACE_12))
                             .flex()
                             .flex_col()
                             .justify_center()
@@ -769,7 +769,7 @@ fn log(shell: &Shell, w: &World, height: f32, cx: &mut Context<Shell>) -> Div {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(10.))
+                    .gap(px(theme::SPACE_8))
                     // A dot and the word, in one column wide enough for the longest word.
                     .child(div().w(px(STATUS_W)).flex_none().child(status(word, color)))
                     .child(
@@ -793,7 +793,7 @@ fn log(shell: &Shell, w: &World, height: f32, cx: &mut Context<Shell>) -> Div {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(10.))
+                    .gap(px(theme::SPACE_8))
                     .text_size(px(theme::TEXT_SM))
                     .text_color(theme::muted())
                     .child(num(clock(e.at)).w(px(54.)).flex_none())
@@ -903,7 +903,7 @@ fn runs(shell: &mut Shell, w: &World, cx: &mut Context<Shell>) -> Div {
             .px(px(theme::SPACE_16))
             .flex()
             .items_center()
-            .gap(px(10.))
+            .gap(px(theme::SPACE_8))
             .when(on, |d| d.bg(theme::white(0.06)))
             .when(!on, |d| d.hover(|s| s.bg(theme::white(0.04))))
             .on_click(cx.listener(move |this, _, _, cx| this.open_record(&project, &id, cx)))
@@ -1004,7 +1004,7 @@ pub fn render(shell: &mut Shell, w: &World, window: &mut Window, cx: &mut Contex
         .pb(px(theme::SPACE_12))
         .flex()
         .items_center()
-        .gap(px(18.))
+        .gap(px(theme::SPACE_16))
         .text_size(px(theme::TEXT_SM))
         .text_color(theme::muted())
         .child(key(div().size(px(6.)).rounded_full().bg(theme::success()), "Reached"))
@@ -1139,7 +1139,7 @@ pub fn header_action(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
         1 => "1 pending approval".into(),
         n => format!("{n} pending approvals").into(),
     };
-    let trigger = if pending > 0 { attention_button("network-settings", title) } else { button("network-settings", title, false) }.gap(px(7.));
+    let trigger = if pending > 0 { attention_button("network-settings", title) } else { button("network-settings", title, false) }.gap(px(theme::SPACE_6));
     let trigger = crate::controls::placed(trigger, "network access");
     let wrap = div().relative().flex_none();
     if requests.len() <= 1 {
@@ -1184,7 +1184,7 @@ pub fn header_action(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
                     .flex_col()
                     .justify_center()
                     .gap(px(theme::SPACE_2))
-                    .px(px(10.))
+                    .px(px(theme::SPACE_12))
                     .rounded(px(theme::RADIUS_6))
                     .hover(|s| s.bg(theme::white(0.07)))
                     .tooltip(tip(format!("{name}\n{detail}")))
@@ -1192,7 +1192,7 @@ pub fn header_action(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(10.))
+                            .gap(px(theme::SPACE_8))
                             .child(
                                 div()
                                     .flex_1()
@@ -1256,7 +1256,7 @@ fn network_settings(mode: &str, services: bool, locked: Option<&'static str>, cx
                 .gap(px(theme::SPACE_6))
                 .text_size(px(theme::TEXT_SM))
                 .text_color(if mode == "open" { theme::body() } else { theme::muted() })
-                .child(icon(symbol, 14., if mode == "open" { theme::warning() } else { theme::muted() }))
+                .child(icon(symbol, theme::ICON_SM, if mode == "open" { theme::warning() } else { theme::muted() }))
                 .child(hint),
         )
         .child(
@@ -1285,7 +1285,7 @@ fn network_settings(mode: &str, services: bool, locked: Option<&'static str>, cx
 fn settings_preview(settings: &crate::approve::Settings) -> Div {
     let removed = settings.removed_rules();
     div()
-        .mt(px(14.))
+        .mt(px(theme::SPACE_16))
         .pt(px(theme::SPACE_16))
         .border_t_1()
         .border_color(theme::rule())
@@ -1299,10 +1299,10 @@ fn settings_preview(settings: &crate::approve::Settings) -> Div {
             div()
                 .flex()
                 .items_center()
-                .gap(px(7.))
+                .gap(px(theme::SPACE_6))
                 .mb(px(theme::SPACE_4))
                 .text_color(theme::muted())
-                .child(icon("file", 14., theme::muted()))
+                .child(icon("file", theme::ICON_SM, theme::muted()))
                 .child(crate::approve::PROJECT_FILE),
         )
         .children(settings.changes().map(|(field, before, after)| {
@@ -1313,7 +1313,7 @@ fn settings_preview(settings: &crate::approve::Settings) -> Div {
                 .child(field)
                 .child(div().flex_1())
                 .child(div().text_color(theme::muted()).child(before.to_owned()))
-                .child(icon("arrow", 14., theme::muted()))
+                .child(icon("arrow", theme::ICON_SM, theme::muted()))
                 .child(div().min_w(px(62.)).text_color(theme::text()).child(after.to_owned()))
         }))
         .when(removed.len() > 0, |d| {
@@ -1384,7 +1384,7 @@ fn review_row(row: &crate::approve::Row) -> Div {
 fn review_part(part: &crate::approve::Part) -> Div {
     let (plus, minus) = (part.rows.iter().filter(|r| r.mark == '+').count(), part.rows.iter().filter(|r| r.mark == '-').count());
     div()
-        .mt(px(18.))
+        .mt(px(theme::SPACE_16))
         .child(
             div()
                 .flex()
@@ -1459,7 +1459,7 @@ fn change_count(sign: &str, n: usize, color: gpui::Hsla) -> Option<Div> {
 fn service_ports(shell: &Shell, labels: &[String], cx: &mut Context<Shell>) -> Div {
     let busy = shell.service_adding.clone();
     div()
-        .mt(px(18.))
+        .mt(px(theme::SPACE_16))
         .child(div().text_size(px(theme::TEXT_SM)).font_weight(FontWeight::SEMIBOLD).text_color(theme::muted()).child("Services with no known port"))
         .child(panel().mt(px(theme::SPACE_8)).p(px(theme::SPACE_12)).bg(theme::bg()).flex().flex_col().gap(px(theme::SPACE_12)).children(
             labels.iter().map(|label| {
@@ -1599,7 +1599,7 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
         .scrolled(&shell.scroll("approval-body"));
 
     let foot =
-        div().flex_none().min_h(px(60.)).px(px(theme::SPACE_20)).py(px(14.)).flex().flex_col().gap(px(theme::SPACE_12)).border_t_1().border_color(theme::rule());
+        div().flex_none().min_h(px(60.)).px(px(theme::SPACE_20)).py(px(theme::SPACE_16)).flex().flex_col().gap(px(theme::SPACE_12)).border_t_1().border_color(theme::rule());
     let said = |text: String, color: gpui::Hsla| div().text_size(px(theme::TEXT_MD)).line_height(px(19.)).text_color(color).child(text);
     // What this panel already saved, when that left another review to answer: a ⚠ is what the save
     // left out, such as an SSH host with no key.
@@ -1866,7 +1866,7 @@ pub fn services_panel(shell: &Shell, cx: &mut Context<Shell>) -> Option<Div> {
     let said = |text: String, color: gpui::Hsla| div().text_size(px(theme::TEXT_MD)).line_height(px(19.)).text_color(color).child(text);
     let buttons = || div().flex().items_center().gap(px(theme::SPACE_8)).child(div().flex_1());
     let foot =
-        div().flex_none().min_h(px(60.)).px(px(theme::SPACE_20)).py(px(14.)).flex().flex_col().gap(px(theme::SPACE_12)).border_t_1().border_color(theme::rule());
+        div().flex_none().min_h(px(60.)).px(px(theme::SPACE_20)).py(px(theme::SPACE_16)).flex().flex_col().gap(px(theme::SPACE_12)).border_t_1().border_color(theme::rule());
     let foot = match (&review.question, review.done) {
         // The access notice and its button lead the body, so there is no foot.
         _ if access => div(),
@@ -1973,17 +1973,17 @@ pub fn blocked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
     let said = |text: String, color: gpui::Hsla| div().text_size(px(theme::TEXT_MD)).line_height(px(19.)).text_color(color).child(text);
     let mut body = div().id("blocked-body").flex_1().min_h_0().overflow_y_scroll().px(px(theme::SPACE_20)).pb(px(theme::SPACE_20)).flex().flex_col();
     let mut foot =
-        div().flex_none().min_h(px(60.)).px(px(theme::SPACE_20)).py(px(14.)).flex().items_center().gap(px(theme::SPACE_8)).border_t_1().border_color(theme::rule());
+        div().flex_none().min_h(px(60.)).px(px(theme::SPACE_20)).py(px(theme::SPACE_16)).flex().items_center().gap(px(theme::SPACE_8)).border_t_1().border_color(theme::rule());
     match info.as_deref() {
-        None => body = body.child(div().mt(px(18.)).child(scramble_rows(3, 70, 28.))),
+        None => body = body.child(div().mt(px(theme::SPACE_16)).child(scramble_rows(3, 70, 28.))),
         Some(b) if !b.host.is_empty() && !b.host.eq_ignore_ascii_case(&host) => {
-            body = body.child(div().mt(px(18.)).flex().flex_col().child(notice(Tone::Warn, "This record belongs to another host", "Reopen this request.")));
+            body = body.child(div().mt(px(theme::SPACE_16)).flex().flex_col().child(notice(Tone::Warn, "This record belongs to another host", "Reopen this request.")));
         }
         Some(b) if b.unrecorded => {
             body = body.child(empty_state("network", crate::ui::blocked::NOTHING_RECORDED, crate::ui::blocked::NOTHING_RECORDED_DETAIL))
         }
         Some(b) if !b.failed.is_empty() => {
-            body = body.child(div().mt(px(18.)).flex().flex_col().child(notice(Tone::Fail, "Coop could not read the record", b.failed.clone())))
+            body = body.child(div().mt(px(theme::SPACE_16)).flex().flex_col().child(notice(Tone::Fail, "Coop could not read the record", b.failed.clone())))
         }
         Some(b) => {
             // What was asked, and from which checkout: the rule and its approval belong to that one.
@@ -1991,7 +1991,7 @@ pub fn blocked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
                 div()
                     .flex()
                     .items_baseline()
-                    .gap(px(10.))
+                    .gap(px(theme::SPACE_12))
                     .child(
                         div()
                             .w(px(76.))
@@ -2023,17 +2023,17 @@ pub fn blocked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
                 None => project.clone(),
             };
             let site = crate::model::site_words(&host);
-            body = body.child(div().mt(px(18.)).child(if site == crate::model::UNKNOWN_SITE {
+            body = body.child(div().mt(px(theme::SPACE_16)).child(if site == crate::model::UNKNOWN_SITE {
                 notice(Tone::Warn, "Unknown site", "Allow it only if you expected it.")
             } else {
                 said(site, theme::text())
             }));
             body = body.child(
                 div()
-                    .mt(px(14.))
+                    .mt(px(theme::SPACE_12))
                     .flex()
                     .flex_col()
-                    .gap(px(5.))
+                    .gap(px(theme::SPACE_4))
                     .when_some(requested_by(w, &project, &host), |d, by| d.child(fact("Asked by", by, false)))
                     .child(fact("Checkout", checkout, false))
                     .when_some(dir.clone(), |d, dir| d.child(fact("Folder", crate::onboard::tilde(std::path::Path::new(&dir)), true)))
@@ -2106,7 +2106,7 @@ pub fn blocked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
                                 .child("Check that the program uses TLS on the proposed port."),
                         )
                     })
-                    .when(!b.edit_error.is_empty(), |d| d.child(div().mt(px(10.)).child(notice(Tone::Warn, "The rule was not added", b.edit_error.clone()))))
+                    .when(!b.edit_error.is_empty(), |d| d.child(div().mt(px(theme::SPACE_8)).child(notice(Tone::Warn, "The rule was not added", b.edit_error.clone()))))
                     // A request the file already covers: every covering rule, each on its row, so a
                     // wide rule planted in the file never passes as the one asked for.
                     .when(!covered.is_empty(), |d| {
@@ -2116,7 +2116,7 @@ pub fn blocked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
                         if exactly {
                             d.child(div().mt(px(theme::SPACE_8)).child(said("This rule is already in the project file.".into(), theme::body()))).child(rows)
                         } else {
-                            d.child(div().mt(px(10.)).child(notice(Tone::Warn, "The project file already asks for more than this", "Nothing was added.")))
+                            d.child(div().mt(px(theme::SPACE_8)).child(notice(Tone::Warn, "The project file already asks for more than this", "Nothing was added.")))
                                 .child(rows)
                         }
                     })
@@ -2127,7 +2127,7 @@ pub fn blocked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
                         } else {
                             "Allow adds the rule, then asks you to approve it. Changes apply to new runs."
                         };
-                        d.child(div().mt(px(10.)).child(said(hint.into(), theme::muted())))
+                        d.child(div().mt(px(theme::SPACE_8)).child(said(hint.into(), theme::muted())))
                     })
                     // The file change, for a person who wants to see or copy it.
                     .child(
@@ -2287,7 +2287,7 @@ pub fn record_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option
         };
         stat_tile_of(glyph, label, value, String::new(), div())
     };
-    let section = |title: &str, count: usize| section_label(title.to_string(), loaded.then(|| count.to_string())).flex_none().mt(px(18.)).mb(px(theme::SPACE_8));
+    let section = |title: &str, count: usize| section_label(title.to_string(), loaded.then(|| count.to_string())).flex_none().mt(px(theme::SPACE_16)).mb(px(theme::SPACE_8));
     let waiting = |rows: usize, seed: usize| panel().bg(theme::bg()).child(scramble_rows(rows, seed, 34.));
     let host_rows = hosts.iter().enumerate().take(hosts_to).skip(hosts_from).map(|(i, r)| {
         let blocked = r.dest.verdict == Verdict::Blocked;
@@ -2297,7 +2297,7 @@ pub fn record_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option
             .px(px(theme::SPACE_12))
             .flex()
             .items_center()
-            .gap(px(10.))
+            .gap(px(theme::SPACE_8))
             .when(i > 0, |d| d.border_t_1().border_color(theme::rule()))
             .child(div().size(px(6.)).flex_none().rounded_full().bg(if blocked { theme::danger() } else { theme::success() }))
             .child(
@@ -2328,7 +2328,7 @@ pub fn record_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option
             .px(px(theme::SPACE_12))
             .flex()
             .items_center()
-            .gap(px(10.))
+            .gap(px(theme::SPACE_8))
             .when(i > 0, |d| d.border_t_1().border_color(theme::rule()))
             .child(num(clock(e.at)).w(px(58.)).flex_none().text_size(px(theme::TEXT_SM)).text_color(theme::muted()))
             .child(div().w(px(STATUS_W)).flex_none().child(status(word, color)))
