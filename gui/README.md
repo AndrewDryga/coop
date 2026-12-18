@@ -1298,10 +1298,15 @@ control's focus ring in the shot.
 shows that runtime problem and `settings:changed` another runtime chosen than the one running.
 `COOP_GUI_DO=pr-preview` with `--land fork:<project>/<fork>` opens that fork's pull request panel
 while its preview is prepared.
+`COOP_GUI_DO=fork-edits` with `--land fork:<project>/<name>` shows that fork's own uncommitted
+edits; on simulated data they are two sample files.
 `problem` in `COOP_GUI_TASKS` stages a status read that timed out, as an Overview notice, and
 `problem=<text>` one with that text. `fresh` leaves one project as first setup leaves it: no
 runs, forks, needs or commits, and only the setup task; `fresh=open` also opens that task, as
-setup does. `stalled` makes one running agent's task show no change for three hours, so
+setup does. `no-needs` leaves nothing waiting for the person, for the empty Needs you page.
+`diagnostics` opens Diagnostics, and `diagnostics=events` fills it first with simulated events
+(repeated readings, failures, warnings, startup steps), held in memory only; a `click=` on a row
+then opens its details. `stalled` makes one running agent's task show no change for three hours, so
 the Overview lists that run first with its reason.
 `offline` shows the window as it is while this Mac has no network.
 `away=<hours>` makes the window last used that many hours ago, five when no number follows, so
@@ -1318,7 +1323,9 @@ preview of fork quota and of a fork atlas-api does not have, which draws no butt
 `drafting=on` in `COOP_GUI_TASKS`, after the clicks that stage files, shows Uncommitted changes
 writing a commit message.
 `COOP_GUI_DIFF=<file>` shows that file's diff, for example `git show` output, in place of every
-simulated one.
+simulated one. `COOP_GUI_DIFF=kinds` shows a sample with a binary, a renamed, a deleted, a
+mode-only and an empty file, a last line with no newline, tabs and wide characters, and
+`COOP_GUI_DIFF=long` one file with 3,000 changed lines.
 `COOP_GUI_GROW` gives the simulation more than it has, for a picture of a crowded page: a comma
 list of `runs` (twenty more boxes in one project), `long-name` (a need from a project with a
 60-character name), `accounts` (twenty accounts), `providers` (a fifth provider), `needs`

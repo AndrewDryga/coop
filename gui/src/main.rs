@@ -1561,6 +1561,14 @@ fn main() {
                                     shell.tab = ui::Tab::Activity;
                                 }
                             }
+                            // "diagnostics": the Diagnostics page; "diagnostics=events" fills it with simulated
+                            // events first, in memory only (demo).
+                            ("diagnostics", how) => {
+                                if how == "events" && mode == Mode::Demo {
+                                    diagnostics::stage_demo_events();
+                                }
+                                shell.open_diagnostics(cx);
+                            }
                             // Every session on the Boxes page with its containers listed.
                             ("boxes-open", _) => {
                                 let all: Vec<String> = shell.shared().world.lock().map(|w| w.boxes.iter().map(|b| b.container.clone()).collect()).unwrap_or_default();
@@ -1710,6 +1718,14 @@ fn main() {
                             ("empty", _) => shell.shared().update(|w| {
                                 for p in w.projects.iter_mut() {
                                     (p.tasks, p.counts) = (Vec::new().into(), [0; 4]);
+                                }
+                            }),
+                            // "no-needs": nothing waits for the person, for the empty Needs you page (demo):
+                            // no needs, and every commit signed, so no signing need comes back.
+                            ("no-needs", _) if mode == Mode::Demo => shell.shared().update(|w| {
+                                w.needs.clear();
+                                for b in w.projects.iter_mut().filter_map(|p| p.branch.as_mut()) {
+                                    b.ahead.iter_mut().for_each(|c| c.signed = true);
                                 }
                             }),
                             // "fresh": only the first project, just set up: no runs, forks, needs or commits, and one

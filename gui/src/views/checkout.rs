@@ -223,7 +223,6 @@ impl Shell {
                 r.history = None;
             }
         } else if show
-            && self.mode == Mode::Live
             && let Some(Landing::Fork { project, name }) = self.landing.clone()
         {
             let target = {
@@ -605,9 +604,19 @@ impl Shell {
         }
         if self.mode == Mode::Demo {
             let Some(Landing::Fork { project, name }) = &self.landing else { return };
-            let Some(op) = self.check_runs.get(&(true, project.clone(), name.clone())) else { return };
-            let Ok(paths) = op.state.lock().map(|state| state.checkout.clone()) else { return };
+            // A merge coop refused names the files in the way; a fork's own edits are simulated.
+            let paths = match self.check_runs.get(&(true, project.clone(), name.clone())) {
+                Some(op) => {
+                    let Ok(paths) = op.state.lock().map(|state| state.checkout.clone()) else { return };
+                    paths
+                }
+                None if r.fork.is_some() => vec!["src/quota.rs".to_string(), "README.md".to_string()],
+                None => return,
+            };
             let mut snapshot = checkout::simulated(&paths);
+            if let Some(fork) = &r.fork {
+                snapshot.branch = format!("refs/heads/{}", fork.branch);
+            }
             let mut slots = Vec::new();
             for file in &mut snapshot.files {
                 let hunks = r.demo_hunks.entry(file.path.clone()).or_insert_with(|| match file.path.as_str() {

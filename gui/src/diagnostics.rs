@@ -118,6 +118,44 @@ pub fn record(project_dir: &str, step: &str, elapsed_secs: f64, detail: &str, so
     });
 }
 
+/// Simulated events for the demo's Diagnostics page: repeated readings, failures, warnings,
+/// timed steps and startup phases, so each tab and the details panel have something to show.
+/// Held in memory only; nothing is written to this Mac's diagnostics file.
+pub fn stage_demo_events() {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+    // (minutes ago, project, step, seconds, detail), newest first.
+    let rows: [(u64, &str, &str, f64, &str); 14] = [
+        (1, "Coop", "Memory pressure", 0., "High · 91% used"),
+        (2, "Coop", "Memory pressure", 0., "High · 91% used"),
+        (3, "Coop", "Memory pressure", 0., "High · 89% used"),
+        (6, "atlas-api", "Agent startup", 14.2, "Ready"),
+        (6, "atlas-api", "Pull image", 9.8, "Step finished"),
+        (6, "atlas-api", "Start container", 3.1, "Step finished"),
+        (9, "ledger", "Project checks", 61.4, "Failed · exit 2"),
+        (14, "orbit-web", "Loop", 90., "No output · review terminal"),
+        (22, "dispatch", "Merge", 12.7, "Finished"),
+        (31, "atlas-api", "ACP connection", 4.6, "Connection failed"),
+        (48, "Coop", "Window reopened", 0., "Checking running containers and messages"),
+        (55, "ledger", "Agent startup", 31.9, "Ready"),
+        (70, "orbit-web", "Fork command", 2.2, "Incomplete · 1 of 2 forks read"),
+        (95, "Coop", "Docker recovery", 18.5, "Normal"),
+    ];
+    let entries = rows
+        .iter()
+        .map(|&(ago, project, step, seconds, detail)| Entry {
+            id: next_id(),
+            source: None,
+            at: now.saturating_sub(ago * 60),
+            project: project.into(),
+            step: step.into(),
+            seconds,
+            detail: detail.into(),
+        })
+        .collect();
+    *LOG.lock().unwrap_or_else(|e| e.into_inner()) = Arc::new(entries);
+    crate::changes::wake();
+}
+
 // A live window holds this lock. A marker left behind without a lock identifies
 // an unclean shutdown, even if the OS already reused that process's PID.
 pub struct Session {

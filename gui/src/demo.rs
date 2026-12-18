@@ -1800,9 +1800,12 @@ index 4e0d2aa..7fb1c95 100644
 /// The diff a simulated commit is shown with. The commit's id picks which
 /// files it touched, so the same commit always shows the same change.
 pub fn diff_for(project: &str, sha: &str) -> String {
-    // A screenshot of a real diff: `COOP_GUI_DIFF=<file>` stands in for every simulated one.
-    if let Some(text) = std::env::var("COOP_GUI_DIFF").ok().and_then(|f| std::fs::read_to_string(f).ok()) {
-        return text;
+    // A screenshot of a real diff: `COOP_GUI_DIFF=<file>` stands in for every simulated one;
+    // `COOP_GUI_DIFF=kinds` or `COOP_GUI_DIFF=long` for one of the sample diffs below.
+    if let Ok(spec) = std::env::var("COOP_GUI_DIFF") {
+        if let Some(text) = sample_diff(&spec).or_else(|| std::fs::read_to_string(&spec).ok()) {
+            return text;
+        }
     }
     let pool = if project == "orbit-web" { WEB_FILES } else { GO_FILES };
     let bits = sha.bytes().fold(7usize, |acc, b| acc.wrapping_mul(31).wrapping_add(b as usize));
@@ -1813,6 +1816,33 @@ pub fn diff_for(project: &str, sha: &str) -> String {
         }
     }
     out
+}
+
+/// A sample diff for a picture of the diff views: "kinds" holds a binary, a renamed, a deleted,
+/// a mode-only and an empty file, a line with no newline at its end, tabs and wide characters;
+/// "long" is one file with 3,000 changed lines.
+fn sample_diff(kind: &str) -> Option<String> {
+    match kind {
+        "kinds" => Some(
+            [
+                "diff --git a/assets/logo.png b/assets/logo.png\nindex 3b18e51..a4c2f09 100644\nBinary files a/assets/logo.png and b/assets/logo.png differ\n",
+                "diff --git a/src/limits.rs b/src/quota/limits.rs\nsimilarity index 92%\nrename from src/limits.rs\nrename to src/quota/limits.rs\nindex 1c2d3e4..5f6a7b8 100644\n--- a/src/limits.rs\n+++ b/src/quota/limits.rs\n@@ -1,3 +1,3 @@\n-pub const LIMIT: u32 = 5;\n+pub const LIMIT: u32 = 10;\n pub const WINDOW_SECS: u64 = 60;\n pub const BURST: u32 = 2;\n",
+                "diff --git a/src/legacy.rs b/src/legacy.rs\ndeleted file mode 100644\nindex 9a8b7c6..0000000\n--- a/src/legacy.rs\n+++ /dev/null\n@@ -1,4 +0,0 @@\n-// The old limiter, kept for one release.\n-pub fn allow(n: u32) -> bool {\n-    n < 5\n-}\n",
+                "diff --git a/scripts/release.sh b/scripts/release.sh\nold mode 100644\nnew mode 100755\n",
+                "diff --git a/docs/.keep b/docs/.keep\nnew file mode 100644\nindex 0000000..e69de29\n",
+                "diff --git a/docs/limits.md b/docs/limits.md\nindex 2b3c4d5..6e7f8a9 100644\n--- a/docs/limits.md\n+++ b/docs/limits.md\n@@ -1,3 +1,3 @@\n # Limits\n-Five requests per minute.\n+Ten requests per minute. 每分钟十个请求。 \u{1F680}\n-\tTabs:\tone\ttwo\n\\ No newline at end of file\n+\tTabs:\tone\ttwo\tthree\n\\ No newline at end of file\n",
+            ]
+            .concat(),
+        ),
+        "long" => {
+            let mut text = String::from("diff --git a/data/rates.csv b/data/rates.csv\nindex 0a1b2c3..4d5e6f7 100644\n--- a/data/rates.csv\n+++ b/data/rates.csv\n@@ -1,1500 +1,1500 @@\n");
+            for i in 1..=1500 {
+                text.push_str(&format!("-customer-{i:04},5,60\n+customer-{i:04},10,60\n"));
+            }
+            Some(text)
+        }
+        _ => None,
+    }
 }
 
 /// The message body a simulated commit is shown with: the merged pull request has one.
