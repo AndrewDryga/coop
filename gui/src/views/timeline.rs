@@ -492,6 +492,13 @@ fn lanes<'a>(
     (lanes, queued)
 }
 
+/// The started and queued tasks no run takes, each under the name the board gives its column, so
+/// a task in progress that nothing works is never listed as Todo.
+fn by_state(queued: Vec<Item<'_>>) -> [(&'static str, Vec<Item<'_>>, usize); 2] {
+    let (started, todo) = queued.into_iter().partition(|i| i.t.state == TaskState::InProgress);
+    [(TaskState::InProgress.label(), started, 0), (TaskState::Todo.label(), todo, 0)]
+}
+
 /// When the last task a running loop, fork or agent has taken or will take is due. The tasks no
 /// run works keep their planned slots on the chart, but nothing empties a queue nobody works:
 /// with nothing running there is no time.
@@ -601,7 +608,8 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
         let mut blocked = blocked;
         let since = |t: &Task| waits(t, now).1.map_or(now, |w| w.0);
         blocked.sort_by(|a, b| since(a.t).total_cmp(&since(b.t)));
-        for (name, mut items, more) in [("Todo", queued, 0), ("Blocked", blocked, 0), ("Done", done, more)] {
+        let [started, queued] = by_state(queued);
+        for (name, mut items, more) in [started, queued, (TaskState::Blocked.label(), blocked, 0), (TaskState::Done.label(), done, more)] {
             items.retain(shown);
             if !items.is_empty() {
                 // A group counts its rows, a task that waits for its time included.
@@ -1730,6 +1738,26 @@ fn a_queued_task_starts_when_it_can_and_the_estimate_ignores_the_zoom() {
     assert_eq!(due(&near), due(&far));
     assert_eq!(due(&near), day_frac(at) + 0.125);
     assert_eq!(near.iter().find(|i| i.t.id == "third").unwrap().due, Some(now + 3.0 * 0.125));
+}
+
+#[test]
+fn a_task_in_progress_that_no_run_takes_is_listed_as_in_progress_not_todo() {
+    let (tasks, _) = crate::live::tasks_from(&serde_json::json!({"tasks":[
+        {"id":"started","state":"in_progress"},{"id":"next","state":"todo"},{"id":"later","state":"todo"}
+    ]}));
+    let p = Project { tasks: tasks.into(), ..Default::default() };
+    let all: Vec<&Task> = p.tasks.iter().collect();
+    let now = day_frac(SystemTime::now());
+    let (taken, queued) = lanes(&p, &all, &[], now, now, 0.125, 0.125, 0.0);
+    assert!(taken.is_empty());
+    let ids = |items: &[Item]| items.iter().map(|i| i.t.id.clone()).collect::<Vec<_>>();
+    let [(started, s, _), (todo, t, _)] = by_state(queued);
+    assert_eq!((started, ids(&s)), ("In progress", vec!["started".to_string()]));
+    assert_eq!((todo, ids(&t)), ("Todo", vec!["later".to_string(), "next".to_string()]));
+    // With nothing left in progress the group is empty, and the chart draws no header for it.
+    let waiting: Vec<&Task> = all.iter().copied().filter(|t| t.state == TaskState::Todo).collect();
+    let (_, queued) = lanes(&p, &waiting, &[], now, now, 0.125, 0.125, 0.0);
+    assert!(by_state(queued)[0].1.is_empty());
 }
 
 #[test]
