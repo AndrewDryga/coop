@@ -6704,7 +6704,7 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
         for (text, at) in &plan {
             let mark = match at {
                 2 => done_mark(true),
-                1 => done_mark(false).border_color(theme::success()).child(div().size(px(theme::SPACE_6)).rounded_full().bg(theme::success())),
+                1 => done_mark(false).border_color(theme::working()).child(div().size(px(theme::SPACE_6)).rounded_full().bg(theme::working())),
                 _ => done_mark(false),
             }
             .mt(px(theme::SPACE_2));

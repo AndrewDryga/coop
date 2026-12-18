@@ -16,6 +16,8 @@ The drawer and a task's panel have the same row over the message box: **Agent**,
 and model pickers, the options, the context meter and, while the agent idles, a button that
 stops it. The arrows to the start, previous, next and newest message float at the
 conversation's lower right. Drag the small handle on the drawer's top edge to resize it.
+It always leaves the page 240 points: a shorter window draws it shorter, and a taller one
+gives back the height you chose.
 Click **Startup** in a task, the Super Agent drawer or **Review → Conversation** for
 the time spent on each step. **View logs** opens the startup terminal for that agent.
 A fork has its own log even while the parent project is building. After 20 seconds on one
@@ -1184,7 +1186,8 @@ works (after `thread=working`; an empty one sends what is typed), `queue-stop` p
 show a stopped agent. `stuck=<title part>` gives that task a claim whose session has ended, with its
 **Free this task** button. `said-files=<folder>` puts messages that
 name files in that folder in the project conversation, with one file missing; `hover=` and
-`click=` then rest on or press a tag.
+`click=` then rest on or press a tag. `dock=<pt>` sets the drawer height a person dragged earlier,
+before `agent` opens the drawer: a short window draws it shorter so the page keeps 240 points.
 The pointer and key steps in `COOP_GUI_TASKS` run in their order, in window points:
 `hover=<x>x<y>` (rests there first, and again in its place after earlier steps), `click=<x>x<y>` (also `right-click=`, `cmd-click=`, `shift-click=`),
 `wheel=<x>x<y>x<dy>` (or `wheel=<x>x<y>x<dy>x<dx>`, which also turns it sideways), `type=<text>` and `key=<name>`. `key=` presses and releases one key:

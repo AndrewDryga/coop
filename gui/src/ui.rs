@@ -290,6 +290,14 @@ fn digit_ids(w: &World, p: &Project) -> Vec<(String, String, bool)> {
 }
 
 pub const CONSOLE_H: f32 = 320.;
+/// The least height the page keeps above the bottom drawer, measured from the window's top.
+pub const PAGE_ROOM: f32 = 240.;
+
+/// The drawer's height as drawn: the height the person chose, shortened when the window is too
+/// short to keep `PAGE_ROOM` above it. The chosen height stays for a taller window.
+pub fn dock_drawn(chosen: f32, window_h: f32) -> f32 {
+    chosen.min(window_h - CONSOLE_TABS_H - PAGE_ROOM).max(160.)
+}
 /// The strip of console tabs under the page, shown while any console exists.
 pub const CONSOLE_TABS_H: f32 = 34.;
 /// The room a tab in the bottom bar is counted as needing: past it, tabs fold behind a "+N more". A
@@ -4251,7 +4259,7 @@ impl Shell {
     }
 
     /// The console: the command, what it printed, and a line to answer it with.
-    fn console_panel(&self, w: &World, cx: &mut Context<Self>) -> Option<Div> {
+    fn console_panel(&self, w: &World, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
         let console = self.console.clone()?;
         let text = console.text.lock().unwrap_or_else(|e| e.into_inner());
         let scroll = self.scroll_on("console-output", &self.console_scroll);
@@ -4324,7 +4332,7 @@ impl Shell {
         let output = div().flex_1().min_h_0().relative().flex().flex_col().child(output).children(arrows);
         Some(
             div()
-                .map(|d| if self.dock_full { d.flex_1().min_h_0() } else { d.h(px(self.dock_h)).flex_none() })
+                .map(|d| if self.dock_full { d.flex_1().min_h_0() } else { d.h(px(dock_drawn(self.dock_h, f32::from(window.viewport_size().height)))).flex_none() })
                 .relative()
                 .child(self.dock_grip(cx))
                 .w_full()
@@ -6632,13 +6640,15 @@ impl Shell {
             .when(self.dock_full, |d| d.invisible())
             .on_mouse_down(
                 gpui::MouseButton::Left,
-                cx.listener(|this, e: &gpui::MouseDownEvent, _, cx| {
+                cx.listener(|this, e: &gpui::MouseDownEvent, window, cx| {
                     // Twice in a row puts it back to its first height.
                     if e.click_count > 1 {
                         this.dock_h = CONSOLE_H;
                         this.dock_drag = None;
                     } else {
-                        this.dock_drag = Some((f32::from(e.position.y), this.dock_h));
+                        // A drag starts from the height drawn, which a short window may have cut.
+                        let drawn = dock_drawn(this.dock_h, f32::from(window.viewport_size().height));
+                        this.dock_drag = Some((f32::from(e.position.y), drawn));
                     }
                     cx.notify();
                 }),
@@ -6737,7 +6747,7 @@ impl Shell {
             div()
                 // A file dropped on the drawer is named in the message being written.
                 .on_drop(cx.listener(|this, dropped: &gpui::ExternalPaths, _, cx| this.attach_files(dropped.paths().to_vec(), 1, cx)))
-                .map(|d| if self.dock_full { d.flex_1().min_h_0() } else { d.h(px(self.dock_h)).flex_none() })
+                .map(|d| if self.dock_full { d.flex_1().min_h_0() } else { d.h(px(dock_drawn(self.dock_h, f32::from(window.viewport_size().height)))).flex_none() })
                 .relative()
                 .child(self.dock_grip(cx))
                 .w_full()
@@ -13763,8 +13773,7 @@ impl Render for Shell {
                     this.dock_drag = None;
                     return cx.notify();
                 }
-                let most = (f32::from(window.viewport_size().height) - 140.0).max(160.0);
-                this.dock_h = (was + from - f32::from(e.position.y)).clamp(160.0, most);
+                this.dock_h = dock_drawn(was + from - f32::from(e.position.y), f32::from(window.viewport_size().height));
                 cx.notify();
             }))
             .on_mouse_up(
@@ -13813,7 +13822,7 @@ impl Render for Shell {
                             // A first launch has no project for an agent to talk about; the strip
                             // appears there only with the sign-in or the build it holds.
                             .children(self.agent_panel(w, window, cx).filter(|_| !bare))
-                            .children(self.console_panel(w, cx))
+                            .children(self.console_panel(w, window, cx))
                             .children(self.console_tabs(w, cx).filter(|_| !bare || self.console.is_some())),
                     )
             })
@@ -13915,10 +13924,11 @@ impl Render for Shell {
                 // Never over a message box: above an open drawer or console, and under the
                 // drawer's header when it fills the window.
                 let drawer = (!bare && self.agent_open.as_ref().is_some_and(|p| self.project_threads.contains_key(p))) || self.console.is_some();
-                let most = f32::from(window.viewport_size().height) - 120.;
+                let window_h = f32::from(window.viewport_size().height);
+                let most = window_h - 120.;
                 let place = div().absolute().map(|d| match (full, drawer) {
                     (true, _) => d.top(px(52.)),
-                    (false, true) => d.bottom(px((16. + dock + self.dock_h).min(most))),
+                    (false, true) => d.bottom(px((16. + dock + dock_drawn(self.dock_h, window_h)).min(most))),
                     (false, false) => d.bottom(px(16. + dock)),
                 });
                 d.child(
@@ -14095,6 +14105,23 @@ fn toast_copy(toast: &Toast) -> String {
         return report.clone();
     }
     if toast.output.is_empty() { toast.text.to_string() } else { format!("{}\n\n{}", toast.text, toast.output) }
+}
+
+#[cfg(test)]
+mod dock_tests {
+    use super::{dock_drawn, CONSOLE_H, CONSOLE_TABS_H, PAGE_ROOM};
+
+    #[test]
+    fn a_drawer_dragged_in_a_tall_window_leaves_the_page_room_in_a_short_one() {
+        // Dragged as tall as a 1440x900 window allowed, then the window shrinks to 1180x720.
+        let drawn = dock_drawn(760., 720.);
+        assert!(720. - CONSOLE_TABS_H - drawn >= PAGE_ROOM, "drawn {drawn}");
+        // The height the person chose comes back in a window tall enough for it.
+        assert_eq!(dock_drawn(CONSOLE_H, 900.), CONSOLE_H);
+        assert_eq!(dock_drawn(500., 1200.), 500.);
+        // A window too short for both keeps the drawer usable rather than collapsing it.
+        assert_eq!(dock_drawn(CONSOLE_H, 300.), 160.);
+    }
 }
 
 #[cfg(test)]

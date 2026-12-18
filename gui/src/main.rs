@@ -1321,6 +1321,8 @@ fn main() {
                                 t.push(acp::Item::You(format!("{files} compare these two, read the notes and the old one")));
                                 shell.project_threads.insert("atlas-api".into(), t);
                             }
+                            // "dock=<pt>": a drawer height dragged earlier, as a taller window left it.
+                            ("dock", h) => shell.dock_h = h.parse().unwrap_or(ui::CONSOLE_H),
                             // The drawer with a project's conversation.
                             ("agent", how) => {
                                 shell.show_agent("atlas-api", cx);
