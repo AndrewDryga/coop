@@ -1778,11 +1778,13 @@ pub fn services_panel(shell: &Shell, cx: &mut Context<Shell>) -> Option<Div> {
                         .on_click(cx.listener(|this, e: &gpui::ClickEvent, _, cx| this.answer_services_click(e, true, cx))),
                 ),
         ),
-        // A no, or coop's refusal: what it said, and a fresh review. coop's next command is the
-        // button's to run, so its lines are not shown.
+        // A no, a review coop could not print, or coop's refusal of the start, which the session
+        // keeps in the app's words only (never console text): the reason and a fresh review. A
+        // command coop names as the next step is the button's to run, so it is not shown.
         (None, Some(false)) => {
-            let title = review.after.first().cloned().unwrap_or_else(|| crate::start::REFUSED.into());
-            let detail: Vec<&str> = review.after.iter().skip(1).map(String::as_str).filter(|l| !l.contains("coop ")).collect();
+            let title = review.after.first().cloned().unwrap_or_else(|| crate::start::NOT_STARTED.into());
+            let detail: Vec<&str> =
+                review.after.iter().skip(1).map(String::as_str).filter(|l| *l == crate::start::REFUSED_DETAIL || !l.contains("coop ")).collect();
             foot.child(notice(Tone::Warn, title, detail.join(" "))).child(
                 buttons().child(
                     ButtonSize::LARGE.button("services-again", "Review again", false)

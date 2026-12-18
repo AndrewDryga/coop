@@ -32,6 +32,10 @@ Keep coop's words for the question, and show only what a yes saves plus what the
 by hand. A save that leaves another review waiting shows that review next in the same panel. Check
 in the self-test (`--selftest`) that the button opens the panel and a yes settles the request.
 
+An approval panel shows no console text, not even after a start fails: the console also carries
+what the project's own programs print, such as a dev server, and a line there must never read as
+coop's words beside an Approve button. Say what happened in the app's words and point to the console.
+
 Ask once when the preview covers the whole permission change. Show the old
 and new values together once per changed field and list every rule that will
 be removed. Keep the reach of Open mode visible beside the control.
@@ -69,6 +73,10 @@ for its first snapshot. Report a failed read only after the reader fails.
   ask about `restart_uses` by name and add `--restart-uses` only on that yes; a refusal reopens the
   panel with coop's reason and Review again. Swept `gui/src`: no `coop up` runs interactively except
   for a `needs_terminal` review.
+- 2026-12-18 — The refused start's panel had shown the console's lines after coop's heading, and a
+  dev server shares that console: it could print the heading and its own words into the panel. The
+  panel now says "Not started" in the app's words and keeps Review again; added the no-console-text
+  line above.
 - 2026-12-16 — The owner flagged two identical reviews for Open. Checked
   project and fork mode edits, service rules and SSH follow-ups. Rule
   additions already have an explicit combined action. SSH still needs its

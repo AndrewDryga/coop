@@ -1944,7 +1944,7 @@ fn main() {
                                 }
                             }
                             // "services-refused=<project>": coop refused the approved start because the
-                            // review changed: its reason in the panel, and Review again.
+                            // review changed: the panel says so in the app's words, with Review again.
                             ("services-refused", project) => {
                                 shell.set_scope(Some(project.to_string()), None, cx);
                                 shell.page = ui::Page::Boxes;

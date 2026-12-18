@@ -993,8 +993,9 @@ does not name it back is not read, nor is one whose object or ref store links el
   `coop up [--serve] --digest <digest> --yes`, with `--allow-secret-files` and `--restart-uses`
   only for a yes to those questions, in the bottom terminal, which shows its output and asks
   nothing; a start with nothing to approve goes straight there. When coop refuses that start,
-  such as for a review that changed, the panel shows its reason and **Review again** reads a
-  fresh review. The bottom terminal updates build progress in place and keeps
+  such as for a review that changed, the panel says so in its own words and **Review again** reads
+  a fresh review; coop's words stay in the terminal, which also carries the dev server's output,
+  so the panel shows none of its lines. The bottom terminal updates build progress in place and keeps
   the final steps, startup output and prompts in scrollback. Collapse the
   terminal to keep the dev server running. Closing its tab stops the foreground command.
   Quitting the desktop app also stops dev servers and Compose services it started,

@@ -1726,6 +1726,28 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
             && restart.1.as_deref().is_some_and(|q| q.starts_with("Restart uses.auth?"))
             && started,
     );
+    // The dev server writes to the same console: it prints coop's refusal heading and its own words
+    // and exits. The panel reopens with the app's words only.
+    let planted = "Answer yes to the secret files to continue.";
+    let _ = window.update(cx, |shell, _, cx| {
+        shell.go(Page::Boxes, cx);
+        if let Some(console) = &shell.console {
+            let mut text = console.text.lock().unwrap();
+            text.lines.extend(["✗ Services were not started".to_string(), format!("  {planted}")]);
+            text.exit = Some(1);
+        }
+    });
+    send(cx, vec![]);
+    let reopened = window
+        .update(cx, |shell, _, _| {
+            let review = shell.start_review.as_ref().map(|s| s.review()).unwrap_or_default();
+            views::network::services_panel_open(shell)
+                && review.after == [start::NOT_STARTED, start::REFUSED_DETAIL]
+                && !review.after.iter().any(|l| l.contains(planted))
+        })
+        .unwrap_or(false);
+    check("a refused dev server start reopens the panel in the app's words, with no console text", reopened);
+    let _ = window.update(cx, |shell, _, cx| shell.close_services(cx));
     let _ = window.update(cx, |shell, _, cx| shell.close_consoles(cx));
     key(cx, "cmd-4");
     let review = window

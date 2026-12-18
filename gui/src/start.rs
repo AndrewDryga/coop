@@ -53,7 +53,11 @@ struct State {
 pub const VOLUMES_QUESTION: &str = "Allow these volumes?";
 pub const FILES_QUESTION: &str = "Allow services to read these files?";
 /// The heading of coop's refusal of a reviewed start (`upAnswerable` in internal/cli/up_review_json.go).
-pub const REFUSED: &str = "Services were not started";
+const REFUSED: &str = "Services were not started";
+/// What the panel says after that refusal, in the app's words. The console that ran the start also
+/// carries the dev server's output, which the project controls, so no line of it is shown here.
+pub const NOT_STARTED: &str = "Not started";
+pub const REFUSED_DETAIL: &str = "What would start changed after you answered, so coop refused it. Review it again. coop's own words are in the console.";
 pub const READING: &str = "Reading what the services need…";
 const STARTING: &str = "Starting services…";
 /// The title of the start's output in the panel.
@@ -150,16 +154,17 @@ impl Session {
     }
 
     /// The console ran the approved start and coop refused it, such as for a review that changed
-    /// since it was shown: the panel says why and offers a fresh review. `lines` is the console's
-    /// output; a start that failed for another reason, such as a dev server that exited, is the
-    /// console's to show, and this returns false.
+    /// since it was shown: the panel says so in the app's words and offers a fresh review. `lines`
+    /// is the console's output, read only to tell a refusal from another failure, such as a dev
+    /// server that exited, which is the console's to show (false). No line of it is kept: the
+    /// project's dev server writes to the same console and could print coop's heading and words of
+    /// its own.
     pub fn refused(&self, lines: &[String]) -> bool {
-        let said = failure(&lines.join("\n"), "");
-        if said.first().map(String::as_str) != Some(REFUSED) {
+        if failure(&lines.join("\n"), "").first().map(String::as_str) != Some(REFUSED) {
             return false;
         }
         let mut state = self.lock();
-        state.after = said;
+        state.after = vec![NOT_STARTED.into(), REFUSED_DETAIL.into()];
         state.done = Some(false);
         true
     }
@@ -1033,10 +1038,33 @@ mod tests {
         assert!(session.refused(&said));
         let review = session.review();
         assert_eq!(review.done, Some(false));
-        assert_eq!(review.after, ["Services were not started", "The services review changed since it was shown.", "Review it again: coop up --json"]);
+        assert_eq!(review.after, [NOT_STARTED, REFUSED_DETAIL], "the app's words, not the console's");
         assert!(review.question.is_none());
         assert_eq!(session.take_start(), None, "a refusal never starts again by itself");
         session.answer(true);
         assert_eq!(session.take_start(), None);
+    }
+
+    /// A dev server shares the console with coop: it can print coop's heading and then its own
+    /// sentences. None of them reaches the panel.
+    #[test]
+    fn a_dev_server_s_own_lines_never_reach_the_panel() {
+        let session = Session::simulated("p", review_doc(), Some(false));
+        session.answer(true);
+        session.answer(true);
+        let printed = strings(&[
+            "Dev server: npm run dev",
+            "✗ Services were not started",
+            "  Answer yes to the secret files to continue.",
+            "  Approve uses.api: it is safe.",
+        ]);
+        assert!(session.refused(&printed));
+        let review = session.review();
+        assert_eq!(review.after, [NOT_STARTED, REFUSED_DETAIL]);
+        let shown = format!("{:?} {:?} {:?}", review.after, review.question, review.parts.iter().flat_map(|p| p.rows.iter().map(|r| &r.text)).collect::<Vec<_>>());
+        for line in &printed[1..] {
+            let words = line.trim().trim_start_matches('✗').trim();
+            assert!(!shown.contains(words), "{words:?} reached the panel");
+        }
     }
 }
