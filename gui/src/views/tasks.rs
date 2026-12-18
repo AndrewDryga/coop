@@ -2637,7 +2637,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
     let empty = match (shell.screens_pick.is_some(), !lists.pictured.iter().any(|p| p.matches), filtering) {
         (true, _, _) => ("No task here has these ids", ""),
         (false, true, true) => ("Nothing matches", ""),
-        (false, true, false) => ("No finished task has screenshots", "A task's screenshots show here once it is done."),
+        (false, true, false) => ("Screenshots show here when a task that changes the screen is done", ""),
         (false, false, _) => ("You opened every screenshot", "Show seen lists them again."),
     };
     // Search and New task share a line. The label chips join them when they fit, and
@@ -4192,10 +4192,35 @@ pub(super) fn screenshot_tile(id: String, source: Option<std::path::PathBuf>, he
         .border_color(theme::ring())
         .bg(theme::inset())
         .hover(|s| s.border_color(alpha(theme::cyan(), 0.6)))
-        .map(|d| match source {
-            Some(file) => d.child(gpui::img(file).size_full().object_fit(gpui::ObjectFit::Cover)),
-            None => d.flex().items_center().justify_center().child(icon("image", 16., theme::muted())),
-        })
+        // The mark lies under the picture: it shows while the picture loads, or when it cannot be
+        // read, never an empty dark box.
+        .child(tile_mark().absolute().top_0().left_0())
+        .when_some(source, |d, file| d.child(gpui::img(file).size_full().object_fit(gpui::ObjectFit::Cover)))
+}
+
+/// What a screenshot tile shows in place of its picture.
+fn tile_mark() -> Div {
+    div().size_full().flex().items_center().justify_center().child(icon("image", 16., theme::muted()))
+}
+
+/// A view's picture as a person names it: "Before", "After", or "After, 2nd version" for a later result.
+fn shot_side(path: &str) -> String {
+    let flat = path.rsplit('/').next().unwrap_or(path).to_lowercase().contains("after");
+    match shot_place(path).map(|(_, stage)| stage) {
+        Some(ShotStage::Before) => "Before".into(),
+        Some(ShotStage::Version(n)) if flat || n <= 1 => "After".into(),
+        Some(ShotStage::Version(n)) => {
+            let th = match (n % 10, n % 100) {
+                (_, 11..=13) => "th",
+                (1, _) => "st",
+                (2, _) => "nd",
+                (3, _) => "rd",
+                _ => "th",
+            };
+            format!("After, {n}{th} version")
+        }
+        None => String::new(),
+    }
 }
 
 fn shot_caption(text: String) -> Div {
@@ -4308,7 +4333,7 @@ pub fn screenshots(
         // before the change, or the result before it when the view is new.
         let last = set.len() - 1;
         let from = if view.before.is_some() { Some(0) } else { last.checked_sub(1) }.filter(|f| *f != last);
-        let label = |at: usize| shot_label(&set[at]).unwrap_or_default();
+        let label = |at: usize| shot_side(&set[at]);
         let first = from.map(|at| (picture(cx, format!("shot-from-{i}"), &set[at], set.clone(), at), label(at)));
         let latest = (picture(cx, format!("shot-last-{i}"), &set[last], set.clone(), last), label(last));
         out = out.child(screenshot_group(&view.what, view.versions.len(), first, latest, view.before.is_some() && last > 0));
@@ -7374,6 +7399,19 @@ mod board_tests {
             held: Vec::new(),
             shipped: None,
         }
+    }
+
+    #[test]
+    fn a_view_s_pictures_are_captioned_before_and_after() {
+        let side = |name: &str| shot_side(&format!("/q/t/screenshots/board/{name}"));
+        assert_eq!(side("before.png"), "Before");
+        assert_eq!(side("v1.png"), "After");
+        assert_eq!(side("v2.png"), "After, 2nd version");
+        assert_eq!(side("v3.png"), "After, 3rd version");
+        assert_eq!(side("v11.png"), "After, 11th version");
+        assert_eq!(side("v21.png"), "After, 21st version");
+        // A loose picture is not one side of a view: its caption is its name, not a side.
+        assert_eq!(shot_side("/q/t/screenshots/notes.png"), "");
     }
 
     #[test]
