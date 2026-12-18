@@ -620,7 +620,7 @@ pub(super) fn diff_row(
             .flex_none()
             .pr(px(8.))
             .text_align(gpui::TextAlign::Right)
-            .text_color(if staged { theme::cyan() } else { theme::white(if marked { 0.5 } else { 0.28 }) })
+            .text_color(if staged { theme::cyan() } else if marked { theme::body() } else { theme::faint() })
             .child(n.map(|n| n.to_string()).unwrap_or_default())
     };
     // Full width, so a row's tint runs to the edge and not just to the end of its text.
@@ -915,7 +915,7 @@ pub(super) fn comment_field(above: Option<Div>, input: AnyElement, lines: Option
                         .items_center()
                         .gap(px(5.))
                         .text_size(px(11.5))
-                        .text_color(theme::white(0.36))
+                        .text_color(theme::muted())
                         .child(keycap("⇧", theme::muted()))
                         .child(keycap("↵", theme::muted()))
                         .child("new line"),

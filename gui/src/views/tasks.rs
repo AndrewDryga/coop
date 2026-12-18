@@ -556,8 +556,8 @@ fn section_title(
         )
         .child(div().flex_1())
         .children(right)
-        .when(edge == Some(true), |d| d.child(icon("up", 12., alpha(theme::muted(), 0.7))))
-        .when(edge == Some(false), |d| d.child(icon("down", 12., alpha(theme::muted(), 0.7))))
+        .when(edge == Some(true), |d| d.child(icon("up", 12., theme::faint())))
+        .when(edge == Some(false), |d| d.child(icon("down", 12., theme::faint())))
 }
 
 /// The task panel's body: its sections one under another, a line between them. While a
@@ -6071,11 +6071,11 @@ fn rich_view(
                         .when(taken, |d| {
                             d.border_color(theme::white(0.08)).text_color(theme::muted()).child(icon("check", 12., theme::success()))
                         })
-                        .when(closed, |d| d.border_color(theme::white(0.06)).text_color(alpha(theme::muted(), 0.7)))
+                        .when(closed, |d| d.border_color(theme::white(0.06)).text_color(theme::faint()))
                         .when_some(missing, |d, why| {
                             d.border_color(theme::white(0.06))
-                                .text_color(alpha(theme::muted(), 0.7))
-                                .child(icon(glyph, 12., alpha(theme::muted(), 0.6)))
+                                .text_color(theme::faint())
+                                .child(icon(glyph, 12., theme::faint()))
                                 .tooltip(tip(why))
                         })
                         .when(live && armed, |d| {
@@ -6642,10 +6642,10 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
                             .items_center()
                             .gap(px(4.))
                             .text_size(px(12.))
-                            .text_color(alpha(theme::muted(), 0.7))
+                            .text_color(theme::muted())
                             .hover(|s| s.text_color(theme::body()))
                             .child(label)
-                            .child(icon(if opened { "chevron-up" } else { "chevron-down" }, 11., alpha(theme::muted(), 0.7)))
+                            .child(icon(if opened { "chevron-up" } else { "chevron-down" }, 11., theme::muted()))
                             .on_click(cx.listener(move |this, _, _, cx| this.toggle_steps(run_key, cx))),
                     );
                 }
@@ -6660,7 +6660,7 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
                                 .flex()
                                 .items_start()
                                 .gap(px(6.))
-                                .child(div().pt(px(3.)).child(icon("check", 11., alpha(theme::muted(), 0.7))))
+                                .child(div().pt(px(3.)).child(icon("check", 11., theme::faint())))
                                 // In full, a long step shows all of its text.
                                 .child(
                                     div()
@@ -6675,7 +6675,7 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
                                         .child(div().pt(px(3.)).flex_none().child(icon(
                                             if shown { "chevron-up" } else { "chevron-down" },
                                             11.,
-                                            alpha(theme::muted(), 0.7),
+                                            theme::faint(),
                                         )))
                                         .on_click(cx.listener(move |this, _, _, cx| this.toggle_steps(dkey, cx)))
                                 }),
@@ -6765,7 +6765,7 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
     let timer = || {
         let took =
             if startup { format!("{} this step · {} total", fmt_dur(secs as u64), fmt_dur(total as u64)) } else { fmt_dur(secs as u64) };
-        num(took).flex_none().text_size(px(12.)).text_color(alpha(theme::muted(), 0.7))
+        num(took).flex_none().text_size(px(12.)).text_color(theme::muted())
     };
     let doing = |color: gpui::Hsla, text: String, mono: bool| {
         let breath = if charts::still() { 0.8 } else { 0.62 + 0.30 * ((secs * 2.2).sin() as f32 * 0.5 + 0.5) };

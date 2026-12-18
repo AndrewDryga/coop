@@ -127,6 +127,12 @@ pub fn border_float() -> Hsla {
 pub fn border_input() -> Hsla {
     white(0.25)
 }
+/// Secondary text and icons quieter than `muted()`: counts, timers, axis labels, line numbers.
+/// Still 4.5:1 on every surface up to `raised()`, so text in it can be read.
+pub fn faint() -> Hsla {
+    alpha(muted(), 0.85)
+}
+// The only values below 4.5:1: a disabled control's words, and decoration that is not read.
 /// The words of a control that cannot be pressed now.
 pub fn text_disabled() -> Hsla {
     white(0.36)

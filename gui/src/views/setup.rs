@@ -1379,7 +1379,7 @@ fn line(r: &DiffRow) -> AnyElement {
             .flex_none()
             .pr(px(8.))
             .text_align(gpui::TextAlign::Right)
-            .text_color(theme::white(0.28))
+            .text_color(theme::faint())
             .child(n.map(|n| n.to_string()).unwrap_or_default())
     };
     match r.kind {

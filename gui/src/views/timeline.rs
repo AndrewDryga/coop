@@ -806,8 +806,8 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                             .top(px(7.))
                             .left(px(x(*at)))
                             .pl(px(6.))
-                            .text_size(px(11.))
-                            .text_color(if *major { theme::muted() } else { alpha(theme::muted(), 0.6) })
+                            .text_size(px(theme::TEXT_XS))
+                            .text_color(if *major { theme::muted() } else { theme::faint() })
                             .whitespace_nowrap()
                             .child(label.clone())
                     },
@@ -1028,7 +1028,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
             .gap(px(7.))
             .text_size(px(11.5))
             .child(div().font_weight(FontWeight::SEMIBOLD).text_color(theme::muted()).child(name))
-            .child(num(count.to_string()).text_color(alpha(theme::muted(), 0.7))),
+            .child(num(count.to_string()).text_color(theme::faint())),
         Line::More(p, more) => {
             let project = p.name.clone();
             action(("timeline-more", i))

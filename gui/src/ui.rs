@@ -15127,7 +15127,7 @@ pub fn keycap(glyph: impl Into<SharedString>, tone: Hsla) -> Div {
         .font_family(SANS)
         .text_size(px(10.5)) // scale: fits the 16-point cap
         .font_weight(FontWeight::MEDIUM)
-        .text_color(alpha(tone, 0.75))
+        .text_color(tone)
         .child(glyph.into())
 }
 
