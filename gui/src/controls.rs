@@ -213,6 +213,8 @@ pub fn remove_button_on(id: impl Into<ElementId>, mark: f32, fill: Option<gpui::
         .group("remove")
         .relative()
         .size(px(theme::HEIGHT_SMALL))
+        // Concentric with the mark, so the shared focus ring follows its round corners.
+        .rounded(px(radius + inset))
         .m(px(-inset))
         .flex()
         .flex_none()

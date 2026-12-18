@@ -3642,6 +3642,63 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         "after a click in the sidebar, Up and Down step through its projects",
         narrowed && window.update(cx, |s, _, _| s.scope.project.is_none()).unwrap_or(false),
     );
+    // A press in a side panel gives the arrows back to the page, as one in the page does.
+    let _ = window.update(cx, |shell, _, cx| {
+        shell.go(Page::Tasks, cx);
+        let first = shell.shared().world.lock().ok().and_then(|w| w.projects.iter().find_map(|p| p.tasks.first().map(|t| (p.name.clone(), t.id.clone()))));
+        if let Some((project, id)) = first {
+            shell.open_task(&project, &id, cx);
+        }
+    });
+    send(cx, Vec::new());
+    let _ = window.update(cx, |shell, window, cx| window.focus(&shell.rail_focus, cx));
+    // The middle of the task's panel, which takes the window's right edge.
+    let (width, height) = window.update(cx, |_, window, _| (f32::from(window.viewport_size().width), f32::from(window.viewport_size().height))).unwrap_or((1440., 900.));
+    click(cx, width - ui::PANEL_WIDTH / 2., height / 2.);
+    check(
+        "a press in a task's side panel gives Up and Down back to the page",
+        window.update(cx, |s, window, _| s.task.is_some() && !s.rail_focus.is_focused(window)).unwrap_or(false),
+    );
+    // A need Up or Down chooses in a list longer than the window comes fully into view, at the
+    // bottom and at the top.
+    let _ = window.update(cx, |shell, window, cx| {
+        shell.task = None;
+        shell.demo.update(|w| {
+            // A kind no group gathers: each is a row of its own.
+            if let Some(base) = w.needs.iter().find(|n| n.kind == model::NeedKind::Review).cloned() {
+                w.needs.extend((1..=30).map(|n| model::Need { title: format!("Self-test need {n}"), ..base.clone() }));
+            }
+        });
+        shell.go(Page::Needs, cx);
+        shell.need_cursor = None;
+        window.blur(cx);
+    });
+    send(cx, Vec::new());
+    let in_view = async |cx: &mut gpui::AsyncApp| {
+        let row = drawn_at(any, cx, "chosen need").await;
+        send(cx, Vec::new());
+        let row = crate::controls::take_place("chosen need").or(row.map(|at| gpui::Bounds::new(at, gpui::size(px(0.), px(0.)))));
+        let view = window.update(cx, |s, _, _| s.scroll("needs").handle.bounds()).ok();
+        match (row, view) {
+            (Some(row), Some(view)) => row.top() >= view.top() - px(1.) && row.bottom() <= view.bottom() + px(1.),
+            _ => false,
+        }
+    };
+    key(cx, "up");
+    let bottom = in_view(cx).await;
+    // From the list's end, so the first need starts out of view.
+    let _ = window.update(cx, |shell, _, _| {
+        shell.need_cursor = None;
+        let handle = shell.scroll("needs").handle;
+        handle.set_offset(point(px(0.), -handle.max_offset().y));
+    });
+    send(cx, Vec::new());
+    key(cx, "down");
+    let top = in_view(cx).await;
+    check("a need chosen with Up or Down is in view, at the bottom and the top of a long list", bottom && top);
+    let _ = window.update(cx, |shell, _, _| {
+        shell.demo.update(|w| w.needs.retain(|n| !n.title.starts_with("Self-test need")));
+    });
     // The checks after these read the page and the open item they had.
     let _ = window.update(cx, |shell, window, cx| {
         window.blur(cx);

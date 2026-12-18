@@ -741,6 +741,9 @@ pub struct Shell {
     /// The rows the frame drew that Up and Down step through, in order, each with its list's
     /// scroll key and its place in that list.
     pub steps: RefCell<Vec<(ListStep, String, usize)>>,
+    /// Up or Down chose a row its list cannot scroll to by its place: the row brings itself
+    /// into view in the next frame (`reveal_stepped`).
+    step_reveal: Rc<Cell<bool>>,
     /// The sidebar after a click in it: Up and Down step through its scopes, not the page's rows.
     pub rail_focus: gpui::FocusHandle,
     pub open_needs: HashSet<String>,
@@ -1715,6 +1718,7 @@ impl Shell {
             needs_kind: None,
             need_cursor: None,
             steps: RefCell::default(),
+            step_reveal: Rc::default(),
             rail_focus: cx.focus_handle(),
             open_needs: HashSet::new(),
             away: None,
@@ -12905,7 +12909,9 @@ impl Shell {
                 None => steps.len().saturating_sub(1),
             };
             let Some((step, list, row)) = steps.get(to).cloned().filter(|_| at != Some(to)) else { return };
-            if !list.is_empty() {
+            if list.is_empty() {
+                self.step_reveal.set(true);
+            } else {
                 self.scroll(&list).handle.scroll_to_item(row);
             }
             match step {
@@ -12925,6 +12931,33 @@ impl Shell {
     /// leaves the list where it is.
     pub fn step_row(&self, step: ListStep, list: &str, row: usize) {
         self.steps.borrow_mut().push((step, list.to_string(), row));
+    }
+
+    /// Drawn over the chosen row of a list that cannot scroll to it by its place, as a need inside
+    /// its panel: right after Up or Down chose it, scrolls `list` until the whole row shows.
+    pub fn reveal_stepped(&self, list: &str) -> gpui::Canvas<()> {
+        let (reveal, handle) = (self.step_reveal.clone(), self.scroll(list).handle);
+        gpui::canvas(
+            move |row, window, _| {
+                if !reveal.replace(false) {
+                    return;
+                }
+                let view = handle.bounds();
+                let mut at = handle.offset();
+                if row.top() < view.top() {
+                    at.y += view.top() - row.top();
+                } else if row.bottom() > view.bottom() {
+                    at.y -= (row.bottom() - view.bottom()).min(row.top() - view.top());
+                } else {
+                    return;
+                }
+                handle.set_offset(at);
+                window.refresh();
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .inset_0()
     }
 
     /// Whether a row Up and Down step to is the one chosen now.
@@ -14374,14 +14407,7 @@ impl Render for Shell {
                     .h_full()
                     .flex()
                     .flex_col()
-                    .on_mouse_down(
-                        gpui::MouseButton::Left,
-                        cx.listener(|this, _, window, cx| {
-                            if this.rail_focus.is_focused(window) {
-                                window.blur(cx);
-                            }
-                        }),
-                    )
+                    .map(|d| page_takes_arrows(d, &self.rail_focus))
                     .when(!full, |d| {
                         d.when(!onboarding, |d| d.child(self.header(side, w, cx)))
                             // Once, above every page, in place of each read that failed for it.
@@ -14413,7 +14439,7 @@ impl Render for Shell {
             .children(self.link_preview(window))
             .when(self.page == Page::Tasks && !onboarding, |d| {
                 d.children(views::tasks::open_detail(self, w, window, cx).map(|panel| {
-                    side_panel("task-panel")
+                    page_takes_arrows(side_panel("task-panel"), &self.rail_focus)
                         .on_drop(cx.listener(|this, dropped: &gpui::ExternalPaths, window, cx| {
                             if !this.creating && this.task.is_some() && f32::from(window.mouse_position().y) >= this.composer_top.get() {
                                 this.attach_to_message(dropped.paths().to_vec(), cx)
@@ -14467,18 +14493,18 @@ impl Render for Shell {
                 )
             })
             .when(show_network, |d| {
-                let framed = |id: &'static str| side_panel(id).when_some(trap_focus(Trap::Panel).filter(|_| self.net_modal.get()), |d, focus| d.track_focus(&focus));
+                let framed = |id: &'static str| page_takes_arrows(side_panel(id), &self.rail_focus).when_some(trap_focus(Trap::Panel).filter(|_| self.net_modal.get()), |d, focus| d.track_focus(&focus));
                 d.children(views::network::approval_panel(self, w, cx).map(|panel| framed("approval-panel").child(panel)))
                     .children(views::network::blocked_panel(self, w, cx).map(|panel| framed("blocked-panel").child(panel)))
                     .children(views::network::record_panel(self, w, cx).map(|panel| framed("record-panel").child(panel)))
             })
             // Create rule… on Blocked activity opens the blocked panel beside the list.
             .when(self.showing_activity() && !onboarding, |d| {
-                let framed = side_panel("blocked-panel").when_some(trap_focus(Trap::Panel).filter(|_| self.net_modal.get()), |d, focus| d.track_focus(&focus));
+                let framed = page_takes_arrows(side_panel("blocked-panel"), &self.rail_focus).when_some(trap_focus(Trap::Panel).filter(|_| self.net_modal.get()), |d, focus| d.track_focus(&focus));
                 d.children(views::network::blocked_panel(self, w, cx).map(|panel| framed.child(panel)))
             })
             .when(self.start_review_here() && !onboarding, |d| {
-                let framed = |id: &'static str| side_panel(id).when_some(trap_focus(Trap::Panel).filter(|_| self.net_modal.get()), |d, focus| d.track_focus(&focus));
+                let framed = |id: &'static str| page_takes_arrows(side_panel(id), &self.rail_focus).when_some(trap_focus(Trap::Panel).filter(|_| self.net_modal.get()), |d, focus| d.track_focus(&focus));
                 d.children(views::network::services_panel(self, cx).map(|panel| framed("services-panel").child(panel)))
             })
             .children(views::tasks::fork_ask(self, cx))
@@ -15603,8 +15629,20 @@ pub fn section(id: impl Into<ElementId>, first: bool, tint: Option<Hsla>) -> Sta
 // Keep each tab's icon in place as its status changes between a dot and a pulse.
 /// The room every sidebar row keeps at its right end for its one button, so the counts and
 /// steps of all rows end at one edge.
+/// A press in the page, or in a panel beside it, gives Up and Down back to the page after a press
+/// in the sidebar took them.
+fn page_takes_arrows<E: InteractiveElement>(element: E, rail: &gpui::FocusHandle) -> E {
+    let rail = rail.clone();
+    element.on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
+        if rail.is_focused(window) {
+            window.blur(cx);
+        }
+    })
+}
+
 pub(crate) fn rail_slot() -> Div {
-    div().w(px(20.)).flex_none().flex().items_center().justify_center()
+    // As wide as the Small (24) buttons rows put in it, so none reaches past it.
+    div().w(px(theme::HEIGHT_SMALL)).flex_none().flex().items_center().justify_center()
 }
 
 /// The room a sidebar row keeps for its leading glyph: a page's icon, a project's dot or pulse.

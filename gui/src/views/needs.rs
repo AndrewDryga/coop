@@ -132,6 +132,11 @@ fn group_title(w: &World, group: &Group) -> String {
     }
 }
 
+/// The need Up or Down chose: lit, and brought into view as it is chosen.
+fn chosen_row(shell: &Shell, row: gpui::Stateful<gpui::Div>) -> gpui::Stateful<gpui::Div> {
+    crate::controls::placed(row.bg(theme::raised()).child(shell.reveal_stepped("needs")), "chosen need")
+}
+
 /// The rows of a sorted list of needs, each group as one row the person opens. `limit` is how many
 /// rows the list starts with: a group counts as one.
 pub fn rows(shell: &Shell, w: &World, needs: &[&Need], limit: usize, cx: &mut Context<Shell>) -> Vec<AnyElement> {
@@ -166,9 +171,13 @@ pub fn rows(shell: &Shell, w: &World, needs: &[&Need], limit: usize, cx: &mut Co
                 ..first.clone()
             };
             let row = need_row_in(shell, w, ix, &head, true, std::mem::take(&mut lead), Some((key.clone(), expanded)), cx);
-            rows.push(row.when(on, |d| d.bg(theme::raised())).into_any_element());
+            rows.push(row.when(on, |d| chosen_row(shell, d)).into_any_element());
         } else {
-            rows.push(need_row(shell, w, ix, first, true, std::mem::take(&mut lead), cx).when(on, |d| d.bg(theme::raised())).into_any_element());
+            rows.push(
+                need_row(shell, w, ix, first, true, std::mem::take(&mut lead), cx)
+                    .when(on, |d| chosen_row(shell, d))
+                    .into_any_element(),
+            );
             if !explain {
                 continue;
             }
@@ -221,7 +230,8 @@ pub fn rows(shell: &Shell, w: &World, needs: &[&Need], limit: usize, cx: &mut Co
                 // The first one is the group's own row.
                 for (k, (id, n)) in group.items.into_iter().enumerate() {
                     let on = k > 0 && chosen(n);
-                    let row = need_row(shell, w, id, n, true, std::mem::take(&mut lead), cx).when(on, |d| d.bg(theme::raised()));
+                    let row = need_row(shell, w, id, n, true, std::mem::take(&mut lead), cx)
+                        .when(on, |d| chosen_row(shell, d));
                     rows.push(div().flex_none().pl(px(44.)).child(row).into_any_element());
                 }
             }
