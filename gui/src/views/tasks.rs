@@ -5696,6 +5696,37 @@ fn table_view(
     table
 }
 
+/// A code block's copy button. It shows a check for a moment after a press, in place of a toast
+/// that would cover the message box.
+fn code_copy(
+    shell: &Shell,
+    id: (&'static str, usize),
+    block: (usize, usize, usize),
+    body: String,
+    cx: &mut Context<Shell>,
+) -> gpui::Stateful<Div> {
+    let copied = shell.code_copied == Some(block);
+    small_icon_button(id)
+        .when(!copied, |d| d.opacity(0.55))
+        .child(icon(if copied { "check" } else { "copy" }, 13., if copied { theme::success() } else { theme::muted() }))
+        .tooltip(tip("Copy"))
+        .on_click(cx.listener(move |this, _, _, cx| {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(body.clone()));
+            this.code_copied = Some(block);
+            cx.notify();
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(std::time::Duration::from_millis(1500)).await;
+                let _ = this.update(cx, |this, cx| {
+                    if this.code_copied == Some(block) {
+                        this.code_copied = None;
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+        }))
+}
+
 /// Markdown blocks as they are read: writing that can be selected, headings by size, framed
 /// code with a copy button, tables as a grid, quotes behind a bar, check lists and rules.
 fn rich_view(
@@ -5737,21 +5768,7 @@ fn rich_view(
             }
             Block::Code { lang, body } => {
                 let rich = Rich { text: body.clone(), spans: md::code_spans(lang, body), links: Vec::new() };
-                let copied = body.clone();
-                let copy = action(("code-copy", key.1 * 1000 + bi))
-                    .size(px(22.))
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(6.))
-                    .opacity(0.55)
-                    .hover(|s| s.opacity(1.0).bg(theme::white(0.10)))
-                    .child(icon("copy", 13., theme::muted()))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(copied.clone()));
-                        this.say("Copied", cx);
-                    }));
+                let copy = code_copy(shell, ("code-copy", key.1 * 1000 + bi), (key.0, key.1, bi), body.clone(), cx);
                 let named = !lang.is_empty() && lang != "text";
                 div()
                     .relative()
@@ -5780,24 +5797,11 @@ fn rich_view(
                     })
                     .child(div().pl(px(12.)).pr(px(if named { 12. } else { 34. })).py(px(9.)).child(reader(part, &rich, cx)))
                     .when(!named, |d| {
-                        let copied = body.clone();
                         d.child(
-                            action(("code-copy-bare", key.1 * 1000 + bi))
+                            code_copy(shell, ("code-copy-bare", key.1 * 1000 + bi), (key.0, key.1, bi), body.clone(), cx)
                                 .absolute()
                                 .top(px(6.))
-                                .right(px(6.))
-                                .size(px(22.))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .rounded(px(6.))
-                                .opacity(0.55)
-                                .hover(|s| s.opacity(1.0).bg(theme::white(0.10)))
-                                .child(icon("copy", 13., theme::muted()))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(copied.clone()));
-                                    this.say("Copied", cx);
-                                })),
+                                .right(px(6.)),
                         )
                     })
             }

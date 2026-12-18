@@ -1056,6 +1056,7 @@ command tabs, and `picker=<dir>` opens the screenshot viewer on that folder's pi
 `shots=<a>;<b>` opens the viewer on those files, then `compare`, `change=<n>` (go to change n),
 `note` (a box drawn for a comment on a task's picture; `note=fork` on a fork's) and
 `send-note=<text>` (add the comment).
+`warn=<text>` and `say=<text>` in `COOP_GUI_TASKS` raise a failure or a success toast.
 `release=<tag>` or `release=unreleased` picks that release on the Tasks page, and `releases` opens
 the Release menu.
 

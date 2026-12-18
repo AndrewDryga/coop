@@ -1677,6 +1677,9 @@ fn main() {
                                 shell.open_lightbox(shots, n.parse().unwrap_or(0), cx);
                             }
                             // The viewer on the files named, then "compare" and "zoom=<times>" for a shot.
+                            // A toast: "warn=<text>" a failure, "say=<text>" a success.
+                            ("warn", text) => shell.warn(text.to_string(), cx),
+                            ("say", text) => shell.say(text.to_string(), cx),
                             // A box drawn on the open picture, waiting for its comment; "note=fork" as
                             // on a fork's pictures, where the comment goes to the review.
                             ("note", how) => {

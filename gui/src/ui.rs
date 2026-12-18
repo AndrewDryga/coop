@@ -921,6 +921,8 @@ pub struct Shell {
     /// whether its text was just copied.
     pub toast_held: bool,
     pub toast_copied: bool,
+    /// The code block whose copy button shows a check for a moment: message and block.
+    pub code_copied: Option<(usize, usize, usize)>,
     /// "Close anyway" was pressed once and waits for the press that confirms it.
     pub toast_confirm: bool,
     /// How far the task panel could scroll when it was last drawn, to stay at a conversation's end
@@ -1470,6 +1472,7 @@ impl Shell {
             question_used: Cell::new(0.0),
             toast_held: false,
             toast_copied: false,
+            code_copied: None,
             toast_confirm: false,
             thread_max: Cell::new(0.0),
             talk_top: RefCell::new(None),
@@ -2370,6 +2373,10 @@ impl Shell {
     }
 
     pub fn say(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
+        // A failure still on screen is not replaced by a success: the person has not read it yet.
+        if self.toast.as_ref().is_some_and(|t| t.failed && (self.toast_held || t.lasts().is_none_or(|secs| now() - t.at <= secs))) {
+            return;
+        }
         (self.toast_held, self.toast_copied, self.toast_confirm) = (false, false, false);
         self.toast =
             Some(Toast { text: text.into(), at: now(), failed: false, fix: None, open: None, report: None, output: String::new() });
@@ -2407,9 +2414,12 @@ impl Shell {
         // A failed first launch can report its fork before status lists it.
         // Keep the hint and resolve it against fresh status at render time.
         let fix = fix_for(output, dir);
+        let text = text.into();
+        // A toast goes away, so Diagnostics keeps every failure for later.
+        let reason = output.lines().rev().map(str::trim).find(|l| !l.is_empty()).unwrap_or_default();
+        crate::diagnostics::note(dir, "Failed", 0., &if reason.is_empty() { text.to_string() } else { format!("{text} · {reason}") });
         (self.toast_held, self.toast_copied, self.toast_confirm) = (false, false, false);
-        self.toast =
-            Some(Toast { text: text.into(), at: now(), failed: true, fix, open: None, report: None, output: toast_output(output) });
+        self.toast = Some(Toast { text, at: now(), failed: true, fix, open: None, report: None, output: toast_output(output) });
         cx.notify();
     }
 
@@ -13528,8 +13538,17 @@ impl Render for Shell {
                 let o = (age / 0.15).min(1.0) * fade;
                 let toast_left = if bare { 0. } else { RAIL };
                 let stays = toast.lasts().is_none();
+                // Never over a message box: above an open drawer or console, and under the
+                // drawer's header when it fills the window.
+                let drawer = (!bare && self.agent_open.as_ref().is_some_and(|p| self.project_threads.contains_key(p))) || self.console.is_some();
+                let most = f32::from(window.viewport_size().height) - 120.;
+                let place = div().absolute().map(|d| match (full, drawer) {
+                    (true, _) => d.top(px(52.)),
+                    (false, true) => d.bottom(px((16. + dock + self.dock_h).min(most))),
+                    (false, false) => d.bottom(px(16. + dock)),
+                });
                 d.child(
-                    div().absolute().bottom(px(16.) + px(dock)).left(px(toast_left)).right_0().px(px(theme::SPACE_24)).flex().justify_center().child(
+                    place.left(px(toast_left)).right_0().px(px(theme::SPACE_24)).flex().justify_center().child(
                         div()
                             .id("toast")
                             .occlude()
@@ -13618,14 +13637,7 @@ impl Render for Shell {
                                 };
                                 let copied = self.toast_copied;
                                 d.child(
-                                    action("toast-copy")
-                                        .size(px(22.))
-                                        .flex()
-                                        .flex_none()
-                                        .items_center()
-                                        .justify_center()
-                                        .rounded(px(6.))
-                                        .hover(|s| s.bg(theme::white(0.10)))
+                                    small_icon_button("toast-copy")
                                         .child(icon(
                                             if copied { "check" } else { "copy" },
                                             13.,
@@ -13641,12 +13653,15 @@ impl Render for Shell {
                                 )
                             })
                             .when(stays || toast.failed, |d| {
-                                d.child(action("toast-close").flex_none().child(icon("x", 14., theme::muted())).on_click(cx.listener(
-                                    |this, _, _, cx| {
-                                        this.toast = None;
-                                        cx.notify();
-                                    },
-                                )))
+                                d.child(
+                                    small_icon_button("toast-close")
+                                        .child(icon("x", 13., theme::muted()))
+                                        .tooltip(tip("Dismiss"))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.toast = None;
+                                            cx.notify();
+                                        })),
+                                )
                             }),
                     ),
                 )
@@ -13718,6 +13733,23 @@ mod toast_tests {
         assert!(kept.chars().all(|c| c == 'b'));
         assert_eq!(super::toast_output("  short\n"), "short");
     }
+
+    #[test]
+    fn a_toast_stays_long_enough_to_read_its_words() {
+        let toast = |text: &str, failed: bool| super::Toast {
+            text: text.to_string().into(),
+            at: 0.,
+            failed,
+            fix: None,
+            open: None,
+            report: None,
+            output: String::new(),
+        };
+        assert!(toast("Copied", false).lasts().is_some_and(|secs| (4.0..4.1).contains(&secs)));
+        let long = toast(&"word ".repeat(30), false).lasts().unwrap_or_default();
+        assert!(long > 5.7 && long < 5.9, "{long}");
+        assert!(toast("It failed", true).lasts().unwrap_or_default() >= 8.0);
+    }
 }
 
 /// The fork start a person asked for, kept while a question about it is open.
@@ -13761,14 +13793,16 @@ pub struct Fix {
 }
 
 impl Toast {
-    /// How long it shows, in seconds. One that offers a fix stays until it is closed.
+    /// How long it shows, in seconds: long enough to read its words. One that offers a fix
+    /// stays until it is closed.
     pub fn lasts(&self) -> Option<f64> {
+        let reading = 0.06 * self.text.split_whitespace().count() as f64;
         match (&self.fix, self.failed) {
             (Some(_), _) => None,
             // Long enough to reach its button.
-            (None, false) if self.open.is_some() => Some(7.0),
-            (None, true) => Some(8.0),
-            (None, false) => Some(2.6),
+            (None, false) if self.open.is_some() => Some(7.0 + reading),
+            (None, true) => Some(8.0 + reading),
+            (None, false) => Some(4.0 + reading),
         }
     }
 }

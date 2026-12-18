@@ -1460,6 +1460,21 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         boxes(cx).1 == 0
             && window.update(cx, |shell, _, _| shell.toast.as_ref().is_some_and(|t| t.text.contains("Stopped"))).unwrap_or(false),
     );
+    // A success waits behind a failure that is still on screen; with none, it shows.
+    let kept = window
+        .update(cx, |shell, _, cx| {
+            let was = shell.toast.take();
+            shell.warn("A", cx);
+            shell.say("B", cx);
+            let kept = shell.toast.as_ref().is_some_and(|t| t.text == "A");
+            shell.toast = None;
+            shell.say("B", cx);
+            let shown = shell.toast.as_ref().is_some_and(|t| t.text == "B");
+            shell.toast = was;
+            kept && shown
+        })
+        .unwrap_or(false);
+    check("a success does not replace a failure toast that is still on screen", kept);
     let _ = window.update(cx, |shell, _, cx| shell.services("atlas-api", "", ui::ServiceAction::Start, cx));
     send(cx, vec![]);
     let transcript = |cx: &mut gpui::AsyncApp| {
