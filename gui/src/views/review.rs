@@ -1202,14 +1202,70 @@ fn file_menu(shell: &Shell, files: &Arc<Vec<FileSpan>>, cx: &mut Context<Shell>)
 
 pub(crate) const REVIEW_PROMPT: &str = "Leave a comment for the agent";
 
+/// What the Review menu asks before Discard drops `comments` unsent comments and replies, and the
+/// note when there is one.
+pub(crate) fn discard_question(comments: usize, note: bool) -> String {
+    match (comments, note) {
+        (0, _) => "Delete the unsent note?".into(),
+        (1, false) => "Delete 1 unsent comment?".into(),
+        (1, true) => "Delete 1 unsent comment and the note?".into(),
+        (n, false) => format!("Delete {n} unsent comments?"),
+        (n, true) => format!("Delete {n} unsent comments and the note?"),
+    }
+}
+
+/// The toast after a confirmed discard.
+pub(crate) fn discarded(comments: usize, note: bool) -> String {
+    let what = if comments == 1 { "comment" } else { "comments" };
+    match (comments, note) {
+        (0, true) => "Deleted the unsent note".into(),
+        (n, true) => format!("Deleted {n} unsent {what} and the note"),
+        (n, false) => format!("Deleted {n} unsent {what}"),
+    }
+}
+
+/// The menu a review is sent from, on a fork or commit and on Uncommitted changes. Discard sits
+/// apart at the left and asks before `discard` drops the unsent `drops` (comments, note); `None`
+/// when there is nothing it may drop.
 pub(super) fn review_menu(
     input: &gpui::Entity<crate::input::TextInput>,
     count: String,
-    has_draft: bool,
+    drops: Option<(usize, bool)>,
+    asked: bool,
     discard: fn(&mut Shell, &mut Context<Shell>),
     actions: Div,
     cx: &mut Context<Shell>,
 ) -> Stateful<Div> {
+    let row = div().flex().items_center().gap(px(8.));
+    let row = if let Some((comments, note)) = drops.filter(|_| asked) {
+        row.child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_size(px(13.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(theme::text())
+                .clipped(discard_question(comments, note)),
+        )
+        .child(button("review-discard-cancel", "Cancel", false).on_click(cx.listener(|this, _, _, cx| {
+            this.discard_asked = false;
+            cx.notify();
+        })))
+        .child(danger_button("review-discard-go", "Delete").on_click(cx.listener(move |this, _, _, cx| {
+            this.discard_asked = false;
+            discard(this, cx);
+        })))
+    } else {
+        row.child(if drops.is_some() {
+            button("review-discard", "Discard", false)
+                .tooltip(tip("Delete all unsent comments in this review"))
+                .on_click(cx.listener(|this, _, _, cx| this.ask_discard_review(cx)))
+        } else {
+            idle_button("review-discard", "Discard", "No comments to discard")
+        })
+        .child(div().flex_1().min_w_0().text_size(px(12.)).font_features(theme::tnum()).text_color(theme::muted()).clipped(count))
+        .child(actions.flex().flex_none().items_center().gap(px(8.)))
+    };
     super::tasks::menu_card("menu-review", 560., cx)
         .top(relative(1.))
         .right_0()
@@ -1218,21 +1274,7 @@ pub(super) fn review_menu(
         .p(px(12.))
         .gap(px(10.))
         .child(input.clone())
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .child(div().flex_1().min_w_0().text_size(px(12.)).font_features(theme::tnum()).text_color(theme::muted()).clipped(count))
-                .child(if has_draft {
-                    button("review-discard", "Discard", false)
-                        .tooltip(tip("Discard all unsent comments in this review"))
-                        .on_click(cx.listener(move |this, _, _, cx| discard(this, cx)))
-                } else {
-                    idle_button("review-discard", "Discard", "No comments to discard")
-                })
-                .child(actions.flex().flex_none().items_center().gap(px(8.))),
-        )
+        .child(row)
 }
 
 /// The line above a diff: how many files are viewed, where the last review
@@ -1246,6 +1288,8 @@ fn review_bar(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
     let draft = open.then(|| shell.review_draft(w, note)).flatten();
     let pending = shell.open_comments().iter().filter(|c| c.unsent()).count();
     let count = pending + usize::from(!note.trim().is_empty());
+    // What Discard would drop: each unsent comment and reply, and the note.
+    let drops = (shell.open_comments().iter().map(Comment::unsent_parts).sum::<usize>(), !note.trim().is_empty());
     let sent = shell.landing.as_ref().and_then(|l| shell.review_sent.get(l)).cloned().filter(|_| count == 0);
     // What the review about to go out holds. It asks for changes only when a comment does.
     let (changes, asks, replies) = review_counts(shell.open_comments());
@@ -1518,7 +1562,7 @@ fn review_bar(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                 .when(open, |d| {
                     d.child(
                         gpui::deferred(
-                            review_menu(&shell.review_note, holds, count > 0 && !shell.sending, Shell::discard_review, div()
+                            review_menu(&shell.review_note, holds, (count > 0 && !shell.sending).then_some(drops), shell.discard_asked, Shell::discard_review, div()
                                 .when(draft.is_some(), |d| d.child(button("review-copy", "Copy", false).on_click(cx.listener(|this, _, _, cx| this.copy_review(cx)))))
                                 // A commit that closed a task: its comments reopen that task, or make a new one.
                                 .when(draft.is_some() && closed_task && !fork, |d| {
@@ -5520,6 +5564,23 @@ mod layout_tests {
             question: false,
             suggested: false,
         }
+    }
+
+    #[test]
+    fn discard_asks_with_what_it_drops_and_counts_only_the_unsent() {
+        let reply = |mine, sent| Reply { mine, kind: ReplyKind::Said, text: "ok".into(), commit: String::new(), sent };
+        let unsent = comment(1);
+        let sent = Comment { sent: Some("abc".into()), replies: vec![reply(true, false), reply(true, true), reply(false, true)], ..comment(2) };
+        let suggested = Comment { suggested: true, ..comment(3) };
+        let dropped: usize = [unsent, sent, suggested].iter().map(Comment::unsent_parts).sum();
+        assert_eq!(dropped, 2, "the unsent comment and the person's unsent reply");
+
+        assert_eq!(discard_question(1, false), "Delete 1 unsent comment?");
+        assert_eq!(discard_question(3, true), "Delete 3 unsent comments and the note?");
+        assert_eq!(discard_question(0, true), "Delete the unsent note?");
+        assert_eq!(discarded(3, false), "Deleted 3 unsent comments");
+        assert_eq!(discarded(1, true), "Deleted 1 unsent comment and the note");
+        assert_eq!(discarded(0, true), "Deleted the unsent note");
     }
 
     #[test]

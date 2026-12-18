@@ -2013,6 +2013,12 @@ impl Comment {
         !self.suggested && ((self.sent.is_none() && !self.noted) || self.replies.iter().any(|r| r.mine && !r.sent))
     }
 
+    /// What discarding the review drops from this thread: the comment itself while it is unsent,
+    /// and each of the person's replies not yet sent.
+    pub fn unsent_parts(&self) -> usize {
+        usize::from(self.sent.is_none() && !self.noted && !self.suggested) + self.replies.iter().filter(|r| r.mine && !r.sent).count()
+    }
+
     /// The thread still asks something of the person or the agent.
     pub fn open(&self) -> bool {
         matches!(self.state(), ThreadState::Waiting | ThreadState::Disagrees | ThreadState::Asks | ThreadState::Replying)

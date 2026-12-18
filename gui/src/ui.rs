@@ -913,6 +913,8 @@ pub struct Shell {
     pub talk_top: RefCell<Option<(String, f32)>>,
     /// When "Delete" was pressed once for a task: a second press within a few seconds deletes it.
     pub delete_armed: Option<(String, std::time::Instant)>,
+    /// Discard was pressed in the open Review menu: it asks before the unsent comments go.
+    pub discard_asked: bool,
     /// The runs of agent steps shown in full: the conversation and where the run starts in it.
     pub steps_open: RefCell<std::collections::HashSet<(usize, usize)>>,
     /// The tasks whose idle conversation `forget_threads` let go: their cards still say they have one.
@@ -1453,6 +1455,7 @@ impl Shell {
             thread_max: Cell::new(0.0),
             talk_top: RefCell::new(None),
             delete_armed: None,
+            discard_asked: false,
             steps_open: RefCell::new(std::collections::HashSet::new()),
             talks_let_go: Default::default(),
             talk_rows: RefCell::default(),
@@ -9372,25 +9375,28 @@ impl Shell {
         }
     }
 
+    /// The first press on Discard in a Review menu: the menu asks before anything is dropped.
+    pub fn ask_discard_review(&mut self, cx: &mut Context<Self>) {
+        self.discard_asked = true;
+        cx.notify();
+    }
+
     /// Drops the review being written: its note and every comment on a line not yet sent.
+    /// The Review menu asks first (`views::review::discard_question`).
     pub fn discard_review(&mut self, cx: &mut Context<Self>) {
         let note = !self.review_note.read(cx).content.trim().is_empty();
         self.review_note.update(cx, |i, cx| i.set_text("", cx));
-        let mut dropped = usize::from(note);
+        let dropped = self.open_comments().iter().map(Comment::unsent_parts).sum();
         if let Some(landing) = self.landing.clone()
             && let Some(comments) = self.comments.get_mut(&landing).map(Arc::make_mut)
         {
-            let before = comments.len();
             comments.retain(|c| c.sent.is_some() || c.noted || c.suggested);
-            dropped += before - comments.len();
             for c in comments.iter_mut() {
-                let had = c.replies.len();
                 c.replies.retain(|r| !r.mine || r.sent);
-                dropped += had - c.replies.len();
             }
         }
-        self.run_menu = None;
-        self.say(format!("Discarded {dropped} {}", if dropped == 1 { "comment" } else { "comments" }), cx);
+        self.shut_run_menu(cx);
+        self.say(views::review::discarded(dropped, note), cx);
     }
 
     pub fn copy_review(&mut self, cx: &mut Context<Self>) {
@@ -12130,6 +12136,7 @@ impl Shell {
         self.run_menu = if self.run_menu == Some(menu) || just_shut { None } else { Some(menu) };
         // A first press on Delete does not outlive the menu it was made in.
         self.delete_armed = None;
+        self.discard_asked = false;
         if menu == "agent" {
             self.run_presets =
                 if self.mode == Mode::Demo { vec!["frontier".into()] } else { self.preset_cache.get(dir).cloned().unwrap_or_default() };
@@ -12187,6 +12194,7 @@ impl Shell {
     pub fn shut_run_menu(&mut self, cx: &mut Context<Self>) {
         if let Some(menu) = self.run_menu.take() {
             self.delete_armed = None;
+            self.discard_asked = false;
             self.run_menu_shut = (menu, now());
         }
         cx.notify();

@@ -595,7 +595,8 @@ If a file has changed, the comment arrows still reach its original
 excerpt under **Earlier diff**. Open **Review** to add a final note.
 **Send to Super Agent** sends one message to the project conversation.
 Closing the menu keeps the draft. In both kinds of review, **Discard**
-clears the unsent code comments and final note for that review.
+asks how many unsent comments, and whether the final note, it will delete,
+then **Delete** clears them for that review and says how many went.
 Commit messages and chat drafts stay intact.
 
 Command-click or Control-click filenames to highlight individual files.

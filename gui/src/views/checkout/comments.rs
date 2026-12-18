@@ -219,6 +219,14 @@ fn send(shell: &mut Shell, cx: &mut Context<Shell>) {
     }
 }
 
+/// Discard, confirmed in the Review menu: drops the unsent comments and the note, and says so.
+fn discard_review(shell: &mut Shell, cx: &mut Context<Shell>) {
+    let Some(c) = shell.checkout.as_ref().map(|r| &r.comments) else { return };
+    let (comments, note) = (c.saved.len(), !c.summary.read(cx).content.trim().is_empty());
+    clear_review(shell, cx);
+    shell.say(review::discarded(comments, note), cx);
+}
+
 fn clear_review(shell: &mut Shell, cx: &mut Context<Shell>) {
     if let Some(r) = &mut shell.checkout {
         r.comments.cancel(cx);
@@ -494,9 +502,10 @@ fn adjacent(order: &[usize], cursor: Option<usize>, back: bool) -> Option<usize>
     }
 }
 
-fn review_menu(r: &Review, cx: &mut Context<Shell>) -> gpui::Stateful<Div> {
+fn review_menu(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> gpui::Stateful<Div> {
     let c = &r.comments;
-    let can_send = !c.saved.is_empty() || !c.summary.read(cx).content.trim().is_empty();
+    let note = !c.summary.read(cx).content.trim().is_empty();
+    let can_send = !c.saved.is_empty() || note;
     let count = match c.saved.len() {
         1 => "1 code comment".to_owned(),
         n => format!("{n} code comments"),
@@ -506,7 +515,8 @@ fn review_menu(r: &Review, cx: &mut Context<Shell>) -> gpui::Stateful<Div> {
     } else {
         idle_button("review-send", "Send to Super Agent", "Write a comment first.")
     };
-    review::review_menu(&c.summary, count, can_send, clear_review, div().child(send), cx)
+    let asked = shell.discard_asked;
+    review::review_menu(&c.summary, count, can_send.then_some((c.saved.len(), note)), asked, discard_review, div().child(send), cx)
 }
 
 pub(super) fn toolbar(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div {
@@ -592,7 +602,7 @@ pub(super) fn toolbar(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div
                 .flex_none()
                 .ml(px(4.))
                 .child(review::review_button(open, count).on_click(cx.listener(|this, _, window, cx| open_review(this, window, cx))))
-                .when(open, |d| d.child(gpui::deferred(review_menu(r, cx)).with_priority(2))),
+                .when(open, |d| d.child(gpui::deferred(review_menu(shell, r, cx)).with_priority(2))),
         );
     }
     let detached = c.active.as_ref().filter(|q| q.row(r).is_none());

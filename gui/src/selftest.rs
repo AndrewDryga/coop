@@ -2017,6 +2017,17 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         })
         .unwrap_or(false);
     check("after the last file the shortcut unfolds the unsent comment without sending it", found);
+    // One press on Discard in the Review menu only asks: the comment stays on its line.
+    let kept = window
+        .update(cx, |s, _, cx| {
+            s.run_menu = Some("review");
+            s.ask_discard_review(cx);
+            let kept = s.discard_asked && s.open_comments().iter().any(|c| c.code.contains("maxAttempts") && c.row.is_some() && c.unsent());
+            s.shut_run_menu(cx);
+            kept && !s.discard_asked
+        })
+        .unwrap_or(false);
+    check("one press on Discard asks first and keeps the unsent comment on its line", kept);
     let _ = window.update(cx, |shell, _, cx| shell.send_review(cx));
     send(cx, Vec::new());
     let fork = |cx: &mut gpui::AsyncApp| {
