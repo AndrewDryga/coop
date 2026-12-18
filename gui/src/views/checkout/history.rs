@@ -104,7 +104,7 @@ pub(super) fn link(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Option
             .text_size(px(theme::TEXT_SM))
             .font_weight(FontWeight::MEDIUM)
             .when(!r.snapshot.files.is_empty(), |d| d.border_t_1().border_color(theme::rule()))
-            .hover(|s| s.text_color(theme::text()).bg(theme::white(0.035)))
+            .hover(|s| s.text_color(theme::text()).bg(theme::wash_hover()))
             .child(icon("undo", theme::ICON_SM, color))
             .child(super::DISCARDED)
             .tooltip(tip(super::RECOVERY_HINT))
@@ -329,7 +329,7 @@ fn row(shell: &Shell, mut i: usize, cx: &mut Context<Shell>) -> AnyElement {
         .gap(px(theme::SPACE_12))
         .border_b_1()
         .border_color(theme::rule())
-        .when(expanded, |d| d.bg(theme::white(0.035)))
+        .when(expanded, |d| d.bg(theme::wash_selected()))
         .child(
             action(("discard", i))
                 .h_full()
@@ -339,7 +339,7 @@ fn row(shell: &Shell, mut i: usize, cx: &mut Context<Shell>) -> AnyElement {
                 .flex()
                 .items_center()
                 .gap(px(theme::SPACE_8))
-                .hover(|s| s.bg(theme::white(0.025)))
+                .hover(|s| s.bg(theme::wash_hover()))
                 .child(icon(if expanded { "chevron-down" } else { "right" }, theme::ICON_SM, theme::muted()))
                 .child(
                     div()
@@ -392,7 +392,7 @@ fn detail(open: &Expanded, i: usize, cx: &mut Context<Shell>) -> AnyElement {
             .gap(px(theme::SPACE_8))
             .child(icon(if selected { "chevron-down" } else { "right" }, theme::ICON_SM, theme::muted()))
             .child(div().flex_1().min_w_0().text_size(px(theme::TEXT_SM)).font_family(MONO).clipped(open.paths[file].clone()))
-            .hover(|s| s.bg(theme::white(0.035)))
+            .hover(|s| s.bg(theme::wash_hover()))
             .on_click(cx.listener(move |shell, _, _, cx| shell.inspect_discard(file, cx)))
             .into_any_element();
     }
