@@ -1904,6 +1904,11 @@ fn main() {
                                 shell.approve = Some(approve::Session::simulated(project, Some(doc)));
                             }
                             ("new", _) => shell.start_task(window, cx),
+                            // "opening=<title>": the panel of a task just made, before it is listed.
+                            ("opening", title) => {
+                                shell.open_when_listed = Some(("atlas-api".into(), "not-listed-yet".into(), 0.0));
+                                shell.opening_title = title.to_string();
+                            }
                             ("open", title) => shell.open_task_titled(title, cx),
                             // A blocked task's one text box switched to writing to its agent.
                             ("ask-agent", _) => shell.ask_agent_instead(true, window, cx),

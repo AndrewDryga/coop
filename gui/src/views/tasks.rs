@@ -916,51 +916,31 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
         .border_l_1()
         .border_color(theme::rule())
         .child(
-            div()
-                .flex_none()
-                .px(px(20.))
-                .pt(px(18.))
-                .pb(px(4.))
-                .border_b_1()
-                .border_color(theme::rule())
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .child(status(
-                            // The board shows a task under investigation in Todo, where its
-                            // card can be found. It is filed in the backlog, and this says both.
-                            match (t.more.backlog, shell.investigating(&project.name, t)) {
-                                (true, Some(Investigating::Waits)) => "Backlog · waiting to be investigated",
-                                (true, Some(Investigating::Runs)) => "Backlog · an agent is describing it",
-                                (true, Some(Investigating::NeedsYou)) => "Backlog · the investigation stopped",
-                                (true, None) => "Backlog",
-                                (false, _) => t.state.label(),
-                            },
-                            if t.more.backlog { theme::cyan() } else { color },
-                        ))
-                        .child(dot_sep())
-                        .child(div().text_size(px(12.5)).text_color(theme::muted()).child(project.name.clone()))
-                        .child(div().flex_1())
-                        .child(icon_button("close-task", "x", "Close task").on_click(cx.listener(|this, _, _, cx| this.close_task(cx)))),
-                )
-                .when(t.more.backlog && shell.investigating(&project.name, t).is_some(), |d| {
-                    let says = "No loop takes this task while it is in the backlog. \
-                                Move to todo sends it to the loop as it is described now.";
-                    d.child(div().mt(px(6.)).text_size(px(12.)).line_height(px(17.)).text_color(theme::muted()).child(says))
-                })
-                .child(
-                    div()
-                        .mt(px(10.))
-                        .font_family(theme::DISPLAY)
-                        .text_size(px(19.))
-                        .line_height(px(25.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme::text())
-                        .child(t.title.clone()),
-                )
-                .child(detail_extras(shell, w, project, t, cx)),
+            side_panel_head(
+                Some((
+                    // The board shows a task under investigation in Todo, where its
+                    // card can be found. It is filed in the backlog, and this says both.
+                    match (t.more.backlog, shell.investigating(&project.name, t)) {
+                        (true, Some(Investigating::Waits)) => "Backlog · waiting to be investigated",
+                        (true, Some(Investigating::Runs)) => "Backlog · an agent is describing it",
+                        (true, Some(Investigating::NeedsYou)) => "Backlog · the investigation stopped",
+                        (true, None) => "Backlog",
+                        (false, _) => t.state.label(),
+                    },
+                    if t.more.backlog { theme::cyan() } else { color },
+                )),
+                Some(div().child(project.name.clone())),
+                t.title.clone(),
+                icon_button("close-task", "x", "Close task").on_click(cx.listener(|this, _, _, cx| this.close_task(cx))),
+            )
+            // The facts under the title end the head: with none, it ends as the opening panel's does.
+            .pb(px(theme::SPACE_4))
+            .when(t.more.backlog && shell.investigating(&project.name, t).is_some(), |d| {
+                let says = "No loop takes this task while it is in the backlog. \
+                            Move to todo sends it to the loop as it is described now.";
+                d.child(div().mt(px(6.)).text_size(px(12.)).line_height(px(17.)).text_color(theme::muted()).child(says))
+            })
+            .child(detail_extras(shell, w, project, t, cx)),
         )
         .child({
             let blocked = !decision_text.trim().is_empty() && t.state == TaskState::Blocked;
@@ -3279,14 +3259,14 @@ pub fn open_detail(shell: &Shell, w: &World, window: &mut Window, cx: &mut Conte
         (Some((p, t)), _) => Some(detail(shell, w, p, t, window, cx)),
         // Between the form closing and the new task opening: the panel stays, with the task's
         // head, so the board beside it does not widen and narrow again.
-        (None, Some((project, _, _))) => Some(opening_panel(project, &shell.opening_title, shell.create_backlog_last)),
+        (None, Some((project, _, _))) => Some(opening_panel(project, &shell.opening_title, shell.create_backlog_last, cx)),
         (None, None) => None,
     }
 }
 
 /// The panel of a task that was just made and is not listed yet: its state, project and title,
 /// as the task's own panel will show them a moment later.
-fn opening_panel(project: &str, title: &str, backlog: bool) -> Div {
+fn opening_panel(project: &str, title: &str, backlog: bool, cx: &mut Context<Shell>) -> Div {
     div()
         .w(px(PANEL_WIDTH))
         .flex_none()
@@ -3297,15 +3277,17 @@ fn opening_panel(project: &str, title: &str, backlog: bool) -> Div {
         .border_l_1()
         .border_color(theme::rule())
         .child(
-            div()
-                .flex_none()
-                .px(px(20.))
-                .pt(px(18.))
-                .pb(px(14.))
-                .border_b_1()
-                .border_color(theme::rule())
-                .child(div().h(px(26.)).flex().items_center().gap(px(8.)).child(status(if backlog { "Backlog" } else { "Todo" }, if backlog { theme::cyan() } else { theme::body() })).child(dot_sep()).child(div().text_size(px(12.5)).text_color(theme::muted()).child(project.to_string())))
-                .child(div().mt(px(10.)).font_family(theme::DISPLAY).text_size(px(19.)).line_height(px(25.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(title.to_string())),
+            side_panel_head(
+                Some(if backlog { ("Backlog", theme::cyan()) } else { ("Todo", theme::body()) }),
+                Some(div().child(project.to_string())),
+                title.to_string(),
+                icon_button("close-task", "x", "Close task").on_click(cx.listener(|this, _, _, cx| {
+                    this.open_when_listed = None;
+                    this.close_task(cx)
+                })),
+            )
+            .pb(px(theme::SPACE_4))
+            .child(div().mt(px(theme::SPACE_12))),
         )
 }
 
@@ -3628,24 +3610,13 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
         .bg(theme::rail())
         .border_l_1()
         .border_color(theme::rule())
-        .child(
-            div()
-                .flex_none()
-                .h(px(56.))
-                .px(px(20.))
-                .flex()
-                .items_center()
-                .gap(px(10.))
-                .border_b_1()
-                .border_color(theme::rule())
-                .child(div().flex_1().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::muted()).child("New task"))
-                .child(kind)
-                .child(
-                    icon_button("create-close", "x", "Close. The draft stays on the board.")
-                        .size(px(26.))
-                        .on_click(cx.listener(|this, _, _, cx| this.hide_create(cx))),
-                ),
-        )
+        .child(side_panel_head(
+            None,
+            // Where the new task goes stands where an open task's state does.
+            Some(kind),
+            "New task",
+            icon_button("create-close", "x", "Close. The draft stays on the board.").on_click(cx.listener(|this, _, _, cx| this.hide_create(cx))),
+        ))
         .child(
             div()
                 .id("create-body")
@@ -4412,7 +4383,7 @@ fn detail_extras(shell: &Shell, w: &World, p: &Project, t: &Task, cx: &mut Conte
     let working = t.worker.is_some() || run.is_some();
     let stuck = t.stuck(working);
     div()
-        .mt(px(14.))
+        .mt(px(theme::SPACE_12))
         .flex()
         .flex_col()
         .gap(px(10.))
@@ -5120,53 +5091,23 @@ fn picked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
         .border_l_1()
         .border_color(theme::rule())
         .child(
-            div()
-                .flex_none()
-                .px(px(20.))
-                .pt(px(18.))
-                .pb(px(16.))
-                .border_b_1()
-                .border_color(theme::rule())
-                .child(
+            side_panel_head(
+                None,
+                None,
+                format!("{} tasks", tasks.len()),
+                icon_button("clear-picked", "x", "Clear the selection").on_click(cx.listener(|this, _, _, cx| this.clear_picked(cx))),
+            )
+            .when(total > 0, |d| {
+                d.child(
                     div()
+                        .mt(px(12.))
                         .flex()
                         .items_center()
-                        .gap(px(8.))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .font_family(theme::DISPLAY)
-                                .text_size(px(19.))
-                                .line_height(px(28.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(theme::text())
-                                .child(format!("{} tasks", tasks.len())),
-                        )
-                        .child(
-                            action("clear-picked")
-                                .size(px(28.))
-                                .flex_none()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .rounded(px(8.))
-                                .hover(|s| s.bg(theme::white(0.08)))
-                                .on_click(cx.listener(|this, _, _, cx| this.clear_picked(cx)))
-                                .child(icon("x", 15., theme::muted())),
-                        ),
+                        .gap(px(10.))
+                        .child(meter(done as f32 / total as f32, theme::white(0.5)).flex_1())
+                        .child(num(format!("{done} of {total} subtasks")).text_size(px(12.)).text_color(theme::muted())),
                 )
-                .when(total > 0, |d| {
-                    d.child(
-                        div()
-                            .mt(px(12.))
-                            .flex()
-                            .items_center()
-                            .gap(px(10.))
-                            .child(meter(done as f32 / total as f32, theme::white(0.5)).flex_1())
-                            .child(num(format!("{done} of {total} subtasks")).text_size(px(12.)).text_color(theme::muted())),
-                    )
-                }),
+            }),
         )
         .child(
             div()

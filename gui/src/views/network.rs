@@ -1427,38 +1427,20 @@ fn review_frame(
         .border_l_1()
         .border_color(theme::rule())
         .occlude()
-        .child(
-            div()
-                .flex_none()
-                .px(px(20.))
-                .pt(px(18.))
-                .pb(px(16.))
-                .border_b_1()
-                .border_color(theme::rule())
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .child(status(label, color))
-                        .child(dot_sep())
-                        .child(div().text_size(px(12.5)).text_color(theme::muted()).child(name))
-                        // A worktree's request is its own, apart from its repository's.
-                        .when_some(also, |d, also| d.child(dot_sep()).child(also))
-                        .child(div().flex_1())
-                        .child(close),
-                )
-                .child(
-                    div()
-                        .mt(px(10.))
-                        .font_family(DISPLAY)
-                        .text_size(px(19.))
-                        .line_height(px(25.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme::text())
-                        .child(headline),
-                ),
-        )
+        .child(side_panel_head(
+            Some((label, color)),
+            Some(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(theme::SPACE_8))
+                    .child(name)
+                    // A worktree's request is its own, apart from its repository's.
+                    .when_some(also, |d, also| d.child(dot_sep()).child(also)),
+            ),
+            headline,
+            close,
+        ))
         .child(body)
         .child(foot)
 }
@@ -2055,39 +2037,13 @@ pub fn blocked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
             .border_l_1()
             .border_color(theme::rule())
             .occlude()
-            .child(
-                div()
-                    .flex_none()
-                    .px(px(20.))
-                    .pt(px(18.))
-                    .pb(px(16.))
-                    .border_b_1()
-                    .border_color(theme::rule())
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .child(status("Blocked", theme::warning()))
-                            .child(dot_sep())
-                            .child(div().text_size(px(12.5)).text_color(theme::muted()).child(project.clone()))
-                            .child(div().flex_1())
-                            .child(
-                                icon_button("close-blocked", "x", "Close blocked host")
-                                    .on_click(cx.listener(|this, _, _, cx| this.close_blocked(cx))),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .mt(px(10.))
-                            .font_family(MONO)
-                            .text_size(px(17.))
-                            .line_height(px(24.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(theme::text())
-                            .child(host),
-                    ),
-            )
+            .child(side_panel_head(
+                // Red, as the map and the tables show a blocked host.
+                Some(("Blocked", theme::danger())),
+                Some(div().child(project.clone())),
+                div().font_family(MONO).child(host),
+                icon_button("close-blocked", "x", "Close blocked host").on_click(cx.listener(|this, _, _, cx| this.close_blocked(cx))),
+            ))
             .child(body.scrolled(&shell.scroll("blocked-body")))
             .when(info.as_ref().is_some_and(|b| b.fix.is_some()), |d| d.child(foot)),
     )
@@ -2222,52 +2178,13 @@ pub fn record_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option
             )
             .when_some(e.bytes, |d, b| d.child(num(fmt_bytes(b as f64)).text_size(px(12.)).text_color(theme::body())))
     });
-    let head = div()
-        .h(px(72.))
-        .flex_none()
-        .px(px(20.))
-        .flex()
-        .items_center()
-        .gap(px(12.))
-        .child(div().size(px(36.)).flex_none().flex().items_center().justify_center().rounded(px(9.)).bg(theme::white(0.06)).child(icon(
-            "network",
-            18.,
-            theme::text(),
-        )))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .gap(px(1.))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .child(
-                            div()
-                                .font_family(DISPLAY)
-                                .text_size(px(16.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(theme::text())
-                                .clipped(project.clone()),
-                        )
-                        .child(short_id(&id, 8).text_color(theme::muted())),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .text_size(px(12.5))
-                        .child(status(if live { "Live" } else { "Ended" }, if live { theme::success() } else { theme::muted() }))
-                        .when_some(run, |d, r| d.child(num(format!("started {}", fmt_ago(r.started))).text_color(theme::muted()))),
-                ),
-        )
-        .child(icon_button("record-close", "x", "Close network record").on_click(cx.listener(|this, _, _, cx| this.close_record(cx))));
-    let drawer = div().size_full().flex().flex_col().bg(theme::rail()).border_l_1().border_color(theme::rule()).occlude().child(head);
+    let head = side_panel_head(
+        Some(if live { ("Live", theme::success()) } else { ("Ended", theme::muted()) }),
+        run.map(|r| num(format!("started {}", fmt_ago(r.started)))),
+        div().flex().items_center().gap(px(theme::SPACE_8)).child(div().min_w_0().clipped(project.clone())).child(short_id(&id, 8).font_weight(FontWeight::NORMAL).text_color(theme::muted())),
+        icon_button("record-close", "x", "Close network record").on_click(cx.listener(|this, _, _, cx| this.close_record(cx))),
+    );
+    let drawer = div().size_full().flex().flex_col().bg(theme::rail()).border_l_1().border_color(theme::rule()).occlude().child(head.mb(px(theme::SPACE_16)));
     if let Some((signed, refused)) = run.and_then(|r| r.ssh_only) {
         return Some(
             drawer.child(

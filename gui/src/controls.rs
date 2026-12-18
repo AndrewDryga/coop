@@ -241,6 +241,47 @@ pub fn side_panel(id: &'static str) -> Stateful<Div> {
 
 pub const PANEL_WIDTH: f32 = 468.;
 
+/// The head of every side panel: an optional status (its word and dot) and what the panel is
+/// about, the close button at one place, and the title in the panel-title size. Lines that
+/// belong under the title are added with `.child`. A host name in a title sets `MONO` itself.
+pub fn side_panel_head(
+    status: Option<(&'static str, gpui::Hsla)>,
+    context: Option<Div>,
+    title: impl IntoElement,
+    close: Stateful<Div>,
+) -> Div {
+    let both = status.is_some() && context.is_some();
+    div()
+        .flex_none()
+        .px(px(theme::SPACE_20))
+        .pt(px(theme::SPACE_16))
+        .pb(px(theme::SPACE_16))
+        .border_b_1()
+        .border_color(theme::rule())
+        .child(
+            div()
+                .h(px(theme::HEIGHT_REGULAR))
+                .flex()
+                .items_center()
+                .gap(px(theme::SPACE_8))
+                .when_some(status, |d, (word, color)| d.child(crate::ui::status(word, color)))
+                .when(both, |d| d.child(crate::ui::dot_sep()))
+                .when_some(context, |d, context| d.child(context.min_w_0().text_size(px(theme::TEXT_BASE)).text_color(theme::muted())))
+                .child(div().flex_1())
+                .child(close),
+        )
+        .child(
+            div()
+                .mt(px(theme::SPACE_8))
+                .font_family(theme::DISPLAY)
+                .text_size(px(theme::TEXT_XL))
+                .line_height(px(24.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(theme::text())
+                .child(title),
+        )
+}
+
 /// A choice between a few views: its parts sit in one frame with a line between them.
 pub fn segmented(parts: impl IntoIterator<Item = Stateful<Div>, IntoIter: ExactSizeIterator>) -> Div {
     let parts = parts.into_iter();
