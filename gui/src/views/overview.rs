@@ -34,8 +34,8 @@ pub fn facts(ix: usize, r: &Run) -> Div {
     let about_step = match (at, r.kind) {
         (0, RunKind::Editor) => format!("Editor session, {}", r.step),
         (0, _) if r.step.is_empty() => r.kind.label().to_string(),
-        (0, _) => format!("{} · {}", r.kind.label(), r.step),
-        _ => format!("{} · step {at} of 3, {}: {meaning}", r.kind.label(), r.step),
+        (0, _) => format!("{} · {}", r.kind.label(), step_word(&r.step)),
+        _ => format!("{} · step {at} of 3, {}: {meaning}", r.kind.label(), step_word(&r.step)),
     };
     let busy = r.peers.iter().filter(|p| p.busy).count();
     let (who, about) = run_who(r);
@@ -45,7 +45,7 @@ pub fn facts(ix: usize, r: &Run) -> Div {
             section(("step", ix), true, if at > 1 { Some(color) } else { None })
                 .tooltip(tip(about_step))
                 .child(icon(kind_icon, 12., if at > 1 { color } else { theme::muted() }))
-                // Three pips: work, gate, review. The lit ones are done or under way.
+                // Three pips: working, checking, reviewing. The lit ones are done or under way.
                 .when(at > 0, |d| {
                     d.child(div().flex().items_center().gap(px(2.)).children(
                         (1..=3).map(|i| div().w(px(4.)).h(px(4.)).rounded(px(1.)).bg(if i <= at { color } else { theme::white(0.18) })),
@@ -57,7 +57,7 @@ pub fn facts(ix: usize, r: &Run) -> Div {
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(if at > 1 { color } else { theme::text() })
                             .whitespace_nowrap()
-                            .child(r.step.clone()),
+                            .child(step_word(&r.step)),
                     )
                 }),
         )
@@ -332,7 +332,7 @@ pub fn throughput(shell: &Shell, w: &World, window: &Window, t: &Throughput, hei
                     .child(status("Blocked", theme::danger()))
                     .child(num(crate::model::clock(events[0].at)).text_size(px(12.)).text_color(theme::muted()))
                     .when(events.len() > 1, |d| {
-                        d.child(num(format!("{} attempts", events.len())).text_size(px(12.)).text_color(theme::muted()))
+                        d.child(num(format!("{} tries", events.len())).text_size(px(12.)).text_color(theme::muted()))
                     }),
             )
             .children(hosts.iter().take(4).map(|(e, n)| {
@@ -427,7 +427,7 @@ pub fn legend(t: &Throughput) -> Div {
                 .items_center()
                 .gap(px(6.))
                 .child(div().size(px(6.)).rounded(px(3.)).bg(theme::danger()))
-                .child(div().text_size(px(12.5)).text_color(theme::body()).child("blocked attempt")),
+                .child(div().text_size(px(12.5)).text_color(theme::body()).child("blocked try")),
         )
         .child(item("down", theme::cyan(), format!("{} received", fmt_rate(rx as f64))))
         .child(item("up", theme::amber(), format!("{} sent", fmt_rate(tx as f64))))
@@ -726,7 +726,7 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
     // What may need the person first: approvals that hold work back, then the sites that were
     // refused. The traffic chart is the panel's small picture under them.
     let asks = super::network::pending_access(w, scope).count();
-    let blocked_sites = if counts.has_blocks { format!("{} sites · {} attempts", counts.hosts, counts.attempts) } else { "None".into() };
+    let blocked_sites = if counts.has_blocks { format!("{} sites · {} tries", counts.hosts, counts.attempts) } else { "None".into() };
     let network = panel()
         .flex_1()
         .min_w_0()

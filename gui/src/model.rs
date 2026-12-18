@@ -1694,6 +1694,17 @@ pub fn update_to(into: &str) -> String {
     format!("Update to the latest {into}")
 }
 
+/// A run's step as every page names it: coop's "work", "gate" and "review" read as what happens.
+/// Any other step (an editor's turn, a failure) is shown as coop says it.
+pub fn step_word(step: &str) -> String {
+    match step {
+        "work" => "working".into(),
+        "gate" => "checking".into(),
+        "review" => "reviewing".into(),
+        other => other.into(),
+    }
+}
+
 /// The project setting that lets a box reach the project's own services: the Network panel's
 /// checkbox and the sentence that points to it say these words.
 pub const PROJECT_SERVICES: &str = "Let agents use this project's databases and services";

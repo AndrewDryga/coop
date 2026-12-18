@@ -592,7 +592,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
         let mut blocked = blocked;
         let since = |t: &Task| waits(t, now).1.map_or(now, |w| w.0);
         blocked.sort_by(|a, b| since(a.t).total_cmp(&since(b.t)));
-        for (name, mut items, more) in [("Queue", queued, 0), ("Blocked", blocked, 0), ("Done", done, more)] {
+        for (name, mut items, more) in [("Todo", queued, 0), ("Blocked", blocked, 0), ("Done", done, more)] {
             items.retain(shown);
             if !items.is_empty() {
                 let active = items.iter().filter(|i| i.t.more.not_before.is_none()).count();
@@ -1117,7 +1117,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                                 .filter(|a| !a.is_empty())
                                 .or_else(|| t.worker.as_ref().map(|who| who.split(" · ").next().unwrap_or("").to_string()))
                                 .unwrap_or_default();
-                            let stage = run.map(|r| r.step.clone()).filter(|s| !s.is_empty());
+                            let stage = run.map(|r| step_word(&r.step)).filter(|s| !s.is_empty());
                             let since = run.and_then(|r| r.started).map(|at| fmt_dur(elapsed(at)));
                             // "Claude · work", as every running line says it.
                             let who = run.map(|r| super::overview::run_who(r).0).filter(|w| !w.is_empty());

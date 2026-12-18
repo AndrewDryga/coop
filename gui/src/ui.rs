@@ -7159,7 +7159,7 @@ impl Shell {
         }
         // The queue, with the button that starts it when no loop runs.
         let name_q = project.to_string();
-        col = col.child(title("Queue")).child(
+        col = col.child(title("Todo")).child(
             div()
                 .px(px(16.))
                 .flex()
@@ -13598,7 +13598,7 @@ impl Shell {
                         // Straight to the conversation this window has with that agent.
                         .children(before)
                         .when(!r.step.is_empty(), |d| {
-                            d.child(div().flex_none().text_size(px(12.)).text_color(theme::muted()).child(r.step.clone()))
+                            d.child(div().flex_none().text_size(px(12.)).text_color(theme::muted()).child(step_word(&r.step)))
                         })
                         .child(rail_slot().children(last))
                         .into_any_element(),

@@ -687,7 +687,7 @@ fn sections(
                         })
                         .child(div().px(px(20.)).pb(px(bottom)).child(body))
                 }))
-                .when(n == 0, |d| d.child(empty_state("file", "No task.md here", "")))
+                .when(n == 0, |d| d.child(empty_state("file", "No task description here", "")))
                 .scrolled(&scroll),
         )
         // A scroll set while drawing (following the conversation) lands after this was worked
@@ -2102,7 +2102,7 @@ fn card(
                                 .rounded(px(5.))
                                 .bg(theme::white(0.08))
                                 .text_color(if stage == "review" { theme::cyan() } else { theme::body() })
-                                .child(stage),
+                                .child(step_word(&stage)),
                         )
                     })
                     .child(div().flex_1())
@@ -3561,7 +3561,7 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
         }))
     };
     let kind = segmented([
-        choice(cx, "create-queue", "Queue", !shell.create_backlog, |s| s.create_backlog = false),
+        choice(cx, "create-queue", "Todo", !shell.create_backlog, |s| s.create_backlog = false),
         choice(cx, "create-backlog", "Backlog", shell.create_backlog, |s| s.create_backlog = true),
     ]);
     let priority = segmented([
@@ -4314,7 +4314,7 @@ fn detail_extras(shell: &Shell, w: &World, p: &Project, t: &Task, cx: &mut Conte
                             .when(!about.is_empty(), |d| d.tooltip(tip(about)))
                             .clipped(if who.is_empty() { r.name.clone() } else { who })
                     })
-                    .when(!r.step.is_empty(), |d| d.child(tag(r.step.clone())))
+                    .when(!r.step.is_empty(), |d| d.child(tag(step_word(&r.step))))
                     .child(div().flex_1())
                     .when_some(r.started, |d, at| d.child(num(fmt_dur(elapsed(at))).text_color(theme::muted()))),
             )
@@ -7032,7 +7032,7 @@ fn activity(w: &World, p: &Project, t: &Task, log: &[String], talking: bool, cx:
                 format!(
                     "{} is working on it{}",
                     if r.agent.is_empty() { "An agent".to_string() } else { r.agent.clone() },
-                    if r.step.is_empty() { String::new() } else { format!(" · {}", r.step) }
+                    if r.step.is_empty() { String::new() } else { format!(" · {}", step_word(&r.step)) }
                 ),
             ),
             None if talking => ("bot", theme::working(), "The conversation's agent is working on it".to_string()),
@@ -7615,7 +7615,7 @@ pub fn fork_ask(shell: &Shell, cx: &mut Context<Shell>) -> Option<gpui::Stateful
                         .on_click(cx.listener(|this, _, _, cx| this.answer_fork_ask(false, cx))),
                 )
                 .child(
-                    press("fork-ask-commit", if ask.busy { "Committing…" } else { "Commit them and start" }, true)
+                    press("fork-ask-commit", if ask.busy { "Saving…" } else { "Save them and start" }, true)
                         .tooltip(tip(commits))
                         .on_click(cx.listener(|this, _, _, cx| this.answer_fork_ask(true, cx))),
                 ),
