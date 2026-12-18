@@ -962,7 +962,12 @@ fn fix_part(shell: &Shell, s: &Setup, w: &World, fix: &ToolFix, check: Option<&s
                 .gap(px(10.))
                 .children(fix.note.clone().map(|(title, why)| notice(Tone::Warn, title, why)))
                 .child(div().text_size(px(12.5)).text_color(theme::muted()).child(says))
-                .child(diff_panel(shell, "setup-fix-content", fix.rows.clone(), &fix.scroll, cx))
+                .children(fix.plan.as_ref().map(|plan| {
+                    // As tall as the longer of the list and the open file, up to the setup review's height.
+                    let tall = (plan.files().count() as f32 * 28. + 12.).max(fix.rows.len() as f32 * 22.).clamp(120., 380.);
+                    let shown = Shown { path: fix.open_file.as_deref(), rows: fix.rows.clone(), scroll: &fix.scroll };
+                    change_viewer(shell, "setup-fix-content", plan, shown, Shell::setup_fix_show_file, cx).h(px(tall))
+                }))
                 .child(div().text_size(px(12.5)).text_color(theme::body()).child(image));
             // A change waiting for the answer below the list, not a problem of its own.
             let detail = std::iter::once(format!("Add {names} to the sandbox.")).chain(lines).collect::<Vec<_>>().join("\n");
@@ -1111,6 +1116,8 @@ fn sandbox_part(shell: &Shell, s: &Setup, w: &World, cx: &mut Context<Shell>) ->
 fn review(shell: &Shell, s: &Setup, cx: &mut Context<Shell>) -> Option<Div> {
     let plan = s.plan.as_ref().filter(|p| s.reviewing && p.ready && s.writes(p))?;
     let instructions = instructions_row(shell, s, cx).map(|offer| panel().child(list_line("AGENTS.md", vec![offer])));
+    let shown = Shown { path: s.open_file.as_deref(), rows: s.open_rows(), scroll: &s.scroll };
+    let viewer = change_viewer(shell, "setup-content", plan, shown, Shell::setup_show_file, cx);
     let agents = plan.agents_available.iter().enumerate().map(|(i, agent)| {
         let (on, agent) = (plan.agents.contains(agent), agent.clone());
         toggle_chip(("setup-agent", i), setup::agent_name(&agent), None, on, theme::cyan())
@@ -1135,71 +1142,6 @@ fn review(shell: &Shell, s: &Setup, cx: &mut Context<Shell>) -> Option<Div> {
             .child(div().w(px(84.)).flex_none().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).text_color(theme::body()).child(label))
             .child(div().flex().flex_wrap().gap(px(6.)).children(chips))
             .child(div().flex_1().min_w_0().text_size(px(12.)).text_color(theme::muted()).child(hint))
-    };
-    let open = s.open_file.clone();
-    let list = div()
-        .id("setup-files")
-        .w(px(330.))
-        .flex_none()
-        .h_full()
-        .overflow_y_scroll()
-        .border_r_1()
-        .border_color(theme::rule())
-        .py(px(6.))
-        .children(plan.files().enumerate().map(|(i, c)| {
-            let on = open.as_deref() == Some(c.path.as_str());
-            let path = c.path.clone();
-            let (dir, name) = match c.path.rsplit_once('/') {
-                Some((dir, name)) => (format!("{dir}/"), name.to_string()),
-                None => (String::new(), c.path.clone()),
-            };
-            let what = match (c.kind.as_str(), c.changes) {
-                ("link", _) => ("link", theme::muted()),
-                (_, true) => ("changed", theme::warning()),
-                _ => ("new", theme::success()),
-            };
-            action(("setup-file", i))
-                .h(px(28.))
-                .mx(px(6.))
-                .px(px(10.))
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .rounded(px(7.))
-                .when(on, |d| d.bg(theme::white(0.08)))
-                .hover(|s| s.bg(theme::white(0.06)))
-                .font_family(MONO)
-                .text_size(px(12.))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .child(div().flex_shrink(1.).min_w_0().text_color(theme::muted()).clipped_as(dir, c.path.clone()))
-                        .child(div().flex_none().text_color(theme::text()).child(name)),
-                )
-                .child(
-                    div()
-                        .flex_none()
-                        .font_family(theme::SANS)
-                        .text_size(px(11.))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(what.1)
-                        .child(what.0),
-                )
-                .on_click(cx.listener(move |this, _, _, cx| this.setup_show_file(&path, cx)))
-        }));
-    let rows = s.open_rows();
-    let shown = plan.files().find(|c| open.as_deref() == Some(c.path.as_str()));
-    let content: AnyElement = match shown {
-        Some(c) if c.kind == "link" => {
-            empty(&format!("A link to {}", c.target), "It keeps one copy of the instructions for every agent.").into_any_element()
-        }
-        Some(c) if c.after.is_none() => empty("This file is not text", &c.path).into_any_element(),
-        Some(_) if !rows.is_empty() => diff_content(shell, "setup-content", rows, &s.scroll, cx).into_any_element(),
-        _ => empty("Choose a file", "").into_any_element(),
     };
     Some(
         div()
@@ -1252,8 +1194,93 @@ fn review(shell: &Shell, s: &Setup, cx: &mut Context<Shell>) -> Option<Div> {
                     .filter(|(title, _)| !(plan.instructions.is_some() && title == "Coop kept your AGENTS.md"))
                     .map(|(title, detail)| notice(Tone::Warn, title.clone(), detail.clone())),
             )
-            .child(panel().h(px(380.)).overflow_hidden().flex().child(list).child(div().flex_1().min_w_0().h_full().child(content))),
+            .child(viewer.h(px(380.))),
     )
+}
+
+/// The file a change viewer shows: its path in the plan, its lines and their scroll.
+struct Shown<'a> {
+    path: Option<&'a str>,
+    rows: std::sync::Arc<Vec<DiffRow>>,
+    scroll: &'a gpui::UniformListScrollHandle,
+}
+
+/// A plan's files beside the change of the one that is open: the setup review and the tool
+/// fix's review both show their files with it. `id` names this viewer's content; its list and
+/// rows take their ids from it. `pick` opens the file pressed in the list.
+fn change_viewer(
+    shell: &Shell,
+    id: &'static str,
+    plan: &setup::Plan,
+    shown: Shown,
+    pick: fn(&mut Shell, &str, &mut Context<Shell>),
+    cx: &mut Context<Shell>,
+) -> Div {
+    let Shown { path: open, rows, scroll } = shown;
+    let list = div()
+        .id(SharedString::from(format!("{id}-files")))
+        .w(px(330.))
+        .flex_none()
+        .h_full()
+        .overflow_y_scroll()
+        .border_r_1()
+        .border_color(theme::rule())
+        .py(px(6.))
+        .children(plan.files().enumerate().map(|(i, c)| {
+            let on = open == Some(c.path.as_str());
+            let path = c.path.clone();
+            let (dir, name) = match c.path.rsplit_once('/') {
+                Some((dir, name)) => (format!("{dir}/"), name.to_string()),
+                None => (String::new(), c.path.clone()),
+            };
+            let what = match (c.kind.as_str(), c.changes) {
+                ("link", _) => ("link", theme::muted()),
+                (_, true) => ("changed", theme::warning()),
+                _ => ("new", theme::success()),
+            };
+            action(SharedString::from(format!("{id}-file-{i}")))
+                .h(px(28.))
+                .mx(px(6.))
+                .px(px(10.))
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .rounded(px(7.))
+                .when(on, |d| d.bg(theme::white(0.08)))
+                .hover(|s| s.bg(theme::white(0.06)))
+                .font_family(MONO)
+                .text_size(px(12.))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .child(div().flex_shrink(1.).min_w_0().text_color(theme::muted()).clipped_as(dir, c.path.clone()))
+                        .child(div().flex_none().text_color(theme::text()).child(name)),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .font_family(theme::SANS)
+                        .text_size(px(11.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(what.1)
+                        .child(what.0),
+                )
+                .on_click(cx.listener(move |this, _, _, cx| pick(this, &path, cx)))
+        }));
+    let shown = plan.files().find(|c| open == Some(c.path.as_str()));
+    let content: AnyElement = match shown {
+        Some(c) if c.kind == "link" => {
+            empty(&format!("A link to {}", c.target), "It keeps one copy of the instructions for every agent.").into_any_element()
+        }
+        Some(c) if c.after.is_none() => empty("This file is not text", &c.path).into_any_element(),
+        Some(_) if !rows.is_empty() => diff_content(shell, id, rows, scroll, cx).into_any_element(),
+        _ => empty("Choose a file", "").into_any_element(),
+    };
+    panel().overflow_hidden().flex().child(list).child(div().flex_1().min_w_0().h_full().child(content))
 }
 
 /// One line of a file's content, drawn as the review page draws a diff line.

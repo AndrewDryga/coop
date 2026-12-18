@@ -217,8 +217,8 @@ byte, and the commit records it as a plain file, never an executable one. Other 
 unstaged changes stay as they are.
 
 When the tool check finds a tool missing that coop can pin, **Fix missing tools** reads
-`coop init --plan --pin-tools --json` and shows each file that changes and the sandbox build that
-follows. Nothing is written before **Change the files and rebuild**. Then the app applies that
+`coop init --plan --pin-tools --json` and shows each file that changes, in the setup review's file
+list and viewer, and the sandbox build that follows. Nothing is written before **Change the files and rebuild**. Then the app applies that
 plan by its digest, runs the build coop names for the project's network mode, and checks the tools
 again. The fix is done only when that check finds every tool, and the page shows the versions they
 print. A build or tool check that was running before the fix's own does not count: the fix waits

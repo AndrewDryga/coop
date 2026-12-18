@@ -187,7 +187,8 @@ pub struct ToolFix {
     pub tools: Vec<String>,
     pub choices: Choices,
     pub plan: Option<Plan>,
-    /// Every changed file's lines, each under a line naming the file.
+    /// The file whose change is shown, by its path in the plan, and its lines.
+    pub open_file: Option<String>,
     pub rows: Arc<Vec<crate::model::DiffRow>>,
     pub scroll: gpui::UniformListScrollHandle,
     /// Why it stopped, or what to know before the yes: a title and what to do next.
@@ -218,11 +219,19 @@ impl ToolFix {
         let scroll = gpui::UniformListScrollHandle::new();
         let (plan, rows, note) = (None, Arc::default(), None);
         let next = Vec::new();
-        ToolFix { stage: FixStage::Planning, tools, choices, plan, rows, scroll, note, retry_build: false, next, waits: false, asked }
+        let open_file = None;
+        ToolFix { stage: FixStage::Planning, tools, choices, plan, open_file, rows, scroll, note, retry_build: false, next, waits: false, asked }
     }
 
     fn fail(&mut self, title: &'static str, why: impl Into<String>) {
         (self.stage, self.note, self.next) = (FixStage::Failed, Some((title, why.into())), Vec::new());
+    }
+
+    /// Shows the change of one file of the plan: the first when `path` is none.
+    fn show(&mut self, path: Option<&str>) {
+        let Some(plan) = &self.plan else { return };
+        let Some(c) = plan.files().find(|c| path.is_none_or(|p| c.path == p)) else { return };
+        (self.open_file, self.rows) = (Some(c.path.clone()), change_rows(c));
     }
 
     /// The box Dockerfile the plan writes, which the rebuild builds from.
@@ -241,7 +250,8 @@ const BUILD_FAILED: &str = "The files were changed. The build's output says why 
 #[cfg(feature = "shots")]
 fn fix_staged(plan: Plan, stage: &str) -> ToolFix {
     let mut fix = ToolFix::new(vec!["Cargo".into()], Choices { pin_tools: true, ..Choices::default() }, 0);
-    (fix.rows, fix.plan) = (plan_rows(&plan), Some(plan));
+    fix.plan = Some(plan);
+    fix.show(None);
     fix.stage = match stage {
         "tools-fix-building" => FixStage::Building,
         "tools-fix-failed" => FixStage::Failed,
@@ -251,18 +261,6 @@ fn fix_staged(plan: Plan, stage: &str) -> ToolFix {
         (fix.note, fix.retry_build) = (Some(("The sandbox was not rebuilt", BUILD_FAILED.into())), true);
     }
     fix
-}
-
-/// Every file of a plan as rows: a line naming the file and whether it is new, then its lines.
-fn plan_rows(plan: &Plan) -> Arc<Vec<crate::model::DiffRow>> {
-    let mut rows = Vec::new();
-    for c in plan.files() {
-        let what = if c.kind == "link" { "link" } else if c.changes { "changed" } else { "new" };
-        let text = format!("{}  ({what})", c.path);
-        rows.push(crate::model::DiffRow { kind: crate::model::RowKind::Note, text, old: None, new: None, counts: (0, 0) });
-        rows.extend(change_rows(c).iter().cloned());
-    }
-    Arc::new(rows)
 }
 
 /// A change as the rows the setup page draws: a new file is all added lines.
@@ -482,8 +480,8 @@ impl Setup {
             fix.plan = Some(plan);
             return fix.fail("Coop cannot add these tools by itself", why);
         }
-        fix.rows = plan_rows(&plan);
         (fix.plan, fix.stage) = (Some(plan), FixStage::Review);
+        fix.show(None);
     }
 
     /// The files were written, or not. True when the sandbox is to be built now.
@@ -1678,6 +1676,14 @@ impl Shell {
         }
     }
 
+    /// Opens one file of the tool fix's change in its viewer.
+    pub fn setup_fix_show_file(&mut self, path: &str, cx: &mut Context<Self>) {
+        if let Some(fix) = self.setup.as_mut().and_then(|s| s.fix.as_mut()) {
+            fix.show(Some(path));
+            cx.notify();
+        }
+    }
+
     /// Writes the files of the plan on screen. Coop refuses when the folder changed since.
     pub fn setup_apply(&mut self, review: Option<&SetupReview>, cx: &mut Context<Self>) {
         let Some(s) = self.setup.as_mut() else { return };
@@ -2470,11 +2476,26 @@ mod tests {
     }
 
     #[test]
+    fn a_tool_fix_shows_one_file_at_a_time_in_the_setup_review_s_viewer() {
+        let mut fix = ToolFix::new(vec!["Cargo".into()], Choices::default(), 1);
+        let docker = setup::Change { path: ".agent/Dockerfile".into(), kind: "file".into(), after: Some("FROM coop-box\n".into()), ..Default::default() };
+        fix.plan = Some(Plan { ready: true, changes: vec![pins("a 1\n", "a 1\nb 2\n"), docker], ..Plan::default() });
+        fix.show(None);
+        assert_eq!(fix.open_file.as_deref(), Some(".tool-versions"), "the first file opens");
+        fix.show(Some(".agent/Dockerfile"));
+        assert_eq!(fix.open_file.as_deref(), Some(".agent/Dockerfile"));
+        assert!(fix.rows.iter().any(|r| r.kind == crate::model::RowKind::Add && r.text == "FROM coop-box"), "with its own lines");
+        fix.show(Some("not/in/the/plan"));
+        assert_eq!(fix.open_file.as_deref(), Some(".agent/Dockerfile"), "a path the plan does not list changes nothing");
+    }
+
+    #[test]
     fn a_tool_fix_shows_the_pins_and_changes_nothing_before_the_yes() {
         let s = fixing();
         let fix = s.fix.as_ref().unwrap();
         assert_eq!(fix.stage, FixStage::Review);
-        assert!(fix.rows.len() > 1, "the file is named, then its lines");
+        assert_eq!(fix.open_file.as_deref(), fix.plan.as_ref().and_then(|p| p.files().next()).map(|c| c.path.as_str()), "the first file is open");
+        assert!(fix.rows.iter().any(|r| r.kind == crate::model::RowKind::Add), "with its lines");
         // The page's own plan, the one setup writes, is not the fix's.
         assert!(s.plan.as_ref().unwrap().changes.is_empty() && !s.choices.pin_tools);
         // A plan that adds no pin is no fix: it stops with what to do, and offers no yes.
