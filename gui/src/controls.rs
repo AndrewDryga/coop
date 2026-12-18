@@ -248,60 +248,91 @@ pub fn segment(id: impl Into<ElementId>, label: impl Into<SharedString>, on: boo
         .child(label.into())
 }
 
-fn button_frame(base: Stateful<Div>, label: impl Into<SharedString>) -> Stateful<Div> {
-    frame(base).child(label.into())
+/// How big a button is. Small sits in a section heading or a dense row, Regular in a toolbar,
+/// Large in a side panel's foot. A button and its busy and disabled forms take the same size, so
+/// nothing moves when one becomes the other. A page with one bigger button names its own size.
+#[derive(Clone, Copy)]
+pub struct ButtonSize {
+    pub height: f32,
+    pub pad: f32,
+    pub text: f32,
+    pub radius: f32,
 }
 
-fn frame(base: Stateful<Div>) -> Stateful<Div> {
-    base.h(px(theme::HEIGHT_REGULAR))
-        .px(px(theme::SPACE_12))
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .rounded(px(theme::RADIUS_8))
-        .text_size(px(theme::TEXT_BASE))
-        .font_weight(FontWeight::SEMIBOLD)
-        .whitespace_nowrap()
-}
+impl ButtonSize {
+    pub const SMALL: ButtonSize = ButtonSize { height: theme::HEIGHT_SMALL, pad: theme::SPACE_8, text: theme::TEXT_SM, radius: theme::RADIUS_6 };
+    pub const REGULAR: ButtonSize =
+        ButtonSize { height: theme::HEIGHT_REGULAR, pad: theme::SPACE_12, text: theme::TEXT_BASE, radius: theme::RADIUS_8 };
+    pub const LARGE: ButtonSize = ButtonSize { height: theme::HEIGHT_LARGE, pad: theme::SPACE_16, text: theme::TEXT_MD, radius: theme::RADIUS_8 };
 
-pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>, primary: bool) -> Stateful<Div> {
-    let base = button_frame(action(id), label);
-    if primary {
-        base.bg(theme::amber()).text_color(theme::on_accent()).hover(|s| s.bg(theme::amber_hover()))
-    } else {
-        base.bg(theme::fill_control())
+    fn frame(self, base: Stateful<Div>) -> Stateful<Div> {
+        base.h(px(self.height))
+            .px(px(self.pad))
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .rounded(px(self.radius))
+            .text_size(px(self.text))
+            .font_weight(FontWeight::SEMIBOLD)
+            .whitespace_nowrap()
+    }
+
+    pub fn button(self, id: impl Into<ElementId>, label: impl Into<SharedString>, primary: bool) -> Stateful<Div> {
+        let base = self.frame(action(id)).child(label.into());
+        if primary {
+            base.bg(theme::amber()).text_color(theme::on_accent()).hover(|s| s.bg(theme::amber_hover()))
+        } else {
+            base.bg(theme::fill_control())
+                .border_1()
+                .border_color(theme::border_control())
+                .text_color(theme::text())
+                .hover(|s| s.bg(theme::wash_control_hover()))
+        }
+    }
+
+    pub fn danger(self, id: impl Into<ElementId>, label: impl Into<SharedString>) -> Stateful<Div> {
+        self.frame(action(id)).child(label.into()).bg(theme::danger()).text_color(theme::on_accent()).hover(|s| s.bg(alpha(theme::danger(), 0.85)))
+    }
+
+    pub fn idle(self, id: impl Into<ElementId>, label: impl Into<SharedString>, why: impl Into<SharedString>) -> Stateful<Div> {
+        self.frame(div().id(id))
+            .child(label.into())
+            .border_1()
+            .border_color(theme::ring())
+            .text_color(theme::text_disabled())
+            .tooltip(tip(why))
+            .tooltip_show_delay(std::time::Duration::from_millis(120))
+    }
+
+    /// A button whose command is running: a dot that breathes, and what it is doing. It takes no
+    /// press until the command ends.
+    pub fn busy(self, id: impl Into<ElementId>, doing: impl Into<SharedString>) -> Stateful<Div> {
+        self.frame(div().id(id))
+            .gap(px(theme::SPACE_6))
             .border_1()
             .border_color(theme::border_control())
-            .text_color(theme::text())
-            .hover(|s| s.bg(theme::wash_control_hover()))
+            .bg(theme::wash_hover())
+            .text_color(theme::body())
+            .child(crate::charts::pulse(theme::cyan(), 0.0).size(px(10.)).flex_none())
+            .child(doing.into())
     }
 }
 
-pub fn danger_button(id: impl Into<ElementId>, label: &'static str) -> Stateful<Div> {
-    button_frame(action(id), label).bg(theme::danger()).text_color(theme::on_accent()).hover(|s| s.bg(alpha(theme::danger(), 0.85)))
+pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>, primary: bool) -> Stateful<Div> {
+    ButtonSize::REGULAR.button(id, label, primary)
 }
 
-pub fn idle_button(id: impl Into<ElementId>, label: &'static str, why: impl Into<SharedString>) -> Stateful<Div> {
-    button_frame(div().id(id), label)
-        .border_1()
-        .border_color(theme::ring())
-        .text_color(theme::text_disabled())
-        .tooltip(tip(why))
-        .tooltip_show_delay(std::time::Duration::from_millis(120))
+pub fn danger_button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Stateful<Div> {
+    ButtonSize::REGULAR.danger(id, label)
 }
 
-/// A button whose command is running: a dot that breathes, and what it is doing. It takes no
-/// press until the command ends.
-pub fn busy_button(id: impl Into<ElementId>, doing: &'static str) -> Stateful<Div> {
-    frame(div().id(id))
-        .gap(px(theme::SPACE_6))
-        .border_1()
-        .border_color(theme::border_control())
-        .bg(theme::wash_hover())
-        .text_color(theme::body())
-        .child(crate::charts::pulse(theme::cyan(), 0.0).size(px(10.)).flex_none())
-        .child(doing)
+pub fn idle_button(id: impl Into<ElementId>, label: impl Into<SharedString>, why: impl Into<SharedString>) -> Stateful<Div> {
+    ButtonSize::REGULAR.idle(id, label, why)
+}
+
+pub fn busy_button(id: impl Into<ElementId>, doing: impl Into<SharedString>) -> Stateful<Div> {
+    ButtonSize::REGULAR.busy(id, doing)
 }
 
 pub fn checkbox(id: &'static str, label: &'static str, on: bool, enabled: bool) -> Stateful<Div> {
@@ -463,6 +494,36 @@ mod tests {
         cx.simulate_click(target, Default::default());
         assert!(view.read_with(cx, |bar, _| bar.0));
         assert_eq!(bounds(cx), initial);
+    }
+
+    #[test]
+    #[cfg(debug_assertions)]
+    fn every_form_of_a_button_keeps_its_size_height() {
+        struct Forms;
+        impl Render for Forms {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let sizes = [("small", ButtonSize::SMALL), ("regular", ButtonSize::REGULAR), ("large", ButtonSize::LARGE)];
+                div().flex().flex_col().items_start().children(sizes.map(|(name, size)| {
+                    let tag = move |form: &'static str| move || format!("{name}-{form}");
+                    div()
+                        .flex()
+                        .items_start()
+                        .child(size.button("a", "Push", true).debug_selector(tag("button")))
+                        .child(size.danger("b", "Discard").debug_selector(tag("danger")))
+                        .child(size.idle("c", "Push", "Waits").debug_selector(tag("idle")))
+                        .child(size.busy("d", "Pushing").debug_selector(tag("busy")))
+                }))
+            }
+        }
+        let mut app = gpui::TestAppContext::single();
+        let (_, cx) = app.add_window_view(|_, _| Forms);
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        for (name, size) in [("small", ButtonSize::SMALL), ("regular", ButtonSize::REGULAR), ("large", ButtonSize::LARGE)] {
+            for form in ["button", "danger", "idle", "busy"] {
+                let bounds = cx.debug_bounds(Box::leak(format!("{name}-{form}").into_boxed_str())).unwrap();
+                assert_eq!(bounds.size.height, px(size.height), "{name} {form}");
+            }
+        }
     }
 
     #[derive(Default)]

@@ -1971,11 +1971,11 @@ fn look_buttons(key: &'static str, project: &Project, f: &Fork, cx: &mut Context
         .flex()
         .flex_none()
         .gap(px(8.))
-        .child(button((key, 0usize), "Show in Finder", false).h(px(26.)).on_click(cx.listener(move |this, _, _, cx| {
+        .child(ButtonSize::SMALL.button((key, 0usize), "Show in Finder", false).on_click(cx.listener(move |this, _, _, cx| {
             cx.stop_propagation();
             this.reveal(&folder, cx)
         })))
-        .child(button((key, 1usize), "Open in editor", false).h(px(26.)).on_click(cx.listener(move |this, _, _, cx| {
+        .child(ButtonSize::SMALL.button((key, 1usize), "Open in editor", false).on_click(cx.listener(move |this, _, _, cx| {
             cx.stop_propagation();
             this.open_fork_in_editor(&project, &name, cx)
         })))
@@ -3518,7 +3518,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                             format!("{how}. Restart loop puts the fork's agent back to work on its tasks, and the checks run again when it is done."),
                         )
                         .items_center()
-                        .child(button("failed-checks", "Go to checks", false).h(px(26.)).flex_none().on_click(cx.listener(|this, _, _, cx| {
+                        .child(ButtonSize::SMALL.button("failed-checks", "Go to checks", false).flex_none().on_click(cx.listener(|this, _, _, cx| {
                             this.tab = Tab::Checks;
                             cx.notify();
                         }))),
@@ -3567,7 +3567,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                     // Each warning leads to the Checks tab, which lists it with its state and what
                     // to do about it.
                     callout(theme::warning(), title.clone(), text.clone()).items_center().child(
-                        button(("warn-checks", i), "Go to checks", false).h(px(26.)).flex_none().on_click(cx.listener(|this, _, _, cx| {
+                        ButtonSize::SMALL.button(("warn-checks", i), "Go to checks", false).flex_none().on_click(cx.listener(|this, _, _, cx| {
                             this.tab = Tab::Checks;
                             cx.notify();
                         })),
@@ -4922,26 +4922,14 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
                     let signing: usize =
                         unpushed_all.iter().filter(|(p, _)| shell.running_on(OpKind::Push, &p.name)).map(|(_, b)| b.unsigned()).sum();
                     d.child(if pushable.iter().any(|p| shell.running_on(OpKind::Push, p)) {
-                        busy_button("push-all", if signing > 0 { "Signing and pushing" } else { "Pushing" })
-                            .h(px(24.))
-                            .px(px(9.))
-                            .text_size(px(12.))
+                        ButtonSize::SMALL.busy("push-all", if signing > 0 { "Signing and pushing" } else { "Pushing" })
                     } else if pushable.iter().any(|p| shell.pulling.contains(p)) {
-                        idle_button("push-all", label, "Fetch and rebase is running. Wait for it to finish.")
-                            .h(px(24.))
-                            .px(px(9.))
-                            .text_size(px(12.))
+                        ButtonSize::SMALL.idle("push-all", label, "Fetch and rebase is running. Wait for it to finish.")
                     } else if shell.op_running() {
-                        idle_button("push-all", label, "Another command is running. Wait for it to finish.")
-                            .h(px(24.))
-                            .px(px(9.))
-                            .text_size(px(12.))
+                        ButtonSize::SMALL.idle("push-all", label, "Another command is running. Wait for it to finish.")
                     } else {
                         let projects = pushable.clone();
-                        button("push-all", label, false)
-                            .h(px(24.))
-                            .px(px(9.))
-                            .text_size(px(12.))
+                        ButtonSize::SMALL.button("push-all", label, false)
                             .tooltip(tip("Signs unsigned commits and their descendants, then pushes each branch to its upstream."))
                             .on_click(cx.listener(move |this, _, _, cx| this.ask_push(projects.clone(), true, cx)))
                     })
@@ -5069,32 +5057,17 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
         }
     }
     if !commits.is_empty() {
+        // The same Small button as "Sign and push all" above, with the same busy and waiting forms.
         let sync = if shell.pulling.iter().any(|n| shell.scope.has_project(n)) {
-            div()
-                .id("shipped-sync")
-                .h(px(22.))
-                .px(px(8.))
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(theme::body())
-                .child(charts::pulse(theme::cyan(), 0.0).size(px(9.)).flex_none())
-                .child("Fetching and rebasing")
+            ButtonSize::SMALL.busy("shipped-sync", "Fetching and rebasing")
+        } else if shell.op.as_ref().is_some_and(|op| matches!(op.kind, OpKind::Push | OpKind::Sign)) && shell.op_running() {
+            ButtonSize::SMALL.idle("shipped-sync", "Fetch and rebase", "A push is running. Wait for it to finish.")
         } else {
-            action("shipped-sync")
-                .h(px(22.))
-                .px(px(8.))
-                .flex()
-                .items_center()
-                .rounded(px(6.))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(theme::body())
-                .hover(|s| s.bg(theme::white(0.06)).text_color(theme::text()))
+            ButtonSize::SMALL
+                .button("shipped-sync", "Fetch and rebase", false)
                 .tooltip(tip(
                     "Runs git pull --rebase in each project shown here that follows a remote, all at once. A project whose loop is running is skipped.",
                 ))
-                .child("Fetch and rebase")
                 .on_click(cx.listener(|this, _, _, cx| this.fetch_and_rebase(cx)))
         };
         let count = if older.is_empty() { commits.len().to_string() } else { format!("{}+", commits.len()) };

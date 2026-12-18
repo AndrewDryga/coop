@@ -1477,15 +1477,15 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
     }));
     let foot = match (preview, &review.question, review.done) {
         (Some(_), _, _) if let Some(working) = review.working => {
-            foot.child(div().flex().justify_end().child(busy_button("save-settings", working)))
+            foot.child(div().flex().justify_end().child(ButtonSize::LARGE.busy("save-settings", working)))
         }
         (Some(edit), _, _) => {
             let approval = edit.approval_digest();
-            let cancel = button("cancel-settings", "Cancel", false).on_click(cx.listener(|this, _, _, cx| this.review_approval(cx)));
+            let cancel = ButtonSize::LARGE.button("cancel-settings", "Cancel", false).on_click(cx.listener(|this, _, _, cx| this.review_approval(cx)));
             let save = |id: &'static str, label: &'static str, primary: bool, approve: Option<&str>| {
                 let digest = edit.digest.clone();
                 let approve = approve.map(str::to_owned);
-                button(id, label, primary).on_click(cx.listener(move |this, e: &gpui::ClickEvent, _, cx| {
+                ButtonSize::LARGE.button(id, label, primary).on_click(cx.listener(move |this, e: &gpui::ClickEvent, _, cx| {
                     if e.click_count() == 1
                         && let Some(session) = &this.approve
                     {
@@ -1528,15 +1528,11 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
                     .gap(px(8.))
                     .child(div().flex_1())
                     .child(
-                        button("approval-again", "Review again", false)
-                            .h(px(32.))
-                            .px(px(16.))
+                        ButtonSize::LARGE.button("approval-again", "Review again", false)
                             .on_click(cx.listener(|this, _, _, cx| this.review_approval(cx))),
                     )
                     .child(
-                        button("approval-edit", "Open project.yaml", true)
-                            .h(px(32.))
-                            .px(px(16.))
+                        ButtonSize::LARGE.button("approval-edit", "Open project.yaml", true)
                             .tooltip(tip(format!("Opens {} in {}.", crate::approve::PROJECT_FILE, crate::live::editor_name())))
                             .on_click(cx.listener(move |this, _, _, cx| this.edit_project_file(&project, cx))),
                     ),
@@ -1547,9 +1543,7 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
             let project = name.clone();
             foot.children(review.needs_terminal.iter().flat_map(|why| why.lines()).map(|l| said(l.to_string(), theme::body()))).child(
                 div().flex().items_center().gap(px(8.)).child(div().flex_1()).child(
-                    button("approval-console", "Answer in the console", true)
-                        .h(px(32.))
-                        .px(px(16.))
+                    ButtonSize::LARGE.button("approval-console", "Answer in the console", true)
                         .tooltip(tip("Runs coop approve in the console below, where it asks its questions."))
                         .on_click(cx.listener(move |this, _, _, cx| this.approve_in_console(&project, cx))),
                 ),
@@ -1566,15 +1560,11 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
                     .gap(px(8.))
                     .child(div().flex_1())
                     .child(
-                        button("approval-no", if first { "Decline" } else { "No" }, false)
-                            .h(px(32.))
-                            .px(px(16.))
+                        ButtonSize::LARGE.button("approval-no", if first { "Decline" } else { "No" }, false)
                             .on_click(cx.listener(move |this, e: &gpui::ClickEvent, _, cx| this.answer_review_click(e, false, cx))),
                     )
                     .child(
-                        button("approval-yes", if first { review.yes } else { "Yes" }, true)
-                            .h(px(32.))
-                            .px(px(16.))
+                        ButtonSize::LARGE.button("approval-yes", if first { review.yes } else { "Yes" }, true)
                             .on_click(cx.listener(move |this, e: &gpui::ClickEvent, _, cx| this.answer_review_click(e, true, cx))),
                     ),
             )
@@ -1631,9 +1621,7 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
                     )
                     .child(div().flex_1())
                     .child(
-                        button("approval-again", "Review again", false)
-                            .h(px(32.))
-                            .px(px(16.))
+                        ButtonSize::LARGE.button("approval-again", "Review again", false)
                             .on_click(cx.listener(|this, _, _, cx| this.review_approval(cx))),
                     ),
             ),
@@ -1649,11 +1637,11 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
                         .items_center()
                         .gap(px(8.))
                         .child(div().flex_1())
-                        .child(idle_button("approval-no", "Decline", why).h(px(32.)).px(px(16.)))
+                        .child(ButtonSize::LARGE.idle("approval-no", "Decline", why))
                         .child(if reading {
-                            idle_button("approval-yes", if review.yes.is_empty() { "Approve" } else { review.yes }, why).h(px(32.)).px(px(16.))
+                            ButtonSize::LARGE.idle("approval-yes", if review.yes.is_empty() { "Approve" } else { review.yes }, why)
                         } else {
-                            busy_button("approval-yes", "Approving…").h(px(32.)).px(px(16.))
+                            ButtonSize::LARGE.busy("approval-yes", "Approving…")
                         }),
                 )
         }
@@ -1704,9 +1692,7 @@ pub fn services_panel(shell: &Shell, cx: &mut Context<Shell>) -> Option<Div> {
             let project = name.clone();
             foot.children(review.needs_terminal.iter().flat_map(|why| why.lines()).map(|l| said(l.to_string(), theme::body()))).child(
                 buttons().child(
-                    button("services-console", "Answer in the console", true)
-                        .h(px(32.))
-                        .px(px(16.))
+                    ButtonSize::LARGE.button("services-console", "Answer in the console", true)
                         .tooltip(tip("Runs coop up in the console below, where it asks its questions."))
                         .on_click(cx.listener(move |this, _, _, cx| this.services_in_console(&project, cx))),
                 ),
@@ -1716,32 +1702,26 @@ pub fn services_panel(shell: &Shell, cx: &mut Context<Shell>) -> Option<Div> {
         (Some(question), _) => foot.child(said(question.clone(), theme::text())).child(
             buttons()
                 .child(
-                    button("services-no", "Decline", false)
-                        .h(px(32.))
-                        .px(px(16.))
+                    ButtonSize::LARGE.button("services-no", "Decline", false)
                         .on_click(cx.listener(|this, e: &gpui::ClickEvent, _, cx| this.answer_services_click(e, false, cx))),
                 )
                 .child(
-                    button("services-yes", "Approve", true)
-                        .h(px(32.))
-                        .px(px(16.))
+                    ButtonSize::LARGE.button("services-yes", "Approve", true)
                         .on_click(cx.listener(|this, e: &gpui::ClickEvent, _, cx| this.answer_services_click(e, true, cx))),
                 ),
         ),
         // A no, or coop's refusal: what it said, and a fresh review.
         (None, Some(false)) => foot.children(review.after.iter().map(|l| said(l.clone(), theme::body()))).child(
             buttons().child(
-                button("services-again", "Review again", false)
-                    .h(px(32.))
-                    .px(px(16.))
+                ButtonSize::LARGE.button("services-again", "Review again", false)
                     .on_click(cx.listener(|this, _, _, cx| this.review_services(cx))),
             ),
         ),
         // The yes is on its way to the console.
         _ => foot.child(
             buttons()
-                .child(idle_button("services-no", "Decline", "The services are starting").h(px(32.)).px(px(16.)))
-                .child(busy_button("services-yes", "Starting…").h(px(32.)).px(px(16.))),
+                .child(ButtonSize::LARGE.idle("services-no", "Decline", "The services are starting"))
+                .child(ButtonSize::LARGE.busy("services-yes", "Starting…")),
         ),
     };
     let close = icon_button("close-services", "x", "Close").on_click(cx.listener(|this, _, _, cx| this.close_services(cx)));
@@ -1877,28 +1857,22 @@ pub fn blocked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
                 foot = foot
                     .child(div().flex_1())
                     .child(
-                        button("blocked-copy", "Copy rule", false)
-                            .h(px(32.))
-                            .px(px(16.))
+                        ButtonSize::LARGE.button("blocked-copy", "Copy rule", false)
                             .on_click(cx.listener(move |this, _, _, cx| this.copy(&yaml, cx))),
                     )
                     .map(|d| {
                         if shell.blocked_saving {
-                            return d.child(busy_button("blocked-save", "Adding rule…"));
+                            return d.child(ButtonSize::LARGE.busy("blocked-save", "Adding rule…"));
                         }
                         if let Some(edit) = &b.edit {
                             let label = if edit.digest.is_empty() { "Review access" } else { "Add rule" };
                             return d.child(
-                                button("blocked-save", label, true)
-                                    .h(px(32.))
-                                    .px(px(16.))
+                                ButtonSize::LARGE.button("blocked-save", label, true)
                                     .on_click(cx.listener(|this, _, _, cx| this.add_blocked_rule(cx))),
                             );
                         }
                         d.child(
-                            button("blocked-open", "Open project file", true)
-                                .h(px(32.))
-                                .px(px(16.))
+                            ButtonSize::LARGE.button("blocked-open", "Open project file", true)
                                 .on_click(cx.listener(move |this, _, _, cx| this.open_blocked_file(&file, cx))),
                         )
                     });

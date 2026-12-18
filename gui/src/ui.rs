@@ -13508,8 +13508,7 @@ impl Render for Shell {
                                     let label =
                                         if fix.force.is_some() && self.toast_confirm { "Confirm: close as it stands" } else { fix.label };
                                     d.child(
-                                        button("toast-fix", label, true)
-                                            .h(px(26.))
+                                        ButtonSize::SMALL.button("toast-fix", label, true)
                                             .flex_none()
                                             .when(fix.dir != fix.origin, |d| d.tooltip(tip(format!("Runs in {}", fix.dir))))
                                             .on_click(cx.listener(move |this, _, _, cx| match &fix.force {
@@ -13534,7 +13533,7 @@ impl Render for Shell {
                                     Made::Task { .. } => "Open the task",
                                     Made::Fork { .. } => "Open the fork",
                                 };
-                                d.child(button("toast-open", label, false).h(px(26.)).flex_none().on_click(cx.listener(
+                                d.child(ButtonSize::SMALL.button("toast-open", label, false).flex_none().on_click(cx.listener(
                                     move |this, _, _, cx| {
                                         this.toast = None;
                                         match &made {

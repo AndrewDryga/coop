@@ -690,7 +690,7 @@ fn rule_action(shell: &Shell, rows: &Results, w: &World, cx: &mut Context<Shell>
     let name = rows.attempts[host.latest].event.host.clone();
     let mut targets = host.targets(rows, w);
     let wrap = div().relative().flex_none().flex().items_center().gap(px(12.));
-    let button = button("activity-rule", "Create rule…", false).h(px(28.));
+    let button = button("activity-rule", "Create rule…", false);
     match targets.len() {
         0 => wrap.child(caption(if host.targets.is_empty() { "No rule available" } else { "Checkout unavailable" }.into())),
         1 => {

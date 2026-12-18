@@ -809,11 +809,10 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
                 header = header.child(state_badge(&format!("project-{gi}"), state));
             }
             if reviewing.is_some_and(|s| s.review().working == Some(crate::start::READING)) {
-                header = header.child(busy_button(SharedString::from(format!("up-{gi}")), "Reading…").h(px(26.)));
+                header = header.child(ButtonSize::SMALL.busy(SharedString::from(format!("up-{gi}")), "Reading…"));
             } else if let Some(console) = active {
                 header = header.child(
-                    button(SharedString::from(format!("services-terminal-{gi}")), "View terminal", false)
-                        .h(px(26.))
+                    ButtonSize::SMALL.button(SharedString::from(format!("services-terminal-{gi}")), "View terminal", false)
                         .on_click(cx.listener(move |this, _, _, cx| this.show_console(console.clone(), cx))),
                 );
             } else if let Some(action) = start_action(p, server_running, stop.is_some()) {
@@ -824,8 +823,7 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
                 };
                 let (project, dir) = (name.clone(), p.path.clone());
                 header = header.child(
-                    button(SharedString::from(format!("up-{gi}")), label, false)
-                        .h(px(26.))
+                    ButtonSize::SMALL.button(SharedString::from(format!("up-{gi}")), label, false)
                         .tooltip(tip(hint))
                         .on_click(cx.listener(move |this, _, _, cx| this.services(&project, &dir, action, cx))),
                 );
@@ -833,8 +831,7 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
         }
         if let Some(dir) = stop.filter(|_| !related) {
             header = header.child(
-                button(SharedString::from(format!("down-{gi}")), "Stop services", false)
-                    .h(px(26.))
+                ButtonSize::SMALL.button(SharedString::from(format!("down-{gi}")), "Stop services", false)
                     .tooltip(tip("Stops persistent services and any dev server another project started here. Keeps saved data."))
                     .on_click(cx.listener(move |this, _, _, cx| this.services(&name, &dir, ServiceAction::Stop, cx))),
             );

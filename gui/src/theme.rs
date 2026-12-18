@@ -190,9 +190,11 @@ pub const RADIUS_12: f32 = 12.; // panels
 /// The inside corner of a part that sits in an 8 frame with a 1-point border.
 pub const RADIUS_INNER: f32 = RADIUS_8 - 1.;
 
-/// Control heights: an icon button inside a line, and the Regular control.
+/// Control heights: an icon button inside a line, then the Small, Regular and Large controls.
 pub const HEIGHT_INLINE: f32 = 20.;
+pub const HEIGHT_SMALL: f32 = 24.;
 pub const HEIGHT_REGULAR: f32 = 28.;
+pub const HEIGHT_LARGE: f32 = 32.;
 pub const ROW_MENU: f32 = 30.;
 pub const ROW_TAB: f32 = 34.;
 pub const PANEL_HEAD: f32 = 46.;

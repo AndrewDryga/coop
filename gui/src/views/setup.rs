@@ -1,7 +1,7 @@
 //! The welcome page of a first launch, and the page that sets one project up.
 use gpui::{AnyElement, Context, Div, FontWeight, IntoElement, SharedString, div, img, prelude::*, px, uniform_list};
 
-use crate::controls::{action, button, icon_button, idle_button, toggle_chip};
+use crate::controls::{ButtonSize, action, button, icon_button, idle_button, toggle_chip};
 use crate::model::*;
 use crate::onboard::{FixStage, Setup, Step, ToolFix};
 use crate::setup::{self, Runtime};
@@ -15,10 +15,9 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
     }
 }
 
-/// A button of the size the two pages use for what a person came to do.
-fn big(id: &'static str, label: &'static str, primary: bool) -> gpui::Stateful<Div> {
-    button(id, label, primary).h(px(38.)).px(px(18.)).rounded(px(10.)).text_size(px(14.))
-}
+/// The size the two pages use for the button that does what a person came to do, and its
+/// waiting form. The only button bigger than Large.
+const HERO: ButtonSize = ButtonSize { height: 38., pad: theme::SPACE_20, text: theme::TEXT_LG, radius: theme::RADIUS_10 };
 
 fn welcome(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
     div()
@@ -61,13 +60,13 @@ fn welcome(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                 .items_center()
                 .gap(px(10.))
                 .child(
-                    big("welcome-open", "Open a project", true)
+                    HERO.button("welcome-open", "Open a project", true)
                         .gap(px(10.))
                         .child(div().text_size(px(12.)).font_weight(FontWeight::MEDIUM).opacity(0.7).child("⌘O"))
                         .on_click(cx.listener(|this, _, _, cx| this.choose_project(cx))),
                 )
                 .child(
-                    big("welcome-demo", "Try a demo project", false)
+                    HERO.button("welcome-demo", "Try a demo project", false)
                         .tooltip(tip("Opens a sample project with simulated agents. Nothing is installed, and no account is used."))
                         .on_click(cx.listener(|this, _, window, cx| this.enter_demo(window, cx))),
                 ),
@@ -1104,9 +1103,9 @@ fn footer(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
             .flex()
             .justify_end()
             .gap(px(10.))
-            .child(big("setup-close-fix", "Cancel", false).on_click(cx.listener(|this, _, _, cx| this.setup_close_fix(cx))))
+            .child(HERO.button("setup-close-fix", "Cancel", false).on_click(cx.listener(|this, _, _, cx| this.setup_close_fix(cx))))
             .child(
-                big("setup-confirm-fix", "Change the files and rebuild", true)
+                HERO.button("setup-confirm-fix", "Change the files and rebuild", true)
                     .tooltip(tip("Writes exactly these changes, rebuilds the sandbox, then checks the tools."))
                     .on_click(cx.listener(|this, _, _, cx| this.setup_confirm_fix(cx))),
             );
@@ -1114,49 +1113,45 @@ fn footer(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
     let step = s.step(w);
     let primary: AnyElement = match step {
         Step::Reading => {
-            idle_button("setup-next", "Reading the project…", "Coop is reading the folder.").h(px(38.)).px(px(18.)).into_any_element()
+            HERO.idle("setup-next", "Reading the project…", "Coop is reading the folder.").into_any_element()
         }
         Step::InstallGit => {
-            big("setup-next", "Install Git", true).on_click(cx.listener(|this, _, _, cx| this.setup_install_git(cx))).into_any_element()
+            HERO.button("setup-next", "Install Git", true).on_click(cx.listener(|this, _, _, cx| this.setup_install_git(cx))).into_any_element()
         }
-        Step::CreateRepository => big("setup-next", "Create a repository", true)
+        Step::CreateRepository => HERO.button("setup-next", "Create a repository", true)
             .on_click(cx.listener(|this, _, _, cx| this.setup_create_repository(cx)))
             .into_any_element(),
         Step::StartRuntime if s.check.as_ref().is_some_and(|check| check.runtime_name == "container") => {
-            big("setup-next", "Start Apple Container", true)
+            HERO.button("setup-next", "Start Apple Container", true)
                 .on_click(cx.listener(|this, _, _, cx| this.setup_start_apple(cx)))
                 .into_any_element()
         }
         Step::GetRuntime if s.check.as_ref().is_some_and(|check| check.runtime_name == "container") => {
-            big("setup-next", "Apple Container setup", true)
+            HERO.button("setup-next", "Apple Container setup", true)
                 .on_click(cx.listener(|_, _, _, cx| cx.open_url("https://github.com/apple/container")))
                 .into_any_element()
         }
-        Step::GetRuntime if w.runtime_issue == Some(RuntimeIssue::MissingContainer) => big("setup-next", "Get Apple Container", true)
+        Step::GetRuntime if w.runtime_issue == Some(RuntimeIssue::MissingContainer) => HERO.button("setup-next", "Get Apple Container", true)
             .on_click(cx.listener(|_, _, _, cx| cx.open_url("https://github.com/apple/container/releases")))
             .into_any_element(),
-        Step::GetRuntime => big("setup-next", "Get OrbStack", true)
+        Step::GetRuntime => HERO.button("setup-next", "Get OrbStack", true)
             .on_click(cx.listener(|_, _, _, cx| cx.open_url("https://orbstack.dev/download")))
             .into_any_element(),
         Step::StartRuntime => match setup::runtime_app() {
-            Some(_) => big("setup-next", "Start the runtime", true)
+            Some(_) => HERO.button("setup-next", "Start the runtime", true)
                 .on_click(cx.listener(|this, _, _, cx| this.setup_start_runtime(cx)))
                 .into_any_element(),
-            None => idle_button("setup-next", "Waiting for a runtime", "Start the runtime, and this page continues by itself.")
-                .h(px(38.))
-                .px(px(18.))
+            None => HERO.idle("setup-next", "Waiting for a runtime", "Start the runtime, and this page continues by itself.")
                 .into_any_element(),
         },
         Step::Connect if s.sign_in_waits() => {
-            idle_button("setup-next", "Building the sandbox…", "The sign-in runs in the sandbox. It is ready when the build above ends.")
-                .h(px(38.))
-                .px(px(18.))
+            HERO.idle("setup-next", "Building the sandbox…", "The sign-in runs in the sandbox. It is ready when the build above ends.")
                 .into_any_element()
         }
         Step::Connect => match &s.login {
             Some((agent, _)) => {
                 let agent = agent.clone();
-                big("setup-next", "Show the sign-in", false)
+                HERO.button("setup-next", "Show the sign-in", false)
                     .tooltip(tip("Opens the panel of the sign-in that is running."))
                     .on_click(cx.listener(move |this, _, _, cx| this.setup_connect(&agent, cx)))
                     .into_any_element()
@@ -1167,7 +1162,7 @@ fn footer(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
                     .as_ref()
                     .and_then(|p| p.agents_available.iter().find(|a| *a == "claude").or(p.agents_available.first()).cloned())
                     .unwrap_or_else(|| "claude".into());
-                big("setup-next", "Sign in to an account", true)
+                HERO.button("setup-next", "Sign in to an account", true)
                     .tooltip(tip(format!("Signs in to {}. The other agents are on the line above.", setup::agent_name(&first))))
                     .on_click(cx.listener(move |this, _, _, cx| this.setup_connect(&first, cx)))
                     .into_any_element()
@@ -1180,25 +1175,25 @@ fn footer(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
                 Step::Prepare => "Prepare the sandbox",
                 _ => "Open the project",
             };
-            idle_button("setup-next", label, IN_FORK).h(px(38.)).px(px(18.)).into_any_element()
+            HERO.idle("setup-next", label, IN_FORK).into_any_element()
         }
         Step::Write if s.plan_error.is_some() => {
-            big("setup-next", "Try again", true).on_click(cx.listener(|this, _, _, cx| this.setup_replan(cx))).into_any_element()
+            HERO.button("setup-next", "Try again", true).on_click(cx.listener(|this, _, _, cx| this.setup_replan(cx))).into_any_element()
         }
         Step::Write if s.applying || s.planning => {
-            idle_button("setup-next", "Working…", "Coop is reading or writing the project files.").h(px(38.)).px(px(18.)).into_any_element()
+            HERO.idle("setup-next", "Working…", "Coop is reading or writing the project files.").into_any_element()
         }
         // The files are written only after they were on screen.
         Step::Write if !s.reviewing => {
-            big("setup-next", "Look at the files", true).on_click(cx.listener(|this, _, _, cx| this.setup_review(cx))).into_any_element()
+            HERO.button("setup-next", "Look at the files", true).on_click(cx.listener(|this, _, _, cx| this.setup_review(cx))).into_any_element()
         }
         Step::Write if s.instructions_preview.is_some() => {
-            idle_button("setup-next", "Review AGENTS.md", "Accept or cancel the preview first.").h(px(38.)).px(px(18.)).into_any_element()
+            HERO.idle("setup-next", "Review AGENTS.md", "Accept or cancel the preview first.").into_any_element()
         }
         Step::Write => {
             let review = s.review_action();
             let label = if review.as_ref().is_some_and(|r| r.build.is_some()) { "Write, commit and build" } else { "Write and commit" };
-            big("setup-next", label, true)
+            HERO.button("setup-next", label, true)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if let Some(review) = &review {
                         this.setup_apply(Some(review), cx);
@@ -1207,15 +1202,13 @@ fn footer(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
                 .into_any_element()
         }
         Step::Prepare if s.prepare.is_some() || s.reviewed_build.is_some() || s.confirming => {
-            idle_button("setup-next", "Preparing…", "The sandbox is being built. You can open the project meanwhile.")
-                .h(px(38.))
-                .px(px(18.))
+            HERO.idle("setup-next", "Preparing…", "The sandbox is being built. You can open the project meanwhile.")
                 .into_any_element()
         }
         Step::Prepare => {
-            big("setup-next", if s.needs_build_approval() { "Approve and build" } else { "Prepare the sandbox" }, true).on_click(cx.listener(|this, _, _, cx| this.setup_prepare(cx))).into_any_element()
+            HERO.button("setup-next", if s.needs_build_approval() { "Approve and build" } else { "Prepare the sandbox" }, true).on_click(cx.listener(|this, _, _, cx| this.setup_prepare(cx))).into_any_element()
         }
-        Step::Open => big("setup-next", "Open the project", true)
+        Step::Open => HERO.button("setup-next", "Open the project", true)
             .on_click(cx.listener(|this, _, window, cx| this.setup_finish(window, cx)))
             .into_any_element(),
     };
@@ -1246,7 +1239,7 @@ fn footer(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
         })
         // Once the files are there the project works; preparing the sandbox can wait for the first task.
         .when(matches!(step, Step::Prepare) && !in_fork(s), |d| {
-            d.child(big("setup-skip", "Open the project", false).on_click(cx.listener(|this, _, window, cx| this.setup_finish(window, cx))))
+            d.child(HERO.button("setup-skip", "Open the project", false).on_click(cx.listener(|this, _, window, cx| this.setup_finish(window, cx))))
         })
         .child(primary)
 }
