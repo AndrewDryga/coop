@@ -1853,7 +1853,7 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
 /// start needs, or that reading it downloads a service image, which can take minutes. While it
 /// reads, the group's row says so; a start that asks nothing and downloads nothing never opens it.
 pub fn services_panel_open(shell: &Shell) -> bool {
-    shell.start_review.as_ref().is_some_and(|s| s.review().working != Some(crate::start::READING) || s.downloading().is_some())
+    shell.start_review.as_ref().is_some_and(|s| !s.reading_quietly())
 }
 
 /// The approved `uses:` dependencies a start starts first: each one's name, its folder (in full on

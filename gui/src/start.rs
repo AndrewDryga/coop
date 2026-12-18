@@ -362,6 +362,14 @@ impl Session {
         Some(format!("Downloading {image} to read what it needs…"))
     }
 
+    /// The review is still being read and coop has said nothing the panel shows yet, such as a
+    /// download: exactly when `review()` says `READING` and `downloading()` is None, without
+    /// building the review. The window asks this on every frame.
+    pub fn reading_quietly(&self) -> bool {
+        let state = self.lock();
+        !state.needs_access && state.failed.is_none() && state.doc.is_none() && state.downloading.is_none()
+    }
+
     /// The approved `uses:` dependencies this start starts first. Shown only: nothing is asked about
     /// them and the start's arguments do not change.
     pub fn start_uses(&self) -> Vec<StartUse> {
@@ -1166,6 +1174,36 @@ mod tests {
         let read = Session::simulated("web", review_doc(), None);
         read.lock().downloading = Some("postgres:18".into());
         assert_eq!(read.downloading(), None);
+    }
+
+    #[test]
+    fn reading_quietly_matches_the_built_review_in_every_state() {
+        let quiet = |s: &Session| {
+            let built = s.review().working == Some(READING) && s.downloading().is_none();
+            assert_eq!(s.reading_quietly(), built);
+            built
+        };
+        assert!(quiet(&Session::simulated_reading("web", "Step 3/9 RUN npm ci", None)), "reading");
+        assert!(!quiet(&Session::simulated_reading("web", "Downloading postgres:18 for service db…", None)), "downloading");
+        let asking = Session::simulated("web", review_doc(), None);
+        assert!(asking.review().question.is_some());
+        assert!(!quiet(&asking), "asking");
+        let working = Session::simulated("web", review_doc(), None);
+        working.lock().starting = true;
+        assert_eq!(working.review().working, Some(STARTING));
+        assert!(!quiet(&working), "working");
+        let refused = Session::simulated("web", review_doc(), None);
+        assert!(refused.refused(&[format!("✗ {REFUSED}")]));
+        assert!(!quiet(&refused), "refused");
+        let done = Session::simulated("web", review_doc(), None);
+        done.lock().done = Some(true);
+        assert!(!quiet(&done), "done");
+        let failed = Session::simulated_reading("web", "", None);
+        failed.lock().failed = Some(vec!["coop up --json failed.".into()]);
+        assert!(!quiet(&failed), "failed");
+        let access = Session::simulated_reading("web", "", None);
+        access.lock().needs_access = true;
+        assert!(!quiet(&access), "waits for access");
     }
 
     /// A real child's stderr reaches the waiting panel while stdout stays the one review document.
