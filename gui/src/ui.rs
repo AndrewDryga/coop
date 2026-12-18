@@ -784,8 +784,8 @@ pub struct Shell {
     /// Escape left a field of the agent drawer or the console, and nothing took the keyboard
     /// since: the next Escape closes the drawer.
     drawer_escaped: bool,
-    /// The confirm card open in the last frame (merge, discard, push, sync), so each new one is focused once.
-    confirm_was_open: (bool, bool, bool, bool),
+    /// The confirm card open in the last frame (merge, discard, push, sync, delete tasks), so each new one is focused once.
+    confirm_was_open: (bool, bool, bool, bool, bool),
     /// The draft card whose × asks "Discard this draft?" in a menu under it.
     pub draft_asking: Option<usize>,
     pub create_inputs: Vec<gpui::Entity<crate::input::TextInput>>,
@@ -1170,6 +1170,9 @@ pub struct Shell {
     pub confirm_merge: bool,
     /// The fork's Discard button was pressed once and waits for the second press.
     pub confirm_discard: bool,
+    /// The tasks Delete asks about in the confirm card, as project, id and title: the open
+    /// task's, or every picked one. Empty while nothing asks.
+    pub confirm_delete: Vec<(String, String, String)>,
     /// The branch page a commit was opened from, to go back to.
     pub commit_from: Option<String>,
     /// What had focus when Tab went into a menu or card, to give it back when that closes.
@@ -1739,7 +1742,7 @@ impl Shell {
             confirm_opener: [cx.focus_handle(), cx.focus_handle(), cx.focus_handle()],
             confirm_return: None,
             drawer_escaped: false,
-            confirm_was_open: (false, false, false, false),
+            confirm_was_open: (false, false, false, false, false),
             draft_asking: None,
             create_inputs,
             run_target,
@@ -1869,6 +1872,7 @@ impl Shell {
             confirm_merge: false,
             confirm_push: None,
             confirm_sync: false,
+            confirm_delete: Vec::new(),
             just_merged: None,
             pulling: Vec::new(),
             check_runs: HashMap::new(),
@@ -2180,6 +2184,7 @@ impl Shell {
         self.confirm_merge = false;
         self.confirm_discard = false;
         self.confirm_push = None;
+        self.confirm_delete.clear();
         self.undo_ask = None;
         self.run_menu = None;
         self.auto_review_open = false;
@@ -12484,30 +12489,42 @@ impl Shell {
         self.armed_action() == Some(id)
     }
 
-    /// Deletes a task for good, on the second press: `coop tasks rm <id> --yes`. The first press
-    /// only arms it, and the menu stays open saying so.
-    pub fn delete_task(&mut self, project: &str, id: &str, title: &str, cx: &mut Context<Self>) {
-        let key = format!("task\t{project}\t{id}");
-        if !self.delete_waits(&key) {
-            return self.arm(key, cx);
-        }
-        self.delete_armed = None;
+    /// Asks in the confirm card before deleting these tasks (project, id, title): the open task's
+    /// one, or every picked one. Nothing is deleted until the card's Delete is pressed.
+    pub fn ask_delete(&mut self, tasks: Vec<(String, String, String)>, cx: &mut Context<Self>) {
         self.run_menu = None;
-        if self.mode == Mode::Demo {
-            return self.say(format!("Simulated data. On this Mac coop would delete \"{title}\"."), cx);
-        }
-        let Some(dir) = self.project_path(project) else { return };
+        self.confirm_delete = tasks;
+        cx.notify();
+    }
+
+    /// Deletes the tasks the confirm card asked about, for good: `coop tasks rm <id> --yes` each,
+    /// one project's after another's.
+    pub fn delete_asked(&mut self, cx: &mut Context<Self>) {
+        let tasks = std::mem::take(&mut self.confirm_delete);
+        let Some((_, _, title)) = tasks.first() else { return };
         let short: String = title.chars().take(32).collect();
-        if self.task.as_ref().is_some_and(|(p, t)| p == project && t == id) {
+        let done = if tasks.len() == 1 { format!("Deleted \"{short}\"") } else { format!("Deleted {} tasks", tasks.len()) };
+        if self.mode == Mode::Demo {
+            let what = if tasks.len() == 1 { format!("\"{title}\"") } else { format!("{} tasks", tasks.len()) };
+            return self.say(format!("Simulated data. On this Mac coop would delete {what}."), cx);
+        }
+        if self.task.as_ref().is_some_and(|(p, t)| tasks.iter().any(|(project, id, _)| p == project && t == id)) {
             self.close_task(cx);
         }
-        self.run_then(
-            dir,
-            task_command("rm", id).into_iter().chain(["--yes".into()]).collect(),
-            format!("Deleted \"{short}\""),
-            |_, _| {},
-            cx,
-        );
+        self.picked.retain(|(p, t)| !tasks.iter().any(|(project, id, _)| p == project && t == id));
+        let mut projects: Vec<&str> = tasks.iter().map(|(p, ..)| p.as_str()).collect();
+        projects.sort();
+        projects.dedup();
+        for project in projects {
+            let Some(dir) = self.project_path(project) else { continue };
+            let commands: Vec<Vec<String>> = tasks
+                .iter()
+                .filter(|(p, ..)| p == project)
+                .map(|(_, id, _)| task_command("rm", id).into_iter().chain(["--yes".into()]).collect())
+                .collect();
+            self.run_series(dir, commands, done.clone(), cx);
+        }
+        cx.notify();
     }
 
     /// Ends the open task's agent now. What was said stays, and the next message starts it again.
@@ -12797,6 +12814,8 @@ impl Shell {
     /// open; a selection that drops to one task opens that task.
     pub fn pick_task(&mut self, project: &str, id: &str, cx: &mut Context<Self>) {
         self.stash_drafts(cx);
+        // The question was about the tasks picked before this press.
+        self.confirm_delete.clear();
         let key = (project.to_string(), id.to_string());
         if self.picked.is_empty() {
             self.picked.extend(self.task.take().filter(|open| *open != key));
@@ -12817,6 +12836,7 @@ impl Shell {
 
     pub fn clear_picked(&mut self, cx: &mut Context<Self>) {
         self.picked.clear();
+        self.confirm_delete.clear();
         cx.notify();
     }
 
@@ -12829,7 +12849,7 @@ impl Shell {
             self.lightbox_change(by, window, cx)
         } else if self.run_menu.is_some() {
             self.tab(by > 0, window, cx)
-        } else if self.sheet.is_none() && self.confirm_was_open == (false, false, false, false) {
+        } else if self.sheet.is_none() && self.confirm_was_open == (false, false, false, false, false) {
             let rail = self.rail_focus.is_focused(window);
             let steps: Vec<_> = self.steps.borrow().iter().filter(|(s, ..)| matches!(s, ListStep::Scope(..)) == rail).cloned().collect();
             let at = steps.iter().position(|(s, ..)| self.step_on(s));
@@ -12921,6 +12941,9 @@ impl Shell {
             }
         } else if self.armed_action().is_some() {
             self.delete_armed = None;
+            cx.notify();
+        } else if !self.confirm_delete.is_empty() {
+            self.confirm_delete.clear();
             cx.notify();
         } else if self.auto_review_open {
             self.auto_review_open = false;
@@ -13455,6 +13478,7 @@ impl Shell {
 
     pub fn close_task(&mut self, cx: &mut Context<Self>) {
         self.stash_drafts(cx);
+        self.confirm_delete.clear();
         self.label_input.update(cx, |i, cx| i.set_text("", cx));
         self.task = None;
         self.docs = None;
@@ -14142,8 +14166,9 @@ impl Render for Shell {
             self.drawer_escaped = false;
         }
         // A confirm card takes the keyboard when it opens, so Tab is not needed to reach it.
-        let confirming = (self.confirm_merge, self.confirm_discard, self.confirm_push.is_some(), self.confirm_sync);
-        let closed = (false, false, false, false);
+        let confirming =
+            (self.confirm_merge, self.confirm_discard, self.confirm_push.is_some(), self.confirm_sync, !self.confirm_delete.is_empty());
+        let closed = (false, false, false, false, false);
         if confirming != self.confirm_was_open {
             if confirming != closed {
                 if self.confirm_was_open == closed {

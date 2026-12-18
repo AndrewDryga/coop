@@ -2,7 +2,7 @@
 name: gui-confirm-by-what-is-lost
 description: in the desktop app an action asks first by how much it loses - destroys work uses the shared confirm card, interrupts running work needs a second press within 6 seconds, restorable acts at once
 scope: architecture
-sources: [gui/src/ui.rs, gui/src/controls.rs, gui/src/views/review.rs, gui/src/views/boxes.rs, gui/src/views/checkout/selection.rs]
+sources: [gui/src/ui.rs, gui/src/controls.rs, gui/src/views/review.rs, gui/src/views/tasks.rs, gui/src/views/boxes.rs, gui/src/views/checkout/selection.rs]
 check: make desktop-test
 updated: 2026-12-18
 ---
@@ -12,11 +12,11 @@ updated: 2026-12-18
 Pick the confirmation by what the action loses, not by the page it is on:
 
 1. **Destroys work or is hard to get back** (discard a fork, delete locally, remove a worktree,
-   delete a task, kill a box, discard files, a typed draft): `confirm_card(Tone::Fail, question,
+   delete a task or several picked tasks, discard files, a typed draft): `confirm_card(Tone::Fail, question,
    detail, cancel, act)` from `gui/src/ui.rs`. The question, what is lost, Cancel, and the
    `danger_button` last. Cancel carries `.track_focus(&shell.confirm_focus)`, so the card takes the
    keyboard on Cancel and Return never destroys anything.
-2. **Interrupts running work and loses nothing** (stop an agent, a box or a loop): a second press
+2. **Interrupts running work and loses nothing** (stop an agent, a box or a loop, kill a box): a second press
    on the same control within 6 seconds, through `Shell::arm` (it draws the control again the
    moment the 6 seconds end). The armed control is red; an icon-only one says "Press again to
    stop" in its tooltip. "Stop after this task" lets the task finish, so it acts at once.
@@ -36,8 +36,8 @@ and nothing (an 18-point tab × stopped a working agent). The owner's design dec
 
 **How to apply:** `make desktop-test` runs `confirm_questions_use_the_shared_card`, which fails
 when a view tints its own strip (`bg(alpha(theme::danger(), 0.08))` or the amber one); the
-self-test checks that the discard card focuses Cancel and that a working agent's tab × needs a
-second press. Review catches a new action placed in the wrong tier.
+self-test checks that the discard card and the delete task card focus Cancel, that Return there
+keeps the task, and that a working agent's tab × needs a second press. Review catches a new action placed in the wrong tier.
 
 ## Changelog
 - 2026-12-18 — written with `confirm_card`. Swept `gui/src`: moved merge, discard a fork, delete
@@ -47,3 +47,6 @@ second press. Review catches a new action placed in the wrong tier.
   be restored. Left for later (queued in the task's log): delete a task and kill a box still use
   the second press (tier 2 strength) instead of the card; the file discard confirm stays inside
   its menu.
+- 2026-12-18 — Delete task moved onto the card: a task's menus ask with its title, a selection of
+  several picked tasks asks once with the count (new Delete row in the selection's menu). Kill a
+  box stays a second press: it interrupts running work, so it is listed under tier 2.

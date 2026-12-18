@@ -1115,6 +1115,7 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                 .border_t_1()
                 .border_color(theme::rule())
                 .bg(theme::rail())
+                .when(shell.confirm_delete.iter().any(|(p, id, _)| *p == project.name && *id == t.id), |d| d.child(delete_card(shell, cx)))
                 // Who works on the task and who answers, with the button that starts the work.
                 .child({
                     let meter = thread.as_ref().and_then(|th| shell.context_meter("context-task", th, cx));
@@ -5036,6 +5037,10 @@ fn picked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
     } else {
         None
     };
+    // Delete takes tasks, as a task's own menu does: no idea, and none an agent is on now.
+    let deletable = tasks
+        .iter()
+        .all(|(p, t)| !t.more.backlog && !(t.state == TaskState::InProgress && (t.worker.is_some() || t.run(&p.name, &w.runs).is_some())));
     let rows = tasks.iter().enumerate().map(|(i, (p, t))| {
         let (project, id) = (p.name.clone(), t.id.clone());
         let color = if t.more.backlog { theme::cyan() } else { state_color(t.state) };
@@ -5144,6 +5149,7 @@ fn picked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                 .border_t_1()
                 .border_color(theme::rule())
                 .bg(theme::rail())
+                .when(shell.confirm_delete.len() > 1, |d| d.child(delete_card(shell, cx)))
                 .child(
                     div()
                         .flex()
@@ -5151,11 +5157,42 @@ fn picked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                         .gap(px(theme::SPACE_8))
                         .child(pickers_label("Agent", "The agent the button starts on these tasks. It is not a conversation."))
                         .child(run_pickers(shell, w, 3, tasks.first().map(|(p, _)| p.path.clone()).unwrap_or_default(), cx))
-                        .when(!mixed, |d| d.child(div().flex_1()).child(picked_actions(shell, &tasks, why_not, cx))),
+                        .when(!mixed, |d| d.child(div().flex_1()).child(picked_actions(shell, &tasks, why_not, deletable, cx))),
                 )
                 // Two move buttons beside the pickers would squeeze the model's name away: they get a row.
-                .when(mixed, |d| d.child(div().flex().justify_end().child(picked_actions(shell, &tasks, why_not, cx)))),
+                .when(mixed, |d| d.child(div().flex().justify_end().child(picked_actions(shell, &tasks, why_not, deletable, cx)))),
         )
+}
+
+/// The question before Delete removes tasks for good: the task's title, or how many are picked,
+/// and what goes with them. Cancel takes the keyboard, so Return keeps the tasks.
+fn delete_card(shell: &Shell, cx: &mut Context<Shell>) -> Div {
+    let n = shell.confirm_delete.len();
+    let (question, said, act) = match shell.confirm_delete.first() {
+        Some((_, _, title)) if n == 1 => (
+            format!("Delete task \"{title}\"?"),
+            "Its folder is deleted, with its notes, screenshots and artifacts. Its commits stay.".to_string(),
+            "Delete task".to_string(),
+        ),
+        _ => (
+            format!("Delete {n} tasks?"),
+            "Their folders are deleted, with their notes, screenshots and artifacts. Their commits stay.".to_string(),
+            format!("Delete {n} tasks"),
+        ),
+    };
+    confirm_card(
+        Tone::Fail,
+        question,
+        div().child(said),
+        crate::controls::placed(
+            button("delete-cancel", "Cancel", false).track_focus(&shell.confirm_focus).on_click(cx.listener(|this, _, _, cx| {
+                this.confirm_delete.clear();
+                cx.notify();
+            })),
+            "delete cancel",
+        ),
+        crate::controls::placed(danger_button("delete-go", act).on_click(cx.listener(|this, _, _, cx| this.delete_asked(cx))), "delete go"),
+    )
 }
 
 /// The bar at the foot of the panel that starts work on the task: which agent, and where it runs.
@@ -5226,27 +5263,14 @@ fn run_bar(shell: &Shell, w: &World, p: &Project, t: &Task, cx: &mut Context<She
                                     )))
                                 })
                                 .when(!done || has_undo, |d| d.child(div().my(px(theme::SPACE_4)).h(px(1.)).flex_none().bg(theme::rule())))
-                                .child(
-                                    menu_row(
-                                        "more-delete",
-                                        None,
-                                        if shell.delete_waits(&format!("task\t{}\t{}", p.name, t.id)) {
-                                            "Press again to delete".into()
-                                        } else {
-                                            "Delete".into()
-                                        },
-                                        None,
-                                        false,
-                                    )
-                                    .text_color(theme::danger())
-                                    .on_click(cx.listener(
-                                        move |this, event: &gpui::ClickEvent, _, cx| {
-                                            if event.click_count() == 1 {
-                                                this.delete_task(&name_c, &id_c, &title_c, cx)
-                                            }
-                                        },
-                                    )),
-                                ),
+                                .child(crate::controls::placed(
+                                    menu_row("more-delete", None, "Delete…".into(), None, false)
+                                        .text_color(theme::danger())
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.ask_delete(vec![(name_c.clone(), id_c.clone(), title_c.clone())], cx)
+                                        })),
+                                    "task menu delete",
+                                )),
                         )
                         .with_priority(2),
                     )
@@ -5296,25 +5320,14 @@ fn run_bar(shell: &Shell, w: &World, p: &Project, t: &Task, cx: &mut Context<She
                                 )))
                             })
                             .child(div().my(px(theme::SPACE_4)).h(px(1.)).flex_none().bg(theme::rule()))
-                            .child(
-                                menu_row(
-                                    "delete-task",
-                                    None,
-                                    if shell.delete_waits(&format!("task\t{}\t{}", p.name, t.id)) {
-                                        "Press again to delete".into()
-                                    } else {
-                                        "Delete".into()
-                                    },
-                                    None,
-                                    false,
-                                )
-                                .text_color(theme::danger())
-                                .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
-                                    if event.click_count() == 1 {
-                                        this.delete_task(&name_g, &id_g, &title_g, cx)
-                                    }
-                                })),
-                            ),
+                            .child(crate::controls::placed(
+                                menu_row("delete-task", None, "Delete…".into(), None, false)
+                                    .text_color(theme::danger())
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.ask_delete(vec![(name_g.clone(), id_g.clone(), title_g.clone())], cx)
+                                    })),
+                                "run menu delete",
+                            )),
                     )
                     .with_priority(2),
                 )
@@ -5324,7 +5337,7 @@ fn run_bar(shell: &Shell, w: &World, p: &Project, t: &Task, cx: &mut Context<She
 
 /// What can be done with the picked tasks: one button, with the rest in its menu. Ideas alone
 /// have one thing to do, which is to go to Todo; ideas picked with tasks show their moves.
-fn picked_actions(shell: &Shell, tasks: &[(&Project, &Task)], why_not: Option<&'static str>, cx: &mut Context<Shell>) -> Div {
+fn picked_actions(shell: &Shell, tasks: &[(&Project, &Task)], why_not: Option<&'static str>, deletable: bool, cx: &mut Context<Shell>) -> Div {
     // A task under investigation is in the backlog while its card is in Todo: it can be sent
     // to the backlog, where it then stays, and nothing else moves it to todo.
     let held = |p: &Project, t: &Task| shell.held_for_todo(&p.name, t);
@@ -5396,6 +5409,16 @@ fn picked_actions(shell: &Shell, tasks: &[(&Project, &Task)], why_not: Option<&'
                                     this.move_picked(true, cx)
                                 },
                             )))
+                        })
+                        .when(deletable, |d| {
+                            let asked: Vec<(String, String, String)> =
+                                tasks.iter().map(|(p, t)| (p.name.clone(), t.id.clone(), t.title.clone())).collect();
+                            d.child(div().my(px(theme::SPACE_4)).h(px(1.)).flex_none().bg(theme::rule())).child(crate::controls::placed(
+                                menu_row("picked-delete", None, format!("Delete {} tasks…", tasks.len()), None, false)
+                                    .text_color(theme::danger())
+                                    .on_click(cx.listener(move |this, _, _, cx| this.ask_delete(asked.clone(), cx))),
+                                "picked menu delete",
+                            ))
                         }),
                 )
                 .with_priority(2),

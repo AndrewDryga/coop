@@ -1041,6 +1041,53 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
             })
             .unwrap_or_default();
         check("an unsent message waits for its task", kept == (String::new(), "half a thought".to_string()));
+        // Delete asks in the shared confirm card: Cancel takes the keyboard, so Return keeps the
+        // task; Escape closes the card and keeps the selection; the danger button deletes.
+        let asking = |window: &gpui::WindowHandle<ui::Shell>, cx: &mut gpui::AsyncApp| {
+            window.update(cx, |s, w, _| (s.confirm_delete.iter().map(|(p, id, _)| (p.clone(), id.clone())).collect::<Vec<_>>(), s.confirm_focus.is_focused(w))).unwrap_or_default()
+        };
+        let _ = window.update(cx, |shell, _, cx| {
+            shell.open_task(&todo[0].0, &todo[0].1, cx);
+            shell.toggle_run_menu("task-run", "", cx);
+        });
+        let pressed = press_drawn(cx, "run menu delete").await;
+        check("a task's Delete asks in the confirm card with Cancel focused", pressed && asking(&window, cx) == (vec![todo[0].clone()], true));
+        key(cx, "enter");
+        let kept = window
+            .update(cx, |s, _, _| {
+                s.confirm_delete.is_empty() && s.shared().world.lock().is_ok_and(|w| w.project(&todo[0].0).is_some_and(|p| p.find_task(&todo[0].1).is_some()))
+            })
+            .unwrap_or(false);
+        check("Return on the delete question's Cancel keeps the task", kept);
+        let _ = window.update(cx, |shell, _, cx| {
+            shell.pick_task(&todo[1].0, &todo[1].1, cx);
+            shell.toggle_run_menu("picked-run", "", cx);
+        });
+        let pressed = press_drawn(cx, "picked menu delete").await;
+        check("Delete on two picked tasks asks once, for both", pressed && asking(&window, cx) == (todo.clone(), true));
+        key(cx, "escape");
+        check(
+            "Escape closes the delete question and keeps the selection",
+            window.update(cx, |s, _, _| s.confirm_delete.is_empty() && s.picked == todo).unwrap_or(false),
+        );
+        let _ = window.update(cx, |shell, _, cx| {
+            shell.toast = None;
+            shell.toggle_run_menu("picked-run", "", cx);
+        });
+        let asked = press_drawn(cx, "picked menu delete").await;
+        let deleted = asked && press_drawn(cx, "delete go").await;
+        check(
+            "the delete question's danger button deletes the picked tasks",
+            deleted
+                && window
+                    .update(cx, |s, _, _| s.confirm_delete.is_empty() && s.toast.as_ref().is_some_and(|t| t.text.contains("would delete 2 tasks")))
+                    .unwrap_or(false),
+        );
+        let _ = window.update(cx, |shell, _, cx| {
+            shell.toast = None;
+            shell.clear_picked(cx);
+        });
+        send(cx, vec![]);
         // For a picture: two picked cards held by the pointer are a stack.
         if std::env::var("COOP_GUI_SNAPS").is_ok() {
             let _ = window.update(cx, |shell, _, cx| {

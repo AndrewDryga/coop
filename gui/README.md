@@ -418,7 +418,9 @@ says Working and cannot be chosen. While agents work, the button reads **Stop af
 at the same size. Work started outside the app shows that button disabled, with the reason.
 
 Picked tasks that cannot run together because ideas are among them show **Move to Todo** and
-**Move to backlog** as buttons. A backlog idea's panel has one **Move to Todo**, at its foot. In a
+**Move to backlog** as buttons. **Delete…** in a task's menu, or in the picked tasks' menu, asks in
+the red confirm card with the title or the count, Cancel focused; only its **Delete** button
+deletes. A backlog idea's panel has one **Move to Todo**, at its foot. In a
 task's panel the titles of the sections out of view stay at the top or bottom edge; a press on
 one goes to that section.
 
