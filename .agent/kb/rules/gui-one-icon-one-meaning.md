@@ -1,0 +1,70 @@
+---
+name: gui-one-icon-one-meaning
+description: in the desktop app one icon has one meaning and one meaning has one icon; the table of fixed meanings and their glyphs
+scope: architecture
+sources: [gui/src/theme.rs, gui/src/ui.rs, gui/src/controls.rs, gui/src/views/review.rs, gui/src/views/tasks.rs, gui/src/views/overview.rs, gui/src/views/network.rs, gui/src/views/needs.rs, gui/src/views/boxes.rs, gui/src/views/setup.rs, gui/src/views/timeline.rs, gui/src/views/activity.rs, gui/src/diagnostics/view.rs]
+check: make desktop-test
+updated: 2026-12-18
+---
+
+# Give each icon one meaning, and each meaning one icon
+
+An icon in the desktop app (`gui/`) is read like a word. When one glyph means two things, or two
+glyphs mean one thing, the person has to stop and work out which. Take the glyph for a meaning
+from this table. A meaning that is not here gets a glyph no other meaning uses, from the same
+Lucide set in `theme::icon_svg`, and a row here in the same commit.
+
+| meaning | glyph |
+|---|---|
+| passed or healthy (checks, a step, a box ready, signed in) | `check-circle`, green |
+| done task | `box-check`; on a commit row that closed a task, the `tasks` glyph, muted |
+| ticked item, chosen row, copied | `check` (`done_mark`, `check_mark`) |
+| merged | `merge` |
+| failed | `x-circle`, red |
+| warning | `alert` |
+| blocked (a task, a host) | `ban` |
+| an approval waits | `lock` |
+| running | the pulse (`charts::pulse`), cyan |
+| queued, or waits for a time or another task | `clock`, muted |
+| not started or idle | `ring` |
+| fork | `git-fork` |
+| branch or worktree | `branch` |
+| push, to push, traffic sent | `arrow-up-from-line` |
+| fetch, clone, traffic received | `arrow-down-to-line` |
+| high priority | `flame` |
+| discard (destroys work) | `trash` |
+| close, remove from a list, clear | `x` |
+| stop | `power` |
+| opens below (a menu, an open fold) | `chevron-down`; a closed fold is `right` |
+| previous and next | `left`/`right` across, `up`/`down` down a list |
+| AI writes or suggests | `sparkles` |
+
+Signed and not signed are words with a status dot, not a glyph. A need row draws the thing that
+waits (`need_look`), each kind its own glyph, all in the waits-for-you color.
+
+**Why:** the owner, 2026-12-18, on a Review commit row with two green checks in circles: "look
+green icons means task closed in one place and commit signed in other? can you make sure our
+icons are unique per case not reused? iconography should be top tier, like typography (fix it too
+if needed)!"
+
+**How to apply:** in a diff, every new `icon("…", …)` names a glyph from the table for its
+meaning; a glyph used for a second meaning, or a second glyph for a listed meaning, is a
+violation. Two glyphs that read alike at 13 points (a green ticked box and a green check in a
+circle) count as one glyph: do not put them on the same row. `make desktop-test` runs
+`every_need_kind_has_its_own_icon_and_one_color`, which fails when two need kinds share a glyph.
+The rest is caught by review until the `Glyph` enum of phase 2 names each meaning in one place.
+
+## Changelog
+- 2026-12-18 — written from the owner's note (task 2026-12-18-give-every-icon-one-meaning-across-the-app-and-c,
+  still in progress). Phase 1 listed every glyph the app draws in the task's `artifacts/icons.md`:
+  723 uses at 636 places in 29 files, 74 of 75 Lucide glyphs in use, 25 clashes (the worst:
+  `check-circle` with 7 meanings, `branch` with 5, `up` with 6, `clock` with 6, `x` with 5).
+  Phase 2a (commit b35c21f4c) added `git-fork`, `arrow-up-from-line`, `arrow-down-to-line` and
+  `trash` and fixed about 75 places on Review, Tasks, Needs you, Overview, Network, Boxes, Setup,
+  Accounts, the drafts, the switcher, the pull request page and the comments: the closed task on
+  a commit row (the owner's picture), done tasks, merged, fork, push, discard, running, waiting,
+  folding and previous/next. Phase 2 is pending in the same task: the rest listed in its log
+  under "Left for 2b" (the Review list's unpushed branch, Actions skipped, the rail's Clone, the
+  startup and Diagnostics folds, the console tab's fork glyph and its red `x` for stop, the
+  timeline's drop target and commit color, Blocked activity's two empty-state glyphs, the Tasks
+  section headings and form labels as words only), then the `Glyph` enum and its tests.

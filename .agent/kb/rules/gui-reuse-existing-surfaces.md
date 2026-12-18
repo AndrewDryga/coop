@@ -1,6 +1,6 @@
 ---
 name: gui-reuse-existing-surfaces
-description: reuse existing desktop controls and give detailed investigations a navigable page
+description: reuse existing desktop controls, add no panel or row an existing element can carry, and give detailed investigations a navigable page
 scope: architecture
 sources: [gui/src/diagnostics/view.rs, gui/src/views/boxes.rs, gui/src/git/pull_request/worktree.rs, gui/src/live.rs, gui/src/git/pull_request/actions.rs, gui/src/views/review/actions.rs, gui/src/views/draft.rs, gui/src/controls.rs, gui/src/views/setup.rs, gui/src/views/checkout.rs, gui/src/views/checkout/comments.rs, gui/src/views/checkout/selection.rs, gui/src/views/checkout/feed.rs, gui/src/views/timeline.rs, gui/src/views/accounts.rs, gui/src/views/network.rs, gui/src/views/activity.rs, gui/src/views/review.rs, gui/src/views/pull_request.rs, gui/src/git/pull_request.rs, gui/src/git/pull_request/evidence.rs, gui/src/shot_diff.rs, gui/src/views/tasks.rs, gui/src/ui.rs]
 check: none
@@ -13,6 +13,15 @@ Before adding a panel, look at the whole window and the next screenful. Leave
 a summary alone when its details already appear on the page. When something
 must stay visible during scrolling, pin the original row with its controls.
 Check the transition into the next row and click through every pinned control.
+
+Add no panel or row for what an existing element can carry. A need the person
+has not opened gets a small dot over its own icon, not a "While you were away"
+panel. A row that stays in view above a scrolling list (All projects) sits in
+the plain layout above the list, with a small fixed gap (`theme::SPACE_6`)
+outside the scroll box, never floating over the rows. A row whose details are
+all in the table opens nothing: no card at the foot that repeats it. A header
+button stays in view while another panel is open beside it; it hides only while
+its own panel is open.
 
 Check shared controls at the minimum window size (1180 × 720) with long labels,
 counts, hover states and menus open. Keep each tab label intact. When extra
@@ -90,7 +99,7 @@ conversations and Super Agent. Match the log to the conversation even when forks
 share a launch directory. Count only actual queue time as waiting for a startup slot.
 Keep preparatory work off the path of the first message.
 
-Hide the project in fork and commit metadata when the sidebar names it.
+Leave the chosen project out of rows ([[gui-rows-leave-out-the-chosen-scope]]).
 Use the same project and branch labels in the checkout and the back button.
 When checks are due on a ready fork, offer Run checks first. Keep Discard
 fork in the action menu with confirmation. Disable unavailable menu actions
@@ -158,6 +167,28 @@ can span many checkouts. Open its recorded attempts first and offer a rule
 only in that detail, scoped to a known checkout and the selected port.
 
 ## Changelog
+
+- 2026-12-18 — the owner's notes of the day. On the sidebar: "all projects should be out of
+  scrollzone so its always on top", then feedback that the fixed row looked like a card floating
+  over the list (tasks 2026-12-18-sidebar-keep-all-projects-above-the-scrolling-li, commits
+  e5f13989a and 75b38cd91: the row sits above the scroll box with a 6 pt gap, and the self-test
+  check "the project list scrolls under All projects, which stays in place above it with a gap"
+  requires it). On Diagnostics: "If there are no details more than we can show in table already
+  no point to open anything at all" (2026-12-18-diagnostics-a-row-opens-the-action-s-real-output,
+  commit 9053b66a9: the foot card is gone; a row opens the kept output or nothing; failure rows
+  are named by what the person was doing, or "App message", not "Failed"). On the While you were
+  away panel, feedback of 2026-12-18: "Remove the standalone While you were away panel entirely.
+  It duplicates existing Overview information and wastes vertical space. Instead, overlay a
+  small, subtle unread dot on existing Needs you item icons" (pending in
+  2026-12-18-while-you-were-away-count-time-without-any-input, not yet on main). On Network:
+  "network settings button should be visible in this state, it disappears only when it's
+  submenu is open" (2026-12-18-network-keep-the-network-settings-button-in-view, commit
+  8397dab92). On the Review header: "button on [the right] is not positioned pixel perfect"
+  (2026-12-18-page-header-line-up-the-panel-button-with-the-ti, commit 0df347858). Sweep: every
+  control beside a `Shell::header` title measured within half a device pixel of the arrows
+  (Boxes Diagnostics, Show logs in Finder, Network's pending approvals, Start preview, the
+  Uncommitted changes heading); only Review's list button needed its gap fixed. Moved the line
+  about the project in fork and commit metadata to [[gui-rows-leave-out-the-chosen-scope]].
 
 - 2026-12-18 — Tooltip wording rule. Swept every `tip(` and icon button label: 45 orders and bare labels became results; four × gained tooltips; `command_tip(` has one use, Push in a terminal.
 

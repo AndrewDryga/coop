@@ -209,8 +209,18 @@ updated: <YYYY-MM-DD>                # last edit
 - [every-list-stays-reachable](every-list-stays-reachable.md) — every list in the desktop app and the CLI reaches every item, and its work grows with what is shown, not with project size
 - [gui-problems-use-the-notice](gui-problems-use-the-notice.md) — in the desktop app a caution or an error uses the notice component, never a bare sentence between other elements
 - [gui-confirm-by-what-is-lost](gui-confirm-by-what-is-lost.md) — a desktop action confirms by what it loses: the shared confirm card, a second press within 6 seconds, or nothing for what can be restored
-- [gui-reuse-existing-surfaces](gui-reuse-existing-surfaces.md) — reuse desktop controls and give detailed investigations a navigable page
+- [gui-reuse-existing-surfaces](gui-reuse-existing-surfaces.md) — reuse desktop controls, add no panel or row an existing element can carry, and give detailed investigations a navigable page
 - [gui-clipped-labels](gui-clipped-labels.md) — reveal the full text of shortened desktop labels on hover
+- [gui-draw-only-what-the-person-can-use](gui-draw-only-what-the-person-can-use.md) — no line that only says nothing is wrong and no note the person cannot act on; an empty state shows nothing or the next step
+- [gui-actions-run-in-the-app](gui-actions-run-in-the-app.md) — a button acts in the app; a terminal only after a failure that needs one or on request; background work is listed in the bottom bar, not opened as a tab
+- [gui-actions-are-small-buttons-on-their-thing](gui-actions-are-small-buttons-on-their-thing.md) — an action is a small button on what it changes, a way back a small button at the left, the owed answer the panel's main control, a status line's action a quiet dashed link
+- [gui-one-icon-one-meaning](gui-one-icon-one-meaning.md) — one icon has one meaning and one meaning has one icon; the table of fixed glyphs
+- [gui-colors-keep-one-meaning](gui-colors-keep-one-meaning.md) — cyan working, green finished, yellow waits for the person, amber the main button and selected tab, red only on failure and the destructive button
+- [gui-rare-detail-on-hover](gui-rare-detail-on-hover.md) — rarely needed detail shows on hover (and Tab) of the line that sums it up, not as rows on the page
+- [gui-times-read-as-time-ago](gui-times-read-as-time-ago.md) — a time on a card is time ago with the full date on hover, through `ui::ago`
+- [gui-rows-leave-out-the-chosen-scope](gui-rows-leave-out-the-chosen-scope.md) — a card or row does not repeat the chosen project's name; one shared rule decides
+- [gui-a-gesture-moves-one-area](gui-a-gesture-moves-one-area.md) — a wheel or gesture moves only the area under the pointer; a pinch zooms what can zoom
+- [gui-placeholders-are-the-apps-words](gui-placeholders-are-the-apps-words.md) — a field's placeholder is the app's own fixed words, never text read from a file, an agent or a command
 - [desktop-package-build](desktop-package-build.md) — verify the packaged desktop build when changing feature-gated GUI code
 - [desktop-selection-scope](desktop-selection-scope.md) — keep Git actions and commit drafts within the reviewed selection
 - [desktop-starts-selected-project](desktop-starts-selected-project.md) — start the selected dev server even when a dependency is already running, and group published ports by owner
