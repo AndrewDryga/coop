@@ -1652,6 +1652,18 @@ fn main() {
                                     }
                                 }
                             }),
+                            // "quiet": nothing runs, and the first project's first Todo task waits until an
+                            // hour from now, as a task coop holds back with not_before.
+                            ("quiet", _) => shell.shared().update(|w| {
+                                w.runs.clear();
+                                let Some(p) = w.projects.first_mut() else { return };
+                                let at = std::time::SystemTime::now() + Duration::from_secs(3600);
+                                if let Some(t) = p.tasks.iter_mut().find(|t| t.state == model::TaskState::Todo) {
+                                    t.more.not_before = Some(at);
+                                    t.waits = Some(format!("until {}", &model::clock(at)[..5]));
+                                }
+                                p.recount();
+                            }),
                             // "conflict=<project>/<fork>": that fork's reviewed commits conflict
                             // with the project branch.
                             ("conflict", at) => {

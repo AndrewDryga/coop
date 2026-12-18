@@ -83,6 +83,11 @@ fn groups<'a>(w: &'a World, needs: &[&'a Need]) -> Vec<Group<'a>> {
     groups
 }
 
+/// How many rows Needs you lists for these needs: every count of needs is in rows.
+pub fn row_count(w: &World, needs: &[&Need]) -> usize {
+    groups(w, needs).len()
+}
+
 /// What a group of `n` needs of one kind is called in its title.
 fn kind_words(kind: NeedKind, n: usize) -> &'static str {
     let one = n == 1;
@@ -236,7 +241,8 @@ pub fn in_order<'a>(w: &'a World, scope: &'a Scope) -> Vec<&'a Need> {
 
 pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoElement {
     let all = in_order(w, &shell.scope);
-    let count = |kind: NeedKind| all.iter().filter(|n| n.kind == kind).count();
+    // Each chip counts the rows the list shows with it picked.
+    let count = |kind: NeedKind| row_count(w, &all.iter().copied().filter(|n| n.kind == kind).collect::<Vec<_>>());
     // A kind that emptied while it was the filter shows everything again.
     let only = shell.needs_kind.filter(|kind| count(*kind) > 0);
     let kinds: Vec<(NeedKind, &str, usize)> = KINDS.iter().map(|(kind, name)| (*kind, *name, count(*kind))).filter(|k| k.2 > 0).collect();
@@ -246,7 +252,7 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
         .flex_wrap()
         .items_center()
         .gap(px(theme::SPACE_8))
-        .child(toggle_chip("needs-all", "All", Some(all.len()), only.is_none(), theme::cyan()).on_click(cx.listener(|this, _, _, cx| {
+        .child(toggle_chip("needs-all", "All", Some(row_count(w, &all)), only.is_none(), theme::cyan()).on_click(cx.listener(|this, _, _, cx| {
             this.needs_kind = None;
             cx.notify();
         })))
@@ -324,6 +330,30 @@ mod tests {
         let only = groups(&w, &[&request]);
         assert_eq!(only[0].tasks.len(), 1);
         assert_eq!(only[0].tasks[0].id, "request");
+    }
+
+    #[test]
+    fn every_needs_count_is_in_the_rows_the_list_shows() {
+        let w = World::default();
+        let question = Need {
+            kind: NeedKind::Decision,
+            title: String::new(),
+            project: "web".into(),
+            detail: String::new(),
+            since: None,
+            action: "Answer",
+            argv: Vec::new(),
+            task: Some("pick".into()),
+            fork: None,
+        };
+        let other = Need { task: Some("store".into()), ..question.clone() };
+        let sign_in = Need { kind: NeedKind::SignIn, task: None, ..question.clone() };
+        // Two questions on one task are one row: three rows, not four needs.
+        let all = [&question, &question, &other, &sign_in];
+        assert_eq!(groups(&w, &all).len(), 3);
+        assert_eq!(row_count(&w, &all), 3);
+        assert_eq!(row_count(&w, &[&question, &question, &other]), 2);
+        assert_eq!(row_count(&w, &[]), 0);
     }
 
     #[test]

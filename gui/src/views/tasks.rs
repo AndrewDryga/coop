@@ -2172,7 +2172,6 @@ pub struct Board {
     counts: Vec<usize>,
     /// Each column's cards in order: one per state, per project, or per label and then "No label".
     columns: Vec<Vec<At>>,
-    active: Vec<usize>,
     /// The finished tasks with screenshots, newest first: every one, and the ones that pass.
     pictured: Vec<Pictures>,
     unread: std::cell::Cell<Option<(usize, usize)>>,
@@ -2270,8 +2269,14 @@ fn board(key: BoardKey, projects: &[&Project]) -> Board {
         all.iter().copied().filter(|a| task(a).state == TaskState::Done && !task(a).more.shots.is_empty()).collect();
     pictured.sort_by(|a, b| task_target(&task(b).id).1.cmp(task_target(&task(a).id).1));
     let pictured = pictured.into_iter().map(|at| Pictures { at, shots: panel_shots(task(&at)), matches: pass(&at) }).collect();
-    let active = columns.iter().map(|col| col.iter().filter(|a| task(a).more.not_before.is_none()).count()).collect();
-    Board { key, shown, ideas, labels, counts, columns, active, pictured, unread: Default::default() }
+    Board { key, shown, ideas, labels, counts, columns, pictured, unread: Default::default() }
+}
+
+/// What a state's column counts: the cards it shows, a task that waits for its time included.
+/// Unfiltered, the archive may hold more finished tasks than were read.
+fn state_count(projects: &[&Project], state: TaskState, shown: usize, filtering: bool) -> usize {
+    let total = projects.iter().map(|p| p.counts[state.index()] as usize).sum::<usize>();
+    if filtering { shown } else { total.max(shown) }
 }
 
 /// Whether column `ci` of `count`, on a board scrolled `left` pixels across and at most `view`
@@ -2836,9 +2841,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                 if release.is_some() && tasks.is_empty() {
                     continue;
                 }
-                let total = projects.iter().map(|p| p.active_counts()[state.index()] as usize).sum::<usize>();
-                let active = lists.active[state.index()];
-                let count = if filtering { active } else { total.max(active) };
+                let count = state_count(&projects, state, tasks.len(), filtering);
                 columns.push(Column {
                     key: format!("s{}", state.index()),
                     title: state.label().into(),
@@ -2861,7 +2864,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                     key: format!("p{i}"),
                     title: p.name.clone(),
                     color: theme::muted(),
-                    count: lists.active[i],
+                    count: tasks.len(),
                     tasks,
                     empty: "No open task",
                     form: false,
@@ -2876,7 +2879,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                         key: format!("l{i}"),
                         title: l.clone(),
                         color: theme::cyan(),
-                        count: lists.active[i],
+                        count: tasks.len(),
                         tasks,
                         empty: "",
                         form: false,
@@ -2888,7 +2891,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                 key: "l-none".into(),
                 title: "No label".into(),
                 color: theme::muted(),
-                count: lists.active[labels.len()],
+                count: bare.len(),
                 tasks: bare,
                 empty: "Every open task has a label",
                 form: false,
@@ -7589,7 +7592,7 @@ mod board_tests {
     }
 
     #[test]
-    fn future_work_keeps_its_card_and_label_until_due_without_counting_as_open() {
+    fn future_work_keeps_its_card_and_label_until_due_and_its_column_counts_the_card() {
         let mut later = task("later", TaskState::Todo, &["later"]);
         later.more.not_before = Some(std::time::SystemTime::now() + std::time::Duration::from_secs(600));
         let mut p = Project { tasks: vec![later].into(), ..Default::default() };
@@ -7600,11 +7603,16 @@ mod board_tests {
         assert_eq!(made.labels, ["later"]);
         assert_eq!(made.counts, [0]);
         assert_eq!(made.columns[0].len(), 1);
-        assert_eq!(made.active[0], 0);
+        // The Todo column shows the waiting card, so its count includes it, filtered or not, and
+        // the queue badges still count only work that can start now.
+        let by_state = board(key(&[&p], "", TaskGroup::State), &[&p]);
+        assert_eq!(by_state.columns[TaskState::Todo.index()].len(), 1);
+        assert_eq!(state_count(&[&p], TaskState::Todo, 1, false), 1);
+        assert_eq!(state_count(&[&p], TaskState::Todo, 1, true), 1);
         p.tasks.iter_mut().next().unwrap().more.not_before = None;
         let due = key(&[&p], "", TaskGroup::Label);
         assert!(!made.key.same(&due));
-        assert_eq!(board(due, &[&p]).active[0], 1);
+        assert_eq!(board(due, &[&p]).columns[0].len(), 1);
     }
 
     #[test]

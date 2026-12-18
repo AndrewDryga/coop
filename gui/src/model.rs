@@ -3100,10 +3100,6 @@ impl World {
         self.usage_loaded && !self.providers.iter().any(|p| p.accounts.iter().any(|a| a.ok))
     }
 
-    pub fn needs_for(&self, project: &str) -> usize {
-        self.needs.iter().filter(|n| n.project == project).count()
-    }
-
     pub fn runs_for(&self, project: &str) -> usize {
         self.runs.iter().filter(|r| r.project == project).count()
     }

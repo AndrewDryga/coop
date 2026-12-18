@@ -158,8 +158,11 @@ A count of zero is left out, and with nothing to count there is no panel. **Dism
 until the next long absence. A live window keeps only the time of its last input, at most once a
 minute and when it goes behind, in `~/.local/state/coop-gui/last-active.txt`; it reads nothing new and asks no model or outside service. The Running panel lists first the
 runs that failed, whose task is blocked, or whose task has not changed for two hours, each with
-the reason; with none it says **All running normally**. Its header shows when the queued work is
-expected to finish, the same time as **queue empties** on the Tasks timeline. The Network panel
+the reason; with none it says **All running normally**. While a loop, fork or agent works the queue of
+the projects in view, its header shows when that work is expected to finish, the same time as
+**queue empties** on the Tasks timeline; with nothing running neither shows a time. Every count
+of what needs the person, on Overview, Needs you and the sidebar, counts the rows Needs you lists:
+two questions on one task are one row. The Network panel
 counts what waits for an approval and the sites that were blocked, above a small traffic chart.
 When this Mac loses its network, a notice on every page says **This Mac is offline** and that
 agents wait until the connection returns. The window learns it from the routing table every two
@@ -406,6 +409,8 @@ columns past it, and a scrollbar runs under the board.
 
 A search or labels that match no task show one empty state with the typed text and a button
 that clears the search and the labels. An empty Todo column has a **New task** button.
+A column's count is the number of cards it shows: a Todo task that waits until a later time keeps
+its card, with that time on it, and is counted there.
 
 **Start** in the Todo column's header has agents work a project's Todo tasks one after another.
 Under All projects it opens a menu of the projects with Todo tasks; one whose agents already work
@@ -1328,7 +1333,8 @@ setup does. `no-needs` leaves nothing waiting for the person, for the empty Need
 `diagnostics` opens Diagnostics, and `diagnostics=events` fills it first with simulated events
 (repeated readings, failures, warnings, startup steps), held in memory only; a `click=` on a row
 then opens its details. `stalled` makes one running agent's task show no change for three hours, so
-the Overview lists that run first with its reason.
+the Overview lists that run first with its reason. `quiet` stops every run and makes the first
+project's first Todo task wait an hour, as coop's `not_before` does.
 `offline` shows the window as it is while this Mac has no network.
 `away=<hours>` makes the window last used that many hours ago, five when no number follows, so
 Overview shows **While you were away**.

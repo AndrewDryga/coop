@@ -590,6 +590,8 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
     let scope = &shell.scope;
     let runs: Vec<&Run> = w.runs_in(scope).collect();
     let needs: Vec<&Need> = w.needs_in(scope).collect();
+    // Counted in the rows Needs you lists: two questions on one task are one row.
+    let need_rows = super::needs::row_count(w, &needs);
 
     let mut parts = Vec::new();
     for (kind, one, many) in [
@@ -664,7 +666,7 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
             ),
             cx,
         ))
-        .child(tile("tile-needs", Page::Needs, stat_tile("inbox", "Needs you", needs.len().to_string(), needs_caption, need_marks), cx))
+        .child(tile("tile-needs", Page::Needs, stat_tile("inbox", "Needs you", need_rows.to_string(), needs_caption, need_marks), cx))
         .child(tile(
             "tile-shipped",
             Page::Review,
@@ -699,7 +701,7 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
         .min_w_0()
         .flex()
         .flex_col()
-        .child(panel_head("Needs you", page_link("all-needs", all_of(needs.len(), "Needs you"), Page::Needs, cx)))
+        .child(panel_head("Needs you", page_link("all-needs", all_of(need_rows, "Needs you"), Page::Needs, cx)))
         .children(if needs.is_empty() {
             vec![empty_state("check-circle", "Nothing waits for you", "").into_any_element()]
         } else {
@@ -715,7 +717,8 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
     // The estimate comes from how long finished tasks took: while that is read the first time it is not known.
     let reading = shell.histories.is_empty() && shell.history_loading;
     let empties = super::timeline::queue_empties(shell, w, &projects).map(|at| num(at).text_size(px(theme::TEXT_BASE)).text_color(theme::text()));
-    let empties = if reading { Some(scramble(5, 7).text_size(px(theme::TEXT_BASE))) } else { empties };
+    // With nothing running, nothing empties the queue: no time, and nothing to read for one.
+    let empties = if reading && !runs.is_empty() { Some(scramble(5, 7).text_size(px(theme::TEXT_BASE))) } else { empties };
     let running = panel()
         .flex_1()
         .min_w_0()

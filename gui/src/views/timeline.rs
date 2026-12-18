@@ -492,10 +492,17 @@ fn lanes<'a>(
     (lanes, queued)
 }
 
+/// When the last task a running loop, fork or agent has taken or will take is due. The tasks no
+/// run works keep their planned slots on the chart, but nothing empties a queue nobody works:
+/// with nothing running there is no time.
+fn worked_end<'a>(lanes: impl IntoIterator<Item = &'a Item<'a>>) -> Option<f64> {
+    lanes.into_iter().filter(|i| !i.t.more.backlog).filter_map(|i| i.due).fold(None, |best: Option<f64>, end| Some(best.map_or(end, |b| b.max(end))))
+}
+
 /// When the queued work of these projects is expected to be done, as the timeline's "queue
-/// empties" figure says it: when the last task placed in a queue is due. None when nothing is
-/// queued, every queued task waits for a person, or the history that gives a task's length is
-/// still being read the first time.
+/// empties" figure says it: when the last task a run works is due. None when nothing runs,
+/// nothing is queued, every queued task waits for a person, or the history that gives a task's
+/// length is still being read the first time.
 pub fn queue_empties(shell: &Shell, w: &World, projects: &[&Project]) -> Option<String> {
     if shell.histories.is_empty() && shell.history_loading {
         return None;
@@ -507,8 +514,8 @@ pub fn queue_empties(shell: &Shell, w: &World, projects: &[&Project]) -> Option<
         .flat_map(|p| {
             // The same tasks the chart places, so both give the same time; a backlog task is never drawn.
             let open: Vec<&Task> = p.tasks.iter().filter(|t| t.state != TaskState::Done).collect();
-            let (lanes, queued) = lanes(p, &open, &w.runs, now, now, length, length, 0.0);
-            lanes.into_iter().flat_map(|l| l.1).chain(queued).filter(|i| !i.t.more.backlog).filter_map(|i| i.due).collect::<Vec<_>>()
+            let (lanes, _) = lanes(p, &open, &w.runs, now, now, length, length, 0.0);
+            worked_end(lanes.iter().flat_map(|l| &l.1))
         })
         .fold(None, |best: Option<f64>, end| Some(best.map_or(end, |b| b.max(end))))?;
     Some(clock(end, now))
@@ -542,6 +549,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
         by_task.entry((c.project.as_str(), c.task.as_str())).or_default().push(c);
     }
     let mut lines: Vec<Line> = Vec::new();
+    let mut queue_end: Option<f64> = None;
     // Each project's header row, and how many rows it has under it.
     let mut spans: Vec<(&Project, usize, usize)> = Vec::new();
     for p in projects {
@@ -554,6 +562,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
         let taken: HashSet<&str> = lanes.iter().flat_map(|(_, items)| items.iter().map(|i| i.t.id.as_str())).collect();
         for (r, mut items) in lanes {
             items.retain(shown);
+            queue_end = worked_end(&items).into_iter().chain(queue_end).reduce(f64::max);
             if items.is_empty() {
                 continue;
             }
@@ -595,8 +604,8 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
         for (name, mut items, more) in [("Todo", queued, 0), ("Blocked", blocked, 0), ("Done", done, more)] {
             items.retain(shown);
             if !items.is_empty() {
-                let active = items.iter().filter(|i| i.t.more.not_before.is_none()).count();
-                body.push(Line::Group(name, active + more));
+                // A group counts its rows, a task that waits for its time included.
+                body.push(Line::Group(name, items.len() + more));
                 body.extend(items.into_iter().map(Line::Task));
             }
             if more > 0 {
@@ -618,12 +627,6 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
         lines.push(Line::Head(p, open, live));
         lines.extend(body);
     }
-    // When the queue is expected to be empty: when the last task placed in it is due. A bar is
-    // never narrower than its label, so its end depends on the zoom and is not used here.
-    let queue_end = lines
-        .iter()
-        .filter_map(|l| if let Line::Task(it) = l { it.due } else { None })
-        .fold(None, |best: Option<f64>, end| Some(best.map_or(end, |b| b.max(end))));
     if lines.is_empty() {
         return page_state(empty_state("tasks", "Nothing in this window", "No task ran or is planned in the time shown."));
     }
@@ -1737,13 +1740,40 @@ fn the_overview_estimate_is_the_charts_at_any_zoom() {
     let p = Project { tasks: tasks.into(), ..Default::default() };
     let all: Vec<&Task> = p.tasks.iter().collect();
     let now = day_frac(SystemTime::now());
-    let end = |slot: f64, gap: f64| {
-        let (lanes, queued) = lanes(&p, &all, &[], now, now + gap * 2.0, slot, 0.125, gap);
-        lanes.into_iter().flat_map(|l| l.1).chain(queued).filter_map(|i| i.due).fold(0.0, f64::max)
+    let looping = [Run {
+        id: "l".into(),
+        project: p.name.clone(),
+        kind: RunKind::Loop,
+        name: "loop".into(),
+        agent: String::new(),
+        title: String::new(),
+        step: String::new(),
+        target: String::new(),
+        started: None,
+        tokens: None,
+        cost: None,
+        last: String::new(),
+        progress: None,
+        egress: String::new(),
+        task: String::new(),
+        peers: Vec::new(),
+        load: Default::default(),
+        loading: false,
+    }];
+    let end = |runs: &[Run], slot: f64, gap: f64| {
+        let (lanes, _) = lanes(&p, &all, runs, now, now + gap * 2.0, slot, 0.125, gap);
+        worked_end(lanes.iter().flat_map(|l| &l.1))
     };
     // queue_empties places the queue with no gap and a bar as long as a task.
-    assert_eq!(end(0.125, 0.0), end(4.0, 0.1));
-    assert_eq!(end(0.125, 0.0), now + 2.0 * 0.125, "two tasks one after another; the one that waits for a person has no date");
+    assert_eq!(end(&looping, 0.125, 0.0), end(&looping, 4.0, 0.1));
+    assert_eq!(end(&looping, 0.125, 0.0), Some(now + 2.0 * 0.125), "two tasks one after another; the one that waits for a person has no date");
+    // Nothing runs: the queue keeps its planned slots but nothing empties it, so there is no time.
+    assert_eq!(end(&[], 0.125, 0.0), None);
+    let (_, queued) = lanes(&p, &all, &[], now, now, 0.125, 0.125, 0.0);
+    assert!(queued.iter().any(|i| i.due.is_some()));
+    // An agent on something else in another project does not work this one's queue.
+    let elsewhere = [Run { project: "other".into(), ..looping[0].clone() }];
+    assert_eq!(end(&elsewhere, 0.125, 0.0), None);
 }
 
 #[test]

@@ -13441,7 +13441,7 @@ impl Shell {
     }
 
     fn rail(&self, w: &World, cx: &mut Context<Self>) -> impl IntoElement {
-        let waiting = w.needs_in(&self.scope).count();
+        let waiting = views::needs::row_count(w, &w.needs_in(&self.scope).collect::<Vec<_>>());
         // The queue at a glance, for the Tasks row: how the open tasks split between being
         // worked, blocked and waiting their turn.
         let queue = w.projects.iter().filter(|p| self.scope.has_project(&p.name)).fold([0u32; 3], |mut c, p| {
@@ -13604,7 +13604,7 @@ impl Shell {
                 None => !elsewhere && self.scope.project.as_deref() == Some(p.name.as_str()) && self.scope.run.is_none(),
             };
             let running = w.runs_for(&p.name);
-            let needs = w.needs_for(&p.name);
+            let needs = views::needs::row_count(w, &w.needs.iter().filter(|n| n.project == p.name).collect::<Vec<_>>());
             let open = p.active_counts()[0] + p.counts[1];
             let (name, gone) = (p.name.clone(), p.name.clone());
             self.step_row(ListStep::Scope(Some(p.name.clone()), None), "projects", tree.len());
