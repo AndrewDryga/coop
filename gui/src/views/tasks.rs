@@ -6839,6 +6839,11 @@ fn startup_link(id: &'static str, key: usize, label: &'static str) -> gpui::Stat
     ButtonSize::SMALL.button((id, key), label, false).flex_none()
 }
 
+/// The way to a startup's log, beside its step: a quiet link, lighter than the line it belongs to.
+fn startup_log_link(id: &'static str, key: usize, label: &'static str) -> gpui::Stateful<Div> {
+    crate::controls::quiet_link((id, key), label, theme::TEXT_MD)
+}
+
 pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread>, blocked: bool, cx: &mut Context<Shell>) -> Div {
     use crate::acp::{Item, State};
     // Read before the items: a change between the two is then drawn again next frame.
@@ -7261,7 +7266,7 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
                 if let Some(tab) = shell.box_console(p)
                     && shell.startup_fork(thread).is_none()
                 {
-                    line = line.child(startup_link("startup-build-log", thread.key(), "Build log").on_click(cx.listener(
+                    line = line.child(startup_log_link("startup-build-log", thread.key(), "Build log").on_click(cx.listener(
                         move |this, _, _, cx| {
                             this.show_console(tab.clone(), cx);
                         },
@@ -7269,7 +7274,7 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
                 } else if thread.startup_output.lock().is_ok_and(|log| !log.lines.is_empty()) {
                     let (agent, project) = (thread.clone(), p.name.clone());
                     line =
-                        line.child(startup_link("startup-logs", thread.key(), "View logs").on_click(cx.listener(move |this, _, _, cx| {
+                        line.child(startup_log_link("startup-logs", thread.key(), "View logs").on_click(cx.listener(move |this, _, _, cx| {
                             this.show_startup_log(&agent, &project, cx);
                         })));
                 }

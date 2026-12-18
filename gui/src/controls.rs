@@ -77,6 +77,29 @@ pub fn action_if(id: impl Into<ElementId>, enabled: bool) -> Stateful<Div> {
     div().id(id).when(enabled, interactive)
 }
 
+/// A quiet link inside a passing status line, such as "View logs" beside a startup step: muted
+/// text with a dashed underline, no frame or fill, brighter on hover. `size` is the line's text
+/// size. GPUI draws no dashed text underline, so a dashed bottom border stands in for it.
+pub fn quiet_link(id: impl Into<ElementId>, label: impl Into<SharedString>, size: f32) -> Stateful<Div> {
+    action(id)
+        .group("quiet-link")
+        .flex()
+        .flex_none()
+        .items_center()
+        .rounded(px(theme::RADIUS_2))
+        .text_size(px(size))
+        .text_color(theme::muted())
+        .hover(|s| s.text_color(theme::text()))
+        .child(
+            div()
+                .border_b_1()
+                .border_dashed()
+                .border_color(theme::border_outline())
+                .group_hover("quiet-link", |s| s.border_color(theme::muted()))
+                .child(label.into()),
+        )
+}
+
 /// A small remove button inside a row or chip: the mouse reaches it, Tab skips it, so
 /// Tab goes from field to field instead of stopping on every ×.
 pub fn remover(id: impl Into<ElementId>) -> Stateful<Div> {
