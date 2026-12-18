@@ -600,7 +600,9 @@ pub enum NextAction {
 /// The buttons for coop's `next` commands. Commands the page has a button for map to it, but only
 /// when every command does: a list with any other command runs whole and in order, so a build
 /// never starts before the step it follows. A command written for a shell (a redirect, a pipe, a
-/// variable or a placeholder such as `<version>`) is never run: then nothing is offered.
+/// variable or a placeholder such as `<version>`) is never run: then nothing is offered. Run the
+/// fix starts only `coop` and `git`, named exactly: a row could one day carry a word from the
+/// project's files, which an agent in the box can write, and the host must not run it.
 pub fn next_actions(next: &[String]) -> Vec<NextAction> {
     let mut steps = Vec::new();
     for command in next {
@@ -619,7 +621,8 @@ pub fn next_actions(next: &[String]) -> Vec<NextAction> {
             actions.dedup();
             actions
         }
-        None => vec![NextAction::Run(steps)],
+        None if steps.iter().all(|s| matches!(s.first().map(String::as_str), Some("coop" | "git"))) => vec![NextAction::Run(steps)],
+        None => Vec::new(),
     }
 }
 
@@ -951,6 +954,13 @@ mod tests {
         assert_eq!(next(&[]), []);
         assert_eq!(next(&["  "]), []);
         assert_eq!(next(&["&& coop build"]), []);
+        // Run the fix starts coop and git only, named exactly; the commands coop prints today pass.
+        assert_eq!(next(&["coop init --stack asdf"]), [NextAction::Run(vec![argv(&["coop", "init", "--stack", "asdf"])])]);
+        assert_eq!(next(&["git add -f .tool-versions"]), [NextAction::Run(vec![argv(&["git", "add", "-f", ".tool-versions"])])]);
+        for other in ["sh -c x", "/tmp/coop build", "coop-x build", "env coop build", "./git add .", "COOP build"] {
+            assert_eq!(next(&[other]), [], "{other}");
+            assert_eq!(next(&["coop init --stack asdf", other]), [], "{other}");
+        }
     }
 
     #[test]
