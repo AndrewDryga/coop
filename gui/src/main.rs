@@ -1058,7 +1058,7 @@ fn main() {
                     _ => {}
                 });
             }
-            if !comments.is_empty() || compose.is_some() {
+            if !comments.is_empty() || compose.is_some() || std::env::var_os("COOP_GUI_FIRST_READ").is_some() {
                 // The diff has to be read before a comment can name its line.
                 cx.background_executor().timer(Duration::from_millis(if mode == Mode::Demo { 300 } else { 4000 })).await;
                 let _ = window.update(cx, |shell, _, cx| {
@@ -1067,9 +1067,27 @@ fn main() {
                         shell.comment_input.update(cx, |input, cx| input.set_text(&text, cx));
                         shell.add_comment(cx);
                     }
-                    // COOP_GUI_FIRST_READ asks for a first read, so the picture shows its findings.
-                    if std::env::var("COOP_GUI_FIRST_READ").is_ok() {
-                        shell.first_read(cx);
+                    // COOP_GUI_FIRST_READ asks for a first read, so the picture shows its findings;
+                    // "running" shows one still under way, "nothing" one that found nothing and
+                    // "failed" one whose agent stopped before it answered.
+                    match std::env::var("COOP_GUI_FIRST_READ").as_deref() {
+                        Ok(stage @ ("running" | "nothing" | "failed")) => {
+                            if let Some(landing) = shell.landing.clone() {
+                                match stage {
+                                    "running" => {
+                                        shell.first_reads.insert(landing, 0);
+                                    }
+                                    "nothing" => {
+                                        shell.auto_reviews.insert(landing, ui::AutoReview::Nothing);
+                                    }
+                                    _ => {
+                                        shell.auto_reviews.insert(landing, ui::AutoReview::failed("The agent's session ended\nbefore it answered."));
+                                    }
+                                }
+                            }
+                        }
+                        Ok(_) => shell.first_read(cx),
+                        Err(_) => {}
                     }
                     // COOP_GUI_REVIEW_SEND sends them, so the picture shows the agent's answers.
                     // "menu" only opens the send menu, so the picture shows where the comments can go.
@@ -2216,6 +2234,18 @@ fn main() {
                         window.dispatch_event(gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent { position: gpui::point(gpui::px(x), gpui::px(y)), pressed_button: None, modifiers: Default::default() }), cx);
                     });
                     cx.background_executor().timer(Duration::from_millis(900)).await;
+                    continue;
+                }
+                // "drafting=on": the open Uncommitted changes is writing a commit message, in its
+                // place among the clicks (a click that changes the staged files ends a draft).
+                if mode == Mode::Demo && kind == "drafting" {
+                    let _ = window.update(cx, |shell, _, cx| {
+                        if let Some(r) = shell.checkout.as_mut() {
+                            r.show_drafting();
+                        }
+                        cx.notify();
+                    });
+                    let _ = cx.update_window(any, |_, window, cx| window.draw(cx).clear(cx));
                     continue;
                 }
                 // "updates=<checks>" stands in for the updater the demo lacks, so the open Settings

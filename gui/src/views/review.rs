@@ -319,8 +319,9 @@ fn viewed_w(files: usize) -> f32 {
 
 /// The Review button's width with a two-digit count.
 const REVIEW_W: f32 = 116.;
-/// The Auto review button's width, kept while it says it is reviewing.
-const AUTO_REVIEW_W: f32 = 118.;
+/// The Auto review button's one width in all of its states, the widest being
+/// "Auto review · nothing found" with its chevron.
+const AUTO_REVIEW_W: f32 = 224.;
 
 /// The diff toolbar's button that folds every file, or unfolds them all.
 pub(super) fn fold_all_button(folded: bool, enabled: bool, why: &'static str) -> Stateful<Div> {
@@ -1547,6 +1548,140 @@ pub(super) fn review_menu(
         .child(row)
 }
 
+/// What Auto review's button says: how the last review of this diff ended, if one did.
+pub(crate) fn auto_review_label(outcome: Option<&AutoReview>) -> String {
+    match outcome {
+        Some(AutoReview::Found(n)) => format!("Auto review · {n} found"),
+        Some(AutoReview::Nothing) => "Auto review · nothing found".into(),
+        Some(AutoReview::Failed(_)) | None => "Auto review".into(),
+    }
+}
+
+fn toggle_auto_review(this: &mut Shell, _: &gpui::ClickEvent, window: &mut gpui::Window, cx: &mut Context<Shell>) {
+    this.run_menu = None;
+    // The press that just closed the card from outside is not a press to open it.
+    this.auto_review_open = !this.auto_review_open && now() - this.auto_review_shut > 0.3;
+    if this.auto_review_open && !this.landing.as_ref().is_some_and(|l| this.first_reads.contains_key(l)) {
+        let focus = this.review_ask.read(cx).focus_handle(cx);
+        window.focus(&focus, cx);
+    }
+    cx.notify();
+}
+
+/// Auto review's button over a fork's or commit's diff, one width in every state, and its card.
+/// Idle, it opens the card that starts a review. Running, it shows the work and its card holds
+/// Stop. Done, it says what was found; with findings its face goes to the first one and its arrow
+/// opens the card for another review.
+fn auto_review(shell: &Shell, w: &World, landing: &Landing, project: &str, cx: &mut Context<Shell>) -> AnyElement {
+    let open = shell.auto_review_open;
+    let running = shell.first_reads.contains_key(landing);
+    let outcome = shell.auto_reviews.get(landing).filter(|_| !running);
+    let start_tip = "Has the Super Agent review this before you do. Its findings appear as comments on the lines they are about. You choose which to keep as your comments and which to dismiss. It changes nothing.";
+    let face: AnyElement = if running {
+        ButtonSize::REGULAR
+            .busy("fork-first-read", "Reviewing…")
+            .w(px(AUTO_REVIEW_W))
+            .tab_index(0)
+            .cursor_pointer()
+            .focus_visible(|s| s.shadow(crate::controls::focus_ring()))
+            .hover(|s| s.bg(theme::wash_control_hover()))
+            .child(icon("chevron-down", theme::ICON_SM, theme::muted()))
+            .when(!open, |d| d.tooltip(tip("The Super Agent is reviewing this. Its findings will appear as comments on the lines. Opens the card that stops it.")))
+            .on_click(cx.listener(toggle_auto_review))
+            .into_any_element()
+    } else if let Some(AutoReview::Found(n)) = outcome {
+        split_button(
+            ButtonSize::REGULAR
+                .button("fork-first-read", auto_review_label(outcome), false)
+                .flex_1()
+                .min_w_0()
+                .tooltip(tip(if *n == 1 { "Goes to the finding on its line." } else { "Goes to the first finding on its line." }))
+                .on_click(cx.listener(|this, _, _, cx| this.show_first_finding(cx))),
+            ButtonSize::REGULAR
+                .arrow("auto-review-again", false, open)
+                .when(!open, |d| d.tooltip(tip("Starts another Auto review")))
+                .on_click(cx.listener(toggle_auto_review)),
+        )
+        .w(px(AUTO_REVIEW_W))
+        .into_any_element()
+    } else {
+        ButtonSize::REGULAR
+            .chevron()
+            .button("fork-first-read", auto_review_label(outcome), false)
+            .w(px(AUTO_REVIEW_W))
+            .when(open, |d| d.bg(theme::wash_control_hover()))
+            .when(!open, |d| d.tooltip(tip(if outcome == Some(&AutoReview::Nothing) { "The last Auto review found nothing to point at. Opens the card that starts another." } else { start_tip })))
+            .on_click(cx.listener(toggle_auto_review))
+            .into_any_element()
+    };
+    let card = open.then(|| {
+        let body = if running {
+            // A second press stops it, as stopping any agent at work does.
+            let armed = shell.delete_waits("auto-review-stop");
+            let stop = if armed {
+                danger_button("auto-review-stop", "Press again to stop").on_click(cx.listener(|this, _, _, cx| {
+                    this.delete_armed = None;
+                    this.stop_auto_review(cx);
+                }))
+            } else {
+                button("auto-review-stop", "Stop review", false)
+                    .tooltip(tip("Stops the Super Agent's review. Findings it has not written yet are lost."))
+                    .on_click(cx.listener(|this, _, _, cx| this.arm("auto-review-stop".into(), cx)))
+            };
+            div()
+                .flex()
+                .items_center()
+                .gap(px(theme::SPACE_8))
+                .child(div().flex_1().min_w_0().text_size(px(theme::TEXT_BASE)).text_color(theme::body()).child("The Super Agent is reviewing this. Its findings will appear as comments on the lines."))
+                .child(crate::controls::placed(stop, "auto review stop"))
+        } else {
+            let dir = w.project(project).map(|p| p.path.clone()).unwrap_or_default();
+            div().flex().flex_col().gap(px(theme::SPACE_8)).child(shell.review_ask.clone()).child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(theme::SPACE_8))
+                    // Who reviews: the same pickers as under a conversation.
+                    .child(super::tasks::run_pickers(shell, w, 4, dir, cx))
+                    .child(div().flex_1())
+                    .child(button("auto-review-start", "Start review", true).tooltip(tip("The picked agent reads the change and leaves its findings on the lines. It changes nothing.")).on_click(cx.listener(|this, _, _, cx| this.first_read(cx)))),
+            )
+        };
+        gpui::deferred(
+            float_card()
+                .id("menu-auto-review")
+                .absolute()
+                .w(px(440.))
+                .flex()
+                .flex_col()
+                .occlude()
+                .when_some(trap_focus(Trap::Card), |d, focus| d.track_focus(&focus))
+                .on_mouse_down_out(cx.listener(|this, _, _, cx| this.shut_auto_review(cx)))
+                .top(relative(1.))
+                .right_0()
+                .mt(px(theme::SPACE_6))
+                .p(px(theme::SPACE_12))
+                .font_family(theme::SANS)
+                .child(body),
+        )
+        .with_priority(1)
+    });
+    div().relative().flex_none().child(face).children(card).into_any_element()
+}
+
+/// A failed Auto review: the reason coop or the agent gave, as plain text, and Retry.
+fn auto_review_failed(shell: &Shell, cx: &mut Context<Shell>) -> Option<Div> {
+    let landing = shell.landing.as_ref()?;
+    let Some(AutoReview::Failed(reason)) = shell.auto_reviews.get(landing).filter(|_| !shell.first_reads.contains_key(landing)) else { return None };
+    Some(
+        div().flex_none().px(px(theme::SPACE_12)).pt(px(theme::SPACE_8)).child(
+            notice(Tone::Fail, "Auto review failed", reason.clone())
+                .items_center()
+                .child(button("auto-review-retry", "Retry", false).flex_none().tooltip(tip("Starts the same review again")).on_click(cx.listener(|this, _, _, cx| this.first_read(cx)))),
+        ),
+    )
+}
+
 /// The line above a diff: how many files are viewed, where the last review
 /// went, and the button that sends this one.
 fn review_bar(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
@@ -1708,77 +1843,9 @@ fn review_bar(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
             let fold = fold_all_button(folded, true, "").on_click(cx.listener(|this, _, _, cx| this.fold_all_files(cx)));
             d.child(crate::controls::placed(fold, "diff fold all"))
         })
-        // On a fork: the super agent reviews it first and leaves its findings on the lines. The
-        // button opens a card: who reviews, what to look for if anything, and the start.
+        // On a fork or a commit: the super agent reviews it first and leaves its findings on the lines.
         .children(match &shell.landing {
-            Some(landing @ (Landing::Fork { project, .. } | Landing::Commit { project, .. })) => Some(if shell.first_reads.contains_key(landing) {
-                idle_button("fork-first-read", "Reviewing…", "The Super Agent is reviewing this. Its findings will appear as comments on the lines.")
-                    .min_w(px(AUTO_REVIEW_W))
-                    .into_any_element()
-            } else {
-                let open = shell.auto_review_open;
-                let dir = w.project(project).map(|p| p.path.clone()).unwrap_or_default();
-                div()
-                    .relative()
-                    .flex_none()
-                    .child(
-                        ButtonSize::REGULAR
-                            .chevron()
-                            .button("fork-first-read", "Auto review", false)
-                            .min_w(px(AUTO_REVIEW_W))
-                            .when(open, |d| d.bg(theme::wash_control_hover()))
-                            .when(!open, |d| d.tooltip(tip("Has the Super Agent review this before you do. Its findings appear as comments on the lines they are about. You choose which to keep as your comments and which to dismiss. It changes nothing.")))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.run_menu = None;
-                                // The press that just closed the card from outside is not a press to open it.
-                                this.auto_review_open = !this.auto_review_open && now() - this.auto_review_shut > 0.3;
-                                if this.auto_review_open {
-                                    let focus = this.review_ask.read(cx).focus_handle(cx);
-                                    window.focus(&focus, cx);
-                                }
-                                cx.notify();
-                            })),
-                    )
-                    .when(open, |d| {
-                        d.child(
-                            gpui::deferred(
-                                div()
-                                    .id("menu-auto-review")
-                                    .when_some(trap_focus(Trap::Card), |d, focus| d.track_focus(&focus))
-                                    .occlude()
-                                    .on_mouse_down_out(cx.listener(|this, _, _, cx| this.shut_auto_review(cx)))
-                                    .absolute()
-                                    .top(relative(1.))
-                                    .right_0()
-                                    .mt(px(6.))
-                                    .w(px(440.))
-                                    .p(px(12.))
-                                    .flex()
-                                    .flex_col()
-                                    .gap(px(10.))
-                                    .rounded(px(theme::RADIUS_10))
-                                    .bg(theme::raised())
-                                    .border_1()
-                                    .border_color(theme::border_float())
-                                    .shadow(theme::shadow_float())
-                                    .font_family(theme::SANS)
-                                    .child(shell.review_ask.clone())
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .items_center()
-                                            .gap(px(8.))
-                                            // Who reviews: the same pickers as under a conversation.
-                                            .child(super::tasks::run_pickers(shell, w, 4, dir, cx))
-                                            .child(div().flex_1())
-                                            .child(button("auto-review-start", "Start review", true).tooltip(tip("The picked agent reads the change and leaves its findings on the lines. It changes nothing.")).on_click(cx.listener(|this, _, _, cx| this.first_read(cx)))),
-                                    ),
-                            )
-                            .with_priority(1),
-                        )
-                    })
-                    .into_any_element()
-            }),
+            Some(landing @ (Landing::Fork { project, .. } | Landing::Commit { project, .. })) => Some(auto_review(shell, w, landing, project, cx)),
             _ => None,
         })
         .child(
@@ -3777,7 +3844,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
         (_, None, _) => shell.loading_state("Reading the fork…"),
         (_, Some(r), _) if !r.failed.is_empty() => fork_unread(project, f, &r.failed, cx),
         (Tab::Commits, Some(r), _) => fork_commits(shell, project, f, r, cx),
-        (Tab::Files, Some(r), _) => well().child(review_bar(shell, w, cx)).child(diff_list(
+        (Tab::Files, Some(r), _) => well().child(review_bar(shell, w, cx)).children(auto_review_failed(shell, cx)).child(diff_list(
             shell,
             shell.open_rows().unwrap_or_else(|| r.diff.rows.clone()),
             &project.name,
@@ -4911,7 +4978,7 @@ fn commit_detail(shell: &Shell, w: &World, project: &str, sha: &str, cx: &mut Co
                 .children(undo::card(shell, w, project, sha, cx))
                 .children(message),
         )
-        .child(well().when(shell.diff.is_some(), |d| d.child(review_bar(shell, w, cx))).child(body))
+        .child(well().when(shell.diff.is_some(), |d| d.child(review_bar(shell, w, cx)).children(auto_review_failed(shell, cx))).child(body))
 }
 
 fn section(title: &str, count: impl ToString) -> Div {
@@ -6236,6 +6303,17 @@ mod layout_tests {
         assert_eq!(discarded(3, false), "Deleted 3 unsent comments");
         assert_eq!(discarded(1, true), "Deleted 1 unsent comment and the note");
         assert_eq!(discarded(0, true), "Deleted the unsent note");
+    }
+
+    #[test]
+    fn auto_review_says_how_it_ended_and_keeps_a_reason_as_plain_text() {
+        let labels = [None, Some(AutoReview::Found(2)), Some(AutoReview::Nothing)].map(|o| auto_review_label(o.as_ref()));
+        assert_eq!(labels, ["Auto review", "Auto review · 2 found", "Auto review · nothing found"]);
+        assert_eq!(AutoReview::found(0), AutoReview::Nothing);
+        assert_eq!(AutoReview::found(1), AutoReview::Found(1));
+        // Control characters from coop's or the agent's text are taken out; an empty reason still says something.
+        assert_eq!(AutoReview::failed("Signed\u{1b} out\n\tof   claude\u{7}"), AutoReview::Failed("Signed out of claude".into()));
+        assert_eq!(AutoReview::failed("\n"), AutoReview::Failed("The agent stopped before it answered.".into()));
     }
 
     #[test]

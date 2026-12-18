@@ -4946,6 +4946,40 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         .unwrap_or(false);
     check("Tab in the automatic review's card moves to its next control and keeps the card open", in_card);
 
+    // A running Auto review: its button opens the card that stops it, on a second press of Stop.
+    // The simulated conversation never works, so it is set aside while the review stands running.
+    let set_aside = window
+        .update(cx, |s, _, cx| {
+            let landing = s.landing.clone()?;
+            let thread = s.project_threads.remove(landing.project()).map(|t| (landing.project().to_string(), t));
+            s.first_reads.insert(landing, 0);
+            s.auto_review_open = true;
+            cx.notify();
+            thread
+        })
+        .ok()
+        .flatten();
+    let press_stop = |cx: &mut gpui::AsyncApp| {
+        let _ = crate::controls::take_place("auto review stop");
+        send(cx, vec![]);
+        match crate::controls::take_place("auto review stop").map(|b| b.center()) {
+            Some(at) => click(cx, f32::from(at.x), f32::from(at.y)),
+            None => println!("      auto review stop was not drawn"),
+        }
+        send(cx, vec![]);
+        window.update(cx, |s, _, _| s.landing.as_ref().is_some_and(|l| s.first_reads.contains_key(l))).unwrap_or(false)
+    };
+    let after_one = press_stop(cx);
+    let after_two = press_stop(cx);
+    check("Stop in a running Auto review's card asks for a second press, then stops the review", after_one && !after_two);
+    let _ = window.update(cx, |s, _, cx| {
+        s.auto_review_open = false;
+        if let Some((project, thread)) = set_aside {
+            s.project_threads.insert(project, thread);
+        }
+        cx.notify();
+    });
+
     // A saved subtask is rewritten in its row, and a focused field lights its frame.
     let _ = window.update(cx, |s, window, cx| {
         s.go(Page::Tasks, cx);

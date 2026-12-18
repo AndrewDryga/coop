@@ -125,6 +125,11 @@ impl Review {
         self.snapshot.files.iter().map(|f| f.path.clone()).collect()
     }
 
+    /// For a picture: a commit message is being written.
+    pub fn show_drafting(&mut self) {
+        self.drafting = Some(Arc::new(()));
+    }
+
     pub fn filter(&self) -> &Entity<TextInput> {
         &self.filter
     }

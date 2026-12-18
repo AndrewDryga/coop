@@ -938,6 +938,8 @@ pub struct Shell {
     /// A first read asked of a project's super agent, by (project, fork): how many things its
     /// conversation held when it was asked, so only what it says after counts.
     pub first_reads: HashMap<Landing, usize>,
+    /// How the last Auto review of a fork or commit ended, for its button and its notice.
+    pub auto_reviews: HashMap<Landing, AutoReview>,
     /// The diff row of the open thread last gone to with the counter above the diff.
     pub thread_at: Cell<usize>,
     /// How far each fork's conversation was read for answers to a review, by its revision.
@@ -1798,6 +1800,7 @@ impl Shell {
             editing: None,
             replying: None,
             first_reads: HashMap::new(),
+            auto_reviews: HashMap::new(),
             thread_at: Cell::new(0),
             review_read: HashMap::new(),
             comment_input,
@@ -9518,6 +9521,7 @@ impl Shell {
                 found += 1;
             }
             reanchor(comments, &rows);
+            self.auto_reviews.insert(key, AutoReview::found(found));
             self.tab = Tab::Files;
             self.auto_review_open = false;
             self.review_ask.update(cx, |i, cx| i.set_text("", cx));
@@ -9561,8 +9565,31 @@ impl Shell {
         }
         self.auto_review_open = false;
         self.review_ask.update(cx, |i, cx| i.set_text("", cx));
+        self.auto_reviews.remove(&key);
         self.first_reads.insert(key, first);
         self.say(format!("{project}'s Super Agent is reading {what}. Its findings land on their lines."), cx);
+    }
+
+    /// Stops the open fork's or commit's Auto review: its agent stops answering, and the
+    /// button goes back to starting one.
+    pub fn stop_auto_review(&mut self, cx: &mut Context<Self>) {
+        let Some(key) = self.landing.clone() else { return };
+        if self.first_reads.remove(&key).is_none() {
+            return;
+        }
+        self.auto_review_open = false;
+        if let Some(thread) = self.project_threads.get(key.project()) {
+            thread.cancel();
+        }
+        self.say("Stopped the Auto review", cx);
+    }
+
+    /// The open diff's first comment the Auto review left, shown.
+    pub fn show_first_finding(&mut self, cx: &mut Context<Self>) {
+        if let Some(row) = self.open_comments().iter().filter(|c| c.suggested).filter_map(|c| c.row).min() {
+            crate::views::review::show_row(self, row);
+        }
+        cx.notify();
     }
 
     /// Puts a first read's findings on their lines, once the super agent has finished.
@@ -9579,7 +9606,8 @@ impl Shell {
         for (key, from, thread) in done {
             if let Some(reason) = thread.cut() {
                 self.first_reads.remove(&key);
-                self.warn(format!("Review interrupted. {reason}"), cx);
+                self.auto_reviews.insert(key, AutoReview::failed(&reason));
+                cx.notify();
                 continue;
             }
             let items = thread.items();
@@ -9591,6 +9619,14 @@ impl Shell {
                 continue;
             }
             self.first_reads.remove(&key);
+            // The agent stopped without a word of answer: that is a failure, not "nothing found".
+            if let crate::acp::State::Failed(reason) = thread.state()
+                && !items.iter().skip(from).any(|i| matches!(i, crate::acp::Item::Agent(_)))
+            {
+                self.auto_reviews.insert(key, AutoReview::failed(&reason));
+                cx.notify();
+                continue;
+            }
             let notes: Vec<crate::markdown::ReviewLine> = items
                 .iter()
                 .skip(from)
@@ -9634,6 +9670,7 @@ impl Shell {
             {
                 reanchor(comments, &rows);
             }
+            self.auto_reviews.insert(key.clone(), AutoReview::found(found));
             let what = match found {
                 0 => "found nothing to point at".to_string(),
                 1 => "found 1 thing".to_string(),
@@ -15505,6 +15542,27 @@ fn talk_for_label<'a>(p: &Project, open: impl Iterator<Item = &'a str>, name: &s
 
 /// The name coop shows for an agent this app started: what it is about, within the 40
 /// printable characters `coop acp --label` takes.
+/// How an Auto review ended: what it found, or why it stopped. `Failed` holds the reason coop or
+/// the agent gave, with control characters taken out, drawn only as plain text.
+#[derive(Clone, Debug, PartialEq)]
+pub enum AutoReview {
+    Found(usize),
+    Nothing,
+    Failed(String),
+}
+
+impl AutoReview {
+    pub fn failed(reason: &str) -> Self {
+        let clean: String = reason.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+        let clean = clean.split_whitespace().collect::<Vec<_>>().join(" ");
+        AutoReview::Failed(if clean.is_empty() { "The agent stopped before it answered.".into() } else { clean })
+    }
+
+    pub fn found(n: usize) -> Self {
+        if n == 0 { AutoReview::Nothing } else { AutoReview::Found(n) }
+    }
+}
+
 /// Whether a box's session label names a project's Super Agent: as written now, as sessions
 /// started before wrote it ("Super agent"), or by its older name.
 pub fn is_super_agent_label(label: &str) -> bool {

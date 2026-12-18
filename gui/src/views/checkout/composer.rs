@@ -104,6 +104,21 @@ impl Shell {
     }
 }
 
+/// Why Commit cannot be pressed now, the first cause that holds, or `None` when it can.
+fn commit_held(git_busy: bool, nothing_staged: bool, drafting: bool, no_message: bool) -> Option<&'static str> {
+    if git_busy {
+        Some("Wait for Git to finish.")
+    } else if nothing_staged {
+        Some("Stage files or changes first.")
+    } else if drafting {
+        Some("Wait for the message draft.")
+    } else if no_message {
+        Some("Enter a message.")
+    } else {
+        None
+    }
+}
+
 pub(super) fn card(shell: &Shell, r: &Review, w: &World, disabled: bool, cx: &mut Context<Shell>) -> Div {
     let empty = r.message.read(cx).content.trim().is_empty();
     let label = if !r.discarding.is_empty() {
@@ -124,13 +139,42 @@ pub(super) fn card(shell: &Shell, r: &Review, w: &World, disabled: bool, cx: &mu
     };
     let tools = Purpose::Commit
         .tools(shell, w, held, r.drafting.as_ref(), cx)
-        .child(num(label).ml(px(5.)).text_size(px(12.)).text_color(if disabled { theme::muted() } else { theme::body() }));
-    let actions = if disabled || empty {
-        idle_button("checkout-commit", "Commit", "Stage files or hunks and enter a message.")
+        .child(num(label).ml(px(5.)).text_size(px(12.)).text_color(if disabled { theme::muted() } else { theme::body() }))
+        // While a message is drafted, the field says so beside what it is drafted from.
+        .when(r.drafting.is_some(), |d| {
+            d.child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(theme::SPACE_6))
+                    .ml(px(theme::SPACE_8))
+                    .text_size(px(theme::TEXT_SM))
+                    .text_color(theme::working())
+                    .child(shell.spinner(theme::ICON_SM))
+                    .child("Writing a message…"),
+            )
+        });
+    let actions = if let Some(why) = commit_held(disabled, r.checked.is_empty(), r.drafting.is_some(), empty) {
+        idle_button("checkout-commit", "Commit", why)
     } else {
         button("checkout-commit", "Commit", true)
             .tooltip(tip("Signs and commits only the selected files and hunks."))
             .on_click(cx.listener(|this, _, _, cx| this.write_checkout(Edit::Commit, cx)))
     };
     super::super::tasks::compose_card(r.message.clone(), Some(tools), actions, 8.).flex_none()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::commit_held;
+
+    #[test]
+    fn commit_says_the_cause_that_holds_it() {
+        assert_eq!(commit_held(true, true, true, true), Some("Wait for Git to finish."));
+        assert_eq!(commit_held(false, true, false, true), Some("Stage files or changes first."));
+        assert_eq!(commit_held(false, false, true, true), Some("Wait for the message draft."));
+        assert_eq!(commit_held(false, false, false, true), Some("Enter a message."));
+        assert_eq!(commit_held(false, false, false, false), None);
+    }
 }

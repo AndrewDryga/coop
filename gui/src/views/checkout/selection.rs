@@ -190,13 +190,13 @@ pub(super) fn menu(r: &Review, busy: bool, cx: &mut Context<Shell>) -> Option<An
     } else {
         let all = targets.keys().all(|i| r.feed.fully_staged(*i, r.checked.get(i)));
         let verb = if all { "Unstage" } else { "Stage" };
-        let what = if count == 1 { "File".to_owned() } else { format!("{count} Files") };
+        let what = if count == 1 { "file".to_owned() } else { format!("{count} files") };
         let discard = if count == 1 && ticket.files[first].is_new() {
-            "Discard New File…".to_owned()
+            "Discard new file…".to_owned()
         } else if count == 1 {
-            "Discard Changes…".to_owned()
+            "Discard changes…".to_owned()
         } else {
-            format!("Discard Changes to {what}…")
+            format!("Discard changes to {what}…")
         };
         let check = ticket.clone();
         let selected = targets.clone();

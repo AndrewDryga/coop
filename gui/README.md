@@ -825,7 +825,8 @@ in the same commit. New, deleted, binary and truncated files need whole-file
 selection. If staged and working edits overlap, select both hunks together.
 
 Enter a message or click the wand to draft one from your selection.
-While the draft is being written, click the square Stop button in the
+While the draft is being written, the field says **Writing a message…** and
+Commit says it waits for the draft; click the square Stop button in the
 same spot to cancel. You can start a new draft immediately. Hover
 over the provider icon beside the wand to see the current model. Click it
 to search signed-in providers and their models. Coop
@@ -966,7 +967,10 @@ one fork go together.
 - **Request changes** sends the review through the fork's conversation. Sending a message
   there also includes unsent comments. A running loop or busy agent leaves the draft in place.
 - **Auto review** asks the selected agent for suggestions. Choose which findings to include
-  before sending them to the fork. Replies and follow-up questions appear under the comment.
+  before sending them to the fork. While it runs the button says **Reviewing…** and its card
+  holds **Stop review**. Afterwards it says **Auto review · 2 found** (a press goes to the first
+  finding; its arrow starts another) or **Auto review · nothing found**. A review that failed
+  shows the reason under the bar with **Retry**. Replies and follow-up questions appear under the comment.
 - **Copy** puts the comments on the clipboard as text, for any other agent.
 
 A normal launch keeps fork review threads and message drafts in `drafts.json` beside
@@ -1295,6 +1299,10 @@ low-disk warning shows.
 preview's box two addresses, and `preview-failed=…` a start that failed. The simulated atlas-api has a dev server.
 `merge` asks the Review page's merge, before its second press. `agent=preview` has the agent offer a
 preview of fork quota and of a fork atlas-api does not have, which draws no button.
+`COOP_GUI_FIRST_READ=1` runs an Auto review on the open fork, for its findings; `running`,
+`nothing` or `failed` shows one under way, one that found nothing or one that failed.
+`drafting=on` in `COOP_GUI_TASKS`, after the clicks that stage files, shows Uncommitted changes
+writing a commit message.
 `COOP_GUI_DIFF=<file>` shows that file's diff, for example `git show` output, in place of every
 simulated one.
 `COOP_GUI_GROW` gives the simulation more than it has, for a picture of a crowded page: a comma
