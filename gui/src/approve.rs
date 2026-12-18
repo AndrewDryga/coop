@@ -1074,11 +1074,11 @@ mod tests {
         assert_eq!(
             rows,
             [
-                (' ', 0, "github.com:443 · tls"),
-                ('+', 0, "128.0.0.0/1:22,80 · tcp"),
+                (' ', 0, "github.com (secure web)"),
+                ('+', 0, "128.0.0.0/1:22,80 (other)"),
                 (' ', 1, "2,147,483,648 addresses (128.0.0.0 to 255.255.255.255)"),
                 (' ', 1, crate::net_rule::PRIVATE_SENTENCE),
-                ('+', 0, "93.184.216.34/32:5432 · tcp"),
+                ('+', 0, "93.184.216.34/32:5432 (other)"),
                 (' ', 0, crate::net_rule::ADDRESS_SENTENCE),
             ]
         );
