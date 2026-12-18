@@ -450,7 +450,7 @@ pub(in crate::views) fn badge(
         .rounded(px(theme::RADIUS_4))
         .h(px(18.))
         .when(compact, |d| d.w(px(18.)))
-        .hover(|s| s.bg(theme::white(0.07)))
+        .hover(|s| s.bg(theme::wash_control_hover()))
         .when(shell.run_menu != Some(MENU), |d| d.tooltip(tip(format!("GitHub Actions · {}\nView checks", outcome.label()))))
         .on_click(cx.listener(move |this, e: &gpui::ClickEvent, _, cx| {
             cx.stop_propagation();
@@ -551,7 +551,7 @@ fn job_placeholder(width: f32) -> Div {
         .h(px(JOB_HEIGHT))
         .pl(px(theme::SPACE_8))
         .gap(px(theme::SPACE_8))
-        .child(div().size(px(15.)).rounded_full().bg(theme::white(0.06)))
+        .child(div().size(px(15.)).rounded_full().bg(theme::white(0.06))) // wash: a loading job's skeleton, quieter than placeholder() so a list of them stays calm
         .child(div().flex().flex_col().gap(px(theme::SPACE_8)).child(line(width, 0.09)).child(line(112., 0.05)))
 }
 
@@ -566,7 +566,7 @@ fn job_row(check: &actions::Check, repo: &str, cx: &Context<Shell>) -> Stateful<
         .h(px(JOB_HEIGHT))
         .pl(px(theme::SPACE_8))
         .pr(px(theme::SPACE_12))
-        .hover(|s| s.bg(theme::white(0.055)))
+        .hover(|s| s.bg(theme::wash_hover()))
         .when(check.name.chars().count() > 40, |d| d.tooltip(tip(check.name.clone())))
         .on_click(cx.listener(move |this, _, _, cx| {
             this.shut_run_menu(cx);
