@@ -1330,8 +1330,8 @@ shows that stage of a first launch for `--demo --shot`, from a plan saved from a
 `fixtures/setup-plan.json`. `new-project`, `new-project-ready`, `new-project-exists` and
 `new-project-failed` show the New project form empty, filled in, on a folder that holds files, and
 after the folder could not be made; `clone`, `clone-ready`, `clone-refused`, `clone-running` and
-`clone-failed` show Clone from a URL the same way; nothing on the Mac is looked at. `apple-update` (Apple Container too old), `check-failed` (coop could
-not check the Mac), `tools-other` (missing tools the page does not add by itself, with their
+`clone-failed` show Clone from a URL the same way; nothing on the Mac is looked at. `apple-update` (Apple Container too old), `check-failed` (Coop could
+not check the Mac: the runtime line's notice with Check again), `tools-other` (missing tools the page does not add by itself, with their
 buttons), `uncommitted` (setup files not committed yet) and `commit-failed` (their commit failed
 because Git could not sign it) and `commit-unchecked` (every setup file is committed, but Coop could not read the
 last commit) show those problem lines. `--setup-test <folder>` sets a real folder up the way the page does

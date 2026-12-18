@@ -373,20 +373,28 @@ fn start_apple(cx: &mut Context<Shell>) -> AnyElement {
         .into_any_element()
 }
 
+/// A failed check of Git and the runtime: the notice's title, and the line above it, which
+/// says what happens next rather than the title again.
+const RUNTIME_UNCHECKED: (&str, &str) = ("Coop could not check this Mac", "Coop asks again every few seconds.");
+
+/// The reason Coop could not check this Mac, in the shared notice: a part of its own under the
+/// line's sentence and Check again, so the line's mark stays beside its title.
+fn runtime_failure(s: &Setup) -> Option<Part> {
+    let why = s.check_error.as_ref().filter(|_| s.check.is_none())?;
+    Some(part(Mark::Failed, "", Vec::new()).under(notice(Tone::Fail, RUNTIME_UNCHECKED.0, why.clone()).into_any_element()))
+}
+
 fn runtime_row(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Part {
     let Some(check) = &s.check else {
         return match &s.check_error {
-            // The page asks again every few seconds, so this line clears itself.
-            Some(why) => part(
-                Mark::Failed,
-                format!("Coop could not check this Mac. {why}"),
-                vec![
-                    button("setup-runtime-recheck", "Check again", false)
-                        .tooltip(tip("Asks Coop about Git and the container runtime again."))
-                        .on_click(cx.listener(|this, _, _, cx| this.setup_recheck(cx)))
-                        .into_any_element(),
-                ],
-            ),
+            // The page asks again every few seconds, so this line clears itself. The reason is in
+            // the notice under it (`runtime_failure`).
+            Some(_) => {
+                let again = button("setup-runtime-recheck", "Check again", false)
+                    .tooltip(tip("Asks Coop about Git and the container runtime again."))
+                    .on_click(cx.listener(|this, _, _, cx| this.setup_recheck(cx)));
+                part(Mark::Failed, RUNTIME_UNCHECKED.1, vec![again.into_any_element()])
+            }
             None => part(Mark::Busy, "Looking for one…", Vec::new()),
         };
     };
@@ -512,7 +520,7 @@ fn files_row(s: &Setup, cx: &mut Context<Shell>) -> Part {
     }
     let Some(plan) = &s.plan else { return part(Mark::Busy, "Reading the project…", Vec::new()) };
     if plan.done() {
-        return set_up_part(plan);
+        return set_up_part(plan, commit_unchecked(s));
     }
     if s.applying {
         return part(Mark::Busy, "Writing the files…", Vec::new());
@@ -528,7 +536,7 @@ fn files_row(s: &Setup, cx: &mut Context<Shell>) -> Part {
     };
     // A project Coop set up before is done here, unless the person accepted a change to it.
     if !s.writes(plan) {
-        return set_up_part(plan);
+        return set_up_part(plan, commit_unchecked(s));
     }
     let count = |n: usize, word: &str| format!("{n} file{} {word}", if n == 1 { "" } else { "s" });
     let detail = match (new, changed) {
@@ -541,17 +549,18 @@ fn files_row(s: &Setup, cx: &mut Context<Shell>) -> Part {
 
 /// The Project files line once Coop's files are written: set up, or not yet while some of them
 /// are not committed, which the part under it lists.
-fn set_up_part(plan: &setup::Plan) -> Part {
-    match set_up_words(plan.uncommitted.len()) {
+fn set_up_part(plan: &setup::Plan, unchecked: bool) -> Part {
+    match set_up_words(plan.uncommitted.len(), unchecked) {
         (true, words) => part(Mark::Done, words, Vec::new()),
         (false, words) => part(Mark::Todo, words, Vec::new()),
     }
 }
 
 /// Whether the project is set up, and the sentence that says so: not while setup files wait
-/// to be committed.
-fn set_up_words(uncommitted: usize) -> (bool, String) {
+/// to be committed, nor while the last commit could not be read to know whether it holds them.
+fn set_up_words(uncommitted: usize, unchecked: bool) -> (bool, String) {
     match uncommitted {
+        0 if unchecked => (false, "Coop's files are written; the last commit could not be checked.".into()),
         0 => (true, "Coop is set up in this project.".into()),
         1 => (false, "Coop's files are written; 1 is not committed yet.".into()),
         n => (false, format!("Coop's files are written; {n} are not committed yet.")),
@@ -685,7 +694,7 @@ fn commit_row(s: &Setup, cx: &mut Context<Shell>) -> Option<Part> {
                 .tooltip(tip("Reads the project and its last commit again."))
                 .on_click(cx.listener(|this, _, _, cx| this.setup_replan(cx)));
             let line = part(Mark::Failed, "A fork starts from the last commit, so Coop checks that the setup files are in it.", vec![again.into_any_element()]);
-            with_commit_problem(line, title, why)
+            with_failure(line, title, why)
         });
     }
     let n = plan.uncommitted.len();
@@ -709,7 +718,7 @@ fn commit_row(s: &Setup, cx: &mut Context<Shell>) -> Option<Part> {
     let mark = if s.commit_error.is_some() { Mark::Failed } else { Mark::Todo };
     let line = part(mark, lines.join("\n"), vec![commit]);
     Some(match commit_problem(s) {
-        Some((title, why)) => with_commit_problem(line, title, why),
+        Some((title, why)) => with_failure(line, title, why),
         None => line,
     })
 }
@@ -718,14 +727,20 @@ fn commit_row(s: &Setup, cx: &mut Context<Shell>) -> Option<Part> {
 /// every setup file committed, the last commit could not be read; otherwise the commit failed.
 fn commit_problem(s: &Setup) -> Option<(&'static str, String)> {
     let why = s.commit_error.as_deref()?;
-    match s.plan.as_ref().is_some_and(|p| p.uncommitted.is_empty()) {
+    match commit_unchecked(s) {
         true => Some(("Coop could not check the setup commit", why.to_string())),
         false => Some(("Coop could not commit the setup files", commit_failure(why))),
     }
 }
 
-/// The reason is shown as it came, in the shared notice under the line; the line's button retries.
-fn with_commit_problem(line: Part, title: &'static str, why: String) -> Part {
+/// Every setup file is committed, but reading the last commit failed.
+fn commit_unchecked(s: &Setup) -> bool {
+    s.commit_error.is_some() && s.plan.as_ref().is_some_and(|p| p.uncommitted.is_empty())
+}
+
+/// A failure under a line: the shared notice with its title and the reason as it came. The
+/// line's own button retries.
+fn with_failure(line: Part, title: &'static str, why: String) -> Part {
     line.under(div().pt(px(theme::SPACE_8)).child(notice(Tone::Fail, title, why)).into_any_element())
 }
 
@@ -1685,7 +1700,7 @@ fn page(shell: &Shell, s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
                 .flex_col()
                 .child(list_line(GIT, vec![git_row(s, cx)]))
                 .child(divider())
-                .child(list_line(RUNTIME, vec![runtime_row(s, w, cx)]))
+                .child(list_line(RUNTIME, std::iter::once(runtime_row(s, w, cx)).chain(runtime_failure(s)).collect()))
                 .child(divider())
                 .child(list_line(ACCOUNT, vec![account_row(s, w, cx)]))
                 .child(divider())
@@ -1979,9 +1994,11 @@ mod tests {
     /// keeps coop's reason as it came, with where to look when Git could not sign it.
     #[test]
     fn project_files_agree_with_their_commit() {
-        assert_eq!(set_up_words(0), (true, "Coop is set up in this project.".to_string()));
-        assert_eq!(set_up_words(1), (false, "Coop's files are written; 1 is not committed yet.".to_string()));
-        assert_eq!(set_up_words(5), (false, "Coop's files are written; 5 are not committed yet.".to_string()));
+        assert_eq!(set_up_words(0, false), (true, "Coop is set up in this project.".to_string()));
+        assert_eq!(set_up_words(1, false), (false, "Coop's files are written; 1 is not committed yet.".to_string()));
+        assert_eq!(set_up_words(5, false), (false, "Coop's files are written; 5 are not committed yet.".to_string()));
+        // A last commit that could not be read is no proof the files are in it.
+        assert_eq!(set_up_words(0, true), (false, "Coop's files are written; the last commit could not be checked.".to_string()));
         let failed = commit_failure("error: gpg failed to sign the data");
         assert!(failed.starts_with("error: gpg failed to sign the data\n"));
         assert!(failed.contains("Git signing key"));
@@ -2003,6 +2020,15 @@ mod tests {
         let (title, detail) = commit_problem(&s).expect("a problem");
         assert_eq!(title, "Coop could not commit the setup files");
         assert_eq!(detail, commit_failure(why));
+    }
+
+    /// A failed check of this Mac names itself in the notice's title only: the line above it
+    /// says what happens next, so the two never say the same thing.
+    #[test]
+    fn a_failed_check_of_this_mac_is_said_once() {
+        let (title, line) = RUNTIME_UNCHECKED;
+        assert_eq!(title, "Coop could not check this Mac");
+        assert!(!line.contains(title) && !line.contains("could not"), "the line does not repeat the notice: {line}");
     }
 
     /// The press that builds the sandbox has one label, on its line and in the footer.
