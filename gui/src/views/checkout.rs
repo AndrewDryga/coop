@@ -170,7 +170,7 @@ impl Review {
 
     fn visible(&self, q: &str) -> Vec<usize> {
         (0..self.snapshot.files.len())
-            .filter(|&i| !self.discarding.contains(&i) && (q.is_empty() || self.snapshot.files[i].path.to_lowercase().contains(q)))
+            .filter(|&i| !self.discarding.contains(&i) && (q.is_empty() || self.snapshot.files[i].shown().to_lowercase().contains(q)))
             .collect()
     }
 }
@@ -630,12 +630,18 @@ impl Shell {
             // `COOP_GUI_DIFF=kinds` also stages a rename, as `git mv` leaves it.
             if r.fork.is_some() && std::env::var("COOP_GUI_DIFF").as_deref() == Ok("kinds") {
                 snapshot.simulate_rename("docs/quota.md", "docs/rate-limits.md");
+                // Names that fail the check: a newline, and two that are not valid UTF-8.
+                snapshot.simulate_unsafe(&[b"notes/to\ndo.txt", b"notes/caf\xe9.txt", b"notes/caf\xe8.txt"]);
             }
             if let Some(fork) = &r.fork {
                 snapshot.branch = format!("refs/heads/{}", fork.branch);
             }
             let mut slots = Vec::new();
             for file in &mut snapshot.files {
+                if !file.selectable() {
+                    slots.push(feed::Slot::new(feed::Preview::new(file, Err(anyhow::anyhow!("Read only. This file is large, conflicted, or not a regular file.")))));
+                    continue;
+                }
                 let hunks = r.demo_hunks.entry(file.path.clone()).or_insert_with(|| match file.path.as_str() {
                     "src/quota.rs" => vec![
                         "@@ -1 +1 @@\n-const LIMIT: u32 = 5;\n+const LIMIT: u32 = 10;\n",
@@ -947,7 +953,8 @@ fn file_list(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div {
                             .flatten()
                             .filter(|_| f.selectable());
                         let enabled = f.selectable() && !r.loading && !this.checkout_writing;
-                        let (name, parent) = f.path.rsplit_once('/').map_or((f.path.as_str(), ""), |(dir, file)| (file, dir));
+                        let shown = f.shown();
+                        let (name, parent) = shown.rsplit_once('/').map_or((shown, ""), |(dir, file)| (file, dir));
                         let (state, color) = match f.status.trim() {
                             _ if !f.selectable() => ("Read only", theme::muted()),
                             "??" => ("New", theme::success()),
@@ -1012,7 +1019,7 @@ fn file_list(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div {
                                                         .text_size(px(theme::TEXT_MD))
                                                         .font_weight(FontWeight::MEDIUM)
                                                         .text_color(if active { theme::text() } else { theme::body() })
-                                                        .clipped_as(path_line(name), path_line(&f.path)),
+                                                        .clipped_as(path_line(name), path_line(shown)),
                                                 )
                                                 // A staged rename names its other half in place of the folder,
                                                 // which the name shows on hover.

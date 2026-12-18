@@ -27,11 +27,20 @@ pub struct Change {
     // None for entries we cannot safely read or replace. Deleted files have
     // an explicit fingerprint so a recreated file invalidates the review.
     fingerprint: Option<[u8; 32]>,
+    /// A name that fails `safe_path`, as Git gave it (a byte that is not UTF-8 reads as U+FFFD).
+    /// Its `path` is then only the row's key, never a file name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    unsafe_name: Option<String>,
 }
 
 impl Change {
     pub fn selectable(&self) -> bool {
         self.fingerprint.is_some()
+    }
+
+    /// The name a row shows, to draw through `model::path_line`.
+    pub fn shown(&self) -> &str {
+        self.unsafe_name.as_deref().unwrap_or(&self.path)
     }
 
     pub fn is_new(&self) -> bool {
@@ -101,7 +110,7 @@ impl Snapshot {
         for (path, status, record) in
             [(from, "D ", format!(":100644 000000 {id} {zero} D")), (to, "A ", format!(":000000 100644 {zero} {id} A"))]
         {
-            self.files.push(Change { path: path.into(), status: status.into(), fingerprint: Some([0; 32]) });
+            self.files.push(Change { path: path.into(), status: status.into(), fingerprint: Some([0; 32]), unsafe_name: None });
             self.staged.extend(record.bytes().chain([0]).chain(path.bytes()).chain([0]));
         }
     }
@@ -115,10 +124,18 @@ pub enum Moved {
     To(String),
 }
 
+impl Snapshot {
+    /// For a picture: untracked files whose names fail the check, read as Git lists them.
+    pub fn simulate_unsafe(&mut self, names: &[&[u8]]) {
+        let rows: Vec<u8> = names.iter().flat_map(|name| [b"?? ".as_slice(), name, b"\0"].concat()).collect();
+        self.files.extend(paths(&rows, None, None).unwrap_or_default());
+    }
+}
+
 pub fn simulated(paths: &[String]) -> Snapshot {
     Snapshot {
         branch: "refs/heads/main".into(),
-        files: paths.iter().map(|path| Change { path: path.clone(), status: " M".into(), fingerprint: Some([0; 32]) }).collect(),
+        files: paths.iter().map(|path| Change { path: path.clone(), status: " M".into(), fingerprint: Some([0; 32]), unsafe_name: None }).collect(),
         ..Snapshot::default()
     }
 }
@@ -181,7 +198,10 @@ fn paths(raw: &[u8], root: Option<&File>, wanted: Option<&HashSet<&str>>) -> Res
         let status = std::str::from_utf8(&raw[..2])?;
         let name = String::from_utf8_lossy(&raw[3..]);
         let safe = matches!(name, std::borrow::Cow::Borrowed(_)) && safe_path(&name);
-        let path = if safe { name.into_owned() } else { name.escape_debug().to_string() };
+        // An unsafe name's key is its exact bytes, escaped after a NUL: two such names stay two
+        // rows, and none equals a real path, which holds no control character.
+        let (path, unsafe_name) =
+            if safe { (name.into_owned(), None) } else { (format!("\0{}", raw[3..].escape_ascii()), Some(name.into_owned())) };
         if let Some(other) = seen.insert(path.clone(), files.len()) {
             // A staged deletion plus an untracked replacement must not become
             // two independently disposable versions of the same file.
@@ -192,7 +212,7 @@ fn paths(raw: &[u8], root: Option<&File>, wanted: Option<&HashSet<&str>>) -> Res
         let fingerprint = root
             .filter(|_| safe && wanted.is_none_or(|set| set.contains(path.as_str())))
             .and_then(|root| fingerprint(root, &path, status).ok());
-        files.push(Change { path, status: status.into(), fingerprint });
+        files.push(Change { path, status: status.into(), fingerprint, unsafe_name });
     }
     Ok(files)
 }
@@ -834,4 +854,41 @@ pub fn draft_patch(dir: &str, before: &Snapshot, selected: &Selection) -> Result
     }
     Plan::new(dir, before, selected, false)?;
     Ok(patch)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::path_line;
+
+    /// The files of a `git status -z` that lists each name as untracked.
+    fn listed(names: &[&[u8]]) -> Vec<Change> {
+        let rows: Vec<u8> = names.iter().flat_map(|name| [b"?? ".as_slice(), name, b"\0"].concat()).collect();
+        paths(&rows, None, None).unwrap()
+    }
+
+    // A name that fails the check is shown as `path_line` shows it in the other diff views, and
+    // stays without a fingerprint, so it is never staged, discarded or opened.
+    #[test]
+    fn an_unsafe_name_is_shown_as_the_diff_views_show_it_and_stays_read_only() {
+        let files = listed(&[b"notes/to\ndo.txt", b"caf\xe9.txt", b"caf\xe8.txt"]);
+        let shown: Vec<_> = files.iter().map(|f| path_line(f.shown())).collect();
+        assert_eq!(shown, ["notes/to\u{240a}do.txt", "caf\u{fffd}.txt", "caf\u{fffd}.txt"]);
+        assert!(files.iter().all(|f| !f.selectable()));
+        // Two names that read the same are still two rows, and no key is a real file's path.
+        assert_ne!(files[1].path, files[2].path);
+        assert!(files.iter().all(|f| f.path.starts_with('\0') && !safe_path(&f.path)));
+        // A real file named as the old escaped text stays its own row.
+        let both = listed(&[b"to\\ndo.txt", b"to\ndo.txt"]);
+        assert_eq!(both.len(), 2);
+        assert_eq!((both[0].shown(), both[0].unsafe_name.is_none()), ("to\\ndo.txt", true));
+    }
+
+    // A reordering character passes the check; the row still draws it as U+FFFD.
+    #[test]
+    fn a_reordering_character_is_drawn_as_a_replacement() {
+        let files = listed(&["evil\u{202e}gnp.exe".as_bytes()]);
+        assert_eq!((files[0].path.as_str(), files[0].unsafe_name.is_none()), ("evil\u{202e}gnp.exe", true));
+        assert_eq!(path_line(files[0].shown()), "evil\u{fffd}gnp.exe");
+    }
 }

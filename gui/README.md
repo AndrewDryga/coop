@@ -1013,7 +1013,9 @@ field look and sit the same under the code on every diff.
 A renamed file's header shows its old path, muted, then an arrow and the new path. A path Git
 prints in quotes, for a name with a quote, a tab or a letter outside ASCII, shows as its real name,
 and Viewed, the file list and the editor button use that name; a tab or other control character in
-a name shows as its symbol, such as ␉, so the name stays on one line. A change to a
+a name shows as its symbol, such as ␉, so the name stays on one line. In Uncommitted changes a
+name with a control character or bytes that are not UTF-8 shows the same way, as its own read-only
+row that cannot be staged, discarded or opened. A change to a
 file's mode is a row in words, **Made executable** or **No longer executable**, with the modes on
 hover, above any hunk of the same file. A last line with no newline has a row under it, **No newline
 at the end of the file**, with that line's sign. Uncommitted changes reads without rename detection,
@@ -1423,7 +1425,8 @@ simulated one. `COOP_GUI_DIFF=kinds` shows a sample with a binary, a renamed, a 
 mode-only, an empty and a new file, a last line with no newline, tabs and wide characters, and a
 line with hidden and reordering characters (drawn by their code, `<U+202E>`) above an emoji
 sequence that draws whole; `COOP_GUI_DIFF=long` one file with 3,000 changed lines. With `COOP_GUI_DO=fork-edits`, `kinds` also
-adds a mode-only change, a lost final newline, that hidden-character line and a staged rename to the
+adds a mode-only change, a lost final newline, that hidden-character line, a staged rename and three
+read-only files whose names fail the check (a newline, and two that are not valid UTF-8) to the
 fork's own edits.
 `COOP_GUI_GROW` gives the simulation more than it has, for a picture of a crowded page: a comma
 list of `runs` (twenty more boxes in one project), `long-name` (a need from a project with a
