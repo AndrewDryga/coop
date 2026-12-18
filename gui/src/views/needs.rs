@@ -191,7 +191,7 @@ pub fn rows(shell: &Shell, w: &World, needs: &[&Need], limit: usize, cx: &mut Co
                     .flex()
                     .items_center()
                     .gap(px(theme::SPACE_8))
-                    .hover(|s| s.bg(theme::white(0.05)))
+                    .hover(|s| s.bg(theme::wash_hover()))
                     .child(icon(if expanded { "chevron-down" } else { "right" }, theme::ICON_SM, theme::muted()))
                     .child(div().min_w_0().text_size(px(theme::TEXT_BASE)).font_weight(FontWeight::SEMIBOLD).text_color(theme::body()).clipped(affected_text))
                     .when(!summary.is_empty() && !expanded, |d| {
@@ -219,7 +219,7 @@ pub fn rows(shell: &Shell, w: &World, needs: &[&Need], limit: usize, cx: &mut Co
                         .py(px(theme::SPACE_6))
                         .text_size(px(theme::TEXT_BASE))
                         .text_color(theme::cyan())
-                        .hover(|s| s.bg(theme::white(0.04)))
+                        .hover(|s| s.bg(theme::wash_hover()))
                         .clipped(task.title.clone())
                         .on_click(cx.listener(move |this, _, _, cx| this.open_task(&project, &id, cx)))
                         .into_any_element(),
