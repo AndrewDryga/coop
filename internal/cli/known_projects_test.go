@@ -1,11 +1,15 @@
 package cli
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -135,41 +139,93 @@ func TestStatusAllProjects(t *testing.T) {
 }
 
 // One --watch follows every project: a change prints that project's line only, a project Coop is
-// first run in joins, and one whose folder is gone leaves without a line.
+// first run in joins, and one whose folder is gone leaves without a line. Each step waits for the
+// line before it, so a slow machine changes only how long the test takes.
 func TestStatusWatchFollowsEveryProject(t *testing.T) {
 	first, second, third := initRepo(t), initRepo(t), initRepo(t)
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	box.RememberProject(first)
 	box.RememberProject(second)
+	names := map[string]string{resolved(t, first): "first", resolved(t, second): "second", resolved(t, third): "third"}
 	a := &app{cfg: freshConfig(t), rt: runtime.Runtime{Name: fakeRuntimeScript(t, "", "")}, rtSet: true}
-	ctx, cancel := context.WithCancel(context.Background())
-	out := captureStdout(t, func() {
-		go func() {
-			time.Sleep(1500 * time.Millisecond)
-			_ = os.MkdirAll(filepath.Join(second, ".agent"), 0o755)
-			_ = os.WriteFile(filepath.Join(second, ".agent", "project.yaml"), []byte("gate: make check\n"), 0o644)
-			time.Sleep(1500 * time.Millisecond)
+	// The first folder goes away just after a listing that still holds it, so the watch compares
+	// its stamps, finds them moved and reads a folder that is gone. That read must print nothing.
+	var leave atomic.Bool
+	projects := func() []string {
+		list := box.KnownProjectPaths()
+		if leave.CompareAndSwap(true, false) {
 			// Moved away in one step, so the watch never reads half a project.
 			_ = os.Rename(first, first+"-gone")
 			box.RememberProject(third)
-			time.Sleep(1500 * time.Millisecond)
-			cancel()
-		}()
-		if code, err := a.watchStatus(ctx, box.KnownProjectPaths, 50*time.Millisecond); code != 0 || err != nil {
-			t.Errorf("watch = (%d, %v)", code, err)
 		}
-	})
+		return list
+	}
+
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout := os.Stdout
+	os.Stdout = writer
+	defer func() { os.Stdout = stdout; _ = writer.Close() }()
+	lines := make(chan string, 16)
+	go func() {
+		defer close(lines)
+		scan := bufio.NewScanner(reader)
+		scan.Buffer(nil, 1<<20)
+		for scan.Scan() {
+			var doc struct{ Project string }
+			if err := json.Unmarshal(scan.Bytes(), &doc); err != nil {
+				lines <- "not a status document: " + scan.Text()
+				continue
+			}
+			lines <- names[doc.Project]
+		}
+	}()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	watched := make(chan error, 1)
+	go func() {
+		code, err := a.watchStatus(ctx, projects, 50*time.Millisecond)
+		if err == nil && code != 0 {
+			err = fmt.Errorf("exit code %d", code)
+		}
+		watched <- err
+	}()
+
 	var seen []string
-	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
-		var doc struct{ Project string }
-		if err := json.Unmarshal([]byte(line), &doc); err != nil {
-			t.Fatalf("a line is not a status document: %v\n%s", err, line)
+	next := func(want ...string) {
+		t.Helper()
+		select {
+		case line := <-lines:
+			seen = append(seen, line)
+			if !slices.Contains(want, line) {
+				t.Fatalf("watch printed lines for %v, want first and second, then second, then third", seen)
+			}
+		case err := <-watched:
+			t.Fatalf("watch ended after lines for %v: %v", seen, err)
+		case <-time.After(time.Minute):
+			t.Fatalf("watch printed lines for %v, then nothing for a minute", seen)
 		}
-		seen = append(seen, map[string]string{resolved(t, first): "first", resolved(t, second): "second", resolved(t, third): "third"}[doc.Project])
 	}
 	// The first two start in either order; then the change, then the new project.
-	if len(seen) != 4 || seen[0] == seen[1] || seen[2] != "second" || seen[3] != "third" {
-		t.Fatalf("watch printed lines for %v, want first and second, then second, then third:\n%s", seen, out)
+	next("first", "second")
+	next(map[string]string{"first": "second", "second": "first"}[seen[0]])
+	_ = os.MkdirAll(filepath.Join(second, ".agent"), 0o755)
+	_ = os.WriteFile(filepath.Join(second, ".agent", "project.yaml"), []byte("gate: make check\n"), 0o644)
+	next("second")
+	leave.Store(true)
+	next("third")
+
+	cancel()
+	if err := <-watched; err != nil {
+		t.Errorf("watch = %v", err)
+	}
+	os.Stdout = stdout
+	_ = writer.Close()
+	for line := range lines {
+		seen = append(seen, line)
+		t.Errorf("watch printed lines for %v, want nothing after third", seen)
 	}
 }
 

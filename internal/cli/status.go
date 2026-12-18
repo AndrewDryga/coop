@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -317,6 +318,7 @@ type statusRead struct {
 	gitDir string
 	stamp  string
 	readAt time.Time
+	gone   bool // the folder was gone after the read, so its document is not the project's
 }
 
 // Hash in the project worker so large queues neither stall the other
@@ -367,7 +369,7 @@ func (a *app) watchStatus(ctx context.Context, projects func() []string, every t
 			if read.err != nil {
 				return 1, read.err
 			}
-			if bytes.Equal(read.digest, w.last) {
+			if read.gone || bytes.Equal(read.digest, w.last) {
 				continue
 			}
 			w.last = read.digest
@@ -441,6 +443,9 @@ func (a *app) watchStatus(ctx context.Context, projects func() []string, every t
 					read.stamp = statusStamp(repo, queues, read.gitDir, a.desktopStatus)
 					read.doc = a.readStatus(repo, queues, err)
 					read.digest, read.err = statusDigest(read.doc)
+					// The folder can go between the listing and the read; the next listing drops it.
+					_, err = os.Stat(repo)
+					read.gone = errors.Is(err, fs.ErrNotExist)
 					<-slots
 					select {
 					case done <- read:
