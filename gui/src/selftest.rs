@@ -4678,7 +4678,6 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         .update(cx, |s, window, cx| {
             let gone = !gpui::Focusable::focus_handle(s.subtask_input.read(cx), cx).is_focused(window) && s.create_subtasks.len() == 1;
             s.discard_create(cx);
-            s.create_details = false;
             gone
         })
         .unwrap_or(false);
@@ -4700,6 +4699,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
                 && s.subtask_input.read(cx).content.is_empty()
                 && gpui::Focusable::focus_handle(s.subtask_input.read(cx), cx).is_focused(window);
             s.discard_create(cx);
+            s.create_details = false;
             ok
         })
         .unwrap_or(false);
