@@ -126,6 +126,12 @@ pub fn tab_close(id: impl Into<ElementId>) -> Stateful<Div> {
     interactive(remove_button(id, theme::HEIGHT_INLINE)).child(icon("x", theme::ICON_XS, theme::muted()))
 }
 
+/// The one × that takes an item off a list (a label, a release, a subtask, a file): a 16-point
+/// mark in a 24-point target, a Tab stop.
+pub fn remove_x(id: impl Into<ElementId>) -> Stateful<Div> {
+    interactive(remove_button(id, 16.)).child(icon("x", theme::ICON_XS, theme::muted()))
+}
+
 /// A small remove mark (a chip's ×, a row's ×) for the caller's glyph: `mark` points to see, in a
 /// 24-point press target that takes no more room than the mark, so nothing around it moves.
 pub fn remove_button(id: impl Into<ElementId>, mark: f32) -> Stateful<Div> {
@@ -782,23 +788,68 @@ pub fn checkbox_if(
     enabled: bool,
     why: impl Into<SharedString>,
 ) -> Stateful<Div> {
-    let mark = if enabled {
-        check_mark(on)
-    } else {
-        check_box().border_color(theme::ring()).when(on, |d| d.child(icon("check", 12., theme::text_disabled()))) // scale: the check fills its 16-point box
-    };
+    let mark = check_mark(if on { CheckState::On } else { CheckState::Off }, enabled);
     let base = action_if(id, enabled).flex().items_center().gap(px(theme::SPACE_8)).child(mark).child(label.into());
     if enabled { base } else { disabled(base, why) }
 }
 
-/// The 16-point box of a checkbox that can be pressed, ticked in the chosen color when `on`. A
-/// picked card draws it alone, over its corner.
-pub fn check_mark(on: bool) -> Div {
-    check_box().border_color(theme::border_input()).when(on, |d| d.bg(theme::cyan()).border_color(theme::cyan()).child(icon("check", 12., theme::on_accent()))) // scale: the check fills its 16-point box
+/// What a checkbox holds: nothing, everything, or part of what it stands for (a file with some of
+/// its lines staged).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum CheckState {
+    Off,
+    On,
+    Partial,
 }
 
-fn check_box() -> Div {
-    div().size(px(16.)).flex_none().rounded(px(theme::RADIUS_4)).border_1().flex().items_center().justify_center()
+impl CheckState {
+    /// On, or Partial when only part of it is on, or Off.
+    pub fn of(on: bool, partial: bool) -> Self {
+        if partial {
+            CheckState::Partial
+        } else if on {
+            CheckState::On
+        } else {
+            CheckState::Off
+        }
+    }
+}
+
+/// The one checkbox mark, for a control that draws its own label and takes the press itself:
+/// 16 points with radius 4, filled cyan when on or partial. One that cannot be pressed now has no
+/// fill and the disabled ink.
+pub fn check_mark(state: CheckState, enabled: bool) -> Div {
+    let ink = if enabled { theme::on_accent() } else { theme::text_disabled() };
+    div()
+        .size(px(16.))
+        .flex_none()
+        .rounded(px(theme::RADIUS_4))
+        .border_1()
+        .flex()
+        .items_center()
+        .justify_center()
+        .border_color(match (state, enabled) {
+            (_, false) => theme::ring(),
+            (CheckState::Off, true) => theme::border_input(),
+            (_, true) => theme::cyan(),
+        })
+        .when(enabled && state != CheckState::Off, |d| d.bg(theme::cyan()))
+        .when(state == CheckState::On, |d| d.child(icon("check", 12., ink))) // scale: the check fills its 16-point box
+        .when(state == CheckState::Partial, |d| d.child(div().w(px(theme::SPACE_8)).h(px(theme::SPACE_2)).rounded(px(theme::RADIUS_2)).bg(ink)))
+}
+
+/// A read-only mark that something is done, such as a finished subtask or plan step: a tinted
+/// check, never a box, so it is not taken for a control.
+pub fn done_mark(done: bool) -> Div {
+    div()
+        .size(px(16.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .when(done, |d| d.bg(theme::tint_chip(theme::success())).child(icon("check", theme::ICON_XS, theme::success())))
+        .when(!done, |d| d.border_1().border_color(theme::border_input()))
 }
 
 /// A chosen row or card, as `theme::border_selected` describes. The border is there in both
@@ -891,6 +942,13 @@ pub fn menu_row(
 mod tests {
     use super::*;
     use gpui::{Context, MouseButton, Render, Window, point};
+
+    #[test]
+    fn a_partly_staged_file_shows_the_partial_mark_not_the_check() {
+        assert_eq!(CheckState::of(true, true), CheckState::Partial);
+        assert_eq!(CheckState::of(true, false), CheckState::On);
+        assert_eq!(CheckState::of(false, false), CheckState::Off);
+    }
 
     #[test]
     #[cfg(debug_assertions)]

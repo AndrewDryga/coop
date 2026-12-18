@@ -7,29 +7,6 @@ pub(super) fn single_hunk(targets: &Selection) -> bool {
     targets.len() == 1 && matches!(targets.values().next(), Some(Pick::Hunks { ids, .. }) if ids.len() == 1)
 }
 
-/// A file's staging box. One that cannot be pressed now has no fill and the disabled ink.
-pub(super) fn check(on: bool, partial: bool, enabled: bool) -> Div {
-    let (edge, ink) = match (on, enabled) {
-        (_, false) => (theme::ring(), theme::text_disabled()),
-        (true, true) => (theme::cyan(), theme::on_accent()),
-        (false, true) => (theme::white(0.25), theme::on_accent()),
-    };
-    div()
-        .size(px(14.))
-        .flex_none()
-        .rounded(px(4.))
-        .border_1()
-        .border_color(edge)
-        .flex()
-        .items_center()
-        .justify_center()
-        .when(on, |d| {
-            d.when(enabled, |d| d.bg(theme::cyan()))
-                .when(partial, |d| d.child(div().w(px(8.)).h(px(2.)).bg(ink)))
-                .when(!partial, |d| d.child(icon("check", 12., ink)))
-        })
-}
-
 /// Why a file's staging box takes no press now.
 pub(super) fn stage_why(selectable: bool, loading: bool) -> &'static str {
     if !selectable {
@@ -302,7 +279,7 @@ pub(super) fn hunk(
     let select = tool(if staged { "unstage-hunk" } else { "select-hunk" }, enabled)
         .w(px(68.))
         .gap(px(4.))
-        .when(staged, |d| d.text_color(theme::cyan()).child(icon("check", 12., theme::cyan())))
+        .when(staged, |d| d.text_color(theme::cyan()).child(icon("check", theme::ICON_XS, theme::cyan())))
         .child(if staged { "Staged" } else { "Stage" })
         .map(|d| {
             if enabled {

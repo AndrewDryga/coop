@@ -1098,16 +1098,11 @@ fn compose(
     }
     for (i, task) in draft.tasks().iter().enumerate() {
         let mut card =
-            div()
-                .flex_none()
+            panel()
                 .flex()
                 .flex_col()
                 .gap(px(8.))
-                .p(px(14.))
-                .bg(theme::surface())
-                .border_1()
-                .border_color(theme::rule())
-                .rounded(px(10.))
+                .p(px(theme::PAD_CARD))
                 .text_size(px(13.))
                 .text_color(theme::body())
                 .child(

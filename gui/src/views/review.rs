@@ -31,23 +31,9 @@ use crate::ui::*;
 /// The height of one line of a diff.
 pub(super) const ROW: f32 = 22.0;
 
-/// Five squares that show how a change splits into added and removed lines.
-fn blocks(added: u32, removed: u32) -> Div {
-    let (green, red) = diff_blocks(added, removed);
-    div().flex().flex_none().items_center().gap(px(2.)).children((0..5).map(|i| {
-        div().size(px(7.)).rounded(px(1.5)).bg(if i < green {
-            theme::success()
-        } else if i < green + red {
-            theme::danger()
-        } else {
-            theme::white(0.13)
-        })
-    }))
-}
-
 /// The size of a change: lines added in green, removed in red, then the squares.
 pub(super) fn counts(added: u32, removed: u32) -> Div {
-    numbers(added, removed).child(blocks(added, removed))
+    numbers(added, removed).child(diff_squares(added.into(), removed.into()))
 }
 
 /// Lines added in green and removed in red.
@@ -318,22 +304,7 @@ pub(super) fn review_button(open: bool, count: usize) -> Stateful<Div> {
         .button("review-open", "Review", false)
         .gap(px(theme::SPACE_6))
         .when(open, |d| d.bg(theme::wash_control_hover()))
-        .when(count > 0, |d| {
-            d.child(
-                div()
-                    .h(px(16.))
-                    .min_w(px(16.))
-                    .px(px(4.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(8.))
-                    .bg(theme::white(0.12))
-                    .text_size(px(11.))
-                    .font_features(theme::tnum())
-                    .child(count.to_string()),
-            )
-        })
+        .when(count > 0, |d| d.child(count_badge(count, false)))
         .child(icon("chevron-down", theme::ICON_SM, theme::muted()))
 }
 
@@ -350,15 +321,7 @@ pub(super) fn wrap_button(shell: &Shell, cx: &mut Context<Shell>) -> Stateful<Di
 }
 
 pub(super) fn viewed_button(ix: usize, viewed: bool) -> Stateful<Div> {
-    let mark = div()
-        .size(px(13.))
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .rounded(px(3.))
-        .when(viewed, |d| d.bg(theme::success()).child(icon("check", 10., theme::on_accent())))
-        .when(!viewed, |d| d.border_1().border_color(theme::white(0.30)));
+    let mark = check_mark(if viewed { CheckState::On } else { CheckState::Off }, true);
     header_toggle(("viewed", ix), mark, "Viewed", viewed, true, "").ml(px(theme::SPACE_6))
 }
 
@@ -1909,7 +1872,7 @@ fn block(title: &str, count: Option<String>, body: Div) -> Div {
         .flex_col()
         .gap(px(8.))
         .child(section_label(title.to_string(), count))
-        .child(panel().bg(theme::bg()).p(px(14.)).child(body))
+        .child(panel().bg(theme::bg()).p(px(theme::PAD_CARD)).child(body))
 }
 
 /// A fork's standing as this window knows it: `coop fork ls`, and whether a
@@ -4485,7 +4448,7 @@ fn commit_placeholder() -> Stateful<Div> {
                                 .font_weight(FontWeight::MEDIUM)
                                 .child(div().flex().text_color(theme::success()).child("+").child(scramble(2, 5).text_color(theme::success())))
                                 .child(div().flex().text_color(theme::danger()).child("−").child(scramble(2, 6).text_color(theme::danger())))
-                                .child(blocks(0, 0)),
+                                .child(diff_squares(0, 0)),
                         ),
                 ),
         )

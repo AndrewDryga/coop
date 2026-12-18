@@ -638,7 +638,7 @@ fn heading(shell: &Shell, p: usize, cx: &mut Context<Shell>) -> AnyElement {
             d.child(
                 header_toggle(
                     ("checkout-file-select", i),
-                    selection::check(pick.is_some(), pick.is_some() && !full, enabled),
+                    check_mark(CheckState::of(pick.is_some(), pick.is_some() && !full), enabled),
                     match pick {
                         Some(_) if full => "Staged",
                         Some(_) => "Partial",

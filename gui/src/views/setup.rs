@@ -1159,8 +1159,7 @@ fn review(shell: &Shell, s: &Setup, cx: &mut Context<Shell>) -> Option<Div> {
             .children(instructions)
             .child(
                 panel()
-                    .px(px(18.))
-                    .py(px(14.))
+                    .p(px(theme::PAD_CARD))
                     .flex()
                     .flex_col()
                     .gap(px(10.))

@@ -208,6 +208,8 @@ pub const SPACE_28: f32 = 28.;
 pub const SPACE_32: f32 = 32.;
 /// The space between a page's edge and its content.
 pub const PAGE_GUTTER: f32 = SPACE_28;
+/// The inside padding of every page-level card drawn with `ui::panel()`.
+pub const PAD_CARD: f32 = SPACE_16;
 
 /// Corner radii; a pill or a dot is `rounded_full()`.
 pub const RADIUS_2: f32 = 2.; // bars, meters, tiny squares

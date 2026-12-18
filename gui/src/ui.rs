@@ -14814,7 +14814,7 @@ pub fn lines_tip(lines: Vec<String>, seen: Rc<RefCell<Option<Vec<String>>>>) -> 
 /// shape and not a string of loose chips.
 pub fn joined() -> Div {
     div()
-        .h(px(22.))
+        .h(px(theme::HEIGHT_INLINE))
         .min_w_0()
         .flex()
         .items_center()
@@ -14956,36 +14956,69 @@ pub fn panel_head(title: &str, right: impl IntoElement) -> Div {
         .child(right)
 }
 
-pub fn chip(text: impl Into<SharedString>, color: Hsla) -> Div {
+/// How tall a chip or tag is: Small on a task's card, where rows are dense; Regular elsewhere.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum PillSize {
+    Small,
+    Regular,
+}
+
+/// The frame every chip, tag and count shares; the caller adds the fill and the text.
+fn pill(size: PillSize) -> Div {
+    let (height, radius) = match size {
+        PillSize::Small => (18., theme::RADIUS_4),
+        PillSize::Regular => (theme::HEIGHT_INLINE, theme::RADIUS_6),
+    };
     div()
-        .h(px(theme::HEIGHT_INLINE))
+        .h(px(height))
         .px(px(theme::SPACE_6))
         .flex()
         .flex_none()
         .items_center()
-        .rounded(px(theme::RADIUS_6))
-        .bg(theme::tint_chip(color))
-        .text_color(color)
+        .rounded(px(radius))
         .text_size(px(theme::TEXT_XS))
-        .font_weight(FontWeight::SEMIBOLD)
         .whitespace_nowrap()
-        .child(text.into())
+}
+
+pub fn chip(text: impl Into<SharedString>, color: Hsla) -> Div {
+    chip_sized(PillSize::Regular, color).child(text.into())
+}
+
+/// A chip's frame in `color` at `size`, for content the caller adds (an icon, a clipped name).
+pub fn chip_sized(size: PillSize, color: Hsla) -> Div {
+    pill(size).bg(theme::tint_chip(color)).text_color(color).font_weight(FontWeight::SEMIBOLD)
 }
 
 pub fn tag(text: impl Into<SharedString>) -> Div {
+    tag_sized(PillSize::Regular).child(text.into())
+}
+
+/// A tag's frame at `size`, for content the caller adds (a clipped name with a tooltip).
+pub fn tag_sized(size: PillSize) -> Div {
+    pill(size).bg(theme::fill_control()).text_color(theme::body()).font_weight(FontWeight::MEDIUM)
+}
+
+/// A tag a person can take off: its text, then the one ×, `remove`, from `remove_x`.
+pub fn tag_removable(text: impl Into<SharedString>, remove: Stateful<Div>) -> Div {
+    tag_sized(PillSize::Regular).pr(px(theme::SPACE_2)).gap(px(theme::SPACE_2)).child(text.into()).child(remove)
+}
+
+/// A count inside a button or beside a heading: 16 high and round. `on_fill` is for one that sits
+/// on a filled button, where the plain wash would not show.
+pub fn count_badge(n: usize, on_fill: bool) -> Div {
     div()
-        .h(px(theme::HEIGHT_INLINE))
-        .px(px(theme::SPACE_6))
+        .h(px(16.))
+        .min_w(px(16.))
+        .px(px(theme::SPACE_4))
         .flex()
         .flex_none()
         .items_center()
-        .rounded(px(theme::RADIUS_6))
-        .bg(theme::fill_control())
-        .text_color(theme::body())
+        .justify_center()
+        .rounded_full()
+        .bg(if on_fill { alpha(theme::bg(), 0.22) } else { theme::wash_pressed() })
         .text_size(px(theme::TEXT_XS))
-        .font_weight(FontWeight::MEDIUM)
-        .whitespace_nowrap()
-        .child(text.into())
+        .font_features(tnum())
+        .child(n.to_string())
 }
 
 /// A status is always a color and a word together.
@@ -15390,19 +15423,16 @@ fn diffstat(detail: &str) -> Option<(u64, u64, String)> {
 
 /// Five small squares, split between added and removed lines the way the counts are.
 pub fn diff_squares(added: u64, removed: u64) -> Div {
-    let total = added + removed;
-    let green = if total == 0 {
-        0
-    } else {
-        ((added as f64 / total as f64) * 5.0).round().clamp(if added > 0 { 1.0 } else { 0.0 }, if removed > 0 { 4.0 } else { 5.0 }) as usize
-    };
+    // Capped well under u32::MAX, so the sum in `diff_blocks` cannot overflow.
+    let cap = |n: u64| n.min(1 << 30) as u32;
+    let (green, red) = diff_blocks(cap(added), cap(removed));
     div().flex().flex_none().items_center().gap(px(theme::SPACE_2)).children((0..5).map(move |i| {
-        div().size(px(7.)).rounded(px(theme::RADIUS_2)).bg(if total == 0 {
-            theme::wash_pressed()
-        } else if i < green {
+        div().size(px(7.)).rounded(px(theme::RADIUS_2)).bg(if i < green {
             theme::success()
-        } else {
+        } else if i < green + red {
             theme::danger()
+        } else {
+            theme::wash_pressed()
         })
     }))
 }

@@ -439,7 +439,7 @@ fn draw_prose(blocks: &[Prose], doc: &Doc, cx: &mut Context<Shell>) -> Div {
                     .text_color(theme::muted())
                     .child(doc.read(rich, cx)),
             ),
-            Prose::Check(done, rich) => out.child(check(*done, doc.read(rich, cx))),
+            Prose::Check(done, rich) => out.child(subtask_row(*done, doc.read(rich, cx))),
             Prose::Bullet(rich) => out.child(bullet(doc.read(rich, cx))),
             Prose::Field { key, value, item, stacked } => {
                 let label =
@@ -482,23 +482,12 @@ fn clean(s: &str) -> String {
     s.replace("**", "").replace('`', "")
 }
 
-fn check(done: bool, text: gpui::Entity<crate::input::TextInput>) -> Div {
+fn subtask_row(done: bool, text: gpui::Entity<crate::input::TextInput>) -> Div {
     div()
         .mt(px(7.))
         .flex()
         .gap(px(9.))
-        .child(
-            div()
-                .mt(px(2.))
-                .size(px(15.))
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(4.))
-                .when(done, |d| d.bg(alpha(theme::success(), 0.16)).child(icon("check", 11., theme::success())))
-                .when(!done, |d| d.border_1().border_color(theme::white(0.22))),
-        )
+        .child(done_mark(done).mt(px(theme::SPACE_2)))
         .child(
             div()
                 .flex_1()
@@ -840,21 +829,7 @@ fn option_row(ix: usize, option: &str, recommended: bool, on: bool) -> gpui::Sta
         })
         .child(div().flex_1().min_w_0().text_size(px(13.)).line_height(px(20.)).text_color(theme::text()).child(text))
         .when(recommended, |d| {
-            d.child(
-                div()
-                    .flex_none()
-                    .mt(px(1.))
-                    .px(px(7.))
-                    .h(px(18.))
-                    .flex()
-                    .items_center()
-                    .rounded(px(9.))
-                    .bg(theme::tint_chip(theme::cyan()))
-                    .text_size(px(11.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(theme::cyan())
-                    .child("Recommended"),
-            )
+            d.child(chip_sized(PillSize::Small, theme::cyan()).mt(px(theme::SPACE_1)).child("Recommended"))
         })
 }
 
@@ -1280,19 +1255,10 @@ fn task_screens(shell: &Shell, t: &Task) -> (Arc<[Shot]>, usize) {
 /// Only unread pictures need space on the board. The Screens view keeps
 /// the history of pictures that have been opened.
 fn screens_chip(key: &str, total: usize, new: usize) -> gpui::Stateful<Div> {
-    div()
+    chip_sized(PillSize::Small, theme::cyan())
         .id(SharedString::from(format!("screens-{key}")))
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap(px(4.))
-        .px(px(5.))
-        .h(px(18.))
-        .rounded(px(5.))
-        .bg(alpha(theme::cyan(), 0.12))
-        .text_size(px(12.))
-        .text_color(theme::cyan())
-        .child(icon("image", 12., theme::cyan()))
+        .gap(px(theme::SPACE_4))
+        .child(icon("image", theme::ICON_XS, theme::cyan()))
         .child(format!("{new} new"))
         .tooltip(tip(format!("{new} of {total} screenshots not opened yet")))
 }
@@ -1399,7 +1365,7 @@ fn screens_feed(
         let done = new == 0 && !shell.screens_show_seen && !picked;
         let head = SharedString::from(format!("screens-head-{i}"));
         let open = (project.clone(), id.clone());
-        div()
+        panel()
             // Its own id keeps its tiles apart from the next task's, which are named alike: a press
             // on one would light up and click the other.
             .id(SharedString::from(format!("screens-task-{project}/{id}")))
@@ -1407,11 +1373,8 @@ fn screens_feed(
             .flex()
             .flex_col()
             .gap(px(8.))
-            .p(px(16.))
-            .rounded(px(12.))
-            .border_1()
+            .p(px(theme::PAD_CARD))
             .border_color(if new > 0 { alpha(theme::cyan(), 0.35) } else { theme::ring() })
-            .bg(theme::surface())
             .when(done, |d| d.opacity(0.6))
             .child(
                 div()
@@ -1702,7 +1665,7 @@ fn draft_card(d: &DraftCard, labeled: bool, asking: bool, cx: &mut Context<Shell
         })
         .when(!d.labels.is_empty(), |c| {
             c.child(div().flex().flex_wrap().gap(px(5.)).children(d.labels.iter().map(|l| {
-                div().h(px(18.)).px(px(6.)).flex().items_center().rounded(px(5.)).bg(theme::white(0.05)).text_size(px(11.)).text_color(theme::body()).child(l.clone())
+                tag_sized(PillSize::Small).child(l.clone())
             })))
         })
         // The foot a task's card has: its project, and "Draft" where a task shows its date.
@@ -1919,7 +1882,7 @@ fn card(
         .relative()
         .overflow_hidden()
         // A picked card shows the shared checkbox over its corner, so its title does not move.
-        .when(picked, |d| d.child(div().absolute().top(px(theme::SPACE_4)).right(px(theme::SPACE_4)).child(check_mark(true))))
+        .when(picked, |d| d.child(div().absolute().top(px(theme::SPACE_4)).right(px(theme::SPACE_4)).child(check_mark(CheckState::On, true))))
         // Under the pointer a card takes a light wash; only the chosen one is raised.
         .when(!on, |d| d.hover(|s| s.bg(theme::surface().blend(theme::wash_hover()))))
         // A command-click or a shift-click picks the card along with the others picked.
@@ -1988,17 +1951,9 @@ fn card(
                 .when(!t.more.labels.is_empty() || screens.is_some(), |d| {
                     let (first, more) = card_labels(&t.more.labels);
                     let chip = |at: usize, text: String, full: String| {
-                        div()
+                        tag_sized(PillSize::Small)
                             .id(SharedString::from(format!("card-label-{key}-{at}")))
-                            .h(px(18.))
                             .max_w(px(120.))
-                            .px(px(6.))
-                            .flex()
-                            .items_center()
-                            .rounded(px(5.))
-                            .bg(theme::white(0.05))
-                            .text_size(px(11.))
-                            .text_color(theme::body())
                             .tooltip(tip(full))
                             .child(div().min_w_0().clipped(text))
                     };
@@ -2618,9 +2573,8 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
             .on_click(cx.listener(|this, _, _, cx| this.toggle_run_menu("releases", "", cx)));
         let chip = if picked.is_some() {
             chip.child(
-                interactive(remove_button("release-clear", 16.))
+                remove_x("release-clear")
                     .tooltip(tip("Shows the tasks of every release"))
-                    .child(icon("x", 10., theme::cyan()))
                     .on_click(cx.listener(|this, _, _, cx| {
                         cx.stop_propagation();
                         this.pick_release(None, None, cx)
@@ -3322,25 +3276,12 @@ fn label_field(shell: &Shell, w: &World, labels: &[String], boxed: bool, window:
         })
         .children(labels.iter().enumerate().map(|(i, l)| {
             let label = l.clone();
-            div()
-                .h(px(20.))
-                .pl(px(7.))
-                .pr(px(2.))
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap(px(2.))
-                .rounded(px(6.))
-                .bg(theme::white(0.07))
-                .text_size(px(11.5))
-                .text_color(theme::body())
-                .child(l.clone())
-                .child(
-                    remove_button(("label-drop", i), 16.)
-                        .tooltip(tip("Removes this label"))
-                        .on_click(cx.listener(move |this, _, _, cx| this.remove_label(&label, cx)))
-                        .child(icon("x", 10., theme::muted())),
-                )
+            tag_removable(
+                l.clone(),
+                remove_x(("label-drop", i))
+                    .tooltip(tip("Removes this label"))
+                    .on_click(cx.listener(move |this, _, _, cx| this.remove_label(&label, cx))),
+            )
         }))
         .child(
             div()
@@ -3651,15 +3592,14 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
                                         .child(sub.clone())
                                 })
                                 .child(
-                                    remove_button(("subtask-drop", i), 18.)
+                                    remove_x(("subtask-drop", i))
                                         .tooltip(tip("Removes this subtask"))
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             cx.stop_propagation();
                                             this.subtask_editing = None;
                                             this.create_subtasks.remove(i);
                                             cx.notify();
-                                        }))
-                                        .child(icon("x", 11., theme::muted())),
+                                        })),
                                 )
                         }))
                         // The subtask being typed is already a row; a fresh row waits under it.
@@ -3678,13 +3618,12 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
                                     .child(div().flex_1().min_w_0().child(shell.subtask_input.clone()))
                                     .when(typing, |d| {
                                         d.child(
-                                            remove_button("subtask-clear", 18.)
+                                            remove_x("subtask-clear")
                                                 .tooltip(tip("Removes this subtask"))
                                                 .on_click(cx.listener(|this, _, _, cx| {
                                                     this.subtask_input.update(cx, |i, cx| i.set_text("", cx));
                                                     cx.notify();
-                                                }))
-                                                .child(icon("x", 11., theme::muted())),
+                                                })),
                                         )
                                     }),
                             )
@@ -3726,7 +3665,7 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
                                         },
                                     )))
                                     .child(
-                                        interactive(remove_button_on(("attached-drop", i), 18., Some(alpha(theme::bg(), 0.85))))
+                                        interactive(remove_button_on(("attached-drop", i), 16., Some(alpha(theme::bg(), 0.85))))
                                             .absolute()
                                             .top(px(3.))
                                             .right(px(3.))
@@ -3736,7 +3675,7 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
                                                 this.create_files.retain(|f| f.to_string_lossy() != drop);
                                                 cx.notify();
                                             }))
-                                            .child(icon("x", 11., theme::text())),
+                                            .child(icon("x", theme::ICON_XS, theme::text())),
                                     )
                             })))
                         })
@@ -3764,13 +3703,12 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
                                 )
                                 .child(num(size).text_size(px(11.5)).text_color(theme::muted()))
                                 .child(
-                                    interactive(remove_button(("file-drop", i), 18.))
+                                    remove_x(("file-drop", i))
                                         .tooltip(tip("Removes this file from the task"))
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             this.create_files.retain(|f| f.to_string_lossy() != drop);
                                             cx.notify();
-                                        }))
-                                        .child(icon("x", 11., theme::muted())),
+                                        })),
                                 )
                         }))
                         .child(
@@ -4895,19 +4833,15 @@ fn picked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
     let rows = tasks.iter().enumerate().map(|(i, (p, t))| {
         let (project, id) = (p.name.clone(), t.id.clone());
         let color = if t.more.backlog { theme::cyan() } else { state_color(t.state) };
-        div()
+        panel()
             .id(("picked", i))
             .group("picked-row")
             // A click on a task's card is not a click on the empty space around it.
             .on_click(|_, _, cx| cx.stop_propagation())
-            .p(px(12.))
+            .p(px(theme::PAD_CARD))
             .flex()
             .items_start()
             .gap(px(10.))
-            .rounded(px(10.))
-            .bg(theme::surface())
-            .border_1()
-            .border_color(theme::ring())
             .child(div().mt(px(6.)).size(px(7.)).flex_none().rounded_full().bg(color))
             .child(
                 div()
@@ -5701,18 +5635,7 @@ fn rich_view(
                         div()
                             .flex()
                             .gap(px(9.))
-                            .child(
-                                div()
-                                    .mt(px(3.))
-                                    .size(px(15.))
-                                    .flex_none()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .rounded(px(4.))
-                                    .when(done, |d| d.bg(alpha(theme::success(), 0.16)).child(icon("check", 11., theme::success())))
-                                    .when(!done, |d| d.border_1().border_color(theme::white(0.22))),
-                            )
+                            .child(done_mark(done).mt(px(theme::SPACE_2)))
                             .child(div().flex_1().min_w_0().when(done, |d| d.text_color(theme::muted())).child(reader(
                                 part + 1 + k,
                                 rich,
@@ -6067,7 +5990,7 @@ fn rich_view(
                         .text_size(px(12.5))
                         .font_weight(FontWeight::MEDIUM)
                         .when(taken, |d| {
-                            d.border_color(theme::white(0.08)).text_color(theme::muted()).child(icon("check", 12., theme::success()))
+                            d.border_color(theme::white(0.08)).text_color(theme::muted()).child(icon("check", theme::ICON_XS, theme::success()))
                         })
                         .when(closed, |d| d.border_color(theme::white(0.06)).text_color(theme::faint()))
                         .when_some(missing, |d, why| {
@@ -6186,20 +6109,25 @@ fn rich_view(
                         .gap(px(8.))
                         .when(n > 0, |d| d.mt(px(14.)).pt(px(14.)).border_t_1().border_color(theme::white(0.07)))
                         .child(title);
-                    let box_of = |on: bool, color: gpui::Hsla| {
-                        div()
-                            .mt(px(3.))
-                            .size(px(15.))
-                            .flex_none()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .border_1()
-                            .when(multi, |d| d.rounded(px(4.)))
-                            .when(!multi, |d| d.rounded_full())
-                            .border_color(if on { color } else { theme::white(0.26) })
-                            .when(on && multi, |d| d.bg(color).child(icon("check", 11., theme::on_accent())))
-                            .when(on && !multi, |d| d.child(div().size(px(7.)).rounded_full().bg(color)))
+                    // A live choice is a checkbox or a radio; an answered one is a read-only mark.
+                    let box_of = |on: bool, live: bool| {
+                        if !live {
+                            done_mark(on)
+                        } else if multi {
+                            check_mark(if on { CheckState::On } else { CheckState::Off }, true)
+                        } else {
+                            div()
+                                .size(px(16.))
+                                .flex_none()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .border_1()
+                                .rounded_full()
+                                .border_color(if on { theme::cyan() } else { theme::border_input() })
+                                .when(on, |d| d.child(div().size(px(theme::SPACE_8)).rounded_full().bg(theme::cyan())))
+                        }
+                        .mt(px(theme::SPACE_2))
                     };
                     match (live, answer) {
                         (Some(_), _) => {
@@ -6217,7 +6145,7 @@ fn rich_view(
                                         .hover(|s| s.bg(theme::white(0.05)))
                                         .when(on, |d| d.bg(theme::white(0.05)))
                                         .on_click(cx.listener(move |this, _, _, cx| this.pick_ask(ask_key, k, of, multi, cx)))
-                                        .child(box_of(on, theme::cyan()))
+                                        .child(box_of(on, true))
                                         .child(div().flex_1().min_w_0().child(option.clone())),
                                 );
                             }
@@ -6229,7 +6157,7 @@ fn rich_view(
                             for option in options.iter() {
                                 let on = answer.picks.contains(option);
                                 list = list.child(
-                                    div().flex().gap(px(9.)).when(!on, |d| d.opacity(0.45)).child(box_of(on, theme::success())).child(
+                                    div().flex().gap(px(9.)).when(!on, |d| d.opacity(0.45)).child(box_of(on, false)).child(
                                         div()
                                             .flex_1()
                                             .min_w_0()
@@ -6244,7 +6172,7 @@ fn rich_view(
                                     div()
                                         .flex()
                                         .gap(px(9.))
-                                        .child(box_of(true, theme::success()))
+                                        .child(box_of(true, false))
                                         .child(div().flex_1().min_w_0().child(pick.clone())),
                                 );
                             }
@@ -6658,7 +6586,7 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
                                 .flex()
                                 .items_start()
                                 .gap(px(6.))
-                                .child(div().pt(px(3.)).child(icon("check", 11., theme::faint())))
+                                .child(div().pt(px(3.)).child(icon("check", theme::ICON_XS, theme::faint())))
                                 // In full, a long step shows all of its text.
                                 .child(
                                     div()
@@ -6788,12 +6716,12 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
     if state == State::Working && !plan.is_empty() {
         let mut steps = talk_card().gap(px(5.));
         for (text, at) in &plan {
-            let mark = div().mt(px(3.)).size(px(14.)).flex_none().flex().items_center().justify_center().rounded_full();
             let mark = match at {
-                2 => mark.bg(alpha(theme::success(), 0.16)).child(icon("check", 10., theme::success())),
-                1 => mark.border_1().border_color(theme::success()).child(div().size(px(6.)).rounded_full().bg(theme::success())),
-                _ => mark.border_1().border_color(theme::white(0.22)),
-            };
+                2 => done_mark(true),
+                1 => done_mark(false).border_color(theme::success()).child(div().size(px(theme::SPACE_6)).rounded_full().bg(theme::success())),
+                _ => done_mark(false),
+            }
+            .mt(px(theme::SPACE_2));
             steps = steps.child(
                 div()
                     .flex()
