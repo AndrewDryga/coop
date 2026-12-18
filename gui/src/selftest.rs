@@ -4550,7 +4550,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     snap(cx, "setup-instructions-added");
     check(
         "a kept AGENTS.md gets the offer of Coop's instructions, and the change shows once asked for",
-        offered == Some((true, false, false, Some(".agent/claude/hooks/commit-gate.sh".into())))
+        offered == Some((true, false, false, None))
             && asked == Some((true, true, true, Some("AGENTS.md".into()))),
     );
     // Preview changes shows the change and chooses nothing: Cancel leaves the files to write as
@@ -4770,7 +4770,16 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     let review = stage(cx, "review");
     send(cx, vec![]);
     snap(cx, "setup-review");
-    let shown = window.update(cx, |s, _, _| s.setup.as_ref().map(|s| (s.reviewing, s.open_rows().len() > 10))).ok().flatten();
+    // The review opens on the groups; a file's content shows once it is pressed.
+    let shown = window
+        .update(cx, |s, _, cx| {
+            let first = s.setup.as_ref()?.plan.as_ref()?.groups().first()?.1.first()?.path.clone();
+            let folded = s.setup.as_ref()?.open_rows().is_empty();
+            s.setup_show_file(&first, cx);
+            s.setup.as_ref().map(|s| (s.reviewing, folded && s.open_rows().len() > 10))
+        })
+        .ok()
+        .flatten();
     // "Hide the files", on the Project files line.
     click(cx, 1167., 368.);
     send(cx, vec![]);
@@ -4778,7 +4787,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     if !(review.2 == Some(onboard::Step::Write) && shown == Some((true, true)) && hidden == Some(false)) {
         println!("setup review: stage {review:?}, shown {shown:?}, hidden {hidden:?}");
     }
-    check("the files setup writes are shown with their content before they are written", review.2 == Some(onboard::Step::Write) && shown == Some((true, true)) && hidden == Some(false));
+    check("the files setup writes open folded under what they are for, and show their content once pressed, before they are written", review.2 == Some(onboard::Step::Write) && shown == Some((true, true)) && hidden == Some(false));
     // Pressed, not staged: the page moves down to the files, which open below the bottom edge.
     let _ = window.update(cx, |s, _, cx| s.setup_review(cx));
     // This window draws only when asked, and the page moves once the files are laid out.

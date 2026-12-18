@@ -14846,9 +14846,9 @@ pub fn panel() -> Div {
     div().flex_shrink_0().bg(theme::surface()).border_1().border_color(theme::ring()).rounded(px(theme::RADIUS_12))
 }
 
-/// The one link style: a word in the accent color with an arrow, opening a page. Every panel
-/// header that leads somewhere uses it, so a person learns it once.
-pub fn page_link(id: impl Into<ElementId>, label: impl Into<SharedString>, page: Page, cx: &mut Context<Shell>) -> Stateful<Div> {
+/// The link style with no words yet: a link that acts in place, such as a copy, adds its icon and
+/// label to it; `page_link` adds a label and an arrow.
+pub fn link(id: impl Into<ElementId>) -> Stateful<Div> {
     action(id)
         .flex()
         .flex_none()
@@ -14858,6 +14858,12 @@ pub fn page_link(id: impl Into<ElementId>, label: impl Into<SharedString>, page:
         .font_weight(FontWeight::MEDIUM)
         .text_color(theme::cyan())
         .hover(|s| s.text_color(theme::text()))
+}
+
+/// The one link style: a word in the accent color with an arrow, opening a page. Every panel
+/// header that leads somewhere uses it, so a person learns it once.
+pub fn page_link(id: impl Into<ElementId>, label: impl Into<SharedString>, page: Page, cx: &mut Context<Shell>) -> Stateful<Div> {
+    link(id)
         .on_click(cx.listener(move |this, _, _, cx| this.go(page, cx)))
         .child(label.into())
         .child(icon("arrow", theme::ICON_SM, theme::cyan()))

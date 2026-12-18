@@ -195,7 +195,10 @@ Coop prefers Docker. To use Apple Container, choose it in **Settings** and
 select **Restart to apply**. Boxes and logs follow the same choice.
 
 The page asks `coop init --check --json` every few seconds, so installing or starting the runtime
-elsewhere moves it on by itself. **Look at the files** shows the setup plan. If the project has
+elsewhere moves it on by itself. **Look at the files** shows the setup plan: one sentence on what
+Coop adds, what each change outside the files does (Coop's own words, with paths, on hover), and the
+files folded under what they are for, such as the agents' instructions, the check before each
+commit and the task folder. No file is open until one is pressed. If the project has
 its own AGENTS.md, **Preview changes** shows exactly what Coop can add or update. Accept the
 change to include it in the first write, or cancel to keep your file. A different change to
 AGENTS.md needs a new review.
@@ -255,7 +258,7 @@ Only a web UI needs a browser screenshot. If the existing setup passes, the agen
 the results and finishes without a commit. A required rebuild or approval pauses the task
 with the host action and checks still to run.
 
-Use **Copy a setup prompt for my agent** to get help with a project's toolchain, services or
+Use **Copy a setup prompt for your agent** (it reads Copied for two seconds) to get help with a project's toolchain, services or
 network requirements. Paste the message into your coding agent. It includes the
 [setup guide](../skills/coop/references/setup.md), project folder, path to `coop` and your
 selected options. The agent can work offline without installing a skill. It should show you

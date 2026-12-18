@@ -29,6 +29,10 @@ pub struct Setup {
     pub reviewing: bool,
     /// The file whose content is shown, by its path in the plan.
     pub open_file: Option<String>,
+    /// The groups of files unfolded by a press, besides the one holding the open file.
+    pub unfolded: std::collections::BTreeSet<setup::Purpose>,
+    /// When the setup prompt was copied: its link says Copied for a moment.
+    pub prompt_copied: Option<std::time::Instant>,
     pub applying: bool,
     /// Why the last attempt to write the files did not finish.
     /// What went wrong with the last write: a title and a sentence.
@@ -189,6 +193,8 @@ pub struct ToolFix {
     pub plan: Option<Plan>,
     /// The file whose change is shown, by its path in the plan, and its lines.
     pub open_file: Option<String>,
+    /// The groups of files unfolded by a press, besides the one holding the open file.
+    pub unfolded: std::collections::BTreeSet<setup::Purpose>,
     pub rows: Arc<Vec<crate::model::DiffRow>>,
     pub scroll: gpui::UniformListScrollHandle,
     /// Why it stopped, or what to know before the yes: a title and what to do next.
@@ -219,8 +225,8 @@ impl ToolFix {
         let scroll = gpui::UniformListScrollHandle::new();
         let (plan, rows, note) = (None, Arc::default(), None);
         let next = Vec::new();
-        let open_file = None;
-        ToolFix { stage: FixStage::Planning, tools, choices, plan, open_file, rows, scroll, note, retry_build: false, next, waits: false, asked }
+        let (open_file, unfolded) = (None, Default::default());
+        ToolFix { stage: FixStage::Planning, tools, choices, plan, open_file, unfolded, rows, scroll, note, retry_build: false, next, waits: false, asked }
     }
 
     fn fail(&mut self, title: &'static str, why: impl Into<String>) {
@@ -239,6 +245,24 @@ impl ToolFix {
         self.plan.as_ref()?.files().find(|c| c.path.ends_with("Dockerfile")).map(|c| c.path.as_str())
     }
 }
+
+/// Folds or unfolds a group of a change viewer's files. A group shows unfolded when it was
+/// unfolded or holds the open file; folding it closes that file. True when the open file closed.
+pub fn toggle_group(plan: &Plan, unfolded: &mut std::collections::BTreeSet<setup::Purpose>, open: &mut Option<String>, group: setup::Purpose) -> bool {
+    let holds_open = open.as_ref().is_some_and(|path| plan.files().any(|c| &c.path == path && setup::Purpose::of(c) == group));
+    if unfolded.contains(&group) || holds_open {
+        unfolded.remove(&group);
+        if holds_open {
+            *open = None;
+        }
+        return holds_open;
+    }
+    unfolded.insert(group);
+    false
+}
+
+/// How long the setup prompt's link says Copied.
+pub const PROMPT_COPIED: Duration = Duration::from_secs(2);
 
 /// Why a fix stopped at a build the person stopped.
 const BUILD_STOPPED: &str = "You stopped the build. Some files were already changed. Try again builds it again.";
@@ -310,6 +334,8 @@ impl Setup {
             check: None,
             reviewing: false,
             open_file: None,
+            unfolded: Default::default(),
+            prompt_copied: None,
             applying: false,
             apply_error: None,
             check_error: None,
@@ -374,8 +400,9 @@ impl Setup {
             Ok(plan) => {
                 let kept = self.keep_accepted(&plan);
                 self.check_tool_versions_preview(&plan);
+                // A file the new plan does not write closes; its group's summary shows instead.
                 if self.open_file.as_ref().is_some_and(|open| !plan.changes.iter().any(|c| &c.path == open)) {
-                    self.open_file = plan.files().find(|c| c.after.is_some()).map(|c| c.path.clone());
+                    self.open_file = None;
                 }
                 (self.plan, self.plan_error) = (Some(plan), None);
                 Some(!kept)
@@ -880,9 +907,8 @@ impl Shell {
     #[cfg(feature = "shots")]
     pub fn show_setup(&mut self, plan: Plan, check: Option<Check>, reviewing: bool, cx: &mut Context<Self>) {
         self.setup_seq += 1;
-        let open_file = reviewing.then(|| plan.files().find(|c| c.after.is_some()).map(|c| c.path.clone())).flatten();
         let mut setup = Setup::new(plan, Choices::default(), self.setup_seq);
-        (setup.check, setup.reviewing, setup.open_file) = (check, reviewing, open_file);
+        (setup.check, setup.reviewing) = (check, reviewing);
         self.setup = Some(setup);
         cx.notify();
     }
@@ -1627,10 +1653,8 @@ impl Shell {
 
     pub fn setup_review(&mut self, cx: &mut Context<Self>) {
         let Some(s) = self.setup.as_mut() else { return };
+        // The review opens on what each group of files is for; a file opens with a press.
         s.reviewing = !s.reviewing;
-        if s.reviewing && s.open_file.is_none() {
-            s.open_file = s.plan.as_ref().and_then(|p| p.files().find(|c| c.after.is_some()).map(|c| c.path.clone()));
-        }
         let opened = s.reviewing;
         cx.notify();
         if opened {
@@ -1674,6 +1698,24 @@ impl Shell {
             s.open_file = Some(path.to_string());
             cx.notify();
         }
+    }
+
+    /// Folds or unfolds one group of the setup review's files.
+    pub fn setup_toggle_group(&mut self, group: setup::Purpose, cx: &mut Context<Self>) {
+        let Some(s) = self.setup.as_mut() else { return };
+        let Some(plan) = s.plan.as_ref() else { return };
+        toggle_group(plan, &mut s.unfolded, &mut s.open_file, group);
+        cx.notify();
+    }
+
+    /// Folds or unfolds one group of the tool fix's files.
+    pub fn setup_fix_toggle_group(&mut self, group: setup::Purpose, cx: &mut Context<Self>) {
+        let Some(fix) = self.setup.as_mut().and_then(|s| s.fix.as_mut()) else { return };
+        let Some(plan) = fix.plan.as_ref() else { return };
+        if toggle_group(plan, &mut fix.unfolded, &mut fix.open_file, group) {
+            fix.rows = Arc::default();
+        }
+        cx.notify();
     }
 
     /// Opens one file of the tool fix's change in its viewer.
@@ -1732,7 +1774,7 @@ impl Shell {
                         let why = "The folder changed since these files were shown, so nothing was written. Look at them again.";
                         s.apply_error = Some(("The files were not written", why.into()));
                         let kept = s.keep_accepted(&plan);
-                        s.open_file = plan.files().find(|c| c.after.is_some()).map(|c| c.path.clone());
+                        s.open_file = None;
                         (s.plan, s.reviewing) = (Some(*plan), true);
                         if !kept {
                             this.setup_replan(cx);
@@ -2050,7 +2092,16 @@ impl Shell {
     pub fn copy_setup_prompt(&mut self, cx: &mut Context<Self>) {
         let Some(setup) = &self.setup else { return };
         cx.write_to_clipboard(ClipboardItem::new_string(setup::agent_prompt(&setup.dir, &setup.choices)));
-        self.say("Copied. Paste it to a coding agent you already use.", cx);
+        // The link says Copied in place for two seconds, then its label again.
+        if let Some(s) = self.setup.as_mut() {
+            s.prompt_copied = Some(std::time::Instant::now());
+        }
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(PROMPT_COPIED).await;
+            let _ = this.update(cx, |_, cx| cx.notify());
+        })
+        .detach();
     }
 
     /// Shows the simulated project in this window. The real sources idle while it is shown.
@@ -2473,6 +2524,24 @@ mod tests {
 
     fn stage(s: &Setup) -> Option<FixStage> {
         s.fix.as_ref().map(|f| f.stage)
+    }
+
+    #[test]
+    fn a_group_of_files_folds_and_unfolds_and_folding_closes_its_open_file() {
+        use setup::Purpose;
+        let file = |path: &str| setup::Change { path: path.into(), kind: "file".into(), after: Some("x\n".into()), ..Default::default() };
+        let plan = Plan { ready: true, changes: vec![file("AGENTS.md"), file(".githooks/pre-commit")], ..Plan::default() };
+        let (mut unfolded, mut open) = (std::collections::BTreeSet::new(), None);
+        assert!(!toggle_group(&plan, &mut unfolded, &mut open, Purpose::Check));
+        assert!(unfolded.contains(&Purpose::Check), "a press unfolds a folded group");
+        assert!(!toggle_group(&plan, &mut unfolded, &mut open, Purpose::Check));
+        assert!(unfolded.is_empty(), "and folds it again");
+        open = Some("AGENTS.md".to_string());
+        assert!(toggle_group(&plan, &mut unfolded, &mut open, Purpose::Instructions), "the group with the open file shows unfolded");
+        assert_eq!(open, None, "folding it closes the file");
+        open = Some("AGENTS.md".to_string());
+        assert!(!toggle_group(&plan, &mut unfolded, &mut open, Purpose::Check));
+        assert_eq!(open.as_deref(), Some("AGENTS.md"), "another group leaves the open file");
     }
 
     #[test]

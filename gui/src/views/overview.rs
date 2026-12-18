@@ -716,7 +716,7 @@ fn limit_line(ix: usize, provider: &str, a: &Account, loaded: bool, cx: &mut Con
     let tight = a.tightest();
     let (color, word) = limit_look(tight.and_then(|l| l.used));
     let about = match tight {
-        _ if !a.ok => "Loops skip it".to_string(),
+        _ if !a.ok => "Agents skip it".to_string(),
         Some(l) if l.detail().is_empty() => l.label.clone(),
         Some(l) => format!("{} · {}", l.label, l.detail()),
         None if !a.limits.is_empty() => "Usage unknown".into(),
@@ -726,7 +726,7 @@ fn limit_line(ix: usize, provider: &str, a: &Account, loaded: bool, cx: &mut Con
         None => "Reading limits…".to_string(),
     };
     let hint = if !a.ok {
-        format!("{name} is {}. A loop skips it until you sign in.", SIGNED_OUT.to_lowercase())
+        format!("{name} is {}. Agents skip it until you sign in.", SIGNED_OUT.to_lowercase())
     } else if a.limits.is_empty() {
         format!("{name}: {}", about.to_lowercase())
     } else {

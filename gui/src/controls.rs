@@ -769,6 +769,18 @@ pub fn toggle_chip(
     on: bool,
     color: gpui::Hsla,
 ) -> gpui::Stateful<Div> {
+    toggle_chip_lead(id, None, label, count, on, color)
+}
+
+/// A `toggle_chip` that starts with a mark, such as an agent's icon, as a sign-in button does.
+pub fn toggle_chip_lead(
+    id: impl Into<gpui::ElementId>,
+    lead: Option<gpui::AnyElement>,
+    label: impl Into<SharedString>,
+    count: Option<usize>,
+    on: bool,
+    color: gpui::Hsla,
+) -> gpui::Stateful<Div> {
     action(id)
         .h(px(theme::HEIGHT_REGULAR))
         .px(px(theme::SPACE_12))
@@ -784,6 +796,7 @@ pub fn toggle_chip(
         .when(!on, |d| {
             d.bg(theme::wash_hover()).border_color(theme::ring()).text_color(theme::body()).hover(|s| s.bg(theme::wash_control_hover()))
         })
+        .children(lead)
         .child(label.into())
         .when_some(count, |d, n| d.child(num(n.to_string()).text_color(if on { color } else { theme::muted() })))
 }

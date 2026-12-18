@@ -1049,7 +1049,7 @@ fn publish(parts: &mut Parts, w: &mut World, change: Change) {
                 kind: NeedKind::SignIn,
                 title: format!("{target} is {}", SIGNED_OUT.to_lowercase()),
                 project: "This Mac".into(),
-                detail: "A loop skips this account until then".into(),
+                detail: "Agents skip this account until then".into(),
                 since: None,
                 action: "Sign in",
                 argv: a.command.as_deref().map(words).unwrap_or_else(|| vec!["coop".into(), "login".into(), target.clone()]),

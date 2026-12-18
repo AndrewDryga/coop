@@ -151,14 +151,127 @@ pub struct Plan {
     /// Headline and detail of each thing coop kept as it was and what to do about it.
     pub notices: Vec<(String, String)>,
     pub changes: Vec<Change>,
-    /// Changes outside the project's files, as sentences.
-    pub effects: Vec<String>,
+    /// Changes outside the project's files.
+    pub effects: Vec<Effect>,
     /// A generated toolchain build the first review can approve, with its exact pins.
     pub setup_build: Option<(String, String)>,
     pub digest: String,
 }
 
+/// A change setup makes outside the project's files: coop's sentence, which names paths and Git
+/// settings, and the kind that says what it is for.
+#[derive(Clone, Default, PartialEq, Debug)]
+pub struct Effect {
+    pub kind: String,
+    pub detail: String,
+}
+
+impl Effect {
+    /// What the change does, for a person who does not read Git settings. coop's own sentence
+    /// stays in the tooltip, and an effect of a kind this app does not know is shown as coop says it.
+    pub fn outcome(&self) -> &str {
+        match self.kind.as_str() {
+            "git_init" => "Git keeps the history of this folder.",
+            "git_config" => "Git runs the project's checks before each commit.",
+            "settings_file" => "Adds an empty list of agent tools on this Mac.",
+            _ => &self.detail,
+        }
+    }
+}
+
+/// What a file setup writes is for. The review shows the files folded under these, in this order.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub enum Purpose {
+    Instructions,
+    Check,
+    Tasks,
+    Sandbox,
+    Settings,
+}
+
+impl Purpose {
+    pub const ALL: [Purpose; 5] = [Purpose::Instructions, Purpose::Check, Purpose::Tasks, Purpose::Sandbox, Purpose::Settings];
+
+    /// What a file is for, read from where it is: coop writes each kind to its own place.
+    pub fn of(c: &Change) -> Purpose {
+        let path = c.path.as_str();
+        let name = path.rsplit('/').next().unwrap_or(path);
+        if path.starts_with(".githooks/") || path.contains("/hooks/") {
+            Purpose::Check
+        } else if path.starts_with(".agent/tasks/") {
+            Purpose::Tasks
+        } else if name == ".tool-versions" || name.contains("Dockerfile") || name.ends_with(".dockerignore") || name.contains("compose") {
+            Purpose::Sandbox
+        } else if c.kind == "link"
+            || (!path.contains('/') && name.ends_with(".md"))
+            || path.strip_prefix(".agent/").is_some_and(|rest| !matches!(rest.split('/').next(), Some("loop.yaml" | "project.yaml" | "presets")))
+        {
+            Purpose::Instructions
+        } else {
+            Purpose::Settings
+        }
+    }
+
+    /// The group's title: `agents` counts the agents whose instructions setup writes.
+    pub fn title(self, agents: usize) -> String {
+        match self {
+            Purpose::Instructions if agents > 0 => format!("Instructions and skills for {}", count(agents, "agent")),
+            Purpose::Instructions => "Instructions and skills for agents".into(),
+            Purpose::Check => "A check that runs before each commit".into(),
+            Purpose::Tasks => "Task folder".into(),
+            Purpose::Sandbox => "The sandbox's tools".into(),
+            Purpose::Settings => "Coop's settings for this project".into(),
+        }
+    }
+
+    /// What the group is for, in a sentence.
+    pub fn says(self) -> &'static str {
+        match self {
+            Purpose::Instructions => "What each agent reads before it works, and the skills it can use.",
+            Purpose::Check => "Checks the changes before each commit is made.",
+            Purpose::Tasks => "Where the tasks agents work on are kept, one folder each.",
+            Purpose::Sandbox => "The languages and tools the sandbox installs for this project.",
+            Purpose::Settings => "How Coop runs agents here, and the files Git leaves out.",
+        }
+    }
+
+    /// The group as part of the review's first sentence.
+    fn named(self) -> &'static str {
+        match self {
+            Purpose::Instructions => "instructions for your agents",
+            Purpose::Check => "a check before each commit",
+            Purpose::Tasks => "a task folder",
+            Purpose::Sandbox => "the sandbox's tools",
+            Purpose::Settings => "its own settings",
+        }
+    }
+}
+
+/// "1 file", "3 files".
+pub fn count(n: usize, one: &str) -> String {
+    if n == 1 { format!("1 {one}") } else { format!("{n} {one}s") }
+}
+
 impl Plan {
+    /// The files to write, grouped by what they are for, in the order of `Purpose::ALL`. A group
+    /// with no file is left out.
+    pub fn groups(&self) -> Vec<(Purpose, Vec<&Change>)> {
+        Purpose::ALL
+            .into_iter()
+            .map(|p| (p, self.files().filter(|c| Purpose::of(c) == p).collect::<Vec<_>>()))
+            .filter(|(_, files)| !files.is_empty())
+            .collect()
+    }
+
+    /// The review's first sentence: what setup adds, in plain words.
+    pub fn summary(&self) -> String {
+        let named: Vec<String> = self.groups().iter().map(|(p, _)| p.named().to_string()).collect();
+        if named.is_empty() {
+            return "Coop changes no file in this project.".into();
+        }
+        format!("Coop adds {}. Your other files stay as they are.", list(&named))
+    }
+
     /// The files the plan creates or changes, without the folders that hold them.
     pub fn files(&self) -> impl Iterator<Item = &Change> {
         self.changes.iter().filter(|c| c.kind != "folder")
@@ -286,7 +399,10 @@ pub fn parse_plan(v: &Value) -> Option<Plan> {
                     .collect()
             })
             .unwrap_or_default(),
-        effects: v["effects"].as_array().map(|a| a.iter().map(|e| text(&e["detail"])).collect()).unwrap_or_default(),
+        effects: v["effects"]
+            .as_array()
+            .map(|a| a.iter().map(|e| Effect { kind: text(&e["kind"]), detail: text(&e["detail"]) }).collect())
+            .unwrap_or_default(),
         digest,
     })
 }
@@ -878,6 +994,40 @@ mod tests {
     }
 
     #[test]
+    fn the_review_groups_files_by_what_they_are_for() {
+        let file = |path: &str| Change { path: path.into(), kind: "file".into(), ..Default::default() };
+        let of = |path: &str| Purpose::of(&file(path));
+        assert_eq!(of("AGENTS.md"), Purpose::Instructions);
+        assert_eq!(of(".agent/skills/work/SKILL.md"), Purpose::Instructions);
+        assert_eq!(of(".agent/claude/settings.json"), Purpose::Instructions);
+        assert_eq!(Purpose::of(&Change { path: "CLAUDE.md".into(), kind: "link".into(), ..Default::default() }), Purpose::Instructions);
+        assert_eq!(of(".githooks/pre-commit"), Purpose::Check);
+        assert_eq!(of(".agent/claude/hooks/commit-gate.sh"), Purpose::Check);
+        assert_eq!(of(".agent/tasks/README.md"), Purpose::Tasks);
+        assert_eq!(of(".tool-versions"), Purpose::Sandbox);
+        assert_eq!(of(".agent/Dockerfile"), Purpose::Sandbox);
+        assert_eq!(of(".agent/loop.yaml"), Purpose::Settings);
+        assert_eq!(of(".gitignore"), Purpose::Settings);
+        let mut plan = parse_plan(&sample()).unwrap();
+        let groups: Vec<(Purpose, usize)> = plan.groups().iter().map(|(p, f)| (*p, f.len())).collect();
+        assert_eq!(groups, [(Purpose::Instructions, 2), (Purpose::Settings, 1)], "in a fixed order, with no empty group");
+        assert_eq!(plan.summary(), "Coop adds instructions for your agents and its own settings. Your other files stay as they are.");
+        plan.agents = vec!["claude".into()];
+        assert_eq!(Purpose::Instructions.title(plan.agents.len()), "Instructions and skills for 1 agent");
+        assert_eq!(Purpose::Instructions.title(4), "Instructions and skills for 4 agents");
+        plan.changes.clear();
+        assert_eq!(plan.summary(), "Coop changes no file in this project.");
+    }
+
+    #[test]
+    fn an_effect_reads_as_what_it_does_and_keeps_coop_s_words() {
+        let effect = |kind: &str| Effect { kind: kind.into(), detail: "Set core.hooksPath to .githooks".into() };
+        assert_eq!(effect("git_config").outcome(), "Git runs the project's checks before each commit.");
+        assert_eq!(effect("settings_file").outcome(), "Adds an empty list of agent tools on this Mac.");
+        assert_eq!(effect("something_new").outcome(), "Set core.hooksPath to .githooks", "a kind this app does not know is shown as coop says it");
+    }
+
+    #[test]
     fn a_short_list_names_three_and_counts_the_rest() {
         let names = |n: usize| (1..=n).map(|i| format!("p{i}")).collect::<Vec<_>>();
         assert_eq!(list_few(&names(3)), "p1, p2 and p3");
@@ -892,7 +1042,7 @@ mod tests {
         assert_eq!(plan.files().map(|c| c.path.as_str()).collect::<Vec<_>>(), [".gitignore", "CLAUDE.md", "AGENTS.md"]);
         assert!(plan.changes[1].changes && !plan.changes[3].changes);
         assert_eq!(plan.notices, [("Coop kept your AGENTS.md".to_string(), "It already existed. Move it aside.".to_string())]);
-        assert_eq!(plan.effects, ["Set core.hooksPath"]);
+        assert_eq!(plan.effects, [Effect { kind: "git_config".into(), detail: "Set core.hooksPath".into() }]);
         assert_eq!(plan.tools_question, Some(("Agents cannot build Go".to_string(), "Coop can add golang 1.27.0.".to_string())));
         assert_eq!(found(&plan), "Coop found a project with Go and Rust with 1 subproject.");
         assert!(!plan.done());
