@@ -8299,6 +8299,10 @@ impl Shell {
                     serves: p.dev_server,
                     boxes: w.runs.iter().filter(|r| r.project == p.name).map(|r| (r.id.clone(), r.agent.clone(), r.name.clone())).collect(),
                     looping: w.runs.iter().any(|r| r.project == p.name && r.kind == RunKind::Loop),
+                    tagged: w.shipped.iter().filter(|c| c.project == p.name).fold(HashMap::new(), |mut n, c| {
+                        *n.entry(c.task.clone()).or_insert(0) += 1;
+                        n
+                    }),
                 };
                 (p.name.clone(), known)
             })
@@ -8325,7 +8329,7 @@ impl Shell {
                 Some(false) => Some(format!("{own} has no dev server command, so there is nothing to preview.")),
                 _ => None,
             };
-            return OfferLook { shown: about.to_string(), other: None, why_not, now: None };
+            return OfferLook { shown: about.to_string(), other: None, why_not, now: None, followup: false };
         }
         let wide = |text: String| if project == own { text } else { format!("{project}: {text}") };
         let of = |text: &str| {
@@ -8338,6 +8342,7 @@ impl Shell {
         let known = facts.projects.get(&project);
         let looping = known.is_some_and(|k| k.looping);
         let mut now = None;
+        let mut followup = false;
         let (shown, why_not) = match kind {
             "answer" => {
                 let task = self.open_thread().is_some_and(|open| open.key() == thread);
@@ -8356,6 +8361,7 @@ impl Shell {
                     other: Some(name.clone()),
                     why_not: Some(format!("There is no project named {name}.")),
                     now: None,
+                    followup: false,
                 };
             }
             "queue" => {
@@ -8468,10 +8474,14 @@ impl Shell {
             "reopen" => {
                 let (id, feedback) = name.split_once(' ').unwrap_or((&name, ""));
                 match known.and_then(|k| k.tasks.iter().find(|t| t.id == id || task_target(&t.id).1 == id)) {
-                    Some(t) => (
-                        format!("{}: {}", wide(format!("\"{}\"", t.title)), feedback.trim()),
-                        (t.state != TaskState::Done && !taken).then(|| "That task is not done. A blocked task takes an answer, and an open one can be changed in its conversation.".to_string()),
-                    ),
+                    Some(t) => {
+                        // coop refuses a reopen this many commits carry: the press files a follow-up instead.
+                        followup = t.state == TaskState::Done && reopen_cannot_take(known.map_or(0, |k| k.tagged(&t.id)));
+                        (
+                            format!("{}: {}", wide(format!("\"{}\"", t.title)), feedback.trim()),
+                            (t.state != TaskState::Done && !taken).then(|| "That task is not done. A blocked task takes an answer, and an open one can be changed in its conversation.".to_string()),
+                        )
+                    }
                     None => (format!("{id}: {}", feedback.trim()), (!taken).then(|| format!("{project} has no task with this id among the ones this window lists."))),
                 }
             }
@@ -8519,7 +8529,7 @@ impl Shell {
             }
             _ => (about.to_string(), None),
         };
-        OfferLook { shown, other: (project != own).then_some(project), why_not, now }
+        OfferLook { shown, other: (project != own).then_some(project), why_not, now, followup }
     }
 
     /// The offer's conversation's project has a fork of exactly this name. A preview offer that
@@ -8640,9 +8650,21 @@ impl Shell {
                 };
                 self.show_screens(pick, cx);
             }
-            "reopen" if self.mode != Mode::Demo => {
+            "reopen" if self.mode != Mode::Demo || self.offer_look(key.0, dir, kind, about, false).followup => {
+                let followup = self.offer_look(key.0, dir, kind, about, false).followup;
                 let (project, name) = self.offer_about(&project, about);
                 match name.split_once(' ') {
+                    // Known to be refused: no reopen runs, the follow-up task is filed at once.
+                    Some((what, feedback)) if followup => {
+                        self.offers_taken.remove(&key);
+                        match self.reopen_followup(&project, what, feedback.trim()) {
+                            Some(f) => {
+                                self.followups.insert(key, f);
+                                self.create_followup(key, cx);
+                            }
+                            None => self.warn("That project's folder is not here any more.", cx),
+                        }
+                    }
                     Some((what, feedback)) => self.reopen_offer(key, &project, what, feedback.trim(), cx),
                     None => _ = self.offers_taken.remove(&key),
                 }
@@ -8665,26 +8687,12 @@ impl Shell {
     /// person can create. A busy project or another failure says why under the button, with the
     /// details to copy, and leaves the offer to press again with the same feedback.
     fn reopen_offer(&mut self, key: (usize, usize, usize), project: &str, what: &str, feedback: &str, cx: &mut Context<Self>) {
-        let Some(dir) = self.project_path(project) else {
+        let Some(followup) = self.reopen_followup(project, what, feedback) else {
             self.offers_taken.remove(&key);
             self.reopening.insert(key, Reopening::Failed { said: "That project's folder is not here any more.".into(), output: String::new() });
             return cx.notify();
         };
-        let (title, queue, path) = {
-            let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
-            let task = world.project(project).and_then(|p| p.find_task(what));
-            task.map_or((what.to_string(), String::new(), String::new()), |t| (t.title.clone(), t.more.queue.clone(), t.path.clone()))
-        };
-        let followup = FollowUp {
-            project: project.to_string(),
-            dir: dir.clone(),
-            closed: what.to_string(),
-            title,
-            queue,
-            path,
-            feedback: feedback.to_string(),
-            state: FollowUpState::Offered,
-        };
+        let dir = followup.dir.clone();
         self.followups.remove(&key);
         self.reopening.insert(key, Reopening::Running);
         // The id and the feedback are one argument each. No shell reads them.
@@ -8723,6 +8731,28 @@ impl Shell {
             });
         })
         .detach();
+    }
+
+    /// The follow-up task that carries a reopen's feedback when coop cannot reopen the task: its
+    /// project and folder, the finished task's title, queue and folder. None when the project's
+    /// folder is gone.
+    fn reopen_followup(&self, project: &str, what: &str, feedback: &str) -> Option<FollowUp> {
+        let dir = self.project_path(project)?;
+        let (title, queue, path) = {
+            let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+            let task = world.project(project).and_then(|p| p.find_task(what));
+            task.map_or((what.to_string(), String::new(), String::new()), |t| (t.title.clone(), t.more.queue.clone(), t.path.clone()))
+        };
+        Some(FollowUp {
+            project: project.to_string(),
+            dir,
+            closed: what.to_string(),
+            title,
+            queue,
+            path,
+            feedback: feedback.to_string(),
+            state: FollowUpState::Offered,
+        })
     }
 
     /// Files the follow-up task a refused reopen offered, once: a second press while it is being
@@ -16891,9 +16921,15 @@ struct ProjectFacts {
     /// The running boxes: id, agent, and what the rail calls it.
     boxes: Vec<(String, String, String)>,
     looping: bool,
+    /// By task id: how many of the commits read (the last 15 days) carry its Coop-Task trailer.
+    tagged: HashMap<String, usize>,
 }
 
 impl ProjectFacts {
+    fn tagged(&self, id: &str) -> usize {
+        self.tagged.get(id).copied().unwrap_or(0)
+    }
+
     fn task(&self, id: &str) -> Option<(&str, bool, bool)> {
         let task = self.tasks.iter().chain(self.backlog.iter()).find(|t| t.id == id)?;
         let working = task.worker.is_some() || task.fork.as_ref().is_some_and(|f| self.forks.get(f) == Some(&true));
@@ -16910,6 +16946,8 @@ pub struct OfferLook {
     /// What it shows in place of a button while the thing it is about is at work: the words,
     /// what a press does, and the tooltip.
     pub now: Option<(String, OfferPress, &'static str)>,
+    /// A Reopen coop is known to refuse: the press files a follow-up task with the feedback.
+    pub followup: bool,
 }
 
 #[derive(Clone, PartialEq)]

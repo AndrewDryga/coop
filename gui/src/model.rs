@@ -3074,6 +3074,13 @@ pub fn correction_task(sha: &str, subject: &str, closed: &str, comments: &[Comme
 /// task carries the feedback instead.
 pub const REOPEN_SEVERAL_COMMITS: i32 = 3;
 
+/// Whether coop refuses to reopen a task `tagged` commits carry the Coop-Task trailer of: it takes
+/// one, or a pair, and no more. Fewer seen proves nothing, since a pair can still be refused for its
+/// shape and older commits may not have been read, so only this many decides before a press.
+pub fn reopen_cannot_take(tagged: usize) -> bool {
+    tagged > 2
+}
+
 /// The exit code of `coop tasks reopen` when another co:op process kept the checkout busy for the
 /// whole of its wait. Nothing changed, so the same reopen can be sent again.
 pub const REOPEN_BUSY: i32 = 4;
@@ -6821,6 +6828,13 @@ mod world_index_tests {
 #[cfg(test)]
 mod followup_tests {
     use super::*;
+
+    #[test]
+    fn only_more_than_two_commits_carrying_the_trailer_skip_the_reopen() {
+        // coop reopens a task on one commit or a pair; two seen can still be a pair it takes.
+        assert!(!reopen_cannot_take(0) && !reopen_cannot_take(1) && !reopen_cannot_take(2));
+        assert!(reopen_cannot_take(3) && reopen_cannot_take(7));
+    }
 
     #[test]
     fn a_reopen_ends_by_coops_exit_code_and_shows_only_its_reason() {

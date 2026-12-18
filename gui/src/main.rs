@@ -1572,7 +1572,8 @@ fn main() {
                                         )));
                                     }
                                     // "agent=reopen": a Reopen offer coop refused, with its follow-up task;
-                                    // "agent=reopen-made": that task filed. "agent=reopen-running",
+                                    // "agent=reopen-made": that task filed. "agent=reopen-known",
+                                    // below. "agent=reopen-running",
                                     // "agent=reopen-busy" and "agent=reopen-failed": a Reopen at work, one
                                     // another co:op job kept from going through, and one coop refused.
                                     if how.starts_with("reopen") {
@@ -1583,12 +1584,28 @@ fn main() {
                                             done.map(|t| (t.id.clone(), t.title.clone(), t.path.clone()))
                                         };
                                         if let Some((id, title, path)) = done {
+                                            // "agent=reopen-known": three commits carry the task's trailer, so
+                                            // the offer files a follow-up in place of a Reopen coop refuses.
+                                            if how == "reopen-known" {
+                                                let task = id.clone();
+                                                shell.demo.update(|w| {
+                                                    let Some(one) = w.shipped.iter().find(|c| c.project == "atlas-api").cloned() else { return };
+                                                    for n in 0..3 {
+                                                        let sha = format!("{:040x}", 0xfeed0 + n);
+                                                        w.shipped.push(model::Shipped { sha, task: task.clone(), ..one.clone() });
+                                                    }
+                                                });
+                                            }
+                                            // These two name the project, so the offer finds the task by it: a
+                                            // simulated conversation has no folder. "agent=reopen-plain" is the
+                                            // same offer as a plain Reopen, for a before picture.
+                                            let named = if matches!(how, "reopen-known" | "reopen-plain") { "atlas-api/" } else { "" };
                                             let feedback =
                                                 "Add a native Fix missing tools button that installs what the check found missing.";
                                             t.push(acp::Item::You("The tools check should fix what it finds".into()));
                                             t.push(acp::Item::Agent(format!(
                                                 "I can send that back to the task that added the check.\n\n\
-                                                 ```actions\nreopen {id} {feedback}\n```"
+                                                 ```actions\nreopen {named}{id} {feedback}\n```"
                                             )));
                                             let key = (t.key(), t.items().len() - 1, 1000);
                                             let reopening = match how {

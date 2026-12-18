@@ -954,7 +954,12 @@ a failure as a notice under it, read by `model::reopen_end`, which shows only th
 cause (never its headline, rows or a cause-less internal error) and keeps the rest for the copy
 button. The wait is in Go (`lockForReopen`), not the app: it retries only `RefAuthorityBusy` and
 refuses when the task's folder, task.md or log.md changed meanwhile. Hooks: `agent=reopen-running`,
-`agent=reopen-busy`, `agent=reopen-failed`.
+`agent=reopen-busy`, `agent=reopen-failed`. When the commits the app read (`World::shipped`, 15
+days) show more than two carrying the task's trailer (`model::reopen_cannot_take`, counted per task
+in `ProjectFacts::tagged`), `offer_look` sets `followup`: the offer reads "File a follow-up task"
+and a press files it through the same `FollowUp` (`reopen_followup`, `create_followup`) without
+running the reopen. Two or fewer seen stays Reopen, since coop takes a pair. Hooks:
+`agent=reopen-known`, and `agent=reopen-plain` for its before picture.
 
 The bottom bar decides which tabs fold from its middle part's width in the previous frame,
 `Shell::strip_w`. A canvas measures it and refreshes the window when it changes, so the first
@@ -1154,6 +1159,7 @@ missing service rules.
 - 2026-12-15 — a project whose services need rules is a row of the Network page's waiting panel; `service-rules=` hook.
 - 2026-12-15 — the New task form's subproject menu past five queues, and its shot hooks.
 - 2026-12-15 — a fork's drift and its Review again; a merge refused for an uncommitted checkout (exit 3).
+- 2026-12-18 — a Reopen known to be refused files a follow-up at once.
 - 2026-12-18 — a Reopen offer's state at its button; `coop tasks reopen` waits out a busy checkout (exit 4).
 - 2026-12-15 — a refused Reopen offers a follow-up task, by `coop tasks reopen`'s exit code 3.
 - 2026-12-15 — the Release filter: its ids in `BoardKey`, read with the release counts; Unreleased since the newest tag.

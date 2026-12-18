@@ -6537,6 +6537,7 @@ fn rich_view(
                         ("stop-box", true) => format!("Stopped box {about_s}"),
                         ("group", false) => format!("Run {about_s}"),
                         ("group", true) => format!("Started {about_s}"),
+                        ("reopen", false) if look.followup => format!("File a follow-up task: {about_s}"),
                         ("reopen", false) => format!("Reopen {about_s}"),
                         ("reopen", true) => format!("Reopened {about_s}"),
                         ("rework", false) => format!("Rework fork {about_s}"),
@@ -6557,6 +6558,7 @@ fn rich_view(
                     let missing = look.why_not.clone().or(refused).filter(|_| !taken && !closed);
                     let live = !taken && !closed && missing.is_none();
                     let glyph = match kind.as_str() {
+                        "reopen" if look.followup => "plus",
                         "run" | "queue" | "group" => "play",
                         "reopen" | "rework" => "retry",
                         "answer" | "decide" => "question",
@@ -6608,6 +6610,9 @@ fn rich_view(
                                 .text_color(theme::text())
                                 .hover(|s| s.bg(theme::tint_chip(theme::attention())))
                                 .child(icon(glyph, theme::ICON_SM, theme::attention()))
+                        })
+                        .when(live && look.followup, |d| {
+                            d.tooltip(tip("co:op cannot reopen this task: more than two commits carry its Coop-Task trailer. Adds a task with your whole feedback that names it."))
                         })
                         .when(live, |d| d.on_click(cx.listener(move |this, _, _, cx| this.take_offer(offer_key, &dir, &kind, &about, cx))))
                         .child(div().min_w_0().when(wraps, |d| d.line_height(px(theme::LINE_BASE))).clipped_when(!wraps, label));
