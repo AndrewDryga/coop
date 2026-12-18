@@ -1351,6 +1351,22 @@ fn main() {
                             }
                             // One of coop's status problems, as the Overview words it.
                             ("problem", text) => shell.shared().update(|w| w.notes.push(live::plain_problem("soak", text))),
+                            // "no-checks": the open fork's project names no checks, as coop's review says.
+                            ("no-checks", _) => {
+                                if let Some(ui::Landing::Fork { project, name }) = shell.landing.clone() {
+                                    shell.shared().update(|w| {
+                                        let Some(p) = w.projects.iter_mut().find(|p| p.name == project) else { return };
+                                        p.checks.clear();
+                                        if let Some(f) = p.forks.iter_mut().find(|f| f.name == name) {
+                                            f.last_checks = None;
+                                        }
+                                    });
+                                }
+                                if let Some(r) = shell.review.as_mut().and_then(std::sync::Arc::get_mut) {
+                                    r.checks = None;
+                                    r.warnings.push(("No project checks are configured".into(), "The project names no checks, so a merge runs none.".into()));
+                                }
+                            }
                             // "conflict=<project>/<fork>": that fork's reviewed commits conflict
                             // with the project branch.
                             ("conflict", at) => {

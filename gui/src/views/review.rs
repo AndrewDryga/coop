@@ -2286,15 +2286,30 @@ fn checks_tab(
         }
     }
     if unset {
-        steps = steps.child(row(
-            "gate".into(),
-            StepState::Attention,
-            "Project checks".into(),
-            None,
-            "None are configured, so a merge runs nothing. Set gate: in .agent/project.yaml.".into(),
-            String::new(),
-            false,
-        ));
+        let name = project.name.clone();
+        steps = steps.child(
+            row(
+                "gate".into(),
+                StepState::Attention,
+                "Project checks".into(),
+                None,
+                "The project names no checks, so a merge runs none.".into(),
+                String::new(),
+                false,
+            )
+            .child(if shell.checks_asked.contains(&project.name) {
+                idle_button("ask-checks", "Asked for checks", "A task to set up the checks is in this project's queue.").h(px(26.)).flex_none()
+            } else {
+                button("ask-checks", "Ask the agent to set up checks", false)
+                    .h(px(26.))
+                    .flex_none()
+                    .tooltip(tip("Adds a task to this project's queue for its agent to set up the checks a merge runs."))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.ask_for_checks(&name, cx);
+                    }))
+            }),
+        );
     }
     for (i, c) in checks.iter().enumerate() {
         steps = steps.child(row(
@@ -3988,7 +4003,7 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
     } else if shell.pulling.contains(&project.name) {
         Some("Fetch and rebase is running here. Wait for it to finish.")
     } else if b.upstream.is_empty() {
-        Some("This branch tracks no upstream. Set one in a terminal first: git push -u origin <branch>")
+        Some("This branch is not on the remote yet. Choose Push in a terminal from the menu beside this button to publish it.")
     } else if b.ahead.is_empty() {
         Some("No local commits to push")
     } else {
@@ -4069,6 +4084,7 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
                         },
                     )))
                 })
+                .children(uncommit::menu_entry(shell, project, cx))
                 .child(
                     menu_row("push-fetch", None, "Fetch".into(), None, false)
                         .on_click(cx.listener(move |this, _, _, cx| this.sync_branch(&fetch, false, cx))),
@@ -4078,7 +4094,7 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
                         .on_click(cx.listener(move |this, _, _, cx| this.sync_branch(&pull, true, cx))),
                 )
                 .child(div().my(px(4.)).h(px(1.)).flex_none().bg(theme::rule()))
-                .child(menu_row("push-terminal-row", None, "Push in a terminal".into(), None, false).on_click(cx.listener(
+                .child(menu_row("push-terminal-row", None, "Push in a terminal".into(), None, false).tooltip(command_tip("Opens a terminal in the project and runs", "git push")).on_click(cx.listener(
                     move |this, _, _, cx| {
                         this.run_menu = None;
                         this.push_in_terminal(&terminal, cx)
@@ -4449,7 +4465,14 @@ fn commit_detail(shell: &Shell, w: &World, project: &str, sha: &str, cx: &mut Co
                             .child(project_branch(&from, branch, cx)),
                     )
                 })
-                .child(title)
+                .child(
+                    div()
+                        .flex()
+                        .items_start()
+                        .gap(px(12.))
+                        .child(title.flex_1().min_w_0())
+                        .children(w.project(project).and_then(|p| uncommit::header_button(shell, p, sha, cx))),
+                )
                 .children(message)
                 .child(div().flex().flex_wrap().items_center().gap_x(px(16.)).gap_y(px(4.)).child(identity).child(details)),
         )
@@ -5094,7 +5117,7 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
             ButtonSize::SMALL
                 .button("shipped-sync", "Fetch and rebase", false)
                 .tooltip(tip(
-                    "Runs git pull --rebase in each project shown here that follows a remote, all at once. A project whose loop is running is skipped.",
+                    "Fetches each project shown here that follows a remote and rebases its branch onto the remote, all at once. A project whose loop is running is skipped.",
                 ))
                 .on_click(cx.listener(|this, _, _, cx| this.fetch_and_rebase(cx)))
         };

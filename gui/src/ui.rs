@@ -962,6 +962,8 @@ pub struct Shell {
     pub offers_taken: std::collections::HashSet<(usize, usize, usize)>,
     /// The follow-up tasks offered in place of reopens coop refused, by the reopen offer.
     pub followups: HashMap<(usize, usize, usize), FollowUp>,
+    /// The projects whose agent was asked, from a fork's Checks, to set up the project's checks.
+    pub checks_asked: HashSet<String>,
     /// The conversation and message of each offered answer that was pressed.
     pub answers_taken: Vec<(usize, usize)>,
     /// What a reply can name and open, by project folder: each task's id and each fork's name. Kept
@@ -1462,6 +1464,7 @@ impl Shell {
             asks: HashMap::new(),
             offers_taken: std::collections::HashSet::new(),
             followups: HashMap::new(),
+            checks_asked: HashSet::new(),
             answers_taken: Vec::new(),
             names: RefCell::new((u64::MAX, HashMap::new())),
             offer_facts: RefCell::new(OfferFacts::default()),
@@ -7786,6 +7789,58 @@ impl Shell {
         .detach();
     }
 
+    /// Files a task for the project's agent to set up the checks a merge runs, once per project.
+    /// A failure says why and offers it again.
+    pub fn ask_for_checks(&mut self, project: &str, cx: &mut Context<Self>) {
+        if !self.checks_asked.insert(project.to_string()) {
+            return;
+        }
+        let done = format!("Added a task to set up checks to {project}'s queue");
+        let argv = checks_task();
+        if self.mode == Mode::Demo {
+            let mut id = String::new();
+            self.demo.update(|w| id = demo::add_task(w, project, &argv));
+            return self.say_made(done, Made::Task { project: project.to_string(), id }, cx);
+        }
+        let Some(dir) = self.project_path(project) else {
+            self.checks_asked.remove(project);
+            return self.warn("That project's folder is not here any more.", cx);
+        };
+        let (shared, at, project) = (self.live.clone(), dir.clone(), project.to_string());
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let argv: Vec<String> = argv.into_iter().chain(["--json".to_string()]).collect();
+            let result = cx.background_executor().spawn(async move { run_coop(&argv, &dir).ok() }).await;
+            shared.poke.store(true, Ordering::Relaxed);
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Some(out) if out.status.success() => {
+                        // --json prints the new task's id. A task filed without one still counts as filed.
+                        let v = serde_json::from_slice::<serde_json::Value>(&out.stdout).ok();
+                        match v.and_then(|v| v.get("id").and_then(|id| id.as_str()).map(String::from)) {
+                            Some(id) => this.say_made(done, Made::Task { project, id }, cx),
+                            None => this.say(done, cx),
+                        }
+                    }
+                    Some(out) => {
+                        this.checks_asked.remove(&project);
+                        let said = command_failure(&out.stdout, &out.stderr)
+                            .map(|l| plain_line(&l))
+                            .unwrap_or_else(|| "Coop did not add the task.".into());
+                        let all = format!("{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+                        this.say_failed(said, &at, &all, cx);
+                    }
+                    None => {
+                        this.checks_asked.remove(&project);
+                        this.say_failed("Could not run coop.", &at, "", cx);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     /// Puts a follow-up task away unfiled. The feedback stays in the agent's message, and its
     /// Reopen button can be pressed again.
     pub fn cancel_followup(&mut self, key: (usize, usize, usize), cx: &mut Context<Self>) {
@@ -10157,7 +10212,7 @@ impl Shell {
 
     /// `sync_branch` in a folder. The `pull=` and `fetch=` shot hooks run it on a scratch clone.
     pub fn sync_branch_in(&mut self, dir: String, project: String, pull: bool, cx: &mut Context<Self>) {
-        self.say(if pull { "Running  git pull --ff-only" } else { "Running  git fetch" }, cx);
+        self.say(if pull { "Pulling…" } else { "Fetching…" }, cx);
         let shared = self.live.clone();
         cx.spawn(async move |this, cx| {
             let at = dir.clone();

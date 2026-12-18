@@ -8,12 +8,14 @@ struct Tip {
     branch: String,
     upstream: String,
     sha: String,
+    subject: String,
 }
 
 impl Tip {
     fn for_commit(p: &Project, sha: &str) -> Option<Self> {
         let b = unpushed(p)?;
-        if b.ahead.first()?.sha != sha || p.background_loop == Some(true) {
+        let tip = b.ahead.first()?;
+        if tip.sha != sha || p.background_loop == Some(true) {
             return None;
         }
         Some(Self {
@@ -22,6 +24,7 @@ impl Tip {
             branch: b.name.clone(),
             upstream: b.upstream.clone(),
             sha: sha.to_owned(),
+            subject: tip.subject.clone(),
         })
     }
 
@@ -75,13 +78,42 @@ impl Tip {
         {
             shell.open_branch(&self.project, cx);
         }
-        shell.say(format!("Uncommitted {:.8} · Changes kept staged", self.sha), cx);
+        shell.say(format!("Uncommitted “{}”. Its changes are in Uncommitted changes.", self.subject), cx);
     }
+}
+
+const TIP: &str = "Undo the last commit and keep its changes.";
+
+/// The project's newest commit, when it can be taken back now: none while a command runs.
+fn ready(shell: &Shell, p: &Project) -> Option<Tip> {
+    if shell.op_running() || shell.pulling.contains(&p.name) {
+        return None;
+    }
+    Tip::for_commit(p, &unpushed(p)?.ahead.first()?.sha)
+}
+
+/// "Uncommit" in the branch's action menu, for its newest commit.
+pub(super) fn menu_entry(shell: &Shell, p: &Project, cx: &Context<Shell>) -> Option<Stateful<Div>> {
+    let target = ready(shell, p)?;
+    Some(menu_row("branch-uncommit", None, "Uncommit".into(), None, false).tooltip(tip(TIP)).on_click(cx.listener(
+        move |shell, _, _, cx| {
+            shell.run_menu = None;
+            target.clone().apply(shell, cx);
+        },
+    )))
+}
+
+/// "Uncommit" in an opened commit's header, when it is the branch's newest commit.
+pub(super) fn header_button(shell: &Shell, p: &Project, sha: &str, cx: &Context<Shell>) -> Option<Stateful<Div>> {
+    let target = ready(shell, p).filter(|t| t.sha == sha)?;
+    Some(button("commit-uncommit", "Uncommit", false).flex_none().tooltip(tip(TIP)).on_click(cx.listener(
+        move |shell, _, _, cx| target.clone().apply(shell, cx),
+    )))
 }
 
 pub(super) fn time(shell: &Shell, p: &Project, c: &Ahead, compact: bool, cx: &Context<Shell>) -> Div {
     let time = num(fmt_ago(c.at)).flex_none().text_size(px(if compact { 11.5 } else { 12. })).text_color(theme::muted());
-    let Some(tip) = Tip::for_commit(p, &c.sha) else { return time };
+    let Some(target) = Tip::for_commit(p, &c.sha) else { return time };
     if shell.op_running() || shell.pulling.contains(&p.name) {
         return time;
     }
@@ -102,10 +134,10 @@ pub(super) fn time(shell: &Shell, p: &Project, c: &Ahead, compact: bool, cx: &Co
                 .opacity(0.)
                 .group_hover("commit-row", |s| s.opacity(1.))
                 .child(icon("undo", 15., theme::body()))
-                .tooltip(command_tip("Uncommit", "git reset --soft HEAD^"))
+                .tooltip(tip(TIP))
                 .on_click(cx.listener(move |shell, _, _, cx| {
                     cx.stop_propagation();
-                    tip.clone().apply(shell, cx);
+                    target.clone().apply(shell, cx);
                 })),
         )
 }

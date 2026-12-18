@@ -481,10 +481,12 @@ The Review page follows work from a fork to the remote:
    the checks, signs the commits if you sign commits, moves your branch forward and deletes the
    fork. `--yes` answers both of coop's questions, which is why the window asks its own.
 4. **Not pushed.** Select the branch to see commits its upstream lacks.
-   To take back the latest local commit, hover over its row in either list
-   and click the **Uncommit** arrow in place of the timestamp. This moves
-   the branch back one commit, like `git reset --soft HEAD^`. Your files
-   and Git staging area stay intact. Repeat to take back another commit.
+   To take back the latest local commit, choose **Uncommit** in the branch's
+   action menu or in that commit's header, or hover over its row in either list
+   and click the arrow in place of the timestamp. This moves the branch back one
+   commit, like `git reset --soft HEAD^`. Your files and Git staging area stay
+   intact, and the toast says the changes are in Uncommitted changes. Repeat to
+   take back another commit.
    Merge commits and commits without a local parent need manual handling.
    **Sign** signs locally. Choose **Sign and push** from its menu to do both
    in one step. Once all commits are signed, the button changes to **Push**
@@ -763,7 +765,8 @@ The tab lists what a fork goes through before it lands, and how each stands:
 | Uncommitted work | `coop fork ls` |
 
 A `gate:` that names its checks (`lint: make lint`) gets one line per name. A one-command `gate:`
-gets one line, "Project checks".
+gets one line, "Project checks". A project with no `gate:` shows that line as a caution with
+**Ask the agent to set up checks**, which adds a self-contained task to the project's queue once.
 
 Click the rebase or a check to read that step's output. **Run checks** runs
 `coop fork review <name> --stat --gate --json`: each check's result and time come from its
@@ -1044,7 +1047,8 @@ and checks coop then has nothing left to write. Give it a scratch folder and thr
 `--land commit:<project>/<text>` opens the project's newest commit whose subject holds the text.
 `--comment <row>:<text>` puts a comment on a row of the open diff, and `--compose <row>` opens
 the comment field on one. `signing=off` or `signing=key` in `COOP_GUI_TASKS` stages a person whose
-Git does not sign commits, without or with a signing key.
+Git does not sign commits, without or with a signing key. `no-checks` stages a project that names no checks
+on the open fork's Checks tab, where **Ask the agent to set up checks** files a task for it.
 In `COOP_GUI_TASKS`, `queue=|<text>|<text>` sends each text in the open task while its agent
 works (after `thread=working`; an empty one sends what is typed), `queue-stop` presses Stop and
 `queue-edit=<n>` opens a queued message for editing. `thread=failed` (a sign-in) and `thread=crashed`

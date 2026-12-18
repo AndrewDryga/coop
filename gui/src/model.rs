@@ -2274,6 +2274,33 @@ pub fn reopen_task(closed: &str, sha: &str, subject: &str, comments: &[Comment],
     argv
 }
 
+/// A task for a project's agent to set up the checks coop runs before a fork merges, as the
+/// arguments of `coop tasks add`. It stands on its own: the agent has not seen this window.
+pub fn checks_task() -> Vec<String> {
+    [
+        "coop",
+        "tasks",
+        "add",
+        "Set up the project checks that run before a fork merges",
+        "--context",
+        "Coop runs the project's checks before it merges a fork, but this project names none, so a merge runs nothing. \
+         Coop reads them from `gate:` in .agent/project.yaml (or the COOP_GATE environment variable).",
+        "--acceptance",
+        "`gate:` in .agent/project.yaml runs the project's own tests and linters, and it passes on the current branch.",
+        "--acceptance",
+        "Not done: a gate that runs nothing or always passes, such as `true`.",
+        "--approach",
+        "Find the commands the project already uses to test and lint (its build files, CI workflows and README), \
+         then name them in `gate:`.",
+        "--subtask",
+        "Find the project's test and lint commands",
+        "--subtask",
+        "Set gate: in .agent/project.yaml and run it once",
+    ]
+    .map(String::from)
+    .to_vec()
+}
+
 /// Review comments on a commit that is already on the branch, as the
 /// arguments of `coop tasks add`. The task has to stand on its own: the agent
 /// that takes it has not seen this window.
@@ -3858,11 +3885,11 @@ pub fn parse_review_json(text: &str) -> ForkReview {
     match checks.state.as_str() {
         "not_configured" => r.warnings.push((
             "No project checks are configured".into(),
-            "Set gate: in .agent/project.yaml, or COOP_GATE, to check a fork before it merges.".into(),
+            "The project names no checks, so a merge runs none.".into(),
         )),
         "not_run" if !checks.configured => r.warnings.push((
             "No project checks are configured".into(),
-            "Set gate: in .agent/project.yaml, or COOP_GATE, to check a fork before it merges.".into(),
+            "The project names no checks, so a merge runs none.".into(),
         )),
         "not_run" => r.notes.push("Project checks will run when you merge.".into()),
         _ => {}
@@ -4850,6 +4877,17 @@ fn worktrees_share_shipping_totals_but_abbreviations_are_project_local() {
 #[cfg(test)]
 mod op_tests {
     use super::*;
+
+    #[test]
+    fn the_checks_task_stands_on_its_own_and_names_the_near_miss() {
+        let argv = checks_task();
+        assert_eq!(argv[..3], ["coop", "tasks", "add"]);
+        assert!(!argv[3].starts_with('-'));
+        let values = |flag: &str| argv.windows(2).filter(|w| w[0] == flag).map(|w| w[1].clone()).collect::<Vec<_>>();
+        assert!(values("--context").iter().any(|c| c.contains(".agent/project.yaml")));
+        assert!(values("--acceptance").iter().any(|a| a.starts_with("Not done:")));
+        assert_eq!(values("--subtask").len(), 2);
+    }
 
     #[test]
     fn only_a_person_who_signs_has_commits_to_sign_before_a_push() {
