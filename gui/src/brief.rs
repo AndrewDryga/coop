@@ -25,6 +25,7 @@ fn need_word(kind: NeedKind) -> &'static str {
         NeedKind::Unsigned => "unsigned commits",
         NeedKind::Files => "missing file",
         NeedKind::Reply => "reply",
+        NeedKind::Disk => "low disk space",
     }
 }
 

@@ -680,6 +680,7 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
         // figures would only fill the space above the panels that say what to do.
         .when(!fresh, |d| d.child(tiles))
         // Problems first: they are never below the fold.
+        .children(disk_notice(w, cx))
         .children(notes(w, cx))
         .child(div().flex().flex_none().items_stretch().gap(px(16.)).child(needs_panel).child(running))
         .child(div().flex().flex_none().items_stretch().gap(px(16.)).child(network).child(limits))
@@ -780,6 +781,17 @@ fn limit_line(ix: usize, provider: &str, a: &Account, loaded: bool, cx: &mut Con
                     .map(|d| if used >= 99.5 { d.child(word) } else { d.child(num(format!("{used:.0}%"))) }),
             )
         })
+}
+
+/// The warning that this Mac's disk is nearly full, in the words of its Needs-you item, with the
+/// way to see what fills it. The app frees nothing itself.
+fn disk_notice(w: &World, cx: &mut Context<Shell>) -> Option<Div> {
+    let need = low_disk_need(w.free_disk)?;
+    Some(notice(Tone::Warn, need.title, format!("{}.", need.detail)).items_center().child(
+        button("disk-storage", need.action, false)
+            .tooltip(tip("Opens this Mac's storage settings, which show what fills the disk. Coop deletes nothing."))
+            .on_click(cx.listener(|this, _, _, cx| this.open_storage_settings(cx))),
+    ))
 }
 
 pub fn notes(w: &World, cx: &mut Context<Shell>) -> Option<Div> {

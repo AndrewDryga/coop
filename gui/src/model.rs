@@ -1105,6 +1105,33 @@ pub enum NeedKind {
     Files,
     /// An agent answered in a conversation and waits for the person.
     Reply,
+    /// This Mac's disk is nearly full: when it fills, the container runtime and every agent stop.
+    Disk,
+}
+
+/// Below this much free space on the disk that holds the projects and the container runtime,
+/// the window warns that agents stop when it fills.
+pub const LOW_DISK_BYTES: u64 = 10_000_000_000;
+
+/// The item that warns of a nearly full disk, or None while `free` bytes are enough. Overview's
+/// notice says the same words.
+pub fn low_disk_need(free: Option<u64>) -> Option<Need> {
+    let free = free.filter(|f| *f < LOW_DISK_BYTES)?;
+    Some(Need {
+        kind: NeedKind::Disk,
+        // Whole gigabytes as the Mac counts them; under one, the one decimal that still means something.
+        title: match free as f64 / 1e9 {
+            gb if gb < 1.0 => format!("This Mac is low on disk space: {gb:.1} GB free"),
+            gb => format!("This Mac is low on disk space: {} GB free", gb.floor()),
+        },
+        project: "This Mac".into(),
+        detail: "Agents stop when it fills".into(),
+        since: None,
+        action: "Open storage settings",
+        argv: Vec::new(),
+        task: None,
+        fork: None,
+    })
 }
 
 #[derive(Clone)]
@@ -2743,6 +2770,9 @@ pub struct World {
     /// This Mac has no network connection. The window says so once, above every page, in place
     /// of each read that failed for it.
     pub offline: bool,
+    /// The free bytes on the fullest disk that holds the projects or the container runtime's data,
+    /// once read.
+    pub free_disk: Option<u64>,
     pub boxes_loaded: bool,
     /// Start of the last successful inventory, independent of the faster stats samples.
     pub inventory_at: Option<Instant>,

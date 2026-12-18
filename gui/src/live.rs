@@ -395,6 +395,8 @@ struct Parts {
     notes: Vec<(&'static str, String)>,
     /// This Mac has no route to the network.
     offline: bool,
+    /// The free bytes on the fullest disk that holds a project or the container runtime's data.
+    free_disk: Option<u64>,
     /// coop listed no project when the window opened.
     fresh: bool,
     /// The first answer to "which projects are there" has come.
@@ -463,6 +465,26 @@ fn offline_loop(live: Arc<Live>) {
             was = offline;
         }
         std::thread::sleep(Duration::from_secs(2));
+    }
+}
+
+/// The free bytes on the fullest of the disks that hold `paths`, from the file system itself. A
+/// path that cannot be read is left out; with none read, None.
+pub fn free_disk<P: AsRef<Path>>(paths: &[P]) -> Option<u64> {
+    paths.iter().filter_map(|p| rustix::fs::statvfs(p.as_ref()).ok()).map(|v| v.f_bavail.saturating_mul(v.f_frsize)).min()
+}
+
+/// Watches the free space of the disks that hold the projects and the container runtime's data,
+/// once a minute. Every runtime keeps its data in the home folder. Nothing is deleted or cleaned.
+fn disk_loop(live: Arc<Live>) {
+    loop {
+        let mut paths = live.parts.lock().unwrap_or_else(|e| e.into_inner()).known_paths.clone();
+        paths.extend(std::env::var("HOME").ok());
+        let free = free_disk(&paths);
+        if free != live.parts.lock().unwrap_or_else(|e| e.into_inner()).free_disk {
+            live.update_aux(|parts| parts.free_disk = free);
+        }
+        std::thread::sleep(Duration::from_secs(60));
     }
 }
 
@@ -1013,6 +1035,7 @@ fn publish(parts: &mut Parts, w: &mut World, change: Change) {
             .then(a.label.cmp(&b.label))
     });
     w.offline = parts.offline;
+    w.free_disk = parts.free_disk;
     (w.runtime_down, w.notes) = plain_notes(&parts.notes, parts.offline);
     w.projects_interrupted = parts.notes.iter().any(|(source, _)| *source == "projects");
     w.fresh = parts.fresh && parts.fixed_paths.is_empty();
@@ -1028,6 +1051,8 @@ fn publish(parts: &mut Parts, w: &mut World, change: Change) {
 
     // What waits for a person: in the projects, as last built, then accounts and blocked hosts.
     let mut needs = parts.built.as_ref().map(|b| b.needs.clone()).unwrap_or_default();
+    // A full disk stops every agent, so its item clears itself once there is room again.
+    needs.extend(low_disk_need(parts.free_disk));
     // With no account at all nothing can run, and no account row exists to say so.
     if parts.usage_loaded && !parts.providers.iter().any(|p| p.accounts.iter().any(|a| a.ok)) {
         needs.push(Need {
@@ -4159,7 +4184,7 @@ pub fn spawn(shared: Arc<Shared>, fixed: Vec<String>) {
     } else {
         live.update_aux(|parts| parts.listed = true);
     }
-    for work in [accounts_loop as fn(Arc<Live>), network_loop, projects_loop, container_loop, sample_loop, offline_loop] {
+    for work in [accounts_loop as fn(Arc<Live>), network_loop, projects_loop, container_loop, sample_loop, offline_loop, disk_loop] {
         let live = live.clone();
         std::thread::spawn(move || work(live));
     }
@@ -7723,6 +7748,32 @@ mod tests {
         publish(&mut parts, &mut w, Change::Auxiliary);
         assert!(!w.offline);
         assert_eq!(w.notes, ["Usage unavailable."]);
+    }
+
+    #[test]
+    fn a_nearly_full_disk_waits_in_needs_you_until_there_is_room_again() {
+        // The file system answers for a real folder; a missing one is left out, not read as full.
+        let dir = std::env::temp_dir();
+        assert!(free_disk(&[&dir]).is_some());
+        assert_eq!(free_disk(&[dir.clone(), "/missing/coop-gui-disk".into()]), free_disk(&[&dir]));
+        assert_eq!(free_disk::<&str>(&["/missing/coop-gui-disk"]), None);
+
+        let disk = |w: &World| w.needs.iter().filter(|n| n.kind == NeedKind::Disk).map(|n| n.title.clone()).collect::<Vec<_>>();
+        let mut parts = Parts { free_disk: Some(LOW_DISK_BYTES - 1), ..Default::default() };
+        let mut w = World::default();
+        publish(&mut parts, &mut w, Change::Auxiliary);
+        assert_eq!(disk(&w), ["This Mac is low on disk space: 9 GB free"]);
+        let need = w.needs.iter().find(|n| n.kind == NeedKind::Disk).unwrap();
+        assert_eq!((need.detail.as_str(), need.action, need.argv.is_empty()), ("Agents stop when it fills", "Open storage settings", true));
+        // At the mark it is enough; space that was not read yet says nothing.
+        for free in [Some(LOW_DISK_BYTES), Some(LOW_DISK_BYTES * 8), None] {
+            parts.free_disk = free;
+            publish(&mut parts, &mut w, Change::Auxiliary);
+            assert!(disk(&w).is_empty(), "{free:?}");
+        }
+        parts.free_disk = Some(400_000_000);
+        publish(&mut parts, &mut w, Change::Auxiliary);
+        assert_eq!(disk(&w), ["This Mac is low on disk space: 0.4 GB free"]);
     }
 
     #[test]

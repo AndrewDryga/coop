@@ -148,7 +148,7 @@ impl Shell {
                     let running = n.kind == NeedKind::Build && w.project(&n.project).and_then(|p| self.box_console(p)).is_some();
                     (n.clone(), need_route(n, running))
                 })
-                .filter(|(_, route)| !matches!(route, NeedRoute::Folder | NeedRoute::Build | NeedRoute::SignIn(_)))
+                .filter(|(_, route)| !matches!(route, NeedRoute::Folder | NeedRoute::Build | NeedRoute::SignIn(_) | NeedRoute::Storage))
                 .collect()
         };
         self.sheet = None;
@@ -185,7 +185,7 @@ impl Shell {
             }
             NeedRoute::Approval => self.open_approval(project, cx),
             NeedRoute::Page(page) => self.go(page, cx),
-            NeedRoute::Folder | NeedRoute::Build | NeedRoute::SignIn(_) => {}
+            NeedRoute::Folder | NeedRoute::Build | NeedRoute::SignIn(_) | NeedRoute::Storage => {}
         }
         cx.notify();
     }

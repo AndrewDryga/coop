@@ -3007,6 +3007,12 @@ impl Shell {
         world.project(project).map(|p| p.path.clone()).filter(|p| std::path::Path::new(p).is_dir())
     }
 
+    /// Opens the Mac's storage settings, where the person sees what fills the disk and frees it
+    /// themselves: the app never deletes or prunes anything to make room.
+    pub fn open_storage_settings(&mut self, cx: &mut Context<Self>) {
+        cx.open_url(STORAGE_SETTINGS);
+    }
+
     /// Signs in to an agent in a panel, where its questions and its code can be read.
     pub fn sign_in(&mut self, agent: &str, cx: &mut Context<Self>) {
         let home = std::env::var("HOME").unwrap_or_default();
@@ -15310,6 +15316,9 @@ pub fn empty_state(picture: &str, title: &str, hint: &str) -> Div {
         })
 }
 
+/// The address of the storage page in the Mac's System Settings.
+pub const STORAGE_SETTINGS: &str = "x-apple.systempreferences:com.apple.settings.Storage";
+
 /// A need's icon, one per kind, and its color: each waits for the person, and a blocked host
 /// is red as on the Network page.
 pub fn need_look(kind: NeedKind) -> (&'static str, Hsla) {
@@ -15324,6 +15333,7 @@ pub fn need_look(kind: NeedKind) -> (&'static str, Hsla) {
         NeedKind::Unsigned => ("commit", theme::attention()),
         NeedKind::Files => ("file", theme::attention()),
         NeedKind::Reply => ("comment", theme::attention()),
+        NeedKind::Disk => ("gauge", theme::attention()),
     }
 }
 
@@ -15389,6 +15399,8 @@ pub enum NeedRoute {
     Approval,
     /// The app's sign-in tab for an agent or `agent@account`.
     SignIn(String),
+    /// The Mac's own storage settings, where the person sees what fills the disk.
+    Storage,
     Page(Page),
 }
 
@@ -15415,6 +15427,7 @@ pub fn need_route(n: &Need, running: bool) -> NeedRoute {
         (_, _, NeedKind::Build) if n.argv.is_empty() => NeedRoute::Folder,
         (_, _, NeedKind::Build) => NeedRoute::Build,
         (_, _, NeedKind::Approval) => NeedRoute::Approval,
+        (_, _, NeedKind::Disk) => NeedRoute::Storage,
         (_, _, NeedKind::SignIn) => login_target(&n.argv).map_or(NeedRoute::Page(Page::Accounts), NeedRoute::SignIn),
         // A row that names no fork or task opens the page that lists them.
         (_, _, NeedKind::Review) => NeedRoute::Page(Page::Review),
@@ -15468,6 +15481,7 @@ pub fn need_row_in(
         NeedRoute::Approval if n.action == "Add rules" => "Opens the rules Coop adds for the services, to approve.".to_string(),
         NeedRoute::Approval => "Opens the request, with what it adds and removes.".to_string(),
         NeedRoute::SignIn(target) => format!("Opens the sign-in for {target} in the panel below."),
+        NeedRoute::Storage => "Opens this Mac's storage settings, which show what fills the disk. Coop deletes nothing.".to_string(),
         NeedRoute::Page(Page::Accounts) => "Opens the Accounts page, where you choose the agent to sign in to.".to_string(),
         NeedRoute::Page(page) => format!("Opens the {} page.", page.title()),
     };
@@ -15496,6 +15510,7 @@ pub fn need_row_in(
             },
             NeedRoute::Approval => this.open_approval(&project, cx),
             NeedRoute::SignIn(target) => this.sign_in(target, cx),
+            NeedRoute::Storage => this.open_storage_settings(cx),
             NeedRoute::Page(page) => this.go(*page, cx),
         })
     };
@@ -15659,6 +15674,7 @@ mod need_route_tests {
         assert_eq!(route(need(NeedKind::SignIn, "sh -c login", None, None)), NeedRoute::Page(Page::Accounts));
         assert_eq!(route(need(NeedKind::Files, "coop up", None, None)), NeedRoute::Folder);
         assert_eq!(route(need(NeedKind::Review, "", None, None)), NeedRoute::Page(Page::Review));
+        assert_eq!(route(need(NeedKind::Disk, "", None, None)), NeedRoute::Storage);
         for kind in [NeedKind::Decision, NeedKind::Host, NeedKind::Reply] {
             assert_eq!(route(need(kind, "coop tasks unblock x", None, None)), NeedRoute::Page(Page::Tasks));
         }
@@ -16443,7 +16459,7 @@ mod need_look_tests {
     #[test]
     fn every_need_kind_has_its_own_icon_and_one_color() {
         use NeedKind::*;
-        let kinds = [Decision, Host, Review, SignIn, Blocked, Build, Approval, Unsigned, Files, Reply];
+        let kinds = [Decision, Host, Review, SignIn, Blocked, Build, Approval, Unsigned, Files, Reply, Disk];
         let mut glyphs: Vec<&str> = kinds.iter().map(|k| super::need_look(*k).0).collect();
         glyphs.sort();
         glyphs.dedup();

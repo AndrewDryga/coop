@@ -1552,6 +1552,11 @@ fn main() {
                             }
                             // "offline": this Mac has no network connection.
                             ("offline", _) => shell.shared().update(|w| w.offline = true),
+                            // "disk=<GB>": this Mac's disk has that much free space, 4 GB when no number is given.
+                            ("disk", n) => shell.shared().update(|w| {
+                                w.free_disk = Some((n.parse::<f64>().unwrap_or(4.0) * 1e9) as u64);
+                                w.needs.extend(model::low_disk_need(w.free_disk));
+                            }),
                             // "stalled": the task of the last running agent that names one has not changed for three hours.
                             ("stalled", _) => shell.shared().update(|w| {
                                 let runs = w.runs.clone();

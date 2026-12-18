@@ -146,6 +146,11 @@ agents wait until the connection returns. The window learns it from the routing 
 seconds, without asking any outside service. While offline, running agents read **Waiting for the
 network** in place of a stall, and the usage, sign-in and connection-error notices stay quiet; when
 the connection returns, everything is read again.
+When the disk that holds the projects or the container runtime's data has less than 10 GB free,
+Overview's notice and a Needs-you item say **This Mac is low on disk space: N GB free. Agents stop
+when it fills.** Their button, **Open storage settings**, opens the Mac's storage settings. The
+window reads the free space from the file system once a minute and the warning clears itself when
+there is room again. Coop deletes, prunes or cleans nothing to make room.
 The Account limits panel lists the four accounts nearest to stopping work: an
 account that is signed out first, then the fullest limits. A signed-out account's line says
 **Signed out**, as its card on Accounts, Needs you and the sidebar do, with a **Sign in** button.
@@ -1175,6 +1180,8 @@ runs, forks, needs or commits, and only the setup task; `fresh=open` also opens 
 setup does. `stalled` makes one running agent's task show no change for three hours, so
 the Overview lists that run first with its reason.
 `offline` shows the window as it is while this Mac has no network.
+`disk=<GB>` gives this Mac that much free disk space, 4 GB when no number follows, so the
+low-disk warning shows.
 `COOP_GUI_DIFF=<file>` shows that file's diff, for example `git show` output, in place of every
 simulated one.
 `COOP_GUI_GROW` gives the simulation more than it has, for a picture of a crowded page: a comma
