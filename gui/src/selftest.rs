@@ -1681,6 +1681,39 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     check("a click on an agent under it narrows to that agent", scope(cx).run.as_deref() == Some("a41c"));
     press_drawn(cx, "rail all projects").await;
     check("All projects clears the scope", scope(cx).is_all());
+    // A long list scrolls under All projects, which stays where it was, above the list's area.
+    let listed = window.update(cx, |shell, _, _| {
+        let mut first = 0;
+        shell.shared().update(|w| {
+            first = w.projects.len();
+            for i in first..first * 8 {
+                let mut p = w.projects[i % first].clone();
+                (p.name, p.path) = (format!("{}-{i}", p.name), format!("{}-{i}", p.path));
+                w.projects.push(p);
+            }
+        });
+        first
+    });
+    let all_before = drawn_box(any, cx, "rail all projects").await;
+    let list = window.update(cx, |s, _, _| s.scroll("projects").handle).unwrap_or_default();
+    send(
+        cx,
+        vec![PlatformInput::Scroll(gpui::ScrollEvent {
+            position: list.bounds().center(),
+            delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-300.))),
+            modifiers: Modifiers::default(),
+            touch_phase: gpui::TouchPhase::Moved,
+            source: Default::default(),
+        })],
+    );
+    send(cx, Vec::new());
+    let all_after = drawn_box(any, cx, "rail all projects").await;
+    check(
+        "the project list scrolls under All projects, which stays in place above it",
+        list.offset().y < px(0.) && all_before.is_some() && all_after == all_before && all_before.is_some_and(|b| b.bottom() <= list.bounds().top()),
+    );
+    list.set_offset(point(px(0.), px(0.)));
+    let _ = window.update(cx, |shell, _, _| shell.shared().update(|w| w.projects.truncate(listed.unwrap_or(usize::MAX))));
     press_drawn(cx, "rail Tasks").await;
     check("a click on Tasks in the rail opens the Tasks page", state(cx).0 == Page::Tasks);
     snap(cx, "task-card");

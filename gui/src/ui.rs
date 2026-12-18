@@ -13776,21 +13776,20 @@ impl Shell {
                 .map(|d| selected_row(d, on))
                 .when(!on, |d| d.hover(|s| s.bg(theme::wash_hover())))
         };
-        let mut tree: Vec<gpui::AnyElement> = Vec::new();
+        // All projects stays above the list that scrolls, so it is always one click away. Stepping
+        // onto it shows the list's top.
         let all = self.scope.is_all() && !elsewhere;
-        self.step_row(ListStep::Scope(None, None), "projects", tree.len());
-        tree.push(
-            crate::controls::probe(interactive(row(all).id("scope-all")), || "rail all projects")
-                .h(px(30.))
-                .on_click(cx.listener(|this, _, _, cx| this.set_scope(None, None, cx)))
-                .child(rail_glyph(icon("layers", theme::ICON_LG, if all { theme::text() } else { theme::muted() })))
-                .child(div().flex_1().min_w_0().text_color(if all { theme::text() } else { theme::body() }).clipped("All projects"))
-                .when(!w.runs.is_empty(), |d| {
-                    d.child(num(format!("{} running", w.runs.len())).text_size(px(theme::TEXT_SM)).text_color(theme::muted()))
-                })
-                .child(rail_slot())
-                .into_any_element(),
-        );
+        self.step_row(ListStep::Scope(None, None), "projects", 0);
+        let all_row = crate::controls::probe(interactive(row(all).id("scope-all")), || "rail all projects")
+            .h(px(30.))
+            .on_click(cx.listener(|this, _, _, cx| this.set_scope(None, None, cx)))
+            .child(rail_glyph(icon("layers", theme::ICON_LG, if all { theme::text() } else { theme::muted() })))
+            .child(div().flex_1().min_w_0().text_color(if all { theme::text() } else { theme::body() }).clipped("All projects"))
+            .when(!w.runs.is_empty(), |d| {
+                d.child(num(format!("{} running", w.runs.len())).text_size(px(theme::TEXT_SM)).text_color(theme::muted()))
+            })
+            .child(rail_slot());
+        let mut tree: Vec<gpui::AnyElement> = Vec::new();
         // A git worktree is listed under the repository it belongs to, when that is listed too.
         let mut order: Vec<(usize, Option<usize>)> = Vec::new();
         let (main_of, under) = worktree_tree(&w.projects);
@@ -14050,57 +14049,65 @@ impl Shell {
             )
             .child(
                 div()
-                    .id("projects")
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
                     // A folder dropped here from the Finder becomes a project.
                     .drag_over::<gpui::ExternalPaths>(|s, _, _, _| s.bg(theme::wash_drop()))
                     .on_drop(cx.listener(|this, dropped: &gpui::ExternalPaths, _, cx| this.add_projects(dropped.paths().to_vec(), cx)))
                     .on_drop(cx.listener(|this, d: &DragProject, _, cx| this.move_project(&d.name, None, cx)))
-                    .px(px(theme::SPACE_8))
-                    .flex()
-                    .flex_col()
-                    .children(tree)
-                    .when(w.projects.is_empty(), |d| {
-                        // Until coop has answered, or while a folder just added is being read.
-                        if !w.listed || self.opened_project {
-                            return d.child(
-                                div()
-                                    .px(px(theme::SPACE_12))
-                                    .py(px(theme::SPACE_8))
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(theme::SPACE_8))
-                                    .text_color(theme::muted())
-                                    .text_size(px(theme::TEXT_BASE))
-                                    .child(crate::charts::pulse(theme::muted(), 0.0).size(px(12.)))
-                                    .child("Reading projects…"),
-                            );
-                        }
-                        d.child(
-                            action("rail-add-project")
-                                .mt(px(theme::SPACE_4))
-                                .px(px(theme::SPACE_12))
-                                .py(px(theme::SPACE_16))
-                                .flex()
-                                .flex_col()
-                                .items_center()
-                                .gap(px(theme::SPACE_4))
-                                .rounded(px(theme::RADIUS_10))
-                                .border_1()
-                                .border_dashed()
-                                .border_color(theme::border_outline())
-                                .text_align(gpui::TextAlign::Center)
-                                .hover(|s| s.bg(theme::wash_hover()).border_color(theme::border_hover()))
-                                .on_click(cx.listener(|this, _, _, cx| this.choose_project(cx)))
-                                .child(icon("folder", theme::ICON_LG, theme::muted()))
-                                .child(div().text_size(px(theme::TEXT_BASE)).font_weight(FontWeight::MEDIUM).text_color(theme::text())
-                                    .child("Add a project"))
-                                .child(div().text_size(px(theme::TEXT_XS)).text_color(theme::muted()).child("Choose a folder, or drop one here")),
-                        )
-                    })
-                    .scrolled(&self.scroll("projects")),
+                    .child(div().flex_none().px(px(theme::SPACE_8)).child(all_row))
+                    .child(
+                        div()
+                            .id("projects")
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .px(px(theme::SPACE_8))
+                            .flex()
+                            .flex_col()
+                            .children(tree)
+                            .when(w.projects.is_empty(), |d| {
+                                // Until coop has answered, or while a folder just added is being read.
+                                if !w.listed || self.opened_project {
+                                    return d.child(
+                                        div()
+                                            .px(px(theme::SPACE_12))
+                                            .py(px(theme::SPACE_8))
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(theme::SPACE_8))
+                                            .text_color(theme::muted())
+                                            .text_size(px(theme::TEXT_BASE))
+                                            .child(crate::charts::pulse(theme::muted(), 0.0).size(px(12.)))
+                                            .child("Reading projects…"),
+                                    );
+                                }
+                                d.child(
+                                    action("rail-add-project")
+                                        .mt(px(theme::SPACE_4))
+                                        .px(px(theme::SPACE_12))
+                                        .py(px(theme::SPACE_16))
+                                        .flex()
+                                        .flex_col()
+                                        .items_center()
+                                        .gap(px(theme::SPACE_4))
+                                        .rounded(px(theme::RADIUS_10))
+                                        .border_1()
+                                        .border_dashed()
+                                        .border_color(theme::border_outline())
+                                        .text_align(gpui::TextAlign::Center)
+                                        .hover(|s| s.bg(theme::wash_hover()).border_color(theme::border_hover()))
+                                        .on_click(cx.listener(|this, _, _, cx| this.choose_project(cx)))
+                                        .child(icon("folder", theme::ICON_LG, theme::muted()))
+                                        .child(div().text_size(px(theme::TEXT_BASE)).font_weight(FontWeight::MEDIUM).text_color(theme::text())
+                                            .child("Add a project"))
+                                        .child(div().text_size(px(theme::TEXT_XS)).text_color(theme::muted()).child("Choose a folder, or drop one here")),
+                                )
+                            })
+                            .scrolled(&self.scroll("projects")),
+                    ),
             )
             // The sample project was opened from the welcome page: this is the way back, under
             // the sample's projects and in the color that marks everything simulated.

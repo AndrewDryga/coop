@@ -98,7 +98,7 @@ button that opened it.
 
 The rail lists every project and, under each one, the agents running in it. Click a project or an
 agent to narrow every page except Accounts to it. "All projects", or the × beside the name in the
-header, widens it again. On the Network page a click on a box in the diagram narrows to that box.
+header, widens it again. "All projects" stays above the list as the list scrolls. On the Network page a click on a box in the diagram narrows to that box.
 A project lists up to six agents. Past that it lists five, the open one, the ones that wait for you
 and the loops and forks first, and a **+N more** row lists the rest in place until **Show fewer**.
 The bar at the foot of the window has a tab for each command and agent conversation. Tabs that do
