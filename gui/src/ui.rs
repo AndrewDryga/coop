@@ -14551,7 +14551,7 @@ impl Render for Shell {
                     .attach(at, gpui::Anchor::BottomLeft)
                     .offset(point(px(0.), px(theme::SPACE_4)))
                     .snap_to_window()
-                    .child(placed(card, "focused why"));
+                    .child(probe(card, || "focused why"));
                 d.child(gpui::deferred(card).with_priority(11))
             })
             .when_some(self.toast.clone(), |d, toast| {
