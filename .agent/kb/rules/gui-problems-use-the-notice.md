@@ -2,9 +2,9 @@
 name: gui-problems-use-the-notice
 description: in the desktop app a caution or an error is shown with the notice component, never as a bare sentence placed between other elements
 scope: architecture
-sources: [gui/src/ui.rs, gui/src/ui/settings.rs, gui/src/views/setup.rs, gui/src/views/network.rs, gui/src/views/tasks.rs, gui/src/views/overview.rs, gui/src/views/accounts.rs, gui/src/views/review.rs]
+sources: [gui/src/ui.rs, gui/src/ui/settings.rs, gui/src/views/setup.rs, gui/src/views/network.rs, gui/src/views/tasks.rs, gui/src/views/overview.rs, gui/src/views/accounts.rs, gui/src/views/review.rs, gui/src/views/checkout/history.rs]
 check: none
-updated: 2026-12-16
+updated: 2026-12-18
 ---
 
 # Show a problem in the desktop app with the notice, not a loose sentence
@@ -40,6 +40,15 @@ needs an install action. A stopped service needs a start action. Check the
 selection before saving it and explain when a restart takes effect.
 
 ## Changelog
+- 2026-12-18 — Design-review sweep. Removed Review's second notice (`note`/`callout`); its
+  asked-for-changes states use the new `Tone::Info`. Moved onto the notice: an unreadable fork,
+  the drift line, out-of-date checks (with Run checks), a worktree's push failure (with View
+  log), the stuck-claim box (button renamed Free this task), the conversation's checkout note,
+  the Network map's approval line, a record of another host, an unreadable record, a rule
+  coop cannot add, and a discarded file that cannot be read. A blocked Restore is a disabled
+  button with the reason on hover. Setup lines keep their shape with two marks: a yellow
+  triangle waits for a press, a red x-circle failed. Text links in a starting conversation
+  became buttons; loading lines became `scramble()`.
 - 2026-12-16 — Checked the uncommitted fork warning in Summary, Checks and the demo.
   Replaced the explanation about counts with how to include edits in the merge. Removed
   the link that took people to another copy of the warning.

@@ -86,7 +86,10 @@ enum Mark {
     Done,
     Todo,
     Busy,
+    /// Waits for one press, as a warning `notice` does.
     Problem,
+    /// Something broke, as a failed `notice` does.
+    Failed,
 }
 
 fn mark(m: Mark) -> AnyElement {
@@ -94,6 +97,7 @@ fn mark(m: Mark) -> AnyElement {
         Mark::Done => icon("check-circle", 18., theme::success()).into_any_element(),
         Mark::Todo => icon("ring", 18., theme::white(0.32)).into_any_element(),
         Mark::Problem => icon("alert", 18., theme::warning()).into_any_element(),
+        Mark::Failed => icon("x-circle", 18., theme::danger()).into_any_element(),
         // A ring that breathes: the app's clock draws it, as it draws every pulse.
         Mark::Busy => {
             let phase = if crate::charts::still() { 0.64 } else { ((now() * 2.4).sin() as f32 + 1.0) / 2.0 };
@@ -109,6 +113,7 @@ fn most_urgent(marks: impl Iterator<Item = Mark>) -> Mark {
         Mark::Todo => 1,
         Mark::Busy => 2,
         Mark::Problem => 3,
+        Mark::Failed => 4,
     };
     marks.max_by_key(urgency).unwrap_or(Mark::Todo)
 }
@@ -181,7 +186,7 @@ fn list_line(title: &'static str, parts: Vec<Part>) -> Div {
                                     div()
                                         .text_size(px(12.5))
                                         .line_height(px(18.))
-                                        .text_color(if p.mark == Mark::Problem { theme::body() } else { theme::muted() })
+                                        .text_color(if matches!(p.mark, Mark::Problem | Mark::Failed) { theme::body() } else { theme::muted() })
                                         .child(detail),
                                 )
                             })
@@ -353,7 +358,7 @@ fn runtime_row(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Part {
         return match &s.check_error {
             // The page asks again every few seconds, so this line clears itself.
             Some(why) => part(
-                Mark::Problem,
+                Mark::Failed,
                 format!("Coop could not check this Mac. {why}"),
                 vec![
                     button("setup-runtime-recheck", "Check again", false)
@@ -478,7 +483,7 @@ fn account_row(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Part {
 fn files_row(s: &Setup, cx: &mut Context<Shell>) -> Part {
     if let Some(why) = &s.plan_error {
         return part(
-            Mark::Problem,
+            Mark::Failed,
             format!("Coop could not read this project. {why}"),
             vec![
                 button("setup-replan", "Try again", false).on_click(cx.listener(|this, _, _, cx| this.setup_replan(cx))).into_any_element(),
@@ -640,7 +645,7 @@ fn commit_row(s: &Setup, cx: &mut Context<Shell>) -> Option<Part> {
             let again = button("setup-commit-replan", "Check again", false)
                 .tooltip(tip("Reads the project and its last commit again."))
                 .on_click(cx.listener(|this, _, _, cx| this.setup_replan(cx)));
-            part(Mark::Problem, format!("Coop could not check the setup commit. {why}"), vec![again.into_any_element()])
+            part(Mark::Failed, format!("Coop could not check the setup commit. {why}"), vec![again.into_any_element()])
         });
     }
     let n = plan.uncommitted.len();
@@ -662,7 +667,7 @@ fn commit_row(s: &Setup, cx: &mut Context<Shell>) -> Option<Part> {
             .on_click(cx.listener(|this, _, _, cx| this.setup_commit_files(cx)))
             .into_any_element(),
     };
-    let mark = if s.commit_error.is_some() { Mark::Problem } else { Mark::Todo };
+    let mark = if s.commit_error.is_some() { Mark::Failed } else { Mark::Todo };
     Some(part(mark, lines.join("\n"), vec![commit]))
 }
 
@@ -837,7 +842,7 @@ fn tool_check_part(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Option<Part
             .into_any_element(),
     };
     if let Some(why) = &s.tools_error {
-        return Some(part(Mark::Problem, format!("Built, but the tools were not checked. {why}"), vec![press]));
+        return Some(part(Mark::Failed, format!("Built, but the tools were not checked. {why}"), vec![press]));
     }
     let Some(check) = check else {
         // The page starts the check by itself as soon as the sandbox is ready.
@@ -873,7 +878,7 @@ fn tool_check_part(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Option<Part
         };
         actions.insert(0, fix);
     }
-    let mark = if check.ok { Mark::Done } else { Mark::Problem };
+    let mark = if check.ok { Mark::Done } else { Mark::Failed };
     Some(part(mark, std::iter::once(head).chain(lines).collect::<Vec<_>>().join("\n"), actions))
 }
 
@@ -938,7 +943,7 @@ fn fix_part(shell: &Shell, s: &Setup, w: &World, fix: &ToolFix, check: Option<&s
                 );
             }
             actions.push(close("Close", cx));
-            part(Mark::Problem, if why.is_empty() { format!("{title}.") } else { format!("{title}. {why}") }, actions)
+            part(Mark::Failed, if why.is_empty() { format!("{title}.") } else { format!("{title}. {why}") }, actions)
         }
         FixStage::Review => {
             let missing = |c: &setup::ToolCheck| c.fixable().iter().map(|t| format!("{}: missing", t.name)).collect();
@@ -1016,7 +1021,7 @@ fn image_part(shell: &Shell, s: &Setup, cx: &mut Context<Shell>) -> Option<Part>
     }
     if s.base_failed {
         return Some(part(
-            Mark::Problem,
+            Mark::Failed,
             "The base image was not built: the build stopped before it finished. Its output says why. A sign-in or the first task builds it too.",
             vec![
                 output(),
@@ -1109,7 +1114,7 @@ fn sandbox_part(shell: &Shell, s: &Setup, w: &World, cx: &mut Context<Shell>) ->
         None => button("setup-prepare", label, false).on_click(cx.listener(|this, _, _, cx| this.setup_prepare(cx))).into_any_element(),
         Some(why) => idle_button("setup-prepare", label, why).into_any_element(),
     };
-    part(if s.prepare_failed && !stopped { Mark::Problem } else { Mark::Todo }, detail, vec![press])
+    part(if s.prepare_failed && !stopped { Mark::Failed } else { Mark::Todo }, detail, vec![press])
 }
 
 /// The files setup writes: what to choose, the list, and the open file's content.
@@ -1607,6 +1612,8 @@ mod tests {
     fn a_line_shows_its_most_urgent_part() {
         let most = |marks: &[Mark]| most_urgent(marks.iter().copied());
         assert!(most(&[Mark::Done, Mark::Problem, Mark::Busy]) == Mark::Problem);
+        // A failure outranks a line that only waits for a press, so it is not hidden behind one.
+        assert!(most(&[Mark::Problem, Mark::Failed, Mark::Todo]) == Mark::Failed);
         assert!(most(&[Mark::Done, Mark::Todo]) == Mark::Todo);
         assert!(most(&[Mark::Todo, Mark::Busy]) == Mark::Busy);
         assert!(most(&[Mark::Done]) == Mark::Done);

@@ -359,13 +359,13 @@ fn row(shell: &Shell, mut i: usize, cx: &mut Context<Shell>) -> AnyElement {
                 .on_click(cx.listener(move |shell, _, _, cx| shell.expand_discard(i, inspect.clone(), cx))),
         );
     if let Some(text) = reason {
-        row = row.child(div().min_w_0().text_size(px(12.)).text_color(theme::muted()).clipped(text));
         if let Target::Saved(u) = target {
             row = row.child(
                 icon_button(("show-discard", i), "folder", "Show backup in Finder")
                     .on_click(cx.listener(move |_, _, _, cx| cx.reveal_path(u.backup()))),
             );
         }
+        row = row.child(idle_button(("restore", i), "Restore", text));
     } else if r.loading || shell.op_running() || shell.pulling.contains(&r.project) {
         row = row.child(idle_button(("restore", i), "Restore", "Wait for Git to finish."));
     } else {
@@ -397,8 +397,11 @@ fn detail(open: &Expanded, i: usize, cx: &mut Context<Shell>) -> AnyElement {
             .into_any_element();
     }
     let note = match open.preview.as_ref().and_then(|p| p.result.as_ref()) {
-        None => "Reading saved changes…",
-        Some(Err(reason)) => reason,
+        None => return div().w_full().px(px(36.)).py(px(10.)).text_size(px(12.)).child(scramble(24, i)).into_any_element(),
+        Some(Err(reason)) => {
+            let failed = notice(Tone::Fail, "Coop could not read this file", reason.clone());
+            return div().w_full().px(px(36.)).py(px(10.)).flex().flex_col().child(failed).into_any_element();
+        }
         Some(Ok(diff)) if diff.rows.is_empty() => "No text changes",
         Some(Ok(diff)) => {
             let line = review::CheckoutLine { staged: false, can_comment: false, tools: None };

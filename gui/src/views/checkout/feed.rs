@@ -681,7 +681,7 @@ fn line(
         // scrolling back into the middle of thousands of placeholder rows.
         let hint = local == 1 || row == first.saturating_add(1) && local > 2;
         shell.load_preview(i, cx);
-        return div().h(px(ROW)).px(px(14.)).text_color(theme::muted()).when(hint, |d| d.child("Reading changes…")).into_any_element();
+        return div().h(px(ROW)).px(px(14.)).text_color(theme::muted()).flex().items_center().when(hint, |d| d.child(scramble(18, i))).into_any_element();
     };
     let n = local - 1;
     if n >= preview.diff.rows.len() {

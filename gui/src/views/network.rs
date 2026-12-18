@@ -983,8 +983,8 @@ pub fn render(shell: &mut Shell, w: &World, window: &mut Window, cx: &mut Contex
     let policy = shell.scope.project.as_ref().and_then(|name| w.project(name)).and_then(|p| p.policy.as_ref());
     let note = match policy {
         Some(p) if p.pending.is_some() => None,
-        Some(p) if !p.services_need_rules && !p.attention.is_empty() => Some((&p.attention, theme::warning())),
-        _ if live == 0 && !sources.is_empty() && !w.net.note.is_empty() => Some((&w.net.note, theme::muted())),
+        Some(p) if !p.services_need_rules && !p.attention.is_empty() => Some((&p.attention, true)),
+        _ if live == 0 && !sources.is_empty() && !w.net.note.is_empty() => Some((&w.net.note, false)),
         _ => None,
     };
     let key = |mark: Div, text: &'static str| div().flex().items_center().gap(px(6.)).child(mark).child(text);
@@ -1015,10 +1015,14 @@ pub fn render(shell: &mut Shell, w: &World, window: &mut Window, cx: &mut Contex
                 .flex()
                 .items_center()
                 .gap(px(12.))
-                .when_some(note, |d, (text, color)| {
-                    d.child(div().min_w_0().text_size(px(12.5)).text_color(color).clipped(text.clone()))
+                .when_some(note.filter(|(_, warn)| !warn), |d, (text, _)| {
+                    d.child(div().min_w_0().text_size(px(12.5)).text_color(theme::muted()).clipped(text.clone()))
                 }),
         ))
+        .when_some(note.filter(|(_, warn)| *warn), |d, (text, _)| {
+            let detail = text.trim_start_matches("New runs need your approval.").trim().to_string();
+            d.child(div().px(px(16.)).pb(px(8.)).flex().flex_col().child(notice(Tone::Warn, "New runs wait for your approval", detail)))
+        })
         // Full width in the narrow layout would stretch the paths across empty space: the map
         // keeps the width it has beside Connections, centered.
         .child(div().px(px(4.)).pb(px(8.)).flex().justify_center().child(div().w_full().when(narrow, |d| d.max_w(px(720.))).child(map)))
@@ -1591,7 +1595,7 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
         // No rule coop can add: the person edits the project's file, or turns the services off.
         (_, None, None) if !review.by_hand.is_empty() => {
             let project = name.clone();
-            foot.children(review.by_hand.iter().map(|l| said(l.clone(), theme::body()))).child(
+            foot.child(notice(Tone::Warn, "Coop cannot add a rule for this", review.by_hand.join(" "))).child(
                 div()
                     .flex()
                     .items_center()
@@ -1836,9 +1840,11 @@ pub fn blocked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
     match info.as_deref() {
         None => body = body.child(div().mt(px(18.)).child(scramble_rows(3, 70, 28.))),
         Some(b) if !b.host.is_empty() && !b.host.eq_ignore_ascii_case(&host) => {
-            body = body.child(said("The record belongs to another host. Reopen this request.".into(), theme::warning()));
+            body = body.child(div().mt(px(18.)).flex().flex_col().child(notice(Tone::Warn, "This record belongs to another host", "Reopen this request.")));
         }
-        Some(b) if !b.failed.is_empty() => body = body.child(div().mt(px(18.)).child(said(b.failed.clone(), theme::body()))),
+        Some(b) if !b.failed.is_empty() => {
+            body = body.child(div().mt(px(18.)).flex().flex_col().child(notice(Tone::Fail, "Coop could not read the record", b.failed.clone())))
+        }
         Some(b) => {
             // What was asked, and from which checkout: the rule and its approval belong to that one.
             let fact = |key: &'static str, value: String, mono: bool| {
@@ -2246,8 +2252,7 @@ pub fn record_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option
                                         .border_t_1()
                                         .border_color(theme::rule())
                                         .text_size(px(12.))
-                                        .text_color(theme::muted())
-                                        .child(format!("Loading {} older connections…", fmt_count((total - events.len()) as u64)))
+                                        .child(scramble(32, total))
                                 });
                                 panel()
                                     .bg(theme::bg())
