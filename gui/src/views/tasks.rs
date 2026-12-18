@@ -3471,7 +3471,7 @@ fn project_picker(shell: &Shell, projects: &[&Project], chosen: &str, cx: &mut C
         .top(relative(1.))
         .left_0()
         .below_gap(theme::SPACE_6)
-        .child(crate::controls::placed(search_field("menu-filter-clear", &shell.menu_filter, cx).mb(px(theme::SPACE_4)), "project menu filter"))
+        .child(crate::controls::probe(search_field("menu-filter-clear", &shell.menu_filter, cx).mb(px(theme::SPACE_4)), || "project menu filter"))
         .when(found.is_empty(), |d| d.child(menu_head("No project matches")))
         .child(menu_rows("create-project-rows").children(found.into_iter().map(|i| {
             let (name, dir) = (projects[i].name.clone(), projects[i].path.clone());

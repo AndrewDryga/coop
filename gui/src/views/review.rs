@@ -3496,7 +3496,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                     if let Some(why) = hold.clone() {
                         why
                     } else if incoming.is_some_and(|pr| pr.diverged) {
-                        "Open the pull request to compare the branches. Coop will keep your local commits.".to_string()
+                        "Open the pull request to compare the branches. Coop keeps your local commits.".to_string()
                     } else if pulling || incoming.is_some() {
                         "Get the latest from the pull request first.".to_string()
                     } else if verifying {
@@ -3555,12 +3555,12 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                     .map(|d| {
                         let label = if destination.is_some() { "Merge on this Mac…" } else { "Merge…" };
                         match merge_why {
-                            Some(why) => d.child(placed(disabled_menu_row("merge-anyway", label, why), "fork menu merge")),
-                            None if merge => d.child(placed(
+                            Some(why) => d.child(crate::controls::probe(disabled_menu_row("merge-anyway", label, why), || "fork menu merge")),
+                            None if merge => d.child(crate::controls::probe(
                                 menu_row("merge-anyway", None, label.into(), None, false)
                                     .tooltip(tip("Asks before it runs checks and merges into your local branch."))
                                     .on_click(cx.listener(|this, _, _, cx| confirm_merge(this, cx))),
-                                "fork menu merge",
+                                || "fork menu merge",
                             )),
                             None => d,
                         }
@@ -4517,7 +4517,7 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
             idle_button("branch-idle", if unsigned > 0 { "Sign" } else { "Push" }, why)
         } else if refused {
             let pull = project.name.clone();
-            crate::controls::placed(button("branch-update", "Update from the remote", !offers_push), "branch update")
+            crate::controls::probe(button("branch-update", "Update from the remote", !offers_push), || "branch update")
                 .tooltip(tip(
                     "Fetches the remote and rebases this branch onto it. An update that stops on a conflict is undone, so the checkout is left as it was. Push is in the menu beside this button.",
                 ))
@@ -4567,7 +4567,7 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
                             },
                         )),
                     };
-                    d.child(placed(row, "branch menu sign and push"))
+                    d.child(crate::controls::probe(row, || "branch menu sign and push"))
                 })
                 // After the refusal, Update from the remote is the main button and Push waits here.
                 .when(refused, |d| {
