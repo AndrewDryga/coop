@@ -1758,7 +1758,7 @@ fn card_lines(lines: u32) -> String {
 /// Whether a task's card or row names its project. Not when one project is in view, and not when
 /// it is the chosen project, which every card would repeat; a card of one of that project's
 /// worktrees keeps the worktree's name, so the person can tell them apart.
-fn names_project(w: &World, scope: &Scope, project: &str, one: bool) -> bool {
+pub(crate) fn names_project(w: &World, scope: &Scope, project: &str, one: bool) -> bool {
     !one && super::review::shown_label(w, scope, project.to_string()).is_some()
 }
 

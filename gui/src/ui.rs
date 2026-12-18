@@ -17039,6 +17039,12 @@ pub fn need_row(shell: &Shell, w: &World, ix: usize, n: &Need, wide: bool, lead:
 const NEED_TIME_W: f32 = 56.0;
 const NEED_ACT_W: f32 = 132.0;
 
+/// The project a need row's second line names: none when it is the project chosen in the sidebar,
+/// which every row would repeat; with All projects chosen, every row names its own.
+fn need_project<'a>(w: &World, scope: &Scope, n: &'a Need) -> Option<&'a str> {
+    views::tasks::names_project(w, scope, &n.project, false).then_some(n.project.as_str())
+}
+
 /// A need row, or with `head` (the group's key, whether it is open, and the unread needs it holds)
 /// the row that heads a group: a click on it opens or closes the group, its button does what the
 /// group's first need does, and a chevron after the button says which way it folds.
@@ -17062,6 +17068,7 @@ pub fn need_row_in(
     let title = if running.is_some() { "Building project box".to_owned() } else { n.title.clone() };
     let label = if running.is_some() { "Show the build" } else { n.action };
     let (glyph, color) = need_look(n.kind);
+    let project = need_project(w, &shell.scope, n);
     let route = need_route(n, running.is_some());
     let does = match &route {
         NeedRoute::Blocked => "Opens why it was blocked and how to allow it.".to_string(),
@@ -17178,7 +17185,8 @@ pub fn need_row_in(
                 .flex_col()
                 .gap(px(theme::SPACE_1))
                 .child(div().text_size(px(theme::TEXT_LG)).font_weight(FontWeight::MEDIUM).text_color(theme::text()).clipped(title))
-                .child(match diffstat(&n.detail) {
+                // With the project left out and no detail there is no second line at all.
+                .children((project.is_some() || !n.detail.is_empty()).then(|| match diffstat(&n.detail) {
                     // A fork's row: its change as colored counts and a five-square bar, then the rest.
                     // In a narrow row the line ends before the time's cell; the project keeps its name.
                     Some((added, removed, rest)) => div()
@@ -17189,8 +17197,9 @@ pub fn need_row_in(
                         .gap(px(theme::SPACE_6))
                         .text_size(px(theme::TEXT_BASE))
                         .text_color(theme::muted())
-                        .child(div().flex_none().max_w(px(NEED_PROJECT_W)).text_color(theme::body()).clipped(n.project.clone()))
-                        .child(dot_sep())
+                        .when_some(project, |d, name| {
+                            d.child(div().flex_none().max_w(px(NEED_PROJECT_W)).text_color(theme::body()).clipped(name.to_string())).child(dot_sep())
+                        })
                         .child(
                             big_num("lines-added", "+", added)
                                 .flex_none()
@@ -17223,9 +17232,12 @@ pub fn need_row_in(
                         .into_any_element(),
                     // A decision's reason may take two lines: it is what makes the question readable.
                     None if n.kind == NeedKind::Decision => {
-                        let full = SharedString::from(format!("{} · {}", n.project, n.detail));
+                        let full = SharedString::from(match project {
+                            Some(name) => format!("{name} · {}", n.detail),
+                            None => n.detail.clone(),
+                        });
                         let text = gpui::StyledText::new(full.clone()).with_highlights([(
-                            0..n.project.len(),
+                            0..project.map_or(0, str::len),
                             gpui::HighlightStyle { color: Some(theme::body()), ..Default::default() },
                         )]);
                         div()
@@ -17243,11 +17255,13 @@ pub fn need_row_in(
                         .gap(px(theme::SPACE_6))
                         .text_size(px(theme::TEXT_BASE))
                         .text_color(theme::muted())
-                        .child(div().flex_none().max_w(px(NEED_PROJECT_W)).text_color(theme::body()).clipped(n.project.clone()))
-                        .child(dot_sep())
+                        .when_some(project, |d, name| {
+                            let d = d.child(div().flex_none().max_w(px(NEED_PROJECT_W)).text_color(theme::body()).clipped(name.to_string()));
+                            if n.detail.is_empty() { d } else { d.child(dot_sep()) }
+                        })
                         .child(div().min_w_0().clipped(n.detail.clone()))
                         .into_any_element(),
-                }),
+                })),
         )
         // Beside a conversation the row is narrow: the whole row is the button there.
         .when(ix >= 100_000, |d| d.tooltip(tip(does.clone())))
@@ -17291,6 +17305,20 @@ mod need_route_tests {
             task: task.map(String::from),
             fork: fork.map(String::from),
         }
+    }
+
+    /// With one project chosen its rows leave its name out of the second line; with All projects
+    /// chosen, or for another project in view, the row names it.
+    #[test]
+    fn a_need_names_its_project_unless_that_project_is_chosen() {
+        let project = |name: &str| crate::model::Project { name: name.into(), path: format!("/src/{name}"), ..Default::default() };
+        let w = World { projects: vec![project("atlas"), project("ledger")], ..Default::default() };
+        let n = need(NeedKind::Decision, "", None, None);
+        assert_eq!(need_project(&w, &Scope::default(), &n), Some("atlas"));
+        let atlas = Scope { project: Some("atlas".into()), ..Default::default() };
+        assert_eq!(need_project(&w, &atlas, &n), None);
+        let ledger = Scope { project: Some("ledger".into()), ..Default::default() };
+        assert_eq!(need_project(&w, &ledger, &n), Some("atlas"));
     }
 
     /// A sign-in row opens the app's own sign-in tab for its account, and one with no

@@ -1219,6 +1219,7 @@ does not name it back is not read, nor is one whose object or ref store links el
   longest wait. It lists required box builds and opens approvals on **Network**. When nothing
   waits, Overview draws no Needs you panel and the Running panel takes the row.
   Only the first row's button is filled, here and in the Overview's list; the others are plain.
+  With one project chosen in the sidebar, a row's second line leaves that project's name out.
   Opening a project starts a missing Docker image rebuild in the background when
   the exact inputs are already approved. New or changed build inputs need a click
   on **Build box** because builds use ordinary networking. **Show the build** and the
