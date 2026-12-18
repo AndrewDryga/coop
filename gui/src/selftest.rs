@@ -2096,7 +2096,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     });
     send(cx, Vec::new());
     // codex@personal's card, signed out: the Sign in button inside its notice, in view unscrolled.
-    click(cx, 970.0, 793.0);
+    click(cx, 970.0, 773.0);
     snap(cx, "accounts-sign-in");
     check("Sign in on a signed-out account's card opens the app's sign-in tab", sign_in_tab(cx));
     let _ = window.update(cx, |shell, _, cx| {
