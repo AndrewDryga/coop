@@ -4469,6 +4469,17 @@ impl Project {
         }
     }
 
+    /// A dev server's box from the project's checkout, or from its fork `fork`, would be refused until
+    /// a person approves that checkout's network access: the request Needs you offers to review.
+    /// These are the requests `network_ask` marks as network access, whichever of them it lists
+    /// first; MCP servers and dependencies alone hold no box.
+    pub fn start_waits_for_access(&self, fork: Option<&str>) -> bool {
+        match fork {
+            Some(name) => self.forks.iter().any(|f| f.name == name && f.approval.is_some()),
+            None => self.policy.as_ref().is_some_and(|p| p.pending.is_some() || p.services_need_rules),
+        }
+    }
+
     /// What waits when only the MCP servers or dependencies do: a headline and what it holds up.
     pub fn unapproved_words(&self) -> Option<(String, String)> {
         let (uses, mcp) = (self.unapproved.iter().any(|n| n == "uses"), self.unapproved.iter().any(|n| n == "mcp"));
@@ -6154,5 +6165,24 @@ mod network_ask_tests {
         assert!(p.waits_on_network());
         p.policy = Some(Policy { pending: Some(Pending::default()), ..Default::default() });
         assert!(p.network_ask().is_some_and(|(_, network)| network) && p.waits_on_network());
+    }
+    /// Start preview offers the access review first exactly when the checkout's own network
+    /// access waits: the project's request or services with no rules, or the fork's own request.
+    #[test]
+    fn a_preview_waits_only_for_its_own_checkout_s_network_access() {
+        let mut p = Project::default();
+        assert!(!p.start_waits_for_access(None), "nothing read yet: start");
+        p.policy = Some(Policy::default());
+        assert!(!p.start_waits_for_access(None), "approved: start");
+        p.unapproved = vec!["mcp".into(), "uses".into()];
+        assert!(!p.start_waits_for_access(None), "MCP servers and dependencies hold no box");
+        p.policy = Some(Policy { services_need_rules: true, ..Default::default() });
+        assert!(p.start_waits_for_access(None), "behind an MCP row, services with no rules still hold the box");
+        p.policy = Some(Policy { pending: Some(Pending::default()), ..Default::default() });
+        assert!(p.start_waits_for_access(None), "unapproved project");
+        p.forks = vec![Fork { name: "calendar".into(), ..Default::default() }, Fork { name: "quota".into(), approval: Some(Box::default()), ..Default::default() }];
+        assert!(!p.start_waits_for_access(Some("calendar")), "a fork answers for itself, not for its project");
+        assert!(p.start_waits_for_access(Some("quota")));
+        assert!(!p.start_waits_for_access(Some("gone")));
     }
 }

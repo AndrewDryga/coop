@@ -49,6 +49,9 @@ struct State {
     /// What coop said after the start, and whether the services started.
     after: Vec<String>,
     done: Option<bool>,
+    /// The dev server's box would be refused: the project's or fork's network access waits for
+    /// approval. The panel offers that access review instead of a start.
+    needs_access: bool,
 }
 
 /// coop up's questions at a terminal, in its words.
@@ -60,6 +63,12 @@ const REFUSED: &str = "Services were not started";
 /// carries the dev server's output, which the project controls, so no line of it is shown here.
 pub const NOT_STARTED: &str = "Not started";
 pub const REFUSED_DETAIL: &str = "What would start changed after you answered, so coop refused it. Review it again. coop's own words are in the console.";
+/// The heading of coop's refusal of `coop up --serve --watch --json` while the network rules wait
+/// for approval (`prepareServe` in internal/cli/up_serve.go). Its next lines name a terminal command,
+/// so the panel says it in the app's words (`ACCESS_TITLE`, `ACCESS_DETAIL`) and keeps none of them.
+const ACCESS_REFUSED: &str = "The network rules are waiting for approval";
+pub const ACCESS_TITLE: &str = "Network access is not approved";
+pub const ACCESS_DETAIL: &str = "The dev server's box starts only after its network access is approved. Review the access, then start again.";
 pub const READING: &str = "Reading what the services need…";
 const STARTING: &str = "Starting services…";
 /// The title of the start's output in the panel.
@@ -124,6 +133,10 @@ impl Session {
                 }
                 Ok((false, stdout, stderr)) => {
                     let lines = failure(&stdout, &stderr);
+                    if lines.first().map(String::as_str) == Some(ACCESS_REFUSED) {
+                        shared.refuse_for_access();
+                        return;
+                    }
                     Err(if lines.is_empty() { vec!["coop could not review the services.".into()] } else { lines })
                 }
                 Err(err) => Err(vec![format!("Could not run coop: {err}")]),
@@ -141,6 +154,29 @@ impl Session {
             shared.start_when_answered();
         });
         session
+    }
+
+    /// A dev server whose box would be refused because its network access waits for approval: no
+    /// review is read, and the panel offers the access review. `dir` is the project's or fork's folder.
+    pub fn needs_access(project: &str, fork: Option<&str>, dir: &str, serve: Option<bool>) -> Arc<Session> {
+        let session = Session { fork: fork.map(String::from), ..Session::new(project, dir, PathBuf::new(), true, serve) };
+        session.refuse_for_access();
+        Arc::new(session)
+    }
+
+    /// The start was refused, or would be, until the network access is approved.
+    pub fn refuse_for_access(&self) {
+        let mut state = self.lock();
+        state.needs_access = true;
+        state.ready = None;
+        state.failed = None;
+        state.after = vec![ACCESS_TITLE.into(), ACCESS_DETAIL.into()];
+        state.done = Some(false);
+    }
+
+    /// The panel offers the network access review, not a start.
+    pub fn waits_for_access(&self) -> bool {
+        self.lock().needs_access
     }
 
     /// A session that runs no command, on a review the simulated data made.
@@ -319,6 +355,9 @@ impl Session {
     pub fn review(&self) -> Review {
         let state = self.lock();
         let mut review = Review { done: state.done, after: state.after.clone(), yes: "Yes", asks: true, ..Default::default() };
+        if state.needs_access {
+            return review;
+        }
         if let Some(why) = &state.failed {
             review.after = why.clone();
             return review;
@@ -1114,6 +1153,52 @@ exec {} \"$@\"\n", fork.join("where").display(), program.display());
         assert_eq!(session.take_start(), None, "a refusal never starts again by itself");
         session.answer(true);
         assert_eq!(session.take_start(), None);
+    }
+
+    /// coop's refusal of `coop up --serve --watch --json` while the network rules wait (check B2 of
+    /// the 2026-12-18 live run: exit 1, nothing on stdout): the access review is offered in the
+    /// app's words, not a parse failure and not coop's terminal command.
+    #[test]
+    fn the_watch_form_s_access_refusal_offers_the_access_review() {
+        let dir = scratch("watch-access");
+        // A stand-in coop that refuses as coop did: stderr only, exit 1.
+        let refusing = |name: &str, stderr: &str| {
+            let program = dir.join(name);
+            std::fs::write(&program, format!("#!/bin/sh\ncat >&2 <<'SAID'\n{stderr}SAID\nexit 1\n")).unwrap();
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+            program
+        };
+        let said = "✗ The network rules are waiting for approval\n\n      Network rules are not approved yet.\n\n  Run coop approve, then run coop up --serve --watch again.\n";
+        let session = Session::start_with("p", dir.to_str().unwrap(), refusing("coop", said), true, Some(true));
+        let review = wait(&session, |r| r.done.is_some());
+        assert!(session.waits_for_access());
+        assert_eq!(review.done, Some(false));
+        assert_eq!(review.after, [ACCESS_TITLE, ACCESS_DETAIL]);
+        assert!(review.parts.is_empty() && review.question.is_none());
+        assert_eq!(session.take_start(), None);
+        // Any other refusal of the review keeps its reason and offers no access review.
+        let other = refusing("coop-other", "✗ No serve.command in .agent/project.yaml\n");
+        let other = Session::start_with("p", dir.to_str().unwrap(), other, true, Some(false));
+        let review = wait(&other, |r| r.done.is_some());
+        assert!(!other.waits_for_access());
+        assert_eq!(review.after, ["No serve.command in .agent/project.yaml"]);
+    }
+
+    /// The window knew the access waits, so no review is read and nothing can start.
+    #[test]
+    fn a_preview_whose_access_waits_reads_no_review_and_starts_nothing() {
+        let session = Session::needs_access("p", Some("calendar"), "/fork", Some(false));
+        let review = session.review();
+        assert!(session.waits_for_access());
+        assert_eq!((review.done, review.working), (Some(false), None));
+        assert_eq!(review.after, [ACCESS_TITLE, ACCESS_DETAIL]);
+        assert_eq!((session.fork.as_deref(), session.dir()), (Some("calendar"), "/fork"));
+        session.answer(true);
+        assert_eq!(session.take_start(), None);
+        // An approved project's review is unchanged.
+        let approved = Session::simulated("p", json!({"serve": serve_json(false), "digest": "d1"}), Some(false));
+        assert!(!approved.waits_for_access());
     }
 
     /// A dev server shares the console with coop: it can print coop's heading and then its own

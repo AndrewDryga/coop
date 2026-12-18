@@ -1093,6 +1093,10 @@ does not name it back is not read, nor is one whose object or ref store links el
   row stops its loop with `coop fork stop <name>`. A start that failed shows a notice with its last lines and
   **View log**. A project with no `serve.command` offers **Set up preview**, which files a task for
   its agent. With All projects chosen, Overview lists each project whose preview runs, with **Open**.
+  While the checkout's network access waits for approval (the request Needs you offers to review),
+  Start preview reads no start review: its panel says the access must be approved first, and
+  **Review access** opens that access review, the fork's own for a fork. Start again after approving.
+  A start the console ran that ends refused while the access waits opens the same panel.
 - **Review** offers the same control in a fork's header, left of **Merge**: the review reads
   `coop up --serve` in the fork's folder and asks its own questions, and the console tab is named
   `Preview · <project> · fork <name>`. While the fork's preview runs, **Merge** says to stop it
@@ -1327,7 +1331,7 @@ the Overview lists that run first with its reason.
 Overview shows **While you were away**.
 `disk=<GB>` gives this Mac that much free disk space, 4 GB when no number follows, so the
 low-disk warning shows.
-`preview=<project>[:<fork>]` presses Start preview on the page shown, its review beside it;
+`preview=<project>[:<fork>]` presses Start preview on the page shown, its review beside it (`preview=ledger` and `preview=orbit-web:calendar` wait for network access, so they show Review access);
 `preview-starting=…` stages an approved start before its box serves, `preview-running=…` gives the
 preview's box two addresses, and `preview-failed=…` a start that failed. The simulated atlas-api has a dev server.
 `merge` asks the Review page's merge, before its second press. `agent=preview` has the agent offer a

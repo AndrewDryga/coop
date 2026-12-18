@@ -1799,7 +1799,9 @@ pub fn services_panel(shell: &Shell, cx: &mut Context<Shell>) -> Option<Div> {
     let session = shell.start_review.as_ref()?;
     let name = session.project.clone();
     let review = session.review();
+    let access = session.waits_for_access();
     let (label, color) = match review.done {
+        _ if access => ("Needs approval", theme::attention()),
         Some(true) => ("Started", theme::success()),
         Some(false) => ("Not started", theme::danger()),
         None if review.question.is_some() || review.needs_terminal.is_some() => ("Needs approval", theme::attention()),
@@ -1819,6 +1821,14 @@ pub fn services_panel(shell: &Shell, cx: &mut Context<Shell>) -> Option<Div> {
     let foot =
         div().flex_none().min_h(px(60.)).px(px(theme::SPACE_20)).py(px(14.)).flex().flex_col().gap(px(theme::SPACE_12)).border_t_1().border_color(theme::rule());
     let foot = match (&review.question, review.done) {
+        // The box waits for its network access: the app's words, and the access review Needs you opens.
+        _ if access => foot.child(notice(Tone::Warn, crate::start::ACCESS_TITLE, crate::start::ACCESS_DETAIL)).child(
+            buttons().child(
+                ButtonSize::LARGE.button("services-access", "Review access", true)
+                    .tooltip(tip("Opens the network access review for this checkout."))
+                    .on_click(cx.listener(|this, _, _, cx| this.review_start_access(cx))),
+            ),
+        ),
         // Only a terminal can answer this review: coop's reason, and coop up in the console.
         (None, None) if let Some(why) = &review.needs_terminal => {
             let project = name.clone();

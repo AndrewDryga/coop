@@ -4723,6 +4723,13 @@ impl Shell {
         if let Some(old) = self.start_review.take() {
             old.cancel();
         }
+        // A dev server's box is refused while its network access waits for approval: offer that
+        // review instead of a start review that ends refused. Services alone start without it.
+        if serve.is_some() && self.start_waits_for_access(project, fork) {
+            self.start_review = Some(crate::start::Session::needs_access(project, fork, dir, serve));
+            self.start_page = self.page;
+            return cx.notify();
+        }
         self.start_review = Some(match (self.mode, fork) {
             (Mode::Demo, Some(fork)) => crate::start::Session::simulated_fork(project, fork, demo::serve_review_json(project), false),
             (Mode::Demo, None) if serve.is_some() => crate::start::Session::simulated(project, demo::serve_review_json(project), serve),
@@ -4777,6 +4784,24 @@ impl Shell {
         }
         let argv = vec!["coop".into(), "tasks".into(), "add".into(), task_text_arg(text)];
         self.run_quiet(dir.to_string(), argv, "Filed. It is in Todo.".into(), cx);
+    }
+
+    /// What the window last read says: the dev server's box of `project`, or of its fork, waits
+    /// for its network access to be approved.
+    fn start_waits_for_access(&self, project: &str, fork: Option<&str>) -> bool {
+        let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+        world.project(project).is_some_and(|p| p.start_waits_for_access(fork))
+    }
+
+    /// Review access on the start panel: the same access review Needs you opens, for the project or
+    /// for the fork whose preview waits. The person starts again after approving.
+    pub fn review_start_access(&mut self, cx: &mut Context<Self>) {
+        let Some(session) = self.start_review.take() else { return };
+        session.cancel();
+        match &session.fork {
+            Some(fork) => self.open_fork_approval(&session.project, fork, session.dir(), cx),
+            None => self.open_approval(&session.project, cx),
+        }
     }
 
     /// The start review is open beside this page.
@@ -4839,6 +4864,16 @@ impl Shell {
                 self.start_handed = None;
             }
             if !lines.is_empty() && self.start_review.is_none() && session.refused(&lines) {
+                self.start_review = Some(session);
+                cx.notify();
+            } else if !lines.is_empty()
+                && self.start_review.is_none()
+                && session.serve().is_some()
+                && self.start_waits_for_access(&session.project, session.fork.as_deref())
+            {
+                // The access waits now, so the box was refused for it: the window's data had not
+                // caught up when Start was pressed. Decided by that data, not by the console's lines.
+                session.refuse_for_access();
                 self.start_review = Some(session);
                 cx.notify();
             }
