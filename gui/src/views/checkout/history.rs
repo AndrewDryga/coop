@@ -142,7 +142,7 @@ pub(super) fn pane(shell: &Shell, r: &Review, history: &History, cx: &mut Contex
     let pane = div().flex_1().min_w_0().flex().flex_col().child(header);
     if count == 0 {
         return pane.child(if waiting {
-            empty_state("", "Reading discards…", "")
+            shell.loading_state("Reading discards…")
         } else {
             empty_state("clock", "No recent discards", "")
         });

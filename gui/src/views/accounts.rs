@@ -361,10 +361,7 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
 }
 
 /// What a page shows in place of accounts when there are none: a way to sign in to each agent.
-pub fn sign_in_offer(w: &World, cx: &mut Context<Shell>) -> Div {
-    if !w.usage_loaded {
-        return empty_state("accounts", "Reading accounts…", "");
-    }
+pub fn sign_in_offer(cx: &mut Context<Shell>) -> Div {
     let buttons = ["claude", "codex", "antigravity", "grok"].into_iter().enumerate().map(|(i, agent)| {
         crate::controls::action(("sign-in", i))
             .h(px(30.))

@@ -2576,7 +2576,7 @@ fn fork_output(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
                 }),
         )
         .child(if !loaded {
-            blank("Reading the fork's log…", "").into_any_element()
+            shell.loading_state("Reading the fork's log…").into_any_element()
         } else if lines.iter().all(|l| l.trim().is_empty()) {
             blank("This fork has printed nothing", "").into_any_element()
         } else {
@@ -3231,7 +3231,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
         (Tab::Activity, _, _) => fork_activity(shell, w, project, f, cx),
         (Tab::Output, _, _) => fork_output(shell, w, project, f, cx),
         (Tab::Checks, r, _) => checks_tab(shell, project, f, r.as_deref(), &into, looping, cx),
-        (_, None, _) => blank("Reading the fork…", ""),
+        (_, None, _) => shell.loading_state("Reading the fork…"),
         (_, Some(r), _) if !r.failed.is_empty() => fork_unread(project, f, &r.failed, cx),
         (Tab::Commits, Some(r), _) => fork_commits(shell, project, f, r, cx),
         (Tab::Files, Some(r), _) => well().child(review_bar(shell, w, cx)).child(diff_list(
@@ -3496,7 +3496,7 @@ fn fork_commits(shell: &Shell, project: &Project, fork: &Fork, r: &ForkReview, c
         .when_some(shell.actions.commit(project, &c.sha), |d, summary| d.child(actions::badge(shell, "fork-commit-actions", summary, false, cx)))
         .child(wrap_button(shell, cx));
     let pane = well().child(head);
-    let Some((body, diff)) = &c.loaded else { return pane.child(blank("Reading commit…", "")) };
+    let Some((body, diff)) = &c.loaded else { return pane.child(shell.loading_state("Reading commit…")) };
     let pane = pane.when(!body.is_empty(), |d| {
         d.child(
             div()
@@ -3945,7 +3945,7 @@ fn commit_detail(shell: &Shell, w: &World, project: &str, sha: &str, cx: &mut Co
     });
     let totals = shell.diff.as_ref().map(|d| (d.files, d.added, d.removed)).or_else(|| shipped.map(|c| (c.files, c.added, c.removed)));
     let body = match &shell.diff {
-        None => blank("Reading the diff…", ""),
+        None => shell.loading_state("Reading the diff…"),
         Some(diff) => diff_list(shell, diff.rows.clone(), project, Some(live::editor_name()), cx),
     };
     div()
@@ -4281,7 +4281,7 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
     let projects: Vec<&Project> = w.projects.iter().filter(|p| shell.scope.has_project(&p.name)).collect();
     if !has_list(w, &shell.scope) {
         if projects.iter().any(|p| p.history_unread) {
-            return blank("Reading the history…", "").into_any_element();
+            return shell.loading_state("Reading the history…").into_any_element();
         }
         return blank("Nothing to land here yet", "")
             .flex_col()

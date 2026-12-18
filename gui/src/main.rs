@@ -533,6 +533,17 @@ fn fail(msg: &str) -> ! {
     std::process::exit(2);
 }
 
+fn reduce_motion() -> bool {
+    use objc2::{class, msg_send, rc::Retained, runtime::AnyObject};
+
+    // SAFETY: Called on the AppKit thread. NSWorkspace's shared instance exposes
+    // this BOOL property on every supported macOS version.
+    unsafe {
+        let workspace: Retained<AnyObject> = msg_send![class!(NSWorkspace), sharedWorkspace];
+        msg_send![&*workspace, accessibilityDisplayShouldReduceMotion]
+    }
+}
+
 fn main() {
     // `--approve-probe <dir> <y|n|wait-y|wait-n>` checks the approval session against a real coop, with no window.
     let probe: Vec<String> = std::env::args().collect();
@@ -660,6 +671,7 @@ fn main() {
     }
 
     application().with_assets(theme::Assets).run(move |cx: &mut App| {
+        cx.set_reduce_motion(reduce_motion());
         if let Err(err) = cx.text_system().add_fonts(theme::fonts()) {
             eprintln!("coop-gui: could not load the bundled fonts: {err:#}");
         }
@@ -689,6 +701,7 @@ fn main() {
         let window = cx.open_window(options, move |window, cx| cx.new(|cx| {
             cx.observe_window_activation(window, |shell: &mut Shell, window, cx| {
                 if window.is_window_active() {
+                    cx.set_reduce_motion(reduce_motion());
                     shell.refresh_linked_pr(Duration::from_secs(5), cx);
                 }
             })

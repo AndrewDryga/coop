@@ -214,6 +214,11 @@ fn icon_svg(name: &str) -> Option<&'static str> {
             icon!(r#"<path d="M15 3h6v6"/> <path d="M10 14 21 3"/> <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>"#)
         }
         "ring" => icon!(r#"<circle cx="12" cy="12" r="10"/>"#),
+        "spinner" => icon!(
+            r#"<defs><linearGradient id="sweep"><stop stop-opacity="0"/><stop offset="1"/></linearGradient></defs>
+               <circle cx="12" cy="12" r="10" stroke-opacity=".16"/>
+               <path d="M2 12a10 10 0 0 1 20 0" stroke="url(#sweep)"/>"#
+        ),
         "check-circle" => icon!(r#"<circle cx="12" cy="12" r="10"/> <path d="m9 12 2 2 4-4"/>"#),
         "x-circle" => icon!(r#"<circle cx="12" cy="12" r="10"/> <path d="m15 9-6 6"/> <path d="m9 9 6 6"/>"#),
         "box" => icon!(r#"<rect width="18" height="18" x="3" y="3" rx="2"/>"#),

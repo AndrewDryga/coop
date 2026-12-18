@@ -2464,7 +2464,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
     if projects.is_empty() && !w.projects_interrupted {
         // Before coop has answered there is nothing to say about projects yet.
         if !w.listed || shell.opened_project {
-            return page_state(empty_state("tasks", "Reading projects…", "")).into_any_element();
+            return page_state(shell.loading_state("Reading projects…")).into_any_element();
         }
         let add = button("tasks-add-project", "Add a project", true).on_click(cx.listener(|this, _, _, cx| this.choose_project(cx)));
         let none = empty_state("folder", "No project yet",
@@ -2476,7 +2476,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
             return page_state(empty_state("alert", "Tasks unavailable",
                 "Coop could not read them and is trying again.")).into_any_element();
         }
-        return page_state(empty_state("tasks", "Reading tasks…", "")).into_any_element();
+        return page_state(shell.loading_state("Reading tasks…")).into_any_element();
     }
     let one = projects.len() == 1;
     let search = shell.task_search.read(cx).content.trim().to_lowercase();

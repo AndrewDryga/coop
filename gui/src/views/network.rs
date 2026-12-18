@@ -508,7 +508,7 @@ fn diagram(shell: &Shell, w: &World, sources: &[usize], hosts: &[Reached], cx: &
             let status = div().flex().items_center().gap(px(7.)).text_color(theme::body()).font_weight(FontWeight::MEDIUM);
             let status = match w.unread_in(&shell.scope) {
                 Some(r) if r.failed => status.child(icon("alert", 14., theme::amber())).child("Details unavailable"),
-                Some(_) => status.child(charts::pulse(theme::cyan(), 0.).size(px(12.))).child("Loading network details…"),
+                Some(_) => status.child(shell.spinner(12.)).child("Loading network details…"),
                 None => status.child("No session is running"),
             };
             d.child(status.absolute().left(px(FRAME_X)).top(px(TOP + 34.)).w(px(FRAME_W)).px(px(16.)))

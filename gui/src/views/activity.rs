@@ -863,7 +863,7 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
         });
     let filtered = !a.filters.is_empty() || !a.query(cx).trim().is_empty();
     let content = if loading {
-        empty_state("shield", "Reading history…", "").into_any_element()
+        shell.loading_state("Reading history…").into_any_element()
     } else if total == 0 {
         let (headline, hint) = if error {
             ("History unavailable", "It could not be read. It is read again when you open this page.")

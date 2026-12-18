@@ -412,7 +412,7 @@ pub(crate) fn panel(shell: &Shell, cx: &mut Context<Shell>) -> Option<gpui::AnyE
                 .items_center()
                 .gap(px(6.))
                 .text_color(theme::body())
-                .when(!ready, |d| d.child(crate::charts::pulse(theme::cyan(), 0.).size(px(10.))).child("Loading checks…"))
+                .when(!ready, |d| d.child(shell.spinner(12.)).child("Loading checks…"))
                 .when(ready, |d| d.child(div().min_w_0().clipped(summary.counts())))
                 .when(ready && summary.partial, |d| d.child(div().flex_none().text_color(theme::muted()).child("· Partial results"))),
         );

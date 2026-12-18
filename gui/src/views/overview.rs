@@ -530,8 +530,10 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
         .flex()
         .flex_col()
         .child(panel_head("Account limits", page_link("all-accounts", format!("All {}", accounts.len()), Page::Accounts, cx)))
-        .children(if accounts.is_empty() {
-            vec![super::accounts::sign_in_offer(w, cx).into_any_element()]
+        .children(if accounts.is_empty() && !w.usage_loaded {
+            vec![shell.loading_state("Reading accounts…").py(px(24.)).into_any_element()]
+        } else if accounts.is_empty() {
+            vec![super::accounts::sign_in_offer(cx).into_any_element()]
         } else {
             accounts
                 .iter()

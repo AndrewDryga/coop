@@ -564,15 +564,14 @@ pub fn render(shell: &Shell, w: &World, form: &Form, source: &Source, held: Opti
         }
     };
     let Some(draft) = &form.draft else {
-        let heading = div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .child(header_text(div(), DISPLAY, 18., FontWeight::SEMIBOLD, cx).child("Pull request"))
-            .child(close("Cancel", cx));
+        let heading = super::review::review_heading(
+            icon("pull-request", 19., theme::body()),
+            header_text(div(), DISPLAY, 18., FontWeight::SEMIBOLD, cx).child("Pull request"),
+            div().flex().child(close("Cancel", cx)),
+        );
         return pane.child(heading).child(match &form.error {
             Some(e) => notice(Tone::Warn, "Preview unavailable", format!("{e:#}")).items_center().child(reload(cx)),
-            None => div().text_color(theme::muted()).child("Preparing preview…"),
+            None => shell.loading_state("Preparing preview…"),
         });
     };
     // The review temporarily has no head during its background refresh.

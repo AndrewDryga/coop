@@ -14640,6 +14640,34 @@ pub fn account_name_ok(name: &str) -> bool {
     !name.is_empty() && !name.starts_with('-') && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
+impl Shell {
+    /// Let GPUI rotate just the sprite between renders. It keeps the first pose for reduced motion.
+    pub fn spinner(&self, size: f32) -> Svg {
+        use gpui::{TimedTransformation, Transformation};
+
+        icon("spinner", size, theme::amber()).when(self.focused, |ring| {
+            ring.with_timed_transformation(
+                TimedTransformation::rotation(Duration::from_millis(1100), Transformation::default()).with_max_fps(60.),
+            )
+        })
+    }
+
+    pub fn loading_state(&self, label: &'static str) -> Div {
+        div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(px(12.))
+            .text_size(px(13.))
+            .text_color(theme::muted())
+            .child(self.spinner(28.))
+            .child(label)
+    }
+}
+
 /// An empty state in the middle of a page.
 pub fn page_state(state: Div) -> Div {
     div().flex_1().min_h_0().flex().flex_col().items_center().justify_center().pb(px(60.)).child(state)

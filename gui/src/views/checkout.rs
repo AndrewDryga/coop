@@ -1021,7 +1021,7 @@ pub fn render(shell: &Shell, r: &Review, w: &World, cx: &mut Context<Shell>) -> 
                     .items_center()
                     .justify_center()
                     .child(if r.loading {
-                        empty_state("", "Reading changes…", "")
+                        shell.loading_state("Reading changes…")
                     } else {
                         let seconds = r.return_in.filter(|_| r.can_return(cx) && shell.run_menu.is_none());
                         empty_state("check-circle", "No uncommitted changes", "New edits will appear here automatically.").pb(px(8.)).when(
