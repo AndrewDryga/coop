@@ -1330,7 +1330,8 @@ after the folder could not be made; `clone`, `clone-ready`, `clone-refused`, `cl
 `clone-failed` show Clone from a URL the same way; nothing on the Mac is looked at. `apple-update` (Apple Container too old), `check-failed` (coop could
 not check the Mac), `tools-other` (missing tools the page does not add by itself, with their
 buttons), `uncommitted` (setup files not committed yet) and `commit-failed` (their commit failed
-because Git could not sign it) show those problem lines. `--setup-test <folder>` sets a real folder up the way the page does
+because Git could not sign it) and `commit-unchecked` (every setup file is committed, but Coop could not read the
+last commit) show those problem lines. `--setup-test <folder>` sets a real folder up the way the page does
 and checks coop then has nothing left to write. Give it a scratch folder and throwaway
 `XDG_CONFIG_HOME` and `XDG_STATE_HOME`.
 

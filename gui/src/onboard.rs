@@ -1040,7 +1040,7 @@ impl Shell {
                 }
                 staged_change = Some(change);
             }
-            "prepare" | "ready" | "shallow" | "shallow-fork" | "uncommitted" | "commit-failed" | "tool-versions" | "tool-versions-preview" | "tools-unchecked"
+            "prepare" | "ready" | "shallow" | "shallow-fork" | "uncommitted" | "commit-failed" | "commit-unchecked" | "tool-versions" | "tool-versions-preview" | "tools-unchecked"
             | "tools-found" | "tools-missing" | "tools-other" | "tools-fix" | "tools-fix-building" | "tools-fix-failed" => {
                 if stage.starts_with("tool-versions") {
                     let text = "golang 1.27.5\nnodejs 26.2.0\n".to_string();
@@ -1139,7 +1139,7 @@ impl Shell {
                 s.tool_versions_preview = s.plan.as_ref().and_then(|p| p.uncommitted_tool_versions.clone());
             }
             let prepared = [
-                "ready", "shallow", "shallow-fork", "uncommitted", "commit-failed", "tool-versions", "tool-versions-preview",
+                "ready", "shallow", "shallow-fork", "uncommitted", "commit-failed", "commit-unchecked", "tool-versions", "tool-versions-preview",
                 "tools-unchecked", "tools-found", "tools-missing", "tools-other",
             ];
             let built = prepared.contains(&stage);
@@ -1148,6 +1148,10 @@ impl Shell {
             // The setup commit failed: Git could not sign it.
             if stage == "commit-failed" {
                 s.commit_error = Some("error: gpg failed to sign the data\nfatal: failed to write commit object".into());
+            }
+            // Every setup file is committed, but reading the last commit failed.
+            if stage == "commit-unchecked" {
+                s.commit_error = Some("fatal: unable to read tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904".into());
             }
             if stage == "check-failed" {
                 (s.check, s.check_error) = (None, Some("The container runtime did not answer within 20 seconds.".into()));

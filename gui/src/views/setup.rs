@@ -680,11 +680,12 @@ fn in_fork(s: &Setup) -> bool {
 fn commit_row(s: &Setup, cx: &mut Context<Shell>) -> Option<Part> {
     let plan = s.plan.as_ref().filter(|p| p.set_up())?;
     if plan.uncommitted.is_empty() {
-        return s.commit_error.as_ref().map(|why| {
+        return commit_problem(s).map(|(title, why)| {
             let again = button("setup-commit-replan", "Check again", false)
                 .tooltip(tip("Reads the project and its last commit again."))
                 .on_click(cx.listener(|this, _, _, cx| this.setup_replan(cx)));
-            part(Mark::Failed, format!("Coop could not check the setup commit. {why}"), vec![again.into_any_element()])
+            let line = part(Mark::Failed, "A fork starts from the last commit, so Coop checks that the setup files are in it.", vec![again.into_any_element()]);
+            with_commit_problem(line, title, why)
         });
     }
     let n = plan.uncommitted.len();
@@ -707,11 +708,25 @@ fn commit_row(s: &Setup, cx: &mut Context<Shell>) -> Option<Part> {
     };
     let mark = if s.commit_error.is_some() { Mark::Failed } else { Mark::Todo };
     let line = part(mark, lines.join("\n"), vec![commit]);
-    // Coop's or Git's reason is shown as it came, in the shared notice; the button above retries.
-    Some(match &s.commit_error {
-        Some(why) => line.under(div().pt(px(theme::SPACE_8)).child(notice(Tone::Fail, "Coop could not commit the setup files", commit_failure(why))).into_any_element()),
+    Some(match commit_problem(s) {
+        Some((title, why)) => with_commit_problem(line, title, why),
         None => line,
     })
+}
+
+/// What went wrong with the setup commit: the notice's title and Coop's or Git's reason. With
+/// every setup file committed, the last commit could not be read; otherwise the commit failed.
+fn commit_problem(s: &Setup) -> Option<(&'static str, String)> {
+    let why = s.commit_error.as_deref()?;
+    match s.plan.as_ref().is_some_and(|p| p.uncommitted.is_empty()) {
+        true => Some(("Coop could not check the setup commit", why.to_string())),
+        false => Some(("Coop could not commit the setup files", commit_failure(why))),
+    }
+}
+
+/// The reason is shown as it came, in the shared notice under the line; the line's button retries.
+fn with_commit_problem(line: Part, title: &'static str, why: String) -> Part {
+    line.under(div().pt(px(theme::SPACE_8)).child(notice(Tone::Fail, title, why)).into_any_element())
 }
 
 /// What a failed setup commit says: coop's or Git's reason, then, unless the files changed under
@@ -1973,6 +1988,21 @@ mod tests {
         assert!(!failed.contains("git "), "no command as the way forward");
         let changed = crate::onboard::SETUP_FILES_CHANGED;
         assert_eq!(commit_failure(changed), changed, "files that changed are no signing problem");
+    }
+
+    /// A failed commit and a last commit that could not be read each get the shared notice's
+    /// title, with the reason as it came; with no error there is no problem to show.
+    #[test]
+    fn a_setup_commit_problem_names_what_failed() {
+        let mut s = Setup::new(Plan::default(), Choices::default(), 1);
+        assert_eq!(commit_problem(&s), None);
+        let why = "fatal: unable to read tree 4b825dc";
+        s.commit_error = Some(why.into());
+        assert_eq!(commit_problem(&s), Some(("Coop could not check the setup commit", why.to_string())));
+        s.plan.as_mut().expect("a plan").uncommitted = vec!["AGENTS.md".into()];
+        let (title, detail) = commit_problem(&s).expect("a problem");
+        assert_eq!(title, "Coop could not commit the setup files");
+        assert_eq!(detail, commit_failure(why));
     }
 
     /// The press that builds the sandbox has one label, on its line and in the footer.
