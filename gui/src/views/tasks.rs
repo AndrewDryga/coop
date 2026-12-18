@@ -2464,8 +2464,27 @@ fn board_for(shell: &Shell, projects: &[&Project], search: String, release: Opti
     made
 }
 
+/// The project whose queue a chosen worktree shows: the one it belongs to, while the worktree has
+/// no tasks of its own. `.agent/tasks` is not committed, so a worktree's work is filed in its
+/// project's folder.
+pub fn queue_owner<'a>(w: &'a World, scope: &Scope) -> Option<&'a Project> {
+    let p = w.project(scope.project.as_deref()?)?;
+    if p.worktree_of.is_empty() || !p.tasks.is_empty() || !p.backlog.is_empty() {
+        return None;
+    }
+    w.projects.iter().find(|main| main.path == p.worktree_of && main.worktree_of.is_empty())
+}
+
+/// The projects whose tasks the Tasks page shows for `scope`.
+pub fn task_projects<'a>(w: &'a World, scope: &Scope) -> Vec<&'a Project> {
+    match queue_owner(w, scope) {
+        Some(main) => vec![main],
+        None => w.projects.iter().filter(|p| scope.has_project(&p.name)).collect(),
+    }
+}
+
 pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Shell>) -> impl IntoElement {
-    let projects: Vec<&Project> = w.projects.iter().filter(|p| shell.scope.has_project(&p.name)).collect();
+    let projects = task_projects(w, &shell.scope);
     if projects.is_empty() && !w.projects_interrupted {
         // Before coop has answered there is nothing to say about projects yet.
         if !w.listed || shell.opened_project {
@@ -2914,13 +2933,20 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                 }
             }
             let bare = &lists.columns[labels.len()];
+            // With no open task at all, the column says so rather than that each has a label.
+            let none_open = columns.is_empty() && bare.is_empty();
+            let none = projects.iter().all(|p| p.tasks.is_empty());
             columns.push(Column {
                 key: "l-none".into(),
                 title: "No label".into(),
                 color: theme::muted(),
                 count: bare.len(),
                 tasks: bare,
-                empty: "Every open task has a label",
+                empty: match (none_open, none) {
+                    (true, true) => "No tasks yet",
+                    (true, false) => "No open task",
+                    _ => "Every open task has a label",
+                },
                 form: false,
             });
         }
@@ -3114,7 +3140,8 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                     }))
                     .when(col.tasks.is_empty() && col_drafts.is_empty() && !col.form, |d| {
                         // An empty queue offers the way to fill it.
-                        let fill = !filtering && col.key == format!("s{}", TaskState::Todo.index());
+                        // So does a board whose only column is empty: no task is open in this scope.
+                        let fill = !filtering && (col.key == format!("s{}", TaskState::Todo.index()) || count == 1);
                         d.child(div().min_h(px(64.)).flex_none().flex().flex_col().items_center().justify_center().gap(px(theme::SPACE_8)).py(px(theme::SPACE_12)).rounded(px(theme::RADIUS_10)).border_1().border_dashed().border_color(theme::border_outline()).text_size(px(theme::TEXT_BASE)).text_color(theme::muted()).child(if filtering { "Nothing matches" } else { col.empty })
                             .when(fill, |d| d.child(crate::controls::ButtonSize::SMALL.button("tasks-empty-new", "New task", false).on_click(cx.listener(|this, _, window, cx| this.start_task(window, cx))))))
                     })
@@ -7544,6 +7571,44 @@ mod board_tests {
             subtasks: Vec::new(),
             more: TaskMore { labels: labels.iter().map(|l| l.to_string()).collect(), ..Default::default() },
         }
+    }
+
+    #[test]
+    fn a_worktree_shows_its_projects_queue_until_it_has_its_own() {
+        let project = |name: &str, path: &str, of: &str, tasks: Vec<Task>| Project {
+            name: name.into(),
+            path: path.into(),
+            worktree_of: of.into(),
+            tasks: tasks.into(),
+            ..Default::default()
+        };
+        let mut w = World {
+            projects: vec![
+                project("app", "/src/app", "", vec![task("2026-12-01-a", TaskState::Todo, &[])]),
+                project("app-rollout", "/src/app-rollout", "/src/app", Vec::new()),
+                project("other", "/src/other", "", vec![task("2026-12-01-b", TaskState::Todo, &[])]),
+            ],
+            ..Default::default()
+        };
+        let scope = |name: &str| Scope { project: Some(name.into()), ..Default::default() };
+        let names = |w: &World, s: &Scope| task_projects(w, s).iter().map(|p| p.name.clone()).collect::<Vec<_>>();
+        assert_eq!(queue_owner(&w, &scope("app-rollout")).map(|p| p.name.as_str()), Some("app"));
+        assert_eq!(names(&w, &scope("app-rollout")), ["app"]);
+        // The project itself, another project and All projects keep their own queues.
+        assert!(queue_owner(&w, &scope("app")).is_none());
+        assert!(queue_owner(&w, &scope("other")).is_none());
+        assert!(queue_owner(&w, &Scope::default()).is_none());
+        assert_eq!(names(&w, &Scope::default()), ["app", "app-rollout", "other"]);
+        // A worktree with a queue of its own, even only a backlog, shows that.
+        w.projects[1].backlog = vec![task("2026-12-02-idea", TaskState::Todo, &[])].into();
+        assert_eq!(names(&w, &scope("app-rollout")), ["app-rollout"]);
+        w.projects[1].backlog = Vec::new().into();
+        w.projects[1].tasks = vec![task("2026-12-02-c", TaskState::Todo, &[])].into();
+        assert_eq!(names(&w, &scope("app-rollout")), ["app-rollout"]);
+        // A worktree whose project is not listed has only its own folder to show.
+        w.projects[1].tasks = Vec::new().into();
+        w.projects.remove(0);
+        assert_eq!(names(&w, &scope("app-rollout")), ["app-rollout"]);
     }
 
     /// 25 projects of 40 tasks each, a quarter of them done, every third one labeled.

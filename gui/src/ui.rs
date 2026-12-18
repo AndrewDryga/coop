@@ -11850,7 +11850,12 @@ impl Shell {
             let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
             world.projects.iter().find(|p| self.scope.has_project(&p.name)).map(|p| p.name.clone())
         };
-        if let Some(name) = self.scope.project.clone().or(first) {
+        // A worktree's work is filed in the queue it shows: its project's, while it has none of its own.
+        let owner = {
+            let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+            views::tasks::queue_owner(&world, &self.scope).map(|p| p.name.clone())
+        };
+        if let Some(name) = owner.or(self.scope.project.clone()).or(first) {
             self.choose_destination(&name, None, None, cx);
         }
         self.draft_opened = std::time::Instant::now();
@@ -13648,7 +13653,12 @@ impl Shell {
         self.thread_seen.set(0);
         self.hide_create(cx);
         self.label_input.update(cx, |i, cx| i.set_text("", cx));
-        if !self.scope.has_project(project) || self.scope.run.is_some() {
+        // A chosen worktree that shows its project's queue stays chosen while one of those tasks is open.
+        let shown = {
+            let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+            views::tasks::queue_owner(&world, &self.scope).is_some_and(|p| p.name == project)
+        };
+        if (!self.scope.has_project(project) && !shown) || self.scope.run.is_some() {
             self.scope = Scope { project: Some(project.to_string()), run: None, also: Vec::new() };
             self.reconcile_scope(cx);
             self.dock_follows_scope(cx);
@@ -13720,7 +13730,7 @@ impl Shell {
         let waiting = views::needs::row_count(w, &w.needs_in(&self.scope).collect::<Vec<_>>());
         // The queue at a glance, for the Tasks row: how the open tasks split between being
         // worked, blocked and waiting their turn.
-        let queue = w.projects.iter().filter(|p| self.scope.has_project(&p.name)).fold([0u32; 3], |mut c, p| {
+        let queue = views::tasks::task_projects(w, &self.scope).into_iter().fold([0u32; 3], |mut c, p| {
             c[0] += p.counts[TaskState::InProgress.index()];
             c[1] += p.counts[TaskState::Blocked.index()];
             c[2] += p.active_counts()[TaskState::Todo.index()];

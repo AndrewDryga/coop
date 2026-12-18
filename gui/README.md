@@ -495,7 +495,7 @@ listed yet, with **Show the board**; it still opens if it is listed later.
 | Page | Reads |
 | --- | --- |
 | Needs you | Project status, blocked decisions, account sign-in state, pending approvals and blocked hosts |
-| Tasks | Project status and the selected task’s files, including task, state, log and decision text |
+| Tasks | Project status and the selected task’s files, including task, state, log and decision text. A Git worktree chosen in the sidebar shows the tasks of the project it belongs to, and New task files there, unless the worktree has tasks of its own |
 | Review | Project status, `coop fork review <name> --json`, `coop fork logs <name> --follow`, Git history and diffs |
 | Network | Network policy from project status, `coop net runs --all-projects --json`, `coop net watch` for live runs and `coop net inspect` for recorded runs |
 | Boxes | The selected runtime lists Coop's containers and their stats. Selecting one shows the last 300 log lines and follows new output. |
@@ -1477,6 +1477,9 @@ as the simulated data has no updater to read again.
 `details` in `COOP_GUI_TASKS` opens the New task form's Details fold.
 `release=<tag>` or `release=unreleased` picks that release on the Tasks page, and `releases` opens
 the Release menu.
+`worktree-wait=<project>` adds a Git worktree `<project>-rollout` under that project, with no tasks
+of its own; choose its sidebar row to see the project's tasks on the Tasks page. `empty` clears every
+project's tasks, for the board of a scope with none.
 
 ## The code
 
