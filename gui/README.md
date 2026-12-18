@@ -1348,7 +1348,8 @@ and checks coop then has nothing left to write. Give it a scratch folder and thr
 the comment field on one. `signing=off` or `signing=key` in `COOP_GUI_TASKS` stages a person whose
 Git does not sign commits, without or with a signing key. `checkout=<project>` opens that project's
 Uncommitted changes over the open fork; after `merge-dirty=<project>/<fork>` it holds the simulated
-files that stopped the merge. `no-checks` stages a project that names no checks
+files that stopped the merge. `actions-jobs=<n>` opens the GitHub Actions jobs panel on Review with
+`n` simulated jobs (12 when no number follows), read from no GitHub. `no-checks` stages a project that names no checks
 on the open fork's Checks tab, where **Ask the agent to set up checks** files a task for it. `merged=<project>/<fork>`
 finishes that fork's merge and opens the branch with the note that offers the push.
 `users=writing`, `users=answered` or `users=missing` asks the open fork's agent what changes for

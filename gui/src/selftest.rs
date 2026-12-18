@@ -5700,6 +5700,31 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     if !kept.is_some_and(|(open, same, _)| open && same) {
         println!("     switcher open and on the same page after the presses: {kept:?}");
     }
+    // The GitHub Actions jobs list keeps the bar's strip clear while its jobs overflow, so a press
+    // beside the thumb opens no job. A job's press opens GitHub, so the strip is pressed only once
+    // the rows are seen to keep clear of it.
+    let page = window.update(cx, |s, _, cx| (s.page, s.stage_demo_jobs(12, cx)).0).ok();
+    send(cx, vec![]);
+    send(cx, vec![]);
+    let list = drawn_box(any, cx, "github jobs list").await;
+    let job = drawn_box(any, cx, "github job").await;
+    let clear = list.zip(job).filter(|(list, job)| job.right() <= list.right() - px(views::tasks::MENU_BAR_STRIP) + px(0.5));
+    if let Some((list, _)) = clear {
+        let beside = point(list.right() - px(4.), list.bottom() - px(12.));
+        press(cx, beside, beside);
+    }
+    let still = window.update(cx, |s, _, _| s.run_menu == Some(views::review::actions::MENU) && s.page == Page::Review).unwrap_or(false);
+    check("a press beside the thumb of the GitHub Actions jobs list opens no job", clear.is_some() && still);
+    if clear.is_none() {
+        println!("     the jobs list and a job: {list:?} {job:?}");
+    }
+    let _ = window.update(cx, |s, _, cx| {
+        s.shut_run_menu(cx);
+        if let Some(page) = page {
+            s.go(page, cx);
+        }
+    });
+    send(cx, vec![]);
     // The switcher's empty field says where it goes; a menu that shares the field still says "Filter".
     let placeholder = |cx: &mut gpui::AsyncApp| window.update(cx, |s, _, cx| s.menu_filter.read(cx).placeholder().to_string()).unwrap_or_default();
     key(cx, "cmd-k");

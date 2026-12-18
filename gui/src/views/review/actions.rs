@@ -24,7 +24,7 @@ pub struct Actions {
     panel: Option<Panel>,
 }
 
-const MENU: &str = "github-checks";
+pub(crate) const MENU: &str = "github-checks";
 
 #[derive(Clone, Eq, PartialEq)]
 pub(in crate::views) struct Target {
@@ -349,6 +349,39 @@ impl Shell {
         });
     }
 
+    /// The jobs panel on Review with `jobs` simulated jobs of four workflows, read from no GitHub,
+    /// for the demo and the self-test.
+    pub(crate) fn stage_demo_jobs(&mut self, jobs: usize, cx: &mut Context<Self>) {
+        let check = |run, job: Option<u64>, outcome| actions::Check {
+            run,
+            job,
+            name: job.map_or_else(|| format!("workflow {run}"), |id| format!("test shard {id}")),
+            event: "push".into(),
+            outcome,
+            seconds: Some(95),
+        };
+        let workflows = Summary {
+            repo: "example/ledger".into(),
+            sha: "0a1b2c3d4e".into(),
+            pr: None,
+            outcome: Outcome::Failed,
+            rows: (1..=4).map(|run| check(run, None, Outcome::Passed)).collect(),
+            partial: false,
+        };
+        let rows = (1..=jobs as u64).map(|id| check(1 + id % 4, Some(id), if id == 1 { Outcome::Failed } else { Outcome::Passed })).collect();
+        self.go(Page::Review, cx);
+        self.run_menu = Some(MENU);
+        self.actions.panel = Some(Panel {
+            target: Target { project: "ledger".into(), dir: String::new(), workflows: workflows.clone() },
+            position: gpui::point(px(560.), px(160.)),
+            checks: Summary { rows, ..workflows },
+            scroll: gpui::UniformListScrollHandle::new(),
+            opened: Instant::now(),
+            loading: None,
+        });
+        cx.notify();
+    }
+
     // Never delay a chat turn for GitHub. Use the selected revision and
     // enrich it only with job details from those same workflow runs.
     pub(crate) fn checks_brief(&self, project: &str, dir: &str) -> Option<Summary> {
@@ -512,24 +545,27 @@ pub(crate) fn panel(shell: &Shell, cx: &mut Context<Shell>) -> Option<gpui::AnyE
                 .when(ready && summary.partial, |d| d.child(div().flex_none().text_color(theme::muted()).child("· Partial results"))),
         );
     let visible = panel.visible_rows();
-    let rows = div()
+    let rows = probe(div(), || "github jobs list")
         .relative()
         .border_t_1()
         .border_color(theme::rule())
         .h(px(JOB_HEIGHT * visible as f32 + 1.))
         .when(!ready, |d| d.children(PLACEHOLDER_WIDTHS.into_iter().take(visible).map(job_placeholder)))
         .when(ready, |d| {
+            // The jobs keep the bar's strip clear while they overflow, as menu rows do.
+            let (long, check) = crate::views::tasks::menu_overflow(&panel.scroll.0.borrow().base_handle);
             let list = gpui::uniform_list(
                 "github-jobs",
                 summary.rows.len(),
                 cx.processor(|shell: &mut Shell, range: std::ops::Range<usize>, _, cx| {
                     let Some(panel) = &shell.actions.panel else { return Vec::new() };
-                    range.filter_map(|i| panel.checks.rows.get(i)).map(|check| job_row(check, &panel.checks.repo, cx)).collect::<Vec<_>>()
+                    range.filter_map(|i| panel.checks.rows.get(i)).map(|check| probe(job_row(check, &panel.checks.repo, cx), || "github job")).collect::<Vec<_>>()
                 }),
             )
             .track_scroll(&panel.scroll)
-            .reveals_uniform(&panel.scroll);
-            d.child(list.size_full()).child(shell.scroll("github-jobs").uniform_bar(&panel.scroll))
+            .reveals_uniform(&panel.scroll)
+            .when(long, |l| l.pr(px(crate::views::tasks::MENU_BAR_STRIP)));
+            d.child(list.size_full()).child(check).child(shell.scroll("github-jobs").uniform_bar(&panel.scroll))
         });
     let card = crate::views::tasks::menu_card(MENU, 450., cx).relative().text_size(px(theme::TEXT_SM)).max_h(px(380.)).child(heading).child(rows);
     let position = gpui::point(panel.position.x - px(14.), panel.position.y + px(15.));

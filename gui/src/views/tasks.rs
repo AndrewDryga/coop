@@ -4635,17 +4635,26 @@ fn menu_scrolled(area: gpui::Stateful<Div>, key: &'static str) -> gpui::Stateful
 /// `menu_scrolled` for rows whose owner keeps their scroll place, such as the switcher's, which
 /// scrolls the row Up or Down reached into view.
 pub fn menu_scrolled_with(area: gpui::Stateful<Div>, scroll: &Scroll) -> gpui::Stateful<Div> {
-    let long = scroll.handle.max_offset().y > px(0.);
-    let handle = scroll.handle.clone();
+    let (long, check) = menu_overflow(&scroll.handle);
+    area.overflow_y_scroll().when(long, |d| d.pr(px(MENU_BAR_STRIP))).child(check).scrolled(scroll)
+}
+
+/// How wide a strip on the right menu rows keep clear for the shared scrollbar while they overflow.
+pub const MENU_BAR_STRIP: f32 = theme::SPACE_12;
+
+/// Whether the rows `handle` scrolls run past their area, as the frame before measured them, and
+/// a child for that area that draws one more frame when that changes. While they do, the rows
+/// keep `MENU_BAR_STRIP` clear, so a press on the bar never lands on a row. A list that is not a
+/// `Div`, such as a `uniform_list`, uses this with its base handle.
+pub fn menu_overflow(handle: &gpui::ScrollHandle) -> (bool, gpui::Canvas<()>) {
+    let long = handle.max_offset().y > px(0.);
+    let handle = handle.clone();
     let check = move |_: gpui::Bounds<gpui::Pixels>, window: &mut Window, _: &mut gpui::App| {
         if (handle.max_offset().y > px(0.)) != long {
             window.on_next_frame(|window, _| window.refresh());
         }
     };
-    area.overflow_y_scroll()
-        .when(long, |d| d.pr(px(theme::SPACE_12)))
-        .child(gpui::canvas(check, |_, _, _, _| {}).absolute().size_0())
-        .scrolled(scroll)
+    (long, gpui::canvas(check, |_, _, _, _| {}).absolute().size_0())
 }
 
 /// How far a menu's rows are scrolled down, for the self-test.
