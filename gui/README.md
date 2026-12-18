@@ -952,7 +952,10 @@ tasks that depend on it wait in the timeline until that handoff clears.
 **Sign**, **Push** and **Sign and push** show progress on the button. If a
 command fails, Coop opens its output in the bottom terminal. For a failed push,
 the affected branch shows the reason when known. **View log** reopens the output without
-retrying the push. Coop logs these commands to `~/.cache/coop-gui/run` so they can finish
+retrying the push. When the remote refused the push because it has new commits, the main button
+becomes **Update from the remote** for that project: it fetches and rebases the branch onto the
+remote, as the Shipped section's button does, and undoes an update that stops on a conflict.
+**Push** waits in the menu beside it until the update succeeds. Coop logs these commands to `~/.cache/coop-gui/run` so they can finish
 if the window closes.
 
 A change's size is shown as lines added and removed and five squares: green for the share that
@@ -1373,7 +1376,7 @@ commits…), `reopen`, `merged-tip` (Delete locally…), `verifying` or `uncheck
 `pushing` and `pulling` hold until the window closes.
 `COOP_GUI_DO=push` on simulated data pushes every branch that waits; `push:<project>` pushes that one
 branch, signing first when it has unsigned commits (`dispatch`); `push-refused:<project>` ends that
-branch's push as the remote refuses it for commits this Mac lacks.
+branch's push as the remote refuses it for commits this Mac lacks, with Update from the remote as its main button.
 `COOP_GUI_DO=fork-edits` with `--land fork:<project>/<name>` shows that fork's own uncommitted
 edits; on simulated data they are two sample files.
 `blocked=<project>:203.0.113.7` in `COOP_GUI_TASKS` opens the blocked panel for an address tried on

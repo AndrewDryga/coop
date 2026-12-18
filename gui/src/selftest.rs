@@ -2522,6 +2522,27 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     }).unwrap_or(false);
     check("a failed push opens its final output once", failed_log);
     let _ = window.update(cx, |shell, _, cx| shell.close_consoles(cx));
+    // A push the remote refused for its new commits makes Update from the remote the main
+    // button, and once that update ends Push is the main button again.
+    let _ = window.update(cx, |shell, _, cx| {
+        shell.stage_push_refused("atlas-api", cx);
+        shell.open_branch("atlas-api", cx);
+    });
+    let offered = press_drawn(cx, "branch update").await;
+    let updating = window.update(cx, |shell, _, _| shell.pulling.iter().any(|n| n == "atlas-api")).unwrap_or(false);
+    let ended = draw_until(any, cx, "the simulated update from the remote", |cx| {
+        window.update(cx, |shell, _, _| !shell.pulling.iter().any(|n| n == "atlas-api")).unwrap_or(false)
+    })
+    .await;
+    let cleared = window.update(cx, |shell, _, _| shell.op.as_ref().is_some_and(|op| op.state.lock().is_ok_and(|s| s.push_failure.is_none()))).unwrap_or(false);
+    let _ = crate::controls::take_place("branch update");
+    send(cx, Vec::new());
+    let back = crate::controls::take_place("branch update").is_none();
+    check(
+        "a push refused for new remote commits offers Update from the remote, and Push is back after it",
+        offered && updating && ended && cleared && back,
+    );
+    let _ = window.update(cx, |shell, _, cx| shell.close_consoles(cx));
     let _ = window.update(cx, |shell, _, cx| shell.ask_push(vec!["atlas-api".to_string(), "dispatch".to_string()], true, cx));
     // Two branches wait for the card that names them; its button starts the push.
     let asked = window.update(cx, |shell, _, _| shell.confirm_push.as_ref().is_some_and(|(p, _)| p.len() == 2) && !shell.op_running()).unwrap_or(false);

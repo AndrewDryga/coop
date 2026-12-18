@@ -4463,6 +4463,10 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
     } else {
         None
     };
+    let failure = push_error(shell, &project.name, b);
+    let push_running = shell.op.as_ref().is_some_and(|op| matches!(op.kind, OpKind::Push | OpKind::Sign)) && shell.op_running();
+    let update = crate::model::push_face(failure, shell.pulling.contains(&project.name), project.background_loop == Some(true), push_running);
+    let refused = update != crate::model::PushFace::Push;
     let actions = div().flex().flex_none().items_center().gap(px(theme::SPACE_8)).children(checkout_action(shell, &project.name, None, cx)).child({
         let face = if shell.running_on(OpKind::Sign, &project.name) {
             busy_button("branch-sign", "Signing…")
@@ -4482,8 +4486,19 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
             } else {
                 pull_request::publish_button(source, "Create pull request…", cx)
             }
-        } else if let Some(why) = held {
+        } else if update == crate::model::PushFace::Updating {
+            busy_button("branch-update", "Updating from the remote…")
+        } else if let crate::model::PushFace::UpdateHeld(why) = update {
+            idle_button("branch-update", "Update from the remote", why)
+        } else if let Some(why) = held.filter(|_| !refused) {
             idle_button("branch-idle", if unsigned > 0 { "Sign" } else { "Push" }, why)
+        } else if refused {
+            let pull = project.name.clone();
+            crate::controls::placed(button("branch-update", "Update from the remote", !offers_push), "branch update")
+                .tooltip(tip(
+                    "Fetches the remote and rebases this branch onto it. An update that stops on a conflict is undone, so the checkout is left as it was. Push is in the menu beside this button.",
+                ))
+                .on_click(cx.listener(move |this, _, _, cx| this.update_project(&pull, cx)))
         } else if unsigned > 0 {
             crate::controls::probe(button("branch-sign", "Sign", !offers_push), || "branch sign")
                 .tooltip(tip("Signs unsigned commits and their descendants with your key. Their IDs change. Nothing is pushed."))
@@ -4527,6 +4542,19 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
                         },
                     )))
                 })
+                // After the refusal, Update from the remote is the main button and Push waits here.
+                .when(refused, |d| {
+                    let push = project.name.clone();
+                    d.child(match held {
+                        Some(why) => disabled_menu_row("push-again", "Push", why).into_any_element(),
+                        None => menu_row("push-again", None, "Push".into(), None, false)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.run_menu = None;
+                                this.ask_push(vec![push.clone()], false, cx);
+                            }))
+                            .into_any_element(),
+                    })
+                })
                 .children(uncommit::menu_entry(shell, project, cx))
                 .child(
                     menu_row("push-fetch", None, "Check the remote".into(), None, false)
@@ -4552,13 +4580,12 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
                     ))
                 })
         });
-        let primary = !offers_push && (held.is_none() || (linked.is_some() && cleanup.is_none()) || offer.is_some_and(|(_, w)| !w.failed && !w.checking()));
+        let primary = !offers_push && (held.is_none() || update == crate::model::PushFace::Update || (linked.is_some() && cleanup.is_none()) || offer.is_some_and(|(_, w)| !w.failed && !w.checking()));
         // While the removal card asks below, the header's button waits, so one button decides.
         let confirming = worktree && shell.confirm_discard;
         let face = if confirming { idle_button("branch-confirming", if cleanup.is_some() { "Delete locally" } else { "Remove the worktree" }, CONFIRM_BELOW) } else { face };
         split_action(face.track_focus(&shell.confirm_opener[0]), "push", choices, primary && !confirming, "More branch actions", cx)
     });
-    let failure = push_error(shell, &project.name, b);
     let log = ButtonSize::SMALL.button("push-log", "View log", false).flex_none().on_click(cx.listener(|this, _, _, cx| {
         if let Some(op) = this.op.clone().filter(|op| op.kind == OpKind::Push) {
             this.op_console(&op, cx);

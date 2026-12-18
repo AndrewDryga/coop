@@ -868,6 +868,13 @@ const PHRASES: [(&str, bool); 10] = [
 ];
 
 impl OpState {
+    /// A project's branch was updated from the remote: its refused push no longer stands.
+    pub fn updated(&mut self, project: &str) {
+        if self.push_failure.as_ref().is_some_and(|f| f.project == project) {
+            self.push_failure = None;
+        }
+    }
+
     /// A line `read_checks` tells a step by, which is always kept: the start of the checks, a
     /// check's start and its end, and the first line since then with each of `PHRASES`.
     fn coop_line(&mut self, line: &str) -> bool {
@@ -4372,13 +4379,53 @@ pub fn github_repo(url: &str) -> Option<String> {
     (fine(owner) && fine(repo)).then(|| format!("{owner}/{repo}"))
 }
 
+/// Why a push failed when the remote has commits this Mac lacks.
+pub const REMOTE_AHEAD: &str = "Remote has new commits";
+
+/// Why a project whose loop is running cannot be updated from the remote: its agent commits on
+/// that branch.
+pub const UPDATE_HELD_BY_LOOP: &str = "A loop is running in this project. Update from the remote once it has finished.";
+/// Why nothing is updated from the remote while a push or a signing runs: both move the branch.
+pub const UPDATE_HELD_BY_PUSH: &str = "A push is running. Update from the remote once it has finished.";
+
+/// The main button of a branch's review after its last push.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PushFace {
+    /// Push, as always.
+    Push,
+    /// Update from the remote: the remote refused the push for commits this Mac lacks, so
+    /// pushing again would fail the same way. Push waits in the menu.
+    Update,
+    /// That update is running.
+    Updating,
+    /// That update cannot run now, for this reason.
+    UpdateHeld(&'static str),
+}
+
+/// The branch's main button from its last push's failure, whether this project is updating
+/// from the remote, whether its loop runs and whether a push or a signing runs. Any failure but
+/// the remote's new commits keeps Push, as trying again can work.
+pub fn push_face(failure: Option<&str>, updating: bool, loop_running: bool, push_running: bool) -> PushFace {
+    if failure != Some(REMOTE_AHEAD) {
+        PushFace::Push
+    } else if updating {
+        PushFace::Updating
+    } else if push_running {
+        PushFace::UpdateHeld(UPDATE_HELD_BY_PUSH)
+    } else if loop_running {
+        PushFace::UpdateHeld(UPDATE_HELD_BY_LOOP)
+    } else {
+        PushFace::Update
+    }
+}
+
 /// Keep remote URLs, credentials and arbitrary server output out of the branch label.
 pub fn push_reason(lines: &[String]) -> &'static str {
     for line in lines.iter().rev() {
         let line = line.to_ascii_lowercase();
         let has = |terms: &[&str]| terms.iter().any(|term| line.contains(term));
         if has(&["(fetch first)", "(non-fast-forward)"]) {
-            return "Remote has new commits";
+            return REMOTE_AHEAD;
         }
         if has(&["authentication failed", "permission denied (publickey)", "terminal prompts disabled"]) {
             return "Authentication failed";
@@ -5760,6 +5807,33 @@ mod op_tests {
         );
         assert_eq!(reason("fatal: unable to access 'https://user:password@host/repo'"), "Push failed");
         assert_eq!(reason(""), "Push failed");
+    }
+
+    #[test]
+    fn only_a_push_refused_for_new_remote_commits_offers_an_update_until_it_succeeds() {
+        let reason = |text: &str| push_reason(&[text.to_owned()]);
+        let refused = Some(reason(" ! [rejected] main -> main (non-fast-forward)"));
+        assert_eq!(refused, Some(REMOTE_AHEAD));
+        assert_eq!(push_face(Some(reason(" ! [rejected] main -> main (fetch first)")), false, false, false), PushFace::Update);
+        assert_eq!(push_face(refused, false, false, false), PushFace::Update);
+        assert_eq!(push_face(refused, true, false, false), PushFace::Updating);
+        assert_eq!(push_face(refused, false, true, false), PushFace::UpdateHeld(UPDATE_HELD_BY_LOOP));
+        assert_eq!(push_face(refused, false, false, true), PushFace::UpdateHeld(UPDATE_HELD_BY_PUSH));
+        // Any other failure keeps Push, whatever else holds.
+        for other in [" ! [remote rejected] main -> main (hook declined)", "Connection refused", "Permission denied (publickey)", ""] {
+            for (updating, looping) in [(false, false), (true, true)] {
+                assert_eq!(push_face(Some(reason(other)), updating, looping, false), PushFace::Push, "{other}");
+            }
+        }
+        assert_eq!(push_face(Some("Signing failed"), false, false, false), PushFace::Push);
+        assert_eq!(push_face(None, true, false, false), PushFace::Push);
+        // An update of another project leaves the refusal; of its own, Push is back.
+        let mut state = OpState { push_failure: Some(PushFailure { project: "web".into(), branch: "main".into(), reason: REMOTE_AHEAD }), ..Default::default() };
+        let face = |state: &OpState| push_face(state.push_failure.as_ref().map(|f| f.reason), false, false, false);
+        state.updated("api");
+        assert_eq!(face(&state), PushFace::Update);
+        state.updated("web");
+        assert_eq!(face(&state), PushFace::Push);
     }
 
     #[test]

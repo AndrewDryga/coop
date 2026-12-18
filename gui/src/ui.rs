@@ -10790,16 +10790,36 @@ impl Shell {
     /// and says how each went when the last one ends. A project whose loop is running is left
     /// alone: its agent is committing on that branch.
     pub fn fetch_and_rebase(&mut self, cx: &mut Context<Self>) {
+        self.update_from_remote(None, cx);
+    }
+
+    /// Update from the remote for one project: a branch's main button after the remote refused
+    /// its push for commits this Mac lacks. The same step, guards and toast as for all of them.
+    pub fn update_project(&mut self, project: &str, cx: &mut Context<Self>) {
+        self.run_menu = None;
+        self.update_from_remote(Some(project), cx);
+    }
+
+    /// A project's branch was updated from the remote, so a push the remote refused for its new
+    /// commits no longer stands, and Push is its main button again.
+    fn updated(&mut self, project: &str) {
+        if let Some(op) = self.op.as_ref().filter(|op| op.kind == OpKind::Push) {
+            op.state.lock().unwrap_or_else(|e| e.into_inner()).updated(project);
+        }
+    }
+
+    /// `fetch_and_rebase` for every project in view, or for `only` that one.
+    fn update_from_remote(&mut self, only: Option<&str>, cx: &mut Context<Self>) {
         // A push signs and moves the branch a rebase moves, so one waits for the other.
         if self.op.as_ref().is_some_and(|op| matches!(op.kind, OpKind::Push | OpKind::Sign)) && self.op_running() {
-            return self.say("A push is running. Update from the remote once it has finished.", cx);
+            return self.say(crate::model::UPDATE_HELD_BY_PUSH, cx);
         }
         self.confirm_sync = false;
         let demo = self.mode == Mode::Demo;
         let (mut run, mut skipped) = (Vec::new(), Vec::new());
         {
             let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
-            for p in world.projects.iter().filter(|p| self.rebases(p)) {
+            for p in world.projects.iter().filter(|p| self.rebases(p) && only.is_none_or(|name| p.name == name)) {
                 if p.background_loop == Some(true) {
                     skipped.push(p.name.clone());
                 } else {
@@ -10832,6 +10852,9 @@ impl Shell {
                 cx.background_executor().timer(Duration::from_millis(2500)).await;
                 let _ = this.update(cx, |this, cx| {
                     this.pulling.retain(|n| !names.contains(n));
+                    for name in &names {
+                        this.updated(name);
+                    }
                     this.say("Simulated: updated from the remote", cx)
                 });
             })
@@ -10862,6 +10885,9 @@ impl Shell {
             let _ = this.update(cx, |this, cx| {
                 this.pulling.retain(|n| !names.contains(n));
                 let done: Vec<String> = pulled.iter().filter(|(_, r)| r.is_ok()).map(|((_, name), _)| name.clone()).collect();
+                for name in &done {
+                    this.updated(name);
+                }
                 let mut said: Vec<String> = Vec::new();
                 if !done.is_empty() {
                     said.push(format!("Updated {} from the remote.", crate::setup::list_few(&done)));
