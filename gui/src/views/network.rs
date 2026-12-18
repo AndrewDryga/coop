@@ -2008,6 +2008,8 @@ pub fn blocked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
                         };
                         return d.child(
                             ButtonSize::LARGE.button("blocked-save", label, true)
+                                // Keeps where it was drawn, so the window self-test presses it by name.
+                                .track_scroll(&shell.scroll("blocked-save").handle)
                                 .tooltip(tip(why))
                                 .on_click(cx.listener(|this, _, _, cx| this.add_blocked_rule(cx))),
                         );

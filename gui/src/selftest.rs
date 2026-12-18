@@ -4406,13 +4406,21 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         "a blocked destination shows its attempts first",
         window.update(cx, |s, _, _| s.showing_activity() && !s.activity.view.hosts && s.blocked.is_none()).unwrap_or(false),
     );
-    click(cx, 1347., 232.);
-    send(cx, vec![]);
-    let allowed = window.update(cx, |s, _, _| s.blocked.as_ref().is_some_and(|(_, host)| host == "registry.yarnpkg.com") && !s.activity.open).unwrap_or(false);
-    check("Create rule opens the selected host's fix", allowed);
-    click(cx, 1360., 861.);
-    send(cx, vec![]);
-    check("adding a rule opens access review", window.update(cx, |s, _, _| s.approval.is_some() && s.blocked.is_none()).unwrap_or(false));
+    // Create rule… and the panel's Allow are pressed where they were last drawn, found by name.
+    let press = |cx: &mut gpui::AsyncApp, name: &str| {
+        let at = window.update(cx, |s, _, _| s.scroll(name).handle.bounds()).ok().filter(|b| b.size.width > px(0.));
+        if let Some(b) = at {
+            click(cx, f32::from(b.center().x), f32::from(b.center().y));
+        }
+        send(cx, vec![]);
+        at.is_some()
+    };
+    // The fix opens beside the list, which stays open, as Create rule… does from the sidebar.
+    let pressed = press(cx, "activity-rule");
+    let allowed = window.update(cx, |s, _, _| s.blocked.as_ref().is_some_and(|(_, host)| host == "registry.yarnpkg.com") && s.showing_activity()).unwrap_or(false);
+    check("Create rule opens the selected host's fix", pressed && allowed);
+    let pressed = press(cx, "blocked-save");
+    check("Allow on the fix opens access review", pressed && window.update(cx, |s, _, _| s.approval.is_some() && s.blocked.is_none()).unwrap_or(false));
 
     // The first launch, from a plan saved from a real project. Each stage's main button names
     // the first thing still missing.
