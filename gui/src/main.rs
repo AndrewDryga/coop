@@ -805,7 +805,7 @@ const TASK_STEPS: &[&str] = &[
     "group", "screens", "seen", "seen-half", "visit-seen", "screen", "send-note", "close-viewer",
     "show-seen", "pick-screens", "feed-scroll", "rail-scroll", "days", "done", "stacked", "down", "pan",
     "zoom", "backlog", "release", "releases", "picker", "consoles", "consoles-failed", "work", "work-list", "console", "discard",
-    "merge", "said-files", "dock", "agent", "pick", "stack", "thread", "queue", "queue-stop", "queue-edit",
+    "merge", "said-files", "dock", "agent", "pick", "stack", "thread", "queue", "queue-stop", "queue-edit", "queue-now",
     "chat", "diagnostics", "users", "boxes-open", "record", "viewed", "fold", "span", "review", "problem",
     "no-checks", "offline", "unread", "disk", "stalled", "quiet", "conflict", "changed", "checkout",
     "actions-jobs", "merged", "merge-dirty", "host", "ask-fork", "empty", "no-needs", "fresh", "labels", "bare",
@@ -1625,6 +1625,11 @@ fn main() {
                                     ));
                                     shell.project_threads.insert("atlas-api".into(), t);
                                 }
+                                // "agent=working": the same conversation, still answering.
+                                if how == "working" {
+                                    let said = shell.project_threads.get("atlas-api").map(|t| t.items().to_vec()).unwrap_or_default();
+                                    shell.project_threads.insert("atlas-api".into(), acp::Thread::shown(said, acp::State::Working));
+                                }
                                 if how == "long" {
                                     shell.attach_files(vec!["/tmp/before.png".into()], 1, cx);
                                     shell.agent_input.update(cx, |f, cx| f.insert("what about this one?", cx));
@@ -1697,17 +1702,52 @@ fn main() {
                                     shell.thread_drawn.set(u64::MAX);
                                 }
                             }
-                            // "queue=|<text>|<text>": each sent in the open task while its agent works, an
-                            // empty one as typed; "queue-stop" presses Stop; "queue-edit=<n>" opens one.
+                            // "queue=|<text>|<text>": each sent while the agent works in the open
+                            // conversation (the drawer's, the fork's or the task's), an empty one as
+                            // typed; "queue-stop" presses Stop; "queue-edit=<n>" opens one.
                             ("queue", list) => {
+                                let fork = match (&shell.landing, shell.tab) {
+                                    (Some(ui::Landing::Fork { .. }), ui::Tab::Activity) if shell.page == ui::Page::Review => true,
+                                    _ => false,
+                                };
                                 for text in list.split('|') {
+                                    let input = if shell.agent_open.is_some() {
+                                        shell.agent_input.clone()
+                                    } else if fork {
+                                        shell.fork_input.clone()
+                                    } else {
+                                        shell.thread_input.clone()
+                                    };
                                     if !text.is_empty() {
-                                        shell.thread_input.update(cx, |i, cx| i.set_text(text, cx));
+                                        input.update(cx, |i, cx| i.set_text(text, cx));
                                     }
-                                    shell.send_thread(cx);
+                                    if shell.agent_open.is_some() {
+                                        shell.send_agent(cx);
+                                    } else if fork {
+                                        shell.send_fork(cx);
+                                    } else {
+                                        shell.send_thread(cx);
+                                    }
                                 }
                             }
                             ("queue-stop", _) => shell.stop_thread(cx),
+                            // "queue-now=<n>" presses Send now on the open conversation's nth queued
+                            // message, "queue-now=all" Send all now.
+                            ("queue-now", which) => {
+                                let to = match (&shell.agent_open, &shell.landing, &shell.task) {
+                                    (Some(project), _, _) => Some(crate::queue::To::Agent(project.clone())),
+                                    (_, Some(ui::Landing::Fork { project, name }), _) if shell.page == ui::Page::Review => {
+                                        Some(crate::queue::To::Fork(project.clone(), name.clone()))
+                                    }
+                                    (_, _, Some((project, id))) => Some(crate::queue::To::Task(project.clone(), id.clone())),
+                                    _ => None,
+                                };
+                                if let Some(to) = to {
+                                    let ids: Vec<u64> = shell.queues.line(&to).map(|l| l.items.iter().map(|m| m.id).collect()).unwrap_or_default();
+                                    let chosen = if which == "all" { ids } else { ids.get(which.parse().unwrap_or(0)).copied().into_iter().collect() };
+                                    shell.send_now(to, chosen, cx);
+                                }
+                            }
                             ("queue-edit", n) => {
                                 if let Some((project, id)) = shell.task.clone() {
                                     let to = crate::queue::To::Task(project, id);

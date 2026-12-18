@@ -4789,6 +4789,89 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         let said = queued.as_ref().map(|(busy, held)| (*held, busy.items().len()));
         println!("      {said:?}");
     }
+    // Send now in each of the three conversations: the answer in progress stops, the chosen
+    // message goes next with a mark on the stopped answer, and the rest follow in order. Send
+    // all now sends every waiting message as one; messages that cannot go together stop nothing.
+    let interrupts = window
+        .update(cx, |shell, _, cx| {
+            use crate::queue::{BETWEEN, Queued, To};
+            let msg = |text: &str| Queued { id: 0, text: text.into(), files: Vec::new(), dir: String::new() };
+            let said = |t: &acp::Thread| -> Vec<String> {
+                t.items().iter().filter_map(|i| match i { acp::Item::You(t) => Some(t.clone()), _ => None }).collect()
+            };
+            let mut fails = Vec::new();
+            for to in [
+                To::Task("atlas-api".into(), "selftest-interrupt".into()),
+                To::Agent("atlas-api".into()),
+                To::Fork("atlas-api".into(), "selftest-interrupt".into()),
+            ] {
+                let busy = || acp::Thread::shown(vec![acp::Item::You("Start".into())], acp::State::Working);
+                let put = |shell: &mut Shell, thread: Arc<acp::Thread>| match &to {
+                    To::Task(p, i) => shell.threads.insert((p.clone(), i.clone()), thread),
+                    To::Agent(p) => shell.project_threads.insert(p.clone(), thread),
+                    To::Fork(p, f) => shell.fork_threads.insert((p.clone(), f.clone()), thread),
+                };
+                let thread = busy();
+                let kept = put(shell, thread.clone());
+                for text in ["A", "B", "C"] {
+                    shell.queues.add(to.clone(), msg(text));
+                }
+                let b = shell.queues.line(&to).map(|l| l.items[1].id).unwrap_or_default();
+                shell.send_now(to.clone(), vec![b], cx);
+                let marked = thread.items().iter().any(|i| matches!(i, acp::Item::Coop(t) if t.contains("interrupted this answer")));
+                let left: Vec<String> = shell.queues.line(&to).map(|l| l.items.iter().map(|m| m.text.clone()).collect()).unwrap_or_default();
+                for _ in 0..3 {
+                    shell.deliver_queued(cx);
+                }
+                if !(marked && left == ["A", "C"] && said(&thread) == ["Start", "B", "A", "C"]) {
+                    fails.push(format!("{to:?}: marked {marked}, left {left:?}, said {:?}", said(&thread)));
+                }
+                // Send all now: one message, in order, each kept whole.
+                let thread = busy();
+                put(shell, thread.clone());
+                for text in ["X", "Y"] {
+                    shell.queues.add(to.clone(), msg(text));
+                }
+                let all: Vec<u64> = shell.queues.line(&to).map(|l| l.items.iter().map(|m| m.id).collect()).unwrap_or_default();
+                shell.send_now(to.clone(), all, cx);
+                if said(&thread) != ["Start".to_string(), format!("X{BETWEEN}Y")] || shell.queues.line(&to).is_some() {
+                    fails.push(format!("{to:?} all: said {:?}", said(&thread)));
+                }
+                // Two files of one name cannot go as one: the answer goes on, and both wait with the reason.
+                let thread = busy();
+                put(shell, thread.clone());
+                for path in ["/tmp/one/x.png", "/tmp/two/x.png"] {
+                    shell.queues.add(to.clone(), Queued { files: vec![("x.png".into(), path.into())], ..msg("[@x.png]") });
+                }
+                let all: Vec<u64> = shell.queues.line(&to).map(|l| l.items.iter().map(|m| m.id).collect()).unwrap_or_default();
+                shell.send_now(to.clone(), all, cx);
+                let refused = shell.queues.line(&to).is_some_and(|l| l.items.len() == 2 && l.paused.as_deref().is_some_and(|why| why.contains("x.png")));
+                if !(refused && thread.busy()) {
+                    fails.push(format!("{to:?} refused: {refused}, busy {}", thread.busy()));
+                }
+                for id in shell.queues.line(&to).map(|l| l.items.iter().map(|m| m.id).collect::<Vec<_>>()).unwrap_or_default() {
+                    shell.queues.remove(&to, id);
+                }
+                match (&to, kept) {
+                    (To::Agent(p), Some(kept)) => {
+                        shell.project_threads.insert(p.clone(), kept);
+                    }
+                    (To::Task(p, i), _) => {
+                        shell.threads.remove(&(p.clone(), i.clone()));
+                    }
+                    (To::Fork(p, f), _) => {
+                        shell.fork_threads.remove(&(p.clone(), f.clone()));
+                    }
+                    _ => {}
+                }
+            }
+            fails
+        })
+        .unwrap_or_else(|_| vec!["the window closed".into()]);
+    check("Send now and Send all now interrupt the answer and deliver in order in all three conversations", interrupts.is_empty());
+    for fail in &interrupts {
+        println!("      {fail}");
+    }
     // A conversation of 2,000 messages draws only the rows near the view, at its end and at its start.
     let kept = window
         .update(cx, |shell, _, cx| {

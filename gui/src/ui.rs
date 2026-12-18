@@ -7141,14 +7141,9 @@ impl Shell {
     }
 
     /// The agent of a queued message's conversation, as the queue needs to know it.
-    fn queue_seen(&self, to: &crate::queue::To) -> crate::queue::Seen {
-        use crate::queue::{Seen, To};
-        let thread = match to {
-            To::Task(project, id) => self.threads.get(&(project.clone(), id.clone())),
-            To::Agent(project) => self.project_threads.get(project),
-            To::Fork(project, fork) => self.fork_threads.get(&(project.clone(), fork.clone())),
-        };
-        let Some(thread) = thread else { return Seen::Ended(NOT_RUNNING.into()) };
+    pub fn queue_seen(&self, to: &crate::queue::To) -> crate::queue::Seen {
+        use crate::queue::Seen;
+        let Some(thread) = self.queue_thread(to) else { return Seen::Ended(NOT_RUNNING.into()) };
         if thread.busy() {
             return Seen::Busy;
         }
@@ -7159,6 +7154,106 @@ impl Shell {
             crate::acp::State::Waiting => thread.cut().map_or(Seen::Answered, Seen::Ended),
             crate::acp::State::Failed(why) => Seen::Ended(why),
             _ => Seen::Ended(NOT_RUNNING.into()),
+        }
+    }
+
+    fn queue_thread(&self, to: &crate::queue::To) -> Option<&Arc<crate::acp::Thread>> {
+        use crate::queue::To;
+        match to {
+            To::Task(project, id) => self.threads.get(&(project.clone(), id.clone())),
+            To::Agent(project) => self.project_threads.get(project),
+            To::Fork(project, fork) => self.fork_threads.get(&(project.clone(), fork.clone())),
+        }
+    }
+
+    /// Why Send now cannot be pressed in this conversation's queue now. Drawn with the page, so
+    /// it never reads the project list: the page holds it while it draws.
+    pub fn send_now_why(&self, to: &crate::queue::To) -> Option<&'static str> {
+        let line = self.queues.line(to)?;
+        if line.now.is_some() {
+            Some("The chosen messages go once the answer stops")
+        } else if line.editing.is_some() {
+            Some("Save or cancel the open edit first")
+        } else if self.queue_sending(to).is_some() {
+            Some("Waits until the message on its way reaches the agent")
+        } else if matches!(to, crate::queue::To::Agent(_)) && self.queue_thread(to).is_some_and(|t| t.delivery_uncertain()) {
+            Some("Delivery of the previous message could not be confirmed. Use Send next to send it again.")
+        } else {
+            None
+        }
+    }
+
+    /// Send now: the chosen messages go ahead of the rest, together as one when there are
+    /// several. A busy agent is asked once to stop its answer, by the same request Stop sends,
+    /// and they go when it has; an idle one gets them at once. Until then nothing else goes out
+    /// on its own, and Stop still stops the agent and keeps every message.
+    pub fn send_now(&mut self, to: crate::queue::To, ids: Vec<u64>, cx: &mut Context<Self>) {
+        if self.send_now_why(&to).is_some() {
+            return;
+        }
+        // Read on a press, not while the queue is drawn: it reads the project list.
+        if let crate::queue::To::Fork(project, fork) = &to
+            && self.task_fork_running(project, fork)
+        {
+            return self.warn("The fork's loop is working. Messages wait until it stops.", cx);
+        }
+        if let Some(receipt) = self.queue_thread(&to).filter(|_| matches!(to, crate::queue::To::Agent(_))).map(|t| t.dispatched()) {
+            self.queues.after(receipt);
+        }
+        if self.queues.send_now(&to, &ids).is_none() {
+            return;
+        }
+        // Checked before the answer is stopped, so a message that cannot go stops nothing.
+        let checked = crate::queue::together(&self.queues.now(&to)).and_then(|message| {
+            link_tags(&mut message.text.clone(), &message.dir, &queued_files(message.files), self.mode == Mode::Live)
+                .map_err(|name| format!("{name} is not available. Edit the message or remove it."))
+        });
+        if let Err(why) = checked {
+            self.queues.pause(&to, why);
+        } else if self.mode == Mode::Live && matches!(to, crate::queue::To::Agent(_)) && !self.keep_drafts(cx) {
+            self.queues.pause(&to, "Could not save the messages. Free disk space or check file permissions, then send again.");
+        } else {
+            self.deliver_now(&to, cx);
+        }
+        cx.notify();
+    }
+
+    /// One step of a send now: ask the busy agent once to stop, and send when it is idle.
+    fn deliver_now(&mut self, to: &crate::queue::To, cx: &mut Context<Self>) {
+        let mut interrupted = self.queues.line(to).is_some_and(|l| l.interrupted);
+        if let Some(thread) = self.queue_thread(to).filter(|t| t.busy()).cloned() {
+            if !interrupted {
+                match thread.interrupt() {
+                    None => {}
+                    Some(true) => {
+                        self.queues.interrupted(to);
+                        interrupted = true;
+                    }
+                    Some(false) => {
+                        self.queues.pause(to, "Could not ask the agent to stop its answer. The messages wait here.");
+                        return cx.notify();
+                    }
+                }
+            }
+            // An answer that stopped at once is followed now, not a frame later.
+            if thread.busy() {
+                return;
+            }
+        }
+        let chosen = self.queues.now(to);
+        let message = match crate::queue::together(&chosen) {
+            Ok(message) => message,
+            Err(why) => return self.queues.pause(to, why),
+        };
+        if let Some(thread) = self.queue_thread(to).filter(|_| interrupted) {
+            let what = if chosen.len() == 1 { "a queued message" } else { "queued messages" };
+            thread.push(crate::acp::Item::Coop(format!("You interrupted this answer to send {what}.")));
+        }
+        self.queues.end_now(to);
+        if self.send_queued(to, message, cx) && !(matches!(to, crate::queue::To::Agent(_)) && self.mode == Mode::Live) {
+            for sent in chosen {
+                self.queues.sent(to, sent.id);
+            }
         }
     }
 
@@ -7185,6 +7280,9 @@ impl Shell {
     /// out, to that conversation, whatever the window shows. Open edits hold their line.
     pub fn deliver_queued(&mut self, cx: &mut Context<Self>) {
         self.clear_dispatched(cx);
+        for to in self.queues.now_lines() {
+            self.deliver_now(&to, cx);
+        }
         for to in self.queues.due_lines() {
             let seen = self.queue_seen(&to);
             if let Some(message) = self.queues.due(&to, seen) {
@@ -7193,15 +7291,19 @@ impl Shell {
         }
     }
 
+    /// Takes out of the project conversation's line every message its receipt covers: ids follow
+    /// the line's order, and messages sent together are covered by the last one's id.
     fn clear_dispatched(&mut self, cx: &mut Context<Self>) {
         let sent: Vec<_> = self
             .queues
             .lines()
-            .filter_map(|(to, line)| {
-                let crate::queue::To::Agent(project) = to else { return None };
-                let thread = self.project_threads.get(project)?;
-                let head = line.items.first()?;
-                (head.dir == thread.spec.dir && head.id <= thread.dispatched()).then_some((to.clone(), head.id))
+            .flat_map(|(to, line)| {
+                let thread = match to {
+                    crate::queue::To::Agent(project) => self.project_threads.get(project),
+                    _ => None,
+                };
+                let covered = |m: &&crate::queue::Queued| thread.is_some_and(|t| m.dir == t.spec.dir && m.id <= t.dispatched());
+                line.items.iter().take_while(covered).map(|m| (to.clone(), m.id)).collect::<Vec<_>>()
             })
             .collect();
         for (to, id) in sent {
@@ -7212,29 +7314,34 @@ impl Shell {
     /// Sends one queued message to its conversation, by the path a press of Send takes. It
     /// leaves the queue only once it went out; otherwise its line pauses with the reason, which
     /// the queue shows in place of the alert a press would get.
-    fn send_queued(&mut self, to: &crate::queue::To, message: crate::queue::Queued, cx: &mut Context<Self>) {
+    /// True when it went out.
+    fn send_queued(&mut self, to: &crate::queue::To, message: crate::queue::Queued, cx: &mut Context<Self>) -> bool {
         use crate::queue::To;
         if let To::Agent(project) = to
             && self.mode == Mode::Live
         {
             let Some(thread) = self.project_threads.get(project) else {
-                return self.queues.pause(to, NOT_RUNNING);
+                self.queues.pause(to, NOT_RUNNING);
+                return false;
             };
             if thread.spec.dir != message.dir {
-                return self.queues.pause(to, "This message belongs to a different checkout.");
+                self.queues.pause(to, "This message belongs to a different checkout.");
+                return false;
             }
             if message.id <= thread.dispatched() {
                 self.remove_queued(to, message.id, cx);
-                return;
+                return false;
             }
             if !self.keep_drafts(cx) {
-                return self.queues.pause(to, "Could not save the message. Free disk space or check file permissions, then try again.");
+                self.queues.pause(to, "Could not save the message. Free disk space or check file permissions, then try again.");
+                return false;
             }
         }
         let mut text = message.text;
         let files = queued_files(message.files);
         if let Err(name) = link_tags(&mut text, &message.dir, &files, self.mode == Mode::Live) {
-            return self.queues.pause(to, format!("{name} is not available. Edit the message or remove it."));
+            self.queues.pause(to, format!("{name} is not available. Edit the message or remove it."));
+            return false;
         }
         // The window sends it, not a press: the place whose pickers are on screen stays in use,
         // the alert on screen stays, and a conversation not on screen is not scrolled.
@@ -7268,6 +7375,7 @@ impl Shell {
             (false, _) => self.queues.pause(to, said.unwrap_or_else(|| "The conversation is not available".into())),
         }
         cx.notify();
+        sent
     }
 
     /// The person's go-ahead for a paused line: its oldest message goes now, or after the answer
@@ -7286,6 +7394,8 @@ impl Shell {
         cx.notify();
     }
 
+    /// The receipt id of the message on its way to the project conversation's agent: it and every
+    /// lower id of the line went together, so they are not shown or changed while it goes.
     pub fn queue_sending(&self, to: &crate::queue::To) -> Option<u64> {
         let crate::queue::To::Agent(project) = to else { return None };
         let thread = self.project_threads.get(project)?;
@@ -7296,7 +7406,7 @@ impl Shell {
     /// The normal composer owns paste, file drops, screenshot comments and undo.
     /// Park its draft before loading the queued message, including its attachment tags.
     pub fn edit_queued(&mut self, to: crate::queue::To, id: u64, window: &mut Window, cx: &mut Context<Self>) {
-        if self.composer_to(to.slot()).as_ref() != Some(&to) || self.queue_sending(&to) == Some(id) {
+        if self.composer_to(to.slot()).as_ref() != Some(&to) || self.queue_held(&to, id) {
             return;
         }
         if let Some(open) = self.queues.editing(&to) {
@@ -7339,8 +7449,21 @@ impl Shell {
         }
     }
 
+    /// Whether a queued message is on its way, or chosen to go once the answer stops: it cannot
+    /// be edited then.
+    pub fn queue_held(&self, to: &crate::queue::To, id: u64) -> bool {
+        self.on_its_way(to, id) || self.queues.line(to).and_then(|l| l.now.as_ref()).is_some_and(|now| now.contains(&id))
+    }
+
+    /// Sent to the project conversation's agent and not yet confirmed: with the message on its
+    /// way, every one sent together with it.
+    pub fn on_its_way(&self, to: &crate::queue::To, id: u64) -> bool {
+        let receipt = self.queue_thread(to).map_or(0, |t| t.dispatched());
+        self.queue_sending(to).is_some_and(|sending| id <= sending && id > receipt)
+    }
+
     pub fn remove_queued(&mut self, to: &crate::queue::To, id: u64, cx: &mut Context<Self>) {
-        if self.queue_sending(to) == Some(id) {
+        if self.on_its_way(to, id) {
             return;
         }
         if self.queues.editing(to) == Some(id) {

@@ -5693,14 +5693,52 @@ pub fn queued(shell: &Shell, to: crate::queue::To, cx: &mut Context<Shell>) -> O
     let small = |id: (&'static str, usize)| {
         interactive(remove_button(id, theme::HEIGHT_INLINE))
     };
-    let sending = shell.queue_sending(&to);
-    let mut visible = line.items.iter().filter(|m| Some(m.id) != sending).peekable();
-    visible.peek()?;
-    let rows = visible.enumerate().map(|(i, message)| {
+    // The message on its way to the agent, with any sent together with it, is no longer here.
+    let visible: Vec<&crate::queue::Queued> = line.items.iter().filter(|m| !shell.on_its_way(&to, m.id)).collect();
+    if visible.is_empty() {
+        return None;
+    }
+    // Send now stops the answer in progress first, the same way Stop does, so it says so.
+    let why_not = shell.send_now_why(&to);
+    let busy = matches!(shell.queue_seen(&to), crate::queue::Seen::Busy);
+    let now_tip = if busy { "Stops the current answer and sends this message now" } else { "Sends this message now" };
+    let header = (visible.len() > 1).then(|| {
+        let all: Vec<u64> = visible.iter().map(|m| m.id).collect();
+        let target = to.clone();
+        let says = if line.now.is_some() {
+            "Sending once the current answer stops".to_string()
+        } else {
+            format!("{} waiting", visible.len())
+        };
+        let button = match why_not {
+            Some(why) => ButtonSize::SMALL.ghost_idle("queued-all", "Send all now", why),
+            None => ButtonSize::SMALL
+                .ghost("queued-all", "Send all now", false)
+                .tooltip(tip(if busy {
+                    "Stops the current answer and sends every waiting message now, together in one message"
+                } else {
+                    "Sends every waiting message now, together in one message"
+                }))
+                .on_click(cx.listener(move |this, _, _, cx| this.send_now(target.clone(), all.clone(), cx))),
+        };
+        div()
+            .pl(px(theme::SPACE_12))
+            .pr(px(theme::SPACE_6))
+            .pt(px(theme::SPACE_4))
+            .flex()
+            .items_center()
+            .justify_between()
+            .text_size(px(theme::TEXT_SM))
+            .text_color(theme::muted())
+            .child(says)
+            .child(crate::controls::probe(button, || "queued all"))
+    });
+    let rows = visible.into_iter().enumerate().map(|(i, message)| {
         let (id, key) = (message.id, message.id as usize);
         let open = line.editing == Some(id);
-        let (edit, drop, press) = (to.clone(), to.clone(), to.clone());
-        let row = action_if(("queued-row", key), !open)
+        let chosen = line.now.as_ref().is_some_and(|n| n.contains(&id));
+        let (edit, drop, press, now) = (to.clone(), to.clone(), to.clone(), to.clone());
+        let row = action_if(("queued-row", key), !open && !chosen)
             .px(px(theme::SPACE_12))
             .py(px(theme::SPACE_6))
             .flex()
@@ -5722,6 +5760,27 @@ pub fn queued(shell: &Shell, to: crate::queue::To, cx: &mut Context<Shell>) -> O
                         .child("Cancel"),
                 );
         }
+        if chosen {
+            return row
+                .child(div().mt(px(theme::SPACE_4)).flex_none().child(icon("up", theme::ICON_SM, theme::cyan())))
+                .child({
+                    let (shown, _) = queued_tags(&message.text);
+                    text.clamped_styled(3, gpui::StyledText::new(shown.clone()), shown.into())
+                })
+                .child(div().mt(px(theme::SPACE_2)).flex_none().text_size(px(theme::TEXT_SM)).text_color(theme::muted()).child("Sending next"));
+        }
+        let send = match why_not {
+            Some(why) => disabled(remove_button(("queued-now", key), theme::HEIGHT_INLINE), why)
+                .cursor_default()
+                .child(icon("up", theme::ICON_XS, theme::text_disabled())),
+            None => small(("queued-now", key))
+                .tooltip(tip(now_tip))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.send_now(now.clone(), vec![id], cx)
+                }))
+                .child(icon("up", theme::ICON_XS, theme::muted())),
+        };
         row.cursor_text()
             .hover(|s| s.bg(theme::wash_hover()))
             .on_click(cx.listener(move |this, _, window, cx| this.edit_queued(press.clone(), id, window, cx)))
@@ -5732,6 +5791,7 @@ pub fn queued(shell: &Shell, to: crate::queue::To, cx: &mut Context<Shell>) -> O
                 let styled = gpui::StyledText::new(shown.clone()).with_highlights(tags.into_iter().map(|r| (r, chip)));
                 text.clamped_styled(3, styled, shown.into())
             })
+            .child(crate::controls::probe(send, || format!("queued now {i}")))
             .child(
                 small(("queued-edit", key))
                     .tooltip(tip("Puts the message back in the message box to change it"))
@@ -5766,7 +5826,15 @@ pub fn queued(shell: &Shell, to: crate::queue::To, cx: &mut Context<Shell>) -> O
     });
     Some(
         div().mb(px(theme::SPACE_8)).flex().flex_col().gap(px(theme::SPACE_6)).children(paused).child(
-            div().rounded(px(theme::RADIUS_10)).border_1().border_color(theme::ring()).bg(theme::wash_hover()).flex().flex_col().children(rows),
+            div()
+                .rounded(px(theme::RADIUS_10))
+                .border_1()
+                .border_color(theme::ring())
+                .bg(theme::wash_hover())
+                .flex()
+                .flex_col()
+                .children(header)
+                .children(rows),
         ),
     )
 }

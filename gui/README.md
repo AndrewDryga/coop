@@ -1291,7 +1291,12 @@ agent. Each queued message goes to its own conversation after the answer before 
 whatever page is open. Press a queued message to load its text and files into the message box.
 You can paste a screenshot or drop a file. Return or the checkmark saves the message in place.
 Escape or **Cancel** keeps the original. Either way your earlier draft comes back. Press × to
-remove a queued message. After Stop, a failed answer, an
+remove a queued message. The arrow on a queued message sends it now: the agent is asked to stop
+its answer, as Stop asks, and once it has, that message goes next, the stopped answer is marked
+interrupted, and the others follow in order. With two or more waiting, **Send all now** sends them
+together as one message, in order and separated by a rule, with every file each names; messages
+that attach different files under one name go one at a time. Nothing else goes out while the
+answer stops, and Stop still stops the agent and keeps every message. After Stop, a failed answer, an
 agent that ended or a file that is gone, the queue waits until you press **Send next**, and Return
 adds behind it. The regular window restores queued messages paused. After an interruption,
 Coop checks delivery records and refreshes the running container list. An already
@@ -1398,9 +1403,10 @@ finishes that fork's merge and opens the branch with the note that offers the pu
 `users=writing`, `users=answered` or `users=missing` asks the open fork's agent what changes for
 the person's users, and shows the Summary while it writes, after it gave the two lines, or after an
 answer without them.
-In `COOP_GUI_TASKS`, `queue=|<text>|<text>` sends each text in the open task while its agent
-works (after `thread=working`; an empty one sends what is typed), `queue-stop` presses Stop and
-`queue-edit=<n>` opens a queued message for editing. `thread=failed` (a sign-in) and `thread=crashed`
+In `COOP_GUI_TASKS`, `queue=|<text>|<text>` sends each text in the open conversation while its
+agent works (after `thread=working`, `agent=working` or, on Review, `chat=working`; an empty one
+sends what is typed), `queue-stop` presses Stop, `queue-edit=<n>` opens a queued message for
+editing and `queue-now=<n>` (or `queue-now=all`) presses Send now (or **Send all now**). `thread=failed` (a sign-in) and `thread=crashed`
 show a stopped agent. `opening=<title>` shows the panel of a task just filed while it waits to be listed, and
 `opening-late=<title>` that panel after the wait ran out. After `open=<title>` of a blocked task,
 `answer-sending` holds its answer as being sent, until the window closes, and `answer-refused` (or

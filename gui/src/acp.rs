@@ -1455,6 +1455,21 @@ impl Thread {
         }
     }
 
+    /// Asks the agent to stop the answer in progress, for messages the person sends now. Unlike
+    /// `cancel` it never ends the agent: `None` while no answer has started, so the caller asks
+    /// again later, and `Some(false)` when the request could not be written.
+    pub fn interrupt(&self) -> Option<bool> {
+        if self.spec.argv.is_empty() {
+            // A simulated answer has no turn to cancel: it ends here.
+            return (self.state() == State::Working).then(|| self.set(State::Waiting)).map(|_| true);
+        }
+        if locked(&self.turn).is_none() {
+            return None;
+        }
+        let session = locked(&self.session).clone();
+        Some(self.write(json!({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": session}})))
+    }
+
     /// Ends the agent and takes its tab away, whatever it was doing.
     pub fn put_away(&self) {
         self.away.store(true, Ordering::Relaxed);
@@ -1993,6 +2008,74 @@ mod tests {
         let log = locked(&task.startup_output);
         assert!(log.exit.is_some());
         assert!(log.lines.iter().any(|l| l == "Waiting for a startup slot"));
+    }
+
+    /// A scripted agent: it answers the first prompt only once it is cancelled, and records each
+    /// line it reads in `said`.
+    #[test]
+    fn interrupt_cancels_the_answer_in_progress_and_keeps_the_agent_for_the_next_message() {
+        use std::time::{Duration, Instant};
+        let script = r#"
+            id() { printf '%s' "$1" | sed -n 's/^{[^{]*"id":\([0-9]*\).*/\1/p'; }
+            read -r line || exit 1
+            echo '{"jsonrpc":"2.0","id":1,"result":{}}'
+            read -r line || exit 1
+            echo '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"s1"}}'
+            read -r line || exit 1
+            printf '%s\n' "$line" >> said
+            first=$(id "$line")
+            read -r line || exit 1
+            printf '%s\n' "$line" >> said
+            echo "{\"jsonrpc\":\"2.0\",\"id\":$first,\"result\":{\"stopReason\":\"cancelled\"}}"
+            read -r line || exit 1
+            printf '%s\n' "$line" >> said
+            echo "{\"jsonrpc\":\"2.0\",\"id\":$(id "$line"),\"result\":{\"stopReason\":\"end_turn\"}}"
+            read -r line
+            exit 0
+        "#;
+        let dir = std::env::temp_dir().join(format!("coop-gui-interrupt-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("agent"), script).unwrap();
+        let t = Thread::open(Spec {
+            dir: dir.to_string_lossy().into_owned(),
+            argv: vec!["/bin/sh".into(), "agent".into()],
+            file: dir.join("thread.json").to_string_lossy().into_owned(),
+            ..Default::default()
+        });
+        let until = Instant::now() + Duration::from_secs(10);
+        let wait = |done: &dyn Fn() -> bool| {
+            while !done() && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
+        // Idle, nothing is cancelled and nothing ends.
+        assert_eq!(t.interrupt(), None);
+        t.send("A long question".into());
+        wait(&|| locked(&t.turn).is_some());
+        assert_eq!(t.interrupt(), Some(true));
+        wait(&|| t.state() == State::Waiting);
+        assert_eq!(t.cut().as_deref(), Some("The agent was stopped"));
+        assert_eq!(t.interrupt(), None);
+        assert!(t.send_queued(&t.current_spec(), 7, "The correction".into()));
+        wait(&|| t.state() == State::Waiting && t.cut().is_none());
+        let said = std::fs::read_to_string(dir.join("said")).unwrap_or_default();
+        assert_eq!(t.dispatched(), 7);
+        t.close();
+        let _ = std::fs::remove_dir_all(&dir);
+        let lines: Vec<&str> = said.lines().collect();
+        assert_eq!(lines.len(), 3, "{said}");
+        assert!(lines[0].contains("session/prompt") && lines[0].contains("A long question"));
+        assert!(lines[1].contains("session/cancel") && !lines[1].contains("\"id\""));
+        assert!(lines[2].contains("session/prompt") && lines[2].contains("The correction"));
+        assert_eq!(t.items().iter().filter(|i| matches!(i, Item::You(_))).count(), 2);
+    }
+
+    #[test]
+    fn a_simulated_answer_ends_when_interrupted() {
+        let t = Thread::shown(vec![Item::You("Start".into())], State::Working);
+        assert_eq!(t.interrupt(), Some(true));
+        assert!(t.state() == State::Waiting);
+        assert_eq!(t.interrupt(), None);
     }
 
     #[test]
