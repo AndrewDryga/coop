@@ -83,8 +83,8 @@ fn talk(chat: &Arc<Chat>, dir: &str, argv: &[String], root: &str, prompt: &str) 
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("Could not run coop: {e}"))?;
-    let mut stdin = child.stdin.take().ok_or("coop gave no input")?;
-    let stdout = child.stdout.take().ok_or("coop gave no output")?;
+    let mut stdin = child.stdin.take().ok_or("Coop gave no input")?;
+    let stdout = child.stdout.take().ok_or("Coop gave no output")?;
     // What coop prints beside the protocol says why a start failed.
     let said = Arc::new(Mutex::new(Vec::<String>::new()));
     if let Some(err) = child.stderr.take() {
@@ -1540,8 +1540,8 @@ impl Thread {
             .spawn()
             .map_err(|e| format!("Could not run coop: {e}"))?;
         drop(recovery);
-        let stdin = child.stdin.take().ok_or("coop gave no input")?;
-        let stdout = child.stdout.take().ok_or("coop gave no output")?;
+        let stdin = child.stdin.take().ok_or("Coop gave no input")?;
+        let stdout = child.stdout.take().ok_or("Coop gave no output")?;
         let said = Arc::new(Mutex::new(Vec::<String>::new()));
         if let Some(err) = child.stderr.take() {
             let said = said.clone();
@@ -1613,7 +1613,7 @@ impl Thread {
             let mut process = locked(&child);
             let _ = process.kill();
             let _ = process.wait();
-            Err(format!("{}. The connection to coop closed during startup.", self.startup_label()))
+            Err(format!("{}. The connection to Coop closed during startup.", self.startup_label()))
         };
         setup(
             json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": 1, "clientCapabilities": {"fs": {"readTextFile": false, "writeTextFile": false}, "terminal": false}}}),

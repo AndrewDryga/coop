@@ -1918,7 +1918,7 @@ fn review_bar(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                                     idle_button("review-send", label, "The fork's loop or its agent is working. Stop it or wait for it first.")
                                 } else if reworks {
                                     button("review-send", label, true)
-                                        .tooltip(tip("coop adds your comments to the fork's task as its next round and starts the fork's loop on it, with its checks and its own review."))
+                                        .tooltip(tip("Coop adds your comments to the fork's task as its next round and starts the fork's loop on it, with its checks and its own review."))
                                         .on_click(cx.listener(|this, _, _, cx| this.rework_review(cx)))
                                 } else {
                                     button("review-send", label, true).on_click(cx.listener(|this, _, _, cx| this.send_review(cx)))
@@ -2403,7 +2403,7 @@ fn fork_unread(project: &Project, f: &Fork, why: &str, cx: &mut Context<Shell>) 
             .child(div().w(px(150.)).flex_none().text_color(theme::muted()).child(label.to_string()))
             .child(value.flex_1().min_w_0().text_color(theme::text()))
     };
-    div().flex_1().min_h_0().p(px(theme::SPACE_20)).flex().flex_col().gap(px(theme::SPACE_16)).child(notice(Tone::Warn, "coop could not read this fork", why.to_string())).child(
+    div().flex_1().min_h_0().p(px(theme::SPACE_20)).flex().flex_col().gap(px(theme::SPACE_16)).child(notice(Tone::Warn, "Coop could not read this fork", why.to_string())).child(
         panel()
             .flex()
             .flex_col()
@@ -2545,7 +2545,7 @@ fn checks_tab(
         StepState::Running => "Trying the work on a temporary copy".to_string(),
         StepState::Passed => format!("The fork's work fits on {into} with no conflict."),
         StepState::Failed if read.conflict => format!("The fork conflicts with {into}."),
-        _ => "coop stopped here. Its output says why.".to_string(),
+        _ => "Coop stopped here. Its output says why.".to_string(),
     };
     let flagged: Vec<&(String, String)> =
         review.map(|r| r.warnings.iter().filter(|w| !w.0.contains("No project checks")).collect()).unwrap_or_default();
@@ -2649,7 +2649,7 @@ fn checks_tab(
     } else {
         match review {
             None => Some("Still reading the fork.".into()),
-            Some(r) if !r.failed.is_empty() => Some(format!("coop could not read this fork: {}", r.failed)),
+            Some(r) if !r.failed.is_empty() => Some(format!("Coop could not read this fork: {}", r.failed)),
             Some(r) if r.commits.is_empty() => Some("This fork has no commits to check.".into()),
             Some(_) => None,
         }
@@ -3398,7 +3398,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
         } else if review.is_none() {
             Some("Still reading the fork.".into())
         } else if let Some(why) = review.as_ref().map(|r| &r.failed).filter(|w| !w.is_empty()) {
-            Some(format!("coop could not read this fork: {why}"))
+            Some(format!("Coop could not read this fork: {why}"))
         } else if commits == 0 {
             Some(format!("This fork has no commits to {what}."))
         } else {
@@ -3735,7 +3735,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
         // coop merges a fork only once its boxes stop, the preview's too: it says so and offers Stop.
         .when(shell.confirm_merge && can_merge && previewing, |d| {
             d.child(
-                notice(Tone::Warn, format!("Fork {}'s preview is running", f.name), "coop merges the fork after its preview stops.")
+                notice(Tone::Warn, format!("Fork {}'s preview is running", f.name), "Coop merges the fork after its preview stops.")
                     .items_center()
                     .child(super::preview::stop_button(shell, &project.name, Some(&f.name), cx)),
             )

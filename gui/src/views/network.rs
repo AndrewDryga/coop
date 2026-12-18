@@ -1602,7 +1602,7 @@ fn settings_lock(review: &crate::approve::Review) -> Option<&'static str> {
     match (review.answered.is_empty(), review.question.is_some()) {
         (true, _) => None,
         (false, true) => Some("Answer the question below first"),
-        (false, false) => Some("coop is saving the approval"),
+        (false, false) => Some("Coop is saving the approval"),
     }
 }
 
@@ -1840,7 +1840,7 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
         // The review's buttons in their place while coop reads it, and while it saves the yes.
         (_, None, None) => {
             let reading = review.answered.is_empty();
-            let why = if reading { "Reading the request" } else { "coop is saving the approval" };
+            let why = if reading { "Reading the request" } else { "Coop is saving the approval" };
             foot.children(review.working.map(|working| said(working.into(), theme::muted())))
                 .children(review.after.iter().map(|l| said(l.clone(), theme::body())))
                 .child(
@@ -1982,7 +1982,7 @@ pub fn services_panel(shell: &Shell, cx: &mut Context<Shell>) -> Option<Div> {
         (None, Some(false)) => {
             let title = review.after.first().cloned().unwrap_or_else(|| crate::start::NOT_STARTED.into());
             let detail: Vec<&str> =
-                review.after.iter().skip(1).map(String::as_str).filter(|l| *l == crate::start::REFUSED_DETAIL || !l.contains("coop ")).collect();
+                review.after.iter().skip(1).map(String::as_str).filter(|l| !l.contains("coop ")).collect();
             foot.child(notice(Tone::Warn, title, detail.join(" "))).child(
                 buttons().child(
                     ButtonSize::LARGE.button("services-again", "Review again", false)
@@ -1993,7 +1993,7 @@ pub fn services_panel(shell: &Shell, cx: &mut Context<Shell>) -> Option<Div> {
         // coop downloads a service image to read the review: which one, in place of a bare spinner.
         _ if let Some(downloading) = downloading => foot.child(said(downloading, theme::muted())).child(
             buttons()
-                .child(ButtonSize::LARGE.idle("services-no", "Decline", "coop is still reading what the services need"))
+                .child(ButtonSize::LARGE.idle("services-no", "Decline", "Coop is still reading what the services need"))
                 .child(ButtonSize::LARGE.busy("services-yes", "Reading…")),
         ),
         // The yes is on its way to the console.
@@ -2270,7 +2270,7 @@ pub fn blocked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
                     }
                     if let Some(edit) = &b.edit {
                         let (label, why) = if edit.digest.is_empty() {
-                            ("Review access", "Opens coop's approval, which lists every rule waiting for approval.")
+                            ("Review access", "Opens Coop's approval, which lists every rule waiting for approval.")
                         } else {
                             ("Allow", "Adds the rule to the project file and opens its approval. Nothing is allowed until you approve it.")
                         };
@@ -2475,7 +2475,7 @@ pub fn record_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option
                     .pb(px(theme::SPACE_20))
                     .when(failed, |d| d.child(empty_state("x-circle", "Could not read this network record", "Coop is trying again.")))
                     .when(totals.incomplete, |d| {
-                        d.child(notice(Tone::Warn, "This record is not complete", "coop kept only part of this run's details. The hosts and blocked attempts it did record are listed.").mb(px(theme::SPACE_12)))
+                        d.child(notice(Tone::Warn, "This record is not complete", "Coop kept only part of this run's details. The hosts and blocked attempts it did record are listed.").mb(px(theme::SPACE_12)))
                     })
                     .when(!failed, |d| {
                         d.child(section("Hosts", hosts.len()))

@@ -173,7 +173,7 @@ pub fn stop_button(shell: &Shell, project: &str, fork: Option<&str>, cx: &mut Co
 /// Open preview: the first address, and a menu of all of them when there are several.
 fn open_button(shell: &Shell, links: &[PortLink], named: &str, cx: &mut Context<Shell>) -> Div {
     let Some(first) = links.first().cloned() else {
-        return div().child(ButtonSize::REGULAR.idle("preview-open", "Open preview", "coop has not reported this preview's address yet"));
+        return div().child(ButtonSize::REGULAR.idle("preview-open", "Open preview", "Coop has not reported this preview's address yet"));
     };
     let face = ButtonSize::REGULAR.button("preview-open", "Open preview", false)
         .tooltip(tip(first.hint()))
@@ -275,7 +275,7 @@ pub fn running_list(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option
                 Some(link) => ButtonSize::SMALL.button(("preview-open-row", i), "Open", false)
                     .tooltip(tip(link.hint()))
                     .on_click(cx.listener(move |this, _, _, cx| link.open(this, cx))),
-                None => ButtonSize::SMALL.idle(("preview-open-row", i), "Open", "coop has not reported this preview's address yet"),
+                None => ButtonSize::SMALL.idle(("preview-open-row", i), "Open", "Coop has not reported this preview's address yet"),
             })
             .into_any_element()
     })))

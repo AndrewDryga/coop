@@ -2,9 +2,9 @@
 name: docs-one-word-per-thing
 description: one term for each thing across the README, docs, help text and messages; the table of terms to use and the words they replace
 scope: docs
-sources: [README.md, docs, MIGRATING.md, CONTRIBUTING.md, internal/cli/help.go, site/docs.html]
+sources: [README.md, docs, MIGRATING.md, CONTRIBUTING.md, internal/cli/help.go, site/docs.html, gui/src]
 check: none
-updated: 2026-12-12
+updated: 2026-12-18
 ---
 
 # Use one word for each thing, on every page
@@ -60,8 +60,24 @@ client image) and four notations for a target.
 - Another tool's own term stays: Docker's "named volume", a Git worktree, an AppArmor or Seatbelt
   profile, an evaluation's runtime profile, a JSON field or config key such as `signoff`.
 - A new term goes into this table in the same commit that introduces it.
+- The desktop app (`gui/`): its status, error, notice, tooltip and empty-state sentences are the
+  tool's messages and write Coop, at the start of a sentence and inside it ("Coop saved nothing.").
+  The menu bar, the window title, the About sheet and the update offer name the product: co:op.
+  A command or a file name stays lower case in its exact form (`coop up`), and text from coop's
+  own output is never changed. The gui test `the_apps_sentences_write_coop_with_a_capital` fails on
+  a string that starts a sentence with lower-case "coop <verb>"; a line opts out with `// name:` and
+  why.
 
 ## Changelog
+- 2026-12-18 — added the desktop app's spelling (task
+  2026-12-18-write-the-app-s-name-the-same-way-in-every-sente). Swept the string literals in
+  `gui/src`: about 113 already wrote "Coop"; 58 lines with a lower-case sentence about the tool now
+  write "Coop" (status lines, notices, tooltips, errors, the Boxes "Coop's helpers" row, the tests
+  that pin them);
+  of 9 "co:op" literals, 2 were message sentences ("Applies after Coop restarts.", the test
+  notification's title) and 7 name the product (menus, window title, app identity, help, Quit
+  button, diagnostics). Commands, file names and "the coop command" / "Could not run coop" (the
+  program) stay lower case. Added the gui test that fails on the lower-case form.
 - 2026-12-12 — added "feedback" for what `coop tasks reopen` takes (task
   2026-12-09-send-a-person-s-review-comments-to-an-agent-reop). Swept docs/ and help.go: no other
   word names it yet.

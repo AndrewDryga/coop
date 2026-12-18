@@ -478,7 +478,7 @@ fn failure(v: &Value, stderr: &str) -> String {
         }
         return out;
     }
-    let last = stderr.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("coop did not answer").trim();
+    let last = stderr.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("Coop did not answer").trim();
     last.trim_start_matches('✗').trim().to_string()
 }
 
@@ -513,20 +513,20 @@ pub fn plan(dir: &str, choices: &Choices) -> Result<Plan, String> {
     let mut args = vec!["--plan".to_string(), "--json".into()];
     args.extend(choices.args());
     let (v, _) = init_json(dir, &args)?;
-    parse_plan(&v).ok_or_else(|| "coop printed a plan this app cannot read. Update the app.".to_string())
+    parse_plan(&v).ok_or_else(|| "Coop printed a plan this app cannot read. Update the app.".to_string())
 }
 
 /// Whether Git, the container runtime and the image are ready.
 pub fn check(dir: &str) -> Result<Check, String> {
     let (v, _) = init_json(dir, &["--check".to_string(), "--json".into()])?;
-    parse_check(&v).ok_or_else(|| "coop printed a check this app cannot read. Update the app.".to_string())
+    parse_check(&v).ok_or_else(|| "Coop printed a check this app cannot read. Update the app.".to_string())
 }
 
 /// Runs each detected language's version command in the project's box, with no network. Coop
 /// builds no image and changes no project file for it.
 pub fn check_tools(dir: &str) -> Result<ToolCheck, String> {
     let (v, _) = init_json(dir, &["--check-tools".to_string(), "--json".into()])?;
-    parse_tool_check(&v).ok_or_else(|| "coop printed a tool check this app cannot read. Update the app.".to_string())
+    parse_tool_check(&v).ok_or_else(|| "Coop printed a tool check this app cannot read. Update the app.".to_string())
 }
 
 pub enum Committed {
@@ -544,7 +544,7 @@ pub fn commit(dir: &str, digest: &str) -> Result<Committed, String> {
         return Ok(Committed::Stale);
     }
     if v["committed"].as_bool() != Some(true) {
-        return Err("coop did not commit the setup files and gave no reason.".into());
+        return Err("Coop did not commit the setup files and gave no reason.".into());
     }
     Ok(Committed::Done(strings(&v["paths"]).len()))
 }
@@ -565,7 +565,7 @@ fn commit_tool_versions_with(coop: &std::path::Path, dir: &str, digest: &str) ->
         return Ok(Committed::Stale);
     }
     if v["committed"].as_bool() != Some(true) || strings(&v["paths"]) != [".tool-versions"] {
-        return Err("coop did not commit .tool-versions and gave no reason.".into());
+        return Err("Coop did not commit .tool-versions and gave no reason.".into());
     }
     Ok(Committed::Done(1))
 }
@@ -591,10 +591,10 @@ pub fn apply(dir: &str, digest: &str, choices: &Choices, commit_changes: bool) -
     if v["stale"].as_bool() == Some(true) {
         return parse_plan(&v["plan"])
             .map(|p| Applied::Stale(Box::new(p)))
-            .ok_or_else(|| "The project changed, and coop printed no new plan.".to_string());
+            .ok_or_else(|| "The project changed, and Coop printed no new plan.".to_string());
     }
     if v["applied"].as_bool() != Some(true) {
-        return Err("coop did not set the project up and gave no reason.".into());
+        return Err("Coop did not set the project up and gave no reason.".into());
     }
     let differs = strings(&v["differences"]);
     if !differs.is_empty() {

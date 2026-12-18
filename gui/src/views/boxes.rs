@@ -496,7 +496,7 @@ fn row(cols: Columns, shell: &Shell, w: &World, b: &BoxStat, place: Place, cx: &
                             if armed { "x" } else { "power" },
                             "Stop or kill this box",
                             able,
-                            "coop does not list this box, so it cannot be stopped from here.",
+                            "Coop does not list this box, so it cannot be stopped from here.",
                         )
                         .when(armed, |d| d.bg(theme::wash_control_hover()))
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -746,7 +746,7 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
             (!selected.iter().any(|b| b.stats_missing)).then(|| show(selected.iter().map(|b| figure(b)).sum::<f64>() + 0.0))
         };
         match (part(false), part(true)) {
-            (Some(yours), Some(helpers)) => format!("{yours} yours · {helpers} coop's helpers"),
+            (Some(yours), Some(helpers)) => format!("{yours} yours · {helpers} Coop's helpers"),
             _ if !w.boxes_loaded => "—".into(),
             _ => "Some readings unavailable".into(),
         }
@@ -757,7 +757,7 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
             "Containers",
             boxes.len().to_string(),
             format!(
-                "{} yours · {} coop's helpers",
+                "{} yours · {} Coop's helpers",
                 boxes.iter().filter(|b| !b.internal).count(),
                 boxes.iter().filter(|b| b.internal).count()
             ),
@@ -850,7 +850,7 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
             } else {
                 fmt_bytes(with.iter().map(|h| h.mem).sum::<u64>() as f64)
             };
-            let ownership = format!("{} project containers · {} coop's helpers using {helper_memory}", members.len(), with.len());
+            let ownership = format!("{} project containers · {} Coop's helpers using {helper_memory}", members.len(), with.len());
             header = header.child(num(summary).text_size(px(theme::TEXT_BASE)).text_color(theme::muted()).id(("usage", gi)).tooltip(tip(ownership)));
         }
         header = header.child(div().flex_1());
@@ -991,7 +991,7 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
                     this.show_helpers = !this.show_helpers;
                     cx.notify();
                 }))
-                .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).text_color(theme::body()).child("coop's helpers"))
+                .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).text_color(theme::body()).child("Coop's helpers"))
                 .child(
                     num(if !w.boxes_loaded && !w.demo {
                         format!("{} containers", helpers.len())

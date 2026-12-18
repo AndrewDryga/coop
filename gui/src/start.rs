@@ -64,7 +64,7 @@ const REFUSED: &str = "Services were not started";
 /// What the panel says after that refusal, in the app's words. The console that ran the start also
 /// carries the dev server's output, which the project controls, so no line of it is shown here.
 pub const NOT_STARTED: &str = "Not started";
-pub const REFUSED_DETAIL: &str = "What would start changed after you answered, so coop refused it. Review it again. coop's own words are in the console.";
+pub const REFUSED_DETAIL: &str = "What would start changed after you answered, so Coop refused it. Review it again. Coop's own words are in the console.";
 /// The heading of coop's refusal of `coop up --serve --watch --json` while the network rules wait
 /// for approval (`prepareServe` in internal/cli/up_serve.go). Its next lines name a terminal command,
 /// so the panel says it in the app's words (`ACCESS_TITLE`, `ACCESS_DETAIL`) and keeps none of them.
@@ -146,7 +146,7 @@ impl Session {
                         shared.refuse_for_access();
                         return;
                     }
-                    Err(if lines.is_empty() { vec!["coop could not review the services.".into()] } else { lines })
+                    Err(if lines.is_empty() { vec!["Coop could not review the services.".into()] } else { lines })
                 }
                 Err(err) => Err(vec![format!("Could not run coop: {err}")]),
             };
@@ -338,7 +338,7 @@ impl Session {
                 Ok((false, stdout, stderr)) => {
                     state.after = failure(&stdout, &stderr);
                     if state.after.is_empty() {
-                        state.after = vec!["The services did not start, and coop said nothing.".into()];
+                        state.after = vec!["The services did not start, and Coop said nothing.".into()];
                     }
                     state.done = Some(false);
                 }

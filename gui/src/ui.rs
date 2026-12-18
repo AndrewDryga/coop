@@ -2388,7 +2388,7 @@ impl Shell {
             let Some(dir) = self.project_path(project) else { return };
             let commands = stop_commands(None, &ids, kill);
             if commands.is_empty() {
-                return self.warn("coop does not list this box, so it cannot be stopped from here.", cx);
+                return self.warn("Coop does not list this box, so it cannot be stopped from here.", cx);
             }
             let n = commands.len();
             let done = match (kill, n) {
@@ -5067,7 +5067,7 @@ impl Shell {
                 }
                 Some(out) => {
                     let all = format!("{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-                    let said = command_failure(&out.stdout, &out.stderr).map(|l| plain_line(&l)).unwrap_or_else(|| "coop could not delete the fork.".into());
+                    let said = command_failure(&out.stdout, &out.stderr).map(|l| plain_line(&l)).unwrap_or_else(|| "Coop could not delete the fork.".into());
                     this.say_failed(said, &at, &all, cx);
                 }
                 None => this.warn("Could not run coop.", cx),
@@ -5355,7 +5355,7 @@ impl Shell {
                 None => crate::acp::Item::You(text),
             });
             thread.push(crate::acp::Item::Tool("Read task.md".into()));
-            thread.push(crate::acp::Item::Agent("Simulated: an agent in a coop box would read the task and answer here. It can change the task's text while you watch it above.".into()));
+            thread.push(crate::acp::Item::Agent("Simulated: an agent in a Coop box would read the task and answer here. It can change the task's text while you watch it above.".into()));
         } else if let Some((fork, thread)) = self.fork_talk(project, id, &key, cx) {
             let Some(thread) = thread else { return false };
             let _ = fork;
@@ -6588,7 +6588,7 @@ impl Shell {
         if self.mode == Mode::Demo {
             thread.push(crate::acp::Item::You(text));
             thread.push(crate::acp::Item::Agent(
-                "Simulated: an agent in a coop box would answer here, and could file tasks for the loop.".into(),
+                "Simulated: an agent in a Coop box would answer here, and could file tasks for the loop.".into(),
             ));
             return true;
         }
@@ -8774,7 +8774,7 @@ impl Shell {
                         let said = String::from_utf8_lossy(if out.stderr.is_empty() { &out.stdout } else { &out.stderr })
                             .lines()
                             .next()
-                            .unwrap_or("coop refused the answer")
+                            .unwrap_or("Coop refused the answer")
                             .to_string();
                         this.warn(said, cx);
                     }
@@ -9870,7 +9870,7 @@ impl Shell {
                         this.say(format!("Fork {name}'s loop started on {about}"), cx);
                     }
                     // coop says why: the fork runs, its branch changed since its review, its task is blocked.
-                    Ok(out) => this.warn(command_failure(&out.stdout, &out.stderr).map(|why| plain_line(&why)).unwrap_or_else(|| "coop did not start the rework".into()), cx),
+                    Ok(out) => this.warn(command_failure(&out.stdout, &out.stderr).map(|why| plain_line(&why)).unwrap_or_else(|| "Coop did not start the rework".into()), cx),
                     Err(err) => this.warn(format!("Could not run coop: {err}"), cx),
                 }
             });
@@ -10178,7 +10178,7 @@ impl Shell {
                                 let said = String::from_utf8_lossy(if out.stderr.is_empty() { &out.stdout } else { &out.stderr })
                                     .lines()
                                     .find(|l| !l.trim().is_empty())
-                                    .unwrap_or("coop did not add the task")
+                                    .unwrap_or("Coop did not add the task")
                                     .trim()
                                     .to_string();
                                 this.warn(said, cx);
@@ -10629,11 +10629,11 @@ impl Shell {
                     self.warn("Merge paused. Review local changes in Checks.", cx);
                 }
             }
-            (OpKind::Merge, _) => self.warn("coop did not merge it. The output says why.", cx),
+            (OpKind::Merge, _) => self.warn("Coop did not merge it. The output says why.", cx),
             (OpKind::Sign, 0) => self.say("Signed.", cx),
             (OpKind::Sign, _) => {
                 self.op_console(&op, cx);
-                self.warn("coop could not sign. The output says why.", cx);
+                self.warn("Coop could not sign. The output says why.", cx);
             }
             (OpKind::Push, 0) => {
                 self.just_merged = self.just_merged.take().filter(|(p, _)| !op.projects.contains(p));
@@ -12194,7 +12194,7 @@ impl Shell {
                             .lines()
                             .map(plain_line)
                             .find(|l| !l.is_empty())
-                            .unwrap_or_else(|| "coop could not add the task".into()));
+                            .unwrap_or_else(|| "Coop could not add the task".into()));
                     }
                     let made = serde_json::from_slice::<serde_json::Value>(&out.stdout).ok();
                     let id = made.as_ref().and_then(|v| v["id"].as_str().map(String::from));
@@ -12413,7 +12413,7 @@ impl Shell {
                         .lines()
                         .map(plain_line)
                         .find(|l| !l.is_empty())
-                        .unwrap_or_else(|| "coop could not edit the task".into()))
+                        .unwrap_or_else(|| "Coop could not edit the task".into()))
                 })
                 .await
                 .err();
@@ -12605,7 +12605,7 @@ impl Shell {
         let done = if tasks.len() == 1 { format!("Deleted \"{short}\"") } else { format!("Deleted {} tasks", tasks.len()) };
         if self.mode == Mode::Demo {
             let what = if tasks.len() == 1 { format!("\"{title}\"") } else { format!("{} tasks", tasks.len()) };
-            return self.say(format!("Simulated data. On this Mac coop would delete {what}."), cx);
+            return self.say(format!("Simulated data. On this Mac Coop would delete {what}."), cx);
         }
         if self.task.as_ref().is_some_and(|(p, t)| tasks.iter().any(|(project, id, _)| p == project && t == id)) {
             self.close_task(cx);

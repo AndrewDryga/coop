@@ -626,6 +626,54 @@ mod tests {
         assert_eq!(opacity_states(source), ["1: .active(|s| s.opacity(0.78))"]);
     }
 
+    /// The verbs that make "coop <verb>" a sentence about the tool rather than a command
+    /// (`coop up`, `coop approve`).
+    const TOOL_VERBS: &[&str] = &[
+        "is", "was", "has", "had", "will", "would", "could", "can", "cannot", "did", "does", "saved", "said", "reads",
+        "read", "adds", "added", "keeps", "kept", "runs", "ran", "needs", "asks", "asked", "refused", "failed", "wrote",
+        "writes", "starts", "started", "stops", "stopped", "checks", "checked", "builds", "built", "downloads",
+        "creates", "created", "opens", "shows", "removes", "removed", "sets", "uses", "gave", "printed", "merges",
+        "reports",
+    ];
+
+    /// Each line of `source` with a string that starts a sentence about the tool with lower-case
+    /// "coop <verb>", as "line: text". The app's own messages write Coop. Left alone: a comment line,
+    /// and a line that says `// name:` and why (a quoted command, coop's own words).
+    fn lower_case_tool_sentences(source: &str) -> Vec<String> {
+        let starts_sentence = |line: &str, at: usize| line[..at].ends_with('"') || line[..at].ends_with(". ");
+        source
+            .lines()
+            .enumerate()
+            .filter(|(_, line)| !line.trim_start().starts_with("//") && !line.contains("// name:"))
+            .filter(|(_, line)| {
+                TOOL_VERBS.iter().any(|verb| {
+                    let needle = format!("coop {verb}");
+                    line.match_indices(&needle).any(|(at, _)| {
+                        let next = line[at + needle.len()..].chars().next();
+                        starts_sentence(line, at) && !next.is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '-')
+                    })
+                })
+            })
+            .map(|(n, line)| format!("{}: {}", n + 1, line.trim()))
+            .collect()
+    }
+
+    #[test]
+    fn the_apps_sentences_write_coop_with_a_capital() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = Vec::new();
+        sources(&root, &root, &mut files);
+        let wrong: Vec<String> =
+            files.iter().flat_map(|(name, source)| lower_case_tool_sentences(source).into_iter().map(move |w| format!("{name}:{w}"))).collect();
+        assert!(wrong.is_empty(), "the app's messages write Coop; a command stays `coop up`:\n{}", wrong.join("\n"));
+    }
+
+    #[test]
+    fn lower_case_tool_sentences_are_found_and_commands_pass() {
+        let source = "warn(\"coop saved nothing.\")\nsay(\"Approved. coop is done\")\ntip(\"Runs coop up\")\nErr(\"coop failed\")\n\"coop is\" // name: a quoted sentence\nlet x = \"coop isolates\";\n// \"coop is\" in a comment"; // name: the sample itself
+        assert_eq!(lower_case_tool_sentences(source), ["1: warn(\"coop saved nothing.\")", "2: say(\"Approved. coop is done\")", "4: Err(\"coop failed\")"]); // name: the sample's expected lines
+    }
+
     #[test]
     fn off_scale_literals_are_found_and_named_sizes_pass() {
         let source = "div().text_size(px(14.)).gap(px(theme::SPACE_8))\n.rounded_l(px(5.)).px(px(12.))\nicon(glyph, 14., c).mt(px(side + 2.))\n.p(px(7.)) // scale: a reason\n.pb(px(90.))";

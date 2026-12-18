@@ -291,7 +291,7 @@ impl Session {
                         Ok((false, stdout, stderr)) => {
                             state.after = vec![
                                 crate::model::command_failure(stdout.as_bytes(), stderr.as_bytes())
-                                    .unwrap_or_else(|| "coop could not read the host keys.".into()),
+                                    .unwrap_or_else(|| "Coop could not read the host keys.".into()),
                             ];
                             state.done = Some(false);
                         }
@@ -350,7 +350,7 @@ impl Session {
                 Ok((ok, stdout, stderr)) => {
                     let mut after = if ok { lines(&format!("{stdout}\n{stderr}")) } else { lines(&stderr) };
                     if after.is_empty() {
-                        after = vec![if ok { "Approved".into() } else { "coop saved nothing.".into() }];
+                        after = vec![if ok { "Approved".into() } else { "Coop saved nothing.".into() }];
                     }
                     match next {
                         Some(doc) => {

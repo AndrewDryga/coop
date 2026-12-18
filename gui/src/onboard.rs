@@ -2826,7 +2826,7 @@ mod tests {
         let old = s.ask_plan();
         let new = s.ask_plan();
         assert_eq!(s.planned(old, Ok(Plan::default())), None);
-        assert!(s.planning && s.planned(new, Err("coop failed".into())) == Some(false) && !s.planning);
+        assert!(s.planning && s.planned(new, Err("Coop failed".into())) == Some(false) && !s.planning);
     }
 
     #[test]
@@ -3026,7 +3026,7 @@ mod tests {
         assert_eq!(fix.stage, FixStage::Failed);
         assert_eq!(fix.note.as_ref().unwrap().1, "Add it to .agent/Dockerfile.");
         s.fix = Some(ToolFix::new(vec!["Cargo".into()], Choices::default(), 1));
-        s.fix_planned(Err("coop is not installed".into()));
+        s.fix_planned(Err("Coop is not installed".into()));
         assert_eq!(stage(&s), Some(FixStage::Failed));
     }
 

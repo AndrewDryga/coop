@@ -566,7 +566,7 @@ fn away_panel(w: &World, scope: &Scope, since: std::time::SystemTime, cx: &mut C
         .gap(px(theme::SPACE_12))
         .child(num(format!("Since {}", weekday_time(since))).text_size(px(theme::TEXT_BASE)).text_color(theme::muted()))
         .when_some(away.cost, |d, c| {
-            d.child(num(format!("${c:.2} spent")).id("away-cost").text_size(px(theme::TEXT_BASE)).text_color(theme::text()).tooltip(tip("What the finished tasks cost, as coop reports it.")))
+            d.child(num(format!("${c:.2} spent")).id("away-cost").text_size(px(theme::TEXT_BASE)).text_color(theme::text()).tooltip(tip("What the finished tasks cost, as Coop reports it.")))
         })
         // The self-test presses the panel's controls where they were drawn, by these names.
         .child(crate::controls::probe(
@@ -1195,8 +1195,8 @@ mod tests {
     fn a_note_with_no_reason_shows_no_notice_and_no_dangling_dot() {
         assert_eq!(crate::live::plain_problem("soak", ""), "");
         assert_eq!(crate::live::plain_problem("soak", "  "), "");
-        assert_eq!(crate::live::plain_problem("", "coop did not answer"), "coop did not answer");
-        assert_eq!(crate::live::plain_problem("app", "coop did not answer"), "app · coop did not answer");
+        assert_eq!(crate::live::plain_problem("", "Coop did not answer"), "Coop did not answer");
+        assert_eq!(crate::live::plain_problem("app", "Coop did not answer"), "app · Coop did not answer");
         let notes = ["soak ·".to_string(), " · ".into(), String::new(), "· the queue could not be read".into(), "app · it failed".into()];
         assert_eq!(readable(&notes), ["the queue could not be read", "app · it failed"]);
     }

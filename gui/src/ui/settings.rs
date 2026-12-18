@@ -125,7 +125,7 @@ fn diagnostics_button(cx: &mut Context<Shell>) -> Stateful<Div> {
 }
 
 /// What a setting that waits for a restart says, in one wording everywhere.
-const ON_RESTART: &str = "Applies after co:op restarts.";
+const ON_RESTART: &str = "Applies after Coop restarts.";
 
 fn inventory_idle(w: &World) -> bool {
     w.listed

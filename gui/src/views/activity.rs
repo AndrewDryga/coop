@@ -840,7 +840,7 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
         .when(a.setup || rows.hidden_setup > 0, |d| {
             // Placed, so the window self-test presses it where the layout put it.
             d.child(crate::controls::probe(
-                toggle_chip("activity-setup", if a.setup { "Hide coop's network checks" } else { "Show coop's network checks" }, (!a.setup).then_some(rows.hidden_setup), a.setup, theme::cyan())
+                toggle_chip("activity-setup", if a.setup { "Hide Coop's network checks" } else { "Show Coop's network checks" }, (!a.setup).then_some(rows.hidden_setup), a.setup, theme::cyan())
                     .tooltip(tip("Coop checks that filtered networking works, in coop net setup and before filtered boxes run, by trying addresses that must be blocked. Those tries are blocked on purpose, so they are hidden here. No agent made them."))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.activity.setup = !this.activity.setup;
@@ -935,7 +935,7 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
         } else if view.hosts && count > 0 {
             ("No named sites", "Every try has no site name. See Every try.")
         } else if rows.hidden_setup > 0 {
-            ("Nothing blocked for your agents", "Only coop's own setup checks were blocked.")
+            ("Nothing blocked for your agents", "Only Coop's own setup checks were blocked.")
         } else {
             ("Nothing blocked", "No agent tried to reach a destination that is not allowed.")
         };

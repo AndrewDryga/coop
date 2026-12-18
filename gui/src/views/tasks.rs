@@ -7395,7 +7395,7 @@ mod choice_tests {
         assert_eq!(failure_fix("claude: re-login required"), FailureFix::SignIn);
         assert_eq!(failure_fix("401 Unauthorized"), FailureFix::SignIn);
         assert_eq!(failure_fix("The agent's session ended before it answered"), FailureFix::Restart);
-        assert_eq!(failure_fix("Starting the box. The connection to coop closed during startup."), FailureFix::Restart);
+        assert_eq!(failure_fix("Starting the box. The connection to Coop closed during startup."), FailureFix::Restart);
     }
 
     #[test]

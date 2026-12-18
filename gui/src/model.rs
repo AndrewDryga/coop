@@ -405,7 +405,7 @@ impl Fork {
             "conflict" if self.isolated => Some("Resolve the conflict with the project branch before merging."),
             "conflict" => Some("This fork conflicts with newer work on the project branch. Update it to the latest first: the updated work is reviewed again."),
             "changed" if !self.drift_line.is_empty() && !self.drift_reviewable() => {
-                Some("The fork changed after review, and another review cannot take it. coop's next step is under the fork's name.")
+                Some("The fork changed after review, and another review cannot take it. Coop's next step is under the fork's name.")
             }
             "changed" => Some("The fork changed after review. Review the changes again before merging."),
             _ if self.detached => Some("This fork is running. Stop it first."),

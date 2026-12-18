@@ -3196,7 +3196,7 @@ fn network_loop(live: Arc<Live>) {
                 });
             } else {
                 live.update_aux(|parts| {
-                    parts.note("coop", Some(damaged().unwrap_or_else(|| "coop did not answer. Is it installed and on your PATH?".into())))
+                    parts.note("coop", Some(damaged().unwrap_or_else(|| "Coop did not answer. Is it installed and on your PATH?".into())))
                 });
             }
             listed_at = Some(Instant::now());
@@ -3979,7 +3979,7 @@ fn container_loop(live: Arc<Live>) {
                             || label("coop.filesystem.role").is_some()
                             || service.is_some();
                         let role: String = if !started {
-                            "not started by coop".into()
+                            "not started by Coop".into()
                         } else if let Some(service) = &service {
                             format!("service: {service}")
                         } else if label("coop.network.role").as_deref() == Some("agent") || label("coop.execution").is_some() {
