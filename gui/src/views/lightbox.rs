@@ -62,6 +62,9 @@ pub struct Lightbox {
     pub box_shift: f32,
     /// The box drawn: two corners in the picture's pixels.
     pub mark: Option<(f32, f32, f32, f32)>,
+    /// The person is asked whether to discard the comment typed in the box: true when the viewer
+    /// closes after it, as the close button asked.
+    pub asking: Option<bool>,
     /// Where the picture's first pixel is in the window, and its scale, from the last frame.
     place: Cell<(f32, f32, f32)>,
     /// The scale that fits the pictures to a pane, from the last frame.
@@ -107,6 +110,7 @@ impl Lightbox {
             boxing: None,
             box_shift: 0.0,
             mark: None,
+            asking: None,
             place: Cell::new((0.0, 0.0, 1.0)),
             at: at.min(shots.len().saturating_sub(1)),
             shots,
@@ -215,6 +219,34 @@ impl Lightbox {
         self.boxing = None;
         self.change = None;
         self.hovered = None;
+    }
+
+    /// What one Escape does: it closes the front layer and says true, or says false when only the
+    /// viewer is left. The order: the question about a typed comment (kept), the comment's box
+    /// (asked first when it has `typed` text), drawing, the picker, the comparison, the zoom.
+    pub fn dismiss(&mut self, typed: bool) -> bool {
+        if self.asking.take().is_some() {
+            return true;
+        }
+        // While the picker shows, the drawing tools are hidden and wait under it.
+        if self.noting && !self.picking {
+            if self.mark.is_some() && typed {
+                self.asking = Some(false);
+            } else if self.mark.take().is_none() {
+                self.noting = false;
+            }
+            self.boxing = None;
+            return true;
+        }
+        if self.picking || self.other.is_some() {
+            self.compare();
+            return true;
+        }
+        if self.zoom != 1.0 || self.pan != (0.0, 0.0) {
+            self.fit();
+            return true;
+        }
+        false
     }
 
     /// Where a comment on these pictures goes: the words of the button that adds it, the same
@@ -939,7 +971,7 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                         )
                     })
                     .child(
-                        icon_button("lightbox-close", "x", "Close  esc").on_click(cx.listener(|this, _, _, cx| this.close_lightbox(cx))),
+                        icon_button("lightbox-close", "x", "Close  esc").on_click(cx.listener(|this, _, _, cx| this.press_lightbox_close(cx))),
                     ),
             )
             .children(stages)
@@ -957,6 +989,42 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                     .when_some(failed, |d, why| {
                         // On the window's ground, so the picture under it does not show through the tint.
                         d.child(div().max_w(px(520.)).rounded(px(9.)).bg(theme::bg()).child(notice(Tone::Fail, "Could not compare", why)))
+                    })
+                    // Escape or the close button over a typed comment: closing would lose it.
+                    .when(view.asking.is_some(), |d| {
+                        d.child(
+                            div().w(px(520.0f32.min(vw))).rounded(px(theme::RADIUS_10)).bg(theme::bg()).child(
+                                div()
+                                    .p(px(theme::SPACE_12))
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(theme::SPACE_12))
+                                    .rounded(px(theme::RADIUS_10))
+                                    .bg(theme::tint_bg(theme::danger()))
+                                    .border_1()
+                                    .border_color(theme::tint_border(theme::danger()))
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .flex()
+                                            .flex_col()
+                                            .gap(px(theme::SPACE_2))
+                                            .child(div().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child("Discard this comment?"))
+                                            .child(div().text_size(px(theme::TEXT_BASE)).text_color(theme::body()).child("The box and what you wrote are lost.")),
+                                    )
+                                    .child(button("shot-note-keep", "Keep it", false).on_click(cx.listener(|this, _, _, cx| {
+                                        if let Some(view) = this.lightbox.as_mut() {
+                                            view.asking = None;
+                                        }
+                                        cx.notify();
+                                    })))
+                                    .child(
+                                        danger_button("shot-note-discard", "Discard")
+                                            .on_click(cx.listener(|this, _, _, cx| this.discard_shot_note(cx))),
+                                    ),
+                            ),
+                        )
                     })
                     .when_some(view.note_place().filter(|_| view.notes > 0), |d, (_, _, place)| {
                         let count = if view.notes == 1 { "1 comment waits".to_string() } else { format!("{} comments wait", view.notes) };
@@ -1113,6 +1181,31 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
 #[cfg(test)]
 mod tests {
     use super::{Lightbox, NUMBER, number_spot};
+
+    #[test]
+    fn escape_closes_the_front_layer_first() {
+        let mut view = Lightbox::new(vec!["/x/a.png".into(), "/x/b.png".into()], 0);
+        view.compare();
+        view.zoom = 2.0;
+        view.noting = true;
+        view.mark = Some((1., 1., 9., 9.));
+        // A typed comment is asked about, and the question goes first.
+        assert!(view.dismiss(true));
+        assert_eq!((view.asking, view.mark.is_some()), (Some(false), true));
+        assert!(view.dismiss(true));
+        assert_eq!((view.asking, view.mark.is_some()), (None, true));
+        // An empty box goes, then drawing, then the comparison, which also fits the picture.
+        assert!(view.dismiss(false));
+        assert_eq!((view.mark, view.noting), (None, true));
+        assert!(view.dismiss(false));
+        assert!(!view.noting && view.other.is_some());
+        assert!(view.dismiss(false));
+        assert_eq!((view.other, view.zoom), (None, 1.0));
+        assert!(!view.dismiss(false), "only the viewer is left");
+        view.zoom = 3.0;
+        assert!(view.dismiss(false));
+        assert_eq!(view.zoom, 1.0);
+    }
 
     #[test]
     fn a_change_number_stays_in_its_pane_and_clear_of_the_other_number() {

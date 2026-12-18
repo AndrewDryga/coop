@@ -10660,6 +10660,48 @@ impl Shell {
         cx.notify();
     }
 
+    /// A comment written in the viewer's box and not added yet: closing the viewer loses it.
+    fn shot_note_typed(&self, cx: &Context<Self>) -> bool {
+        self.lightbox.as_ref().is_some_and(|v| v.noting && !v.picking && v.mark.is_some())
+            && !self.shot_input.read(cx).content.trim().is_empty()
+    }
+
+    /// Escape in the viewer closes its front layer (`Lightbox::dismiss`), and the viewer last.
+    fn dismiss_lightbox(&mut self, cx: &mut Context<Self>) {
+        let typed = self.shot_note_typed(cx);
+        if self.lightbox.as_mut().is_some_and(|v| v.dismiss(typed)) {
+            cx.notify();
+        } else {
+            self.close_lightbox(cx);
+        }
+    }
+
+    /// The close button closes the viewer at once, unless a typed comment would be lost: then it asks.
+    pub fn press_lightbox_close(&mut self, cx: &mut Context<Self>) {
+        if self.shot_note_typed(cx) {
+            if let Some(view) = self.lightbox.as_mut() {
+                view.asking = Some(true);
+            }
+            cx.notify();
+        } else {
+            self.close_lightbox(cx);
+        }
+    }
+
+    /// Discards the typed comment and its box, and closes the viewer when its close button asked.
+    pub fn discard_shot_note(&mut self, cx: &mut Context<Self>) {
+        self.shot_input.update(cx, |i, cx| i.set_text("", cx));
+        let close = self.lightbox.as_mut().and_then(|v| {
+            v.mark = None;
+            v.boxing = None;
+            v.asking.take()
+        });
+        if close == Some(true) {
+            self.close_lightbox(cx);
+        }
+        cx.notify();
+    }
+
     pub fn lightbox_zoom(&mut self, by: f32, cx: &mut Context<Self>) {
         if let Some(view) = self.lightbox.as_mut() {
             view.zoom_at(by, (0.0, 0.0));
@@ -12328,7 +12370,7 @@ impl Shell {
         } else if self.fork_ask.is_some() {
             self.cancel_fork_ask(cx)
         } else if self.lightbox.is_some() {
-            self.close_lightbox(cx)
+            self.dismiss_lightbox(cx)
         } else if self.run_menu.is_some() {
             self.shut_run_menu(cx)
         } else if self.diagnostics.open {

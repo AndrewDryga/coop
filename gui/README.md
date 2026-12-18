@@ -1045,7 +1045,9 @@ dispatched message stays out of the retry queue. Windows launched with explicit 
 use separate project transcripts and leave the regular window's drafts alone. A file named in a sent message is a tag
 with a picture or page sign. Rest the pointer on it to see its type and folder, with a thumbnail
 for a picture in a project or fork folder; click it to open a picture in the viewer, a page in the
-browser and any other project file in the editor. A tag whose file is gone is struck through and
+browser and any other project file in the editor. In the viewer, Escape closes one layer at a time:
+a comment's box (it asks first when you wrote in it), drawing, the Compare with choice, the comparison,
+the zoom, and the viewer last. A tag whose file is gone is struck through and
 says so when clicked. Select text in messages and logs to copy it. A drag that selects text over a link leaves the link closed.
 Scrolling up or selecting log text pauses the view while new lines arrive. **Jump to
 latest** shows how many complete lines arrived and resumes following the output.

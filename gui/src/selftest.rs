@@ -1059,6 +1059,43 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     let _ = window.update(cx, |shell, _, cx| shell.lightbox_pick(2, cx));
     let picked = window.update(cx, |shell, _, _| shell.lightbox.as_ref().map(|v| (v.picking, v.other))).ok().flatten();
     check("the picked picture becomes the other side", picked == Some((false, Some(2))));
+    // Escape closes one layer at a time, the front first, and the viewer last.
+    key(cx, "escape");
+    let one = window.update(cx, |shell, _, _| shell.lightbox.as_ref().map(|v| (v.other, v.picking))).ok().flatten();
+    check("escape in a comparison goes back to one picture", one == Some((None, false)));
+    let _ = window.update(cx, |shell, _, cx| shell.lightbox_compare(cx));
+    key(cx, "escape");
+    let one = window.update(cx, |shell, _, _| shell.lightbox.as_ref().map(|v| (v.other, v.picking))).ok().flatten();
+    check("escape in the Compare with picker closes only the picker", one == Some((None, false)));
+    let _ = window.update(cx, |shell, _, cx| shell.lightbox_zoom(2.0, cx));
+    key(cx, "escape");
+    let fit = window.update(cx, |shell, _, _| shell.lightbox.as_ref().map(|v| v.zoom)).ok().flatten();
+    check("escape on a zoomed picture fits it", fit == Some(1.0));
+    let _ = window.update(cx, |shell, _, cx| {
+        if let Some(view) = shell.lightbox.as_mut() {
+            view.about = Some((false, "atlas-api".into(), "x".into()));
+            view.noting = true;
+            view.mark = Some((10., 10., 40., 30.));
+        }
+        shell.shot_input.update(cx, |i, cx| i.set_text("the chip is cut off", cx));
+    });
+    key(cx, "escape");
+    let asked = window.update(cx, |shell, _, cx| {
+        shell.lightbox.as_ref().is_some_and(|v| v.asking == Some(false) && v.mark.is_some()) && shell.shot_input.read(cx).text() == "the chip is cut off"
+    });
+    check("escape over a typed comment asks before it drops it", asked.unwrap_or(false));
+    key(cx, "escape");
+    let kept = window.update(cx, |shell, _, cx| {
+        shell.lightbox.as_ref().is_some_and(|v| v.asking.is_none() && v.mark.is_some()) && !shell.shot_input.read(cx).text().is_empty()
+    });
+    check("escape on that question keeps the comment", kept.unwrap_or(false));
+    let _ = window.update(cx, |shell, _, cx| shell.press_lightbox_close(cx));
+    let asked = window.update(cx, |shell, _, _| shell.lightbox.as_ref().is_some_and(|v| v.asking == Some(true)));
+    check("the close button asks before it drops a typed comment", asked.unwrap_or(false));
+    let _ = window.update(cx, |shell, _, cx| shell.discard_shot_note(cx));
+    let gone = window.update(cx, |shell, _, cx| shell.lightbox.is_none() && shell.shot_input.read(cx).text().is_empty());
+    check("discarding the comment from the close button closes the viewer", gone.unwrap_or(false));
+    let _ = window.update(cx, |shell, _, cx| shell.open_lightbox(vec!["/x/after-login.png".into(), "/x/other.png".into()], 0, cx));
     key(cx, "escape");
     check("escape closes the screenshot viewer", window.update(cx, |shell, _, _| shell.lightbox.is_none()).unwrap_or(false));
 
