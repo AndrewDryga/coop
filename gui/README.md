@@ -223,7 +223,7 @@ is cloned: Clone says what it would do.
 Opening a folder Coop has not set up shows the setup page. A folder that is already set up joins
 the project list at once. The first project's setup has the window to itself; while another
 project is set up the sidebar stays with the projects already there and what waits in them, and
-going to one of its pages leaves the setup (a build keeps running in its tab). The folder being set
+going to one of its pages leaves the setup (a build keeps running in the bottom bar's background work). The folder being set
 up is the sidebar's selected row, marked Setting up, until setup finishes or is left. The page has five lines at every stage, and a line's title never
 changes: its mark (done, to do, running, problem) and its sentence say where it stands. More
 than one thing on a line, such as setup files that are not committed under Project files, sits
@@ -299,9 +299,9 @@ the Mac that failed offers **Check again**.
 Each long build on the Sandbox line (the client image, the project's image, the rebuild of a tool fix)
 shows its step, how long it has run, and a bar across its line, with **Show the build** and
 **Stop the build**. Stop asks once and stops on a second press within 6 seconds. It ends the
-command this page started, and what that command started, and its tab keeps the output. The line
+command this page started, and what that command started, and its row in the background work keeps the output. The line
 then says the build was stopped and offers **Start again** (a tool fix offers **Try again**).
-Back leaves a running build running in its tab, and its tooltip says so.
+Back leaves a running build running in the bottom bar's background work, and its tooltip says so.
 
 When first setup finishes, the app files the task **Verify this project in the co:op box**
 and opens it on **Tasks**, with its Run button as the main action. Run it when ready. Its [coop-setup skill](../.agent/skills/coop-setup/SKILL.md)
@@ -1186,8 +1186,8 @@ does not name it back is not read, nor is one whose object or ref store links el
   ends later, opens nothing. When the one start that went on from an Approve is refused for its
   access all the same, its panel shows co:op's reason and **Review again**, which checks again.
 - **Review** offers the same control in a fork's header, left of **Merge**: the review reads
-  `coop up --serve` in the fork's folder and asks its own questions, and the console tab is named
-  `Preview · <project> · fork <name>`. While the fork's preview runs, **Merge** says to stop it
+  `coop up --serve` in the fork's folder and asks its own questions, and the preview runs in the bottom
+  bar's background work as `Preview · <project> · fork <name>`. While the fork's preview runs, **Merge** says to stop it
   first, because `coop fork merge` refuses while a fork's box runs; **Discard** stops it first. When
   the Super Agent offers `preview <fork>`, the button opens that review only for a fork of the
   conversation's project with exactly that name; any other name draws no button.

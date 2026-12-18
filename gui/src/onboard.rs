@@ -2110,7 +2110,8 @@ impl Shell {
         self.setup_prepare_with(true, cx);
     }
 
-    /// `show` opens the build's panel, as a press does. A build the page starts stays in its tab.
+    /// `show` opens the build's tab, as a press does; a build the page starts by itself runs in the
+    /// background work and opens no tab.
     fn setup_prepare_with(&mut self, show: bool, cx: &mut Context<Self>) {
         let Some(s) = self.setup.as_ref() else { return };
         let Some(argv) = s.check.as_ref().map(|c| c.prepare.clone()).filter(|a| !a.is_empty() && s.prepare.is_none()) else { return };

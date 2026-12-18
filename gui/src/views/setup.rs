@@ -1734,7 +1734,7 @@ fn page(shell: &Shell, s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
                         "setup-back",
                         "left",
                         if s.base.is_some() || s.prepare.is_some() {
-                            "Back. Nothing more is written. The build keeps running in its tab below."
+                            "Back. Nothing more is written. The build keeps running in the bottom bar's background work."
                         } else {
                             "Back. Nothing more is written."
                         },
