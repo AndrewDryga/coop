@@ -218,7 +218,7 @@ func TestUpReviewDigestCoversEveryField(t *testing.T) {
 		Images:      []upImageJSON{{Service: "db", Image: "postgres:18", ID: "sha256:a"}},
 		SecretFiles: []upSecretFileJSON{{Path: "tls.key", Requested: true}},
 		Hidden:      []upHiddenFileJSON{{Path: "dir", Reason: "a directory"}},
-		UsesSHA256:  "u1", RestartUses: []string{"api"},
+		UsesSHA256:  "u1", RestartUses: []string{"api"}, StartUses: []upStartUseJSON{{Name: "api", Path: "/api", Ports: []int{20001}}},
 		Serve: &upServeJSON{Command: "npm run dev", Egress: "open", Services: true}}
 	digest := upReviewDigest(base)
 	for name, change := range map[string]func(d *upReviewJSON){
@@ -256,6 +256,12 @@ func TestUpReviewDigestCoversEveryField(t *testing.T) {
 	if upReviewDigest(shown) != digest {
 		t.Error("the digest covers itself")
 	}
+	// uses_sha256 binds the dependencies; whether one still has to start is the start's to see.
+	running := base
+	running.StartUses = nil
+	if upReviewDigest(running) != digest {
+		t.Error("the digest covers start_uses")
+	}
 }
 
 // JSON carries every serve.command that is not valid UTF-8 as the same U+FFFD text, so no digest
@@ -283,6 +289,15 @@ func TestUpReviewOfAServeCommandThatIsNotUTF8NeedsATerminal(t *testing.T) {
 	scope("dev \xff").fill(&doc, ui.SafeInline)
 	if !strings.HasPrefix(doc.NeedsTerminal, "The path") || !strings.HasSuffix(doc.NeedsTerminal, "serve.command is not valid UTF-8, so JSON cannot carry it exactly.") {
 		t.Fatalf("needs_terminal = %q", doc.NeedsTerminal)
+	}
+}
+
+// A dependency's checkout is data: the review shows it escaped.
+func TestUpReviewShowsAStartedUseAsData(t *testing.T) {
+	scope := upReviewScope{usesSHA256: "u1", startUses: []upStartUseJSON{{Name: "api", Path: "/src/api\x1b[2J", Ports: []int{20001}}}}
+	doc := upScopeDocument("/p", scope)
+	if len(doc.StartUses) != 1 || doc.StartUses[0].Path != ui.SafeInline("/src/api\x1b[2J") || strings.Contains(doc.StartUses[0].Path, "\x1b") {
+		t.Fatalf("review = %+v", doc)
 	}
 }
 

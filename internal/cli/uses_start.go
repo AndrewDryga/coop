@@ -422,6 +422,22 @@ func usesRestarts(consumer string, review box.UsesReview) ([]string, map[string]
 	return names, restarts, nil
 }
 
+// usesStarts is every dependency a start of review's dependencies starts, in review order: a start:
+// auto checkout that is not running, as startApprovedUses decides. Each entry is the dependency's
+// grant, which the review's uses_sha256 binds, since a start refuses dependencies that differ from
+// the approved ones.
+func usesStarts(review box.UsesReview) []upStartUseJSON {
+	var starts []upStartUseJSON
+	for _, use := range review.Uses {
+		if use.Missing() || use.URL != "" || use.Start != project.StartAuto || use.Running() {
+			continue
+		}
+		grant := use.Grant()
+		starts = append(starts, upStartUseJSON{Name: grant.Name, Path: grant.Location, Ports: grant.Ports})
+	}
+	return starts
+}
+
 // portsReady is whether every port is ready: it accepts a connection, and for an HTTP ready path,
 // answers it with a 2xx or 3xx status.
 func portsReady(ctx context.Context, ports []box.UsePort) bool {

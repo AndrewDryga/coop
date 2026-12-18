@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -269,6 +270,63 @@ func TestUpReviewedStartRestartsTheReviewedUsesOnlyWithTheFlag(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The review lists the start: auto dependencies a start starts first, with the checkout and the host
+// ports coop approve recorded, in a plain start and a dev-server start alike. One that runs, or that
+// is start: never, is not listed. The reviewed start starts exactly the listed one, and the same
+// digest still starts the project once the dependency runs, as before: the list is not in the digest.
+func TestUpReviewListsTheUsesAStartStarts(t *testing.T) {
+	for _, serve := range []bool{false, true} {
+		name, code := "plain", 0
+		if serve {
+			name, code = "serve", 7
+		}
+		t.Run(name, func(t *testing.T) {
+			consumer, producer, hostPorts := tcpPair(t)
+			yaml, err := os.ReadFile(filepath.Join(consumer, ".agent", "project.yaml"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeProjectYAML(t, consumer, string(yaml)+"box:\n  egress: offline\n"+devServer)
+			dirs, started := fakeProducer(t, "exec sleep 30")
+			shortReadyWait(t, 5*time.Second, 5*time.Second, 5*time.Second)
+			listenAfterStart(t, started, 0, hostPorts...)
+			a, served := serveReviewApp(t, consumer, composeShim{})
+			review := func() upReviewJSON {
+				if serve {
+					return serveReview(t, a)
+				}
+				return upReview(t, a)
+			}
+			var args []string
+			if serve {
+				args = []string{"--serve"}
+			}
+			doc := review()
+			want := []upStartUseJSON{{Name: "api", Path: producer, Ports: slices.Sorted(slices.Values(hostPorts))}}
+			if !reflect.DeepEqual(doc.StartUses, want) || doc.RestartUses != nil || doc.UsesSHA256 == "" || doc.NeedsTerminal != "" {
+				t.Fatalf("review = %+v, want start_uses %+v", doc, want)
+			}
+			yes := append(slices.Clone(args), "--digest", doc.Digest, "--yes")
+			if got, out := upStart(t, a, yes...); got != code || (*served != nil) != serve || !slices.Equal(*dirs, []string{producer}) {
+				t.Fatalf("reviewed start = %d, launched %q, started %v:\n%s", got, *served, *dirs, out)
+			}
+			*served = nil
+			if again := review(); again.StartUses != nil || again.Digest != doc.Digest {
+				t.Fatalf("review of a running dependency = %+v", again)
+			}
+			if got, out := upStart(t, a, yes...); got != code || (*served != nil) != serve || len(*dirs) != 1 {
+				t.Fatalf("start with the review that listed it = %d, started %v:\n%s", got, *dirs, out)
+			}
+		})
+	}
+	t.Run("start never", func(t *testing.T) {
+		consumer, _ := approvedPair(t, "")
+		if doc := upReview(t, upApp(consumer, composeShim{}, t)); doc.StartUses != nil || doc.UsesSHA256 == "" {
+			t.Fatalf("review of a start: never dependency = %+v", doc)
+		}
+	})
 }
 
 // Under --watch a reviewed start's answers cover only the Compose file it reviewed: after a Compose

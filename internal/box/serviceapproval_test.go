@@ -16,6 +16,7 @@ import (
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/runtime"
 	"github.com/AndrewDryga/coop/internal/testutil/dockersock"
+	"github.com/AndrewDryga/coop/internal/testutil/procharness"
 )
 
 // serviceFixtureDaemon serves the fixture daemon's identity on a new socket: fixture-daemon,
@@ -281,15 +282,35 @@ func TestTerminalServiceReviewPullsAnUncachedImageThroughFrozenClient(t *testing
 	if err := os.WriteFile(compose, []byte("services:\n  app:\n    image: example/uncached:1\n    volumes: [\"./tls.key:/key:ro\"]\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	review, err := ReviewServiceStart(repo, compose, rt, true)
-	if err != nil || review.Secrets == nil || review.Images()["app"] == "" {
-		t.Fatalf("terminal review did not resolve uncached image: %+v, %v", review, err)
+	// The download says why the review waits, on stderr only: coop up --json's stdout is one document.
+	review := func() (*ServiceStartReview, string, string) {
+		t.Helper()
+		var review *ServiceStartReview
+		var err, captureErr error
+		var stdout string
+		stderr := captureStderr(t, func() {
+			stdout, captureErr = procharness.CaptureOutput(func() { review, err = ReviewServiceStart(repo, compose, rt, true) }, &os.Stdout)
+		})
+		if captureErr != nil {
+			t.Fatal(captureErr)
+		}
+		if err != nil || review.Secrets == nil || review.Images()["app"] == "" {
+			t.Fatalf("terminal review did not resolve uncached image: %+v, %v", review, err)
+		}
+		return review, stdout, stderr
+	}
+	_, stdout, stderr := review()
+	if stdout != "" || stderr != "Downloading example/uncached:1 for service app…\n" {
+		t.Fatalf("the download's line: stdout %q, stderr %q", stdout, stderr)
 	}
 	if _, err := os.Stat(state); err != nil {
 		t.Fatalf("pull did not cache the image: %v", err)
 	}
 	if calls, err := os.ReadFile(recorder); err != nil || !strings.Contains(string(calls), " pull example/uncached:1") || strings.Contains(string(calls), " compose pull ") {
 		t.Fatalf("wrong Docker pull command: %v\n%s", err, calls)
+	}
+	if _, stdout, stderr := review(); stdout != "" || stderr != "" {
+		t.Fatalf("a review of a local image printed: stdout %q, stderr %q", stdout, stderr)
 	}
 }
 

@@ -1889,7 +1889,12 @@ OPTIONS
   --json                print the approvals a start would ask about as JSON,
                         with a digest of everything a yes saves, and start
                         nothing. With --serve, the review also covers the
-                        dev server, and only a --serve start takes its digest
+                        dev server, and only a --serve start takes its digest.
+                        start_uses lists the uses: dev servers the start
+                        starts first. A service that reads secret files or
+                        outside volumes gets its image downloaded when it is
+                        not on this computer, to pin its ID; a line on stderr
+                        names the image while it downloads
   --digest <digest>     with --yes, start with the review --json printed, only
                         while it still has that digest
   --yes                 with --digest, approve the review's Docker volumes

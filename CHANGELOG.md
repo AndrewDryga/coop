@@ -80,6 +80,7 @@
 - **The run options menu stays inside the window.** Opened from a task panel's footer, it grows left from its button instead of past the window's edge.
 - **The drawer fits a short window.** A drawer height dragged in a tall window is drawn shorter in a short one, leaving 240 points for the page, and comes back when the window grows.
 - `coop net settings` refusals start with a capitalised headline, such as "Project services are off", and give what to do next as their cause, also in `--json` as `error.headline` and `error.cause`.
+- `coop up --json` and `coop up --serve --json` list in `start_uses` the `uses:` dependencies the start starts first, with each one's checkout and ports. A review that downloads a service image to pin it prints `Downloading <image> for service <name>…` on stderr.
 
 ## 18.2.0
 

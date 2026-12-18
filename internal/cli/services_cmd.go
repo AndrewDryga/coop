@@ -141,6 +141,7 @@ func (a *app) cmdUp(args []string) (int, error) {
 			if scope.restartUses, restarts, err = usesRestarts(repo, uses); err != nil {
 				return 1, err
 			}
+			scope.startUses = usesStarts(uses)
 		}
 		if server != nil {
 			scope.serve = &server.review

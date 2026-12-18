@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/AndrewDryga/coop/internal/runtime"
+	"github.com/AndrewDryga/coop/internal/ui"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -111,6 +112,9 @@ func reviewServiceImages(ctx context.Context, rt runtime.Runtime, workspace, fil
 			}
 		}
 		if inspectErr != nil {
+			// A download can take minutes. Say why the review waits, on stderr: coop up --json's
+			// stdout is its one document. Both values come from the Compose file.
+			ui.Note("Downloading %s for service %s…", ui.SafeInline(ref), ui.SafeInline(name))
 			if err := rt.PullComposeImage(ref); err != nil {
 				return nil, fmt.Errorf("image %q for service %q is unavailable; pull it with Docker, then run 'coop up' again: %w", ref, name, err)
 			}

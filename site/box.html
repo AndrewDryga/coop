@@ -833,12 +833,13 @@ directories on the host, then run the command again. <code>coop down</code> stil
 missing.</p>
 <h3 id="reviewed-starts-for-programs">Reviewed starts for programs</h3>
 <p><code>coop up --json</code> prints the questions a start would ask as JSON and starts nothing. Like a start at
-a terminal, it pulls a service image the Docker daemon doesn&#39;t have yet. Its <code>digest</code> covers
-everything a yes saves or a start attaches: the Compose file&#39;s bytes, the Docker daemon, each
-volume&#39;s identity, the image IDs and the secret files. <code>coop up --digest &lt;digest&gt; --yes</code> then starts
-the services with that review&#39;s answers, and only while the review still has that digest. If the
-Compose file, an image or a volume changed, it starts none of the project&#39;s services and says to
-review again. For a project with <code>uses:</code>, the review also binds the approved dependencies.
+a terminal, it downloads the image of a service that reads secret files or outside volumes when
+the Docker daemon doesn&#39;t have it yet, to pin the image&#39;s ID. That can take minutes, and
+<code>Downloading &lt;image&gt; for service &lt;name&gt;…</code> on stderr says so; stdout holds only the JSON. Its
+<code>digest</code> covers everything a yes saves or a start attaches: the Compose file&#39;s bytes, the Docker
+daemon, each volume&#39;s identity, the image IDs and the secret files. <code>coop up --digest &lt;digest&gt; --yes</code> then starts the services with that review&#39;s answers, and only while the review still has
+that digest. If the Compose file, an image or a volume changed, it starts none of the project&#39;s
+services and says to review again. For a project with <code>uses:</code>, the review also binds the approved dependencies.
 Coop checks that review before starting any producer. When the project has dependencies and
 no Compose file, <code>compose</code> and <code>compose_sha256</code> are empty and only the dependencies start.</p>
 <p><code>coop up --serve --json</code> reviews a start of the dev server too, and <code>coop up --serve --digest &lt;digest&gt; --yes</code> starts it, asking nothing. Add <code>--watch</code> to both. The review adds <code>serve</code>, so a
@@ -903,6 +904,10 @@ rebuilds the box, as <code>coop build --egress open</code> does, when the box&#3
 <tr>
 <td><code>restart_<wbr/>uses</code></td>
 <td>The <code>uses:</code> dependencies that <code>coop up</code> started before <code>coop approve</code> changed the ports this project uses from them. Only <code>--restart-uses</code> restarts them. At a terminal, <code>coop up</code> asks about each.</td>
+</tr>
+<tr>
+<td><code>start_<wbr/>uses</code></td>
+<td>The <code>uses:</code> dependencies with <code>start: auto</code> that are not running, which the start starts first: each one&#39;s <code>name</code>, its checkout&#39;s <code>path</code> and the host <code>ports</code> this project uses from it, as <code>coop approve</code> recorded them. <code>uses_<wbr/>sha256</code> binds them; the <code>digest</code> leaves the list out, because the start checks again whether each one runs.</td>
 </tr>
 <tr>
 <td><code>serve</code></td>
@@ -1315,7 +1320,7 @@ is not running, co:op runs the producer&#39;s own <code>coop up --serve</code> i
 the producer&#39;s settings, image and approvals, and waits until every port the consumer&#39;s variables
 name is ready, as its <code>ready:</code> key defines. When the variables name no port, it waits for all of
 the producer&#39;s ports. At a terminal, <code>coop up</code> shows the producer&#39;s latest line of output while it
-waits.</p>
+waits. <code>coop up --json</code> lists the producers it would start in <code>start_uses</code>.</p>
 <p>The wait has three limits:</p>
 <ol>
 <li>The ready timeout, 2 minutes unless <code>ready_timeout</code> sets another, counts from when the

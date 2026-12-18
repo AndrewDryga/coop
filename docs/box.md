@@ -727,12 +727,14 @@ missing.
 ### Reviewed starts for programs
 
 `coop up --json` prints the questions a start would ask as JSON and starts nothing. Like a start at
-a terminal, it pulls a service image the Docker daemon doesn't have yet. Its `digest` covers
-everything a yes saves or a start attaches: the Compose file's bytes, the Docker daemon, each
-volume's identity, the image IDs and the secret files. `coop up --digest <digest> --yes` then starts
-the services with that review's answers, and only while the review still has that digest. If the
-Compose file, an image or a volume changed, it starts none of the project's services and says to
-review again. For a project with `uses:`, the review also binds the approved dependencies.
+a terminal, it downloads the image of a service that reads secret files or outside volumes when
+the Docker daemon doesn't have it yet, to pin the image's ID. That can take minutes, and
+`Downloading <image> for service <name>…` on stderr says so; stdout holds only the JSON. Its
+`digest` covers everything a yes saves or a start attaches: the Compose file's bytes, the Docker
+daemon, each volume's identity, the image IDs and the secret files. `coop up --digest <digest>
+--yes` then starts the services with that review's answers, and only while the review still has
+that digest. If the Compose file, an image or a volume changed, it starts none of the project's
+services and says to review again. For a project with `uses:`, the review also binds the approved dependencies.
 Coop checks that review before starting any producer. When the project has dependencies and
 no Compose file, `compose` and `compose_sha256` are empty and only the dependencies start.
 
@@ -759,6 +761,7 @@ rebuilds the box, as `coop build --egress open` does, when the box's build files
 | `hidden` | The files that stay hidden whatever the answer, each with its `reason`. |
 | `renewal` | A service image changed since the secret files were approved. Declining them then stops the start, as it does at a terminal. |
 | `restart_uses` | The `uses:` dependencies that `coop up` started before `coop approve` changed the ports this project uses from them. Only `--restart-uses` restarts them. At a terminal, `coop up` asks about each. |
+| `start_uses` | The `uses:` dependencies with `start: auto` that are not running, which the start starts first: each one's `name`, its checkout's `path` and the host `ports` this project uses from it, as `coop approve` recorded them. `uses_sha256` binds them; the `digest` leaves the list out, because the start checks again whether each one runs. |
 | `serve` | In a `--serve` review only: the dev server's `command`, `watch`, the project's `egress` (`open`, `filtered` or `offline`) and `services`, true when `coop up` starts the Compose services itself. |
 | `needs_terminal` | Why only `coop up` at a terminal can answer this review, such as a path that is not valid UTF-8. |
 
@@ -1112,7 +1115,7 @@ is not running, co:op runs the producer's own `coop up --serve` in the producer'
 the producer's settings, image and approvals, and waits until every port the consumer's variables
 name is ready, as its `ready:` key defines. When the variables name no port, it waits for all of
 the producer's ports. At a terminal, `coop up` shows the producer's latest line of output while it
-waits.
+waits. `coop up --json` lists the producers it would start in `start_uses`.
 
 The wait has three limits:
 

@@ -56,6 +56,11 @@ type upReviewJSON struct {
 	// RestartUses are the uses: dependencies coop up started before coop approve changed the ports
 	// this project uses from them. The yes restarts them; a terminal asks about each.
 	RestartUses []string `json:"restart_uses,omitempty"`
+	// StartUses are the uses: dependencies the start starts first, each in its own checkout, because
+	// they are start: auto and not running. They were approved with coop approve, and uses_sha256
+	// binds each one's name, checkout and ports. The digest leaves the list out: whether one runs is
+	// decided when the start starts it, as before, so a dependency started meanwhile is not refused.
+	StartUses []upStartUseJSON `json:"start_uses,omitempty"`
 	// Serve is the dev server a coop up --serve start runs; nil in a plain review.
 	Serve *upServeJSON `json:"serve,omitempty"`
 	// NeedsTerminal is why only coop up at a terminal can answer this review.
@@ -71,6 +76,14 @@ type upServeJSON struct {
 	Watch    bool   `json:"watch"`
 	Egress   string `json:"egress"`
 	Services bool   `json:"services"`
+}
+
+// upStartUseJSON is one dependency a start starts: its uses: name, its checkout, and the host ports
+// this project uses from it, all as coop approve recorded them.
+type upStartUseJSON struct {
+	Name  string `json:"name"`
+	Path  string `json:"path"`
+	Ports []int  `json:"ports,omitempty"`
 }
 
 type upDaemonJSON struct {
@@ -119,17 +132,21 @@ type upAnswers struct {
 }
 
 // upReviewScope is what a review covers besides the Compose file: the approved dependencies, the ones
-// the start restarts, and for coop up --serve its dev server, with serve.command unescaped.
+// the start restarts or starts, and for coop up --serve its dev server, with serve.command unescaped.
 type upReviewScope struct {
 	usesSHA256  string
 	restartUses []string
+	startUses   []upStartUseJSON
 	serve       *upServeJSON
 }
 
-// fill sets the scope's fields in doc, passing serve.command through text. A command JSON cannot carry
-// exactly needs a terminal.
+// fill sets the scope's fields in doc, passing serve.command and each started dependency's name and
+// checkout through text. A command JSON cannot carry exactly needs a terminal.
 func (s upReviewScope) fill(doc *upReviewJSON, text func(string) string) {
 	doc.UsesSHA256, doc.RestartUses = s.usesSHA256, s.restartUses
+	for _, use := range s.startUses {
+		doc.StartUses = append(doc.StartUses, upStartUseJSON{Name: text(use.Name), Path: text(use.Path), Ports: use.Ports})
+	}
 	if s.serve != nil {
 		serve := *s.serve
 		serve.Command = text(serve.Command)
@@ -239,9 +256,9 @@ func upUsesDigest(grants []box.UseGrant) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// upReviewDigest covers the whole document but its digest.
+// upReviewDigest covers the whole document but its digest and start_uses, which uses_sha256 covers.
 func upReviewDigest(doc upReviewJSON) string {
-	doc.Digest = ""
+	doc.Digest, doc.StartUses = "", nil
 	data, err := json.Marshal(doc)
 	if err != nil {
 		panic(fmt.Sprintf("coop up review digest: %v", err)) // plain values always marshal
