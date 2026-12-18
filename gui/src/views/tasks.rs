@@ -2938,6 +2938,9 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
     let extra = if columns.iter().any(|col| col.key == done_key) { done_width - 160. } else { 0. };
     let scroll_board = !by_state || (total > 0. && total < 160. * columns.len() as f32 + extra);
     let column_w = if by_state { done_width } else { 300. };
+    // Room for the Todo column's Stop after this task beside its title, from the last frame's width.
+    let todo_w = if scroll_board || total < 1. { column_w } else { (total - 14. * (columns.len() as f32 - 1.)) / columns.len() as f32 };
+    let roomy = todo_w >= 260.;
     // A board wider than the window builds the cards of the columns in view and one on each side.
     // The others keep their header and their width.
     let board_scroll = shell.scroll("board").handle;
@@ -3045,7 +3048,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                             _ => projects.first().filter(|_| projects.len() == 1).map(|p| p.name.clone()),
                         };
                         match one {
-                            Some(project) => d.child(div().flex_1()).child(queue_button(shell, w, &project, !names.is_empty(), cx)),
+                            Some(project) => d.child(div().flex_1()).child(queue_button(shell, w, &project, !names.is_empty(), roomy, cx)),
                             None => d.when(!names.is_empty(), |d| d.child(div().flex_1()).child(queue_menu(shell, w, &names, cx))),
                         }
                     }),
@@ -3375,19 +3378,22 @@ fn queue_run(shell: &Shell, w: &World, project: &str) -> QueueRun {
 
 /// The Todo column's Start, for one project: agents take its Todo tasks one after another.
 /// While they do, it is Stop after this task, at the same size. `todo` says the project has a
-/// Todo task that can start now; without one, an idle project shows nothing.
-fn queue_button(shell: &Shell, w: &World, project: &str, todo: bool, cx: &mut Context<Shell>) -> Div {
+/// Todo task that can start now; without one, an idle project shows nothing. In a column too
+/// narrow for its words beside the column's title (`roomy` false), Stop says only Stop, and its
+/// tooltip says the rest.
+fn queue_button(shell: &Shell, w: &World, project: &str, todo: bool, roomy: bool, cx: &mut Context<Shell>) -> Div {
+    let stop_label = if roomy { "Stop after this task" } else { "Stop" };
     let start = || ButtonSize::SMALL.icon(icon("play", theme::ICON_SM, theme::body()));
     let stop = || ButtonSize::SMALL.icon(icon("pause", theme::ICON_SM, theme::working()));
     let name = project.to_string();
     let it = match queue_run(shell, w, project) {
         QueueRun::Stoppable => stop()
-            .button("queue-stop", "Stop after this task", false)
-            .tooltip(tip(format!("Agents finish the task they are on in {project}, then stop.")))
+            .button("queue-stop", stop_label, false)
+            .tooltip(tip(format!("Stop after this task: agents finish the task they are on in {project}, then stop.")))
             .on_click(cx.listener(move |this, _, _, cx| this.stop_queue(&name, cx))),
         QueueRun::Outside => stop().idle(
             "queue-stop",
-            "Stop after this task",
+            stop_label,
             "Started outside the app, so the app cannot stop it. It stops when the window that started it closes.",
         ),
         QueueRun::Unknown if todo => start().idle("queue-run", "Start", format!("Reading whether agents already work {project}.")),
