@@ -444,10 +444,10 @@ pub(in crate::views) fn badge(
         .flex()
         .items_center()
         .justify_center()
-        .gap(px(5.))
-        .text_size(px(12.))
+        .gap(px(theme::SPACE_6))
+        .text_size(px(theme::TEXT_SM))
         .text_color(theme::body())
-        .rounded(px(4.))
+        .rounded(px(theme::RADIUS_4))
         .h(px(18.))
         .when(compact, |d| d.w(px(18.)))
         .hover(|s| s.bg(theme::white(0.07)))
@@ -456,7 +456,7 @@ pub(in crate::views) fn badge(
             cx.stop_propagation();
             this.open_checks(target.clone(), e.position(), cx);
         }))
-        .child(mark(outcome, 14.))
+        .child(mark(outcome, theme::ICON_SM))
         .when(!compact, |d| {
             let label = match outcome {
                 Outcome::Attention => "Actions need attention".to_owned(),
@@ -484,18 +484,18 @@ pub(crate) fn panel(shell: &Shell, cx: &mut Context<Shell>) -> Option<gpui::AnyE
     };
     let heading = div()
         .flex_none()
-        .px(px(9.))
-        .py(px(7.))
+        .px(px(theme::SPACE_8))
+        .py(px(theme::SPACE_8))
         .flex()
         .flex_col()
-        .gap(px(2.))
+        .gap(px(theme::SPACE_2))
         .child(
             div()
                 .flex()
                 .items_center()
-                .gap(px(7.))
-                .child(mark(summary.outcome, 15.))
-                .child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child("GitHub Actions"))
+                .gap(px(theme::SPACE_6))
+                .child(mark(summary.outcome, theme::ICON_MD))
+                .child(div().text_size(px(theme::TEXT_LG)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child("GitHub Actions"))
                 .child(div().text_color(theme::muted()).child(target))
                 .child(div().flex_1())
                 .child(ask),
@@ -505,9 +505,9 @@ pub(crate) fn panel(shell: &Shell, cx: &mut Context<Shell>) -> Option<gpui::AnyE
                 .flex()
                 .h(px(18.))
                 .items_center()
-                .gap(px(6.))
+                .gap(px(theme::SPACE_6))
                 .text_color(theme::body())
-                .when(!ready, |d| d.child(shell.spinner(12.)).child("Loading checks…"))
+                .when(!ready, |d| d.child(shell.spinner(theme::ICON_SM)).child("Loading checks…"))
                 .when(ready, |d| d.child(div().min_w_0().clipped(summary.counts())))
                 .when(ready && summary.partial, |d| d.child(div().flex_none().text_color(theme::muted()).child("· Partial results"))),
         );
@@ -530,7 +530,7 @@ pub(crate) fn panel(shell: &Shell, cx: &mut Context<Shell>) -> Option<gpui::AnyE
             .track_scroll(&panel.scroll);
             d.child(list.size_full()).child(shell.scroll("github-jobs").uniform_bar(&panel.scroll))
         });
-    let card = crate::views::tasks::menu_card(MENU, 450., cx).relative().text_size(px(12.)).max_h(px(380.)).child(heading).child(rows);
+    let card = crate::views::tasks::menu_card(MENU, 450., cx).relative().text_size(px(theme::TEXT_SM)).max_h(px(380.)).child(heading).child(rows);
     let position = gpui::point(panel.position.x - px(14.), panel.position.y + px(15.));
     Some(
         gpui::deferred(gpui::anchored().position(position).snap_to_window_with_margin(px(10.)).child(card))
@@ -544,15 +544,15 @@ const JOB_HEIGHT: f32 = 50.;
 const PLACEHOLDER_WIDTHS: [f32; 5] = [188., 148., 206., 158., 180.];
 
 fn job_placeholder(width: f32) -> Div {
-    let line = |width, opacity| div().h(px(8.)).w(px(width)).rounded(px(3.)).bg(theme::white(opacity));
+    let line = |width, opacity| div().h(px(8.)).w(px(width)).rounded(px(theme::RADIUS_2)).bg(theme::white(opacity));
     div()
         .flex()
         .items_center()
         .h(px(JOB_HEIGHT))
-        .pl(px(10.))
-        .gap(px(9.))
+        .pl(px(theme::SPACE_8))
+        .gap(px(theme::SPACE_8))
         .child(div().size(px(15.)).rounded_full().bg(theme::white(0.06)))
-        .child(div().flex().flex_col().gap(px(9.)).child(line(width, 0.09)).child(line(112., 0.05)))
+        .child(div().flex().flex_col().gap(px(theme::SPACE_8)).child(line(width, 0.09)).child(line(112., 0.05)))
 }
 
 fn job_row(check: &actions::Check, repo: &str, cx: &Context<Shell>) -> Stateful<Div> {
@@ -560,30 +560,30 @@ fn job_row(check: &actions::Check, repo: &str, cx: &Context<Shell>) -> Stateful<
     action(gpui::SharedString::from(format!("github-job-{}-{}", check.run, check.job.unwrap_or_default())))
         .flex()
         .items_center()
-        .gap(px(9.))
-        .rounded(px(6.))
+        .gap(px(theme::SPACE_8))
+        .rounded(px(theme::RADIUS_6))
         .w_full()
         .h(px(JOB_HEIGHT))
-        .pl(px(10.))
-        .pr(px(14.))
+        .pl(px(theme::SPACE_8))
+        .pr(px(theme::SPACE_12))
         .hover(|s| s.bg(theme::white(0.055)))
         .when(check.name.chars().count() > 40, |d| d.tooltip(tip(check.name.clone())))
         .on_click(cx.listener(move |this, _, _, cx| {
             this.shut_run_menu(cx);
             cx.open_url(&url)
         }))
-        .child(mark(check.outcome, 15.))
+        .child(mark(check.outcome, theme::ICON_MD))
         .child(
             div()
                 .flex_1()
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .gap(px(2.))
-                .child(div().text_size(px(13.)).text_color(theme::text()).font_weight(FontWeight::MEDIUM).clipped(check.name.clone()))
+                .gap(px(theme::SPACE_2))
+                .child(div().text_size(px(theme::TEXT_MD)).text_color(theme::text()).font_weight(FontWeight::MEDIUM).clipped(check.name.clone()))
                 .child(div().text_color(theme::muted()).clipped(check.detail())),
         )
-        .child(div().flex_none().flex().items_center().gap(px(4.)).text_color(theme::cyan()).child("View run").child(icon(
+        .child(div().flex_none().flex().items_center().gap(px(theme::SPACE_4)).text_color(theme::cyan()).child("View run").child(icon(
             "external",
             12.,
             theme::cyan(),

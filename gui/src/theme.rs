@@ -494,8 +494,6 @@ mod tests {
         "views/network.rs",
         "views/overview.rs",
         "views/pull_request.rs",
-        "views/review.rs",
-        "views/review/actions.rs",
         "views/setup.rs",
     ];
 
