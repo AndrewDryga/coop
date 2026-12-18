@@ -301,7 +301,7 @@ fn event_row(position: usize, row: &Row, events: &VecDeque<Entry>, peak: f64, vi
     let copy = format!("{timestamp} · {} · {} · {} · {duration}", event.project, event.step, event.detail);
     interactive(line().id(("diagnostic-row", id)))
         .group("diagnostic-row")
-        .when(selected, |d| d.bg(theme::white(0.065)))
+        .when(selected, |d| d.bg(theme::wash_selected()))
         .on_click(cx.listener(move |shell, _, _, cx| {
             let view = &mut shell.diagnostics;
             view.selected = (!selected).then_some(id);
@@ -313,7 +313,7 @@ fn event_row(position: usize, row: &Row, events: &VecDeque<Entry>, peak: f64, vi
         .h(px(HEIGHT))
         .border_b_1()
         .border_color(theme::rule())
-        .when(!selected, |d| d.hover(|s| s.bg(theme::white(0.035))))
+        .when(!selected, |d| d.hover(|s| s.bg(theme::wash_hover())))
         .child(
             event_column()
                 .flex()
