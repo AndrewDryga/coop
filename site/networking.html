@@ -220,6 +220,8 @@ Then run:
 <a href="#asking-for-access">Asking for access</a> explains how approval works.</p>
 </section><section class="doc-section reference-section" id="network-modes"><h2>Network modes</h2>
 <p>In the desktop app, select the project and open <strong>Network → Network settings</strong>.
+While a request waits for your approval, that button shows the count, such as
+<strong>1 pending approval</strong>.
 Choose the mode and whether to <strong>Let agents use this project&#39;s databases and services</strong>. The preview lists any
 rules the change removes. When the mode change is the only permission to review,
 <strong>Save and approve</strong> updates <code>.agent/project.yaml</code> and approves the change for
@@ -227,8 +229,8 @@ new runs and running editor sessions. <strong>Save only</strong> and <strong>Sav
 update the file. If the permissions change or include other requests, Coop
 shows a separate review. Declining leaves the saved file in place.</p>
 <p>For a project without extra destinations or services, Filtered works without
-adding rules. If a Compose file lists services this box can skip, clear <strong>Use
-project services</strong>. This sets <code>box.network</code> to <code>false</code> and removes service rules
+adding rules. If a Compose file lists services this box can skip, clear <strong>Let agents use
+this project&#39;s databases and services</strong>. This sets <code>box.network</code> to <code>false</code> and removes service rules
 while keeping other filtered rules. Open and Offline remove all filtered rules.
 Offline also prevents the agent from reaching its provider.</p>
 <p>The CLI offers the same preview. For example, <code>coop net settings --json filtered off</code>

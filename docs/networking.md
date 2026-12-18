@@ -86,6 +86,8 @@ To allow a site for a single run, see [access for one run](#access-for-one-run).
 ## Network modes
 
 In the desktop app, select the project and open **Network → Network settings**.
+While a request waits for your approval, that button shows the count, such as
+**1 pending approval**.
 Choose the mode and whether to **Let agents use this project's databases and services**. The preview lists any
 rules the change removes. When the mode change is the only permission to review,
 **Save and approve** updates `.agent/project.yaml` and approves the change for
@@ -94,8 +96,8 @@ update the file. If the permissions change or include other requests, Coop
 shows a separate review. Declining leaves the saved file in place.
 
 For a project without extra destinations or services, Filtered works without
-adding rules. If a Compose file lists services this box can skip, clear **Use
-project services**. This sets `box.network` to `false` and removes service rules
+adding rules. If a Compose file lists services this box can skip, clear **Let agents use
+this project's databases and services**. This sets `box.network` to `false` and removes service rules
 while keeping other filtered rules. Open and Offline remove all filtered rules.
 Offline also prevents the agent from reaching its provider.
 
