@@ -25,6 +25,20 @@ async fn draw_until(
     }
 }
 
+/// The middle of where a frame draws the element `placed` under `key`, drawing the window until
+/// one does, for at most ten seconds: a control whose data arrives a frame or more later is
+/// waited for, not missed. A place noted before the call does not count.
+async fn drawn_at(window: gpui::AnyWindowHandle, cx: &mut gpui::AsyncApp, key: &str) -> Option<gpui::Point<gpui::Pixels>> {
+    let _ = crate::controls::take_place(key);
+    let mut at = None;
+    draw_until(window, cx, &format!("{key} is drawn"), |_| {
+        at = crate::controls::take_place(key).map(|b| b.center());
+        at.is_some()
+    })
+    .await;
+    at
+}
+
 /// Points at something that moves while the window runs (a chart that scrolls with the clock, a
 /// row the simulation moves): from blank space, then in each frame to where `find` says it is now,
 /// until `shown` holds, for at most ten seconds. Each move is drawn at once, so the place is never
@@ -97,6 +111,19 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
                 PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position, modifiers, click_count: 1 }),
             ],
         );
+    };
+    // Presses the control `placed` under `key` where a frame draws it, once one has, and draws
+    // what the press changed: whether it was drawn.
+    let press_drawn = async |cx: &mut gpui::AsyncApp, key: &str| match drawn_at(any, cx, key).await {
+        Some(at) => {
+            click(cx, f32::from(at.x), f32::from(at.y));
+            send(cx, vec![]);
+            true
+        }
+        None => {
+            println!("      {key} was not drawn");
+            false
+        }
     };
     let key = |cx: &mut gpui::AsyncApp, stroke: &'static str| {
         if let Ok(keystroke) = Keystroke::parse(stroke) {
@@ -1536,20 +1563,12 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     );
     // Under All projects, the Todo column's Start opens a menu of projects; a project whose agents
     // already work cannot be chosen, an idle one starts. Pressed where they are drawn.
-    let press_at = |cx: &mut gpui::AsyncApp, key: &str| {
-        let _ = crate::controls::take_place(key);
-        draw(cx);
-        match crate::controls::take_place(key).map(|b| b.center()) {
-            Some(at) => click(cx, f32::from(at.x), f32::from(at.y)),
-            None => println!("      {key} was not drawn"),
-        }
-    };
     let _ = window.update(cx, |s, _, _| s.toast = None);
-    press_at(cx, "queue start");
+    press_drawn(cx, "queue start").await;
     let menu = window.update(cx, |s, _, _| s.run_menu == Some("queue-projects")).unwrap_or(false);
-    press_at(cx, "queue start ledger");
+    press_drawn(cx, "queue start ledger").await;
     let busy_kept = window.update(cx, |s, _, _| s.run_menu == Some("queue-projects") && s.toast.is_none()).unwrap_or(false);
-    press_at(cx, "queue start orbit-web");
+    press_drawn(cx, "queue start orbit-web").await;
     let started = window
         .update(cx, |s, _, _| s.run_menu.is_none() && s.toast.as_ref().is_some_and(|t| t.text.contains("orbit-web")))
         .unwrap_or(false);
@@ -1998,18 +2017,12 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         advanced && window.update(cx, |s, _, _| !s.wide_diff).unwrap_or(false),
     );
     // Collapse all files in the fork's diff bar folds every file; a second press opens them all.
-    let fold_all = |cx: &mut gpui::AsyncApp| {
-        let _ = crate::controls::take_place("diff fold all");
-        send(cx, vec![]);
-        match crate::controls::take_place("diff fold all").map(|b| b.center()) {
-            Some(at) => click(cx, f32::from(at.x), f32::from(at.y)),
-            None => println!("      diff fold all was not drawn"),
-        }
-        send(cx, vec![]);
+    let fold_all = async |cx: &mut gpui::AsyncApp| {
+        press_drawn(cx, "diff fold all").await;
         window.update(cx, |s, _, _| s.open_files().iter().map(|f| s.is_folded(f)).collect::<Vec<_>>()).unwrap_or_default()
     };
-    let shut = fold_all(cx);
-    let opened = fold_all(cx);
+    let shut = fold_all(cx).await;
+    let opened = fold_all(cx).await;
     check(
         "Collapse all files over a fork's diff folds every file, and a second press opens them",
         !shut.is_empty() && shut.iter().all(|f| *f) && opened.iter().all(|f| !*f),
@@ -2053,6 +2066,16 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         }
         cx.background_executor().timer(Duration::from_millis(400)).await;
         window.update(cx, |shell, _, _| shell.op.as_ref().and_then(|op| op.state.lock().ok().and_then(|s| s.exit))).ok().flatten()
+    };
+    // The simulation moves on with the clock while the window runs: its loops take queued tasks,
+    // and finish the ones others wait on. Under load a check gets there later, so one that reads
+    // the world it changed holds the simulation still for the while. The simulation asks again
+    // under the world's lock before each step, so none lands after the update that holds it.
+    let hold = |cx: &mut gpui::AsyncApp, still: bool| {
+        let _ = window.update(cx, |shell, _, _| {
+            shell.shared().active.store(!still, std::sync::atomic::Ordering::Relaxed);
+            shell.shared().update(|_| {});
+        });
     };
     // Remove the seeded pass. This is the first visit to a ready, unchecked fork.
     let _ = window.update(cx, |shell, _, cx| {
@@ -2378,11 +2401,14 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     // Two branches wait for the card that names them; its button starts the push.
     let asked = window.update(cx, |shell, _, _| shell.confirm_push.as_ref().is_some_and(|(p, _)| p.len() == 2) && !shell.op_running()).unwrap_or(false);
     check("Push all with two branches asks first and pushes nothing yet", asked);
+    // Held still from the press to the read: the simulation's loops commit to these branches again.
+    hold(cx, true);
     let _ = window.update(cx, |shell, _, cx| shell.start_op(model::OpKind::Push, cx));
     let quiet_start = quiet_push(cx);
     let pushed_all = wait_op(cx).await == Some(0);
     check("Push all stays quiet while running and on success", quiet_start && quiet_push(cx));
     check("Push all pushes every branch that is left", pushed_all && ahead(cx, "atlas-api").0 == 0 && ahead(cx, "dispatch").0 == 0);
+    hold(cx, false);
     let _ = window.update(cx, |shell, _, cx| shell.close_consoles(cx));
     send(cx, Vec::new());
 
@@ -2680,24 +2706,16 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         shell.go(Page::Overview, cx);
         shell.scroll("overview").handle.set_offset(point(px(0.), px(0.)));
     });
-    let press_placed = |cx: &mut gpui::AsyncApp, name: &str| {
-        let _ = crate::controls::take_place(name);
-        send(cx, Vec::new());
-        match crate::controls::take_place(name).map(|b| b.center()) {
-            Some(at) => click(cx, f32::from(at.x), f32::from(at.y)),
-            None => println!("      {name} was not drawn"),
-        }
-    };
     snap(cx, "overview-away");
     // The first line, whichever count it is, opens the page that lists what it counts.
-    press_placed(cx, "away line 0");
+    press_drawn(cx, "away line 0").await;
     let page = window.update(cx, |shell, _, _| shell.page).ok();
     check(
         "A While you were away count opens its page",
         matches!(page, Some(Page::Tasks | Page::Review | Page::Needs)) && away(cx),
     );
     let _ = window.update(cx, |shell, _, cx| shell.go(Page::Overview, cx));
-    press_placed(cx, "away dismiss");
+    press_drawn(cx, "away dismiss").await;
     check("Dismiss puts the While you were away panel away", !away(cx));
 
     // Comment on a line of a commit that landed, and send it as a task.
@@ -2784,16 +2802,6 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         })
         .unwrap_or(false);
     check("the alert and the comment both lead to the task the comment was filed as", linked);
-    // The simulation moves on with the clock while the window runs: its loops take queued tasks,
-    // and finish the ones others wait on. Under load a check gets there later, so one that reads
-    // the world it changed holds the simulation still for the while. The simulation asks again
-    // under the world's lock before each step, so none lands after the update that holds it.
-    let hold = |cx: &mut gpui::AsyncApp, still: bool| {
-        let _ = window.update(cx, |shell, _, _| {
-            shell.shared().active.store(!still, std::sync::atomic::Ordering::Relaxed);
-            shell.shared().update(|_| {});
-        });
-    };
     // The same on the next shipped commit, sent as it stands: the task it closed goes back to todo,
     // where the simulation's loop would take it at once.
     hold(cx, true);
@@ -4849,39 +4857,38 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
 
 
     // Review: an unpushed commit sits under its branch row, and the row's arrow folds them.
+    // Push all above emptied atlas-api's branch, and the simulation's loop commits to it again
+    // only on its own timer, so the check gives the branch the commit it reads.
     let _ = window.update(cx, |s, _, cx| {
+        s.shared().update(|w| {
+            if let Some(b) = w.projects.iter_mut().find(|p| p.name == "atlas-api").and_then(|p| p.branch.as_mut())
+                && b.ahead.is_empty()
+            {
+                let (sha, subject) = ("5e1f7c0a9b3d2e4f6a8c0b1d3e5f7a9c0b2d4e6f".into(), "Log the retry count on each attempt".into());
+                b.ahead.push(model::Ahead { sha, subject, signed: true, at: std::time::SystemTime::now() });
+            }
+        });
         s.set_scope(None, None, cx);
         s.go(Page::Review, cx);
     });
     let (commit_row, fold) = ("review commit atlas-api 0", "review fold atlas-api");
-    let _ = (crate::controls::take_place(commit_row), crate::controls::take_place(fold));
     send(cx, vec![]);
     snap(cx, "review-unpushed");
-    // Pressed where the list drew them, whatever sits above.
-    let press = |cx: &mut gpui::AsyncApp, key: &str| match crate::controls::take_place(key).map(|b| b.center()) {
-        Some(at) => click(cx, f32::from(at.x), f32::from(at.y)),
-        None => println!("      {key} was not drawn"),
-    };
-    press(cx, commit_row);
-    send(cx, vec![]);
+    // Pressed where the list draws them, whatever sits above.
+    press_drawn(cx, commit_row).await;
     let opened = window
         .update(cx, |s, _, _| {
             matches!(&s.landing, Some(ui::Landing::Commit { project, .. }) if project == "atlas-api") && s.commit_from.as_deref() == Some("atlas-api")
         })
         .unwrap_or(false);
-    press(cx, fold);
-    send(cx, vec![]);
+    press_drawn(cx, fold).await;
     let folded = window.update(cx, |s, _, _| s.branch_rows.get("atlas-api") == Some(&0)).unwrap_or(false);
-    press(cx, fold);
-    send(cx, vec![]);
+    press_drawn(cx, fold).await;
     let shown = window.update(cx, |s, _, _| !s.branch_rows.contains_key("atlas-api")).unwrap_or(false);
     check("an unpushed commit opens from under its branch row, and the row's arrow folds and shows them", opened && folded && shown);
     // A search that finds nothing offers Clear search, which empties the field.
     let _ = window.update(cx, |s, _, cx| s.review_search.update(cx, |i, cx| i.set_text("zzzzqq", cx)));
-    let _ = crate::controls::take_place("review clear search");
-    send(cx, vec![]);
-    press(cx, "review clear search");
-    send(cx, vec![]);
+    press_drawn(cx, "review clear search").await;
     let cleared = window.update(cx, |s, _, cx| s.review_search.read(cx).content.is_empty()).unwrap_or(false);
     check("Clear search under a Review search that matches nothing empties the search", cleared);
     // The pull request panel closes from the one close at its top right, while it is prepared too.
@@ -4893,22 +4900,14 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         landed
     });
     // The fork's review is read first; the panel draws once it is.
-    send(cx, vec![]);
-    let _ = crate::controls::take_place("pr close");
-    send(cx, vec![]);
-    let staged = window.update(cx, |s, _, _| s.pull_request.is_some()).unwrap_or(false);
-    press(cx, "pr close");
-    send(cx, vec![]);
+    let staged = draw_until(any, cx, "the pull request panel", |cx| window.update(cx, |s, _, _| s.pull_request.is_some()).unwrap_or(false)).await;
+    press_drawn(cx, "pr close").await;
     let closed = window.update(cx, |s, _, _| s.pull_request.is_none()).unwrap_or(false);
     check("the pull request panel's close at the top right closes it while the preview is prepared", staged && closed);
     // A fork whose agent has not said what changes for the person's users offers to ask it, in the
     // fork's conversation, which opens.
     let _ = window.update(cx, |s, _, cx| s.open_fork("ledger", "csv-export", cx));
-    let _ = crate::controls::take_place("ask for users");
-    send(cx, vec![]);
-    send(cx, vec![]);
-    press(cx, "ask for users");
-    send(cx, vec![]);
+    press_drawn(cx, "ask for users").await;
     let asked = window
         .update(cx, |s, _, _| s.tab == ui::Tab::Activity && s.fork_threads.contains_key(&("ledger".to_string(), "csv-export".to_string())))
         .unwrap_or(false);
@@ -5116,18 +5115,12 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         })
         .ok()
         .flatten();
-    let press_stop = |cx: &mut gpui::AsyncApp| {
-        let _ = crate::controls::take_place("auto review stop");
-        send(cx, vec![]);
-        match crate::controls::take_place("auto review stop").map(|b| b.center()) {
-            Some(at) => click(cx, f32::from(at.x), f32::from(at.y)),
-            None => println!("      auto review stop was not drawn"),
-        }
-        send(cx, vec![]);
+    let press_stop = async |cx: &mut gpui::AsyncApp| {
+        press_drawn(cx, "auto review stop").await;
         window.update(cx, |s, _, _| s.landing.as_ref().is_some_and(|l| s.first_reads.contains_key(l))).unwrap_or(false)
     };
-    let after_one = press_stop(cx);
-    let after_two = press_stop(cx);
+    let after_one = press_stop(cx).await;
+    let after_two = press_stop(cx).await;
     check("Stop in a running Auto review's card asks for a second press, then stops the review", after_one && !after_two);
     let _ = window.update(cx, |s, _, cx| {
         s.auto_review_open = false;
