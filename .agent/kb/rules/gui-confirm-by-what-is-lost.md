@@ -2,7 +2,7 @@
 name: gui-confirm-by-what-is-lost
 description: in the desktop app an action asks first by how much it loses - destroys work uses the shared confirm card, interrupts running work needs a second press within 6 seconds, restorable acts at once
 scope: architecture
-sources: [gui/src/ui.rs, gui/src/controls.rs, gui/src/views/review.rs, gui/src/views/tasks.rs, gui/src/views/boxes.rs, gui/src/views/checkout/selection.rs]
+sources: [gui/src/ui.rs, gui/src/controls.rs, gui/src/views/review.rs, gui/src/views/tasks.rs, gui/src/views/boxes.rs, gui/src/views/checkout/selection.rs, gui/src/views/lightbox.rs]
 check: make desktop-test
 updated: 2026-12-18
 ---
@@ -55,3 +55,6 @@ keeps the task, and that a working agent's tab × needs a second press. Review c
   words, with Cancel focused; an empty draft still goes at once. Swept `gui/src/views` for other
   hand-built "Discard ...?" questions: left are the file discard inside its menu and the
   lightbox's "Discard this comment?" (a typed comment), left for a later task.
+- 2026-12-18 — The picture viewer's "Discard this comment?" moved onto the card (Tone::Fail,
+  Cancel focused, its detail names the comment by its first words); Escape closes the question
+  before the viewer. Left: the file discard inside its menu.

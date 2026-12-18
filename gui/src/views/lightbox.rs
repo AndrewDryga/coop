@@ -419,6 +419,18 @@ fn number_width(n: usize) -> f32 {
     (n.to_string().len() as f32 * 7.0 + 10.0).max(NUMBER)
 }
 
+/// What discarding the viewer's typed comment loses: the comment, named by its first words
+/// (drawn as plain text), and its box.
+fn discard_note_detail(typed: &str) -> String {
+    let words: Vec<&str> = typed.split_whitespace().collect();
+    let first = words.iter().take(6).copied().collect::<Vec<_>>().join(" ");
+    match words.len() {
+        0 => "The box you drew is lost.".into(),
+        1..=6 => format!("Your comment \"{first}\" and its box are lost."),
+        _ => format!("Your comment \"{first}…\" and its box are lost."),
+    }
+}
+
 fn name_of(path: &str) -> String {
     shot_name(path)
 }
@@ -991,40 +1003,33 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                         // On the window's ground, so the picture under it does not show through the tint.
                         d.child(div().max_w(px(520.)).rounded(px(theme::RADIUS_10)).bg(theme::bg()).child(notice(Tone::Fail, "Could not compare", why)))
                     })
-                    // Escape or the close button over a typed comment: closing would lose it.
+                    // Escape or the close button over a typed comment: closing would lose it. Cancel
+                    // holds the keyboard, so Return keeps the comment; Escape closes the question first.
                     .when(view.asking.is_some(), |d| {
+                        let typed = shell.shot_input.read(cx).content.to_string();
                         d.child(
-                            div().w(px(520.0f32.min(vw))).rounded(px(theme::RADIUS_10)).bg(theme::bg()).child(
-                                div()
-                                    .p(px(theme::SPACE_12))
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(theme::SPACE_12))
-                                    .rounded(px(theme::RADIUS_10))
-                                    .bg(theme::tint_bg(theme::danger()))
-                                    .border_1()
-                                    .border_color(theme::tint_border(theme::danger()))
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .flex()
-                                            .flex_col()
-                                            .gap(px(theme::SPACE_2))
-                                            .child(div().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child("Discard this comment?"))
-                                            .child(div().text_size(px(theme::TEXT_BASE)).text_color(theme::body()).child("The box and what you wrote are lost.")),
-                                    )
-                                    .child(button("shot-note-keep", "Keep it", false).on_click(cx.listener(|this, _, _, cx| {
+                            div().w(px(520.0f32.min(vw))).rounded(px(theme::RADIUS_10)).bg(theme::bg()).child(confirm_card(
+                                Tone::Fail,
+                                "Discard this comment?",
+                                div().child(discard_note_detail(&typed)),
+                                crate::controls::placed(
+                                    button("shot-note-keep", "Cancel", false).track_focus(&shell.confirm_focus).on_click(cx.listener(|this, _, _, cx| {
+                                        cx.stop_propagation();
                                         if let Some(view) = this.lightbox.as_mut() {
                                             view.asking = None;
                                         }
                                         cx.notify();
-                                    })))
-                                    .child(
-                                        danger_button("shot-note-discard", "Discard")
-                                            .on_click(cx.listener(|this, _, _, cx| this.discard_shot_note(cx))),
-                                    ),
-                            ),
+                                    })),
+                                    "shot note keep",
+                                ),
+                                crate::controls::placed(
+                                    danger_button("shot-note-discard", "Discard comment").on_click(cx.listener(|this, _, _, cx| {
+                                        cx.stop_propagation();
+                                        this.discard_shot_note(cx)
+                                    })),
+                                    "shot note discard",
+                                ),
+                            )),
                         )
                     })
                     .when_some(view.note_place().filter(|_| view.notes > 0), |d, (_, _, place)| {
@@ -1175,6 +1180,16 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn discarding_a_typed_comment_names_it_by_its_first_words() {
+        assert_eq!(super::discard_note_detail("the chip is cut off"), "Your comment \"the chip is cut off\" and its box are lost.");
+        assert_eq!(
+            super::discard_note_detail("The chip under the title is cut off on the right edge"),
+            "Your comment \"The chip under the title is…\" and its box are lost."
+        );
+        assert_eq!(super::discard_note_detail("  \n"), "The box you drew is lost.");
+    }
+
     use super::{Lightbox, NUMBER, number_spot};
 
     #[test]

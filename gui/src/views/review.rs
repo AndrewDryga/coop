@@ -6054,6 +6054,7 @@ mod shipped_tests {
             ("tasks.rs", include_str!("tasks.rs")),
             ("boxes.rs", include_str!("boxes.rs")),
             ("network.rs", include_str!("network.rs")),
+            ("lightbox.rs", include_str!("lightbox.rs")),
             ("ui.rs", include_str!("../ui.rs")),
         ];
         for (name, source) in pages {

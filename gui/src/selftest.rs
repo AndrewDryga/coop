@@ -1234,6 +1234,15 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         shell.lightbox.as_ref().is_some_and(|v| v.asking == Some(false) && v.mark.is_some()) && shell.shot_input.read(cx).text() == "the chip is cut off"
     });
     check("escape over a typed comment asks before it drops it", asked.unwrap_or(false));
+    // The question is the shared confirm card with Cancel focused: Return keeps the comment.
+    send(cx, vec![]);
+    let focused = window.update(cx, |shell, w, _| shell.confirm_focus.is_focused(w)).unwrap_or(false);
+    key(cx, "enter");
+    let kept = window.update(cx, |shell, _, cx| {
+        shell.lightbox.as_ref().is_some_and(|v| v.asking.is_none() && v.mark.is_some()) && shell.shot_input.read(cx).text() == "the chip is cut off"
+    });
+    check("the viewer's discard question focuses Cancel, and Return keeps the comment", focused && kept.unwrap_or(false));
+    key(cx, "escape");
     key(cx, "escape");
     let kept = window.update(cx, |shell, _, cx| {
         shell.lightbox.as_ref().is_some_and(|v| v.asking.is_none() && v.mark.is_some()) && !shell.shot_input.read(cx).text().is_empty()
@@ -1242,9 +1251,9 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     let _ = window.update(cx, |shell, _, cx| shell.press_lightbox_close(cx));
     let asked = window.update(cx, |shell, _, _| shell.lightbox.as_ref().is_some_and(|v| v.asking == Some(true)));
     check("the close button asks before it drops a typed comment", asked.unwrap_or(false));
-    let _ = window.update(cx, |shell, _, cx| shell.discard_shot_note(cx));
+    let pressed = press_drawn(cx, "shot note discard").await;
     let gone = window.update(cx, |shell, _, cx| shell.lightbox.is_none() && shell.shot_input.read(cx).text().is_empty());
-    check("discarding the comment from the close button closes the viewer", gone.unwrap_or(false));
+    check("the card's Discard comment drops the comment and closes the viewer", pressed && gone.unwrap_or(false));
     let _ = window.update(cx, |shell, _, cx| shell.open_lightbox(vec!["/x/after-login.png".into(), "/x/other.png".into()], 0, cx));
     key(cx, "escape");
     check("escape closes the screenshot viewer", window.update(cx, |shell, _, _| shell.lightbox.is_none()).unwrap_or(false));
