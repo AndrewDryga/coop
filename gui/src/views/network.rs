@@ -1818,7 +1818,7 @@ fn also_starts(uses: &[crate::start::StartUse]) -> Option<Div> {
     };
     let title = div().text_size(px(theme::TEXT_SM)).font_weight(FontWeight::SEMIBOLD).text_color(theme::muted()).child("Also starts");
     let rows = panel().mt(px(theme::SPACE_8)).p(px(theme::SPACE_6)).bg(theme::bg()).flex().flex_col().gap(px(theme::SPACE_2)).children(uses.iter().map(row));
-    Some(div().mt(px(18.)).child(title).child(rows))
+    Some(div().mt(px(theme::SPACE_16)).child(title).child(rows))
 }
 
 /// `coop up`'s review beside the Boxes page, opened by Start services. Its yes starts the services
