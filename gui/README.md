@@ -402,7 +402,9 @@ between that box and that host in the 30 seconds before the connection.
 
 The Review page follows work from a fork to the remote:
 
-1. **Forks.** A fork opens on **Summary**, with its tasks, screenshots,
+1. **Forks.** The list sorts forks by the state each row shows: ready to merge, changes
+   requested or to review, checks failed, merge conflict, changed after review, failed and
+   cleanup needed come before running and waiting forks. A fork opens on **Summary**, with its tasks, screenshots,
    artifacts and notes. Select **Commits** to see the fork’s history. Click a
    commit to inspect its own diff. Back returns to the list.
    - **Files changed**: the diff. A file's **Open** button opens it at its first changed line.

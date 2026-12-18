@@ -171,6 +171,25 @@ fn standing_color(standing: &str) -> Hsla {
     }
 }
 
+/// Where a fork sorts in the Review list, by the standing its row shows (`standing_of`): what
+/// waits for the person's decision first, then what is still at work, then the rest. `None` for
+/// a standing this table does not know yet.
+fn standing_rank(standing: &str) -> Option<u8> {
+    Some(match standing {
+        "Ready to merge" => 0,
+        "Changes requested" | "To review" => 1,
+        "Checks failed" => 2,
+        "Merge conflict" => 3,
+        "Changed after review" => 4,
+        "Failed" => 5,
+        "Cleanup needed" => 6,
+        "Running" | "Waiting" | "Waiting for services" => 7,
+        "Merging" | "Reserved for a session" | "In use elsewhere" | "Partly removed" | "Older fork format" | "Status unknown"
+        | "No changes" => 8,
+        _ => return None,
+    })
+}
+
 pub(super) fn file_heading(id: impl Into<gpui::ElementId>, folded: bool) -> Stateful<Div> {
     file_heading_frame(action(id), folded).hover(|s| s.bg(theme::raised()))
 }
@@ -4717,14 +4736,7 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
 
     // Forks: what waits to merge first, then what is still being worked on.
     let mut forks: Vec<(&Project, &Fork)> = projects.iter().flat_map(|p| p.forks.iter().map(move |f| (*p, f))).collect();
-    forks.sort_by_key(|(_, f)| match f.standing() {
-        "Ready to merge" => 0,
-        "To review" => 1,
-        "Changed after review" => 2,
-        "Failed" => 3,
-        "Running" => 4,
-        _ => 5,
-    });
+    forks.sort_by_key(|(p, f)| standing_rank(standing_of(shell, &p.name, f)).unwrap_or(u8::MAX));
     forks.retain(|(p, f)| holds(&f.name, q) || holds(&p.name, q) || holds(&f.branch, q));
     // A branch whose name or project matches lists its commits as usual; otherwise only the
     // commits the search finds, and none means the branch is not listed.
@@ -5268,6 +5280,31 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
 mod shipped_tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn every_fork_standing_has_a_rank_and_decisions_sort_first() {
+        // Every standing coop's fork states give, and the two `standing_of` adds.
+        let raw = [
+            "launch-wait", "elsewhere", "unknown", "cleanup", "partly-removed", "landing", "session", "parked", "conflict",
+            "changed", "legacy", "failed", "ready", "idle",
+        ];
+        let mut all: Vec<&str> = raw.iter().map(|state| Fork { state: state.to_string(), ..Default::default() }.standing()).collect();
+        all.push(Fork { running: true, ..Default::default() }.standing());
+        all.push(Fork { error: "boom".into(), ..Default::default() }.standing());
+        all.push(Fork { added: 3, ..Default::default() }.standing());
+        all.extend(["Changes requested", "Checks failed"]);
+        for standing in &all {
+            assert!(standing_rank(standing).is_some(), "{standing} has no place in the fork list");
+        }
+        let order = [
+            "Ready to merge", "To review", "Checks failed", "Merge conflict", "Changed after review", "Failed", "Cleanup needed",
+            "Running", "No changes",
+        ];
+        assert!(order.windows(2).all(|w| standing_rank(w[0]) < standing_rank(w[1])), "decisions sort before work");
+        assert_eq!(standing_rank("Changes requested"), standing_rank("To review"));
+        assert_eq!(standing_rank("Waiting for services"), standing_rank("Running"));
+        assert_eq!(standing_rank("Something new"), None);
+    }
 
     #[test]
     fn a_pushed_worktree_can_still_have_unmerged_commits() {
