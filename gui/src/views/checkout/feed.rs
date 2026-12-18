@@ -113,11 +113,14 @@ pub(super) struct Slot {
     folded: bool,
     can_jump: bool,
     signatures: Arc<[[u8; 32]]>,
+    /// The preview had a hidden or reordering character: kept when the preview is evicted.
+    hidden: bool,
 }
 
 impl Slot {
     pub fn new(preview: Arc<Preview>) -> Self {
         let rows = preview.diff.rows.len();
+        let hidden = preview.hidden;
         let can_jump = preview.digest.is_some() && !preview.hunks.is_empty();
         Self {
             revision: preview.revision,
@@ -126,6 +129,7 @@ impl Slot {
             rows,
             can_jump,
             folded: false,
+            hidden,
         }
     }
 
@@ -404,9 +408,9 @@ impl Feed {
         self.files.binary_search(&i).is_ok()
     }
 
-    /// Whether file `i`'s preview, once read, has a line with a hidden or reordering character.
+    /// Whether file `i`'s preview, once read, had a line with a hidden or reordering character.
     pub fn hidden(&self, i: usize) -> bool {
-        self.slots.get(i).and_then(|s| s.preview.as_ref()).is_some_and(|p| p.hidden)
+        self.slots.get(i).is_some_and(|s| s.hidden)
     }
 
     pub(super) fn files(&self) -> &[usize] {
@@ -506,6 +510,7 @@ impl Feed {
         slot.signatures = preview.signatures.clone();
         slot.rows = preview.diff.rows.len();
         slot.can_jump = preview.digest.is_some() && !preview.hunks.is_empty();
+        slot.hidden = preview.hidden;
         slot.preview = Some(preview);
         self.resize(i, old);
         if let Some(Jump::PendingHunk(at, n)) = self.jump.get()
@@ -782,6 +787,10 @@ mod tests {
         assert_eq!(a.hunks.iter().map(|h| (h.start, h.row)).collect::<Vec<_>>(), b.hunks.iter().map(|h| (h.start, h.row)).collect::<Vec<_>>());
         assert_eq!(b.digest, hunks::digest(&files.files[0], &tricky));
         assert_ne!(a.digest, b.digest);
+        // The mark outlives the preview when it is evicted to save memory.
+        let mut slot = Slot::new(b);
+        slot.preview = None;
+        assert!(slot.hidden);
     }
 
     #[test]

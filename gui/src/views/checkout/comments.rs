@@ -377,7 +377,7 @@ fn editor(r: &Review, q: &Quote, cx: &mut Context<Shell>) -> Div {
                 .items_center()
                 .gap(px(theme::SPACE_8))
                 .child(icon("comment", theme::ICON_SM, theme::attention()))
-                .child(review::comment_fact(q.location.clone()))
+                .child(review::comment_fact(crate::model::path_line(&q.location)))
                 .when(earlier, |d| d.child(div().text_size(px(theme::TEXT_XS)).text_color(theme::attention()).child("Earlier diff"))),
         )
         .when(earlier, |d| {

@@ -2157,9 +2157,13 @@ fn header_path(rest: &str) -> String {
 }
 
 /// Whether `c` is a character that draws as nothing or reorders the text around it, so a line
-/// can read one way and run another (the trick known as Trojan Source): the bidirectional
-/// controls and marks, zero width and invisible fillers, separators, variation selectors and the
-/// tag characters. The one list every drawn name, answer and diff line is checked against.
+/// can read one way and run another (the trick known as Trojan Source). The list is Unicode's
+/// Default_Ignorable_Code_Point property (DerivedCoreProperties.txt: the bidirectional controls
+/// and marks, zero width and invisible fillers, variation selectors, the deprecated format
+/// characters, the tag characters and the rest of plane 14's first block), so it can be checked
+/// against that file, plus three that the property leaves out: U+2028 and U+2029 (line and
+/// paragraph separators) and U+FFF9 to U+FFFB (interlinear annotation anchors, which also draw as
+/// nothing). The one list every drawn name, answer and diff line is checked against.
 ///
 /// `before` is the character drawn as it is just before `c` in a diff line, and `None` at the
 /// start of a line, after a character that was marked, and always for a file name or an answer.
@@ -2180,38 +2184,47 @@ pub fn hidden_char(c: char, before: Option<char>) -> bool {
             | '\u{180b}'..='\u{180f}'
             | '\u{200b}'..='\u{200f}'
             | '\u{2028}'..='\u{202e}'
-            | '\u{2060}'..='\u{2069}'
+            | '\u{2060}'..='\u{206f}'
             | '\u{3164}'
             | '\u{fe00}'..='\u{fe0f}'
             | '\u{feff}'
             | '\u{ffa0}'
+            | '\u{fff0}'..='\u{fffb}'
+            | '\u{1bca0}'..='\u{1bca3}'
             | '\u{1d173}'..='\u{1d17a}'
-            | '\u{e0000}'..='\u{e007f}'
-            | '\u{e0100}'..='\u{e01ef}'
+            | '\u{e0000}'..='\u{e0fff}'
     );
     listed && !(matches!(c, '\u{200d}' | '\u{fe0f}') && before.is_some_and(|b| !b.is_ascii() && b != c))
 }
 
-/// Whether a diff line holds a character `hidden_char` marks. One pass, no allocation.
+/// Whether a diff line draws `c`, at byte `at` of `line`, as a mark: a `hidden_char`, or a control
+/// character, which draws as nothing too (ESC, backspace, form feed, DEL, the C1 controls, a CR
+/// inside the line), so "admin" and "admin\u{1}" would read the same. A tab is never marked, and
+/// neither is a CR that ends the line: that is a Windows line ending.
+fn marked_in_line(line: &str, at: usize, c: char, before: Option<char>) -> bool {
+    hidden_char(c, before) || (c.is_control() && c != '\t' && !(c == '\r' && at + 1 == line.len()))
+}
+
+/// Whether a diff line holds a character `marked_in_line` marks. One pass, no allocation.
 pub fn has_hidden(line: &str) -> bool {
     let mut before = None;
-    line.chars().any(|c| {
-        let hidden = hidden_char(c, before);
+    line.char_indices().any(|(i, c)| {
+        let hidden = marked_in_line(line, i, c, before);
         before = (!hidden).then_some(c);
         hidden
     })
 }
 
-/// A diff line as it is drawn when it holds a character `hidden_char` marks: each one as its code
-/// in a token, `<U+202E>`, which neither hides nor reorders, with the tokens' byte ranges in the
-/// drawn text for their color. `None` for a line with none, after one pass and no allocation.
+/// A diff line as it is drawn when it holds a character `marked_in_line` marks: each one as its
+/// code in a token, `<U+202E>`, which neither hides nor reorders, with the tokens' byte ranges in
+/// the drawn text for their color. `None` for a line with none, after one pass and no allocation.
 /// Only the drawing uses it: search, copy and a comment's quote keep the row's real text.
 pub fn marked_line(line: &str) -> Option<(String, Vec<std::ops::Range<usize>>)> {
     use std::fmt::Write;
     let mut before = None;
     let mut out: Option<(String, Vec<std::ops::Range<usize>>)> = None;
     for (i, c) in line.char_indices() {
-        if hidden_char(c, before) {
+        if marked_in_line(line, i, c, before) {
             let (text, marks) = out.get_or_insert_with(|| (line[..i].to_string(), Vec::new()));
             let start = text.len();
             let _ = write!(text, "<U+{:04X}>", c as u32);
@@ -5776,7 +5789,8 @@ mod op_tests {
             '\u{ad}', '\u{34f}', '\u{61c}', '\u{115f}', '\u{1160}', '\u{17b4}', '\u{17b5}', '\u{180b}', '\u{180f}', '\u{200b}', '\u{200c}',
             '\u{200d}', '\u{200e}', '\u{200f}', '\u{2028}', '\u{2029}', '\u{202a}', '\u{202e}', '\u{2060}', '\u{2066}', '\u{2069}', '\u{3164}',
             '\u{fe00}', '\u{fe0f}', '\u{feff}', '\u{ffa0}', '\u{1d173}', '\u{1d17a}', '\u{e0000}', '\u{e0041}', '\u{e007f}', '\u{e0100}',
-            '\u{e01ef}',
+            '\u{e01ef}', '\u{206a}', '\u{206f}', '\u{fff0}', '\u{fff8}', '\u{fff9}', '\u{fffb}', '\u{1bca0}', '\u{1bca3}', '\u{e0080}', '\u{e01f0}',
+            '\u{e0fff}',
         ];
         for c in listed {
             assert!(hidden_char(c, None) && hidden_char(c, Some('a')), "{:04X}", c as u32);
@@ -5788,13 +5802,26 @@ mod op_tests {
             assert_eq!(path_line(&format!("\u{1f468}{c}")), "\u{1f468}\u{fffd}");
             assert_eq!(answer_line(&format!("ok{c}")), "ok");
         }
-        for c in ['a', ' ', '\t', 'é', '每', '\u{1f680}', '\u{2010}', '\u{fe10}', '\u{e0080}', '\u{e01f0}'] {
+        for c in ['a', ' ', '\t', 'é', '每', '\u{1f680}', '\u{2010}', '\u{fe10}', '\u{2070}', '\u{fffc}', '\u{1bc9f}', '\u{e1000}', '\u{ac}', '\u{ae}'] {
             assert!(!hidden_char(c, None), "{:04X}", c as u32);
         }
         // A line with none is not copied and not marked.
         let plain = "let s = \"café 每分钟\";\tdone \u{1f680}";
         assert!(marked_line(plain).is_none() && !has_hidden(plain));
         assert!(matches!(shown_line(plain), std::borrow::Cow::Borrowed(_)));
+        // A control character draws as nothing too: in a diff line it shows by its code. A tab and
+        // a CR that ends the line (a Windows line ending) are not marked; a CR inside the line is.
+        for c in ['\u{1b}', '\u{8}', '\u{c}', '\u{1}', '\u{7f}', '\u{85}', '\u{9b}'] {
+            assert_eq!(marked_line(&format!("admin{c}")).unwrap().0, format!("admin<U+{:04X}>", c as u32));
+            assert!(has_hidden(&format!("admin{c}")));
+        }
+        for line in ["a\tb", "crlf line\r", "\r"] {
+            assert!(marked_line(line).is_none() && !has_hidden(line), "{line:?}");
+        }
+        assert_eq!(marked_line("a\rb\r").unwrap().0, "a<U+000D>b\r");
+        assert!(has_hidden("a\rb"));
+        // Names and answers keep their own handling of controls.
+        assert_eq!(path_line("a\u{1b}b"), "a\u{241b}b");
         // An emoji sequence stays whole in a diff line: its joiners and presentation selector follow emoji.
         let family = "// \u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467} \u{2764}\u{fe0f} \u{2764}\u{fe0f}\u{200d}\u{1f525}";
         assert!(marked_line(family).is_none() && !has_hidden(family));

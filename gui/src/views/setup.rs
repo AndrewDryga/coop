@@ -1435,7 +1435,7 @@ fn line(r: &DiffRow) -> AnyElement {
     match r.kind {
         RowKind::File => base.into_any_element(),
         RowKind::Hunk => super::review::hunk_row(base.id(gpui::SharedString::from(r.text.clone())), &r.text, true).into_any_element(),
-        RowKind::Note => base.px(px(14.)).font_family(theme::SANS).text_color(theme::muted()).child(r.text.clone()).into_any_element(), // scale: on hunk_row's edge
+        RowKind::Note => base.px(px(14.)).font_family(theme::SANS).text_color(theme::muted()).child(shown_line(&r.text).into_owned()).into_any_element(), // scale: on hunk_row's edge
         kind => {
             let (bg, sign) = match kind {
                 RowKind::Add => (alpha(theme::success(), 0.09), "+"),

@@ -685,7 +685,7 @@ pub(super) fn diff_row(
                         .child(div().w(px(theme::SPACE_16)).flex_none().text_color(color).child(sign)),
                     None => d.px(px(theme::SPACE_12)),
                 })
-                .child(div().flex_1().min_w_0().font_family(theme::SANS).clipped_when(!wrap, row.text.clone()))
+                .child(div().flex_1().min_w_0().font_family(theme::SANS).clipped_when(!wrap, shown_line(&row.text).into_owned()))
                 .into_any_element()
         }
         kind => {

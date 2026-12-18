@@ -6065,7 +6065,7 @@ fn rich_view(
                                         .font_family(MONO)
                                         .text_size(px(theme::TEXT_SM))
                                         .text_color(theme::body())
-                                        .clipped(file.to_string()),
+                                        .clipped(path_line(file)),
                                 )
                                 .child(div().flex_1())
                                 .child(icon(if row.is_some() { "diff" } else { "arrow" }, theme::ICON_SM, theme::muted()))
@@ -6097,7 +6097,11 @@ fn rich_view(
                                                 .min_w_0()
                                                 .whitespace_nowrap()
                                                 .text_color(theme::text())
-                                                .clipped(text.replace('\t', "    ")),
+                                                // Hidden or reordering characters by their code, as in the diff.
+                                                .map(|d| {
+                                                    let (code, shown, _) = super::review::code_text(&text.replace('\t', "    "));
+                                                    d.clipped_styled_when(true, code, shown)
+                                                }),
                                         )
                                 }),
                             ))
