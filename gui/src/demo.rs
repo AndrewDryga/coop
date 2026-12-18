@@ -374,6 +374,11 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
             added: diff.added,
             removed: diff.removed,
             updated: updated.into(),
+            updated_at: Some(SystemTime::now() - Duration::from_secs(match updated {
+                "just now" => 0,
+                "yesterday" => 86_400,
+                _ => updated.split(' ').next().and_then(|n| n.parse::<u64>().ok()).unwrap_or(0) * if updated.contains("hour") { 3600 } else { 60 },
+            })),
             path: format!("~/Projects/{project}-forks/{name}"),
             tasks: fork_tasks(name, done, running, failed),
             ..Default::default()

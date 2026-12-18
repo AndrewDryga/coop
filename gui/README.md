@@ -964,8 +964,11 @@ does not name it back is not read, nor is one whose object or ref store links el
   **Show Logs in Finder** reveals the local diagnostics file or its folder. **Copy Debug
   Info** includes the app build, CLI version, update settings and runtime. **Report an Issue**
   opens GitHub without attaching or sending anything.
-- **Needs you** groups related blockers by project. Expand a group to see the affected
-  tasks and individual actions. It lists required box builds and opens approvals on **Network**.
+- **Needs you** groups related blockers by project. A group's row names how many of what
+  ("2 questions from …"), its oldest time and its first item's button; click the row to see
+  the affected tasks and the items under it. The Overview's Needs you panel shows the first
+  five rows of the same list, in the same order: what stops running work first, then the
+  longest wait. It lists required box builds and opens approvals on **Network**.
   Only the first row's button is filled, here and in the Overview's list; the others are plain.
   Opening a project starts a missing Docker image rebuild in the background when
   the exact inputs are already approved. New or changed build inputs need a click

@@ -81,64 +81,112 @@ fn groups<'a>(w: &'a World, needs: &[&'a Need]) -> Vec<Group<'a>> {
     groups
 }
 
-fn grouped_rows(shell: &Shell, w: &World, needs: &[&Need], cx: &mut Context<Shell>) -> Vec<AnyElement> {
+/// What a group of `n` needs of one kind is called in its title.
+fn kind_words(kind: NeedKind, n: usize) -> &'static str {
+    let one = n == 1;
+    match kind {
+        NeedKind::Decision => if one { "question" } else { "questions" },
+        NeedKind::Approval => if one { "approval" } else { "approvals" },
+        NeedKind::Blocked => if one { "blocked host" } else { "blocked hosts" },
+        NeedKind::Build => if one { "box build" } else { "box builds" },
+        NeedKind::Files => if one { "missing service file" } else { "missing service files" },
+        NeedKind::Host => if one { "host session" } else { "host sessions" },
+        NeedKind::SignIn => if one { "sign-in" } else { "sign-ins" },
+        NeedKind::Reply => if one { "reply" } else { "replies" },
+        NeedKind::Review => if one { "review" } else { "reviews" },
+        NeedKind::Unsigned => if one { "branch to push" } else { "branches to push" },
+    }
+}
+
+/// A group's title: how many of what, and the task or project they are from.
+fn group_title(w: &World, group: &Group) -> String {
+    let n = group.items.len();
+    let first = group.items[0].1;
+    let kind = first.kind;
+    let words = if group.items.iter().all(|(_, x)| x.kind == kind) {
+        kind_words(kind, n).to_string()
+    } else {
+        // Mixed kinds of one family, as "approvals and blocked hosts".
+        let mut kinds: Vec<NeedKind> = Vec::new();
+        for (_, x) in &group.items {
+            if !kinds.contains(&x.kind) {
+                kinds.push(x.kind);
+            }
+        }
+        kinds.iter().map(|k| kind_words(*k, 2)).collect::<Vec<_>>().join(" and ")
+    };
+    let task = first.task.as_deref().filter(|_| kind == NeedKind::Decision).and_then(|id| {
+        w.project(&first.project).and_then(|p| p.tasks.iter().find(|t| t.id == id)).map(|t| t.title.clone())
+    });
+    match task {
+        Some(title) => format!("{n} {words} from {title}"),
+        None => format!("{n} {words} in {}", first.project),
+    }
+}
+
+/// The rows of a sorted list of needs, each group as one row the person opens. `limit` is how many
+/// rows the list starts with: a group counts as one.
+pub fn rows(shell: &Shell, w: &World, needs: &[&Need], limit: usize, cx: &mut Context<Shell>) -> Vec<AnyElement> {
     let mut rows = Vec::new();
     // Only the first action drawn is filled.
     let mut lead = true;
-    for group in groups(w, needs) {
+    for group in groups(w, needs).into_iter().take(limit) {
         let (ix, first) = group.items[0];
         let many = group.items.len() > 1;
         let affected = group.tasks.len();
         let explain = affected > 0 && (many || matches!(first.kind, NeedKind::Build | NeedKind::Approval | NeedKind::Blocked));
-        if !many {
+        let key = group.key.clone();
+        let expanded = shell.open_needs.contains(&key);
+        let affected_text = format!("{affected} {} affected", if affected == 1 { "task" } else { "tasks" });
+        if many {
+            // The group's row is a need row: the kind's icon, what it holds, the oldest time, and
+            // the first need's button.
+            let head = Need {
+                title: group_title(w, &group),
+                detail: if explain { affected_text.clone() } else { group.family.to_string() },
+                since: group.items.iter().filter_map(|(_, x)| x.since).min(),
+                ..first.clone()
+            };
+            rows.push(need_row_in(shell, w, ix, &head, true, std::mem::take(&mut lead), Some((key.clone(), expanded)), cx).into_any_element());
+        } else {
             rows.push(need_row(shell, w, ix, first, true, std::mem::take(&mut lead), cx).into_any_element());
             if !explain {
                 continue;
             }
+            let summary = group.tasks.iter().map(|t| t.title.as_str()).take(3).collect::<Vec<_>>().join(" · ");
+            rows.push(
+                action(SharedString::from(format!("needs-{key}")))
+                    .flex_none()
+                    .pl(px(60.))
+                    .pr(px(16.))
+                    .py(px(9.))
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .hover(|s| s.bg(theme::white(0.05)))
+                    .child(icon(if expanded { "chevron-down" } else { "right" }, 14., theme::muted()))
+                    .child(div().min_w_0().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(theme::body()).clipped(affected_text))
+                    .when(!summary.is_empty() && !expanded, |d| {
+                        d.child(div().flex_1().min_w_0().text_size(px(12.)).text_color(theme::muted()).clipped(summary))
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if !this.open_needs.remove(&key) {
+                            this.open_needs.insert(key.clone());
+                        }
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+            );
         }
-        let key = group.key;
-        let expanded = shell.open_needs.contains(&key);
-        let mut text =
-            if many { format!("{} · {} · {} requests", first.project, group.family, group.items.len()) } else { String::new() };
-        if explain {
-            if many {
-                text.push_str(" · ");
-            }
-            text.push_str(&format!("{affected} {} affected", if affected == 1 { "task" } else { "tasks" }));
-        }
-        let summary = group.tasks.iter().map(|t| t.title.as_str()).take(3).collect::<Vec<_>>().join(" · ");
-        rows.push(
-            action(SharedString::from(format!("needs-{key}")))
-                .flex_none()
-                .px(px(16.))
-                .py(px(9.))
-                .flex()
-                .items_center()
-                .gap(px(10.))
-                .when(many, |d| d.bg(theme::white(0.025)))
-                .when(many && !rows.is_empty(), |d| d.border_t_1().border_color(theme::rule()))
-                .when(rows.is_empty(), |d| d.rounded_t(px(11.)))
-                .hover(|s| s.bg(theme::white(0.05)))
-                .child(icon(if expanded { "chevron-down" } else { "right" }, 14., theme::muted()))
-                .child(div().min_w_0().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(theme::body()).clipped(text))
-                .when(!summary.is_empty() && !expanded, |d| {
-                    d.child(div().flex_1().min_w_0().text_size(px(12.)).text_color(theme::muted()).clipped(summary))
-                })
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if !this.open_needs.remove(&key) {
-                        this.open_needs.insert(key.clone());
-                    }
-                    cx.notify();
-                }))
-                .into_any_element(),
-        );
         if expanded {
-            for (index, task) in group.tasks.iter().enumerate() {
+            // The tasks a group holds back, unless its title already names the one task.
+            let named = many && first.kind == NeedKind::Decision;
+            for (index, task) in group.tasks.iter().enumerate().filter(|_| !named) {
                 let (project, id) = (first.project.clone(), task.id.clone());
                 rows.push(
                     action(SharedString::from(format!("needs-task-{ix}-{index}")))
                         .flex_none()
-                        .pl(px(40.))
+                        .pl(px(60.))
                         .pr(px(16.))
                         .py(px(6.))
                         .text_size(px(12.5))
@@ -150,8 +198,9 @@ fn grouped_rows(shell: &Shell, w: &World, needs: &[&Need], cx: &mut Context<Shel
                 );
             }
             if many {
+                // Members sit under the group's row, indented past its icon.
                 for (id, n) in group.items {
-                    rows.push(need_row(shell, w, id, n, true, std::mem::take(&mut lead), cx).into_any_element());
+                    rows.push(div().flex_none().pl(px(44.)).child(need_row(shell, w, id, n, true, std::mem::take(&mut lead), cx)).into_any_element());
                 }
             }
         }
@@ -159,7 +208,7 @@ fn grouped_rows(shell: &Shell, w: &World, needs: &[&Need], cx: &mut Context<Shel
     rows
 }
 
-/// The needs in scope in the page's order, which cmd-shift-n follows too.
+/// The needs in scope in the page's order, which cmd-shift-n and the Overview follow too.
 pub fn in_order<'a>(w: &'a World, scope: &'a Scope) -> Vec<&'a Need> {
     let rank = |kind: NeedKind| KINDS.iter().position(|k| k.0 == kind).unwrap_or(KINDS.len());
     let mut all: Vec<&Need> = w.needs_in(scope).collect();
@@ -198,7 +247,7 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
         vec![empty_state("check-circle", "Nothing waits for you",
             "Questions from agents, work to review and sign-ins show here.").into_any_element()]
     } else {
-        grouped_rows(shell, w, &needs, cx)
+        rows(shell, w, &needs, usize::MAX, cx)
     });
     div()
         .id("needs")
@@ -258,5 +307,35 @@ mod tests {
         let only = groups(&w, &[&request]);
         assert_eq!(only[0].tasks.len(), 1);
         assert_eq!(only[0].tasks[0].id, "request");
+    }
+
+    #[test]
+    fn both_pages_take_one_order_and_a_group_names_its_kind() {
+        let (tasks, _) = crate::live::tasks_from(&serde_json::json!({"tasks":[{"id":"cal","title":"Pick the date library","state":"blocked"}]}));
+        let project = Project { name: "web".into(), tasks: tasks.into(), ..Default::default() };
+        let ago = |m: u64| Some(std::time::SystemTime::now() - std::time::Duration::from_secs(m * 60));
+        let need = |kind, since| Need {
+            kind,
+            title: String::new(),
+            project: "web".into(),
+            detail: String::new(),
+            since,
+            action: "Answer",
+            argv: Vec::new(),
+            task: None,
+            fork: None,
+        };
+        let question = |m| Need { task: Some("cal".into()), ..need(NeedKind::Decision, ago(m)) };
+        let mut w = World { projects: vec![project], ..Default::default() };
+        w.needs = vec![need(NeedKind::Review, ago(90)), question(5), need(NeedKind::SignIn, ago(1)), question(30)];
+        let scope = Scope::default();
+        let all = in_order(&w, &scope);
+        // A sign-in that stops a loop comes before questions, and a review last; within a kind the oldest first.
+        let kinds: Vec<NeedKind> = all.iter().map(|n| n.kind).collect();
+        assert!(kinds == [NeedKind::SignIn, NeedKind::Decision, NeedKind::Decision, NeedKind::Review]);
+        assert!(all[1].since < all[2].since);
+        let grouped = groups(&w, &all);
+        assert_eq!(grouped.len(), 3, "the two questions of one task are one row");
+        assert_eq!(group_title(&w, &grouped[1]), "2 questions from Pick the date library");
     }
 }

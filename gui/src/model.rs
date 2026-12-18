@@ -385,12 +385,9 @@ impl Fork {
                 _ => format!("Fork {} has work to review", self.name),
             },
             project: project.to_string(),
-            detail: if self.updated.is_empty() {
-                format!("+{} −{}", self.added, self.removed)
-            } else {
-                format!("+{} −{} · updated {}", self.added, self.removed, self.updated)
-            },
-            since: None,
+            // When it changed is the row's time, as every need's is.
+            detail: format!("+{} −{}", self.added, self.removed),
+            since: self.updated_at,
             action: "Review",
             argv: vec!["coop".into(), "fork".into(), "review".into(), self.name.clone()],
             task: None,

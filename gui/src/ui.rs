@@ -15052,7 +15052,8 @@ pub fn stat_tile(glyph: &str, label: &str, value: String, caption: String, chart
                 .child(figure(value).flex_none())
                 .child(div().flex_1().min_w_0().flex().justify_end().child(div().w_full().max_w(px(124.)).h(px(36.)).child(chart))),
         )
-        .when(!caption.is_empty(), |d| d.child(div().mt(px(theme::SPACE_6)).text_size(px(theme::TEXT_BASE)).line_height(relative(1.4)).text_color(theme::muted()).child(caption)))
+        // One line, so the tiles of a row keep one height; a cut caption shows in full on hover.
+        .when(!caption.is_empty(), |d| d.child(div().mt(px(theme::SPACE_6)).min_w_0().text_size(px(theme::TEXT_BASE)).line_height(relative(1.4)).text_color(theme::muted()).clipped(caption)))
 }
 
 /// Checkouts as (repository, folder, project), grouped by repository in the order first met, each
@@ -15285,6 +15286,27 @@ pub fn need_route(n: &Need, running: bool) -> NeedRoute {
 /// `lead` fills the button of the list's first row, the one that waits longest or matters most:
 /// one amber button per list, whatever the row's kind.
 pub fn need_row(shell: &Shell, w: &World, ix: usize, n: &Need, wide: bool, lead: bool, cx: &mut Context<Shell>) -> Stateful<Div> {
+    need_row_in(shell, w, ix, n, wide, lead, None, cx)
+}
+
+/// The width of a need row's time cell, and the least width of its button cell: every row ends in
+/// the same two columns, so the times share one right edge.
+const NEED_TIME_W: f32 = 56.0;
+const NEED_ACT_W: f32 = 132.0;
+
+/// A need row, or with `head` (the group's key and whether it is open) the row that heads a group:
+/// a click on it opens or closes the group, its button does what the group's first need does, and
+/// a chevron after the button says which way it folds.
+pub fn need_row_in(
+    shell: &Shell,
+    w: &World,
+    ix: usize,
+    n: &Need,
+    wide: bool,
+    lead: bool,
+    head: Option<(String, bool)>,
+    cx: &mut Context<Shell>,
+) -> Stateful<Div> {
     let running = if n.kind == NeedKind::Build { w.project(&n.project).and_then(|p| shell.box_console(p)) } else { None };
     let title = if running.is_some() { "Building project box".to_owned() } else { n.title.clone() };
     let label = if running.is_some() { "View build" } else { n.action };
@@ -15341,7 +15363,16 @@ pub fn need_row(shell: &Shell, w: &World, ix: usize, n: &Need, wide: bool, lead:
         cx.stop_propagation();
         a1(this, cx)
     });
-    let row_act = cx.listener(move |this, _: &gpui::ClickEvent, _, cx| a2(this, cx));
+    let chevron = head.as_ref().map(|(_, open)| if *open { "chevron-down" } else { "right" });
+    let row_act = cx.listener(move |this, _: &gpui::ClickEvent, _, cx| match &head {
+        Some((key, _)) => {
+            if !this.open_needs.remove(key) {
+                this.open_needs.insert(key.clone());
+            }
+            cx.notify();
+        }
+        None => a2(this, cx),
+    });
     crate::controls::action(("need", ix))
         .flex_none()
         .min_h(px(if wide { 64. } else { 62. }))
@@ -15433,8 +15464,26 @@ pub fn need_row(shell: &Shell, w: &World, ix: usize, n: &Need, wide: bool, lead:
         // Beside a conversation the row is narrow: the whole row is the button there.
         .when(ix >= 100_000, |d| d.tooltip(tip(does.clone())))
         .when(ix < 100_000, |d| {
-            d.when_some(n.since, |d, at| d.child(num(fmt_ago(at)).flex_none().text_size(px(12.)).text_color(theme::muted())))
-                .child(button(("need-act", ix), label, lead).tooltip(tip(does)).on_click(act))
+            d.child(
+                div()
+                    .w(px(NEED_TIME_W))
+                    .flex_none()
+                    .flex()
+                    .justify_end()
+                    .children(n.since.map(|at| num(fmt_ago(at)).text_size(px(12.)).text_color(theme::muted()))),
+            )
+            .child(
+                div()
+                    .min_w(px(NEED_ACT_W))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .gap(px(6.))
+                    .child(button(("need-act", ix), label, lead).tooltip(tip(does)).on_click(act))
+                    // Inside the button's cell, so a group's row keeps the time column of the others.
+                    .when_some(chevron, |d, glyph| d.child(icon(glyph, 14., theme::muted()))),
+            )
         })
 }
 
