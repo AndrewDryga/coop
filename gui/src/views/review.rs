@@ -268,9 +268,7 @@ fn merged_note(shell: &Shell, project: &Project, b: &Branch, push: bool, held: O
         .child(div().flex_1().min_w_0().text_size(px(theme::TEXT_BASE)).text_color(theme::text()).child(merged_line(&b.name, push)))
         .when(push, |d| {
             d.child(
-                comment_link("merged-later", "Later", theme::cyan())
-                    .text_size(px(theme::TEXT_BASE))
-                    .font_weight(FontWeight::MEDIUM)
+                button("merged-later", "Later", false)
                     .tooltip(tip("Hides this note. The branch stays under Not pushed."))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.just_merged = None;
@@ -946,13 +944,15 @@ pub(super) fn comment_fact(text: impl Into<SharedString>) -> Div {
     div().min_w_0().text_size(px(theme::TEXT_XS)).font_features(theme::tnum()).text_color(theme::muted()).clipped(text)
 }
 
-/// The row of text links a comment card offers.
+/// The row of small buttons a comment card offers. It reaches past the header's line by as much
+/// as a small button is taller than the text, so the card keeps its height.
 pub(super) fn comment_actions() -> Div {
-    div().flex().flex_none().items_center().gap(px(theme::SPACE_12)).font_family(theme::SANS).text_size(px(theme::TEXT_SM)).font_weight(FontWeight::MEDIUM)
+    div().flex().flex_none().items_center().gap(px(theme::SPACE_6)).my(px(-theme::SPACE_4)).font_family(theme::SANS)
 }
 
-pub(super) fn comment_link(id: impl Into<gpui::ElementId>, label: &'static str, color: Hsla) -> Stateful<Div> {
-    action(id).text_color(color).hover(|s| s.text_color(theme::text())).child(label)
+/// One of a comment card's actions: the shared small button.
+pub(super) fn comment_link(id: impl Into<gpui::ElementId>, label: &'static str) -> Stateful<Div> {
+    ButtonSize::SMALL.button(id, label, false)
 }
 
 /// A comment's own words.
@@ -1038,47 +1038,47 @@ fn note_row(shell: &Shell, ix: usize, c: &Comment, cx: &mut Context<Shell>) -> A
         ThreadState::Suggested => ("Found by the agent's review".to_string(), theme::cyan()),
         ThreadState::Resolved => ("Resolved".to_string(), theme::muted()),
     };
-    let link = |id: (&'static str, usize), label: &'static str, color: gpui::Hsla| comment_link(id, label, color);
+    let link = |id: (&'static str, usize), label: &'static str| comment_link(id, label);
     let replying = shell.replying == Some(ix);
     let empty = shell.comment_input.read(cx).content.trim().is_empty();
     let actions = comment_actions();
     let actions = match state {
         ThreadState::Draft => actions
             .child(
-                link(("note-edit", ix), "Edit", theme::cyan())
+                link(("note-edit", ix), "Edit")
                     .on_click(cx.listener(move |this, _, window, cx| this.edit_comment(ix, window, cx))),
             )
             .child(
-                link(("note-remove", ix), "Remove", theme::muted())
+                link(("note-remove", ix), "Remove")
                     .on_click(cx.listener(move |this, _, _, cx| this.remove_comment(ix, cx))),
             ),
         ThreadState::Suggested => actions
             .child(
-                link(("note-take", ix), "Keep as my comment", theme::cyan())
+                link(("note-take", ix), "Keep as my comment")
                     .tooltip(tip("Makes it your comment. It is sent with your next message."))
                     .on_click(cx.listener(move |this, _, _, cx| this.take_suggestion(ix, cx))),
             )
             .child(
-                link(("note-dismiss", ix), "Dismiss", theme::muted())
+                link(("note-dismiss", ix), "Dismiss")
                     .on_click(cx.listener(move |this, _, _, cx| this.remove_comment(ix, cx))),
             ),
         ThreadState::Resolved => actions.child(
-            link(("note-reopen", ix), "Reopen", theme::muted()).on_click(cx.listener(move |this, _, _, cx| this.resolve_comment(ix, cx))),
+            link(("note-reopen", ix), "Reopen").on_click(cx.listener(move |this, _, _, cx| this.resolve_comment(ix, cx))),
         ),
         _ => actions
             .child(
-                link(("note-reply", ix), "Reply", theme::cyan())
+                link(("note-reply", ix), "Reply")
                     .on_click(cx.listener(move |this, _, window, cx| this.reply_to(ix, window, cx))),
             )
             .child(
-                link(("note-resolve", ix), "Resolve", theme::muted())
+                link(("note-resolve", ix), "Resolve")
                     .on_click(cx.listener(move |this, _, _, cx| this.resolve_comment(ix, cx))),
             ),
     };
     let actions = match filed {
         Some((project, id, _)) if !matches!(state, ThreadState::Draft | ThreadState::Suggested) => comment_actions()
             .child(
-                link(("note-task", ix), "Open the task", theme::cyan())
+                link(("note-task", ix), "Open the task")
                     .on_click(cx.listener(move |this, _, _, cx| this.open_task(&project, &id, cx))),
             )
             .child(actions),
@@ -1149,13 +1149,13 @@ fn note_row(shell: &Shell, ix: usize, c: &Comment, cx: &mut Context<Shell>) -> A
                                     })
                                     .when(last_mine, |d| {
                                         d.child(
-                                            link(("reply-remove", ix), "Remove", theme::muted())
+                                            link(("reply-remove", ix), "Remove")
                                                 .on_click(cx.listener(move |this, _, _, cx| this.remove_reply(ix, cx))),
                                         )
                                         // Sends everything that waits, this reply with it.
                                         .when(!working, |d| {
                                             d.child(
-                                                link(("reply-send", ix), "Send now", theme::cyan())
+                                                link(("reply-send", ix), "Send now")
                                                     .tooltip(tip("Sends this reply and everything else not sent yet."))
                                                     .on_click(cx.listener(|this, _, _, cx| this.send_review(cx))),
                                             )

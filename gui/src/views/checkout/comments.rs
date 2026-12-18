@@ -345,10 +345,10 @@ fn card(r: &Review, ix: usize, note: &Note, cx: &mut Context<Shell>) -> Div {
     let location = note.quote.location.strip_prefix(&note.quote.path).unwrap_or_default().trim_start_matches(" · ");
     let actions = review::comment_actions().when(available, |d| {
         d.child(
-            review::comment_link(("edit-note", ix), "Edit", theme::cyan())
+            review::comment_link(("edit-note", ix), "Edit")
                 .on_click(cx.listener(move |this, _, window, cx| edit(this, ix, window, cx))),
         )
-        .child(review::comment_link(("remove-note", ix), "Remove", theme::muted()).on_click(cx.listener(move |this, _, _, cx| remove(this, ix, cx))))
+        .child(review::comment_link(("remove-note", ix), "Remove").on_click(cx.listener(move |this, _, _, cx| remove(this, ix, cx))))
     });
     let parts = vec![status("Not sent yet", theme::attention()).into_any_element(), review::comment_fact(location.to_owned()).into_any_element()];
     review::comment_band(

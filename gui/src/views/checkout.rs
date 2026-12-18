@@ -896,19 +896,24 @@ fn file_list(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div {
                 .child("Changed files")
                 .child(num(rows.len().to_string()).text_color(theme::muted()))
                 .child(div().flex_1())
-                .when(!r.loading && !shell.checkout_writing && any, |d| {
-                    d.child(
-                        action("checkout-all")
-                            .text_size(px(theme::TEXT_SM))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(theme::muted())
-                            .hover(|s| s.text_color(theme::text()))
-                            .child(match (all, unfiltered) {
-                                (true, true) => "Unstage all",
-                                (true, false) => "Unstage matches",
-                                (false, true) => "Stage all",
-                                (false, false) => "Stage matches",
-                            })
+                .when(any, |d| {
+                    let label = match (all, unfiltered) {
+                        (true, true) => "Unstage all",
+                        (true, false) => "Unstage matches",
+                        (false, true) => "Stage all",
+                        (false, false) => "Stage matches",
+                    };
+                    let why = if r.loading {
+                        Some("Wait for the changed files to load")
+                    } else if shell.checkout_writing {
+                        Some("Wait for the change in progress to finish")
+                    } else {
+                        None
+                    };
+                    d.child(match why {
+                        Some(why) => ButtonSize::SMALL.idle("checkout-all", label, why),
+                        None => ButtonSize::SMALL
+                            .button("checkout-all", label, false)
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 if this.checkout_writing {
                                     return;
@@ -925,7 +930,7 @@ fn file_list(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div {
                                     cx.notify();
                                 }
                             })),
-                    )
+                    })
                 }),
         )
         .child(div().flex_none().p(px(theme::SPACE_8)).child(search_field("checkout-clear", &r.filter, cx)));
