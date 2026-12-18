@@ -1109,7 +1109,7 @@ mod tests {
         let (view, cx) = app.add_window_view(|_, _| Controls(false));
         // The icon button, the checkbox under it, then the segment.
         for (at, label, why) in [
-            (point(px(14.), px(14.)), "tip-Next file", "tip-This is the last file"),
+            (point(px(14.), px(14.)), "tip-Shows the next file", "tip-This is the last file"),
             (point(px(8.), px(36.)), "", "tip-Needs Check for updates"),
             (point(px(14.), px(66.)), "", "tip-Unavailable for this model"),
         ] {
