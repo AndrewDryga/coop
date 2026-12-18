@@ -165,7 +165,10 @@ fn account(provider: &str, a: &Account, ix: usize, plan_row: bool, cx: &mut Cont
                 .items_center()
                 .gap(px(10.))
                 // When it was read; a signed-out account's state is in its notice above.
-                .child(div().flex_1().min_w_0().text_size(px(theme::TEXT_SM)).text_color(theme::muted()).when(a.ok, |d| d.clipped(a.status.clone())))
+                .child(div().flex_1().min_w_0().text_size(px(theme::TEXT_SM)).text_color(theme::muted()).when(a.ok, |d| match a.refreshed {
+                    Some(at) => d.child(ago_after(SharedString::from(format!("refreshed-{provider}-{ix}")), "refreshed", at)),
+                    None => d.clipped(a.status.clone()),
+                }))
                 .when_some(a.estimate.clone(), |d, e| {
                     d.child(
                         num(fmt_money(&e).trim_end_matches("/30d").to_string())

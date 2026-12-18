@@ -77,17 +77,24 @@ pub struct Status {
     pub downloads: bool,
     pub offered: bool,
     pub ready: bool,
-    pub last_check: Option<u64>,
+    /// Kept as the time and formatted when drawn, so "Last checked 5m ago" ages.
+    pub last_check: Option<std::time::SystemTime>,
 }
 
 impl Status {
     pub fn checked(self) -> String {
+        self.checked_at(std::time::SystemTime::now())
+    }
+
+    fn checked_at(self, now: std::time::SystemTime) -> String {
         match self.last_check {
-            Some(t) => format!("Last checked {}", crate::model::fmt_ago(std::time::UNIX_EPOCH + std::time::Duration::from_secs(t))),
-            None => "No update checks yet".into(),
+            Some(at) => format!("Last checked {}", crate::model::fmt_ago_from(at, now)),
+            None => NO_CHECKS.into(),
         }
     }
 }
+
+pub const NO_CHECKS: &str = "No update checks yet";
 
 impl Updater {
     fn class() -> Option<&'static AnyClass> {
@@ -144,9 +151,9 @@ impl Updater {
                 downloads: msg_send![&*updater, automaticallyDownloadsUpdates],
                 offered: self.delegate.ivars().offer.get(),
                 ready: self.delegate.ivars().install.borrow().is_some(),
-                last_check: date.map(|d| {
+                last_check: date.and_then(|d| {
                     let seconds: f64 = msg_send![&*d, timeIntervalSince1970];
-                    seconds as u64
+                    std::time::UNIX_EPOCH.checked_add(std::time::Duration::try_from_secs_f64(seconds).ok()?)
                 }),
             }
         }
@@ -207,4 +214,19 @@ fn version_reports_the_bundle_and_never_the_placeholder_crate_version() {
     assert_eq!(version_label(Some("18.1.0"), None), "18.1.0");
     assert_eq!(version_label(None, None), "Development build");
     assert_eq!(version_label(Some(""), Some("4")), "Development build (4)");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, UNIX_EPOCH};
+
+    #[test]
+    fn last_checked_keeps_the_time_so_its_words_age() {
+        let at = UNIX_EPOCH + Duration::from_secs(1_800_000_000);
+        let status = Status { checks: true, downloads: false, offered: false, ready: false, last_check: Some(at) };
+        assert_eq!(status.checked_at(at + Duration::from_secs(120)), "Last checked 2m ago");
+        assert_eq!(status.checked_at(at + Duration::from_secs(2 * 86_400)), "Last checked 2d ago");
+        assert_eq!(Status { last_check: None, ..status }.checked_at(at), NO_CHECKS);
+    }
 }

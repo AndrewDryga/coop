@@ -1648,13 +1648,9 @@ fn publish(parts: &mut Parts, w: &mut World, change: Change) {
         events.shrink_to_fit();
     }
     net.log = Arc::new(events.into());
-    net.note = match (live, focus[..primary].first()) {
-        (0, Some(r)) => r
-            .started
-            .or_else(|| parts.runs.find(&r.id).map(|x| x.started))
-            .map(|at| format!("Last activity {}", fmt_ago(at)))
-            .unwrap_or_default(),
-        _ => String::new(),
+    net.last_activity = match (live, focus[..primary].first()) {
+        (0, Some(r)) => r.started.or_else(|| parts.runs.find(&r.id).map(|x| x.started)),
+        _ => None,
     };
     w.net = net;
 }
@@ -3424,7 +3420,7 @@ fn merge_accounts(creds: &[Provider], usage: Vec<Provider>) -> Vec<Provider> {
         for ca in &cp.accounts {
             match p.accounts.iter_mut().find(|a| a.name == ca.name) {
                 Some(a) => {
-                    a.status = if !a.ok && ca.ok { SIGNED_OUT.into() } else { ca.status.clone() };
+                    (a.status, a.refreshed) = if !a.ok && ca.ok { (SIGNED_OUT.into(), None) } else { (ca.status.clone(), ca.refreshed) };
                     a.default = ca.default;
                     // An installed credential can still be refused by its provider.
                     a.ok &= ca.ok;
@@ -4547,17 +4543,18 @@ fn parse_credentials(out: &str) -> Vec<Provider> {
                 .iter()
                 .map(|a| {
                     let sign_in = text(a, "sign_in");
-                    let status = match sign_in.as_str() {
-                        "sign_in_again" => SIGNED_OUT.to_string(),
-                        "not_signed_in" => "Not signed in".to_string(),
-                        _ if text(a, "source") == "environment" => "environment file".to_string(),
-                        _ => time_of(a, "refreshed_at").map(|at| format!("refreshed {}", fmt_ago(at))).unwrap_or_default(),
+                    let (status, refreshed) = match sign_in.as_str() {
+                        "sign_in_again" => (SIGNED_OUT.to_string(), None),
+                        "not_signed_in" => ("Not signed in".to_string(), None),
+                        _ if text(a, "source") == "environment" => ("environment file".to_string(), None),
+                        _ => (String::new(), time_of(a, "refreshed_at")),
                     };
                     let login = text(a, "login");
                     Account {
                         name: text(a, "account"),
                         ok: sign_in == "ok",
                         status,
+                        refreshed,
                         default: flag(a, "default"),
                         command: Some(login).filter(|l| !l.is_empty()),
                         ..Default::default()
@@ -6684,6 +6681,29 @@ mod tests {
     }
 
     #[test]
+    fn an_account_keeps_its_refresh_time_so_its_words_age() {
+        let creds = parse_credentials(
+            &json!({"agents":[{"agent":"codex","accounts":[
+                {"account":"a","sign_in":"ok","refreshed_at":"2026-12-18T10:00:00Z"},
+                {"account":"b","sign_in":"ok","source":"environment","refreshed_at":"2026-12-18T10:00:00Z"}
+            ]}]})
+            .to_string(),
+        );
+        let at = parse_time("2026-12-18T10:00:00Z").unwrap();
+        let a = &creds[0].accounts[0];
+        assert_eq!((a.refreshed, a.status.as_str()), (Some(at), ""));
+        assert_eq!(fmt_ago_from(at, at + Duration::from_secs(300)), "5m ago");
+        assert_eq!(fmt_ago_from(at, at + Duration::from_secs(3 * 3600)), "3h ago");
+        let b = &creds[0].accounts[1];
+        assert_eq!((b.refreshed, b.status.as_str()), (None, "environment file"));
+        // A credential its provider refused says so, never when it was refreshed.
+        let mut usage = creds.clone();
+        usage[0].accounts[0].ok = false;
+        let merged = merge_accounts(&creds, usage);
+        assert_eq!((merged[0].accounts[0].refreshed, merged[0].accounts[0].status.as_str()), (None, SIGNED_OUT));
+    }
+
+    #[test]
     fn only_current_accounts_contribute_to_quota_but_shared_history_keeps_its_cost() {
         let creds = parse_credentials(
             &json!({"agents":[{"agent":"codex","accounts":[
@@ -7711,19 +7731,20 @@ mod tests {
         let mut w = World::default();
         let scope = Scope { project: Some("web".into()), ..Default::default() };
         publish(&mut parts, &mut w, Change::Auxiliary);
-        assert!(w.net.note.is_empty() && w.unread_in(&scope).is_none());
+        assert!(w.net.last_activity.is_none() && w.unread_in(&scope).is_none());
 
         let id = "waiting-for-watch".to_string();
+        let started = SystemTime::now() - Duration::from_secs(600);
         Arc::make_mut(&mut parts.runs).push(NetRun {
             ssh_only: None,
             id: id.clone(),
             project: "web".into(),
             live: true,
-            started: SystemTime::now(),
+            started,
         });
         parts.focus.push(id.clone());
         publish(&mut parts, &mut w, Change::Auxiliary);
-        assert!(!w.unread_in(&scope).unwrap().failed && w.net.note.is_empty());
+        assert!(!w.unread_in(&scope).unwrap().failed && w.net.last_activity.is_none());
         assert!(w.unread_in(&Scope { project: Some("api".into()), ..Default::default() }).is_none());
         assert!(w.unread_in(&Scope { run: Some("another".into()), ..scope.clone() }).is_none());
 
@@ -7739,7 +7760,10 @@ mod tests {
         publish(&mut parts, &mut w, Change::Auxiliary);
         assert!(w.unread_in(&scope).is_none());
         assert_eq!(w.sources_in(&scope).len(), 1);
-        assert!(w.net.note.starts_with("Last activity"));
+        // The time is kept, not words, so "Last activity" ages as it is drawn again.
+        let at = w.net.last_activity.unwrap();
+        assert_eq!(at, started);
+        assert_ne!(fmt_ago_from(at, at + Duration::from_secs(60)), fmt_ago_from(at, at + Duration::from_secs(7200)));
     }
 
     #[test]

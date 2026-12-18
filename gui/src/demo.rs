@@ -917,10 +917,12 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
     }
 
     let limit = |label: &str, used: f32, note: &str| Limit { label: label.into(), used: Some(used), note: note.into(), resets: None };
-    let acct = |name: &str, ok: bool, status: &str, default: bool, limits: Vec<Limit>, est: &str| Account {
+    // Refreshed that many minutes ago.
+    let acct = |name: &str, ok: bool, refreshed: u64, default: bool, limits: Vec<Limit>, est: &str| Account {
         name: name.into(),
         ok,
-        status: status.into(),
+        status: String::new(),
+        refreshed: Some(SystemTime::now() - Duration::from_secs(refreshed * 60)),
         default,
         limits,
         facts: Vec::new(),
@@ -935,7 +937,7 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
                 acct(
                     "work",
                     true,
-                    "refreshed 12m ago",
+                    12,
                     true,
                     vec![
                         limit("Weekly", 62.0, "resets in 2d 4h"),
@@ -947,7 +949,7 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
                 acct(
                     "personal",
                     true,
-                    "refreshed 3h ago",
+                    180,
                     false,
                     vec![limit("Weekly", 18.0, "resets in 4d 9h"), limit("5-hour", 9.0, "resets in 3h 40m")],
                     "≈$212/30d",
@@ -963,7 +965,7 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
                     ..acct(
                         "work",
                         true,
-                        "refreshed 1h ago",
+                        60,
                         true,
                         vec![limit("Weekly", 87.0, "resets in 1d 2h"), limit("5-hour", 54.0, "resets in 2h 05m")],
                         "≈$903/30d",
@@ -985,7 +987,7 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
             accounts: vec![acct(
                 "default",
                 true,
-                "refreshed 4h ago",
+                240,
                 true,
                 vec![limit("Weekly credits", 35.0, "resets in 2d 0h")],
                 "≈$96/30d",
@@ -997,7 +999,7 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
             accounts: vec![acct(
                 "default",
                 true,
-                "refreshed 57m ago",
+                57,
                 true,
                 vec![limit("Gemini models · weekly", 2.0, "resets in 3d 10h")],
                 "≈$7/30d",

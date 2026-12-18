@@ -995,12 +995,9 @@ pub fn render(shell: &mut Shell, w: &World, window: &mut Window, cx: &mut Contex
 
     let (map, map_h) = diagram(shell, w, &sources, &hosts, cx);
     let policy = shell.scope.project.as_ref().and_then(|name| w.project(name)).and_then(|p| p.policy.as_ref());
-    let note = match policy {
-        Some(p) if p.pending.is_some() => None,
-        Some(p) if !p.services_need_rules && !p.attention.is_empty() => Some((&p.attention, true)),
-        _ if live == 0 && !sources.is_empty() && !w.net.note.is_empty() => Some((&w.net.note, false)),
-        _ => None,
-    };
+    let warn = policy.filter(|p| p.pending.is_none() && !p.services_need_rules && !p.attention.is_empty()).map(|p| &p.attention);
+    // Formatted here, not when the record was read, so it ages with the window's minute redraw.
+    let last = w.net.last_activity.filter(|_| policy.is_none_or(|p| p.pending.is_none()) && warn.is_none() && live == 0 && !sources.is_empty());
     let key = |mark: Div, text: &'static str| div().flex().items_center().gap(px(theme::SPACE_6)).child(mark).child(text);
     let legend = div()
         .px(px(theme::SPACE_16))
@@ -1029,11 +1026,11 @@ pub fn render(shell: &mut Shell, w: &World, window: &mut Window, cx: &mut Contex
                 .flex()
                 .items_center()
                 .gap(px(theme::SPACE_12))
-                .when_some(note.filter(|(_, warn)| !warn), |d, (text, _)| {
-                    d.child(div().min_w_0().text_size(px(theme::TEXT_BASE)).text_color(theme::muted()).clipped(text.clone()))
+                .when_some(last, |d, at| {
+                    d.child(ago_after("net-last-activity", "Last activity", at).min_w_0().text_size(px(theme::TEXT_BASE)).text_color(theme::muted()))
                 }),
         ))
-        .when_some(note.filter(|(_, warn)| *warn), |d, (text, _)| {
+        .when_some(warn, |d, text| {
             let detail = text.trim_start_matches("New runs need your approval.").trim().to_string();
             d.child(div().px(px(theme::SPACE_16)).pb(px(theme::SPACE_8)).flex().flex_col().child(notice(Tone::Warn, "New runs wait for your approval", detail)))
         })

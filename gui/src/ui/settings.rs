@@ -412,7 +412,12 @@ impl Shell {
                             } else {
                                 "Software updates"
                             }))
-                            .child(hint(&s.checked())),
+                            .child(match s.last_check {
+                                Some(at) => {
+                                    ago_after("update-checked", "Last checked", at).text_size(px(theme::TEXT_BASE)).text_color(theme::muted())
+                                }
+                                None => hint(crate::updater::NO_CHECKS).id("update-checked"),
+                            }),
                     )
                     .child(
                         button("check-now", label, s.ready || s.offered)

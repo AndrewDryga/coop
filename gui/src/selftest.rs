@@ -253,7 +253,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     check("Command-comma opens Settings", window.update(cx, |s, _, _| s.sheet == Some(ui::Sheet::Settings)).unwrap_or(false));
     // Simulate a scheduled offer in the hidden window. No actual updater runs here.
     let _ = window.update(cx, |s, _, cx| {
-        let last_check = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok().map(|d| d.as_secs());
+        let last_check = Some(std::time::SystemTime::now());
         s.update_status = Some(updater::Status { checks: true, downloads: false, ready: false, offered: true, last_check });
         cx.notify();
     });

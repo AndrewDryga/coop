@@ -1497,8 +1497,9 @@ pub struct Net {
     /// throughput chart. Kept apart so allowed connections cannot push them out.
     pub blocks: VecDeque<NetEvent>,
     pub runs: Arc<NetRuns>,
-    /// Said above the diagram when it shows a finished record.
-    pub note: String,
+    /// When the agent of a finished record shown in the diagram last started: drawn above it as
+    /// "Last activity 5m ago", formatted when drawn so it ages.
+    pub last_activity: Option<SystemTime>,
     /// How far behind the clock the throughput chart draws: a little more
     /// than the time between two samples.
     pub lag: f64,
@@ -1668,7 +1669,11 @@ pub struct Account {
     /// The subscription as its provider names it: "max", "pro".
     pub plan: String,
     pub ok: bool,
+    /// What its card says about it when it has no `refreshed` time: "environment file".
     pub status: String,
+    /// When its credential was last refreshed: drawn as "refreshed 5m ago", formatted when drawn
+    /// so it ages.
+    pub refreshed: Option<SystemTime>,
     pub default: bool,
     pub limits: Vec<Limit>,
     pub facts: Vec<(String, String)>,
@@ -3542,7 +3547,12 @@ pub fn fmt_big(n: u64) -> String {
 
 /// "now", "40s ago", "5m ago", "3h ago", "2d ago".
 pub fn fmt_ago(at: SystemTime) -> String {
-    let secs = SystemTime::now().duration_since(at).map(|d| d.as_secs()).unwrap_or(0);
+    fmt_ago_from(at, SystemTime::now())
+}
+
+/// `fmt_ago` as seen at `now`, so a test can age a stored time.
+pub fn fmt_ago_from(at: SystemTime, now: SystemTime) -> String {
+    let secs = now.duration_since(at).map(|d| d.as_secs()).unwrap_or(0);
     if secs < 5 {
         "now".into()
     } else if secs < 60 {
