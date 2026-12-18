@@ -24,6 +24,15 @@ const ROW_PAD: f32 = 16.;
 const RATE: f32 = 72.;
 const PROCS: f32 = 40.;
 const STOP: f32 = 26.;
+/// The CPU percent and the memory figure: fixed widths, so the figures line up on their right edge.
+const PERCENT: f32 = 44.;
+const AMOUNT: f32 = 64.;
+/// Between a chart and its figure, and at least between the CPU figure and the memory meter.
+const CHART_GAP: f32 = 10.;
+const BETWEEN_FIGURES: f32 = 12.;
+/// A narrower memory meter cannot show a fraction, so it is left out and the figure stays.
+const MIN_METER: f32 = 40.;
+const COMPACT_GAP: f32 = 6.;
 
 // Header and data share widths. Give nested labels room before growing the charts.
 #[derive(Clone, Copy)]
@@ -37,7 +46,7 @@ struct Columns {
 
 impl Columns {
     fn for_table(width: f32) -> Self {
-        let compact = Self { role: 136., uptime: 76., graph: 32., meter: 16., gap: 6. };
+        let compact = Self { role: 136., uptime: 76., graph: 32., meter: 16., gap: COMPACT_GAP };
         let wide = Self { role: 176., uptime: 92., graph: 100., meter: 60., gap: 14. };
         let extra = width - compact.fixed_width() - 320.;
         let grow = (extra / (wide.fixed_width() - compact.fixed_width())).clamp(0., 1.);
@@ -56,11 +65,26 @@ impl Columns {
         2. + 2. * ROW_PAD + self.role + metrics + 8. * self.gap
     }
 
+    /// The sparkline, then the percent.
     fn cpu(self) -> f32 {
-        self.graph + 56.
+        self.graph + CHART_GAP + PERCENT
     }
+    /// The space that keeps the memory meter apart from the CPU figure, then the meter, then the
+    /// figure. A dropped meter keeps its space, so a wider window never narrows the names.
     fn memory(self) -> f32 {
-        self.meter + 76.
+        self.lead() + self.meter + CHART_GAP + AMOUNT
+    }
+    /// What the narrowest column gap lacks of `BETWEEN_FIGURES`, kept at every width so that widening
+    /// the window only ever adds to the names.
+    fn lead(self) -> f32 {
+        BETWEEN_FIGURES - COMPACT_GAP
+    }
+    fn meter(self) -> Option<f32> {
+        (self.meter >= MIN_METER).then_some(self.meter)
+    }
+    /// A narrow table: a name cell keeps two lines, and the container's id moves to its tooltip.
+    fn compact(self) -> bool {
+        self.meter().is_none()
     }
 }
 
@@ -225,6 +249,7 @@ fn row(cols: Columns, shell: &Shell, w: &World, b: &BoxStat, place: Place, cx: &
         .border_b_1()
         .border_color(theme::rule())
         .when(server, |d| d.tooltip(tip(b.container.clone())))
+        .when(!server && cols.compact() && b.label != b.container, |d| d.tooltip(tip(b.name.clone())))
         .when(nested, |d| d.bg(theme::white(0.015)))
         .when(on, |d| d.bg(theme::white(0.05)))
         .when(!on, |d| d.hover(|s| s.bg(theme::white(0.025))))
@@ -276,7 +301,7 @@ fn row(cols: Columns, shell: &Shell, w: &World, b: &BoxStat, place: Place, cx: &
                                         .text_color(if part { theme::body() } else { theme::text() })
                                         .clipped(b.display_label().to_string()),
                                 )
-                                .when(!server && b.label != b.container, |d| {
+                                .when(!server && !cols.compact() && b.label != b.container, |d| {
                                     d.child(div().min_w_0().font_family(MONO).text_size(px(11.5)).text_color(theme::muted()).clipped(b.name.clone()))
                                 }),
                         )
@@ -373,23 +398,23 @@ fn row(cols: Columns, shell: &Shell, w: &World, b: &BoxStat, place: Place, cx: &
                 .flex_none()
                 .flex()
                 .items_center()
-                .gap(px(10.))
+                .gap(px(CHART_GAP))
                 .child(div().w(px(cols.graph)).h(px(22.)).child(charts::sparkline(b.cpu_hist.tail(ROW_SPARK), hue).size_full()))
-                .child(num(figure(format!("{:.0}%", b.cpu))).flex_1().text_align(gpui::TextAlign::Right).text_color(if busy {
-                    theme::warning()
-                } else {
-                    theme::body()
-                })),
+                .child(num(figure(format!("{:.0}%", b.cpu))).w(px(PERCENT)).flex_none().text_align(gpui::TextAlign::Right).text_color(
+                    if busy { theme::warning() } else { theme::body() },
+                )),
         )
         .child(
             div()
                 .w(px(cols.memory()))
                 .flex_none()
+                .pl(px(cols.lead()))
                 .flex()
                 .items_center()
-                .gap(px(10.))
-                .child(meter(mem_frac, theme::body()).w(px(cols.meter)).flex_none())
-                .child(num(figure(fmt_bytes(b.mem as f64))).text_color(theme::body())),
+                .justify_end()
+                .gap(px(CHART_GAP))
+                .when_some(cols.meter(), |d, w| d.child(meter(mem_frac, theme::body()).w(px(w)).flex_none()))
+                .child(num(figure(fmt_bytes(b.mem as f64))).w(px(AMOUNT)).flex_none().text_align(gpui::TextAlign::Right).text_color(theme::body())),
         )
         .child(rate(b.rx_rate))
         .child(rate(b.tx_rate).when(armed, |d| d.invisible()))
@@ -743,8 +768,8 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
         .child(div().flex_1().min_w_0().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::muted()).child("Container"))
         .child(head("Role", cols.role, false))
         .child(head("Up", cols.uptime, false))
-        .child(head("CPU", cols.cpu(), false))
-        .child(head("Memory", cols.memory(), false))
+        .child(head("CPU", cols.cpu(), true))
+        .child(head("Memory", cols.memory(), true))
         .child(head("In", RATE, true))
         .child(head("Out", RATE, true))
         .child(head("Procs", PROCS, true))
@@ -1022,6 +1047,20 @@ mod tests {
             previous = name;
         }
         assert_eq!(Columns::for_table(1400.).graph, 100.);
+    }
+
+    /// At every width: 12pt or more between the CPU figure and the memory meter, and no meter too
+    /// narrow to show a fraction; a narrow table drops it and keeps the figure.
+    #[test]
+    fn the_cpu_figure_and_the_memory_meter_stay_apart_at_every_width() {
+        for window in 1000..=1800 {
+            let cols = Columns::for_table((window as f32 - RAIL - 2. * TABLE_PAD).max(MIN_TABLE));
+            assert!(cols.gap + cols.lead() >= BETWEEN_FIGURES - 0.01, "{window}");
+            assert!(cols.meter().is_none_or(|m| m >= MIN_METER), "{window}");
+            assert_eq!(cols.compact(), cols.meter().is_none());
+        }
+        assert!(Columns::for_table(1180. - RAIL - 2. * TABLE_PAD).compact());
+        assert!(!Columns::for_table(1440. - RAIL - 2. * TABLE_PAD).compact());
     }
 
     #[test]
