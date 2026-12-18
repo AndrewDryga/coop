@@ -80,7 +80,8 @@ and skips the real project, account, network and container readers.
 | Up and Down, Return | In a diff: move between lines, comment on the line |
 | Tab and Shift-Tab | Move focus forward and backward. A button that cannot be pressed takes focus too and shows why under it |
 | Return or Space | Activate a focused button |
-| Up and Down | In an open menu, move to the row above or below |
+| Up and Down | In an open menu, move to the row above or below. Otherwise choose the row above or below in the Review list, the Tasks board or Needs you, or in the sidebar after a click in it. A Review row or a task opens as it is chosen |
+| Return | On Needs you, with no button or field focused: open the need chosen with Up and Down |
 | Escape | Dismiss a menu, editor, selection, viewer or confirm card. In the agent drawer or the console, the first Escape leaves the text field and the second puts the drawer away |
 | Left and Right | The previous or next screenshot in the viewer |
 | cmd-=, cmd-minus, cmd-0 | Zoom in, zoom out or fit a screenshot |

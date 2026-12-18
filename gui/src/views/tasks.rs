@@ -3052,6 +3052,8 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
+                    // Up and Down bring the card they open into view.
+                    .track_scroll(&shell.scroll(&format!("column-{}", col.key)).handle)
                     .pr(px(11.)) // room for the scrollbar beside the cards
                     .pb(px(24.))
                     .flex()
@@ -3061,6 +3063,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                     .children(col.tasks.iter().take(shell.rows_shown(&format!("column-{}", col.key), cards_page, col.tasks.len()))
                         .enumerate().map(|(i, a)| {
                         let (p, t) = a.of(&projects);
+                        shell.step_row(ListStep::Task(p.name.clone(), t.id.clone()), &format!("column-{}", col.key), col_drafts.len() + i);
                         let picked = shell.picked.iter().any(|(project, id)| *project == p.name && *id == t.id);
                         let on = picked || selected.as_ref().is_some_and(|(project, id)| *project == p.name && *id == t.id);
                         let it = card(Some(shell), w, p, t, CardStyle { labeled: !one && shell.task_group != TaskGroup::Project, show_state: !by_state, on, picked, column: &col.key, index: i }, Some(cx));

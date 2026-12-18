@@ -3482,6 +3482,73 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         "the first Escape in the agent drawer leaves its field, the second closes the drawer",
         kept && window.update(cx, |s, _, _| s.agent_open.is_none()).unwrap_or(false),
     );
+    // Up and Down step through a page's rows, and the sidebar's after a click in it.
+    let was_open = window.update(cx, |s, _, _| (s.page, s.landing.clone(), s.task.clone(), s.need_cursor.clone(), s.scope.clone())).ok();
+    let rows = |cx: &mut gpui::AsyncApp, page: Page| {
+        let _ = window.update(cx, |shell, window, cx| {
+            shell.landing = None;
+            shell.task = None;
+            shell.need_cursor = None;
+            shell.go(page, cx);
+            window.blur(cx);
+        });
+        send(cx, Vec::new());
+        let steps = |cx: &mut gpui::AsyncApp| {
+            window
+                .update(cx, |s, _, _| {
+                    let rows: Vec<_> = s.steps.borrow().iter().filter(|(r, ..)| !matches!(r, crate::ui::ListStep::Scope(..))).map(|(r, ..)| r.clone()).collect();
+                    let on = match (&s.landing, &s.task, &s.need_cursor) {
+                        (Some(l), ..) => rows.iter().position(|r| *r == crate::ui::ListStep::Landing(l.clone())),
+                        (_, Some((p, id)), _) => rows.iter().position(|r| *r == crate::ui::ListStep::Task(p.clone(), id.clone())),
+                        (.., Some(key)) => rows.iter().position(|r| *r == crate::ui::ListStep::Need(key.clone())),
+                        _ => None,
+                    };
+                    (rows.len(), on)
+                })
+                .unwrap_or((0, None))
+        };
+        key(cx, "down");
+        let first = steps(cx);
+        key(cx, "down");
+        let second = steps(cx);
+        key(cx, "up");
+        let back = steps(cx);
+        // A page may open its first row by itself; Down then chooses the one after it.
+        first.0 >= 2 && first.1.is_some() && second.1 == first.1.map(|i| i + 1) && back.1 == first.1
+    };
+    let review_rows = rows(cx, Page::Review);
+    let task_rows = rows(cx, Page::Tasks);
+    let need_rows = rows(cx, Page::Needs);
+    key(cx, "enter");
+    send(cx, Vec::new());
+    let need_opened = state(cx).0 != Page::Needs || state(cx).1;
+    check(
+        "Up and Down choose the Review list's rows, the Tasks board's cards and the needs, and Return opens a need",
+        review_rows && task_rows && need_rows && need_opened,
+    );
+    let _ = window.update(cx, |shell, window, cx| {
+        shell.task = None;
+        shell.set_scope(None, None, cx);
+        window.focus(&shell.rail_focus, cx);
+    });
+    send(cx, Vec::new());
+    key(cx, "down");
+    let narrowed = window.update(cx, |s, _, _| s.scope.project.is_some()).unwrap_or(false);
+    key(cx, "up");
+    check(
+        "after a click in the sidebar, Up and Down step through its projects",
+        narrowed && window.update(cx, |s, _, _| s.scope.project.is_none()).unwrap_or(false),
+    );
+    // The checks after these read the page and the open item they had.
+    let _ = window.update(cx, |shell, window, cx| {
+        window.blur(cx);
+        if let Some((page, landing, task, need, scope)) = was_open {
+            shell.set_scope(scope.project, scope.run, cx);
+            shell.go(page, cx);
+            (shell.landing, shell.task, shell.need_cursor) = (landing, task, need);
+        }
+    });
+    send(cx, Vec::new());
     // A reply written under an agent's note goes out with the next message to that agent.
     let _ = window.update(cx, |shell, _, cx| {
         shell.show_agent("atlas-api", cx);

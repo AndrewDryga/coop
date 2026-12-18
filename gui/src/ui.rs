@@ -93,6 +93,15 @@ impl Landing {
     }
 }
 
+/// A row Up and Down step to: a Review row, a task card, a need, or a sidebar scope.
+#[derive(Clone, PartialEq)]
+pub enum ListStep {
+    Landing(Landing),
+    Task(String, String),
+    Need(String),
+    Scope(Option<String>, Option<String>),
+}
+
 /// Where the window is: enough to come back to it with Back.
 #[derive(Clone, PartialEq)]
 pub struct Place {
@@ -201,6 +210,7 @@ pub mod blocked;
 mod settings;
 mod shortcuts;
 pub use settings::{Preferences, Sheet, runtime_notice};
+pub(crate) use shortcuts::need_key;
 
 /// What stops a box on the Boxes page.
 #[derive(Clone, Debug, PartialEq)]
@@ -727,6 +737,11 @@ pub struct Shell {
     pub needs_kind: Option<NeedKind>,
     /// The need cmd-shift-n opened last, so the next press opens the one after it.
     pub need_cursor: Option<String>,
+    /// The rows the frame drew that Up and Down step through, in order, each with its list's
+    /// scroll key and its place in that list.
+    pub steps: RefCell<Vec<(ListStep, String, usize)>>,
+    /// The sidebar after a click in it: Up and Down step through its scopes, not the page's rows.
+    pub rail_focus: gpui::FocusHandle,
     pub open_needs: HashSet<String>,
     /// When the window was last in use before it came back after a long absence: Overview sums up
     /// what happened since, until the person dismisses it.
@@ -1690,6 +1705,8 @@ impl Shell {
             task_release: None,
             needs_kind: None,
             need_cursor: None,
+            steps: RefCell::default(),
+            rail_focus: cx.focus_handle(),
             open_needs: HashSet::new(),
             away: None,
             open_filed: None,
@@ -12749,12 +12766,62 @@ impl Shell {
     }
 
     /// Up and Down outside a text field: the screenshot viewer steps through changes, and an open
-    /// menu moves focus to its row above or below, which Return then opens.
+    /// menu moves focus to its row above or below, which Return then opens. Otherwise they step
+    /// through the page's rows, or the sidebar's after a click in it: a Review row or a task card
+    /// opens as it is chosen, a need waits for Return.
     pub fn arrow(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
         if self.lightbox.is_some() {
             self.lightbox_change(by, window, cx)
         } else if self.run_menu.is_some() {
             self.tab(by > 0, window, cx)
+        } else if self.sheet.is_none() && self.confirm_was_open == (false, false, false, false) {
+            let rail = self.rail_focus.is_focused(window);
+            let steps: Vec<_> = self.steps.borrow().iter().filter(|(s, ..)| matches!(s, ListStep::Scope(..)) == rail).cloned().collect();
+            let at = steps.iter().position(|(s, ..)| self.step_on(s));
+            let to = match at {
+                Some(i) => i.saturating_add_signed(by).min(steps.len() - 1),
+                None if by > 0 => 0,
+                None => steps.len().saturating_sub(1),
+            };
+            let Some((step, list, row)) = steps.get(to).cloned().filter(|_| at != Some(to)) else { return };
+            if !list.is_empty() {
+                self.scroll(&list).handle.scroll_to_item(row);
+            }
+            match step {
+                ListStep::Landing(Landing::Fork { project, name }) => self.open_fork(&project, &name, cx),
+                ListStep::Landing(Landing::Branch { project }) => self.open_branch(&project, cx),
+                ListStep::Landing(Landing::Commit { project, sha }) => self.open_commit(&project, &sha, cx),
+                ListStep::Task(project, id) => self.open_task(&project, &id, cx),
+                ListStep::Need(key) => self.need_cursor = Some(key),
+                ListStep::Scope(project, run) => self.set_scope(project, run, cx),
+            }
+            cx.notify();
+        }
+    }
+
+    /// Records a row Up and Down step to, in the order the frame draws them: `list` is the scroll
+    /// key of the list it is in, and `row` its place among that list's children. An empty key
+    /// leaves the list where it is.
+    pub fn step_row(&self, step: ListStep, list: &str, row: usize) {
+        self.steps.borrow_mut().push((step, list.to_string(), row));
+    }
+
+    /// Whether a row Up and Down step to is the one chosen now.
+    fn step_on(&self, step: &ListStep) -> bool {
+        match step {
+            ListStep::Landing(l) => self.landing.as_ref() == Some(l),
+            ListStep::Task(project, id) => self.task.as_ref().is_some_and(|(p, t)| p == project && t == id),
+            ListStep::Need(key) => self.need_cursor.as_ref() == Some(key),
+            ListStep::Scope(project, run) => self.scope.project == *project && self.scope.run == *run,
+        }
+    }
+
+    /// Return with no button or field holding the keyboard: opens the need Up and Down chose.
+    /// A Review row, a task card and a scope are open already.
+    pub fn open_step(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let free = window.focused(cx).is_none_or(|at| at == self.rail_focus);
+        if free && self.page == Page::Needs && self.sheet.is_none() && self.steps.borrow().iter().any(|(s, ..)| self.step_on(s)) {
+            self.open_chosen_need(cx);
         }
     }
 
@@ -13469,6 +13536,7 @@ impl Shell {
         };
         let mut tree: Vec<gpui::AnyElement> = Vec::new();
         let all = self.scope.is_all() && !elsewhere;
+        self.step_row(ListStep::Scope(None, None), "projects", tree.len());
         tree.push(
             interactive(row(all).id("scope-all"))
                 .h(px(30.))
@@ -13506,6 +13574,7 @@ impl Shell {
             let needs = w.needs_for(&p.name);
             let open = p.active_counts()[0] + p.counts[1];
             let (name, gone) = (p.name.clone(), p.name.clone());
+            self.step_row(ListStep::Scope(Some(p.name.clone()), None), "projects", tree.len());
             tree.push(
                 interactive(row(on).id(("project", i)))
                     .group("project")
@@ -13612,6 +13681,7 @@ impl Shell {
                     _ => None,
                 };
                 let (before, last) = if own.is_some() { (talk, own) } else { (None, talk) };
+                self.step_row(ListStep::Scope(Some(p.name.clone()), Some(r.id.clone())), "projects", tree.len());
                 tree.push(
                     interactive(row(on).id(SharedString::from(format!("agent-{i}-{k}"))))
                         .group(RAIL_ROW)
@@ -13680,6 +13750,8 @@ impl Shell {
             .w(px(RAIL))
             .h_full()
             .flex_none()
+            // A click in the sidebar gives it the arrow keys; one in the page takes them back.
+            .track_focus(&self.rail_focus)
             .flex()
             .flex_col()
             .bg(theme::rail())
@@ -14085,6 +14157,8 @@ impl Render for Shell {
         if show_network && (!full || self.record.is_some()) {
             views::network::sync_lists(self, w);
         }
+        // The page and the sidebar list again the rows Up and Down step through.
+        self.steps.get_mut().clear();
         let page = match self.page {
             _ if full => div().into_any_element(),
             _ if self.diagnostics.open => crate::diagnostics::render(self, cx).into_any_element(),
@@ -14148,6 +14222,14 @@ impl Render for Shell {
                     .h_full()
                     .flex()
                     .flex_col()
+                    .on_mouse_down(
+                        gpui::MouseButton::Left,
+                        cx.listener(|this, _, window, cx| {
+                            if this.rail_focus.is_focused(window) {
+                                window.blur(cx);
+                            }
+                        }),
+                    )
                     .when(!full, |d| {
                         d.when(!onboarding, |d| d.child(self.header(side, w, cx)))
                             // Once, above every page, in place of each read that failed for it.

@@ -5324,6 +5324,7 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
         let selected = on.then(|| pull_request::source(p, f, shell.review.as_deref()));
         let published = selected.as_ref().and_then(|source| shell.displayed_pr(source));
         let (project, name) = (p.name.clone(), f.name.clone());
+        shell.step_row(ListStep::Landing(Landing::Fork { project: project.clone(), name: name.clone() }), "landing", list.len());
         list.push(
             item(SharedString::from(format!("fork-{i}")), on)
                 .on_click(cx.listener(move |this, _, _, cx| this.open_fork(&project, &name, cx)))
@@ -5416,6 +5417,10 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
         let project = p.name.clone();
         let pr = shell.worktree_watch(p).and_then(|(_, watch)| watch.current());
         let count = p.worktree.as_ref().filter(|tree| !tree.unknown && !tree.missing.is_empty() && merged_worktree(p, b, pr).is_none());
+        // Under Not pushed the same branch has the row the arrow keys stop on.
+        if !branches.iter().any(|(bp, ..)| bp.name == p.name) {
+            shell.step_row(ListStep::Landing(Landing::Branch { project: project.clone() }), "landing", list.len());
+        }
         list.push(
             item(SharedString::from(format!("worktree-{i}")), on)
                 .on_click(cx.listener(move |this, _, _, cx| this.open_branch(&project, cx)))
@@ -5525,6 +5530,7 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
         // Folded over the commit that is open, the branch row stands for it.
         let on = on || (folded && open_at.is_some());
         let fold = p.name.clone();
+        shell.step_row(ListStep::Landing(Landing::Branch { project: project.clone() }), "landing", list.len());
         list.push(
             item(SharedString::from(format!("branch-{i}")), on)
                 .on_click(cx.listener(move |this, _, _, cx| this.open_branch(&project, cx)))
@@ -5557,6 +5563,7 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
             let lit = open_at == Some(n);
             let (project, sha) = (p.name.clone(), c.sha.clone());
             let place = format!("review commit {} {n}", p.name);
+            shell.step_row(ListStep::Landing(Landing::Commit { project: project.clone(), sha: sha.clone() }), "landing", list.len());
             list.push(
                 {
                     let (task, size) = commit_known(w, p, &c.sha);
@@ -5666,6 +5673,7 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
     for (i, c) in commits.iter().take(shown).enumerate() {
         let on = shell.landing == Some(Landing::Commit { project: c.project.clone(), sha: c.sha.clone() });
         let (project, sha) = (c.project.clone(), c.sha.clone());
+        shell.step_row(ListStep::Landing(Landing::Commit { project: project.clone(), sha: sha.clone() }), "landing", list.len());
         // A commit that closed a task is marked, and names the task on hover.
         let task = (!c.task.is_empty())
             .then(|| w.project(&c.project).and_then(|p| p.find_task(&c.task)).map_or(c.task.clone(), |t| t.title.clone()));

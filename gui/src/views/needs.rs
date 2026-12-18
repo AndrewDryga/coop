@@ -133,8 +133,18 @@ pub fn rows(shell: &Shell, w: &World, needs: &[&Need], limit: usize, cx: &mut Co
     let mut rows = Vec::new();
     // Only the first action drawn is filled.
     let mut lead = true;
+    // On its own page a need is chosen with Up and Down, and opened with Return.
+    let chosen = |n: &Need| {
+        let key = need_key(n);
+        let on = shell.page == Page::Needs && shell.need_cursor.as_ref() == Some(&key);
+        if shell.page == Page::Needs {
+            shell.step_row(ListStep::Need(key), "", 0);
+        }
+        on
+    };
     for group in groups(w, needs).into_iter().take(limit) {
         let (ix, first) = group.items[0];
+        let on = chosen(first);
         let many = group.items.len() > 1;
         let affected = group.tasks.len();
         let explain = affected > 0 && (many || matches!(first.kind, NeedKind::Build | NeedKind::Approval | NeedKind::Blocked));
@@ -150,9 +160,10 @@ pub fn rows(shell: &Shell, w: &World, needs: &[&Need], limit: usize, cx: &mut Co
                 since: group.items.iter().filter_map(|(_, x)| x.since).min(),
                 ..first.clone()
             };
-            rows.push(need_row_in(shell, w, ix, &head, true, std::mem::take(&mut lead), Some((key.clone(), expanded)), cx).into_any_element());
+            let row = need_row_in(shell, w, ix, &head, true, std::mem::take(&mut lead), Some((key.clone(), expanded)), cx);
+            rows.push(row.when(on, |d| d.bg(theme::raised())).into_any_element());
         } else {
-            rows.push(need_row(shell, w, ix, first, true, std::mem::take(&mut lead), cx).into_any_element());
+            rows.push(need_row(shell, w, ix, first, true, std::mem::take(&mut lead), cx).when(on, |d| d.bg(theme::raised())).into_any_element());
             if !explain {
                 continue;
             }
@@ -202,8 +213,11 @@ pub fn rows(shell: &Shell, w: &World, needs: &[&Need], limit: usize, cx: &mut Co
             }
             if many {
                 // Members sit under the group's row, indented past its icon.
-                for (id, n) in group.items {
-                    rows.push(div().flex_none().pl(px(44.)).child(need_row(shell, w, id, n, true, std::mem::take(&mut lead), cx)).into_any_element());
+                // The first one is the group's own row.
+                for (k, (id, n)) in group.items.into_iter().enumerate() {
+                    let on = k > 0 && chosen(n);
+                    let row = need_row(shell, w, id, n, true, std::mem::take(&mut lead), cx).when(on, |d| d.bg(theme::raised()));
+                    rows.push(div().flex_none().pl(px(44.)).child(row).into_any_element());
                 }
             }
         }

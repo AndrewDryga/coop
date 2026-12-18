@@ -84,6 +84,7 @@ actions!(
         LineDown,
         LineComment,
         StepDown,
+        OpenStep,
         NextUnviewed,
         QuickSwitch,
         CopyDebugInfo,
@@ -194,6 +195,7 @@ fn window_keys() -> Vec<KeyBinding> {
         KeyBinding::new("right", StepRight, None),
         KeyBinding::new("up", StepUp, None),
         KeyBinding::new("down", StepDown, None),
+        KeyBinding::new("enter", OpenStep, None),
         // After the window's own arrows: of two bindings that match, the later one wins.
         KeyBinding::new("up", LineUp, Some("Diff")),
         KeyBinding::new("down", LineDown, Some("Diff")),
@@ -237,7 +239,8 @@ pub fn guide() -> Vec<(&'static str, Vec<GuideRow>)> {
             vec![
                 row("New task", vec![Box::new(NewTask)]),
                 row("Close the open task, panel or menu", vec![Box::new(Dismiss)]),
-                row("Move through an open menu", vec![Box::new(StepUp), Box::new(StepDown)]),
+                row("Move through an open menu or a list", vec![Box::new(StepUp), Box::new(StepDown)]),
+                row("Open the need chosen with the arrows", vec![Box::new(OpenStep)]),
             ],
         ),
         (
@@ -391,6 +394,12 @@ fn menus_and_keys(cx: &mut App, checks_available: bool) {
     });
     cx.on_action(|_: &StepUp, cx| with_window(cx, |shell, window, cx| shell.arrow(-1, window, cx)));
     cx.on_action(|_: &StepDown, cx| with_window(cx, |shell, window, cx| shell.arrow(1, window, cx)));
+    // Return goes on to the button or field that has the keyboard; with none, it opens the need
+    // the arrows chose.
+    cx.on_action(|_: &OpenStep, cx| {
+        cx.propagate();
+        with_window(cx, |shell, window, cx| shell.open_step(window, cx))
+    });
     cx.on_action(|_: &QuickSwitch, cx| with_window(cx, |shell, window, cx| shell.toggle_switcher(window, cx)));
     go_on::<GoOverview>(cx, Page::Overview);
     go_on::<GoNeeds>(cx, Page::Needs);

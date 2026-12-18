@@ -31,7 +31,7 @@ fn shown_key(keymap: &gpui::Keymap, action: &dyn gpui::Action) -> Option<String>
 }
 
 /// What identifies a need between two presses of cmd-shift-n, while the list around it changes.
-fn need_key(n: &Need) -> String {
+pub(crate) fn need_key(n: &Need) -> String {
     format!("{}\t{:?}\t{:?}\t{}\t{}", n.project, n.task, n.fork, n.title, n.argv.join(" "))
 }
 
@@ -140,18 +140,7 @@ impl Shell {
         if self.is_bare() || self.lightbox.is_some() {
             return;
         }
-        let needs: Vec<(Need, NeedRoute)> = {
-            let shared = self.shared().clone();
-            let w = shared.world.lock().unwrap_or_else(|e| e.into_inner());
-            views::needs::in_order(&w, &self.scope)
-                .into_iter()
-                .map(|n| {
-                    let running = n.kind == NeedKind::Build && w.project(&n.project).and_then(|p| self.box_console(p)).is_some();
-                    (n.clone(), need_route(n, running))
-                })
-                .filter(|(_, route)| !matches!(route, NeedRoute::Folder | NeedRoute::Build | NeedRoute::SignIn(_) | NeedRoute::Storage))
-                .collect()
-        };
+        let needs = self.need_places();
         self.sheet = None;
         let after = self.need_cursor.as_ref().and_then(|key| needs.iter().position(|(n, _)| need_key(n) == *key));
         let Some((n, route)) = needs.get(after.map_or(0, |i| (i + 1) % needs.len())).cloned() else {
@@ -159,6 +148,33 @@ impl Shell {
             return self.go(Page::Needs, cx);
         };
         self.need_cursor = Some(need_key(&n));
+        self.open_need_place(&n, route, cx);
+    }
+
+    /// Return on the Needs you page: opens the need Up and Down chose, if it opens a place.
+    pub fn open_chosen_need(&mut self, cx: &mut Context<Self>) {
+        let chosen = self.need_places().into_iter().find(|(n, _)| self.need_cursor.as_ref() == Some(&need_key(n)));
+        if let Some((n, route)) = chosen {
+            self.open_need_place(&n, route, cx);
+        }
+    }
+
+    /// The needs in the Needs you page's order that open a place in the app: a build, a sign-in
+    /// or a folder in Finder waits for its button.
+    fn need_places(&self) -> Vec<(Need, NeedRoute)> {
+        let shared = self.shared().clone();
+        let w = shared.world.lock().unwrap_or_else(|e| e.into_inner());
+        views::needs::in_order(&w, &self.scope)
+            .into_iter()
+            .map(|n| {
+                let running = n.kind == NeedKind::Build && w.project(&n.project).and_then(|p| self.box_console(p)).is_some();
+                (n.clone(), need_route(n, running))
+            })
+            .filter(|(_, route)| !matches!(route, NeedRoute::Folder | NeedRoute::Build | NeedRoute::SignIn(_) | NeedRoute::Storage))
+            .collect()
+    }
+
+    fn open_need_place(&mut self, n: &Need, route: NeedRoute, cx: &mut Context<Self>) {
         let project = n.project.as_str();
         // The routes of `need_row` that only open a place.
         match route {
