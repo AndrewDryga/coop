@@ -64,12 +64,13 @@ pub fn facts(ix: usize, r: &Run) -> Div {
                 }),
         )
         .when(!r.peers.is_empty(), |d| {
-            d.child(section(("advisers", ix), false, if busy > 0 { Some(theme::cyan()) } else { None }).gap(px(theme::SPACE_6)).children(
+            // Short of room a busy role's name ends in an ellipsis, never cut by the pill's edge.
+            d.child(section(("advisers", ix), false, if busy > 0 { Some(theme::cyan()) } else { None }).min_w_0().gap(px(theme::SPACE_6)).children(
                 r.peers.iter().enumerate().map(|(k, p)| {
                     div()
                         .id(SharedString::from(format!("adviser-{ix}-{k}")))
                         .flex()
-                        .flex_none()
+                        .map(|d| if p.busy { d.min_w_0() } else { d.flex_none() })
                         .items_center()
                         .gap(px(theme::SPACE_4))
                         .tooltip(tip(format!(
@@ -82,7 +83,7 @@ pub fn facts(ix: usize, r: &Run) -> Div {
                         .child(icon(p.mode.icon(), theme::ICON_SM, if p.busy { theme::cyan() } else { theme::white(0.32) }))
                         .when(p.busy, |d| {
                             d.child(
-                                div().font_weight(FontWeight::MEDIUM).text_color(theme::cyan()).whitespace_nowrap().child(p.role.clone()),
+                                div().min_w_0().font_weight(FontWeight::MEDIUM).text_color(theme::cyan()).clipped(p.role.clone()),
                             )
                         })
                 }),
