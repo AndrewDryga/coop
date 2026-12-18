@@ -80,11 +80,12 @@ and skips the real project, account, network and container readers.
 | Up and Down, Return | In a diff: move between lines, comment on the line |
 | Tab and Shift-Tab | Move focus forward and backward. A button that cannot be pressed takes focus too and shows why under it, or above it at the window's bottom edge. A list scrolls once to show the row focus lands on; a click does not scroll it |
 | Return or Space | Activate a focused button |
-| Up and Down | In an open menu, move to the row above or below. Otherwise choose the row above or below in the Review list, the Tasks board or Needs you, or in the sidebar after a click in it; a click in the page or a side panel gives them back. The chosen row scrolls into view. A Review row or a task opens as it is chosen |
-| Return | On Needs you, with no button or field focused: open the need chosen with Up and Down |
+| Up and Down | In an open menu, move to the row above or below. Otherwise choose the row above or below in the Review list, the Tasks board or Needs you, or in the sidebar after a click in it; a click in the page or a side panel gives them back. The chosen row scrolls into view. A Review row or a task opens as it is chosen. In Tasks → Screens they choose the view before or after, its before and after pictures, across tasks; in the viewer opened from there they show those pictures, both sides at once. In another viewer they go to the previous or next change |
+| Return | On Needs you, with no button or field focused: open the need chosen with Up and Down. In Tasks → Screens: open the chosen pictures in the viewer, compared |
 | Escape | Dismiss a menu, editor, selection, viewer or confirm card. In the agent drawer or the console, the first Escape leaves the text field and the second puts the drawer away |
 | Left and Right | The previous or next screenshot in the viewer |
-| Return | In the viewer, with Differences on: open the comment form on the change chosen with the arrows. A click on a marked change does the same |
+| cmd-up and cmd-down | The previous or next change in a comparison with Differences on |
+| Return | In the viewer, with Differences on: open the comment form on the change chosen with cmd-up and cmd-down. A click on a marked change does the same |
 | cmd-=, cmd-minus, cmd-0 | Zoom in, zoom out or fit a screenshot |
 | cmd-w | Close the open sheet, menu, panel or bottom tab; with none open, close the window |
 | cmd-m, cmd-q | Minimize and quit |

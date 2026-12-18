@@ -4321,6 +4321,13 @@ pub(super) fn screenshot_group(
         )
 }
 
+/// The view Up and Down chose in the Screens view: ringed, and brought into view as it is chosen.
+fn chosen_pair(shell: &Shell, group: Div) -> Div {
+    let ring = div().absolute().top(px(-theme::SPACE_8)).bottom(px(-theme::SPACE_8)).left(px(-theme::SPACE_8)).right(px(-theme::SPACE_8));
+    let ring = ring.rounded(px(theme::RADIUS_10)).border_2().border_color(theme::cyan());
+    crate::controls::probe(group.relative().child(ring).child(shell.reveal_stepped("screens-feed")), || "chosen pair")
+}
+
 /// A task's screenshots as tiles: each view's picture before the change beside its latest, then
 /// the loose pictures, with an eye on each one opened. A tile opens the viewer on its view's whole
 /// history. `feed` is the Screens view's task, by project and id, with its shots and their seen
@@ -4344,7 +4351,7 @@ pub fn screenshots(
         .map(|s| (s.path.as_str(), s.key.as_deref().and_then(shot_modified)))
         .collect();
     let mut tiles = Vec::new();
-    let mut picture = |cx: &mut Context<Shell>, id: String, path: &str, set: Rc<Vec<String>>, at: usize| {
+    let mut picture = |cx: &mut Context<Shell>, id: String, path: &str, set: Rc<Vec<String>>, at: usize, what: Option<&str>| {
         let source = match &feed {
             Some((_, _, _, near)) => near.then(|| shell.tile_picture(path, times.get(path).copied().flatten())).flatten(),
             None if shots.len() > INLINE_PICTURES => {
@@ -4355,9 +4362,16 @@ pub fn screenshots(
             None => Some(std::path::PathBuf::from(path)),
         };
         let of = feed.as_ref().map(|(project, id, ..)| (project.clone(), id.clone()));
+        let what = what.map(String::from);
         screenshot_tile(id, source, if feed.is_some() { 170. } else { 128. })
             .on_click(cx.listener(move |this, _, _, cx| match &of {
-                Some((project, id)) => this.open_screen(project, id, set.to_vec(), at, cx),
+                Some((project, id)) => {
+                    // Up and Down in the viewer go on from this view.
+                    if let Some(what) = &what {
+                        this.screens_pair = Some((project.clone(), id.clone(), what.clone()));
+                    }
+                    this.open_screen(project, id, set.to_vec(), at, cx)
+                }
                 None => this.open_lightbox(set.to_vec(), at, cx),
             }))
             .when(opened.contains(path), |d| {
@@ -4384,9 +4398,17 @@ pub fn screenshots(
         let last = set.len() - 1;
         let from = if view.before.is_some() { Some(0) } else { last.checked_sub(1) }.filter(|f| *f != last);
         let label = |at: usize| shot_label(&set[at]).unwrap_or_default();
-        let first = from.map(|at| (picture(cx, format!("shot-from-{i}"), &set[at], set.clone(), at), label(at)));
-        let latest = (picture(cx, format!("shot-last-{i}"), &set[last], set.clone(), last), label(last));
-        out = out.child(screenshot_group(&view.what, view.versions.len(), first, latest, view.before.is_some() && last > 0));
+        let what = Some(view.what.as_str());
+        let first = from.map(|at| (picture(cx, format!("shot-from-{i}"), &set[at], set.clone(), at, what), label(at)));
+        let latest = (picture(cx, format!("shot-last-{i}"), &set[last], set.clone(), last, what), label(last));
+        let group = screenshot_group(&view.what, view.versions.len(), first, latest, view.before.is_some() && last > 0);
+        // In the Screens view each view is a step for Up and Down, in the order drawn.
+        let chosen = feed.as_ref().is_some_and(|(project, id, ..)| {
+            let step = ListStep::Pair(project.clone(), id.clone(), view.what.clone());
+            shell.step_row(step, "", 0);
+            shell.screens_pair.as_ref().is_some_and(|(p, t, w)| p == project && t == id && *w == view.what)
+        });
+        out = out.child(if chosen { chosen_pair(shell, group) } else { group });
     }
     let alone = Rc::new(alone);
     for (r, row) in alone.chunks(2).enumerate() {
@@ -4399,7 +4421,7 @@ pub fn screenshots(
                     div()
                         .flex_1()
                         .min_w_0()
-                        .child(picture(cx, format!("shot-{at}"), path, Rc::clone(&alone), at))
+                        .child(picture(cx, format!("shot-{at}"), path, Rc::clone(&alone), at, None))
                         .child(shot_caption(shot_name(path)))
                 }))
                 .when(row.len() == 1, |d| d.child(div().flex_1())),

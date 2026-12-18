@@ -1001,7 +1001,7 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                     })
                     .when_some(marks.as_ref().filter(|m| !m.regions.is_empty()), |d, m| {
                         d.child(segmented([
-                            icon_part("change-prev", "up", "Previous change  ↑")
+                            icon_part("change-prev", "up", "Previous change  ⌘↑")
                                 .on_click(cx.listener(|this, _, window, cx| this.lightbox_change(-1, window, cx))),
                             div()
                                 .id("change-count")
@@ -1017,7 +1017,7 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                                     Some(at) => format!("{} / {}", at + 1, m.regions.len()),
                                     None => m.regions.len().to_string(),
                                 }),
-                            icon_part("change-next", "down", "Next change  ↓")
+                            icon_part("change-next", "down", "Next change  ⌘↓")
                                 .on_click(cx.listener(|this, _, window, cx| this.lightbox_change(1, window, cx))),
                         ]))
                     })

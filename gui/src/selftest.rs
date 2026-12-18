@@ -1417,6 +1417,130 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     key(cx, "escape");
     check("escape closes the screenshot viewer", window.update(cx, |shell, _, _| shell.lightbox.is_none()).unwrap_or(false));
 
+    // Tasks → Screens: Up and Down choose a view's before and after pictures across tasks without
+    // marking anything seen, Return opens them compared, and in that viewer Up and Down go on to
+    // the next pictures, both sides at once, while Command-Down steps through the changes.
+    let base = std::env::temp_dir().join(format!("coop-gui-pairs-{}", std::process::id()));
+    let draw_pair = |task: &str, view: &str, shade: u8| -> Vec<model::Shot> {
+        let dir = base.join(task).join("screenshots").join(view);
+        let _ = std::fs::create_dir_all(&dir);
+        let mut picture = image::RgbaImage::from_pixel(320, 200, image::Rgba([shade, shade, 30, 255]));
+        let before = dir.join("before.png");
+        let _ = picture.save(&before);
+        for (x, y) in (100..160).flat_map(|x| (60..90).map(move |y| (x, y))) {
+            picture.put_pixel(x, y, image::Rgba([240, 240, 240, 255]));
+        }
+        let after = dir.join("v1.png");
+        let _ = picture.save(&after);
+        [before, after].iter().map(|p| p.to_string_lossy().into_owned()).map(|path| model::Shot { key: model::shot_key(&path), path }).collect()
+    };
+    let first: Vec<model::Shot> = draw_pair("2026-12-14-pairs-a", "rail-scrolled", 40).into_iter().chain(draw_pair("2026-12-14-pairs-a", "rail-top", 60)).collect();
+    let second = draw_pair("2026-12-14-pairs-b", "map", 80);
+    // Two finished tasks take these pictures; their own come back after the check.
+    let kept = window
+        .update(cx, |shell, _, _| {
+            let mut kept = Vec::new();
+            shell.shared().update(|w| {
+                let done = w.projects.iter_mut().flat_map(|p| {
+                    let name = p.name.clone();
+                    p.tasks.iter_mut().filter(|t| t.state == model::TaskState::Done).map(move |t| (name.clone(), t))
+                });
+                for ((project, t), shots) in done.zip([first.clone(), second.clone()]) {
+                    kept.push((project, t.id.clone(), std::mem::replace(&mut t.more.shots, shots)));
+                }
+            });
+            kept
+        })
+        .unwrap_or_default();
+    let _ = window.update(cx, |shell, window, cx| {
+        shell.close_task(cx);
+        shell.go(Page::Tasks, cx);
+        (shell.task_group, shell.screens_show_seen, shell.screens_pick, shell.screens_pair) = (model::TaskGroup::Screens, true, None, None);
+        window.blur(cx);
+        cx.notify();
+    });
+    send(cx, vec![]);
+    let pairs = |cx: &mut gpui::AsyncApp| {
+        window
+            .update(cx, |shell, _, _| {
+                let steps = shell.steps.borrow();
+                steps.iter().filter_map(|(s, ..)| if let crate::ui::ListStep::Pair(p, id, w) = s { Some((p.clone(), id.clone(), w.clone())) } else { None }).collect::<Vec<_>>()
+            })
+            .unwrap_or_default()
+    };
+    let chosen = |cx: &mut gpui::AsyncApp| window.update(cx, |shell, _, _| shell.screens_pair.clone()).ok().flatten();
+    let order = pairs(cx);
+    let ours: Vec<usize> = order.iter().enumerate().filter(|(_, p)| kept.iter().any(|(project, id, _)| p.0 == *project && p.1 == *id)).map(|(i, _)| i).collect();
+    if kept.len() == 2 && ours.len() == 3 {
+        let seen_before = window.update(cx, |shell, _, _| shell.seen.len()).unwrap_or(0);
+        // From nothing chosen, Down takes the first; each Down the next, Up the one before.
+        let mut walked = Vec::new();
+        for _ in 0..=ours[2] {
+            key(cx, "down");
+            walked.push(chosen(cx));
+        }
+        key(cx, "up");
+        let back = chosen(cx);
+        let stepped = walked.iter().zip(&order).all(|(got, want)| got.as_ref() == Some(want)) && back.as_ref() == order.get(ours[2] - 1);
+        let unmarked = window.update(cx, |shell, _, _| shell.seen.len()).unwrap_or(0) == seen_before && window.update(cx, |shell, _, _| shell.lightbox.is_none()).unwrap_or(false);
+        let ringed = drawn_box(any, cx, "chosen pair").await.is_some();
+        check("Up and Down choose the Screens view's pictures in order across tasks, marking nothing seen", stepped && unmarked && ringed);
+        if !(stepped && unmarked && ringed) {
+            println!("     walked {walked:?}, back {back:?}, order {order:?}, unmarked {unmarked}, ringed {ringed}");
+        }
+        // Return opens the chosen pictures compared; Down goes on to the next task's pictures.
+        let _ = window.update(cx, |shell, _, cx| {
+            shell.screens_pair = Some(order[ours[1]].clone());
+            cx.notify();
+        });
+        send(cx, vec![]);
+        key(cx, "enter");
+        let shows = |cx: &mut gpui::AsyncApp| {
+            window
+                .update(cx, |shell, _, _| {
+                    let view = shell.lightbox.as_ref()?;
+                    let (left, right) = view.pair()?;
+                    Some((view.task.clone()?, left, right))
+                })
+                .ok()
+                .flatten()
+        };
+        let named = |p: &(String, String, String), shots: &[model::Shot]| {
+            let of = |end: &str| shots.iter().map(|s| s.path.clone()).find(|path| path.ends_with(&format!("/{}/{end}", p.2)));
+            Some((p.1.clone(), of("before.png")?, of("v1.png")?))
+        };
+        let opened = shows(cx) == named(&order[ours[1]], &first);
+        key(cx, "down");
+        let crossed = shows(cx) == named(&order[ours[2]], &second) && chosen(cx).as_ref() == Some(&order[ours[2]]);
+        draw_until(any, cx, "the next task's pictures are compared", |cx| {
+            window.update(cx, |shell, _, _| shell.lightbox.as_ref().and_then(|v| v.diff.as_ref()).is_some_and(|d| d.result.is_some())).unwrap_or(false)
+        })
+        .await;
+        key(cx, "cmd-down");
+        let change = window.update(cx, |shell, _, _| shell.lightbox.as_ref().map(|v| (v.change, v.task.clone()))).ok().flatten();
+        let changed = change == Some((Some(0), Some(order[ours[2]].1.clone())));
+        check("Return opens the chosen pictures compared, Down goes on to the next task's, Command-Down to a change", opened && crossed && changed);
+        if !(opened && crossed && changed) {
+            println!("     opened {opened}, crossed {crossed}, change {change:?}");
+        }
+        let _ = window.update(cx, |shell, _, cx| shell.close_lightbox(cx));
+    } else {
+        check("the simulated world has two finished tasks for the Screens view's pictures", false);
+        println!("     tasks {}, views listed {}", kept.len(), ours.len());
+    }
+    let _ = window.update(cx, |shell, _, cx| {
+        shell.shared().update(|w| {
+            for (project, id, shots) in &kept {
+                if let Some(t) = w.projects.iter_mut().find(|p| p.name == *project).and_then(|p| p.tasks.iter_mut().find(|t| t.id == *id)) {
+                    t.more.shots = shots.clone();
+                }
+            }
+        });
+        (shell.task_group, shell.screens_show_seen, shell.screens_pair) = (model::TaskGroup::State, false, None);
+        cx.notify();
+    });
+    let _ = std::fs::remove_dir_all(&base);
+
     // All projects opens the pending network requests in the header.
     // Menu order: ledger, orbit-web, dispatch.
     let _ = window.update(cx, |shell, _, cx| {

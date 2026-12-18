@@ -94,13 +94,15 @@ impl Landing {
     }
 }
 
-/// A row Up and Down step to: a Review row, a task card, a need, or a sidebar scope.
+/// A row Up and Down step to: a Review row, a task card, a need, a sidebar scope, or a view's
+/// before and after pictures in the Screens view, by project, task id and view name.
 #[derive(Clone, PartialEq)]
 pub enum ListStep {
     Landing(Landing),
     Task(String, String),
     Need(String),
     Scope(Option<String>, Option<String>),
+    Pair(String, String, String),
 }
 
 /// Where the window is: enough to come back to it with Back.
@@ -1031,9 +1033,12 @@ pub struct Shell {
     /// The tasks an agent asked the Screens view to show, by project and id, in its order.
     pub screens_pick: Option<Vec<(String, String)>>,
     /// The tasks the Screens view listed with unopened pictures since it was opened, by project and
-    /// id: one whose pictures were then all opened stays until the person leaves the view, so the
-    /// list does not move under them.
+    /// id: one whose pictures were then all opened stays while the viewer is open, so the list
+    /// does not move under it.
     pub screens_visit: RefCell<HashSet<(String, String)>>,
+    /// The view whose pictures the Screens view has chosen, by project, task id and view name:
+    /// Up and Down move it, and the viewer opened from there shows it.
+    pub screens_pair: Option<(String, String, String)>,
     /// The files in the artifacts/ folders of the open fork's tasks.
     pub fork_files: Vec<Artifact>,
     /// A small picture of each file Quick Look could draw, by the file's path, with the change
@@ -1955,6 +1960,7 @@ impl Shell {
             screens_show_seen: false,
             screens_pick: None,
             screens_visit: RefCell::default(),
+            screens_pair: None,
             fork_files: Vec::new(),
             thumbs: HashMap::new(),
             thumb_queue: Default::default(),
@@ -13378,12 +13384,15 @@ impl Shell {
         cx.notify();
     }
 
-    /// Up and Down outside a text field: the screenshot viewer steps through changes, and an open
+    /// Up and Down outside a text field: the screenshot viewer opened from the Screens view goes
+    /// to the pictures before or after it there, another viewer steps through changes, and an open
     /// menu moves focus to its row above or below, which Return then opens. Otherwise they step
     /// through the page's rows, or the sidebar's after a click in it: a Review row or a task card
-    /// opens as it is chosen, a need waits for Return.
+    /// opens as it is chosen, a need or a Screens view's pictures wait for Return.
     pub fn arrow(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
-        if self.lightbox.is_some() {
+        if self.lightbox.as_ref().is_some_and(|v| v.task.is_some()) {
+            self.step_pair(by, cx)
+        } else if self.lightbox.is_some() {
             self.lightbox_change(by, window, cx)
         } else if self.run_menu.is_some() {
             self.tab(by > 0, window, cx)
@@ -13409,8 +13418,57 @@ impl Shell {
                 ListStep::Task(project, id) => self.open_task(&project, &id, cx),
                 ListStep::Need(key) => self.need_cursor = Some(key),
                 ListStep::Scope(project, run) => self.set_scope(project, run, cx),
+                ListStep::Pair(project, id, what) => self.screens_pair = Some((project, id, what)),
             }
             cx.notify();
+        }
+    }
+
+    /// Up or Down in the viewer opened from the Screens view: the pictures before or after the
+    /// ones it shows, in the order the Screens view lists them, across tasks. The first and the
+    /// last stay where they are.
+    fn step_pair(&mut self, by: isize, cx: &mut Context<Self>) {
+        let pairs: Vec<(String, String, String)> = self
+            .steps
+            .borrow()
+            .iter()
+            .filter_map(|(s, ..)| match s {
+                ListStep::Pair(project, id, what) => Some((project.clone(), id.clone(), what.clone())),
+                _ => None,
+            })
+            .collect();
+        let at = pairs.iter().position(|p| Some(p) == self.screens_pair.as_ref());
+        let to = match at {
+            Some(i) => i.saturating_add_signed(by).min(pairs.len().saturating_sub(1)),
+            None if by > 0 => 0,
+            None => pairs.len().saturating_sub(1),
+        };
+        if let Some(pair) = pairs.get(to).cloned().filter(|_| at != Some(to)) {
+            self.open_pair(pair, cx);
+        }
+    }
+
+    /// Opens the viewer on one view of a task in the Screens view: its latest picture beside the
+    /// one it replaced, as the view's tiles pair them. A viewer showing one picture stays on one
+    /// picture; Swipe stays on. The Screens view keeps the view chosen and brings it into view.
+    fn open_pair(&mut self, (project, id, what): (String, String, String), cx: &mut Context<Self>) {
+        let paths: Vec<String> = {
+            let w = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+            let task = w.project(&project).and_then(|p| p.find_task(&id));
+            task.map(|t| t.more.shots.iter().map(|s| s.path.clone()).collect()).unwrap_or_default()
+        };
+        let Some(set) = shot_views(&paths).0.into_iter().find(|v| v.what == what).map(|v| v.all()) else { return };
+        let (compare, swipe) = self.lightbox.as_ref().map_or((true, false), |v| (v.other.is_some(), v.swipe && v.other.is_some()));
+        let last = set.len().saturating_sub(1);
+        let pair = set.len() > 1;
+        self.screens_pair = Some((project.clone(), id.clone(), what));
+        self.step_reveal.set(true);
+        self.open_screen(&project, &id, set, last, cx);
+        if compare && pair {
+            self.lightbox_compare(cx);
+            if swipe {
+                self.lightbox_swipe(true, cx);
+            }
         }
     }
 
@@ -13455,17 +13513,24 @@ impl Shell {
             ListStep::Task(project, id) => self.task.as_ref().is_some_and(|(p, t)| p == project && t == id),
             ListStep::Need(key) => self.need_cursor.as_ref() == Some(key),
             ListStep::Scope(project, run) => self.scope.project == *project && self.scope.run == *run,
+            ListStep::Pair(project, id, what) => self.screens_pair.as_ref().is_some_and(|(p, t, w)| p == project && t == id && w == what),
         }
     }
 
-    /// Return with no button or field holding the keyboard: opens the need Up and Down chose.
-    /// A Review row, a task card and a scope are open already. In the screenshot viewer it opens
-    /// the comment form on the chosen change; its own comment field takes Return first.
+    /// Return with no button or field holding the keyboard: opens the need, or the Screens view's
+    /// pictures, Up and Down chose. A Review row, a task card and a scope are open already. In the
+    /// screenshot viewer it opens the comment form on the chosen change; its own comment field
+    /// takes Return first.
     pub fn open_step(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.lightbox.is_some() {
             return self.lightbox_note_change(window, cx);
         }
         let free = window.focused(cx).is_none_or(|at| at == self.rail_focus);
+        // Only pictures the Screens view lists now: a task that left it is not opened again.
+        let listed = self.steps.borrow().iter().any(|(s, ..)| matches!(s, ListStep::Pair(..)) && self.step_on(s));
+        if let Some(pair) = self.screens_pair.clone().filter(|_| free && listed && self.sheet.is_none() && self.page == Page::Tasks) {
+            return self.open_pair(pair, cx);
+        }
         if free && self.page == Page::Needs && self.sheet.is_none() && self.steps.borrow().iter().any(|(s, ..)| self.step_on(s)) {
             self.open_chosen_need(cx);
         }

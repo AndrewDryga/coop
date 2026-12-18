@@ -80,6 +80,8 @@ actions!(
         StepLeft,
         StepRight,
         StepUp,
+        PreviousChange,
+        NextChange,
         LineUp,
         LineDown,
         LineComment,
@@ -195,6 +197,10 @@ fn window_keys() -> Vec<KeyBinding> {
         KeyBinding::new("right", StepRight, None),
         KeyBinding::new("up", StepUp, None),
         KeyBinding::new("down", StepDown, None),
+        // Up and Down in the viewer opened from the Screens view go to other pictures: the changes
+        // of one comparison take Command with them, in every viewer.
+        KeyBinding::new("cmd-up", PreviousChange, None),
+        KeyBinding::new("cmd-down", NextChange, None),
         KeyBinding::new("enter", OpenStep, None),
         // After the window's own arrows: of two bindings that match, the later one wins.
         KeyBinding::new("up", LineUp, Some("Diff")),
@@ -256,7 +262,9 @@ pub fn guide() -> Vec<(&'static str, Vec<GuideRow>)> {
             "Screens",
             vec![
                 row("Previous or next screenshot", vec![Box::new(StepLeft), Box::new(StepRight)]),
-                row("Comment on the change chosen with the arrows", vec![Box::new(OpenStep)]),
+                row("Previous or next before and after pictures in the Screens view", vec![Box::new(StepUp), Box::new(StepDown)]),
+                row("Previous or next change in a comparison", vec![Box::new(PreviousChange), Box::new(NextChange)]),
+                row("Comment on the chosen change", vec![Box::new(OpenStep)]),
                 row("Zoom in, zoom out, fit", vec![Box::new(ZoomIn), Box::new(ZoomOut), Box::new(ZoomFit)]),
             ],
         ),
@@ -467,6 +475,8 @@ fn menus_and_keys(cx: &mut App, checks_available: bool) {
     });
     cx.on_action(|_: &StepUp, cx| with_window(cx, |shell, window, cx| shell.arrow(-1, window, cx)));
     cx.on_action(|_: &StepDown, cx| with_window(cx, |shell, window, cx| shell.arrow(1, window, cx)));
+    cx.on_action(|_: &PreviousChange, cx| with_window(cx, |shell, window, cx| shell.lightbox_change(-1, window, cx)));
+    cx.on_action(|_: &NextChange, cx| with_window(cx, |shell, window, cx| shell.lightbox_change(1, window, cx)));
     // Return goes on to the button or field that has the keyboard; with none, it opens the need
     // the arrows chose.
     cx.on_action(|_: &OpenStep, cx| {
