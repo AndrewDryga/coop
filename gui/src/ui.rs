@@ -15524,6 +15524,12 @@ pub fn stat_tile(glyph: &str, label: &str, value: String, caption: String, chart
         .when(!caption.is_empty(), |d| d.child(div().mt(px(theme::SPACE_6)).min_w_0().text_size(px(theme::TEXT_BASE)).line_height(relative(1.4)).text_color(theme::muted()).clipped(caption)))
 }
 
+/// A stat tile that opens what it counts: the same tile, a lighter border on hover, and a tooltip
+/// that says what a press opens. The caller adds the press.
+pub fn linked_tile(id: impl Into<gpui::ElementId>, tile: Div, opens: &str) -> gpui::Stateful<Div> {
+    interactive(tile.id(id)).hover(|s| s.border_color(theme::white(0.20))).tooltip(tip(opens.to_string()))
+}
+
 /// Checkouts as (repository, folder, project), grouped by repository in the order first met, each
 /// as (folder, project). A repository's worktrees share its remote branches, so a group is pulled
 /// one checkout at a time.

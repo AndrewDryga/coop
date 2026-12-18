@@ -1097,6 +1097,9 @@ notification. Items already waiting when the window opens do not.
 - The window reads container figures from Apple Container or Docker. Session totals include the helpers that
   belong to that session. The network filter sees traffic twice, so the totals skip its
   copy of the traffic.
+- Boxes and Network open with the same row of stat tiles as Overview and Accounts. On Boxes the CPU
+  and Memory captions split each figure between your containers and coop's helpers. On Network the
+  Attempts blocked and Hosts blocked tiles open Blocked activity.
 - On Boxes, a container's first published port is a link that opens in the browser. With more
   ports, **+N** beside it opens a menu of every port as a link.
 - **Recorded runs** lists all available runs in the selected scope, newest first.

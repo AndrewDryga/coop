@@ -271,28 +271,6 @@ fn note(r: &Reached) -> String {
     }
 }
 
-fn stat(label: &str, value: String, color: gpui::Hsla) -> Div {
-    div()
-        .flex_1()
-        .min_w_0()
-        .px(px(18.))
-        .flex()
-        .flex_col()
-        .justify_center()
-        .child(div().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).text_color(theme::muted()).clipped(label.to_string()))
-        .child(
-            div()
-                .font_family(DISPLAY)
-                .font_features(theme::tnum())
-                .text_size(px(21.))
-                .line_height(px(28.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(color)
-                .whitespace_nowrap()
-                .child(value),
-        )
-}
-
 #[derive(Clone, Copy)]
 enum ActivityLink {
     Attempts,
@@ -306,11 +284,15 @@ fn inspect(link: ActivityLink, tile: Div, cx: &mut Context<Shell>) -> gpui::Stat
         ActivityLink::Hosts => "blocked-host-count",
         ActivityLink::Record => "record-denials",
     };
-    interactive(tile.id(id)).rounded(px(8.)).hover(|s| s.bg(theme::white(0.05))).tooltip(tip("Opens the blocked activity")).on_click(
-        cx.listener(move |this, _, _, cx| {
-            this.open_activity(matches!(link, ActivityLink::Hosts), matches!(link, ActivityLink::Record), cx)
-        }),
-    )
+    let opens = "Opens the blocked activity";
+    let linked = match link {
+        // The page's stat tiles; the record drawer's figures sit in one panel.
+        ActivityLink::Attempts | ActivityLink::Hosts => linked_tile(id, tile, opens),
+        ActivityLink::Record => interactive(tile.id(id)).rounded(px(8.)).hover(|s| s.bg(theme::white(0.05))).tooltip(tip(opens)),
+    };
+    linked.on_click(cx.listener(move |this, _, _, cx| {
+        this.open_activity(matches!(link, ActivityLink::Hosts), matches!(link, ActivityLink::Record), cx)
+    }))
 }
 
 fn rule_v() -> Div {
@@ -965,20 +947,27 @@ pub fn render(shell: &mut Shell, w: &World, window: &mut Window, cx: &mut Contex
     let beside = has_side_panel(shell, w) && panel_fits(window);
     let width = f32::from(window.viewport_size().width) - RAIL - 56. - if beside { PANEL_WIDTH } else { 0. };
     let narrow = width < 1060.;
-    let strip = panel()
-        .h(px(74.))
+    // The shared stat tiles, as on Overview and Boxes. Blocked is said in the label and caption, not
+    // by coloring the figure; the two blocked tiles open Blocked activity.
+    let shown = if sources.len() == 1 { "1 session on the map".to_string() } else { format!("{} sessions on the map", sources.len()) };
+    let strip = div()
         .flex()
-        .child(stat("Live sessions shown", recorded(live as u64, true, counts.missing), theme::text()))
-        .child(rule_v())
-        .child(stat("Connections allowed", counts.allowed, theme::text()))
-        .child(rule_v())
+        .flex_none()
+        .gap(px(theme::SPACE_16))
+        .child(stat_tile("bot", "Live sessions shown", recorded(live as u64, true, counts.missing), shown, div()))
+        .child(stat_tile("network", "Connections allowed", counts.allowed, "by the network policy".into(), div()))
         .child(inspect(
             ActivityLink::Attempts,
-            stat("Attempts blocked", counts.attempts, if counts.has_blocks { theme::danger() } else { theme::text() }),
+            stat_tile(
+                "ban",
+                "Attempts blocked",
+                counts.attempts,
+                if counts.has_blocks { "refused by the network policy" } else { "none refused" }.into(),
+                div(),
+            ),
             cx,
         ))
-        .child(rule_v())
-        .child(inspect(ActivityLink::Hosts, stat("Hosts blocked", counts.hosts, theme::text()), cx));
+        .child(inspect(ActivityLink::Hosts, stat_tile("shield", "Hosts blocked", counts.hosts, "named hosts refused".into(), div()), cx));
 
     let (map, map_h) = diagram(shell, w, &sources, &hosts, cx);
     let policy = shell.scope.project.as_ref().and_then(|name| w.project(name)).and_then(|p| p.policy.as_ref());

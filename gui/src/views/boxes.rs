@@ -727,26 +727,43 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
     let cpu_hist = tail(sum_tail(boxes.iter().map(|b| &b.cpu_hist), 60, f64::INFINITY));
     let net_hist = tail(sum_tail(own().flat_map(|b| [&b.rx_hist, &b.tx_hist]), 60, f64::INFINITY));
 
+    // Each figure split between your containers and coop's helpers, in the tile's caption.
+    let split = |figure: &dyn Fn(&BoxStat) -> f64, show: &dyn Fn(f64) -> String| {
+        let part = |internal: bool| -> Option<String> {
+            let selected: Vec<&&BoxStat> = boxes.iter().filter(|b| b.internal == internal).collect();
+            (!selected.iter().any(|b| b.stats_missing)).then(|| show(selected.iter().map(|b| figure(b)).sum::<f64>() + 0.0))
+        };
+        match (part(false), part(true)) {
+            (Some(yours), Some(helpers)) => format!("{yours} yours · {helpers} coop's helpers"),
+            _ if !w.boxes_loaded => "—".into(),
+            _ => "Some readings unavailable".into(),
+        }
+    };
     let [containers, cpu_tile, memory, traffic] = [
         stat_tile(
             "boxes",
             "Containers",
             boxes.len().to_string(),
             format!(
-                "{} yours · {} of coop's own",
+                "{} yours · {} coop's helpers",
                 boxes.iter().filter(|b| !b.internal).count(),
                 boxes.iter().filter(|b| b.internal).count()
             ),
             div(),
-        ),
+        )
+        .into_any_element(),
         stat_tile(
             "gauge",
             "CPU",
             total(format!("{cpu:.0}%")),
-            "100% is one core".to_string(),
+            split(&|b| b.cpu as f64, &|v| format!("{v:.0}%")),
             charts::sparkline(cpu_hist, theme::success()).size_full(),
-        ),
-        stat_tile("layers", "Memory", total(fmt_bytes(mem as f64)), "resident, all containers".to_string(), div()),
+        )
+        .id("boxes-cpu")
+        .tooltip(tip("100% is one core"))
+        .into_any_element(),
+        stat_tile("layers", "Memory", total(fmt_bytes(mem as f64)), split(&|b| b.mem as f64, &|v| fmt_bytes(v)), div())
+            .into_any_element(),
         stat_tile(
             "network",
             "Container traffic",
@@ -759,7 +776,8 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
                 format!("{} in · {} out", fmt_rate(rx as f64), fmt_rate(tx as f64))
             },
             charts::sparkline(net_hist, theme::cyan()).size_full(),
-        ),
+        )
+        .into_any_element(),
     ];
     // Beside the services panel at the smallest window a row of four cuts the figures off, so the
     // tiles stand two by two.
@@ -819,7 +837,7 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
             } else {
                 fmt_bytes(with.iter().map(|h| h.mem).sum::<u64>() as f64)
             };
-            let ownership = format!("{} project containers · {} Coop helpers using {helper_memory}", members.len(), with.len());
+            let ownership = format!("{} project containers · {} coop's helpers using {helper_memory}", members.len(), with.len());
             header = header.child(num(summary).text_size(px(12.5)).text_color(theme::muted()).id(("usage", gi)).tooltip(tip(ownership)));
         }
         header = header.child(div().flex_1());
@@ -958,7 +976,7 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
                     this.show_helpers = !this.show_helpers;
                     cx.notify();
                 }))
-                .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).text_color(theme::body()).child("coop's own helpers"))
+                .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).text_color(theme::body()).child("coop's helpers"))
                 .child(
                     num(if !w.boxes_loaded && !w.demo {
                         format!("{} containers", helpers.len())
@@ -1017,28 +1035,12 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
         .children(super::overview::read_notices(w, &notes, cx))
         .scrolled(&shell.scroll("boxes"));
 
-    let usage = |internal: bool| {
-        let selected = || boxes.iter().filter(move |b| b.internal == internal);
-        if selected().any(|b| b.stats_missing) {
-            return if w.boxes_loaded { "usage unavailable" } else { "—" }.into();
-        }
-        let bytes = selected().map(|b| b.mem).sum::<u64>();
-        let cpu = selected().map(|b| b.cpu).sum::<f32>() + 0.0;
-        format!("{cpu:.0}% CPU · {}", fmt_bytes(bytes as f64))
-    };
     div()
         .flex_1()
         .min_h_0()
         .flex()
         .flex_col()
         .mr(px(side))
-        .when(!boxes.is_empty(), |d| {
-            d.child(div().flex_none().px(px(TABLE_PAD)).pb(px(12.)).text_size(px(12.)).text_color(theme::muted()).clipped(format!(
-                "Workloads {} · Coop helpers {}",
-                usage(false),
-                usage(true)
-            )))
-        })
         .child(table)
         .when_some(shell.tail.clone(), |d, tail| d.child(log_panel(shell, &tail, cx)))
 }
