@@ -747,6 +747,8 @@ pub struct Shell {
     /// When the window was last in use before it came back after a long absence: Overview sums up
     /// what happened since, until the person dismisses it.
     pub away: Option<std::time::SystemTime>,
+    /// The last input the window received, which decides when the person was away.
+    pub presence: views::overview::Presence,
     /// A task the app filed and opens once it is read: its project, its title, and when it was filed.
     pub open_filed: Option<(String, String, std::time::Instant)>,
     /// What a person typed in New project, for New task once setup lists the project: the project,
@@ -1242,7 +1244,7 @@ pub struct Shell {
     /// The items a notification has already been sent for.
     notified: HashSet<String>,
     /// Whether this is the frontmost window, as of the last frame.
-    pub focused: bool,
+    focused: bool,
     /// Values that glide toward their target from frame to frame, by key, with the frame each was last
     /// drawn in. One a frame no longer draws, such as the path of a run that ended, is dropped.
     eased: RefCell<HashMap<u64, (f32, f64)>>,
@@ -1710,6 +1712,7 @@ impl Shell {
             rail_focus: cx.focus_handle(),
             open_needs: HashSet::new(),
             away: None,
+            presence: Default::default(),
             open_filed: None,
             open_idea: None,
             new_project: None,
@@ -14071,6 +14074,33 @@ pub(crate) fn header_text<T: Styled>(label: T, family: &'static str, size: f32, 
     label.font_family(family).text_size(px(size)).font_weight(weight).line_height(px(TITLE_HEIGHT) + delta)
 }
 
+/// Sees every click, scroll and pointer move inside the window, in front or behind, before any
+/// element takes it: each is input that tells the person is here.
+fn pointer_watch(me: gpui::WeakEntity<Shell>) -> impl IntoElement {
+    gpui::canvas(
+        |_, _, _| {},
+        move |_, _, window, _| {
+            let seen = move |phase: gpui::DispatchPhase, cx: &mut App| {
+                if phase == gpui::DispatchPhase::Capture {
+                    let _ = me.update(cx, |shell, cx| {
+                        if views::overview::input_seen(shell, std::time::SystemTime::now()) {
+                            cx.notify();
+                        }
+                    });
+                }
+            };
+            let seen = std::rc::Rc::new(seen);
+            let s = seen.clone();
+            window.on_mouse_event(move |_: &gpui::MouseMoveEvent, phase, _, cx| s(phase, cx));
+            let s = seen.clone();
+            window.on_mouse_event(move |_: &gpui::MouseDownEvent, phase, _, cx| s(phase, cx));
+            window.on_mouse_event(move |_: &gpui::ScrollEvent, phase, _, cx| seen(phase, cx));
+        },
+    )
+    .absolute()
+    .size_0()
+}
+
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::input::light_focused(window, cx);
@@ -14217,6 +14247,7 @@ impl Render for Shell {
             .font_family(SANS)
             .text_size(px(theme::TEXT_MD))
             .line_height(relative(1.5))
+            .child(pointer_watch(cx.entity().downgrade()))
             // The drawer's top edge follows the pointer while it is held.
             .on_mouse_move(cx.listener(|this, e: &gpui::MouseMoveEvent, window, cx| {
                 let Some((from, was)) = this.dock_drag else { return };

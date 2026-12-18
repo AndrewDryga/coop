@@ -429,41 +429,79 @@ pub fn legend(t: &Throughput) -> Div {
         .child(item(icon("up", theme::ICON_SM, theme::amber()).into_any_element(), format!("{} sent", fmt_rate(tx as f64))))
 }
 
-/// How long the window goes without use before Overview sums up what happened meanwhile.
+/// How long the window goes without input before Overview sums up what happened meanwhile.
 pub const AWAY_AFTER: std::time::Duration = std::time::Duration::from_secs(4 * 3600);
 
-/// The one thing the window keeps for this: when it was last in use, in seconds since 1970.
+/// How often, at most, a live window writes the time of the last input to its file.
+const KEEP_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// The one thing the window keeps for this: the time of its last input, in seconds since 1970.
 fn last_active_file() -> std::path::PathBuf {
     crate::live::state_dir().join("last-active.txt")
 }
 
-/// Keeps the time the window was last in use. Only a live window keeps it: a simulated one
-/// never touches this Mac's state.
-pub fn stamp_active(shell: &Shell) {
+/// The last key press, click, scroll or pointer move the window received, whether or not it was
+/// in front. Wall-clock time, so a Mac that slept through the night reads as the night away.
+#[derive(Debug, Default)]
+pub struct Presence {
+    last: Option<std::time::SystemTime>,
+    kept: Option<std::time::SystemTime>,
+}
+
+impl Presence {
+    /// An input at `now`. When the one before it came `AWAY_AFTER` or more earlier, returns that
+    /// earlier time: the person was away since then.
+    pub fn input(&mut self, now: std::time::SystemTime) -> Option<std::time::SystemTime> {
+        let away = self.last.filter(|last| now.duration_since(*last).is_ok_and(|gap| gap >= AWAY_AFTER));
+        self.last = Some(now);
+        away
+    }
+
+    /// The last input, when the file does not hold it yet; the window writes it at most once a
+    /// minute while input goes on, and at once when it goes behind.
+    fn unkept(&mut self, now: std::time::SystemTime, at_once: bool) -> Option<std::time::SystemTime> {
+        let last = self.last?;
+        let due = self.kept.is_none_or(|kept| kept < last && (at_once || now.duration_since(kept).is_ok_and(|d| d >= KEEP_EVERY)));
+        due.then(|| {
+            self.kept = Some(last);
+            last
+        })
+    }
+}
+
+/// A live window starts from the last input of its previous run.
+pub fn load_presence(shell: &mut Shell) {
     if shell.mode != Mode::Live {
         return;
     }
+    let last = std::fs::read_to_string(last_active_file()).ok().and_then(|t| t.trim().parse::<u64>().ok());
+    let last = last.map(|s| std::time::UNIX_EPOCH + std::time::Duration::from_secs(s));
+    shell.presence = Presence { last, kept: last };
+}
+
+/// Writes the last input's time when it is due. Only a live window writes it: a simulated one
+/// never touches this Mac's state.
+pub fn keep_presence(shell: &mut Shell, now: std::time::SystemTime, at_once: bool) {
+    if shell.mode != Mode::Live {
+        return;
+    }
+    let Some(last) = shell.presence.unkept(now, at_once) else { return };
     let file = last_active_file();
     if let Some(dir) = file.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    let _ = std::fs::write(file, format!("{}\n", unix(std::time::SystemTime::now())));
+    let _ = std::fs::write(file, format!("{}\n", unix(last)));
 }
 
-/// The window became active. After `AWAY_AFTER` without use, Overview sums up what happened since
-/// it was last in use, until the person dismisses it.
-pub fn came_back(shell: &mut Shell) {
-    if shell.mode != Mode::Live {
-        return;
+/// An input reached the window. After `AWAY_AFTER` without any, Overview sums up what happened
+/// since the input before the gap, until the person dismisses it. Returns whether it appeared.
+pub fn input_seen(shell: &mut Shell, now: std::time::SystemTime) -> bool {
+    let away = shell.presence.input(now);
+    keep_presence(shell, now, false);
+    if let Some(since) = away {
+        shell.away = Some(since);
     }
-    let now = std::time::SystemTime::now();
-    let last = std::fs::read_to_string(last_active_file()).ok().and_then(|t| t.trim().parse::<u64>().ok());
-    if let Some(last) = last.map(|s| std::time::UNIX_EPOCH + std::time::Duration::from_secs(s)) {
-        if now.duration_since(last).is_ok_and(|d| d >= AWAY_AFTER) {
-            shell.away = Some(last);
-        }
-    }
-    stamp_active(shell);
+    away.is_some()
 }
 
 /// What happened in scope since `since`, from what the window already reads.
@@ -1107,6 +1145,40 @@ mod tests {
         // Another project's work is not this scope's.
         assert!(!away_summary(&w, &Scope { project: Some("other".into()), ..Default::default() }, ago(5).unwrap()).anything());
         assert_eq!(AWAY_AFTER, Duration::from_secs(4 * 3600));
+    }
+
+    #[test]
+    fn away_is_four_hours_without_input_in_front_behind_or_asleep() {
+        use std::time::{Duration, UNIX_EPOCH};
+        let start = UNIX_EPOCH + Duration::from_secs(1_800_000_000);
+        let at = |mins: u64| start + Duration::from_secs(mins * 60);
+        let mut p = Presence::default();
+        // The first input of a run with no earlier one is not a return.
+        assert_eq!(p.input(at(0)), None);
+        // Active: input every few minutes for a whole working day never reads as away.
+        for m in (5..=600).step_by(5) {
+            assert_eq!(p.input(at(m)), None, "minute {m}");
+        }
+        // Idle with the window in front, or behind: only input counts, so either way four hours
+        // with none is away, and the summary starts at the last input before the gap.
+        assert_eq!(p.input(at(600 + 240)), Some(at(600)));
+        // Just under four hours is not.
+        assert_eq!(p.input(at(840 + 239)), None);
+        // Asleep overnight: the wall clock goes on while the Mac sleeps, so waking counts as away.
+        assert_eq!(p.input(at(1079 + 10 * 60)), Some(at(1079)));
+        // A clock set back is no absence.
+        assert_eq!(p.input(at(10)), None);
+        // The file gets the last input at most once a minute while input goes on, and at once
+        // when the window goes behind; nothing new, nothing written.
+        let mut p = Presence::default();
+        p.input(at(0));
+        assert_eq!(p.unkept(at(0), false), Some(at(0)));
+        p.input(at(0) + Duration::from_secs(30));
+        assert_eq!(p.unkept(at(0) + Duration::from_secs(30), false), None);
+        assert_eq!(p.unkept(at(0) + Duration::from_secs(30), true), Some(at(0) + Duration::from_secs(30)));
+        assert_eq!(p.unkept(at(5), true), None);
+        p.input(at(2));
+        assert_eq!(p.unkept(at(2), false), Some(at(2)));
     }
 
     #[test]

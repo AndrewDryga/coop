@@ -890,25 +890,24 @@ fn main() {
                 if window.is_window_active() {
                     cx.set_reduce_motion(reduce_motion());
                     shell.refresh_linked_pr(Duration::from_secs(5), cx);
-                    views::overview::came_back(shell);
                 } else {
-                    views::overview::stamp_active(shell);
+                    views::overview::keep_presence(shell, std::time::SystemTime::now(), true);
                 }
             })
             .detach();
-            // While the window is in use, the time it was last used stays current, so a quit or a
-            // crash does not read as a long absence on the next launch.
-            cx.spawn(async move |this, cx| loop {
-                cx.background_executor().timer(Duration::from_secs(60)).await;
-                let Ok(()) = this.update(cx, |shell: &mut Shell, _| {
-                    if shell.focused {
-                        views::overview::stamp_active(shell);
+            // A key press counts as input, whatever has the keyboard; the pointer's input is seen in
+            // the Shell's frame.
+            let me = cx.entity().downgrade();
+            cx.intercept_keystrokes(move |_, _, cx| {
+                let _ = me.update(cx, |shell, cx| {
+                    if views::overview::input_seen(shell, std::time::SystemTime::now()) {
+                        cx.notify();
                     }
-                }) else { break };
+                });
             })
             .detach();
             let mut shell = Shell::new(live, demo, mode, page, cx);
-            views::overview::came_back(&mut shell);
+            views::overview::load_presence(&mut shell);
             shell
         }));
         cx.on_window_closed(|cx, _| cx.quit()).detach();
@@ -1628,6 +1627,12 @@ fn main() {
                             ("away", n) => {
                                 let hours = n.parse::<f64>().unwrap_or(5.0);
                                 shell.away = Some(std::time::SystemTime::now() - Duration::from_secs_f64(hours * 3600.0));
+                            }
+                            // "idle=<hours>": the window's last input came that long ago, five hours when no
+                            // number follows, so the next pointer or key step brings up While you were away.
+                            ("idle", n) => {
+                                let hours = n.parse::<f64>().unwrap_or(5.0);
+                                let _ = shell.presence.input(std::time::SystemTime::now() - Duration::from_secs_f64(hours * 3600.0));
                             }
                             // "disk=<GB>": this Mac's disk has that much free space, 4 GB when no number is given.
                             ("disk", n) => shell.shared().update(|w| {
