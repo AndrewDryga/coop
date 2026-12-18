@@ -1853,7 +1853,7 @@ pub fn services_panel(shell: &Shell, cx: &mut Context<Shell>) -> Option<Div> {
         // review Needs you opens sits right under them.
         .when(access, |body| {
             body.child(
-                div().mt(px(18.)).flex().flex_col().gap(px(theme::SPACE_12)).child(notice(Tone::Warn, crate::start::ACCESS_TITLE, crate::start::ACCESS_DETAIL)).child(
+                div().mt(px(theme::SPACE_16)).flex().flex_col().gap(px(theme::SPACE_12)).child(notice(Tone::Warn, crate::start::ACCESS_TITLE, crate::start::ACCESS_DETAIL)).child(
                     div().flex().child(
                         ButtonSize::LARGE.button("services-access", "Review access", true)
                             .tooltip(tip("Opens the network access review for this checkout."))
