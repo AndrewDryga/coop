@@ -3387,19 +3387,16 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         })
         .unwrap_or(false);
     check("Push publishes a new branch from the app, which then follows its remote", published && follows && quiet_push(cx));
-    // In a linked worktree the branch is pushed, its config is left alone, and the notice says so
-    // with the command that sets it, ready to copy.
-    let _ = window.update(cx, |shell, _, cx| {
-        shell.demo.update(|w| demo::new_branch(w, "ledger", "linked"));
-        shell.open_branch("ledger", cx);
-    });
-    let pushed = press_drawn(cx, "branch push").await && wait_op(cx).await == Some(0);
+    // In a submodule the branch is pushed, its config is left alone, and the notice says so with
+    // the command that sets it, ready to copy.
+    let _ = window.update(cx, |shell, _, cx| shell.stage_published_submodule("ledger", cx));
+    let pushed = wait_op(cx).await == Some(0);
     let (unset, offered) = window
         .update(cx, |s, _, _| {
             let w = s.shared().world.lock().unwrap_or_else(|e| e.into_inner());
             let branch = w.project("ledger").and_then(|p| p.branch.as_ref()).filter(|b| b.upstream.is_empty()).map(|b| b.name.clone());
             let offered = [&s.toast, &s.toast_next].into_iter().flatten().find_map(|t| match &t.open {
-                Some(crate::ui::Made::UpstreamCommand { remote, branch: b }) if t.text.contains(model::UPSTREAM_LINKED) && Some(b) == branch.as_ref() => {
+                Some(crate::ui::Made::UpstreamCommand { remote, branch: b }) if t.text.contains(model::UPSTREAM_SUBMODULE) && Some(b) == branch.as_ref() => {
                     Some((remote.clone(), b.clone()))
                 }
                 _ => None,
@@ -3420,13 +3417,8 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     if !(pushed && unset && copied) {
         println!("      pushed {pushed}, unset {unset}, offered {offered:?}, copied {copied}");
     }
-    check("Push in a linked worktree publishes the branch and offers to copy the command that makes it follow its remote", pushed && unset && copied);
+    check("Push in a submodule publishes the branch and offers to copy the command that makes it follow its remote", pushed && unset && copied);
     let _ = window.update(cx, |s, _, cx| {
-        s.demo.update(|w| {
-            if let Some(p) = w.projects.iter_mut().find(|p| p.name == "ledger") {
-                p.worktree_of.clear();
-            }
-        });
         s.toast = None;
         s.toast_next = None;
         cx.notify();

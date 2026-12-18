@@ -116,8 +116,9 @@ struct Repo {
     git_dir: PathBuf,
     /// Where the objects, refs and config are.
     common: PathBuf,
-    /// `common`'s device and inode when it was found, before anything slower ran: what a write
-    /// there must still open (`Dir::open`).
+    /// `git_dir`'s and `common`'s device and inode as `locate` proved them, through folder
+    /// handles, before anything slower ran: what a write there must still open (`Dir::open_as`).
+    git_id: (u64, u64),
     common_id: (u64, u64),
 }
 
@@ -181,29 +182,34 @@ fn locate(dir: &Path, stores: bool) -> std::io::Result<Repo> {
             if std::fs::symlink_metadata(dot.join("commondir")).is_ok() {
                 return Err(other(format!("{} names a common dir, which only a linked worktree's git dir has", dot.display())));
             }
-            Repo { work: work.to_path_buf(), git_dir: dot.clone(), common: dot.clone(), common_id: (meta.dev(), meta.ino()) }
+            let id = (meta.dev(), meta.ino());
+            Repo { work: work.to_path_buf(), git_dir: dot.clone(), common: dot.clone(), git_id: id, common_id: id }
         } else {
+            // Every proof below reads through these handles, so a path the box flips between two
+            // reads changes nothing that was already proven.
+            let here = Dir::open(work)?;
             let git_dir = if meta.file_type().is_symlink() {
                 std::fs::canonicalize(&dot)?
             } else {
-                let pointer = text_line(&read_small(&dot, POINTER_LIMIT, false)?);
+                let pointer = text_line(&here.read(".git", POINTER_LIMIT)?);
                 let target = pointer.strip_prefix("gitdir:").ok_or_else(|| other(format!("{} is not a git pointer", dot.display())))?;
                 std::fs::canonicalize(work.join(target.trim()))?
             };
-            if !git_dir.is_dir() {
-                return Err(redirect(&dot, &git_dir));
-            }
-            match read_small(&git_dir.join("commondir"), POINTER_LIMIT, false) {
+            #[cfg(test)]
+            tests::between_proofs("open");
+            let g = Dir::open(&git_dir).map_err(|_| redirect(&dot, &git_dir))?;
+            #[cfg(test)]
+            tests::between_proofs("opened");
+            match g.read("commondir", POINTER_LIMIT) {
                 Ok(common) => {
                     let common = std::fs::canonicalize(git_dir.join(text_line(&common)))?;
-                    check_linked_worktree(work, &dot, &git_dir, &common)?;
-                    let common_id = dir_id(&common)?;
-                    Repo { work: work.to_path_buf(), git_dir, common, common_id }
+                    let c = Dir::open(&common)?;
+                    check_linked_worktree(&here, &dot, &git_dir, &g, &c)?;
+                    Repo { work: work.to_path_buf(), git_dir, common, git_id: g.id, common_id: c.id }
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                    check_submodule(work, &dot, &git_dir)?;
-                    let common_id = dir_id(&git_dir)?;
-                    Repo { work: work.to_path_buf(), git_dir: git_dir.clone(), common: git_dir, common_id }
+                    check_submodule(&here, &dot, &git_dir, &g)?;
+                    Repo { work: work.to_path_buf(), git_dir: git_dir.clone(), common: git_dir, git_id: g.id, common_id: g.id }
                 }
                 Err(e) => return Err(e),
             }
@@ -214,11 +220,6 @@ fn locate(dir: &Path, stores: bool) -> std::io::Result<Repo> {
         return Ok(repo);
     }
     Err(other(format!("{} is not in a git repository", dir.display())))
-}
-
-/// A folder's device and inode, not through a link in its last part.
-fn dir_id(path: &Path) -> std::io::Result<(u64, u64)> {
-    Dir::open(path).map(|d| d.id)
 }
 
 /// A folder opened once, never through a link in its last part, whose files are then read,
@@ -234,6 +235,26 @@ impl Dir {
         let fd = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW).open(path)?;
         let meta = fd.metadata()?;
         Ok(Dir { id: (meta.dev(), meta.ino()), fd })
+    }
+
+    /// `name`, a folder right in this one, opened as `open` opens one.
+    fn sub(&self, name: &str) -> std::io::Result<Dir> {
+        let fd = self.openat(name, libc::O_RDONLY | libc::O_DIRECTORY, 0)?;
+        let meta = fd.metadata()?;
+        Ok(Dir { id: (meta.dev(), meta.ino()), fd })
+    }
+
+    /// The folder `rel` below this one, each part opened with `sub`: no link, `.` or `..` on the way.
+    fn below(&self, rel: &Path) -> std::io::Result<Dir> {
+        let mut parts = rel.components().map(|c| match c {
+            std::path::Component::Normal(n) => n.to_str().ok_or_else(|| other("a folder name is not text")),
+            _ => Err(other(format!("{} is not a plain path below the folder", rel.display()))),
+        });
+        let mut at = self.sub(parts.next().ok_or_else(|| other("no folder named"))??)?;
+        for part in parts {
+            at = at.sub(part?)?;
+        }
+        Ok(at)
     }
 
     /// `open`, only if the folder is still the one whose device and inode are `id`.
@@ -310,22 +331,87 @@ impl Dir {
         // SAFETY: as for `rename`.
         self.at(|fd| unsafe { libc::unlinkat(fd, c.as_ptr(), 0) })
     }
+
+    /// The folder this one sits in, through the folder's own `..`: its real parent, whatever path
+    /// led here.
+    fn parent(&self) -> std::io::Result<Dir> {
+        use std::os::fd::{AsRawFd, FromRawFd};
+        // SAFETY: the folder's descriptor is open, and the name is a C string.
+        let fd = unsafe { libc::openat(self.fd.as_raw_fd(), c"..".as_ptr(), libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC) };
+        if fd < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        // SAFETY: `openat` just returned this descriptor, and nothing else owns it.
+        let fd = unsafe { std::fs::File::from_raw_fd(fd) };
+        let meta = fd.metadata()?;
+        Ok(Dir { id: (meta.dev(), meta.ino()), fd })
+    }
+
+    /// The folder a relative path names from this one, one step at a time through handles: `..` is
+    /// this folder's real parent, and no step follows a link.
+    fn walk(&self, rel: &Path) -> std::io::Result<Dir> {
+        let mut at: Option<Dir> = None;
+        for part in rel.components() {
+            let from = at.as_ref().unwrap_or(self);
+            at = Some(match part {
+                std::path::Component::CurDir => continue,
+                std::path::Component::ParentDir => from.parent()?,
+                std::path::Component::Normal(n) => from.sub(n.to_str().ok_or_else(|| other("a folder name is not text"))?)?,
+                _ => return Err(other(format!("{} is not a relative path", rel.display()))),
+            });
+        }
+        at.ok_or_else(|| other("no folder named"))
+    }
+
+    /// Whether `inner` is this folder or lies anywhere inside it, walking up from `inner`.
+    fn holds(&self, inner: &Dir) -> bool {
+        let mut at = match inner.parent() {
+            _ if inner.id == self.id => return true,
+            Ok(up) => up,
+            Err(_) => return false,
+        };
+        for _ in 0..4096 {
+            if at.id == self.id {
+                return true;
+            }
+            match at.parent() {
+                Ok(up) if up.id != at.id => at = up,
+                _ => return false,
+            }
+        }
+        false
+    }
 }
 
-/// A linked worktree's git dir must be `<common>/worktrees/<name>`, and its `gitdir` backlink must
-/// name this folder's `.git`. The backlink may be relative to the git dir (git 2.48's
-/// `worktree.useRelativePaths`).
-fn check_linked_worktree(work: &Path, dot: &Path, git_dir: &Path, common: &Path) -> std::io::Result<()> {
-    let parent = git_dir.parent().unwrap_or(git_dir);
-    if parent.file_name().is_none_or(|n| n != "worktrees") || !same_file(parent.parent().unwrap_or(parent), common) {
+/// Whether `path`, as a git dir writes it (relative to the git dir `g`, or absolute), names the
+/// folder `here`. A relative one is walked from `g` itself, so a link the box puts on the path
+/// `g` was found by cannot move where its `..` lead.
+fn names_here(g: &Dir, path: &Path, here: &Dir) -> bool {
+    let reached = if path.is_absolute() { Dir::open(path) } else { g.walk(path) };
+    reached.is_ok_and(|d| d.id == here.id)
+}
+
+/// A linked worktree's git dir `g` must be `<common>/worktrees/<name>`, and its `gitdir` backlink
+/// must name the `.git` of `here`, this checkout. Both are proven through handles: `c`, opened from
+/// the path `commondir` names, must hold `worktrees/<name>` and that folder must be `g`; the
+/// backlink is read through `g`, and the folder it names must be `here` (`names_here`). The
+/// backlink may be relative to the git dir (git 2.48's `worktree.useRelativePaths`). `c` must be
+/// a repository (a `HEAD` file and an `objects` folder), and neither it nor `g` may lie inside
+/// this checkout, which could otherwise prove itself.
+fn check_linked_worktree(here: &Dir, dot: &Path, git_dir: &Path, g: &Dir, c: &Dir) -> std::io::Result<()> {
+    let name = git_dir.file_name().and_then(|n| n.to_str()).ok_or_else(|| redirect(dot, git_dir))?;
+    if git_dir.parent().and_then(Path::file_name).is_none_or(|n| n != "worktrees") || c.below(&Path::new("worktrees").join(name)).map(|d| d.id).ok() != Some(g.id) {
         return Err(redirect(dot, git_dir));
     }
-    let back = PathBuf::from(text_line(&read_small(&git_dir.join("gitdir"), POINTER_LIMIT, false)?));
-    let back = git_dir.join(back);
-    if back.file_name().is_some_and(|n| n == ".git") && back.parent().is_some_and(|p| same_file(p, work)) {
-        Ok(())
-    } else {
-        Err(redirect(dot, git_dir))
+    if here.holds(g) || here.holds(c) || c.read("HEAD", HEAD_LIMIT).is_err() || c.sub("objects").is_err() {
+        return Err(redirect(dot, git_dir));
+    }
+    #[cfg(test)]
+    tests::between_proofs("backlink");
+    let back = PathBuf::from(text_line(&g.read("gitdir", POINTER_LIMIT)?));
+    match back.file_name().is_some_and(|n| n == ".git") && back.parent().is_some_and(|p| names_here(g, p, here)) {
+        true => Ok(()),
+        false => Err(redirect(dot, git_dir)),
     }
 }
 
@@ -333,15 +419,23 @@ fn check_linked_worktree(work: &Path, dot: &Path, git_dir: &Path, common: &Path)
 /// folder, and its `core.worktree` must name this folder back: a box can point at a sibling's git
 /// dir, but not make the sibling's name its own folder. `git init --separate-git-dir` leaves the
 /// same pointer with nothing proving whose it is, so it is refused too.
-fn check_submodule(work: &Path, dot: &Path, git_dir: &Path) -> std::io::Result<()> {
-    let parent = work.parent().ok_or_else(|| redirect(dot, git_dir))?;
+/// Proven through handles as `check_linked_worktree` is: `g` must be the folder reached from the
+/// proven git dir of the repository above, down its `modules/`; its config is read through `g`, and
+/// the folder `core.worktree` names must be `here`.
+fn check_submodule(here: &Dir, dot: &Path, git_dir: &Path, g: &Dir) -> std::io::Result<()> {
+    let parent = dot.parent().and_then(Path::parent).ok_or_else(|| redirect(dot, git_dir))?;
     let above = locate(parent, false).map_err(|_| redirect(dot, git_dir))?;
-    if !within(git_dir, &above.git_dir.join("modules")) && !within(git_dir, &above.common.join("modules")) {
+    let inside = [(&above.git_dir, above.git_id), (&above.common, above.common_id)].into_iter().any(|(base, id)| {
+        git_dir.strip_prefix(base.join("modules")).is_ok_and(|rel| {
+            Dir::open_as(base, id).and_then(|b| b.sub("modules")).and_then(|m| m.below(rel)).is_ok_and(|d| d.id == g.id)
+        })
+    });
+    if !inside {
         return Err(redirect(dot, git_dir));
     }
     let mut worktree = None;
     for name in ["config", "config.worktree"] {
-        let data = match read_small(&git_dir.join(name), CONFIG_LIMIT, false) {
+        let data = match g.read(name, CONFIG_LIMIT) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
             read => read?,
         };
@@ -352,7 +446,7 @@ fn check_submodule(work: &Path, dot: &Path, git_dir: &Path) -> std::io::Result<(
         }
     }
     match worktree {
-        Some(back) if same_file(&git_dir.join(&back), work) => Ok(()),
+        Some(back) if names_here(g, Path::new(&back), here) => Ok(()),
         _ => Err(redirect(dot, git_dir)),
     }
 }
@@ -978,10 +1072,9 @@ struct OpView {
     repo: Repo,
     cwd: PathBuf,
     dropped: Vec<String>,
-    /// HEAD as copied in, the git dir's identity, and `shallow` as it was: a change the command
-    /// made is carried to the real repository only over the state it started from.
+    /// HEAD as copied in and `shallow` as it was: a change the command made is carried to the
+    /// real repository only over the state it started from, in the folders `locate` proved.
     head: Vec<u8>,
-    git_dir: Stamp,
     shallow: Stamp,
 }
 
@@ -1043,7 +1136,7 @@ impl OpView {
             quiet(self.command(&["merge", "--abort"]));
         }
         // The git dir and the common dir the command started from, or nothing is carried back.
-        if let Some(g) = self.git_dir.and_then(|s| Dir::open_as(&self.repo.git_dir, (s.0, s.1)).ok()) {
+        if let Ok(g) = Dir::open_as(&self.repo.git_dir, self.repo.git_id) {
             if let Ok(head) = read_small(&self.dir.join("HEAD"), HEAD_LIMIT, false)
                 && head != self.head
             {
@@ -1213,9 +1306,10 @@ pub fn upstream_command(remote: &str, branch: &str) -> Result<String, &'static s
 /// After the app published `branch` to `remote`: makes it follow `remote`'s branch of the same
 /// name. Writes exactly `branch.<branch>.remote` and `branch.<branch>.merge` in the repository's
 /// own config. Both names are checked again, and the remote must be one that config names.
-/// Only a checkout whose `.git` is its own folder is written: a linked worktree's or a
-/// submodule's config is found through pointer files the box can change between two reads, so
-/// that case fails with `ErrorKind::Unsupported` and writes nothing. The box can write the git
+/// A checkout whose `.git` is its own folder, and a linked worktree, write their common config, the
+/// folder `locate` proved through handles. A submodule fails with `ErrorKind::Unsupported` and
+/// writes nothing: its config is the superproject's `modules/` entry, which the app leaves to the
+/// person. The box can write the git
 /// dir, so the config is never written where it lies: the folder `locate` found is opened once
 /// (`Dir`), its config read as a plain file, a copy in the app's folder gets both keys from
 /// `git config --file`, run outside any repository, and `OpView::put` renames the copy into place
@@ -1232,9 +1326,9 @@ fn set_upstream_with(dir: &str, branch: &str, remote: &str, located: impl FnOnce
         return Err(other("the branch or remote name is not one co:op writes"));
     }
     let repo = locate(Path::new(dir), true)?;
-    // `locate` took this id from its own lstat of `<checkout>/.git`, a plain folder, only here.
-    if repo.git_dir != repo.work.join(".git") || repo.common != repo.git_dir {
-        return Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "a linked worktree or a submodule"));
+    // A git dir that is its own common dir but not this checkout's `.git` folder: a submodule.
+    if repo.git_dir != repo.work.join(".git") && repo.common == repo.git_dir {
+        return Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "a submodule"));
     }
     located();
     // The folder `locate` found, not one a link put in its place since.
@@ -1285,8 +1379,8 @@ fn op_view(dir: &str) -> std::io::Result<OpView> {
         let head = read_small(&repo.git_dir.join("HEAD"), HEAD_LIMIT, true)?;
         std::fs::write(view_dir.join("HEAD"), &head)?;
         std::fs::write(view_dir.join("person.gitconfig"), person_config(&repo, &app)?)?;
-        let (git_dir, shallow) = (stamp(&repo.git_dir), stamp(&repo.common.join("shallow")));
-        Ok(OpView { dir: view_dir.clone(), repo, cwd: PathBuf::from(dir), dropped, head, git_dir, shallow })
+        let shallow = stamp(&repo.common.join("shallow"));
+        Ok(OpView { dir: view_dir.clone(), repo, cwd: PathBuf::from(dir), dropped, head, shallow })
     })();
     made.inspect_err(|_| _ = std::fs::remove_dir_all(&view_dir))
 }
@@ -1296,8 +1390,8 @@ fn op_view(dir: &str) -> std::io::Result<OpView> {
 /// nothing.
 fn inert_view() -> OpView {
     let none = PathBuf::from("/dev/null/coop-demo");
-    let repo = Repo { work: none.clone(), git_dir: none.clone(), common: none.clone(), common_id: (0, 0) };
-    OpView { dir: none.clone(), repo, cwd: none, dropped: Vec::new(), head: Vec::new(), git_dir: None, shallow: None }
+    let repo = Repo { work: none.clone(), git_dir: none.clone(), common: none.clone(), git_id: (0, 0), common_id: (0, 0) };
+    OpView { dir: none.clone(), repo, cwd: none, dropped: Vec::new(), head: Vec::new(), shallow: None }
 }
 
 /// Refuses a repository that borrows objects from another (`objects/info/alternates`, or

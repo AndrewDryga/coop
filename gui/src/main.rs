@@ -1203,7 +1203,11 @@ fn main() {
                     ("push-refused", project) => shell.stage_push_failed(project, false, cx),
                     // "push-auth:<project>": that branch's push as Git needs a password it cannot ask for.
                     ("push-auth", project) => shell.stage_push_failed(project, true, cx),
-                    // "new-branch:<project>[:none|several|local|linked]": that branch follows no remote branch yet,
+                    // "new-branch:<project>:submodule": that branch was just published from a submodule.
+                    ("new-branch", rest) if mode == Mode::Demo && rest.ends_with(":submodule") => {
+                        shell.stage_published_submodule(rest.trim_end_matches(":submodule"), cx);
+                    }
+                    // "new-branch:<project>[:none|several|local]": that branch follows no remote branch yet,
                     // with one origin, no remote, several without origin, or a folder as its remote.
                     ("new-branch", rest) if mode == Mode::Demo => {
                         let (project, how) = rest.split_once(':').unwrap_or((rest, ""));

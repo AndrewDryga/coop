@@ -864,9 +864,9 @@ pub struct OpState {
 pub enum Unset {
     /// Writing the repository's config failed.
     Failed,
-    /// The branch is in a linked worktree or a submodule, whose config co:op does not write: the
-    /// remote and the branch the push used, for the command the person can copy.
-    Linked { remote: String, branch: String },
+    /// The branch is in a submodule, whose config co:op does not write: the remote and the branch
+    /// the push used, for the command the person can copy.
+    Submodule { remote: String, branch: String },
 }
 
 /// The exit code of a `coop fork merge` that refused to start because the person's checkout has
@@ -4649,8 +4649,8 @@ pub const REMOTE_AHEAD: &str = "Remote has new commits";
 /// Why a push failed when Git needed a password or a passphrase it could not ask for: the one
 /// push failure a terminal can fix, so only it offers one.
 pub const AUTH_FAILED: &str = "Sign-in failed";
-/// Why a published branch in a linked worktree or a submodule does not follow its remote.
-pub const UPSTREAM_LINKED: &str = "This checkout shares another checkout's .git folder, so co:op did not set the branch to follow its remote. The command that sets it is ready to copy.";
+/// Why a published branch in a submodule does not follow its remote.
+pub const UPSTREAM_SUBMODULE: &str = "This checkout is a submodule, so co:op did not set the branch to follow its remote. The command that sets it is ready to copy.";
 
 /// Why a project whose loop is running cannot be updated from the remote: its agent commits on
 /// that branch.

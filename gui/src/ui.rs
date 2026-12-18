@@ -11207,9 +11207,9 @@ impl Shell {
         }
         if self.mode == Mode::Demo {
             let shared = self.demo.clone();
-            let (script, linked) = {
+            let script = {
                 let world = shared.world.lock().unwrap_or_else(|e| e.into_inner());
-                (demo::op_script(&world, kind, &project, &target, &projects), demo::publishes_linked(&world, &projects).filter(|_| kind == OpKind::Push))
+                demo::op_script(&world, kind, &project, &target, &projects)
             };
             std::thread::spawn(move || {
                 for (pause, line) in script {
@@ -11217,9 +11217,6 @@ impl Shell {
                     op.say(line);
                 }
                 shared.update(|w| demo::op_apply(w, kind, &project, &target, &projects));
-                if let Some((remote, branch)) = linked {
-                    op.state.lock().unwrap_or_else(|e| e.into_inner()).upstream_unset = Some(Unset::Linked { remote, branch });
-                }
                 op.end(0);
             });
         } else {
@@ -11240,7 +11237,7 @@ impl Shell {
                             // The push stands; only the branch's tracking was not written.
                             op.say(format!("  Pushed, but {branch} was not set to follow {remote}/{branch}."));
                             let why = match e.kind() {
-                                std::io::ErrorKind::Unsupported => Unset::Linked { remote: remote.clone(), branch: branch.clone() },
+                                std::io::ErrorKind::Unsupported => Unset::Submodule { remote: remote.clone(), branch: branch.clone() },
                                 _ => Unset::Failed,
                             };
                             op.state.lock().unwrap_or_else(|e| e.into_inner()).upstream_unset = Some(why);
@@ -11337,8 +11334,8 @@ impl Shell {
                 let unset = op.state.lock().ok().and_then(|s| s.upstream_unset.clone());
                 match unset {
                     Some(Unset::Failed) => self.warn(format!("{did}, but co:op could not set the branch to follow its remote."), cx),
-                    Some(Unset::Linked { remote, branch }) => {
-                        self.warn(format!("{did}. {UPSTREAM_LINKED}"), cx);
+                    Some(Unset::Submodule { remote, branch }) => {
+                        self.warn(format!("{did}. {UPSTREAM_SUBMODULE}"), cx);
                         if let Some(toast) = self.toast.as_mut() {
                             toast.open = Some(Made::UpstreamCommand { remote, branch });
                         }
@@ -11436,6 +11433,42 @@ impl Shell {
         let reason = push_reason(&lines[1..]);
         op.state.lock().unwrap_or_else(|e| e.into_inner()).push_failure = Some(PushFailure { project: project.to_string(), branch: b.name, reason });
         op.end(1);
+        self.op = Some(op);
+        self.op_settled = false;
+        self.select_landing(Landing::Branch { project: project.to_string() }, cx);
+        self.tab = Tab::Summary;
+        cx.notify();
+    }
+
+    /// "new-branch:<project>:submodule": that branch's push published it from a submodule, whose
+    /// config co:op does not write, so it follows no remote branch.
+    pub fn stage_published_submodule(&mut self, project: &str, cx: &mut Context<Self>) {
+        if self.mode != Mode::Demo || self.op_running() {
+            return;
+        }
+        let branch = {
+            let mut world = self.demo.world.lock().unwrap_or_else(|e| e.into_inner());
+            world.projects.iter_mut().find(|p| p.name == project).and_then(|p| p.branch.as_mut()).map(|b| {
+                b.upstream.clear();
+                b.ahead.clear();
+                b.name.clone()
+            })
+        };
+        let Some(branch) = branch else { return };
+        let op = Arc::new(Op {
+            kind: OpKind::Push,
+            project: project.to_string(),
+            target: String::new(),
+            projects: vec![project.to_string()],
+            started: std::time::SystemTime::now(),
+            basis: String::new(),
+            size: (0, 0),
+            state: Default::default(),
+        });
+        op.say(format!("{project} · {branch}"));
+        op.say(format!("  Publishing {branch} to origin"));
+        op.state.lock().unwrap_or_else(|e| e.into_inner()).upstream_unset = Some(Unset::Submodule { remote: "origin".into(), branch });
+        op.end(0);
         self.op = Some(op);
         self.op_settled = false;
         self.select_landing(Landing::Branch { project: project.to_string() }, cx);
@@ -15700,7 +15733,7 @@ pub enum Made {
     Task { project: String, id: String },
     Fork { project: String, name: String },
     /// The command that makes a published branch follow its remote, to copy: the app does not
-    /// write a linked worktree's config.
+    /// write a submodule's config.
     UpstreamCommand { remote: String, branch: String },
     /// A background action's output.
     Output(Work),

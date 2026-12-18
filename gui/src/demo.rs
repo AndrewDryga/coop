@@ -2228,15 +2228,9 @@ pub fn op_script(w: &World, kind: OpKind, project: &str, target: &str, projects:
 }
 
 /// The demo's "new-branch:<project>": that project's branch follows no remote branch yet, with
-/// `how` its remotes: "" one origin, "none", "several" (none named origin), "local" (a folder), or
-/// "linked": one origin, in a linked worktree.
+/// `how` its remotes: "" one origin, "none", "several" (none named origin) or "local" (a folder).
 pub fn new_branch(w: &mut World, project: &str, how: &str) {
-    let Some(p) = w.projects.iter_mut().find(|p| p.name == project) else { return };
-    // A linked worktree of the project's checkout, whose config co:op does not write.
-    if how == "linked" {
-        p.worktree_of = p.path.clone();
-    }
-    let Some(b) = p.branch.as_mut() else { return };
+    let Some(b) = w.projects.iter_mut().find(|p| p.name == project).and_then(|p| p.branch.as_mut()) else { return };
     let remote = |name: &str, url: String| (name.to_string(), url);
     b.upstream.clear();
     b.remotes = match how {
@@ -2264,16 +2258,6 @@ pub fn signing(w: &mut World, signing: Signing) {
     unsigned_needs(w, SystemTime::now());
 }
 
-/// The remote and the branch a push of `projects` publishes in a linked worktree, which then
-/// follows no remote branch.
-pub fn publishes_linked(w: &World, projects: &[String]) -> Option<(String, String)> {
-    w.projects.iter().filter(|p| projects.contains(&p.name) && !p.worktree_of.is_empty()).find_map(|p| {
-        let b = p.branch.as_ref().filter(|b| b.upstream.is_empty())?;
-        let remote = crate::git::publish_remote(&b.remotes, &b.name).ok()?;
-        Some((remote.to_string(), b.name.clone()))
-    })
-}
-
 /// What a simulated command changes once it has finished.
 pub fn op_apply(w: &mut World, kind: OpKind, project: &str, target: &str, projects: &[String]) {
     match kind {
@@ -2281,11 +2265,9 @@ pub fn op_apply(w: &mut World, kind: OpKind, project: &str, target: &str, projec
         OpKind::Push => {
             // Everything ahead is on the upstream now, signed; a new branch follows its remote.
             for p in w.projects.iter_mut().filter(|p| projects.contains(&p.name)) {
-                let linked = !p.worktree_of.is_empty();
                 if let Some(branch) = p.branch.as_mut() {
                     branch.ahead.clear();
                     if branch.upstream.is_empty()
-                        && !linked
                         && let Ok(remote) = crate::git::publish_remote(&branch.remotes, &branch.name)
                     {
                         branch.upstream = format!("{remote}/{}", branch.name);

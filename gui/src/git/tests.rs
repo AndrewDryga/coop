@@ -11,6 +11,19 @@ use std::process::Output;
 thread_local! {
     static PERSON: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
     static LFS: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+    static BETWEEN: RefCell<Option<Box<dyn FnMut(&str)>>> = const { RefCell::new(None) };
+}
+
+/// What a test does in `locate` at each named step of proving a pointer's git dir: "open" before
+/// the git dir is opened, "opened" after, "backlink" before the backlink is read.
+pub(crate) fn between_proofs(step: &str) {
+    let hook = BETWEEN.with(|b| b.borrow_mut().take());
+    if let Some(mut run) = hook {
+        run(step);
+        BETWEEN.with(|b| {
+            b.borrow_mut().get_or_insert(run);
+        });
+    }
 }
 
 /// The git-lfs a test put on the app's path: none, unless the test gives one.
@@ -1764,6 +1777,63 @@ fn a_new_branch_is_published_only_by_checked_names_to_a_network_remote() {
     assert_eq!(upstream_command("origin", "a;rm -rf x"), Err(ODD_NAME));
 }
 
+/// A relative backlink is walked from the git dir's own handle. The box points its checkout at
+/// `worktrees/W` inside itself, makes that a link to a victim repository's `worktrees` while the
+/// git dir opens, and puts its own folder back before the backlink is read: the victim's genuine
+/// `../../../W/.git` then names the box's checkout by path, but not from the victim's real folder.
+#[test]
+fn a_relative_backlink_is_walked_from_the_git_dir_it_was_read_from() {
+    let s = Scratch::new("backlink");
+    let victim = s.dir.join("victim");
+    s.ok(&s.dir, &["init", "-q", "victim"]);
+    s.ok(&victim, &["commit", "-q", "--allow-empty", "-m", "Victim"]);
+    s.ok(&victim, &["remote", "add", "origin", "https://example.invalid/victim.git"]);
+    s.ok(&victim, &["worktree", "add", "-q", "-b", "w", "W"]);
+    // What git 2.48 writes with worktree.useRelativePaths for a worktree at victim/W.
+    std::fs::write(victim.join(".git/worktrees/W/gitdir"), "../../../W/.git\n").unwrap();
+    let kept = |name: &str| std::fs::read(victim.join(".git").join(name)).unwrap();
+    let (config, head) = (kept("config"), kept("HEAD"));
+    // The box's checkout, named W, with worktrees/W of its own so the pointer resolves inside it.
+    let here = s.dir.join("box/W");
+    std::fs::create_dir_all(here.join("worktrees/W")).unwrap();
+    std::fs::write(here.join(".git"), "gitdir: worktrees/W\n").unwrap();
+    let (own, theirs) = (here.join("worktrees"), victim.join(".git/worktrees"));
+    let flip = move |step: &str| match step {
+        "open" => {
+            std::fs::rename(&own, own.with_extension("real")).unwrap();
+            std::os::unix::fs::symlink(&theirs, &own).unwrap();
+        }
+        "backlink" => {
+            std::fs::remove_file(&own).unwrap();
+            std::fs::rename(own.with_extension("real"), &own).unwrap();
+        }
+        _ => {}
+    };
+    BETWEEN.with(|b| *b.borrow_mut() = Some(Box::new(flip)));
+    let path = here.to_string_lossy().into_owned();
+    let refused = set_upstream(&path, "w", "origin");
+    BETWEEN.with(|b| *b.borrow_mut() = None);
+    assert!(refused.is_err());
+    assert_eq!(kept("config"), config);
+    assert_eq!(kept("HEAD"), head);
+    assert!(std::fs::symlink_metadata(victim.join(".git/config.lock")).is_err());
+}
+
+/// A checkout at `<X>/worktrees/<name>` that names itself as its git dir would prove `X` as its
+/// common dir: refused, even when `X` looks like a repository.
+#[test]
+fn a_checkout_cannot_prove_itself_its_own_git_dir() {
+    let s = Scratch::new("selfproof");
+    let here = s.dir.join("x/worktrees/self");
+    std::fs::create_dir_all(&here).unwrap();
+    std::fs::create_dir_all(s.dir.join("x/objects")).unwrap();
+    std::fs::write(s.dir.join("x/HEAD"), "ref: refs/heads/main\n").unwrap();
+    std::fs::write(here.join(".git"), "gitdir: .\n").unwrap();
+    std::fs::write(here.join("commondir"), "../..\n").unwrap();
+    std::fs::write(here.join("gitdir"), format!("{}\n", std::fs::canonicalize(&here).unwrap().join(".git").display())).unwrap();
+    assert!(locate(&here, false).is_err());
+}
+
 /// A `Dir` reads and writes only files right in its folder.
 #[test]
 fn a_dir_takes_only_a_file_name_of_its_own() {
@@ -1841,11 +1911,42 @@ fn setting_the_upstream_writes_two_keys_or_nothing() {
     assert!(std::fs::symlink_metadata(elsewhere.join("config.lock")).is_err(), "no lock is left in the other folder");
     assert_ne!(config(), before);
     std::fs::write(work.join(".git/config"), &before).unwrap();
-    // A linked worktree's config is not written: its git dir is found through pointer files.
-    s.ok(&work, &["worktree", "add", "-q", "-b", "side", "../linked"]);
-    let linked = s.dir.join("linked").to_string_lossy().into_owned();
-    let refused = set_upstream(&linked, "side", "origin").unwrap_err();
-    assert_eq!(refused.kind(), std::io::ErrorKind::Unsupported);
+    // A linked worktree's branch follows its remote through the repository's own config, which
+    // `locate` proved through folder handles from both ends.
+    std::fs::create_dir(s.dir.join("one")).unwrap();
+    s.ok(&work, &["worktree", "add", "-q", "-b", "side", "../one/side"]);
+    let linked = s.dir.join("one/side").to_string_lossy().into_owned();
+    set_upstream(&linked, "side", "origin").unwrap();
+    let after = config();
+    assert_eq!(after.strip_prefix(before.as_str()), Some("[branch \"side\"]\n\tremote = origin\n\tmerge = refs/heads/side\n"), "{after}");
+    std::fs::write(work.join(".git/config"), &before).unwrap();
+    // Another repository with a worktree of the same name. Once this worktree's git dir is open,
+    // its path is flipped to a link to the other repository's: `commondir` then leads there, and
+    // the proof through handles refuses it, writing nothing in either.
+    s.ok(&s.dir, &["init", "-q", "other"]);
+    let other = s.dir.join("other");
+    s.ok(&other, &["commit", "-q", "--allow-empty", "-m", "Other"]);
+    s.ok(&other, &["remote", "add", "origin", "https://example.invalid/other.git"]);
+    std::fs::create_dir(s.dir.join("two")).unwrap();
+    s.ok(&other, &["worktree", "add", "-q", "-b", "side", "../two/side"]);
+    let other_config = std::fs::read(other.join(".git/config")).unwrap();
+    let ours = work.join(".git/worktrees/side");
+    let flip = {
+        let (ours, theirs) = (ours.clone(), other.join(".git/worktrees/side"));
+        move |step: &str| {
+            if step == "opened" && !ours.with_extension("real").exists() {
+                std::fs::rename(&ours, ours.with_extension("real")).unwrap();
+                std::os::unix::fs::symlink(&theirs, &ours).unwrap();
+            }
+        }
+    };
+    BETWEEN.with(|b| *b.borrow_mut() = Some(Box::new(flip)));
+    assert!(set_upstream(&linked, "side", "origin").is_err());
+    BETWEEN.with(|b| *b.borrow_mut() = None);
+    std::fs::remove_file(&ours).unwrap();
+    std::fs::rename(ours.with_extension("real"), &ours).unwrap();
+    assert_eq!(std::fs::read(other.join(".git/config")).unwrap(), other_config);
+    assert!(std::fs::symlink_metadata(other.join(".git/config.lock")).is_err());
     assert_eq!(config(), before);
     // The config keeps its permissions, but never a setuid or setgid bit.
     use std::os::unix::fs::PermissionsExt;
