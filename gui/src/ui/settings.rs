@@ -335,7 +335,7 @@ impl Shell {
     pub(super) fn update_link(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let s = self.update_status.filter(|s| s.offered || s.ready)?;
         // A row like the pages above it, with its state in their figure column.
-        Some(crate::controls::placed(
+        Some(crate::controls::probe(
             action("update-available")
                 .mx(px(theme::SPACE_8))
                 .mt(px(theme::SPACE_2))
@@ -361,7 +361,7 @@ impl Shell {
                 )
                 .child(super::rail_slot())
                 .on_click(cx.listener(move |this, _, window, cx| this.update_now(s.ready, window, cx))),
-            "rail update",
+            || "rail update",
         ))
     }
 
