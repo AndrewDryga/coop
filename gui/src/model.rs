@@ -1813,6 +1813,33 @@ pub fn parse_diff(text: &str, max_rows: usize) -> Diff {
     parse_patch(text, Some(max_rows), false)
 }
 
+/// A hunk header in words: "Lines 38–64" for the lines it covers in the changed file (the old
+/// file's for a hunk that only removes), and the function Git named after it. `None` when the
+/// text is not a hunk header.
+pub fn hunk_label(text: &str) -> Option<(String, String)> {
+    let rest = text.strip_prefix("@@ ")?;
+    let (ranges, after) = rest.split_once(" @@")?;
+    let range = |side: &str| -> Option<(u32, u32)> {
+        let (start, count) = side.split_once(',').unwrap_or((side, "1"));
+        Some((start.parse().ok()?, count.parse().ok()?))
+    };
+    let (mut old, mut new) = (None, None);
+    for side in ranges.split_whitespace() {
+        match side.split_at(1) {
+            ("-", r) => old = Some(range(r)?),
+            ("+", r) => new = Some(range(r)?),
+            _ => return None,
+        }
+    }
+    let (start, count) = new.filter(|n| n.1 > 0).or(old)?;
+    let lines = match count {
+        0 => format!("After line {start}"),
+        1 => format!("Line {start}"),
+        n => format!("Lines {start}–{}", start + n - 1),
+    };
+    Some((lines, after.trim().to_string()))
+}
+
 /// A generated file can exhaust its own preview, never the next file's.
 pub fn parse_review_diff(text: &str) -> Diff {
     parse_patch(text, None, false)
@@ -4877,6 +4904,23 @@ fn worktrees_share_shipping_totals_but_abbreviations_are_project_local() {
 #[cfg(test)]
 mod op_tests {
     use super::*;
+
+    #[test]
+    fn a_hunk_header_reads_as_the_lines_it_covers() {
+        let label = |t| hunk_label(t).map(|(a, b)| (a, b));
+        assert_eq!(
+            label("@@ -38,14 +38,27 @@ func (d *Deliverer) Deliver() error {"),
+            Some(("Lines 38–64".into(), "func (d *Deliverer) Deliver() error {".into()))
+        );
+        assert_eq!(label("@@ -27 +27 @@"), Some(("Line 27".into(), String::new())));
+        // A hunk that only removes names the old file's lines.
+        assert_eq!(label("@@ -5,3 +4,0 @@"), Some(("Lines 5–7".into(), String::new())));
+        assert_eq!(label("@@ -0,0 +1,2 @@"), Some(("Lines 1–2".into(), String::new())));
+        assert_eq!(label("@@ -3,0 +4,0 @@"), Some(("After line 3".into(), String::new())));
+        for raw in ["@@ nonsense @@", "diff --git a/x b/x", "@@ -x +1 @@", "@@ -1 +1"] {
+            assert_eq!(label(raw), None, "{raw}");
+        }
+    }
 
     #[test]
     fn the_checks_task_stands_on_its_own_and_names_the_near_miss() {

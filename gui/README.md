@@ -787,6 +787,11 @@ names the changed files; **Merge again** stays off until none are left.
 
 ## Comments for an agent
 
+Each hunk starts with a row that names the lines it covers, such as **Lines 38–64**, and the
+function Git found for it; Git's own `@@` header is on hover. Fork and commit diffs, Uncommitted
+changes, Discarded changes and setup's previews draw it the same way, and comments and the comment
+field look and sit the same under the code on every diff.
+
 Click a line in a fork or commit diff to comment on it. A comment stays under its line,
 and nothing is sent until you press the button above the diff. All the comments on one commit or
 one fork go together.
@@ -1047,7 +1052,9 @@ and checks coop then has nothing left to write. Give it a scratch folder and thr
 `--land commit:<project>/<text>` opens the project's newest commit whose subject holds the text.
 `--comment <row>:<text>` puts a comment on a row of the open diff, and `--compose <row>` opens
 the comment field on one. `signing=off` or `signing=key` in `COOP_GUI_TASKS` stages a person whose
-Git does not sign commits, without or with a signing key. `no-checks` stages a project that names no checks
+Git does not sign commits, without or with a signing key. `checkout=<project>` opens that project's
+Uncommitted changes over the open fork; after `merge-dirty=<project>/<fork>` it holds the simulated
+files that stopped the merge. `no-checks` stages a project that names no checks
 on the open fork's Checks tab, where **Ask the agent to set up checks** files a task for it.
 In `COOP_GUI_TASKS`, `queue=|<text>|<text>` sends each text in the open task while its agent
 works (after `thread=working`; an empty one sends what is typed), `queue-stop` presses Stop and

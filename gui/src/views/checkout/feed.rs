@@ -694,6 +694,18 @@ fn line(shell: &mut Shell, row: usize, first: usize, positions: &review::FilePos
     let line = review::CheckoutLine { staged, can_comment, tools: controls };
     let marked = r.comments.marked(i, &r.snapshot.files[i].path, preview, n);
     let content = review::diff_row(n, &preview.diff.rows, marked, false, shell.wrap_diff, None, Some(line));
+    // The hunk's header rows were taken out of the rows, which selection and comments count by;
+    // the header is drawn above the hunk's first row instead.
+    let content = match preview.hunks.iter().find(|h| h.start == n) {
+        Some(h) => div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .child(review::hunk_row(review::row_frame(("checkout-hunk", n), shell.wrap_diff), &h.range, shell.wrap_diff))
+            .child(content)
+            .into_any_element(),
+        None => content,
+    };
     comments::line(r, i, n, preview, can_comment, content, cx)
 }
 

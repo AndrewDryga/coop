@@ -117,7 +117,7 @@ fn message(notes: &[Note], summary: &str) -> String {
 
 impl Comments {
     pub fn new(cx: &mut Context<Shell>) -> Self {
-        let input = cx.new(|cx| TextInput::new("Comment on these lines…", cx).area().sends());
+        let input = cx.new(|cx| TextInput::new("What should the agent change here?", cx).area().sends());
         cx.observe(&input, |_, _, cx| cx.notify()).detach();
         cx.subscribe(&input, |shell: &mut Shell, _, _: &Submitted, cx| {
             if let Some(r) = &mut shell.checkout {
@@ -343,48 +343,20 @@ fn card(r: &Review, ix: usize, note: &Note, cx: &mut Context<Shell>) -> Div {
     let available = !r.comments.composing();
     let current = r.feed.comment_cursor() == Some(ix);
     let location = note.quote.location.strip_prefix(&note.quote.path).unwrap_or_default().trim_start_matches(" · ");
-    div().w_full().px(px(14.)).py(px(8.)).child(
-        div()
-            .w_full()
-            .rounded(px(8.))
-            .border_1()
-            .border_color(if current { theme::alpha(theme::amber(), 0.65) } else { theme::rule() })
-            .bg(theme::surface())
-            .px(px(12.))
-            .pt(px(6.))
-            .pb(px(10.))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(7.))
-                    .text_size(px(12.))
-                    .text_color(theme::muted())
-                    .child(icon("comment", 14., theme::amber()))
-                    .child(div().text_color(theme::text()).font_weight(FontWeight::SEMIBOLD).child("You"))
-                    .child(div().flex_1().min_w_0().clipped(location.to_owned()))
-                    .when(available, |d| {
-                        d.child(
-                            icon_button(("edit-note", ix), "pencil", "Edit comment")
-                                .size(px(24.))
-                                .on_click(cx.listener(move |this, _, window, cx| edit(this, ix, window, cx))),
-                        )
-                        .child(
-                            icon_button(("remove-note", ix), "x", "Remove comment")
-                                .size(px(24.))
-                                .on_click(cx.listener(move |this, _, _, cx| remove(this, ix, cx))),
-                        )
-                    }),
-            )
+    let actions = review::comment_actions().when(available, |d| {
+        d.child(
+            review::comment_link(("edit-note", ix), "Edit", theme::cyan())
+                .on_click(cx.listener(move |this, _, window, cx| edit(this, ix, window, cx))),
+        )
+        .child(review::comment_link(("remove-note", ix), "Remove", theme::muted()).on_click(cx.listener(move |this, _, _, cx| remove(this, ix, cx))))
+    });
+    let parts = vec![status("Not sent yet", theme::amber()).into_any_element(), review::comment_fact(location.to_owned()).into_any_element()];
+    review::comment_band(
+        review::comment_card(theme::alpha(theme::amber(), if current { 0.8 } else { 0.4 }))
+            .child(review::comment_header("comment", theme::amber(), parts, actions))
             .child(
                 action_if(("checkout-comment", ix), available)
-                    .w_full()
-                    .pl(px(21.))
-                    .pt(px(3.))
-                    .text_size(px(13.))
-                    .line_height(px(20.))
-                    .text_color(theme::text())
-                    .child(note.text.clone())
+                    .child(review::comment_text(note.text.clone(), false))
                     .when(available, |d| d.on_click(cx.listener(move |this, _, window, cx| edit(this, ix, window, cx)))),
             ),
     )
@@ -394,75 +366,68 @@ fn editor(r: &Review, q: &Quote, cx: &mut Context<Shell>) -> Div {
     let c = &r.comments;
     let empty = c.input.read(cx).content.trim().is_empty();
     let label = if c.editing.is_some() { "Save comment" } else { "Add comment" };
-    div().flex_none().w_full().px(px(16.)).py(px(10.)).bg(theme::white(0.025)).child(
-        div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .gap(px(8.))
-            .child(
+    let earlier = q.target(r).is_none();
+    let above = div()
+        .flex()
+        .flex_col()
+        .gap(px(8.))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(icon("comment", 14., theme::amber()))
+                .child(review::comment_fact(q.location.clone()))
+                .when(earlier, |d| d.child(div().text_size(px(11.5)).text_color(theme::amber()).child("Earlier diff"))),
+        )
+        .when(earlier, |d| {
+            d.child(
                 div()
-                    .flex()
-                    .items_center()
-                    .gap(px(7.))
+                    .id("quoted-code")
+                    .max_h(px(90.))
+                    .overflow_y_scroll()
                     .text_size(px(12.))
-                    .text_color(theme::muted())
-                    .child(icon("comment", 14., theme::amber()))
-                    .child(div().flex_1().min_w_0().clipped(q.location.clone()))
-                    .when(q.target(r).is_none(), |d| d.child(div().text_color(theme::amber()).child("Earlier diff"))),
+                    .font_family(MONO)
+                    .child(q.code.trim_end().to_owned()),
             )
-            .when(q.target(r).is_none(), |d| {
-                d.child(
-                    div()
-                        .id("quoted-code")
-                        .max_h(px(90.))
-                        .overflow_y_scroll()
-                        .text_size(px(12.))
-                        .font_family(MONO)
-                        .child(q.code.trim_end().to_owned()),
-                )
+        });
+    let mut buttons = Vec::new();
+    if let Some(ix) = c.editing.filter(|_| earlier) {
+        buttons.push(
+            button("remove-earlier", "Remove comment", false)
+                .text_color(theme::danger())
+                .on_click(cx.listener(move |shell, _, _, cx| {
+                    if let Some(r) = &mut shell.checkout
+                        && r.comments.editing == Some(ix)
+                    {
+                        r.comments.cancel(cx);
+                        remove(shell, ix, cx);
+                    }
+                }))
+                .into_any_element(),
+        );
+    }
+    buttons.push(
+        review::comment_cancel("checkout-comment-cancel")
+            .on_click(cx.listener(|shell, _, _, cx| {
+                if let Some(r) = &mut shell.checkout {
+                    r.comments.cancel(cx);
+                }
+            }))
+            .into_any_element(),
+    );
+    buttons.push(
+        review::comment_submit("checkout-comment-add", label, empty, "Write your comment first.")
+            .when(!empty, |d| {
+                d.tooltip(tip("Keep this comment and write another before sending.")).on_click(cx.listener(|shell, _, _, cx| {
+                    if let Some(r) = &mut shell.checkout {
+                        r.comments.save(cx);
+                    }
+                }))
             })
-            .child(c.input.clone())
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .justify_end()
-                    .gap(px(8.))
-                    .when_some(c.editing.filter(|_| q.target(r).is_none()), |d, ix| {
-                        d.child(button("remove-earlier", "Remove comment", false).text_color(theme::danger()).on_click(cx.listener(
-                            move |shell, _, _, cx| {
-                                if let Some(r) = &mut shell.checkout
-                                    && r.comments.editing == Some(ix)
-                                {
-                                    r.comments.cancel(cx);
-                                    remove(shell, ix, cx);
-                                }
-                            },
-                        )))
-                        .child(div().flex_1())
-                    })
-                    .child(button("checkout-comment-cancel", "Cancel", false).on_click(cx.listener(|shell, _, _, cx| {
-                        if let Some(r) = &mut shell.checkout {
-                            r.comments.cancel(cx);
-                        }
-                    })))
-                    .child(if empty {
-                        idle_button("checkout-comment-add", label, "Write your comment first.")
-                    } else {
-                        button("checkout-comment-add", label, true)
-                            .gap(px(6.))
-                            .child(keycap("↵", theme::on_accent()))
-                            .tooltip(tip("Keep this comment and write another before sending."))
-                            .on_click(cx.listener(|shell, _, _, cx| {
-                                if let Some(r) = &mut shell.checkout {
-                                    r.comments.save(cx);
-                                }
-                            }))
-                    }),
-            ),
-    )
+            .into_any_element(),
+    );
+    review::comment_field(Some(above), c.input.clone().into_any_element(), None, buttons)
 }
 
 // A comment may still exist after its file has been filtered out, folded,

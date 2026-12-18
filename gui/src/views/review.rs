@@ -361,6 +361,25 @@ pub(super) struct CheckoutLine {
     pub tools: Option<AnyElement>,
 }
 
+/// A hunk header as a row on every diff surface: the lines it covers and the function Git names,
+/// with Git's own header on hover. `base` is the row's frame, which sets its height.
+pub(super) fn hunk_row(base: Stateful<Div>, text: &str, wrap: bool) -> Stateful<Div> {
+    let base = base.px(px(14.)).gap(px(10.)).bg(alpha(theme::cyan(), 0.06)).text_color(theme::muted());
+    match hunk_label(text) {
+        Some((lines, function)) => base
+            .tooltip(tip(text.to_string()))
+            .child(div().flex_none().font_family(theme::SANS).text_color(theme::body()).child(lines))
+            .when(!function.is_empty(), |d| d.child(div().flex_1().min_w_0().clipped_when(!wrap, function))),
+        None => base.child(div().flex_1().min_w_0().clipped_when(!wrap, text.to_string())),
+    }
+}
+
+/// The frame of a diff row that is not code: full width, one line high, or taller when it wraps.
+pub(super) fn row_frame(id: impl Into<gpui::ElementId>, wrap: bool) -> Stateful<Div> {
+    let base = div().id(id).w_full().flex().font_family(MONO).text_size(px(12.)).overflow_hidden();
+    if wrap { base.min_h(px(ROW)).items_start().line_height(px(ROW)) } else { base.h(px(ROW)).items_center().whitespace_nowrap() }
+}
+
 /// A marked line is selected for a comment. `wrap` lets a long
 /// line take more rows, each as tall as a short line, so every character can be read.
 pub(super) fn diff_row(
@@ -392,12 +411,7 @@ pub(super) fn diff_row(
     match row.kind {
         RowKind::File => div().into_any_element(),
         // With wrap off, a line wider than the pane ends in an ellipsis and shows in full on hover.
-        RowKind::Hunk => base
-            .px(px(14.))
-            .bg(alpha(theme::cyan(), 0.06))
-            .text_color(theme::muted())
-            .child(div().flex_1().min_w_0().clipped_when(!wrap, row.text.clone()))
-            .into_any_element(),
+        RowKind::Hunk => hunk_row(base.id(("hunk", ix)), &row.text, wrap).into_any_element(),
         RowKind::Note => base
             .px(px(14.))
             .font_family(theme::SANS)
@@ -606,6 +620,92 @@ impl DiffLayout {
 /// columns of line numbers.
 const UNDER_CODE: f32 = 108.0;
 
+/// The band a comment or the comment field sits in, under the code: the same indent and width
+/// on every diff surface.
+pub(super) fn comment_band(inner: impl IntoElement) -> Div {
+    div().w_full().pl(px(UNDER_CODE)).pr(px(20.)).py(px(7.)).bg(theme::white(0.025)).child(inner)
+}
+
+/// One comment's card, its border in the color of its state. The header goes first.
+pub(super) fn comment_card(border: Hsla) -> Div {
+    div()
+        .max_w(px(760.))
+        .p(px(10.))
+        .flex()
+        .flex_col()
+        .gap(px(8.))
+        .rounded(px(8.))
+        .bg(theme::raised())
+        .border_1()
+        .border_color(border)
+        .font_family(theme::SANS)
+}
+
+/// A comment card's header: its glyph, what it is, and its actions at the right.
+pub(super) fn comment_header(glyph: &'static str, tint: Hsla, parts: Vec<AnyElement>, actions: Div) -> Div {
+    div().flex().items_center().gap(px(8.)).flex_wrap().child(icon(glyph, 14., tint)).children(parts).child(div().flex_1()).child(actions)
+}
+
+/// The quiet facts in a comment's header: the lines it is about, where it is.
+pub(super) fn comment_fact(text: impl Into<SharedString>) -> Div {
+    div().min_w_0().text_size(px(11.5)).font_features(theme::tnum()).text_color(theme::muted()).clipped(text)
+}
+
+/// The row of text links a comment card offers.
+pub(super) fn comment_actions() -> Div {
+    div().flex().flex_none().items_center().gap(px(12.)).font_family(theme::SANS).text_size(px(12.)).font_weight(FontWeight::MEDIUM)
+}
+
+pub(super) fn comment_link(id: impl Into<gpui::ElementId>, label: &'static str, color: Hsla) -> Stateful<Div> {
+    action(id).text_color(color).hover(|s| s.text_color(theme::text())).child(label)
+}
+
+/// A comment's own words.
+pub(super) fn comment_text(text: impl Into<SharedString>, closed: bool) -> Div {
+    div().text_size(px(13.)).line_height(px(20.)).text_color(if closed { theme::muted() } else { theme::text() }).clipped_when(closed, text)
+}
+
+/// The field a comment is typed in, in its band: what is above the field, the field, then the lines
+/// it is about, the key that makes a new line, and the buttons.
+pub(super) fn comment_field(above: Option<Div>, input: AnyElement, lines: Option<String>, buttons: Vec<AnyElement>) -> Div {
+    comment_band(
+        div().max_w(px(760.)).flex().flex_col().gap(px(8.)).font_family(theme::SANS).children(above).child(input).child(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(8.))
+                .when_some(lines, |d, lines| {
+                    d.child(div().flex_none().text_size(px(12.)).font_features(theme::tnum()).text_color(theme::body()).child(lines))
+                })
+                .child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .gap(px(5.))
+                        .text_size(px(11.5))
+                        .text_color(theme::white(0.36))
+                        .child(keycap("⇧", theme::muted()))
+                        .child(keycap("↵", theme::muted()))
+                        .child("new line"),
+                )
+                .child(div().flex_1())
+                .children(buttons),
+        ),
+    )
+}
+
+/// Cancel in a comment field, with the key that does the same.
+pub(super) fn comment_cancel(id: impl Into<gpui::ElementId>) -> Stateful<Div> {
+    button(id, "Cancel", false).gap(px(7.)).child(keycap("esc", theme::muted()))
+}
+
+/// The field's main button, with the key that presses it; idle while the field is empty.
+pub(super) fn comment_submit(id: &'static str, label: &'static str, empty: bool, why: &'static str) -> Stateful<Div> {
+    if empty { idle_button(id, label, why) } else { button(id, label, true).gap(px(7.)).child(keycap("↵", theme::on_accent())) }
+}
+
 /// A comment under its line, with what was said about it since: the agent's answer, the
 /// person's replies. One that was not sent can be changed or removed; a sent one can be
 /// replied to and closed.
@@ -643,13 +743,10 @@ fn note_row(shell: &Shell, ix: usize, c: &Comment, cx: &mut Context<Shell>) -> A
         ThreadState::Suggested => ("Found by the agent's review".to_string(), theme::cyan()),
         ThreadState::Resolved => ("Resolved".to_string(), theme::muted()),
     };
-    let link = |id: (&'static str, usize), label: &'static str, color: gpui::Hsla| {
-        action(id).text_color(color).hover(|s| s.text_color(theme::text())).child(label)
-    };
+    let link = |id: (&'static str, usize), label: &'static str, color: gpui::Hsla| comment_link(id, label, color);
     let replying = shell.replying == Some(ix);
     let empty = shell.comment_input.read(cx).content.trim().is_empty();
-    let actions =
-        div().flex().flex_none().items_center().gap(px(12.)).font_family(theme::SANS).text_size(px(12.)).font_weight(FontWeight::MEDIUM);
+    let actions = comment_actions();
     let actions = match state {
         ThreadState::Draft => actions
             .child(
@@ -684,14 +781,7 @@ fn note_row(shell: &Shell, ix: usize, c: &Comment, cx: &mut Context<Shell>) -> A
             ),
     };
     let actions = match filed {
-        Some((project, id, _)) if !matches!(state, ThreadState::Draft | ThreadState::Suggested) => div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(12.))
-            .font_family(theme::SANS)
-            .text_size(px(12.))
-            .font_weight(FontWeight::MEDIUM)
+        Some((project, id, _)) if !matches!(state, ThreadState::Draft | ThreadState::Suggested) => comment_actions()
             .child(
                 link(("note-task", ix), "Open the task", theme::cyan())
                     .on_click(cx.listener(move |this, _, _, cx| this.open_task(&project, &id, cx))),
@@ -700,77 +790,30 @@ fn note_row(shell: &Shell, ix: usize, c: &Comment, cx: &mut Context<Shell>) -> A
         _ => actions,
     };
     let closed = state == ThreadState::Resolved;
-    div()
-        .w_full()
-        .pl(px(UNDER_CODE))
-        .pr(px(20.))
-        .py(px(7.))
-        .bg(theme::white(0.025))
-        .child(
-            div()
-                .max_w(px(760.))
-                .p(px(10.))
-                .flex()
-                .flex_col()
-                .gap(px(8.))
-                .rounded(px(8.))
-                .bg(theme::raised())
-                .border_1()
-                .border_color(alpha(tint, if closed { 0.18 } else { 0.4 }))
-                .font_family(theme::SANS)
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .flex_wrap()
-                        .child(icon(
-                            if c.suggested {
-                                "sparkles"
-                            } else if c.noted {
-                                "bot"
-                            } else {
-                                "comment"
-                            },
-                            14.,
-                            tint,
-                        ))
-                        .when(c.id > 0, |d| {
-                            d.child(
-                                div()
-                                    .flex_none()
-                                    .font_family(MONO)
-                                    .text_size(px(12.))
-                                    .text_color(theme::muted())
-                                    .child(format!("#{}", c.id)),
-                            )
-                        })
-                        .child(
-                            status(word, tint)
-                                .id(("review-comment-state", ix))
-                                .when_some(fixed_in.filter(|sha| state == ThreadState::Fixed && sha.len() > 7), |d, sha| {
-                                    d.tooltip(tip(sha.to_string()))
-                                }),
-                        )
-                        .when(!c.above.is_empty(), |d| {
-                            d.child(
-                                div()
-                                    .text_size(px(11.5))
-                                    .font_features(theme::tnum())
-                                    .text_color(theme::muted())
-                                    .child(format!("Lines {}–{}", c.first, c.line)),
-                            )
-                        })
-                        .child(div().flex_1())
-                        .child(actions),
-                )
-                .child(
-                    div()
-                        .text_size(px(13.))
-                        .line_height(px(20.))
-                        .text_color(if closed { theme::muted() } else { theme::text() })
-                        .clipped_when(closed, c.text.clone()),
-                )
+    let glyph = if c.suggested {
+        "sparkles"
+    } else if c.noted {
+        "bot"
+    } else {
+        "comment"
+    };
+    let mut parts = Vec::new();
+    if c.id > 0 {
+        parts.push(div().flex_none().font_family(MONO).text_size(px(12.)).text_color(theme::muted()).child(format!("#{}", c.id)).into_any_element());
+    }
+    parts.push(
+        status(word, tint)
+            .id(("review-comment-state", ix))
+            .when_some(fixed_in.filter(|sha| state == ThreadState::Fixed && sha.len() > 7), |d, sha| d.tooltip(tip(sha.to_string())))
+            .into_any_element(),
+    );
+    if !c.above.is_empty() {
+        parts.push(comment_fact(format!("Lines {}–{}", c.first, c.line)).into_any_element());
+    }
+    comment_band(
+            comment_card(alpha(tint, if closed { 0.18 } else { 0.4 }))
+                .child(comment_header(glyph, tint, parts, actions))
+                .child(comment_text(c.text.clone(), closed))
                 // What was said since, oldest first. A closed thread shows only its first line.
                 .when(!closed, |d| {
                     d.children(c.replies.iter().enumerate().map(|(ri, r)| {
@@ -834,10 +877,7 @@ fn note_row(shell: &Shell, ix: usize, c: &Comment, cx: &mut Context<Shell>) -> A
                             .items_center()
                             .gap(px(8.))
                             .child(div().flex_1().text_size(px(12.)).text_color(theme::muted()).child("Goes out with your next send."))
-                            .child(
-                                button(("reply-cancel", ix), "Cancel", false)
-                                    .on_click(cx.listener(|this, _, _, cx| this.cancel_comment(cx))),
-                            )
+                            .child(comment_cancel(("reply-cancel", ix)).on_click(cx.listener(|this, _, _, cx| this.cancel_comment(cx))))
                             .child(if empty {
                                 idle_button(("reply-add", ix), "Add reply", "Type a reply first.")
                             } else {
@@ -861,70 +901,25 @@ fn field_row(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         let number = |ix: usize| rows.get(ix).and_then(|r| r.new.or(r.old));
         Some((number(from)?, number(last)?))
     });
-    div()
-        .w_full()
-        .pl(px(UNDER_CODE))
-        .pr(px(20.))
-        .py(px(8.))
-        .bg(theme::white(0.025))
-        .child(
-            div().max_w(px(760.)).flex().flex_col().gap(px(8.)).font_family(theme::SANS).child(shell.comment_input.clone()).child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .when_some(span, |d, (first, last)| {
-                        d.child(
-                            div()
-                                .flex_none()
-                                .text_size(px(12.))
-                                .font_features(theme::tnum())
-                                .text_color(theme::body())
-                                .child(format!("Lines {first}–{last}")),
-                        )
-                    })
-                    .child(
-                        div()
-                            .flex()
-                            .flex_none()
-                            .items_center()
-                            .gap(px(5.))
-                            .text_size(px(11.5))
-                            .text_color(theme::white(0.36))
-                            .child(keycap("⇧", theme::muted()))
-                            .child(keycap("↵", theme::muted()))
-                            .child("new line"),
-                    )
-                    .child(div().flex_1())
-                    .child(
-                        button("comment-cancel", "Cancel", false)
-                            .gap(px(7.))
-                            .child(keycap("esc", theme::muted()))
-                            .on_click(cx.listener(|this, _, _, cx| this.cancel_comment(cx))),
-                    )
-                    // On a fork: a question to its agent about these lines, which changes nothing.
-                    .when(matches!(shell.landing, Some(Landing::Fork { .. })), |d| {
-                        d.child(if empty {
-                            idle_button("comment-ask", "Ask", "Type a question first.")
-                        } else {
-                            button("comment-ask", "Ask", false)
-                                .tooltip(tip(
-                                    "Asks the fork's agent about these lines now. It changes nothing, and its answer appears here.",
-                                ))
-                                .on_click(cx.listener(|this, _, _, cx| this.ask_comment(cx)))
-                        })
-                    })
-                    .child(if empty {
-                        idle_button("comment-add", "Add comment", "Type a comment first.")
-                    } else {
-                        button("comment-add", "Add comment", true)
-                            .gap(px(7.))
-                            .child(keycap("↵", theme::on_accent()))
-                            .on_click(cx.listener(|this, _, _, cx| this.add_comment(cx)))
-                    }),
-            ),
-        )
-        .into_any_element()
+    let mut buttons = vec![comment_cancel("comment-cancel").on_click(cx.listener(|this, _, _, cx| this.cancel_comment(cx))).into_any_element()];
+    // On a fork: a question to its agent about these lines, which changes nothing.
+    if matches!(shell.landing, Some(Landing::Fork { .. })) {
+        buttons.push(if empty {
+            idle_button("comment-ask", "Ask", "Type a question first.").into_any_element()
+        } else {
+            button("comment-ask", "Ask", false)
+                .tooltip(tip("Asks the fork's agent about these lines now. It changes nothing, and its answer appears here."))
+                .on_click(cx.listener(|this, _, _, cx| this.ask_comment(cx)))
+                .into_any_element()
+        });
+    }
+    buttons.push(
+        comment_submit("comment-add", "Add comment", empty, "Type a comment first.")
+            .when(!empty, |d| d.on_click(cx.listener(|this, _, _, cx| this.add_comment(cx))))
+            .into_any_element(),
+    );
+    let lines = span.map(|(first, last)| format!("Lines {first}–{last}"));
+    comment_field(None, shell.comment_input.clone().into_any_element(), lines, buttons).into_any_element()
 }
 
 // GPUI otherwise counts unmeasured rows as zero pixels. Include each file's

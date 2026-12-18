@@ -1393,6 +1393,9 @@ fn main() {
                             }
                             // "merge-dirty=<project>/<fork>:<exit>": a merge of that fork that coop
                             // refused, with that exit code, because the checkout has uncommitted changes.
+                            // "checkout=<project>": Uncommitted changes for that project, over the open
+                            // fork's page (after merge-dirty, the simulated files that stopped its merge).
+                            ("checkout", project) => shell.open_checkout(project, cx),
                             ("merge-dirty", at) => {
                                 let (at, exit) = at.split_once(':').unwrap_or((at, "3"));
                                 let (project, fork) = at.split_once('/').unwrap_or((at, ""));
