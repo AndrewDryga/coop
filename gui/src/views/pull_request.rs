@@ -1065,7 +1065,8 @@ pub fn render(shell: &Shell, w: &World, form: &Form, source: &Source, held: Opti
         .border_t_1()
         .border_color(theme::rule())
         .child(div().flex_1().min_w_0().text_color(theme::muted()).text_size(px(theme::TEXT_SM)).child(if let Some(reason) = stale {
-            status(reason, theme::warning())
+            // Reload preview stands beside it, as the footer's button.
+            notice(Tone::Warn, "The preview is out of date", reason)
         } else if let Some(reason) = branch {
             div().text_color(theme::body()).child(reason)
         } else if form.existing.is_some() || source.tracked.is_some() {
@@ -1205,7 +1206,14 @@ fn compose(
     body = body
         .child(super::tasks::compose_card(form.summary.clone(), Some(tools), div(), 8.).flex_none())
         .when_some(form.draft_error.as_ref().filter(|_| can_generate), |d, e| {
-            d.child(notice(Tone::Warn, "Couldn’t draft a summary", e.clone()))
+            // Try again starts the same draft the wand in the field starts.
+            let again = match (held, Purpose::Summary.target(shell, w)) {
+                (Some(why), _) => idle_button("retry-draft", "Try again", why),
+                (None, None) => idle_button("retry-draft", "Try again", "Choose a signed-in provider first."),
+                (None, Some(target)) => button("retry-draft", "Try again", false)
+                    .on_click(cx.listener(move |this, _, _, cx| this.draft_pr_summary(target.clone(), cx))),
+            };
+            d.child(notice(Tone::Warn, "Couldn’t draft a summary", e.clone()).items_center().child(again))
         });
     let gallery = &draft.gallery;
     if gallery.count > 0 {

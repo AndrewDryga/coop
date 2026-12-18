@@ -742,7 +742,8 @@ Write a summary or click the wand to draft one from task titles, completed
 steps and commit subjects. The picker beside the wand starts with your
 commit message model. Choosing a different model here saves it for PR
 summaries only. While the summary is drafted, the field says **Writing a summary…**.
-You can stop generation or edit the draft before sharing it.
+You can stop generation or edit the draft before sharing it. When a draft fails,
+its notice offers **Try again**, which starts the same draft as the wand.
 
 An open PR with new commits lists them under **Commits to push**, and its button
 says **Pushing…** while they go. A merged PR says where it merged. A PR that cannot be
@@ -763,7 +764,8 @@ as long as the PR contains the same commits and diff you reviewed.
 If the PR would include other local commits, **Review branch** shows
 what you haven't pushed.
 
-If the fork, tasks or destination change, click **Reload preview**.
+If the fork, tasks or destination change, a notice says the preview is out of date;
+click **Reload preview** beside it.
 Coop keeps your edited title, manually edited summary and screenshot choice.
 Generate a fresh summary if you used the draft without editing it.
 Review the preview before you click **Create pull request**.
