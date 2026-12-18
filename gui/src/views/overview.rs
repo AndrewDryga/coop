@@ -716,7 +716,6 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
     // What stalled, failed or sat idle comes first, so it is never past the fifth row.
     let mut runs: Vec<(&Run, Option<String>)> = runs.iter().map(|r| (*r, run_trouble(w, r))).collect();
     runs.sort_by_key(|(_, trouble)| trouble.is_none());
-    let calm = !runs.is_empty() && runs[0].1.is_none();
     let projects: Vec<&Project> = w.projects.iter().filter(|p| scope.has_project(&p.name)).collect();
     let running = panel()
         .flex_1()
@@ -724,7 +723,6 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
         .flex()
         .flex_col()
         .child(panel_head("Running", page_link("all-running", all_of(runs.len(), "Boxes"), Page::Boxes, cx)))
-        .when(calm, |d| d.child(div().flex_none().px(px(theme::SPACE_16)).pb(px(theme::SPACE_8)).child(status("All running normally", theme::success()))))
         .children(if runs.is_empty() {
             vec![
                 empty_state("play", "Nothing is running", "Start a task and an agent works on it in a box.")

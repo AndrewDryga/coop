@@ -159,7 +159,7 @@ A count of zero is left out, and with nothing to count there is no panel. **Dism
 until the next long absence. A live window keeps only the time of its last input, at most once a
 minute and when it goes behind, in `~/.local/state/coop-gui/last-active.txt`; it reads nothing new and asks no model or outside service. The Running panel lists first the
 runs that failed, whose task is blocked, or whose task has not changed for two hours, each with
-the reason; with none it says **All running normally**. The Tasks timeline shows
+the reason, then the rest. The Tasks timeline shows
 when the queue empties. Every count
 of what needs the person, on Overview, Needs you and the sidebar, counts the rows Needs you lists:
 two questions on one task are one row. The Network panel

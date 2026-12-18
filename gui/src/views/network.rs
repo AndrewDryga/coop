@@ -1248,11 +1248,8 @@ pub fn header_action(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
                         (p.name.clone(), if p.worktree_of.is_empty() { "Project" } else { "Worktree" }, p.network_ask().map(|(a, _)| a))
                     }
                 };
-                let label = match &ask {
-                    Some(a) if a.refused => status("Needs changes", theme::danger()),
-                    Some(_) => status("Needs approval", theme::attention()),
-                    None => div().flex_none().text_size(px(theme::TEXT_SM)).text_color(theme::muted()).child("No pending approval"),
-                };
+                // A project with nothing waiting has no label.
+                let label = ask.as_ref().map(|a| if a.refused { status("Needs changes", theme::danger()) } else { status("Needs approval", theme::attention()) });
                 let detail =
                     ask.filter(|a| !a.reason.is_empty()).map_or_else(|| format!("{kind} settings"), |a| format!("{kind} · {}", a.reason));
                 crate::controls::probe(action(("pending-project", i)), || format!("pending project {name}"))
@@ -1280,7 +1277,7 @@ pub fn header_action(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
                                     .text_color(theme::text())
                                     .clipped(name),
                             )
-                            .child(label),
+                            .children(label),
                     )
                     .child(div().text_size(px(theme::TEXT_SM)).text_color(theme::muted()).clipped(detail))
                     .on_click(cx.listener(open(p, fork)))
@@ -1493,7 +1490,7 @@ fn review_frame(
     close: gpui::Stateful<Div>,
     headline: String,
     body: impl IntoElement,
-    foot: Div,
+    foot: Option<Div>,
 ) -> Div {
     div()
         .w(px(PANEL_WIDTH))
@@ -1519,7 +1516,7 @@ fn review_frame(
             close,
         ))
         .child(body)
-        .child(foot)
+        .children(foot)
 }
 
 fn change_count(sign: &str, n: usize, color: gpui::Hsla) -> Option<Div> {
@@ -1695,6 +1692,8 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
             .child(icon(mark, theme::ICON_MD, color))
             .child(said(line.trim_start_matches(['✓', '⚠']).trim().to_string(), color))
     }));
+    // A settled review with nothing saved earlier has nothing to say below the settings: no foot.
+    let quiet = preview.is_none() && review.question.is_none() && review.done.is_none() && review.settled && review.earlier.is_empty();
     let foot = match (preview, &review.question, review.done) {
         (Some(_), _, _) if let Some(working) = review.working => {
             foot.child(div().flex().justify_end().child(ButtonSize::LARGE.busy("save-settings", working)))
@@ -1730,14 +1729,7 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
                     }),
             )
         }
-        (_, None, None) if review.settled => foot.child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(theme::SPACE_8))
-                .child(icon("check", theme::ICON_MD, theme::success()))
-                .child(said("No permissions need approval.".into(), theme::body())),
-        ),
+        (_, None, None) if review.settled => foot,
         // No rule coop can add: the person edits the project's file, or turns the services off.
         (_, None, None) if !review.by_hand.is_empty() => {
             let project = name.clone();
@@ -1861,7 +1853,7 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
 
     let worktree = main_of(w, &name).map(|m| div().min_w_0().text_size(px(theme::TEXT_BASE)).text_color(theme::muted()).clipped(format!("worktree of {}", m.name)));
     let close = icon_button("close-approval", "x", "Closes the panel. The request keeps waiting.").on_click(cx.listener(|this, _, _, cx| this.close_approval(cx)));
-    Some(review_frame((label, color), name, worktree, close, headline, body, foot))
+    Some(review_frame((label, color), name, worktree, close, headline, body, (!quiet).then_some(foot)))
 }
 
 /// Whether Start services has a review to show beside the Boxes page: once coop has said what the
@@ -2010,7 +2002,7 @@ pub fn services_panel(shell: &Shell, cx: &mut Context<Shell>) -> Option<Div> {
         (None, true) => format!("Start {name}'s dev server"),
         (None, false) => format!("Start {name}'s services"),
     };
-    Some(review_frame((label, color), name.clone(), None, close, headline, body, foot))
+    Some(review_frame((label, color), name.clone(), None, close, headline, body, Some(foot)))
 }
 
 /// Why a box was refused a host, beside the page, and the rule to add to allow it. Adding the
