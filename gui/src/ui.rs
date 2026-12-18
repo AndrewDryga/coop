@@ -14053,7 +14053,7 @@ pub fn notice(tone: Tone, title: impl Into<SharedString>, detail: impl Into<Shar
         )
 }
 
-struct Tip(SharedString);
+struct Tip(SharedString, Option<&'static str>);
 
 /// How wide a tooltip can be.
 const TIP: f32 = 340.;
@@ -14093,14 +14093,23 @@ impl Render for Tip {
         let frame = tip_frame().when(wide, |d| d.w(px(TIP)));
         #[cfg(all(test, feature = "shots", debug_assertions))]
         let frame = frame.debug_selector(|| format!("tip-{}", self.0));
-        frame.child(self.0.clone()).map(pointer_gap)
+        frame
+            .child(self.0.clone())
+            .when_some(self.1, |d, command| {
+                d.flex().flex_col().gap(px(2.)).child(div().font_family(MONO).text_size(px(11.5)).text_color(theme::muted()).child(command))
+            })
+            .map(pointer_gap)
     }
 }
 
 /// What to pass to `.tooltip(..)` for a line of plain text.
 pub fn tip(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
     let text: SharedString = text.into();
-    move |_, cx| cx.new(|_| Tip(text.clone())).into()
+    move |_, cx| cx.new(|_| Tip(text.clone(), None)).into()
+}
+
+pub fn command_tip(label: &'static str, command: &'static str) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    move |_, cx| cx.new(|_| Tip(label.into(), Some(command))).into()
 }
 
 /// Whether `text` at a tooltip's size, in `weight`, is wider than `room`. GPUI lays a tooltip out at

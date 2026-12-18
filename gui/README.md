@@ -432,6 +432,11 @@ The Review page follows work from a fork to the remote:
    the checks, signs the commits if you sign commits, moves your branch forward and deletes the
    fork. `--yes` answers both of coop's questions, which is why the window asks its own.
 4. **Not pushed.** Select the branch to see commits its upstream lacks.
+   To take back the latest local commit, hover over its row in either list
+   and click the **Uncommit** arrow in place of the timestamp. This moves
+   the branch back one commit, like `git reset --soft HEAD^`. Your files
+   and Git staging area stay intact. Repeat to take back another commit.
+   Merge commits and commits without a local parent need manual handling.
    **Sign** signs locally. Choose **Sign and push** from its menu to do both
    in one step. Once all commits are signed, the button changes to **Push**
    and its menu shows **Sign** disabled.

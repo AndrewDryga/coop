@@ -322,8 +322,10 @@ impl Shell {
                 if this
                     .update(cx, |shell, cx| {
                         let slot = if parent { &mut shell.parent_watch } else { &mut shell.checkout_watch };
+                        // Keep header counts live across Uncommit. Only an open
+                        // diff needs to wait for a writer to reconcile its picks.
                         if let Some(watch) = slot
-                            && (parent || (!shell.checkout_writing && watch.open == shell.checkout.is_some()))
+                            && (parent || (watch.open == shell.checkout.is_some() && (!open || !shell.checkout_writing)))
                         {
                             if open
                                 && !watch.history_loaded

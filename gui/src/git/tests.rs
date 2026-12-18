@@ -870,6 +870,89 @@ fn checkout_fork_changes_leave_the_dirty_project_untouched() {
     assert_eq!(checkout::list(root).unwrap().len(), 2);
 }
 
+fn unpushed_repo(s: &Scratch) -> PathBuf {
+    let repo = s.dir.join("work");
+    s.ok(&s.dir, &["init", "-q", "work"]);
+    s.ok(&repo, &["remote", "add", "origin", "https://example.invalid/project"]);
+    for text in ["base", "first", "second"] {
+        std::fs::write(repo.join("file"), text).unwrap();
+        s.ok(&repo, &["add", "file"]);
+        s.ok(&repo, &["commit", "-qm", text]);
+        if text == "base" {
+            s.ok(&repo, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+            s.ok(&repo, &["branch", "--set-upstream-to=origin/main"]);
+        }
+    }
+    repo
+}
+
+#[test]
+fn uncommit_preserves_index_worktree_and_previous_tip() {
+    let s = Scratch::new("uncommit");
+    let repo = unpushed_repo(&s);
+    let dir = repo.to_str().unwrap();
+    std::fs::write(repo.join("other"), "staged").unwrap();
+    s.ok(&repo, &["add", "other"]);
+    std::fs::write(repo.join("other"), "unstaged").unwrap();
+    std::fs::write(repo.join("new"), "untracked").unwrap();
+    std::fs::write(repo.join("file"), "more edits").unwrap();
+    let index = || std::fs::read(repo.join(".git/index")).unwrap();
+    let before = index();
+    s.plant(&repo);
+    for subject in ["first", "base"] {
+        let tip = s.ok(&repo, &["rev-parse", "HEAD"]);
+        checkout::uncommit_tip(dir, "main", "origin/main", &tip).unwrap();
+        assert_eq!(s.ok(&repo, &["rev-parse", "ORIG_HEAD"]), tip);
+        assert_eq!(s.ok(&repo, &["log", "-1", "--format=%s"]), subject);
+        assert_eq!(index(), before);
+        assert_eq!(s.ok(&repo, &["show", ":file"]), "second");
+        assert_eq!(std::fs::read_to_string(repo.join("file")).unwrap(), "more edits");
+        assert_eq!(std::fs::read_to_string(repo.join("other")).unwrap(), "unstaged");
+        assert_eq!(std::fs::read_to_string(repo.join("new")).unwrap(), "untracked");
+        assert!(s.take().is_empty());
+    }
+}
+
+#[test]
+fn uncommit_refuses_stale_busy_or_published_tips() {
+    let s = Scratch::new("uncommit-stale");
+    let repo = unpushed_repo(&s);
+    let dir = repo.to_str().unwrap();
+    let tip = s.ok(&repo, &["rev-parse", "HEAD"]);
+    let undo = || checkout::uncommit_tip(dir, "main", "origin/main", &tip);
+    assert!(checkout::uncommit_tip(dir, "other", "origin/main", &tip).is_err());
+    assert!(checkout::uncommit_tip(dir, "main", "origin/other", &tip).is_err());
+    assert!(checkout::uncommit_tip(dir, "main", "origin/main", &s.ok(&repo, &["rev-parse", "HEAD^"])).is_err());
+    let backup = repo.join(".git/ORIG_HEAD");
+    std::fs::write(&backup, "previous").unwrap();
+    for name in ["MERGE_HEAD", "index.lock", "ORIG_HEAD.lock", "refs/remotes/origin/main.lock"] {
+        let file = repo.join(".git").join(name);
+        std::fs::write(&file, &tip).unwrap();
+        assert!(undo().is_err());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), tip);
+        assert_eq!(std::fs::read_to_string(&backup).unwrap(), "previous");
+        assert_eq!(s.ok(&repo, &["rev-parse", "HEAD"]), tip);
+        std::fs::remove_file(file).unwrap();
+    }
+    s.ok(&repo, &["update-ref", "refs/remotes/origin/main", &tip]);
+    assert!(undo().unwrap_err().to_string().contains("already on the upstream"));
+    assert_eq!(s.ok(&repo, &["rev-parse", "HEAD"]), tip);
+    assert!(!repo.join(".git/index.lock").exists());
+    assert!(!repo.join(".git/ORIG_HEAD.lock").exists());
+}
+
+#[test]
+fn uncommit_never_silently_drops_a_side_of_a_merge() {
+    let s = Scratch::new("uncommit-merge");
+    let repo = unpushed_repo(&s);
+    let side = s.ok(&repo, &["commit-tree", "HEAD^{tree}", "-p", "HEAD^", "-m", "side"]);
+    let merge = s.ok(&repo, &["commit-tree", "HEAD^{tree}", "-p", "HEAD", "-p", &side, "-m", "merge"]);
+    s.ok(&repo, &["update-ref", "HEAD", &merge]);
+    let err = checkout::uncommit_tip(repo.to_str().unwrap(), "main", "origin/main", &merge).unwrap_err();
+    assert!(err.to_string().contains("merge"));
+    assert_eq!(s.ok(&repo, &["rev-parse", "HEAD"]), merge);
+}
+
 #[test]
 fn local_changes_are_literal_selected_and_checked_again_before_writing() {
     let s = Scratch::new("local-changes");

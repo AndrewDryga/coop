@@ -3849,6 +3849,33 @@ pub fn reread(path: &str) {
     }
 }
 
+// Status and history refresh independently. Removing only the ahead row
+// would briefly make the old tip appear under Shipped.
+fn remove_tip(p: &mut ProjectPart, branch: &str, tip: &str, parent: &str) {
+    if p.log_head == tip {
+        p.log_head = parent.to_owned();
+        p.log.retain(|c| c.sha != tip);
+    }
+    if let Some(b) = &mut p.project.branch
+        && b.name == branch
+    {
+        p.commits.retain(|c| c.sha != tip);
+        if b.ahead.first().is_some_and(|c| c.sha == tip) {
+            b.ahead.remove(0);
+            p.unsigned = b.unsigned() != 0;
+        }
+    }
+}
+
+pub fn uncommitted(path: &str, branch: &str, tip: &str, parent: &str) {
+    let Some(live) = LIVE.get() else { return };
+    live.update(|parts| {
+        if let Some(p) = parts.projects.iter_mut().find(|p| p.project.path == path) {
+            remove_tip(p, branch, tip, parent);
+        }
+    });
+}
+
 /// A push of these projects just succeeded: their branches have nothing left to push. The
 /// list says so at once, and each project is read again to confirm it.
 pub fn pushed(names: &[String]) {
@@ -7038,12 +7065,20 @@ mod tests {
         eprintln!("publish with 20 projects: {built:?} building, {again:?} after");
         assert!(w.shipped.is_empty() && w.needs.len() == 1);
         assert_eq!(parts.projects[0].project.tasks.as_ptr(), list);
-        // A change to a project's commits builds it all again, as `Live::update` does.
-        parts.projects[0].commits.pop();
-        parts.projects[0].log.pop();
+        // Uncommit must update both lists in one publish. Otherwise the
+        // commit drops out of Not pushed and reappears under Shipped.
+        let p = &mut parts.projects[0];
+        let (tip, parent) = (p.log[0].sha.clone(), p.log[1].sha.clone());
+        p.log_head = tip.clone();
+        let ahead = Ahead { sha: tip.clone(), subject: "local".into(), at: now, signed: false };
+        p.project.branch = Some(Branch { name: "main".into(), upstream: "origin/main".into(), ahead: vec![ahead] });
+        remove_tip(p, "main", &tip, &parent);
+        assert_eq!(p.log_head, parent);
+        assert!(p.project.branch.as_ref().unwrap().ahead.is_empty());
         parts.built = None;
         publish(&mut parts, &mut w);
         assert_eq!((w.shipped.len(), w.history.len()), (7999, 1199));
+        assert!(!w.history.iter().chain(&w.shipped).any(|c| c.project == "p0" && c.sha == tip));
         // So does the time a waiting task may start.
         w.shipped.clear();
         parts.built.as_mut().unwrap().until = Some(now);

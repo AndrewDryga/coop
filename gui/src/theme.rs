@@ -153,6 +153,7 @@ fn icon_svg(name: &str) -> Option<&'static str> {
             r#"<path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/>"#
         ),
         "arrow-left" => icon!(r#"<path d="M19 12H5"/> <path d="m12 19-7-7 7-7"/>"#),
+        "undo" => icon!(r#"<path d="m9 4-6 6 6 6M3 10h12a5 5 0 0 1 0 10h-3"/>"#),
         "plus" => icon!(r#"<path d="M5 12h14"/> <path d="M12 5v14"/>"#),
         "comment" => icon!(r#"<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>"#),
         "minus" => icon!(r#"<path d="M5 12h14"/>"#),

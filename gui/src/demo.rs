@@ -2162,6 +2162,15 @@ pub fn op_script(w: &World, kind: OpKind, project: &str, target: &str, projects:
     lines
 }
 
+pub fn uncommit(w: &mut World, project: &str, sha: &str) {
+    if let Some(b) = w.projects.iter_mut().find(|p| p.name == project).and_then(|p| p.branch.as_mut())
+        && b.ahead.first().is_some_and(|c| c.sha == sha)
+    {
+        b.ahead.remove(0);
+        unsigned_needs(w, SystemTime::now());
+    }
+}
+
 /// What a simulated command changes once it has finished.
 pub fn op_apply(w: &mut World, kind: OpKind, project: &str, target: &str, projects: &[String]) {
     match kind {

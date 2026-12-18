@@ -3,6 +3,7 @@
 //! shipped stays readable below.
 
 pub(crate) mod actions;
+mod uncommit;
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
@@ -3582,11 +3583,12 @@ fn commit_row(
     i: usize,
     sha: &str,
     subject: &str,
-    metadata: Option<&Ahead>,
+    metadata: Option<(&Project, &Ahead)>,
     summary: Option<actions::Target>,
     cx: &Context<Shell>,
 ) -> Stateful<Div> {
     action(("ahead", i))
+        .group("commit-row")
         .flex_none()
         .h(px(44.))
         .px(px(14.))
@@ -3595,7 +3597,7 @@ fn commit_row(
         .gap(px(12.))
         .when(i > 0, |d| d.border_t_1().border_color(theme::rule()))
         .hover(|s| s.bg(theme::white(0.03)))
-        .when_some(metadata, |d, c| {
+        .when_some(metadata, |d, (_, c)| {
             d.child(div().w(px(78.)).flex_none().child(if c.signed {
                 status("Signed", theme::success())
             } else {
@@ -3605,7 +3607,7 @@ fn commit_row(
         .child(short_id(sha, 8).flex_none().text_color(theme::muted()))
         .child(div().flex_1().min_w_0().text_color(theme::text()).clipped(subject.to_owned()))
         .when_some(summary, |d, s| d.child(actions::badge(shell, ("row-actions", i), s, true, cx)))
-        .when_some(metadata, |d, c| d.child(num(fmt_ago(c.at)).flex_none().text_size(px(12.)).text_color(theme::muted())))
+        .when_some(metadata, |d, (p, c)| d.child(uncommit::time(shell, p, c, false, cx)))
 }
 
 fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, cx: &mut Context<Shell>) -> Div {
@@ -3870,12 +3872,16 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, cx: &m
         };
         div().flex_1().min_h_0().flex().items_center().child(empty_state(icon, title, hint))
     } else {
-        commit_list(shell, "branch-commits", listed.iter().enumerate().map(|(i, c)| {
-            let summary = shell.actions.commit(project, &c.sha);
-            let (project, sha) = (project.name.clone(), c.sha.clone());
-            commit_row(shell, i, &c.sha, &c.subject, (!plain).then_some(c), summary, cx)
-                .on_click(cx.listener(move |this, _, _, cx| this.open_commit(&project, &sha, cx)))
-        }))
+        commit_list(
+            shell,
+            "branch-commits",
+            listed.iter().enumerate().map(|(i, c)| {
+                let summary = shell.actions.commit(project, &c.sha);
+                let (name, sha) = (project.name.clone(), c.sha.clone());
+                commit_row(shell, i, &c.sha, &c.subject, (!plain).then_some((project, c)), summary, cx)
+                    .on_click(cx.listener(move |this, _, _, cx| this.open_commit(&name, &sha, cx)))
+            }),
+        )
     };
     div().flex_1().min_w_0().h_full().flex().flex_col().child(header).when(!listed.is_empty(), |d| d.child(bar)).child(body)
 }
@@ -4631,6 +4637,7 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
             let (project, sha) = (p.name.clone(), c.sha.clone());
             list.push(
                 action(SharedString::from(format!("branch-{i}-commit-{n}")))
+                    .group("commit-row")
                     .flex_none()
                     .h(px(30.))
                     .ml(px(28.))
@@ -4665,7 +4672,7 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
                     .when_some(shell.actions.commit(p, &c.sha), |d, summary| {
                         d.child(actions::badge(shell, SharedString::from(format!("branch-actions-{i}-{n}")), summary, true, cx))
                     })
-                    .child(num(fmt_ago(c.at)).flex_none().text_size(px(11.5)).text_color(theme::muted()))
+                    .child(uncommit::time(shell, p, c, true, cx))
                     .into_any_element(),
             );
         }

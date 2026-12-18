@@ -7,7 +7,7 @@ use rustix::fs::{Mode, OFlags, openat, renameat};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
-use std::io::Read;
+use std::io::{Read, Write};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -448,6 +448,66 @@ pub(super) fn ensure_no_operation(git: &Path) -> Result<()> {
         ensure!(!git.join(name).try_exists()?, "Finish the current Git operation first.");
     }
     Ok(())
+}
+
+pub fn uncommit(dir: &str, branch: &str, upstream: &str, tip: &str) -> Result<String> {
+    ensure_idle(dir)?;
+    uncommit_tip(dir, branch, upstream, tip)
+}
+
+// Like reset --soft HEAD^, but compare both refs in the transaction. A commit
+// or push that finished after the row was drawn must never undo a different tip.
+pub(super) fn uncommit_tip(dir: &str, branch: &str, upstream: &str, tip: &str) -> Result<String> {
+    let view = op_view(dir)?;
+    let git = &view.repo.git_dir;
+    let lock = git.join("index.lock");
+    let _locked = fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&lock).context("The Git index is busy.")?;
+    let result = (|| -> Result<String> {
+        ensure_no_operation(git)?;
+        let read = |args: &[&str]| -> Result<_> { Ok(String::from_utf8(output(local(&view, args))?)?) };
+        let refs =
+            read(&["rev-parse", "HEAD", "@{upstream}", "--symbolic-full-name", "HEAD", "@{upstream}", "--abbrev-ref", "@{upstream}"])
+                .context("Check the current branch and its upstream.")?;
+        let fields = refs.lines().collect::<Vec<_>>();
+        let [head, base, name, tracking, short] = fields.as_slice() else { bail!("{STALE}") };
+        ensure!(*head == tip && name.strip_prefix("refs/heads/") == Some(branch) && *short == upstream, "{STALE}");
+        let parents = read(&["rev-list", "-1", "--parents", head, "--not", base])?;
+        let mut ids = parents.split_whitespace();
+        ensure!(ids.next() == Some(tip), "This commit is already on the upstream branch.");
+        let parent = ids.next().context("This commit has no local parent.")?;
+        ensure!(ids.next().is_none(), "Uncommit a merge in a terminal to choose which parent to keep.");
+        ensure!(read(&["ls-files", "--unmerged", "-z"])?.is_empty(), "Resolve the Git conflicts first.");
+        ensure!(fs::read(git.join("HEAD"))? == view.head && view.repo.work == fs::canonicalize(dir)?, "{STALE}");
+
+        let update = format!("verify {tracking}\0{base}\0update {name}\0{parent}\0{head}\0");
+        rewind(&view, tip, &update)?;
+        Ok(parent.to_owned())
+    })();
+    let _ = fs::remove_file(lock);
+    result
+}
+
+// Reserve recovery before moving the branch. OpView's best-effort copy on
+// drop would silently skip ORIG_HEAD if another writer already held its lock.
+fn rewind(view: &OpView, tip: &str, update: &str) -> Result<()> {
+    let git = &view.repo.git_dir;
+    let lock = git.join("ORIG_HEAD.lock");
+    let mut backup = fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&lock).context("Git is updating ORIG_HEAD.")?;
+    let result = (|| -> Result<()> {
+        writeln!(backup, "{tip}")?;
+        drop(backup);
+        let mut child = local(view, &["update-ref", "--no-deref", "--stdin", "-z"]).stdin(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+        let sent = child.stdin.take().unwrap().write_all(update.as_bytes());
+        let out = child.wait_with_output()?;
+        ensure!(out.status.success(), "Could not uncommit. The branch or its upstream changed or is busy.");
+        sent?;
+        fs::rename(&lock, git.join("ORIG_HEAD"))
+            .with_context(|| format!("Uncommitted, but Git could not save ORIG_HEAD. The previous tip was {tip}."))
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(lock);
+    }
+    result
 }
 
 // Only carry a partial selection across our own write. Both the expected
