@@ -439,7 +439,7 @@ fn menus_and_keys(cx: &mut App, checks_available: bool) {
         with_window(cx, |shell, window, cx| {
             // A button or the unfocused diff can have an empty key context.
             if !input::typing(window) {
-                views::review::advance(shell, cx);
+                views::review::advance(shell, false, cx);
             }
         })
     });

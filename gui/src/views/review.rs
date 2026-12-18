@@ -95,26 +95,38 @@ pub fn wide(shell: &Shell, _: &World) -> bool {
     shell.wide_diff
 }
 
-/// Navigation never marks a file viewed or submits a review.
-fn next_step(shell: &Shell, files: &[FileSpan], current: usize) -> Option<(&'static str, usize)> {
+/// Navigation never marks a file viewed or submits a review. The step after the file in view, or
+/// with `back` the one before it: the nearest unviewed file, then the nearest open comment.
+fn next_step(shell: &Shell, files: &[FileSpan], current: usize, back: bool) -> Option<(&'static str, usize)> {
     if shell.composing.is_some() || shell.replying.is_some() || shell.note_replying.is_some() {
         return None;
     }
-    for offset in 1..=files.len() {
-        let i = (current + offset) % files.len();
-        let file = &files[i];
-        if !shell.is_viewed(file) && (i != current || shell.is_folded(file)) {
-            return Some(("Next unviewed", file.row));
-        }
+    let read: Vec<(bool, bool)> = files.iter().map(|f| (shell.is_viewed(f), shell.is_folded(f))).collect();
+    if let Some(i) = nearest_unviewed(&read, current, back) {
+        return Some((if back { "Previous unviewed" } else { "Next unviewed" }, files[i].row));
     }
     let at = shell.thread_at.get();
-    shell
+    let rows = shell
         .open_comments()
         .iter()
         .filter(|c| c.open() || matches!(c.state(), ThreadState::Draft | ThreadState::Suggested))
         .filter_map(|c| c.row)
-        .min_by_key(|row| (*row <= at, *row))
-        .map(|row| ("Next comment", row))
+        .collect::<Vec<_>>()
+        .into_iter();
+    match back {
+        false => rows.min_by_key(|row| (*row <= at, *row)).map(|row| ("Next comment", row)),
+        true => rows.max_by_key(|row| (*row < at, *row)).map(|row| ("Previous comment", row)),
+    }
+}
+
+/// The nearest file to read from the one at `current`, after it or with `back` before it, round
+/// the ends: one not viewed, and the one in view itself only while it is folded. `read` holds
+/// each file's (viewed, folded).
+fn nearest_unviewed(read: &[(bool, bool)], current: usize, back: bool) -> Option<usize> {
+    let n = read.len();
+    (1..=n)
+        .map(|offset| if back { (current + n - offset) % n } else { (current + offset) % n })
+        .find(|&i| !read[i].0 && (i != current || read[i].1))
 }
 
 fn current_file(shell: &Shell, files: &[FileSpan]) -> usize {
@@ -122,7 +134,9 @@ fn current_file(shell: &Shell, files: &[FileSpan]) -> usize {
     files.partition_point(|f| f.row <= top).saturating_sub(1)
 }
 
-pub fn advance(shell: &mut Shell, cx: &mut Context<Shell>) {
+/// Goes to the next file to read, or with `back` the previous one: Shift Command U and the arrows
+/// beside the viewed count.
+pub fn advance(shell: &mut Shell, back: bool, cx: &mut Context<Shell>) {
     if shell.lightbox.is_some()
         || shell.run_menu.is_some()
         || shell.auto_review_open
@@ -134,7 +148,7 @@ pub fn advance(shell: &mut Shell, cx: &mut Context<Shell>) {
         return;
     }
     if shell.standalone_checkout().is_some() || shell.fork_edits().is_some() {
-        shell.next_checkout_file(false, cx);
+        shell.next_checkout_file(back, cx);
         return;
     }
     let shared = shell.shared().clone();
@@ -142,7 +156,7 @@ pub fn advance(shell: &mut Shell, cx: &mut Context<Shell>) {
         return;
     }
     let files = shell.open_files();
-    if let Some((_, row)) = next_step(shell, &files, current_file(shell, &files)) {
+    if let Some((_, row)) = next_step(shell, &files, current_file(shell, &files), back) {
         if files.iter().all(|f| f.row != row) {
             shell.thread_at.set(row);
         }
@@ -1862,7 +1876,9 @@ fn review_bar(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
             )
         })
         .when(!files.is_empty(), |d| {
-            let next = next_step(shell, &files, current_file(shell, &files));
+            let current = current_file(shell, &files);
+            let steps = [true, false].map(|back| next_step(shell, &files, current, back));
+            let composing = shell.composing.is_some() || shell.replying.is_some() || shell.note_replying.is_some();
             let open = shell.run_menu == Some("files");
             // The count opens the list of files; the arrow beside it goes to the next one to read.
             let progress = ButtonSize::REGULAR
@@ -1893,9 +1909,19 @@ fn review_bar(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
             // Anchor the wide menu to the bar even when other controls precede the count.
             d.child(progress)
             .when(open, |d| d.child(gpui::deferred(file_menu(shell, &files, cx)).with_priority(2)))
-            .when_some(next, |d, (label, _)| {
-                d.child(icon_button("next-file", "right", format!("{label}  ⇧⌘U")).on_click(cx.listener(|this, _, _, cx| advance(this, cx))))
-            })
+            // Previous and next file to read; both stay, disabled with the reason, when there is none.
+            .children(steps.into_iter().zip([true, false]).map(|(step, back)| {
+                let (id, glyph) = if back { ("previous-file", "left") } else { ("next-file", "right") };
+                let label = match step {
+                    Some((label, _)) if back => label.to_string(),
+                    Some((label, _)) => format!("{label}  ⇧⌘U"),
+                    None => String::new(),
+                };
+                let why = if composing { "Finish or cancel the comment first" } else { "Every file is viewed" };
+                let arrow = icon_button_if(id, glyph, label, step.is_some(), why)
+                    .when(step.is_some(), |d| d.on_click(cx.listener(move |this, _, _, cx| advance(this, back, cx))));
+                crate::controls::probe(arrow, move || if back { "diff previous unviewed" } else { "diff next unviewed" })
+            }))
         })
         .children(went)
         // A margin, not a spacer element, pushes the rest right: a spacer costs one more gap.
@@ -5971,6 +5997,29 @@ fn outside_search(typed: &str) -> Div {
 mod shipped_tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn the_file_arrows_go_to_the_nearest_unviewed_file_either_way_round_the_ends() {
+        // (viewed, folded) for five files; files 1 and 3 are not viewed.
+        let read = [(true, true), (false, false), (true, true), (false, false), (true, true)];
+        assert_eq!(nearest_unviewed(&read, 2, false), Some(3));
+        assert_eq!(nearest_unviewed(&read, 2, true), Some(1));
+        // From the last unviewed file, next goes round to the first; from the first, previous to the last.
+        assert_eq!(nearest_unviewed(&read, 3, false), Some(1));
+        assert_eq!(nearest_unviewed(&read, 1, true), Some(3));
+        assert_eq!(nearest_unviewed(&read, 4, false), Some(1));
+        assert_eq!(nearest_unviewed(&read, 0, true), Some(3));
+        // The file in view is the only one left: it counts only while folded, in both directions.
+        let alone = [(true, true), (false, false), (true, true)];
+        assert_eq!(nearest_unviewed(&alone, 1, false), None);
+        assert_eq!(nearest_unviewed(&alone, 1, true), None);
+        let folded = [(true, true), (false, true), (true, true)];
+        assert_eq!(nearest_unviewed(&folded, 1, true), Some(1));
+        // Every file viewed, or none at all: nowhere to go.
+        assert_eq!(nearest_unviewed(&[(true, true); 3], 0, false), None);
+        assert_eq!(nearest_unviewed(&[(true, true); 3], 0, true), None);
+        assert_eq!(nearest_unviewed(&[], 0, true), None);
+    }
 
     #[test]
     fn a_note_sets_only_commit_ids_apart() {

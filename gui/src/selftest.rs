@@ -5856,6 +5856,20 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         })
         .unwrap_or(false);
     check("the agent's answer shows on the fork's Summary in place of the Ask notice", given && crate::controls::take_place("ask for users").is_none());
+    // The previous arrow beside the viewed count, from the first file, goes round to the last
+    // unviewed one, further down the diff.
+    let _ = window.update(cx, |s, _, cx| {
+        // The quota fork has merged by now; csv-export is still open.
+        s.open_fork("ledger", "csv-export", cx);
+        s.tab = ui::Tab::Files;
+        cx.notify();
+    });
+    let read = draw_until(any, cx, "the fork's changed files", |cx| window.update(cx, |s, _, _| s.open_files().len() > 1).unwrap_or(false)).await;
+    let top = |cx: &mut gpui::AsyncApp| window.update(cx, |s, _, _| s.diff_top.get().unwrap_or_default()).unwrap_or_default();
+    let from = top(cx);
+    let pressed = press_drawn(cx, "diff previous unviewed").await;
+    send(cx, vec![]);
+    check("the previous unviewed arrow goes round from the first file to the last one", read && pressed && from == 0 && top(cx) > 0);
     // The commit opened above stays open for the diff checks below.
     if let Ok(Some(ui::Landing::Commit { project, sha })) = landed {
         let _ = window.update(cx, |s, _, cx| s.open_commit(&project, &sha, cx));
