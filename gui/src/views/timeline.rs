@@ -1101,8 +1101,8 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                             .when_some(progress, |d, time| d.child(num(time)))
                             .when_some(c, |d, c| {
                                 d.child(icon("commit", 12., theme::success()))
-                                    .child(div().text_color(theme::success()).child(format!("+{}", c.added)))
-                                    .child(div().text_color(theme::danger()).child(format!("−{}", c.removed)))
+                                    .child(big_num("lines-added", "+", c.added.into()).text_color(theme::success()))
+                                    .child(big_num("lines-removed", "−", c.removed.into()).text_color(theme::danger()))
                             })
                             .when_some(spent, |d, cost| d.child(num(format!("${cost:.2}"))))
                             .when_some(used, |d, tokens| d.child(num(format!("{} tok", fmt_tokens(tokens)))))
@@ -1895,7 +1895,7 @@ fn status_durations_sum_repeated_claims_and_exclude_waits() {
     let now = day_frac(parse_time("2026-12-03T00:00:00Z").unwrap());
     let periods = intervals(t, now);
     assert_eq!(periods.len(), 4);
-    assert_eq!(duration_in(&periods, TaskState::InProgress).as_deref(), Some("25m 00s"));
-    assert_eq!(duration_in(&periods, TaskState::Blocked).as_deref(), Some("2h 00m"));
+    assert_eq!(duration_in(&periods, TaskState::InProgress).as_deref(), Some("25m"));
+    assert_eq!(duration_in(&periods, TaskState::Blocked).as_deref(), Some("2h"));
     assert_eq!(current_since(t), parse_time("2026-12-01T11:25:00Z"));
 }

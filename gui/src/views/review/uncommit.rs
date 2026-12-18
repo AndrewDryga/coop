@@ -112,11 +112,14 @@ pub(super) fn header_button(shell: &Shell, p: &Project, sha: &str, cx: &Context<
 }
 
 pub(super) fn time(shell: &Shell, p: &Project, c: &Ahead, compact: bool, cx: &Context<Shell>) -> Div {
-    let time = num(fmt_ago(c.at)).flex_none().text_size(px(if compact { 11.5 } else { 12. })).text_color(theme::muted());
-    let Some(target) = Tip::for_commit(p, &c.sha) else { return time };
+    let size = px(if compact { 11.5 } else { 12. });
+    let timed = || div().flex_none().child(ago(SharedString::from(format!("unpushed-at-{}", c.sha)), c.at).text_size(size).text_color(theme::muted()));
+    let Some(target) = Tip::for_commit(p, &c.sha) else { return timed() };
     if shell.op_running() || shell.pulling.contains(&p.name) {
-        return time;
+        return timed();
     }
+    // Here the pointer on the time shows the undo button over it, whose tooltip says what it does.
+    let time = num(fmt_ago(c.at)).flex_none().text_size(size).text_color(theme::muted());
     // Keep the timestamp's width on hover so the subject never jumps.
     div()
         .relative()

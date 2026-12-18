@@ -1935,7 +1935,6 @@ fn forks_from(workspaces: &[Value], approvals: &Value) -> Vec<Fork> {
             added: number(status, "insertions") as u32,
             removed: number(status, "deletions") as u32,
             uncommitted: flag(status, "uncommitted"),
-            updated: changed.map(fmt_ago).unwrap_or_default(),
             updated_at: changed,
             last_checks: status.get("last_checks").and_then(LastChecks::from_json),
             ..Default::default()
@@ -4022,7 +4021,7 @@ fn container_loop(live: Arc<Live>) {
                                 ports: if apple { apple_ports(&v, &labels) } else { host_ports(&text(&v, "Ports")) },
                                 uptime: if apple {
                                     time_of(&v["configuration"], "creationDate")
-                                        .map(|t| fmt_ago(t).trim_end_matches(" ago").to_owned())
+                                        .map(|t| fmt_dur(elapsed(t)))
                                         .unwrap_or_default()
                                 } else {
                                     text(&v, "Status")

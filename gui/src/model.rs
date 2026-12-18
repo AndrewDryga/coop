@@ -335,7 +335,7 @@ pub struct Fork {
     pub branch: String,
     pub added: u32,
     pub removed: u32,
-    pub updated: String,
+    /// When coop last saw the fork change. Drawn as a relative time, so it ages between reads.
     pub updated_at: Option<SystemTime>,
     /// The fork has edits outside the commits being reviewed.
     pub uncommitted: bool,
@@ -3282,6 +3282,76 @@ fn estimates_round_across_thousands_and_keep_their_qualifier() {
     assert_eq!(fmt_money("$99.98/30d"), "$99.98/30d");
 }
 
+#[test]
+fn durations_leave_out_a_zero_second_part() {
+    let cases = [
+        (0, "0s"),
+        (59, "59s"),
+        (60, "1m"),
+        (725, "12m 05s"),
+        (3599, "59m 59s"),
+        (3600, "1h"),
+        (3900, "1h 05m"),
+        (86_400, "1d"),
+        (2 * 86_400, "2d"),
+        (2 * 86_400 + 4 * 3600 + 59, "2d 4h"),
+    ];
+    for (secs, want) in cases {
+        assert_eq!(fmt_dur(secs), want, "{secs}s");
+    }
+}
+
+#[test]
+fn relative_times_use_one_short_form() {
+    let ago = |secs| fmt_ago(SystemTime::now() - Duration::from_secs(secs));
+    assert_eq!(ago(0), "now");
+    assert_eq!(ago(40), "40s ago");
+    assert_eq!(ago(59), "59s ago");
+    assert_eq!(ago(300), "5m ago");
+    assert_eq!(ago(3 * 3600), "3h ago");
+    assert_eq!(ago(2 * 86_400), "2d ago");
+    // A time a little ahead of this clock reads as now, never as a negative age.
+    assert_eq!(fmt_ago(SystemTime::now() + Duration::from_secs(90)), "now");
+}
+
+#[test]
+fn large_counts_shorten_past_four_digits() {
+    let cases = [
+        (0, "0"),
+        (999, "999"),
+        (1000, "1000"),
+        (9999, "9999"),
+        (10_000, "10k"),
+        (12_400, "12.4k"),
+        (25_814, "25.8k"),
+        (99_960, "100k"),
+        (258_000, "258k"),
+        (999_499, "999k"),
+        (999_500, "1M"),
+        (1_000_000, "1M"),
+        (1_240_000, "1.2M"),
+    ];
+    for (n, want) in cases {
+        assert_eq!(fmt_big(n), want, "{n}");
+    }
+}
+
+#[test]
+fn bytes_use_decimal_units_at_each_step() {
+    let cases = [
+        (0.0, "0 B"),
+        (999.0, "999 B"),
+        (1000.0, "1.00 kB"),
+        (257_000.0, "257 kB"),
+        (1_500_000.0, "1.50 MB"),
+        (12_300_000_000.0, "12.3 GB"),
+        (2e12, "2.00 TB"),
+    ];
+    for (n, want) in cases {
+        assert_eq!(fmt_bytes(n), want, "{n}");
+    }
+}
+
 pub fn fmt_tokens(n: u64) -> String {
     if n >= 1_000_000 {
         format!("{:.1}M", n as f64 / 1e6)
@@ -3292,16 +3362,29 @@ pub fn fmt_tokens(n: u64) -> String {
     }
 }
 
-/// "42s", "12m", "3h 05m", "2d 4h".
+/// "42s", "12m 05s", "3h 05m", "2d 4h". A second part of zero is left out: "12m", "2d".
 pub fn fmt_dur(secs: u64) -> String {
-    if secs < 60 {
-        format!("{secs}s")
-    } else if secs < 3600 {
-        format!("{}m {:02}s", secs / 60, secs % 60)
-    } else if secs < 86400 {
-        format!("{}h {:02}m", secs / 3600, (secs % 3600) / 60)
-    } else {
-        format!("{}d {}h", secs / 86400, (secs % 86400) / 3600)
+    let (big, unit, small, small_unit, width) = match secs {
+        0..60 => return format!("{secs}s"),
+        60..3600 => (secs / 60, "m", secs % 60, "s", 2),
+        3600..86400 => (secs / 3600, "h", (secs % 3600) / 60, "m", 2),
+        _ => (secs / 86400, "d", (secs % 86400) / 3600, "h", 1),
+    };
+    if small == 0 { format!("{big}{unit}") } else { format!("{big}{unit} {small:0width$}{small_unit}") }
+}
+
+/// A count as it fits a narrow slot: up to 9,999 as it is, then "12.4k", "258k", "1.2M".
+/// Show the full count on hover wherever this shortens it.
+pub fn fmt_big(n: u64) -> String {
+    let short = |v: f64, unit: &str| {
+        let text = if v < 100.0 { format!("{v:.1}") } else { format!("{v:.0}") };
+        format!("{}{unit}", text.strip_suffix(".0").unwrap_or(&text))
+    };
+    match n {
+        0..10_000 => n.to_string(),
+        // Rounding 999,950 up must not print "1000k".
+        10_000..999_500 => short(n as f64 / 1e3, "k"),
+        _ => short(n as f64 / 1e6, "M"),
     }
 }
 
@@ -5011,15 +5094,6 @@ pub fn run_spec(agent: &str, model: Option<&str>, effort: Option<&str>, account:
         out.push_str(&format!("@{a}"));
     }
     out
-}
-
-/// "12 KB" for a file's size.
-pub fn fmt_size(bytes: u64) -> String {
-    match bytes {
-        b if b >= 1 << 20 => format!("{:.1} MB", b as f64 / (1u64 << 20) as f64),
-        b if b >= 1 << 10 => format!("{} KB", b >> 10),
-        b => format!("{b} B"),
-    }
 }
 
 /// The pictures under a screenshots/ folder: the files in it, and the files of each view's

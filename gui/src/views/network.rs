@@ -921,7 +921,7 @@ fn runs(shell: &mut Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                     }),
             )
             .child(
-                num(fmt_ago(r.started))
+                ago(("net-run-started", i), r.started)
                     .w(px(58.))
                     .flex_none()
                     .text_align(gpui::TextAlign::Right)
@@ -2176,7 +2176,7 @@ pub fn record_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option
     });
     let head = side_panel_head(
         Some(if live { ("Live", theme::working()) } else { ("Ended", theme::muted()) }),
-        run.map(|r| num(format!("started {}", fmt_ago(r.started)))),
+        run.map(|r| div().child(ago_after("record-started", "started", r.started))),
         div().flex().items_center().gap(px(theme::SPACE_8)).child(div().min_w_0().clipped(project.clone())).child(short_id(&id, 8).font_weight(FontWeight::NORMAL).text_color(theme::muted())),
         icon_button("record-close", "x", "Closes the network record").on_click(cx.listener(|this, _, _, cx| this.close_record(cx))),
     );

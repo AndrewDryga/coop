@@ -142,7 +142,7 @@ fn task_facts(text: &str) -> Option<Div> {
         any = true;
     }
     if let Some(at) = get("updated").and_then(|v| parse_time(&v)) {
-        row = row.child(div().child(format!("Updated {}", fmt_ago(at))));
+        row = row.child(ago_after("task-updated", "Updated", at));
         any = true;
     }
     any.then_some(row)
@@ -3881,7 +3881,7 @@ pub fn artifacts(shell: &Shell, files: &[Artifact], cx: &mut Context<Shell>) -> 
                     let name = path[root[at]..].to_string();
                     let kind =
                         path.rsplit('/').next().and_then(|n| n.rsplit_once('.')).map(|(_, ext)| ext.to_uppercase()).unwrap_or_default();
-                    let size = file.size.map(fmt_size).unwrap_or_default();
+                    let size = file.size.map(|b| fmt_bytes(b as f64)).unwrap_or_default();
                     let thumb = if is_image(path) {
                         if small { Some(std::path::PathBuf::from(path)) } else { shell.tile_picture(path, file.modified) }
                     } else {
@@ -4348,7 +4348,7 @@ fn delivery(shell: &Shell, w: &World, p: &Project, t: &Task, cx: &mut Context<Sh
         let facts = div()
             .child(div().flex_none().font_weight(FontWeight::MEDIUM).text_color(color).child(standing))
             .when(!f.agent.is_empty(), |d| d.child(dot_sep()).child(div().clipped(f.agent.clone())))
-            .when(!f.updated.is_empty(), |d| d.child(dot_sep()).child(div().flex_none().child(f.updated.clone())));
+            .when_some(f.updated_at, |d, at| d.child(dot_sep()).child(ago("change-fork-updated", at).flex_none()));
         rows.push(
             change_row("change-fork".into(), "branch", color, format!("Fork {}", f.name), facts, f.added, f.removed)
                 .on_click(cx.listener(move |this, _, _, cx| this.open_fork(&project, &name, cx))),
@@ -4361,7 +4361,7 @@ fn delivery(shell: &Shell, w: &World, p: &Project, t: &Task, cx: &mut Context<Sh
             .child(dot_sep())
             .child(div().flex_none().child(if c.files == 1 { "1 file".to_string() } else { format!("{} files", c.files) }))
             .child(dot_sep())
-            .child(div().flex_none().child(fmt_ago(c.at)));
+            .child(ago(("change-commit-at", i), c.at).flex_none());
         rows.push(
             change_row(
                 SharedString::from(format!("change-commit-{i}")),
@@ -6863,13 +6863,19 @@ fn newest_log(log: &[String]) -> (usize, &[String]) {
 /// What happened to a task, oldest first: when it was filed, the newest entries its agents noted
 /// in log.md, the commit that closed it, and where it stands now.
 fn activity(w: &World, p: &Project, t: &Task, log: &[String], talking: bool, cx: &mut Context<Shell>) -> Div {
-    let mut rows: Vec<(&'static str, gpui::Hsla, String, String, Option<Opens>)> = Vec::new();
+    // A row's time: the day it was filed, or a moment drawn as a relative time.
+    enum When {
+        Day(String),
+        At(std::time::SystemTime),
+        Never,
+    }
+    let mut rows: Vec<(&'static str, gpui::Hsla, String, When, Option<Opens>)> = Vec::new();
     if !t.date().is_empty() {
         rows.push((
             "plus",
             theme::muted(),
             if t.more.backlog { "Saved as an idea".into() } else { "Filed".into() },
-            fmt_day(t.date()),
+            When::Day(fmt_day(t.date())),
             None,
         ));
     }
@@ -6878,13 +6884,13 @@ fn activity(w: &World, p: &Project, t: &Task, log: &[String], talking: bool, cx:
     if earlier > 0 {
         let entries = if earlier == 1 { "entry" } else { "entries" };
         let text = format!("{} earlier {entries} in log.md", fmt_count(earlier as u64));
-        rows.push(("file", theme::muted(), text, String::new(), Some(Opens::Log)));
+        rows.push(("file", theme::muted(), text, When::Never, Some(Opens::Log)));
     }
     for line in newest {
-        rows.push(("dot", theme::body(), clean(line), String::new(), None));
+        rows.push(("dot", theme::body(), clean(line), When::Never, None));
     }
     if let Some(c) = proof(w, &p.name, t) {
-        rows.push(("commit", theme::success(), format!("Committed {}", c.subject), fmt_ago(c.at), Some(Opens::Commit(c.sha.clone()))));
+        rows.push(("commit", theme::success(), format!("Committed {}", c.subject), When::At(c.at), Some(Opens::Commit(c.sha.clone()))));
     }
     let run = t.run(&p.name, &w.runs);
     let now = match t.state {
@@ -6908,10 +6914,9 @@ fn activity(w: &World, p: &Project, t: &Task, log: &[String], talking: bool, cx:
         TaskState::Todo => None,
     };
     if let Some((glyph, color, text)) = now {
-        let when = if t.state == TaskState::Done && proof(w, &p.name, t).is_some() {
-            String::new()
-        } else {
-            t.more.changed.map(fmt_ago).unwrap_or_default()
+        let when = match t.more.changed {
+            Some(at) if !(t.state == TaskState::Done && proof(w, &p.name, t).is_some()) => When::At(at),
+            _ => When::Never,
         };
         rows.push((glyph, color, text, when, None));
     }
@@ -6941,7 +6946,14 @@ fn activity(w: &World, p: &Project, t: &Task, log: &[String], talking: bool, cx:
                     .text_color(if glyph == "dot" { theme::body() } else { theme::text() })
                     .child(text),
             )
-            .when(!when.is_empty(), |d| d.child(num(when).flex_none().line_height(px(20.)).text_size(px(12.)).text_color(theme::muted())))
+            .map(|d| {
+                let time = match when {
+                    When::Day(day) => num(day).id(("activity-when", i)),
+                    When::At(at) => ago(("activity-when", i), at),
+                    When::Never => return d,
+                };
+                d.child(time.flex_none().line_height(px(20.)).text_size(px(12.)).text_color(theme::muted()))
+            })
             .when_some(opens, |d, opens| {
                 d.on_click(cx.listener(move |this, _, _, cx| match &opens {
                     Opens::Commit(sha) => this.open_commit(&project, sha, cx),

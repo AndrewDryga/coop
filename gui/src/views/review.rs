@@ -46,11 +46,11 @@ fn numbers(added: u32, removed: u32) -> Div {
         .text_size(px(12.))
         .font_weight(FontWeight::MEDIUM)
         .font_features(theme::tnum())
-        .child(div().text_color(theme::success()).child(format!("+{added}")))
-        .child(div().text_color(theme::danger()).child(format!("−{removed}")))
+        .child(big_num("lines-added", "+", added.into()).text_color(theme::success()))
+        .child(big_num("lines-removed", "−", removed.into()).text_color(theme::danger()))
 }
 
-/// The most digits both counts of a list row may have and still keep their squares.
+/// The most characters both counts of a list row may show and still keep their squares.
 const ROW_DIGITS: usize = 7;
 
 /// A commit row's size. Past `ROW_DIGITS` the squares are dropped: with the mark, sha and a dated
@@ -60,7 +60,7 @@ pub(super) fn row_counts(added: u32, removed: u32) -> Div {
 }
 
 fn row_squares(added: u32, removed: u32) -> bool {
-    added.to_string().len() + removed.to_string().len() <= ROW_DIGITS
+    fmt_big(added.into()).len() + fmt_big(removed.into()).len() <= ROW_DIGITS
 }
 
 /// Shows a row of the open diff at the top of the Files tab.
@@ -2231,7 +2231,7 @@ fn fork_unread(project: &Project, f: &Fork, why: &str, cx: &mut Context<Shell>) 
                 },
             ))
             .child(fact("Uncommitted work", div().child(if f.uncommitted { "Yes" } else { "No" })))
-            .when(!f.updated.is_empty(), |d| d.child(fact("Last change", div().clipped(f.updated.clone()))))
+            .when_some(f.updated_at, |d, at| d.child(fact("Last change", div().child(ago("fork-last-change", at)))))
             .child(fact("Folder", div().font_family(MONO).text_size(px(12.)).clipped_path(f.path.clone())))
             .child(
                 div().px(px(14.)).py(px(10.)).flex().border_t_1().border_color(theme::rule()).child(look_buttons("unread", project, f, cx)),
@@ -2543,11 +2543,11 @@ fn checks_tab(
             .gap(px(8.))
             .child(icon(if l.passed { "check-circle" } else { "x-circle" }, 14., if l.passed { theme::success() } else { theme::danger() }))
             .child(div().flex_none().text_color(theme::body()).child(format!(
-                "The checks {} in a {} {}",
+                "The checks {} in a {}",
                 if l.passed { "passed" } else { "failed" },
                 if l.kind == "merge" { "merge" } else { "review" },
-                l.at.map(fmt_ago).unwrap_or_default()
             )))
+            .when_some(l.at, |d, at| d.child(ago("last-checks-at", at).flex_none().text_color(theme::body())))
             .when(!l.commit.is_empty(), |d| {
                 d.child(div().flex_none().text_color(theme::muted()).child("on"))
                     .child(short_id(&l.commit, 8).flex_none().text_color(theme::body()))
@@ -2559,11 +2559,11 @@ fn checks_tab(
             .items_center()
             .gap(px(8.))
             .child(div().flex_none().text_color(theme::body()).child(format!(
-                "{} {} {}",
+                "{} {}",
                 if merge { "The merge" } else { "The checks" },
                 if exit.is_none() { "started" } else { "ran" },
-                fmt_ago(op.started)
             )))
+            .child(ago("checks-started", op.started).flex_none().text_color(theme::body()))
             .when(!op.basis.is_empty(), |d| {
                 d.child(div().flex_none().text_color(theme::muted()).child("on"))
                     .child(short_id(&op.basis, 8).flex_none().text_color(theme::body()))
@@ -2835,7 +2835,7 @@ fn fork_activity(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut
                             d.child(div().min_w_0().text_size(px(12.5)).text_color(theme::muted()).clipped(detail))
                         })
                         .child(div().flex_1())
-                        .child(num(fmt_ago(at)).flex_none().text_size(px(12.)).text_color(theme::muted()))
+                        .child(ago(("event-at", i), at).flex_none().text_size(px(12.)).text_color(theme::muted()))
                         // The row stays here. Its link names the tab that holds the rest.
                         .when_some(tab, |d, tab| {
                             let label = match tab {
@@ -3411,8 +3411,8 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                     .min_w_0()
                     .gap(px(8.))
                     .when(!f.agent.is_empty(), |d| d.child(div().min_w_0().clipped(f.agent.clone())))
-                    .when(!f.agent.is_empty() && !f.updated.is_empty(), |d| d.child(dot_sep()))
-                    .when(!f.updated.is_empty(), |d| d.child(div().min_w_0().clipped(format!("updated {}", f.updated))));
+                    .when(!f.agent.is_empty() && f.updated_at.is_some(), |d| d.child(dot_sep()))
+                    .when_some(f.updated_at, |d, at| d.child(ago_after("fork-updated", "updated", at).flex_none()));
                 review_route(name, byline, pull_request::destination(shell, project, link, shell.displayed_pr(&source), cx))
             } else {
                 div()
@@ -3451,8 +3451,8 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                         .when(f.blocked > 0, |d| d.child(status(format!("{} blocked", f.blocked), theme::attention())))
                 })
                 .when_some(f.request_label(), |d, label| part(d).child(label))
-                .when(destination.is_none() && !f.updated.is_empty(), |d| {
-                    part(d).child(div().flex_none().child(format!("updated {}", f.updated)))
+                .when_some(f.updated_at.filter(|_| destination.is_none()), |d, at| {
+                    part(d).child(ago_after("fork-updated", "updated", at).flex_none())
                 })
                 .when_some(underneath, |d, a| d.child(a.ml_auto().max_w_full().flex_wrap())),
         )
@@ -3691,7 +3691,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                 .when_some(asked, |d, a| {
                     let noun = if a.count == 1 { "comment" } else { "comments" };
                     let secs = (now() - a.at).max(0.0) as u64;
-                    let since = if secs < 5 { "just now".to_string() } else { format!("{} ago", fmt_dur(secs)) };
+                    let since = fmt_ago(SystemTime::now() - std::time::Duration::from_secs(secs));
                     d.child(if f.running {
                         notice(
                             Tone::Info,
@@ -4518,9 +4518,9 @@ fn commit_placeholder() -> Stateful<Div> {
         )
 }
 
-/// The time of a commit as every commit row writes it.
-fn commit_time(at: SystemTime) -> AnyElement {
-    num(commit_age(at)).flex_none().into_any_element()
+/// The time of a commit as every commit row writes it, with the exact time on hover.
+fn commit_time(id: impl Into<gpui::ElementId>, at: SystemTime) -> AnyElement {
+    num(commit_age(at)).id(id).flex_none().tooltip(tip(weekday_time(at))).into_any_element()
 }
 
 /// The leading box of a row in the Review list, which holds the row's identity glyph.
@@ -4684,7 +4684,7 @@ fn commit_detail(shell: &Shell, w: &World, project: &str, sha: &str, cx: &mut Co
                 .on_click(cx.listener(move |this, _, _, cx| this.copy(&full, cx)))
                 .child(mono(sha.chars().take(8).collect::<String>()).text_size(px(11.5)))
         })
-        .when_some(at, |d, at| d.child(dot_sep()).child(num(fmt_ago(at)).flex_none()));
+        .when_some(at, |d, at| d.child(dot_sep()).child(ago("commit-at", at).flex_none()));
     let checks = w.project(project).and_then(|p| shell.actions.commit(p, sha));
     let show_task = !task.is_empty() && w.project(project).is_some_and(|p| p.find_task(&task).is_some());
     let details = commit_metadata()
@@ -5164,8 +5164,8 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
                                 .when_some(published.and_then(|pr| shell.actions.pr(pr, &p.name, &p.path)), |d, summary| {
                                     d.child(actions::badge(shell, ("fork-actions", i), summary, true, cx))
                                 })
-                                .when(!f.updated.is_empty(), |d| {
-                                    d.child(div().min_w_0().text_size(px(12.)).text_color(theme::muted()).clipped(f.updated.clone()))
+                                .when_some(f.updated_at, |d, at| {
+                                    d.child(ago(("fork-updated", i), at).flex_none().text_size(px(12.)).text_color(theme::muted()))
                                 }),
                         ),
                 )
@@ -5387,7 +5387,7 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
         let facts = CommitFacts {
             subject: c.subject.clone(),
             sha: c.sha.clone(),
-            time: Some(commit_time(c.at)),
+            time: Some(commit_time(("shipped-at", i), c.at)),
             size: Some((c.added, c.removed)),
             signed: None,
             task,
@@ -5780,7 +5780,9 @@ mod shipped_tests {
         assert!(row_squares(0, 0));
         assert!(row_squares(1234, 567));
         assert!(!row_squares(25814, 6815));
-        assert!(!row_squares(12345678, 0));
+        // Shortened past 9,999: "+12.3M −0" fits beside its squares.
+        assert!(row_squares(12345678, 0));
+        assert!(!row_squares(9999, 9999));
     }
 
     #[test]

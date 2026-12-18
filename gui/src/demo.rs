@@ -358,7 +358,8 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
         }
         projects.push(p);
     }
-    let fork = |project: &str, name: &str, agent: &str, state: &str, running: bool, candidate: bool, updated: &str, done: u32| {
+    // `mins`: how many minutes ago the fork last changed.
+    let fork = |project: &str, name: &str, agent: &str, state: &str, running: bool, candidate: bool, mins: u64, done: u32| {
         let diff = parse_diff(&diff_for(project, &format!("fork-{name}")), usize::MAX);
         let failed = state == "failed";
         Fork {
@@ -373,12 +374,7 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
             branch: name.into(),
             added: diff.added,
             removed: diff.removed,
-            updated: updated.into(),
-            updated_at: Some(SystemTime::now() - Duration::from_secs(match updated {
-                "just now" => 0,
-                "yesterday" => 86_400,
-                _ => updated.split(' ').next().and_then(|n| n.parse::<u64>().ok()).unwrap_or(0) * if updated.contains("hour") { 3600 } else { 60 },
-            })),
+            updated_at: Some(SystemTime::now() - Duration::from_secs(mins * 60)),
             path: format!("~/Projects/{project}-forks/{name}"),
             tasks: fork_tasks(name, done, running, failed),
             ..Default::default()
@@ -404,17 +400,17 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
         })
     };
     projects[0].forks = vec![
-        fork("atlas-api", "quota", "claude@work", "ready", false, true, "41 minutes ago", 3),
-        fork("atlas-api", "search", "codex@personal", "running", true, false, "just now", 3),
+        fork("atlas-api", "quota", "claude@work", "ready", false, true, 41, 3),
+        fork("atlas-api", "search", "codex@personal", "running", true, false, 0, 3),
     ];
-    projects[1].forks = vec![fork("ledger", "csv-export", "codex@work", "idle", false, false, "2 hours ago", 2)];
-    let mut calendar = fork("orbit-web", "calendar", "claude@personal", "failed", false, false, "yesterday", 1);
+    projects[1].forks = vec![fork("ledger", "csv-export", "codex@work", "idle", false, false, 120, 2)];
+    let mut calendar = fork("orbit-web", "calendar", "claude@personal", "failed", false, false, 24 * 60, 1);
     calendar.approval = Some(Box::new(Pending { reason: "Allow registry.yarnpkg.com".into(), ..Default::default() }));
     calendar.uncommitted = true;
     calendar.error = "iteration failed 5 times since the last success".into();
     calendar.last_checks = last("orbit-web", &calendar, "merge", 26 * 60, true);
     projects[2].forks = vec![calendar];
-    let mut leases = fork("dispatch", "leases", "grok@default", "running", true, false, "just now", 4);
+    let mut leases = fork("dispatch", "leases", "grok@default", "running", true, false, 0, 4);
     leases.last_checks = last("dispatch", &leases, "review", 44, false);
     projects[3].forks = vec![leases];
     let ahead = |subject: &str, signed: bool, mins: u64, rng: &mut Rng| Ahead {
@@ -933,7 +929,7 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
                 acct(
                     "work",
                     true,
-                    "refreshed 12 minutes ago",
+                    "refreshed 12m ago",
                     true,
                     vec![
                         limit("Weekly", 62.0, "resets in 2d 4h"),
@@ -945,7 +941,7 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
                 acct(
                     "personal",
                     true,
-                    "refreshed 3 hours ago",
+                    "refreshed 3h ago",
                     false,
                     vec![limit("Weekly", 18.0, "resets in 4d 9h"), limit("5-hour", 9.0, "resets in 3h 40m")],
                     "≈$212/30d",
@@ -961,7 +957,7 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
                     ..acct(
                         "work",
                         true,
-                        "refreshed 1 hour ago",
+                        "refreshed 1h ago",
                         true,
                         vec![limit("Weekly", 87.0, "resets in 1d 2h"), limit("5-hour", 54.0, "resets in 2h 05m")],
                         "≈$903/30d",
@@ -983,7 +979,7 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
             accounts: vec![acct(
                 "default",
                 true,
-                "refreshed 4 hours ago",
+                "refreshed 4h ago",
                 true,
                 vec![limit("Weekly credits", 35.0, "resets in 2d 0h")],
                 "≈$96/30d",
@@ -995,7 +991,7 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
             accounts: vec![acct(
                 "default",
                 true,
-                "refreshed 57 minutes ago",
+                "refreshed 57m ago",
                 true,
                 vec![limit("Gemini models · weekly", 2.0, "resets in 3d 10h")],
                 "≈$7/30d",
@@ -2008,7 +2004,7 @@ pub fn request_changes(w: &mut World, project: &str, fork: &str, lines: Vec<(Str
         f.candidate = false;
         f.state = "background loop running".into();
         f.requested_changes = "working".into();
-        f.updated = "just now".into();
+        f.updated_at = Some(SystemTime::now());
     } else {
         return;
     }
@@ -2410,7 +2406,7 @@ pub(super) fn finish_fork(w: &mut World, project: &str, name: &str, wall: System
     f.candidate = true;
     f.uncommitted = false;
     f.state = "ready".into();
-    f.updated = "just now".into();
+    f.updated_at = Some(SystemTime::now());
     if let Some(mut need) = f.review_need(project) {
         need.since = Some(wall);
         if f.requested_changes == "answered" {
@@ -2433,7 +2429,7 @@ pub fn stop_fork(w: &mut World, project: &str, name: &str) {
         if f.requested_changes == "working" {
             f.requested_changes = "not_answered".into();
         }
-        f.updated = "just now".into();
+        f.updated_at = Some(SystemTime::now());
         if let Some(need) = f.review_need(project) {
             w.needs.push(need);
         }

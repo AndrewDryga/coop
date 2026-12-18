@@ -669,7 +669,10 @@ fn table_row(i: usize, results: &Results, hosts: bool, cx: &mut Context<Shell>) 
                 .flex_none()
                 .text_size(px(12.5))
                 .text_color(theme::body())
-                .child(e.at.map(fmt_ago).unwrap_or_else(|| "—".into())),
+                .child(match e.at {
+                    Some(at) => ago(("host-seen", i), at).into_any_element(),
+                    None => "—".into_any_element(),
+                }),
         )
         .child(div().w(px(14.)).flex_none().child(icon("right", 13., theme::muted())))
     } else {

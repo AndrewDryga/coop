@@ -15385,6 +15385,24 @@ pub fn num(text: impl Into<SharedString>) -> Div {
     div().font_features(tnum()).whitespace_nowrap().child(text.into())
 }
 
+/// How long ago `at` was ("5m ago"), in tabular figures, with the exact time on hover. Every
+/// relative time in the app is drawn with this.
+pub fn ago(id: impl Into<ElementId>, at: std::time::SystemTime) -> Stateful<Div> {
+    num(fmt_ago(at)).id(id).tooltip(tip(weekday_time(at)))
+}
+
+/// `ago` after a word or two that say what happened: "updated 5m ago".
+pub fn ago_after(id: impl Into<ElementId>, lead: &str, at: std::time::SystemTime) -> Stateful<Div> {
+    num(format!("{lead} {}", fmt_ago(at))).id(id).tooltip(tip(weekday_time(at)))
+}
+
+/// A count shortened past 9,999 ("25.8k"), with the full count on hover when it is shortened.
+pub fn big_num(id: impl Into<ElementId>, prefix: &str, n: u64) -> Stateful<Div> {
+    let short = fmt_big(n);
+    let full = fmt_count(n);
+    num(format!("{prefix}{short}")).id(id).when(short != n.to_string(), |d| d.tooltip(tip(format!("{prefix}{full}"))))
+}
+
 /// The count beside a title, a tab or a section: tabular figures, medium, muted.
 pub fn count_num(text: impl Into<SharedString>) -> Div {
     num(text).flex_none().font_weight(FontWeight::MEDIUM).text_color(theme::muted())
@@ -15847,22 +15865,20 @@ pub fn need_row_in(
                         .child(div().flex_none().max_w(px(NEED_PROJECT_W)).text_color(theme::body()).clipped(n.project.clone()))
                         .child(dot_sep())
                         .child(
-                            div()
+                            big_num("lines-added", "+", added)
                                 .flex_none()
                                 .font_family(MONO)
                                 .text_size(px(12.))
                                 .font_weight(FontWeight::MEDIUM)
-                                .text_color(theme::success())
-                                .child(format!("+{}", fmt_count(added))),
+                                .text_color(theme::success()),
                         )
                         .child(
-                            div()
+                            big_num("lines-removed", "−", removed)
                                 .flex_none()
                                 .font_family(MONO)
                                 .text_size(px(12.))
                                 .font_weight(FontWeight::MEDIUM)
-                                .text_color(theme::danger())
-                                .child(format!("−{}", fmt_count(removed))),
+                                .text_color(theme::danger()),
                         )
                         .child(diff_squares(added, removed))
                         .when(!rest.is_empty(), |d| d.child(dot_sep()).child(div().min_w_0().clipped(rest)))
@@ -15902,7 +15918,7 @@ pub fn need_row_in(
                     .flex_none()
                     .flex()
                     .justify_end()
-                    .children(n.since.map(|at| num(fmt_ago(at)).text_size(px(12.)).text_color(theme::muted()))),
+                    .children(n.since.map(|at| ago(("need-since", ix), at).text_size(px(12.)).text_color(theme::muted()))),
             )
             .child(
                 div()
