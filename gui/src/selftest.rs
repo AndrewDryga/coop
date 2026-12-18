@@ -2107,6 +2107,15 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     let before_merge = ahead(cx, "atlas-api").0;
     click(cx, 1390.0, 90.0);
     check("Merge asks before it merges", window.update(cx, |shell, _, _| shell.confirm_merge && !shell.op_running()).unwrap_or(false));
+    send(cx, Vec::new());
+    check("the merge question focuses its Merge button", window.update(cx, |s, window, _| s.confirm_focus.is_focused(window)).unwrap_or(false));
+    key(cx, "escape");
+    send(cx, Vec::new());
+    check(
+        "Escape closes the merge question and focus goes back to the button that opened it",
+        window.update(cx, |s, window, _| !s.confirm_merge && s.confirm_opener[0].is_focused(window)).unwrap_or(false),
+    );
+    click(cx, 1390.0, 90.0);
     snap(cx, "merge-confirm");
     let contrast = ring_contrast(cx, 1228., 176., 180., 28.);
     check(&format!("the focus ring on an amber button stands apart from its fill ({contrast:.1}:1)"), contrast >= 3.);
@@ -3456,6 +3465,22 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     check(
         "a click on a merged release label shows the tasks of its newest tag",
         picked == Some(model::ReleasePick::Tag("atlas-api".into(), "v2.3.0".into())),
+    );
+    // Escape lets go of the agent drawer's field; a second Escape closes the drawer.
+    let _ = window.update(cx, |shell, window, cx| {
+        shell.show_agent("atlas-api", cx);
+        let field = gpui::Focusable::focus_handle(shell.agent_input.read(cx), cx);
+        window.focus(&field, cx);
+    });
+    send(cx, Vec::new());
+    key(cx, "escape");
+    send(cx, Vec::new());
+    let kept = window.update(cx, |s, _, _| s.agent_open.is_some()).unwrap_or(false);
+    key(cx, "escape");
+    send(cx, Vec::new());
+    check(
+        "the first Escape in the agent drawer leaves its field, the second closes the drawer",
+        kept && window.update(cx, |s, _, _| s.agent_open.is_none()).unwrap_or(false),
     );
     // A reply written under an agent's note goes out with the next message to that agent.
     let _ = window.update(cx, |shell, _, cx| {

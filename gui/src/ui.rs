@@ -758,6 +758,14 @@ pub struct Shell {
     pub keep_editing: gpui::FocusHandle,
     /// The button a confirm card focuses when it opens: Cancel on a card that destroys work.
     pub confirm_focus: gpui::FocusHandle,
+    /// The buttons that open a confirm card: the Review header's, Push all, Fetch and rebase.
+    /// Each keeps its handle while it waits, so focus can go back to it when the card closes.
+    pub confirm_opener: [gpui::FocusHandle; 3],
+    /// What had the keyboard when a confirm card opened.
+    confirm_return: Option<gpui::FocusHandle>,
+    /// Escape left a field of the agent drawer or the console, and nothing took the keyboard
+    /// since: the next Escape closes the drawer.
+    drawer_escaped: bool,
     /// The confirm card open in the last frame (merge, discard, push, sync), so each new one is focused once.
     confirm_was_open: (bool, bool, bool, bool),
     /// The draft card whose × asks "Discard this draft?" in a menu under it.
@@ -1383,6 +1391,10 @@ impl Shell {
         cx.subscribe(&review_ask, |this: &mut Shell, _, _: &crate::input::Submitted, cx| this.first_read(cx)).detach();
         let console_input = cx.new(|cx| crate::input::TextInput::new("Type an answer and press Return", cx));
         cx.subscribe(&console_input, |this: &mut Shell, _, _: &crate::input::Submitted, cx| this.console_send(cx)).detach();
+        cx.subscribe(&console_input, |this: &mut Shell, _, nudge: &crate::input::Nudge, _| {
+            this.drawer_escaped |= *nudge == crate::input::Nudge::Escape;
+        })
+        .detach();
         let account_name = cx.new(|cx| crate::input::TextInput::new("Account name, such as work", cx).bare());
         let blocked_port = cx.new(|cx| crate::input::TextInput::new("Port", cx).bare());
         cx.observe(&blocked_port, |this: &mut Shell, _, cx| this.blocked_port_typed(cx)).detach();
@@ -1407,6 +1419,11 @@ impl Shell {
         cx.subscribe(&agent_input, |this: &mut Shell, _, pasted: &crate::input::Pasted, cx| this.attach_pasted(&pasted.0, 1, cx)).detach();
         cx.subscribe(&fork_input, |this: &mut Shell, _, pasted: &crate::input::Pasted, cx| this.attach_pasted(&pasted.0, 2, cx)).detach();
         cx.subscribe(&agent_input, |this: &mut Shell, _, _: &crate::input::Submitted, cx| this.send_agent(cx)).detach();
+        // Escape in the drawer's field lets go of the field; the next Escape closes the drawer.
+        cx.subscribe(&agent_input, |this: &mut Shell, _, nudge: &crate::input::Nudge, _| {
+            this.drawer_escaped |= *nudge == crate::input::Nudge::Escape;
+        })
+        .detach();
         cx.subscribe(&agent_input, |this: &mut Shell, _, _: &crate::input::BeganWriting, cx| this.prepare_agent(cx)).detach();
         let shot_input = cx.new(|cx| crate::input::TextInput::new("What should change in this box?", cx).area().sends().bare().low());
         cx.subscribe(&shot_input, |this: &mut Shell, _, _: &crate::input::Submitted, cx| this.send_shot_note(cx)).detach();
@@ -1695,6 +1712,9 @@ impl Shell {
             discard_asking: false,
             keep_editing: cx.focus_handle(),
             confirm_focus: cx.focus_handle(),
+            confirm_opener: [cx.focus_handle(), cx.focus_handle(), cx.focus_handle()],
+            confirm_return: None,
+            drawer_escaped: false,
             confirm_was_open: (false, false, false, false),
             draft_asking: None,
             create_inputs,
@@ -12764,6 +12784,15 @@ impl Shell {
             self.dismiss_lightbox(cx)
         } else if self.run_menu.is_some() {
             self.shut_run_menu(cx)
+        } else if self.drawer_escaped && (self.agent_open.is_some() || self.console.is_some()) {
+            // Put away, as the drawer's own close does: the agent or the command keeps going.
+            self.drawer_escaped = false;
+            if self.agent_open.is_some() {
+                self.switch_agent(None, cx);
+            } else {
+                self.console = None;
+            }
+            cx.notify();
         } else if self.diagnostics.open {
             if !self.diagnostics.dismiss_detail(cx) {
                 self.go_back(cx);
@@ -13957,10 +13986,24 @@ impl Render for Shell {
         self.focused = window.is_window_active();
         charts::set_still(self.still(cx));
         next_frame();
+        if window.focused(cx).is_some() {
+            self.drawer_escaped = false;
+        }
         // A confirm card takes the keyboard when it opens, so Tab is not needed to reach it.
         let confirming = (self.confirm_merge, self.confirm_discard, self.confirm_push.is_some(), self.confirm_sync);
-        if confirming != self.confirm_was_open && confirming != (false, false, false, false) {
-            window.focus(&self.confirm_focus, cx);
+        let closed = (false, false, false, false);
+        if confirming != self.confirm_was_open {
+            if confirming != closed {
+                if self.confirm_was_open == closed {
+                    self.confirm_return = window.focused(cx);
+                }
+                window.focus(&self.confirm_focus, cx);
+            } else if let Some(back) = self.confirm_return.take() {
+                // Closed with the keyboard in it, or nowhere: back to the button that opened it.
+                if window.focused(cx).is_none_or(|at| at == self.confirm_focus) {
+                    window.focus(&back, cx);
+                }
+            }
         }
         self.confirm_was_open = confirming;
         if std::mem::take(&mut self.focus_subtask) {
@@ -15032,8 +15075,9 @@ const CONFIRM_WORDS: f32 = 240.;
 
 /// The one way a page asks before an action: the question, what the action does or loses, then
 /// Cancel and the button that acts, last. `Tone::Fail` tints it red for an action that destroys
-/// work, `Tone::Warn` in the waits-for-you color, as a merge's; `Tone::Info` draws it neutral. The caller focuses Cancel on a red card
-/// (`Shell::confirm_focus`), so Return there never destroys anything.
+/// work, `Tone::Warn` in the waits-for-you color, as a merge's; `Tone::Info` draws it neutral. The
+/// caller focuses Cancel on a red card (`Shell::confirm_focus`), so Return there never destroys
+/// anything; a card that loses nothing focuses the button that acts.
 pub fn confirm_card(tone: Tone, question: impl Into<SharedString>, detail: Div, cancel: Stateful<Div>, act: Stateful<Div>) -> Div {
     let (bg, border) = match tone {
         Tone::Fail => (theme::tint_bg(theme::danger()), theme::tint_border(theme::danger())),

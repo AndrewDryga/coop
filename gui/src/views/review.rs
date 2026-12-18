@@ -3597,7 +3597,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
             } else {
                 (checks_button("merge-checks", true, cx), true)
             };
-            split_action(face, "merge-more", choices, primary, "More fork actions", cx)
+            split_action(face.track_focus(&shell.confirm_opener[0]), "merge-more", choices, primary, "More fork actions", cx)
         });
 
     // The size of the change, from the diff once it is read.
@@ -3710,14 +3710,15 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                             })
                             .child(format!("Coop adds this work to {into}, runs checks, signs it if you sign your commits, and deletes the fork's copy."))
                             .when_some(destination, |d, link| d.child(format!("This won’t merge PR #{} on the remote.", link.number()))),
-                button("merge-cancel", "Cancel", false).track_focus(&shell.confirm_focus).on_click(cx.listener(|this, _, _, cx| {
+                button("merge-cancel", "Cancel", false).on_click(cx.listener(|this, _, _, cx| {
                     this.confirm_merge = false;
                     cx.notify();
                 })),
                 if previewing {
                     idle_button("merge-go", "Merge and delete the fork", "Stop the fork's preview first")
                 } else {
-                    button("merge-go", "Merge and delete the fork", true).on_click(cx.listener(|this, _, _, cx| this.start_op(OpKind::Merge, cx)))
+                    // A merge loses nothing, so Return confirms it; the red cards focus Cancel.
+                    button("merge-go", "Merge and delete the fork", true).track_focus(&shell.confirm_focus).on_click(cx.listener(|this, _, _, cx| this.start_op(OpKind::Merge, cx)))
                 },
             ))
         })
@@ -4499,7 +4500,7 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
         // While the removal card asks below, the header's button waits, so one button decides.
         let confirming = worktree && shell.confirm_discard;
         let face = if confirming { idle_button("branch-confirming", if cleanup.is_some() { "Delete locally" } else { "Remove the worktree" }, CONFIRM_BELOW) } else { face };
-        split_action(face, "push", choices, primary && !confirming, "More branch actions", cx)
+        split_action(face.track_focus(&shell.confirm_opener[0]), "push", choices, primary && !confirming, "More branch actions", cx)
     });
     let failure = push_error(shell, &project.name, b);
     let log = ButtonSize::SMALL.button("push-log", "View log", false).flex_none().on_click(cx.listener(|this, _, _, cx| {
@@ -5468,7 +5469,8 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
                                 "Pushes each branch to its upstream."
                             }))
                             .on_click(cx.listener(move |this, _, _, cx| this.ask_push(projects.clone(), true, cx)))
-                    })
+                    }
+                    .track_focus(&shell.confirm_opener[1]))
                 })
                 .into_any_element(),
         );
@@ -5618,7 +5620,8 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
                     "Fetches each project shown here that follows a remote and rebases its branch onto the remote, all at once. A project whose loop is running is skipped.",
                 ))
                 .on_click(cx.listener(|this, _, _, cx| this.ask_sync(cx)))
-        };
+        }
+        .track_focus(&shell.confirm_opener[2]);
         let count = if older.is_empty() { commits.len().to_string() } else { format!("{}+", commits.len()) };
         list.push(
             section(&shipped_title(w, &shell.scope, &commits), count).child(div().flex_1()).child(sync.flex_none()).into_any_element(),

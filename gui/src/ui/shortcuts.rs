@@ -54,7 +54,7 @@ impl Shell {
             match self.project_threads.get(&project) {
                 // A busy agent is stopped only by a second press, as other work that is running.
                 Some(t) if t.busy() => {
-                    self.delete_armed = Some((format!("close-agent\t{project}"), std::time::Instant::now()));
+                    self.arm(format!("close-agent\t{project}"), cx);
                     self.say("The Super Agent is answering. Press ⌘W again within 6 seconds to stop it and close its tab.", cx);
                 }
                 // As the tab's close button: the conversation is kept, its agent stops.

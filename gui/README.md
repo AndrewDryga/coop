@@ -81,7 +81,7 @@ and skips the real project, account, network and container readers.
 | Tab and Shift-Tab | Move focus forward and backward. A button that cannot be pressed takes focus too and shows why under it |
 | Return or Space | Activate a focused button |
 | Up and Down | In an open menu, move to the row above or below |
-| Escape | Dismiss a menu, editor, selection or viewer |
+| Escape | Dismiss a menu, editor, selection, viewer or confirm card. In the agent drawer or the console, the first Escape leaves the text field and the second puts the drawer away |
 | Left and Right | The previous or next screenshot in the viewer |
 | cmd-=, cmd-minus, cmd-0 | Zoom in, zoom out or fit a screenshot |
 | cmd-w | Close the open sheet, menu, panel or bottom tab; with none open, close the window |
@@ -91,7 +91,9 @@ The menu bar has File (New Task, Open Project, Close), Edit (Undo, Redo, Cut, Co
 All, Find), View, Window (Minimize, Zoom) and Help (Keyboard Shortcuts). A shortcut without Cmd
 never fires while a text field has the cursor, except Tab, Escape and the arrows, which the field
 takes first when it has a use for them. Cmd-W on a busy Super Agent tab stops the agent only when
-pressed again within 6 seconds.
+pressed again within 6 seconds. A confirm card takes the keyboard when it opens: Cancel on a card
+that destroys work, the confirm button on a merge or push. When it closes, focus goes back to the
+button that opened it.
 
 The rail lists every project and, under each one, the agents running in it. Click a project or an
 agent to narrow every page except Accounts to it. "All projects", or the × beside the name in the
