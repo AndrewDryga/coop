@@ -310,11 +310,12 @@ mod key_tests {
     }
 
     /// A key without Cmd would fire while a text field has the cursor: only these move focus or
-    /// close, and a text field takes the ones it has a use for first. The keys for daily actions
-    /// carry Cmd and take no key the app or its text fields already had.
+    /// close, and a text field takes the ones it has a use for first. Return opens a chosen need
+    /// only with no button or field focused, and otherwise goes on to them. The keys for daily
+    /// actions carry Cmd and take no key the app or its text fields already had.
     #[test]
     fn daily_keys_carry_cmd_and_shadow_nothing() {
-        let plain = ["tab", "shift-tab", "escape", "left", "right", "up", "down"];
+        let plain = ["tab", "shift-tab", "escape", "left", "right", "up", "down", "enter"];
         for binding in window_keys().iter().filter(|b| b.predicate().is_none()) {
             let cmd = binding.keystrokes().iter().all(|k| k.modifiers().platform);
             assert!(cmd || plain.iter().any(|k| bound(binding, k)), "{} has no Cmd", binding.action().name());
