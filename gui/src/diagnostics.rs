@@ -1,27 +1,55 @@
 //! Local operational history. Only call with fixed labels, counts or exit codes.
 //! Never persist arguments, terminal output, prompts or credentials.
-use crate::{files, live, model::fmt_ago, theme, ui::*};
-use gpui::{Context, Div, FontWeight, div, prelude::*, px};
+mod view;
+pub use view::{View, render};
+
+use crate::{files, live, model::Op, ui::Shell};
+use gpui::Context;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::VecDeque,
     fs,
     os::unix::fs::DirBuilderExt,
     path::Path,
-    sync::{Mutex, OnceLock, mpsc},
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    sync::{
+        Arc, LazyLock, Mutex, OnceLock, Weak,
+        atomic::{AtomicUsize, Ordering},
+        mpsc,
+    },
+    time::{Instant, SystemTime, UNIX_EPOCH},
 };
 
 const MAX: usize = 160;
+
+// A log is only reachable while its exact source is still in memory.
+// Neither the reference nor any of its output goes into recent.json.
+#[derive(Clone)]
+pub enum Source {
+    Terminal(Weak<Mutex<live::ConsoleText>>),
+    Startup { thread: usize, started: Instant },
+    Operation(Weak<Op>),
+}
+
+// Several events can share a timestamp. Keep row identity across inserts and sorts.
+fn next_id() -> usize {
+    static NEXT: AtomicUsize = AtomicUsize::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
 #[derive(Serialize, Deserialize, Clone)]
 struct Entry {
+    #[serde(skip, default = "next_id")]
+    id: usize,
+    #[serde(skip)]
+    source: Option<Source>,
     at: u64,
     project: String,
     step: String,
     seconds: f64,
     detail: String,
 }
-static LOG: Mutex<VecDeque<Entry>> = Mutex::new(VecDeque::new());
+// Scrolling only needs a handle to the current snapshot. Only the writer mutates history.
+static LOG: LazyLock<Mutex<Arc<VecDeque<Entry>>>> = LazyLock::new(Default::default);
 static WRITE: OnceLock<mpsc::SyncSender<Entry>> = OnceLock::new();
 
 fn home() -> std::io::Result<std::path::PathBuf> {
@@ -44,21 +72,23 @@ fn writer() -> &'static mpsc::SyncSender<Entry> {
                 && let Ok(mut old) = serde_json::from_slice::<VecDeque<Entry>>(&bytes)
             {
                 old.truncate(MAX);
-                *LOG.lock().unwrap_or_else(|e| e.into_inner()) = old;
+                *LOG.lock().unwrap_or_else(|e| e.into_inner()) = Arc::new(old);
+                crate::changes::wake();
             }
             while let Ok(item) = rx.recv() {
                 let snapshot = {
-                    let mut rows = LOG.lock().unwrap_or_else(|e| e.into_inner());
+                    let mut log = LOG.lock().unwrap_or_else(|e| e.into_inner());
+                    let rows = Arc::make_mut(&mut log);
                     rows.push_front(item);
                     for next in rx.try_iter() {
                         rows.push_front(next);
                     }
                     rows.truncate(MAX);
-                    rows.clone()
+                    log.clone()
                 };
                 crate::changes::wake();
                 if let Some(p) = path.as_ref()
-                    && let Ok(json) = serde_json::to_string(&snapshot)
+                    && let Ok(json) = serde_json::to_string(&*snapshot)
                 {
                     let _ = files::replace(p, &json);
                 }
@@ -69,11 +99,17 @@ fn writer() -> &'static mpsc::SyncSender<Entry> {
 }
 
 pub fn note(project_dir: &str, step: &str, elapsed_secs: f64, detail: &str) {
+    record(project_dir, step, elapsed_secs, detail, None);
+}
+
+pub fn record(project_dir: &str, step: &str, elapsed_secs: f64, detail: &str, source: Option<Source>) {
     if cfg!(test) {
         return;
     }
     let project = Path::new(project_dir).file_name().and_then(|s| s.to_str()).unwrap_or("Coop");
     let _ = writer().try_send(Entry {
+        id: next_id(),
+        source,
         at: SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs(),
         project: project.chars().take(96).collect(),
         step: step.chars().take(96).collect(),
@@ -184,124 +220,36 @@ impl Shell {
     }
 
     pub fn show_diagnostics(&mut self, cx: &mut Context<Self>) {
-        self.diagnostics_open = true;
+        self.dismiss_transient_controls();
+        self.diagnostics.open = true;
         cx.notify();
     }
-}
-
-pub fn render(shell: &Shell, cx: &mut Context<Shell>) -> Div {
-    let all = shell.diagnostic_steps;
-    let rows = LOG.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    let mut page = div()
-        .flex_1()
-        .min_h_0()
-        .flex()
-        .flex_col()
-        .px(px(24.))
-        .gap(px(12.))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(12.))
-                .child(button("diagnostic-back", if shell.setup.is_some() || shell.page != Page::Boxes { "Back" } else { "Back to Boxes" }, false).on_click(cx.listener(|this, _, _, cx| {
-                    this.diagnostics_open = false;
-                    cx.notify();
-                })))
-                .child(div().font_weight(FontWeight::SEMIBOLD).child("Local diagnostics"))
-                .child(div().flex_1())
-                .child(button("diagnostic-details", if all { "Hide startup steps" } else { "Show startup steps" }, false).on_click(
-                    cx.listener(|this, _, _, cx| {
-                        this.diagnostic_steps = !this.diagnostic_steps;
-                        cx.notify();
-                    }),
-                )),
-        )
-        .child(div().text_color(theme::muted()).child("Last 160 events on this device across all projects"));
-    let mut list = div().id("diagnostics-history").flex_1().min_h_0().overflow_y_scroll();
-    for (index, (to, queue)) in shell.queues.lines().enumerate() {
-        use crate::queue::To;
-        if queue.paused.is_none() || queue.items.is_empty() {
-            continue;
-        }
-        let (project, task) = match to {
-            To::Agent(project) => (project.clone(), String::new()),
-            To::Fork(project, fork) => (project.clone(), format!("fork:{fork}")),
-            To::Task(project, task) => (project.clone(), task.clone()),
-        };
-        let qty = queue.items.len();
-        list = list.child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(12.))
-                .py(px(8.))
-                .child(div().flex_1().min_w_0().clipped(format!("{project} · {qty} queued · paused")))
-                .child(button(("recovered-chat", index), "Review messages", false).on_click(cx.listener(move |this, _, _, cx| {
-                    this.open_talk(&project, &task, cx);
-                }))),
-        );
-    }
-    for (index, command) in shell.consoles.iter().enumerate() {
-        if !command.text.try_lock().is_ok_and(|t| t.quiet_reported && t.exit.is_none()) {
-            continue;
-        }
-        let command = command.clone();
-        list = list.child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(12.))
-                .py(px(8.))
-                .child(div().flex_1().min_w_0().clipped(format!("{} · no recent output", command.label)))
-                .child(button(("quiet-command", index), "View terminal", false).on_click(cx.listener(move |this, _, _, cx| {
-                    this.show_console(command.clone(), cx);
-                }))),
-        );
-    }
-    let mut count = 0;
-    for event in rows {
-        if !all
-            && (event.detail == "Step finished"
-                || (event.step != "Agent startup" && matches!(event.detail.as_str(), "Ready" | "Stopped" | "Failed")))
-        {
-            continue;
-        }
-        count += 1;
-        let elapsed = if event.seconds > 0. { format!("{:.2}s", event.seconds) } else { String::new() };
-        let failed = event.detail.contains("exit ")
-            || event.detail.to_lowercase().contains("fail")
-            || event.detail.contains("error")
-            || event.detail.starts_with("High");
-        list = list.child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(12.))
-                .py(px(10.))
-                .border_b_1()
-                .border_color(theme::rule())
-                .child(
-                    div()
-                        .w(px(84.))
-                        .text_color(theme::muted())
-                        .child(fmt_ago(UNIX_EPOCH.checked_add(Duration::from_secs(event.at)).unwrap_or(UNIX_EPOCH))),
-                )
-                .child(div().w(px(145.)).clipped(event.project))
-                .child(div().flex_1().min_w_0().clipped(event.step))
-                .child(div().w(px(82.)).font_family(theme::MONO).child(elapsed))
-                .child(div().flex_1().min_w_0().text_color(if failed { theme::amber() } else { theme::muted() }).clipped(event.detail)),
-        );
-    }
-    if count == 0 {
-        page = page.child(div().text_color(theme::muted()).child("No events recorded yet."));
-    }
-    page.child(list)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn history_keeps_only_event_metadata_and_does_not_retain_logs() {
+        let output = Arc::new(Mutex::new(live::ConsoleText::default()));
+        let entry = Entry {
+            id: next_id(),
+            source: Some(Source::Terminal(Arc::downgrade(&output))),
+            at: 42,
+            project: "one".into(),
+            step: "Box build".into(),
+            seconds: 1.5,
+            detail: "Finished".into(),
+        };
+        let stored = serde_json::to_value(&entry).unwrap();
+        assert_eq!(stored, serde_json::json!({"at":42,"project":"one","step":"Box build","seconds":1.5,"detail":"Finished"}));
+        let restored: Entry = serde_json::from_value(stored).unwrap();
+        assert!(restored.source.is_none());
+        assert_ne!(restored.id, entry.id);
+        assert_eq!(Arc::strong_count(&output), 1);
+    }
+
     #[test]
     fn arguments_and_project_commands_never_enter_the_event_name() {
         assert_eq!(command(&["coop".into(), "up".into(), "--serve".into(), "private".into()]), "Dev server");

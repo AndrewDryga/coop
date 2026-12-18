@@ -97,6 +97,7 @@ impl Landing {
 #[derive(Clone, PartialEq)]
 pub struct Place {
     page: Page,
+    diagnostics: bool,
     activity: Option<views::activity::View>,
     record: Option<(String, String)>,
     scope: Scope,
@@ -112,6 +113,7 @@ impl Place {
     /// closing a task's panel is not: Back would only undo what one click already undoes.
     fn moved(&self, next: &Place) -> bool {
         self.page != next.page
+            || self.diagnostics != next.diagnostics
             || self.activity.is_some() != next.activity.is_some()
             || self.scope != next.scope
             || self.landing != next.landing
@@ -174,6 +176,7 @@ pub struct Console {
     /// The command, as a person would type it.
     pub title: String,
     pub text: Arc<std::sync::Mutex<live::ConsoleText>>,
+    operation: std::sync::Weak<Op>,
     /// Only follows output, such as a loop's log: it takes no typing, and closing it stops
     /// the following and nothing else.
     pub follows: bool,
@@ -235,6 +238,7 @@ impl Console {
         let mut text = live::ConsoleText::default();
         text.lines = lines.iter().map(|l| l.to_string()).collect();
         Arc::new(Console {
+            operation: Default::default(),
             label: label.to_string(),
             title: String::new(),
             text: Arc::new(std::sync::Mutex::new(text)),
@@ -542,14 +546,13 @@ impl TaskDraft {
 }
 
 pub struct Shell {
-    pub diagnostics_open: bool,
+    pub diagnostics: crate::diagnostics::View,
     pub preferences: Preferences,
     pub sheet: Option<Sheet>,
     runtime_check: Option<gpui::Task<()>>,
     runtime_warning: Option<RuntimeIssue>,
     pub(crate) update_status: Option<crate::updater::Status>,
     idle_update: settings::Idle,
-    pub diagnostic_steps: bool,
     startup_details: Option<usize>,
     session_guard: Option<crate::diagnostics::Session>,
     contexts: HashMap<String, Arc<crate::brief::Cache>>,
@@ -1201,7 +1204,7 @@ impl Shell {
                         this.forget_old_review_results();
                         this.prepare_focused_box(cx);
                         this.notify_new_needs(cx);
-                        let visible = this.focused && !this.dock_full && !this.diagnostics_open && this.setup.is_none();
+                        let visible = this.focused && !this.dock_full && !this.diagnostics.open && this.setup.is_none();
                         this.tick_checkout_return(visible, cx);
                         this.refresh_review(cx);
                         this.refresh_linked_pr(views::pull_request::RECHECK, cx);
@@ -1701,14 +1704,13 @@ impl Shell {
             last_frame: now(),
             frame_dt: 0.0,
             ticks: 0,
-            diagnostics_open: false,
+            diagnostics: crate::diagnostics::View::new(cx),
             preferences: Preferences::startup(),
             sheet: None,
             runtime_check: None,
             runtime_warning: None,
             update_status: cx.try_global::<crate::updater::Updater>().map(crate::updater::Updater::status),
             idle_update: settings::Idle::default(),
-            diagnostic_steps: false,
             startup_details: None,
             session_guard: None,
             contexts: HashMap::new(),
@@ -1722,7 +1724,7 @@ impl Shell {
             let full = self.dock_full && (self.console.is_some() || self.agent_open.is_some());
             let charts = !full
                 && self.setup.is_none()
-                && !self.diagnostics_open
+                && !self.diagnostics.open
                 && self.lightbox.is_none()
                 && match self.page {
                     Page::Network => !self.activity.open && w.traffic_moving(&self.scope, 120.),
@@ -1762,7 +1764,8 @@ impl Shell {
             {
                 text.quiet_reported = true;
                 let kind = if command.title.starts_with("coop build") { "Box build" } else { "Service startup" };
-                crate::diagnostics::note(&command.dir, kind, 90., "No output · review terminal");
+                let source = crate::diagnostics::Source::Terminal(Arc::downgrade(&command.text));
+                crate::diagnostics::record(&command.dir, kind, 90., "No output · review terminal", Some(source));
             }
         }
     }
@@ -1822,6 +1825,7 @@ impl Shell {
     fn place(&self) -> Place {
         Place {
             page: self.page,
+            diagnostics: self.diagnostics.open,
             activity: self.showing_activity().then_some(self.activity.view),
             record: self.record.clone(),
             scope: self.scope.clone(),
@@ -1856,6 +1860,15 @@ impl Shell {
     }
 
     pub fn go_back(&mut self, cx: &mut Context<Self>) {
+        if self.diagnostics.open && self.diagnostics.clear_selection() {
+            cx.notify();
+            return;
+        }
+        if self.diagnostics.open && self.back.is_empty() {
+            self.diagnostics.close();
+            cx.notify();
+            return;
+        }
         if self.page == Page::Review && self.pull_request.is_some() && self.lightbox.is_none() {
             self.close_pr_preview();
             cx.notify();
@@ -1943,6 +1956,7 @@ impl Shell {
     }
 
     pub fn dismiss_transient_controls(&mut self) {
+        self.diagnostics.close();
         self.close_pr_preview();
         self.sheet = None;
         // Maximized drawers replace the page. Restore their normal height
@@ -1959,6 +1973,15 @@ impl Shell {
     }
 
     fn restore(&mut self, place: Place, cx: &mut Context<Self>) {
+        // Opening a detail over Boxes must not reopen a hidden review or task.
+        if self.diagnostics.open != place.diagnostics && place == (Place { diagnostics: place.diagnostics, ..self.place() }) {
+            self.diagnostics.close();
+            self.diagnostics.open = place.diagnostics;
+            self.jumping = true;
+            self.last_place = None;
+            cx.notify();
+            return;
+        }
         self.stash_checkout_notes(cx);
         self.dismiss_transient_controls();
         self.stash_drafts(cx);
@@ -1977,6 +2000,7 @@ impl Shell {
         }
         self.hide_create(cx);
         self.page = place.page;
+        self.diagnostics.open = place.diagnostics;
         if place.activity.is_some() && (self.scope != place.scope || self.record != place.record) {
             self.activity.reset_filters(cx);
         }
@@ -2007,7 +2031,6 @@ impl Shell {
         if self.lightbox.is_some() {
             return;
         }
-        self.diagnostics_open = false;
         self.stash_checkout_notes(cx);
         self.dismiss_transient_controls();
         // Going anywhere leaves a project's setup. Opening the folder again resumes it.
@@ -3272,6 +3295,7 @@ impl Shell {
             }
         };
         let console = Arc::new(Console {
+            operation: Default::default(),
             label: label.to_string(),
             title,
             text: Default::default(),
@@ -3292,7 +3316,8 @@ impl Shell {
             let code = text.lock().ok().and_then(|t| t.exit).unwrap_or(-1);
             if !follows {
                 let result = if code == 0 { "Finished".into() } else { format!("Failed · exit {code}") };
-                crate::diagnostics::note(&project, operation, started.elapsed().as_secs_f64(), &result);
+                let source = crate::diagnostics::Source::Terminal(Arc::downgrade(&text));
+                crate::diagnostics::record(&project, operation, started.elapsed().as_secs_f64(), &result, Some(source));
             }
             if let Some(dir) = built_in {
                 live::reread(&dir);
@@ -3324,6 +3349,7 @@ impl Shell {
             (format!("Startup · {project}"), format!("{name} · {project}"))
         };
         let tab = Arc::new(Console {
+            operation: Default::default(),
             label,
             title,
             text: agent.startup_output.clone(),
@@ -3342,31 +3368,43 @@ impl Shell {
     /// Routine branch actions keep their log on the operation until a failure.
     /// Retrying clears the previous failure without opening a replacement.
     pub fn op_console(&mut self, op: &Arc<Op>, cx: &mut Context<Self>) {
-        let what = if op.kind == OpKind::Sign { "Sign" } else { "Push" };
-        let label = match op.projects.len() {
-            0 | 1 => format!("{what} · {}", op.project),
-            n => format!("{what} · {n} branches"),
-        };
-        let state = op.state.lock().unwrap_or_else(|e| e.into_inner());
-        let failed = state.exit.is_some_and(|code| code != 0);
+        let failed = op.state.lock().unwrap_or_else(|e| e.into_inner()).exit.is_some_and(|code| code != 0);
+        if failed {
+            return self.show_operation_log(op, cx);
+        }
+        let label = Self::operation_label(op);
         if let Some(old) = self.consoles.iter().find(|c| c.pid == 0 && c.label == label).cloned() {
-            if failed {
-                return self.show_console(old, cx);
-            }
             self.remove_console(&old);
         }
-        if !failed {
-            return;
+    }
+
+    fn operation_label(op: &Op) -> String {
+        match op.projects.len() {
+            0 | 1 => format!("{:?} · {}", op.kind, op.project),
+            n => format!("{:?} · {n} branches", op.kind),
         }
-        let title = if op.kind == OpKind::Sign {
-            "coop sign"
-        } else if state.lines.iter().any(|l| l.trim_start().starts_with("Signing")) {
-            "coop sign, then git push"
-        } else {
-            "git push"
+    }
+
+    pub fn operation_console(&self, operation: &std::sync::Weak<Op>) -> Option<Arc<Console>> {
+        self.consoles.iter().find(|c| c.operation.ptr_eq(operation)).cloned()
+    }
+
+    pub fn show_operation_log(&mut self, op: &Arc<Op>, cx: &mut Context<Self>) {
+        let operation = Arc::downgrade(op);
+        if let Some(tab) = self.operation_console(&operation) {
+            return self.show_console(tab, cx);
+        }
+        let state = op.state.lock().unwrap_or_else(|e| e.into_inner());
+        let title = match op.kind {
+            OpKind::Sign => "coop sign",
+            OpKind::Push if state.lines.iter().any(|l| l.trim_start().starts_with("Signing")) => "coop sign, then git push",
+            OpKind::Push => "git push",
+            OpKind::Checks => "Fork checks",
+            OpKind::Merge => "Fork merge",
         };
         let console = Arc::new(Console {
-            label,
+            operation,
+            label: Self::operation_label(op),
             title: title.into(),
             text: Default::default(),
             follows: true,
@@ -4404,6 +4442,7 @@ impl Shell {
                 text.feed(&format!("{question} [y/N] "));
             }
             let console = Arc::new(Console {
+                operation: Default::default(),
                 label,
                 title: "coop up".into(),
                 text: Arc::new(std::sync::Mutex::new(text)),
@@ -9873,7 +9912,14 @@ impl Shell {
                 op.end(exit);
                 let dir = steps.first().map(|s| s.dir.as_str()).unwrap_or_default();
                 let result = if exit == 0 { "Finished".into() } else { format!("Failed · exit {exit}") };
-                crate::diagnostics::note(dir, &format!("{kind:?}"), op.started.elapsed().unwrap_or_default().as_secs_f64(), &result);
+                let source = crate::diagnostics::Source::Operation(Arc::downgrade(&op));
+                crate::diagnostics::record(
+                    dir,
+                    &format!("{kind:?}"),
+                    op.started.elapsed().unwrap_or_default().as_secs_f64(),
+                    &result,
+                    Some(source),
+                );
             });
         }
         cx.notify();
@@ -12005,6 +12051,10 @@ impl Shell {
             self.close_lightbox(cx)
         } else if self.run_menu.is_some() {
             self.shut_run_menu(cx)
+        } else if self.diagnostics.open {
+            if !self.diagnostics.dismiss_detail(cx) {
+                self.go_back(cx);
+            }
         } else if self.armed_action().is_some() {
             self.delete_armed = None;
             cx.notify();
@@ -12954,7 +13004,13 @@ impl Shell {
     /// `side` is the width of an open side panel, which lies over the header's right end.
     fn header(&self, side: f32, w: &World, cx: &mut Context<Self>) -> impl IntoElement {
         let checkout = self.standalone_checkout().filter(|_| self.page == Page::Review);
-        let detail = if checkout.is_some() { Some(views::checkout::TITLE) } else { self.showing_activity().then_some("Blocked activity") };
+        let detail = if self.diagnostics.open {
+            Some("Diagnostics")
+        } else if checkout.is_some() {
+            Some(views::checkout::TITLE)
+        } else {
+            self.showing_activity().then_some("Blocked activity")
+        };
         // How far the page under the title is scrolled. A line fades in under the title over the
         // first few pixels, so what scrolls up has an edge to go under, and at the top there is none.
         let scrolled = match self.page {
@@ -12962,6 +13018,7 @@ impl Shell {
             Page::Needs => Some("needs"),
             Page::Network if self.activity.open => None,
             Page::Network => Some("network"),
+            Page::Boxes if self.diagnostics.open => None,
             Page::Boxes => Some("boxes"),
             Page::Accounts => Some("accounts"),
             Page::Tasks | Page::Review => None,
@@ -12993,7 +13050,11 @@ impl Shell {
                             "nav-back",
                             "left",
                             "Back  ⌘[",
-                            self.standalone_checkout().is_some() || self.pull_request.is_some() || self.viewing_fork_commit() || !self.back.is_empty(),
+                            self.diagnostics.open
+                                || self.standalone_checkout().is_some()
+                                || self.pull_request.is_some()
+                                || self.viewing_fork_commit()
+                                || !self.back.is_empty(),
                         )
                         .size(px(26.))
                         .on_click(cx.listener(|this, _, _, cx| this.go_back(cx))),
@@ -13013,7 +13074,7 @@ impl Shell {
                     })
                     .child(
                         div().flex().min_w_0().items_end().gap(px(4.))
-                            .when(detail.is_some(), |d| {
+                            .when(detail.is_some() && !(self.diagnostics.open && self.bare(w)), |d| {
                                 d.child(
                                     action("page-root")
                                         .self_center()
@@ -13028,7 +13089,10 @@ impl Shell {
                                         .hover(|s| s.text_color(theme::text()))
                                         .child(self.page.title())
                                         .on_click(cx.listener(|this, _, _, cx| {
-                                            if this.page == Page::Review {
+                                            if this.diagnostics.open {
+                                                this.diagnostics.close();
+                                                cx.notify();
+                                            } else if this.page == Page::Review {
                                                 this.leave_checkout(cx);
                                             } else {
                                                 this.go(Page::Network, cx);
@@ -13054,7 +13118,13 @@ impl Shell {
                             }),
                     ),
             )
-            .when(self.page == Page::Network && !self.activity.open && !self.diagnostics_open && side == 0., |d| {
+            .when(self.diagnostics.open && side == 0., |d| {
+                d.child(button("diagnostic-logs", "Show logs in Finder", false).on_click(cx.listener(|this, _, _, cx| this.show_logs(cx))))
+            })
+            .when(self.page == Page::Boxes && !self.diagnostics.open && side == 0., |d| {
+                d.child(button("boxes-diagnostics", "Diagnostics", false).on_click(cx.listener(|this, _, _, cx| this.show_diagnostics(cx))))
+            })
+            .when(self.page == Page::Network && !self.activity.open && !self.diagnostics.open && side == 0., |d| {
                 d.children(views::network::header_action(self, w, cx))
             })
     }
@@ -13166,7 +13236,7 @@ impl Render for Shell {
         // The welcome and a project's setup take the page's place, with no title bar of the
         // usual kind; on a first launch there is no rail either.
         let bare = self.bare(w);
-        let onboarding = (bare || self.setup.is_some()) && !self.diagnostics_open;
+        let onboarding = (bare || self.setup.is_some()) && !self.diagnostics.open;
         let full = self.dock_full && (self.console.is_some() || self.agent_open.is_some());
         let show_network = self.page == Page::Network && !onboarding && !self.activity.open;
         if show_network && (!full || self.record.is_some()) {
@@ -13174,7 +13244,7 @@ impl Render for Shell {
         }
         let page = match self.page {
             _ if full => div().into_any_element(),
-            _ if self.diagnostics_open => crate::diagnostics::render(self, cx).into_any_element(),
+            _ if self.diagnostics.open => crate::diagnostics::render(self, cx).into_any_element(),
             _ if onboarding => views::setup::render(self, w, cx).into_any_element(),
             Page::Overview => views::overview::render(self, w, window, cx).into_any_element(),
             Page::Needs => views::needs::render(self, w, cx).into_any_element(),

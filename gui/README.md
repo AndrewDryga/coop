@@ -818,10 +818,17 @@ does not name it back is not read, nor is one whose object or ref store links el
   to stop. **Ready** means a passing runtime health check or, for a dev server without one,
   that all its verified local TCP ports accepted connections. Hover the status to tell which.
   With no reliable readiness signal the row says **Running**.
-- **Help → Diagnostics** and **Boxes → Diagnostics** open the same view. It keeps the latest 160 local events across projects, including
-  startup steps, memory pressure changes and command exit codes. It records project names
-  and fixed operation labels. Prompts, arguments, command output and credentials stay out
-  of the history. You can also reopen a quiet terminal or review a paused queue there.
+- **Boxes → Diagnostics** and **Help → Diagnostics** show the latest 160 events on this
+  device across all projects. Search by project, event or result. Select **Failures** or
+  **Warnings** to narrow the list. Open **Startup steps** and click **Duration** to
+  find the slowest step. Click a repeat count to see individual memory readings.
+  Click any event to see its exact time and details. For memory pressure, you can also
+  see the previous and next readings. **View log** opens the original terminal,
+  operation or agent startup output when it's still available in this session.
+  Hover a row to copy the event. You can review paused messages and reopen quiet
+  terminals above the list, even with filters active. History records project names,
+  operation labels, timing and outcomes. It excludes prompts, arguments, command
+  output and credentials.
   **Show Logs in Finder** reveals the local diagnostics file or its folder. **Copy Debug
   Info** includes the app build, CLI version, update settings and runtime. **Report an Issue**
   opens GitHub without attaching or sending anything.

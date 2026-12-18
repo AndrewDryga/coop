@@ -973,30 +973,18 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
         let cpu = selected().map(|b| b.cpu).sum::<f32>() + 0.0;
         format!("{cpu:.0}% CPU · {}", fmt_bytes(bytes as f64))
     };
-    let toolbar = div()
-        .flex()
-        .flex_none()
-        .px(px(28.))
-        .pb(px(12.))
-        .items_center()
-        .gap(px(10.))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .text_size(px(12.))
-                .text_color(theme::muted())
-                .when(!boxes.is_empty(), |d| d.clipped(format!("Workloads  {}    ·    Coop helpers  {}", usage(false), usage(true)))),
-        )
-        .child(
-            button("boxes-diagnostics", "Diagnostics", false).h(px(26.)).on_click(cx.listener(|this, _, _, cx| this.show_diagnostics(cx))),
-        );
     div()
         .flex_1()
         .min_h_0()
         .flex()
         .flex_col()
-        .child(toolbar)
+        .when(!boxes.is_empty(), |d| {
+            d.child(div().flex_none().px(px(TABLE_PAD)).pb(px(12.)).text_size(px(12.)).text_color(theme::muted()).clipped(format!(
+                "Workloads  {}    ·    Coop helpers  {}",
+                usage(false),
+                usage(true)
+            )))
+        })
         .child(table)
         .when_some(shell.tail.clone(), |d, tail| d.child(log_panel(shell, &tail, cx)))
 }

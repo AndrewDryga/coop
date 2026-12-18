@@ -900,6 +900,15 @@ impl Thread {
         locked(&self.asked).elapsed().as_secs_f64()
     }
 
+    pub fn is_startup(&self, started: std::time::Instant) -> bool {
+        locked(&self.startup).started == started
+    }
+
+    fn record_startup(&self, attempt: Startup, label: &str, seconds: f64, detail: &str) {
+        let source = crate::diagnostics::Source::Startup { thread: self.key(), started: attempt.started };
+        crate::diagnostics::record(&self.spec.dir, label, seconds, detail, Some(source));
+    }
+
     pub fn startup_label(&self) -> &'static str {
         locked(&self.startup).label
     }
@@ -943,7 +952,7 @@ impl Thread {
         step.changed = std::time::Instant::now();
         drop(step);
         locked(&self.startup_output).feed(&format!("{label}\n"));
-        crate::diagnostics::note(&self.spec.dir, previous.label, previous.changed.elapsed().as_secs_f64(), "Step finished");
+        self.record_startup(previous, previous.label, previous.changed.elapsed().as_secs_f64(), "Step finished");
         self.touch();
     }
 
@@ -963,8 +972,8 @@ impl Thread {
         log.exit = Some(0);
         drop(log);
         if !self.spec.argv.is_empty() {
-            crate::diagnostics::note(&self.spec.dir, finished.label, finished.changed.elapsed().as_secs_f64(), detail);
-            crate::diagnostics::note(&self.spec.dir, "Agent startup", finished.started.elapsed().as_secs_f64(), detail);
+            self.record_startup(finished, finished.label, finished.changed.elapsed().as_secs_f64(), detail);
+            self.record_startup(finished, "Agent startup", finished.started.elapsed().as_secs_f64(), detail);
         }
     }
 
@@ -1262,11 +1271,11 @@ impl Thread {
         locked(&self.timings).clear();
         let step = Startup::new();
         *locked(&self.startup) = step;
-        crate::diagnostics::note(&self.spec.dir, "Agent startup", 0.0, "Started");
         locked(&self.errs).clear();
         let mut log = live::ConsoleText::default();
         log.feed(&format!("{}\n", step.label));
         *locked(&self.startup_output) = log;
+        self.record_startup(step, "Agent startup", 0.0, "Started");
         self.set(state);
         let this = self.clone();
         std::thread::spawn(move || {
@@ -1968,6 +1977,15 @@ mod tests {
         let log = locked(&task.startup_output);
         assert!(log.exit.is_some());
         assert!(log.lines.iter().any(|l| l == "Waiting for a startup slot"));
+    }
+
+    #[test]
+    fn startup_log_is_tied_to_one_attempt() {
+        let t = Thread::open(Spec { project_agent: true, ..Default::default() });
+        let first = locked(&t.startup).started;
+        assert!(t.is_startup(first));
+        locked(&t.startup).started = first + std::time::Duration::from_secs(1);
+        assert!(!t.is_startup(first));
     }
 
     #[test]

@@ -1275,9 +1275,17 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     };
     check("coop's own helper containers start folded away", boxes(cx).0 > 0 && !boxes(cx).2);
     let before_stop = boxes(cx).4;
-    // The project header and first container sit below the diagnostics strip and cards.
-    let services_y = 302.0;
-    let container_y = 350.0;
+    let diagnostics = |cx: &mut gpui::AsyncApp| window.update(cx, |s, _, _| s.diagnostics.open).unwrap_or(false);
+    click(cx, 1360., 36.);
+    let opened = diagnostics(cx);
+    key(cx, "cmd-[");
+    let returned = !diagnostics(cx);
+    key(cx, "cmd-]");
+    let restored = diagnostics(cx);
+    click(cx, 371., 36.);
+    check("Diagnostics shares the Boxes header and navigation history", opened && returned && restored && !diagnostics(cx));
+    let services_y = 294.0;
+    let container_y = 342.0;
     click(cx, 1383.0, container_y);
     let armed = window.update(cx, |shell, _, _| shell.delete_armed.is_some()).unwrap_or(false);
     key(cx, "tab");
