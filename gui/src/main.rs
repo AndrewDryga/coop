@@ -1565,6 +1565,12 @@ fn main() {
                                 shell.open_approval(project, cx);
                                 shell.approve = Some(approve::Session::simulated(project, None));
                             }
+                            // The panel while coop saves the yes.
+                            ("approval-saving", project) => {
+                                shell.open_approval(project, cx);
+                                let doc = shell.approve.as_ref().and_then(|s| s.doc());
+                                shell.approve = Some(approve::Session::simulated_saving(project, doc));
+                            }
                             // coop's offer to add the rules a project's services lack.
                             ("approval-rules", project) => {
                                 shell.demo.update(|w| demo::services_need_rules(w, project));

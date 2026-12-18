@@ -1009,6 +1009,13 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     let _ = window.update(cx, |shell, _, cx| shell.answer_approval(true, cx));
     cx.background_executor().timer(Duration::from_millis(300)).await;
     check("approving in the panel settles the request", !waiting(cx));
+    let shown = window
+        .update(cx, |shell, _, _| {
+            let world = shell.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+            crate::views::network::has_side_panel(shell, &world) && shell.approve.as_ref().is_some_and(|s| s.done() == Some(true))
+        })
+        .unwrap_or(false);
+    check("an approval's result stays in the panel until it is closed", shown);
     let _ = window.update(cx, |shell, _, cx| {
         shell.close_approval(cx);
         shell.scope = Default::default();

@@ -1096,21 +1096,36 @@ pub fn header_action(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
     )
 }
 
-/// Settings are available even when the project has no pending request.
+/// Settings are available even when the project has no pending request, and an approval's
+/// result stays in the panel until the person closes it.
 fn approval_open(shell: &Shell, w: &World) -> bool {
-    shell.approval.as_ref().is_some_and(|name| {
-        shell.scope.project.as_ref() == Some(name)
-            && w.project(name).is_some_and(|p| {
-                shell.approval_fork.is_some() || p.waits_on_network() || !shell.approve.as_ref().is_some_and(|s| s.done() == Some(true))
-            })
-    })
+    shell.approval.as_ref().is_some_and(|name| shell.scope.project.as_ref() == Some(name) && w.project(name).is_some())
 }
 
-fn network_settings(settings: &crate::approve::Settings, cx: &mut Context<Shell>) -> Div {
-    let services = settings.services;
-    let offline = settings.mode == "offline";
+/// The project's mode and services. Before coop has printed them the row is drawn in its place
+/// from what `coop net` reported, and while coop saves the yes it stays; `locked` says why
+/// nothing can be pressed then, so the panel keeps its shape.
+fn network_settings(mode: &str, services: bool, locked: Option<&'static str>, cx: &mut Context<Shell>) -> Div {
+    let enabled = locked.is_none();
+    let offline = mode == "offline";
     let modes = segmented([("filtered", "Filtered"), ("open", "Open"), ("offline", "Offline")].map(|(id, label)| {
-        let selected = settings.mode == id;
+        let selected = mode == id;
+        if !enabled {
+            // The segment's look, without its hover or press.
+            return div()
+                .id(id)
+                .px(px(12.))
+                .flex()
+                .flex_none()
+                .items_center()
+                .text_size(px(12.5))
+                .font_weight(FontWeight::MEDIUM)
+                .whitespace_nowrap()
+                .text_color(theme::muted())
+                .when(selected, |d| d.bg(theme::white(0.07)))
+                .when_some(locked, |d, why| d.tooltip(tip(why)))
+                .child(label);
+        }
         segment(id, label, selected).when(!selected, |d| {
             d.on_click(cx.listener(move |this, _, _, cx| {
                 if let Some(session) = &this.approve {
@@ -1120,7 +1135,7 @@ fn network_settings(settings: &crate::approve::Settings, cx: &mut Context<Shell>
             }))
         })
     }));
-    let mode = settings.mode.clone();
+    let mode = mode.to_string();
     let (symbol, hint) = match mode.as_str() {
         "open" => ("alert", "Allows all destinations, including private networks."),
         "offline" => ("ban", "Blocks all connections, including the agent’s provider."),
@@ -1145,12 +1160,13 @@ fn network_settings(settings: &crate::approve::Settings, cx: &mut Context<Shell>
                 .child(hint),
         )
         .child(
-            checkbox("project-services", "Use project services", services && !offline, !offline)
+            checkbox("project-services", "Use project services", services && !offline, enabled && !offline)
                 .mt(px(12.))
                 .h(px(28.))
                 .flex_row_reverse()
                 .justify_between()
-                .when(!offline, |d| {
+                .when_some(locked, |d, why| d.tooltip(tip(why)))
+                .when(enabled && !offline, |d| {
                     d.on_click(cx.listener(move |this, _, _, cx| {
                         if let Some(session) = &this.approve {
                             session.preview_settings(mode.clone(), !services);
@@ -1299,19 +1315,15 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
     let policy = project.policy.as_ref().filter(|_| fork.is_none());
     let pending = policy.and_then(|p| p.pending.as_ref());
     let mut review = shell.approve.as_ref().filter(|s| s.project == name).map(|s| s.review()).unwrap_or_default();
+    // The mode the settings row shows until coop approve has printed the project's settings.
+    let mut reading = None;
     if let Some((policy, pending)) = policy.zip(pending).filter(|_| !review.loaded) {
         // coop approve has not printed yet. Draw what coop net already reported in the layout
         // coop approve uses, so the panel does not change shape when the full review arrives.
         use crate::approve::{Part, Row};
         let row = |mark: char, r: &Rule| Row { mark, depth: 0, text: crate::approve::destination_line(&r.host, &r.ports, &r.proto) };
         let mode = if pending.requested_mode.is_empty() { pending.mode.as_str() } else { pending.requested_mode.as_str() };
-        if mode == "filtered" {
-            review.parts.push(Part {
-                title: "Network access".into(),
-                legend: String::new(),
-                rows: vec![Row { mark: ' ', depth: 0, text: "Filtered: only approved network traffic is allowed.".into() }],
-            });
-        }
+        reading = Some(if mode.is_empty() { "filtered" } else { mode });
         let gone = |r: &Rule| pending.remove.iter().any(|x| x.same_destination(r));
         let mut rows: Vec<Row> = policy.rules.iter().filter(|r| !r.pending && !gone(r)).map(|r| row(' ', r)).collect();
         rows.extend(pending.add.iter().map(|r| row('+', r)));
@@ -1327,7 +1339,7 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
         "Services need network rules".into()
     } else if preview.is_some() || review.settled || review.working.is_some() || review.done.is_some() {
         "Network settings".into()
-    } else if review.loaded {
+    } else if review.loaded || pending.is_some_and(|p| !p.refused) {
         "Review project access".into()
     } else {
         pending
@@ -1351,7 +1363,18 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
         .overflow_y_scroll()
         .px(px(20.))
         .pb(px(20.))
-        .children(review.settings.as_ref().map(|settings| network_settings(settings, cx)))
+        .children(match (&review.settings, reading) {
+            (Some(settings), _) => {
+                let locked = match (review.answered.is_empty(), review.question.is_some()) {
+                    (true, _) => None,
+                    (false, true) => Some("Answer the question below first"),
+                    (false, false) => Some("coop is saving the approval"),
+                };
+                Some(network_settings(&settings.mode, settings.services, locked, cx))
+            }
+            (None, Some(mode)) => Some(network_settings(mode, false, Some("Reading the project's settings"), cx)),
+            (None, None) => None,
+        })
         .children(preview.filter(|s| s.changed()).map(settings_preview))
         .children(review.parts.iter().filter(|p| !p.rows.is_empty()).map(|part| {
             let (plus, minus) = (part.rows.iter().filter(|r| r.mark == '+').count(), part.rows.iter().filter(|r| r.mark == '-').count());
@@ -1555,16 +1578,26 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
                             .on_click(cx.listener(|this, _, _, cx| this.review_approval(cx))),
                     ),
             ),
-        (_, None, None) => foot
-            .child(said(
-                match review.working {
-                    Some(working) => working.into(),
-                    None if review.answered.is_empty() => "Reading the request…".into(),
-                    None => "coop is working…".into(),
-                },
-                theme::muted(),
-            ))
-            .children(review.after.iter().map(|l| said(l.clone(), theme::body()))),
+        // The review's buttons in their place while coop reads it, and while it saves the yes.
+        (_, None, None) => {
+            let reading = review.answered.is_empty();
+            let why = if reading { "Reading the request" } else { "coop is saving the approval" };
+            foot.children(review.working.map(|working| said(working.into(), theme::muted())))
+                .children(review.after.iter().map(|l| said(l.clone(), theme::body())))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(div().flex_1())
+                        .child(idle_button("approval-no", "Decline", why).h(px(32.)).px(px(16.)))
+                        .child(if reading {
+                            idle_button("approval-yes", if review.yes.is_empty() { "Approve" } else { review.yes }, why).h(px(32.)).px(px(16.))
+                        } else {
+                            busy_button("approval-yes", "Approving…").h(px(32.)).px(px(16.))
+                        }),
+                )
+        }
     };
 
     Some(

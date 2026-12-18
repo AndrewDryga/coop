@@ -202,6 +202,18 @@ impl Session {
         })
     }
 
+    /// The same, as it is while coop saves the yes, for the shot hooks: the real save takes a
+    /// moment, the simulated one none.
+    pub fn simulated_saving(project: &str, doc: Option<Value>) -> Arc<Session> {
+        let session = Session::simulated(project, doc);
+        {
+            let mut state = session.lock();
+            state.said_yes = true;
+            state.saving = true;
+        }
+        session
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -375,7 +387,8 @@ impl Session {
             review.earlier.clear();
             return review;
         }
-        if !state.said_yes && !state.saving && state.done.is_none() {
+        // Shown after the yes too, where the panel cannot change them, so it keeps its shape.
+        if state.done.is_none() {
             review.settings = state.settings.clone();
         }
         if let Some(working) = state.editing {
@@ -1386,6 +1399,22 @@ esac
         assert_eq!(ssh_questions(&json!({}), Some(&keys)), [(Ssh::Trust, TRUST_QUESTION.to_string())]);
         keys["hosts"][2]["keys"].as_array_mut().unwrap().remove(0);
         assert!(ssh_questions(&json!({}), Some(&keys)).is_empty());
+    }
+
+    #[test]
+    fn the_settings_stay_while_the_yes_saves_and_the_result_replaces_the_question() {
+        let doc = json!({"version": 2, "project": "/p", "pending": true, "approve": {"mode": "filtered", "rules": []}, "digest": "ab"});
+        let saving = Session::simulated_saving("p", Some(doc.clone())).review();
+        // The panel keeps the settings row and its buttons in place: no question, nothing done yet.
+        assert!(saving.settings.is_some() && saving.question.is_none() && saving.done.is_none());
+        assert_eq!(saving.answered.len(), 1);
+        let session = Session::simulated("p", Some(doc));
+        session.answer(true);
+        let done = session.review();
+        assert_eq!((done.done, done.question.as_deref(), done.settings.is_some()), (Some(true), None, false));
+        // A finished review takes no second answer.
+        session.answer(false);
+        assert_eq!(session.review().done, Some(true));
     }
 
     #[test]

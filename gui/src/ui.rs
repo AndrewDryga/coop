@@ -10645,9 +10645,8 @@ impl Shell {
         if session.done().is_none() || session.told.swap(true, Ordering::Relaxed) {
             return;
         }
+        // The result stays in the panel until the person closes it: no toast repeats it.
         if session.done() == Some(true) {
-            let line =
-                session.review().after.last().map(|l| l.trim_start_matches('✓').trim().to_string()).unwrap_or_else(|| "Approved".into());
             match self.mode {
                 // A fork's approval is its own: the project's request stays as it is.
                 Mode::Demo => self.demo.update(|w| {
@@ -10659,9 +10658,14 @@ impl Shell {
                         demo::approve(w, &project);
                     }
                 }),
-                Mode::Live => self.live.poke.store(true, Ordering::Relaxed),
+                Mode::Live => {
+                    // The sidebar's waiting count clears with the result, not at coop's next read.
+                    if self.approval_fork.is_none() {
+                        self.shared().update(|w| w.needs.retain(|n| !(n.kind == NeedKind::Approval && n.project == project)));
+                    }
+                    self.live.poke.store(true, Ordering::Relaxed)
+                }
             }
-            self.say(line, cx);
         }
     }
 
@@ -13208,14 +13212,6 @@ impl Render for Shell {
         let shared = self.shared().clone();
         let world = shared.world.lock().unwrap_or_else(|e| e.into_inner());
         let w: &World = &world;
-        // Release the finished session once the refreshed policy has caught up.
-        // Keeping it after the panel disappears prevents idle updates.
-        if self.approval_fork.is_none()
-            && self.approve.as_ref().is_some_and(|s| s.told.load(Ordering::Relaxed) && s.done() == Some(true))
-            && self.approval.as_deref().is_some_and(|p| w.project(p).is_some_and(|p| !p.waits_on_network()))
-        {
-            self.close_approval(cx);
-        }
         self.signed_in = w.providers.iter().filter(|p| p.accounts.iter().any(|a| a.ok)).map(|p| p.name.to_lowercase()).collect();
         if let Some(text) = self.pick_switched.take() {
             self.say(text, cx);

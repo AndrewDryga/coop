@@ -380,6 +380,8 @@ may reach.
   the network mode, the rules, secrets and SSH hosts added or removed, and the file access in
   coop's own display form. Approve runs `coop approve --digest <digest> --yes` with the digest of
   the review shown, so a project changed since then is refused and the panel shows coop's reason.
+  While coop reads the review the panel already has its final layout, with its controls disabled;
+  while it saves, Approve shows **Approving…**. The result stays in the panel until you close it.
   Decline saves nothing. For `box.ssh` hosts, Approve first reads the servers' host keys with
   `coop approve --digest <digest> --host-keys`; the panel shows them and asks coop's questions
   about them, and the save passes the answers with the keys' digest, so it pins only the keys
