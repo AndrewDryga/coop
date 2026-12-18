@@ -1830,7 +1830,12 @@ pub fn services_panel(shell: &Shell, cx: &mut Context<Shell>) -> Option<Div> {
         ),
     };
     let close = icon_button("close-services", "x", "Closes the panel. The services stay stopped.").on_click(cx.listener(|this, _, _, cx| this.close_services(cx)));
-    let headline = if session.serve().is_some() { format!("Start {name}'s dev server") } else { format!("Start {name}'s services") };
+    // A fork's preview runs from the fork's folder, so the headline names the fork.
+    let headline = match (&session.fork, session.serve().is_some()) {
+        (Some(fork), _) => format!("Start fork {fork}'s dev server"),
+        (None, true) => format!("Start {name}'s dev server"),
+        (None, false) => format!("Start {name}'s services"),
+    };
     Some(review_frame((label, color), name.clone(), None, close, headline, body, foot))
 }
 

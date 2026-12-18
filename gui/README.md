@@ -1058,6 +1058,12 @@ does not name it back is not read, nor is one whose object or ref store links el
   elsewhere with `coop stop <id>`. A start that failed shows a notice with its last lines and
   **View log**. A project with no `serve.command` offers **Set up preview**, which files a task for
   its agent. With All projects chosen, Overview lists each project whose preview runs, with **Open**.
+- **Review** offers the same control in a fork's header, left of **Merge**: the review reads
+  `coop up --serve` in the fork's folder and asks its own questions, and the console tab is named
+  `Preview · <project> · fork <name>`. While the fork's preview runs, **Merge** says to stop it
+  first, because `coop fork merge` refuses while a fork's box runs; **Discard** stops it first. When
+  the Super Agent offers `preview <fork>`, the button opens that review only for a fork of the
+  conversation's project with exactly that name; any other name draws no button.
 - Each dev server shows its own published ports. Click an HTTP address to open it or a WebSocket
   address to copy it. Boxes names each server after its project and marks dependencies.
   Click the terminal icon beside a server or its **Dev server** entry in the sidebar to follow
@@ -1275,6 +1281,8 @@ low-disk warning shows.
 `preview=<project>[:<fork>]` presses Start preview on the page shown, its review beside it;
 `preview-starting=…` stages an approved start before its box serves, `preview-running=…` gives the
 preview's box two addresses, and `preview-failed=…` a start that failed. The simulated atlas-api has a dev server.
+`merge` asks the Review page's merge, before its second press. `agent=preview` has the agent offer a
+preview of fork quota and of a fork atlas-api does not have, which draws no button.
 `COOP_GUI_DIFF=<file>` shows that file's diff, for example `git show` output, in place of every
 simulated one.
 `COOP_GUI_GROW` gives the simulation more than it has, for a picture of a crowded page: a comma

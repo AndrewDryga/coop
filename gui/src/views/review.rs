@@ -3237,6 +3237,7 @@ fn confirm_merge(this: &mut Shell, cx: &mut Context<Shell>) {
 
 fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32, cx: &mut Context<Shell>) -> Div {
     let compact = width < 690.;
+    let previewing = super::preview::running(w, &project.name, Some(&f.name));
     let asked = shell.asked.get(&(project.name.clone(), f.name.clone())).copied();
     let review = shell.review.clone();
     let busy = shell.op_running();
@@ -3337,6 +3338,9 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
             d.child(button("fork-stop", "Stop", false).tooltip(tip("Stops the fork's loop. Its work and its task are kept.")).on_click(cx.listener(move |this, _, _, cx| this.stop_fork(&project, &name, cx))))
         })
         .children(checkout)
+        // The fork's own preview, a neutral button left of the main one: its dev server, started
+        // from the fork's folder.
+        .when(project.dev_server, |d| d.child(super::preview::control(shell, w, project, Some(&f.name), cx)))
         .when(shell.pr_watches.fork.as_ref().is_some_and(|w| w.failed), |d| {
             d.child(icon_button("pr-retry", "alert", "Couldn’t check for PR updates. Click to retry.").on_click(cx.listener(
                 |this, _, _, cx| {
@@ -3542,6 +3546,14 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
         .when(f.state == "changed" && !f.drift_line.is_empty() && !f.reviews_again(), |d| {
             d.child(notice(Tone::Warn, "A new review cannot take this change", f.drift_line.clone()))
         })
+        // coop merges a fork only once its boxes stop, the preview's too: it says so and offers Stop.
+        .when(shell.confirm_merge && can_merge && previewing, |d| {
+            d.child(
+                notice(Tone::Warn, format!("Fork {}'s preview is running", f.name), "coop merges the fork after its preview stops.")
+                    .items_center()
+                    .child(super::preview::stop_button(shell, &project.name, Some(&f.name), cx)),
+            )
+        })
         .when(shell.confirm_merge && can_merge, |d| {
             // The second press. It says everything the merge will do.
             d.child(confirm_card(
@@ -3567,7 +3579,11 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                     this.confirm_merge = false;
                     cx.notify();
                 })),
-                button("merge-go", "Merge and delete the fork", true).on_click(cx.listener(|this, _, _, cx| this.start_op(OpKind::Merge, cx))),
+                if previewing {
+                    idle_button("merge-go", "Merge and delete the fork", "Stop the fork's preview first")
+                } else {
+                    button("merge-go", "Merge and delete the fork", true).on_click(cx.listener(|this, _, _, cx| this.start_op(OpKind::Merge, cx)))
+                },
             ))
         })
         .when(shell.confirm_discard && review.is_some() && !busy, |d| {
@@ -3596,7 +3612,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
             };
             // Discarding stops whatever still works in the fork: its loop, its agent, its other boxes.
             let talking = shell.fork_threads.get(&(project.name.clone(), f.name.clone())).is_some_and(|t| !matches!(t.state(), crate::acp::State::Off));
-            if f.detached || f.running || talking {
+            if f.detached || f.running || talking || previewing {
                 said.push_str(" Its agent and boxes are stopped first.");
             }
             if returning > 0 {

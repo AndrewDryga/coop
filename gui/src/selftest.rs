@@ -1832,6 +1832,40 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
             && review.2.0 > 0
             && review.2.1 > 5,
     );
+    // The fork's Start preview, pressed where Review drew it: the review beside the page names the
+    // fork and its console tab too, and Stop preview stops it on a second press. An agent's offer
+    // draws a button only for a fork of that name.
+    let fork_previewing = |cx: &mut gpui::AsyncApp| {
+        window
+            .update(cx, |shell, _, _| views::preview::running(&shell.shared().world.lock().unwrap(), "atlas-api", Some("quota")))
+            .unwrap_or(false)
+    };
+    let started = press(cx, "preview-start");
+    let asked = window
+        .update(cx, |shell, _, _| shell.start_review.as_ref().is_some_and(|s| s.fork.as_deref() == Some("quota")) && shell.start_review_here())
+        .unwrap_or(false);
+    let _ = window.update(cx, |shell, _, cx| {
+        shell.answer_services(true, cx);
+        shell.answer_services(true, cx);
+    });
+    send(cx, vec![]);
+    let serving = fork_previewing(cx) && !previewing(cx);
+    let console = window.update(cx, |shell, _, _| shell.console.as_ref().map(|c| c.label.clone())).ok().flatten();
+    let first = press(cx, "preview-stop");
+    let armed = fork_previewing(cx);
+    let second = press(cx, "preview-stop");
+    let stopped = !fork_previewing(cx);
+    let offers = window
+        .update(cx, |shell, _, _| {
+            let dir = shell.shared().world.lock().unwrap().project("atlas-api").map(|p| p.path.clone()).unwrap_or_default();
+            shell.offer_names_fork(&dir, "quota") && !shell.offer_names_fork(&dir, "no-such-fork") && !shell.offer_names_fork(&dir, "csv-export")
+        })
+        .unwrap_or(false);
+    check(
+        "a fork's Start preview on Review asks about the fork and runs in its own console; an offer names only that project's forks",
+        started && asked && serving && console.as_deref() == Some("Preview · atlas-api · fork quota") && first && armed && second && stopped && offers,
+    );
+    let _ = window.update(cx, |shell, _, cx| shell.close_consoles(cx));
 
     click(cx, 783., 166.);
     click(cx, 880., 219.);

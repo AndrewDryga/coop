@@ -4887,8 +4887,17 @@ impl Shell {
             cx.notify();
         };
         let done = format!("Discarded fork {name}.");
+        // Its preview stops first, as closing its console tab stops it; coop's removal stops any
+        // other box the fork still has.
+        let previewed = self.shared().world.lock().ok().and_then(|w| views::preview::folder(&w, project, Some(name)));
+        if let Some(console) = previewed.and_then(|dir| self.active_console(&crate::start::console_label(project, Some(name)), &dir)) {
+            self.remove_console(&console);
+        }
         if self.mode == Mode::Demo {
-            self.demo.update(|w| demo::discard_fork(w, project, name));
+            self.demo.update(|w| {
+                demo::serve(w, project, Some(name), false);
+                demo::discard_fork(w, project, name);
+            });
             leave(self, cx);
             return self.say(done, cx);
         }
@@ -7579,6 +7588,7 @@ impl Shell {
                     tasks: p.tasks.clone(),
                     backlog: p.backlog.clone(),
                     forks: p.forks.iter().map(|f| (f.name.clone(), f.running)).collect(),
+                    serves: p.dev_server,
                     boxes: w.runs.iter().filter(|r| r.project == p.name).map(|r| (r.id.clone(), r.agent.clone(), r.name.clone())).collect(),
                     looping: w.runs.iter().any(|r| r.project == p.name && r.kind == RunKind::Loop),
                 };
@@ -7599,6 +7609,16 @@ impl Shell {
             None if facts.projects.contains_key(about) => (about.to_string(), String::new()),
             None => (own.clone(), about.to_string()),
         };
+        // A fork of this conversation's own project, by its exact name: Start preview's review for it.
+        if kind == "preview" {
+            let serves = facts.projects.get(&own).map(|k| k.serves);
+            let why_not = match serves {
+                _ if !self.offer_names_fork(dir, about) => Some(format!("{own} has no fork named {about}.")),
+                Some(false) => Some(format!("{own} has no dev server command, so there is nothing to preview.")),
+                _ => None,
+            };
+            return OfferLook { shown: about.to_string(), other: None, why_not, now: None };
+        }
         let wide = |text: String| if project == own { text } else { format!("{project}: {text}") };
         let of = |text: &str| {
             if project == own {
@@ -7794,6 +7814,14 @@ impl Shell {
         OfferLook { shown, other: (project != own).then_some(project), why_not, now }
     }
 
+    /// The offer's conversation's project has a fork of exactly this name. A preview offer that
+    /// names none draws no button.
+    pub fn offer_names_fork(&self, dir: &str, name: &str) -> bool {
+        let facts = self.offer_facts.borrow();
+        let own = facts.paths.get(dir).cloned().or_else(|| self.task.as_ref().map(|t| t.0.clone())).unwrap_or_default();
+        facts.projects.get(&own).is_some_and(|k| k.forks.contains_key(name))
+    }
+
     /// What an offer that shows something at work does when it is pressed.
     pub fn offer_press(&mut self, press: &OfferPress, cx: &mut Context<Self>) {
         match press {
@@ -7887,6 +7915,13 @@ impl Shell {
                 self.offers_taken.remove(&key);
                 let (project, sha) = self.offer_about(&project, about);
                 self.ask_undo(&project, &sha, cx);
+            }
+            // It opens the fork and Start preview's review beside it, where the start is approved,
+            // so it can be pressed again.
+            "preview" => {
+                self.offers_taken.remove(&key);
+                self.open_fork(&project, about, cx);
+                self.start_preview(&project, Some(about), cx);
             }
             // It only opens a view, so it can be pressed again.
             "screens" => {
@@ -15485,6 +15520,8 @@ struct ProjectFacts {
     backlog: TaskList,
     /// By name: whether its loop runs.
     forks: HashMap<String, bool>,
+    /// It has a dev server command, so its forks can be previewed.
+    serves: bool,
     /// The running boxes: id, agent, and what the rail calls it.
     boxes: Vec<(String, String, String)>,
     looping: bool,

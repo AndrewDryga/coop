@@ -1308,6 +1308,8 @@ fn main() {
                             // The console after a command that printed a few lines. Live mode only.
                             ("console", _) => shell.console("Loop · Say hi", "/tmp", &["sh".to_string(), "-c".to_string(), std::env::var("COOP_GUI_CONSOLE_CMD").unwrap_or_else(|_| "echo first line; seq 1 30; echo a long line that should wrap when the window is narrow enough to need it: the quick brown fox jumps over the lazy dog again and again and again and again and again and again and again and again and again and again".to_string())], false, cx),
                             ("discard", _) => shell.confirm_discard = true,
+                            // The Review page's merge asked, before the second press.
+                            ("merge", _) => shell.confirm_merge = true,
                             // "said-files=<dir>": the drawer's conversation run in that folder, with
                             // messages that name files in it, one of them gone.
                             ("said-files", dir) => {
@@ -1407,6 +1409,18 @@ fn main() {
                                             t.push(acp::Item::Agent(format!("Answer {n}.\n\n- One point about it.\n- A second point.\n- A third point, so the drawer has to scroll.")));
                                         }
                                     }
+                                }
+                                // "agent=preview": the agent offers a preview of fork quota, and of a fork
+                                // atlas-api does not have, which draws no button. An offer names a fork of
+                                // the conversation's own project, so this one runs in the project's folder.
+                                if how == "preview" {
+                                    let dir = shell.shared().world.lock().unwrap().project("atlas-api").map(|p| p.path.clone()).unwrap_or_default();
+                                    let t = acp::Thread::open(acp::Spec { dir, ..Default::default() });
+                                    t.push(acp::Item::You("Can I try the quota fork before I merge it?".into()));
+                                    t.push(acp::Item::Agent(
+                                        "Fork quota is ready. Start its preview to use it in the browser before you merge.\n\n```actions\npreview quota\npreview no-such-fork\n```".into(),
+                                    ));
+                                    shell.project_threads.insert("atlas-api".into(), t);
                                 }
                                 if how == "long" {
                                     shell.attach_files(vec!["/tmp/before.png".into()], 1, cx);

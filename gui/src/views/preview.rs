@@ -131,18 +131,20 @@ pub fn control(shell: &Shell, w: &World, p: &Project, fork: Option<&str>, cx: &m
                 .tooltip(tip(format!("Starts {named}'s dev server. Its questions are asked beside the page.")))
                 .on_click(cx.listener(move |this, _, _, cx| this.start_preview(&project, owned.as_deref(), cx))),
         ),
-        State::Running(links) => {
-            let armed = shell.delete_waits(&stop_key(&p.name, fork));
-            let stop = {
-                let (project, owned) = (project.clone(), owned.clone());
-                ButtonSize::REGULAR.button("preview-stop", if armed { "Press again to stop" } else { "Stop preview" }, false)
-                    .track_scroll(&shell.scroll("preview-stop").handle)
-                    .tooltip(tip(format!("Stops {named}'s dev server. Press twice.")))
-                    .on_click(cx.listener(move |this, _, _, cx| this.stop_preview(&project, owned.as_deref(), cx)))
-            };
-            row.child(open_button(shell, &links, &named, cx)).child(stop)
-        }
+        State::Running(links) => row.child(open_button(shell, &links, &named, cx)).child(stop_button(shell, &p.name, fork, cx)),
     }
+}
+
+/// Stop preview: a running preview is work it interrupts, so it stops on a second press within
+/// six seconds.
+pub fn stop_button(shell: &Shell, project: &str, fork: Option<&str>, cx: &mut Context<Shell>) -> gpui::Stateful<Div> {
+    let armed = shell.delete_waits(&stop_key(project, fork));
+    let named = what(project, fork);
+    let (project, fork) = (project.to_string(), fork.map(String::from));
+    ButtonSize::REGULAR.button("preview-stop", if armed { "Press again to stop" } else { "Stop preview" }, false)
+        .track_scroll(&shell.scroll("preview-stop").handle)
+        .tooltip(tip(format!("Stops {named}'s dev server. Press twice.")))
+        .on_click(cx.listener(move |this, _, _, cx| this.stop_preview(&project, fork.as_deref(), cx)))
 }
 
 /// Open preview: the first address, and a menu of all of them when there are several.

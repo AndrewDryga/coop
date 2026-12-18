@@ -5904,6 +5904,10 @@ fn rich_view(
             Block::Actions(offers) => {
                 let mut row = div().flex().flex_wrap().gap(px(8.));
                 for (k, (kind, about)) in offers.iter().enumerate() {
+                    // A preview of a fork this project does not have is no button at all.
+                    if kind == "preview" && !shell.offer_names_fork(dir, about) {
+                        continue;
+                    }
                     let offer_key = (key.0, key.1, part + k);
                     let taken = shell.offers_taken.contains(&offer_key);
                     // What it names, by its title, and why it cannot be pressed when that is not there.
@@ -5940,6 +5944,7 @@ fn rich_view(
                             .unwrap_or_else(|| "Review the approval request".to_string()),
                         ("review", _) => format!("Open the review of {about_s}"),
                         ("screens", _) => format!("Show the screenshots of {about_s}"),
+                        ("preview", _) => format!("Start preview of fork {about_s}"),
                         ("undo", _) => format!("Undo commit {about_s}…"),
                         ("push", _) => {
                             of.map(|p| format!("Sign and push {p}'s commits…")).unwrap_or_else(|| "Sign and push the commits…".to_string())
@@ -5967,7 +5972,7 @@ fn rich_view(
                     // An answer is read whole before it is pressed, on a row of its own; the others are one line.
                     let wraps = matches!(kind.as_str(), "answer" | "decide" | "group" | "reopen" | "rework");
                     // One that only opens a page is outlined quietly: amber is for what acts at once.
-                    let opens = matches!(kind.as_str(), "review" | "merge" | "approve" | "push" | "screens" | "undo");
+                    let opens = matches!(kind.as_str(), "review" | "merge" | "approve" | "push" | "screens" | "undo" | "preview");
                     let held = followup.is_some_and(|f| !matches!(f.state, FollowUpState::Made(_)));
                     let refused = held.then(|| "Coop cannot reopen this task. Create the follow-up task below, or cancel it.".to_string());
                     let missing = look.why_not.clone().or(refused).filter(|_| !taken && !closed);
@@ -5983,6 +5988,7 @@ fn rich_view(
                         "push" => "up",
                         "review" => "diff",
                         "screens" => "image",
+                        "preview" => "eye",
                         "undo" => "undo",
                         _ => "right",
                     };

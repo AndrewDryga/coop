@@ -517,6 +517,8 @@ fn parse_blocks(text: &str, base: Option<&Path>) -> Vec<Block> {
                     .filter(|(_, about)| !about.trim().trim_matches('`').starts_with('-'))
                     .filter(|(kind, about)| match *kind {
                         "run" | "task" | "answer" | "review" | "merge" | "stop" | "stop-box" | "promote" | "undo" => !about.trim().is_empty(),
+                        // A fork of the conversation's project, by its name alone.
+                        "preview" => !about.trim().is_empty() && !about.trim().contains(char::is_whitespace),
                         // The tasks whose screenshots to show, in the order to show them.
                         "screens" => !about.trim().is_empty(),
                         // A named task's answer: the task, then the answer.
@@ -1289,6 +1291,11 @@ pub fn selftest() -> Vec<String> {
     expect(
         "an offer to move a backlog task to todo names its task",
         matches!(&m[..], [Block::Actions(a)] if a.len() == 1 && a[0] == ("promote".to_string(), "2026-01-05-a".to_string())),
+    );
+    let preview = parse("```actions\npreview quota\npreview quota --yes\npreview `-p`\npreview\n```", None);
+    expect(
+        "an offer to preview a fork names the fork alone: no option, no second word",
+        matches!(&preview[..], [Block::Actions(a)] if a.len() == 1 && a[0] == ("preview".to_string(), "quota".to_string())),
     );
     let undo = parse("```actions\nundo atlas-api/bd23b4e\nundo\n```", None);
     expect(
