@@ -1012,22 +1012,19 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                                 Tone::Fail,
                                 "Discard this comment?",
                                 div().child(discard_note_detail(&typed)),
-                                crate::controls::placed(
-                                    button("shot-note-keep", "Cancel", false).track_focus(&shell.confirm_focus).on_click(cx.listener(|this, _, _, cx| {
-                                        cx.stop_propagation();
-                                        if let Some(view) = this.lightbox.as_mut() {
-                                            view.asking = None;
-                                        }
-                                        cx.notify();
-                                    })),
-                                    "shot note keep",
-                                ),
-                                crate::controls::placed(
+                                button("shot-note-keep", "Cancel", false).track_focus(&shell.confirm_focus).on_click(cx.listener(|this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    if let Some(view) = this.lightbox.as_mut() {
+                                        view.asking = None;
+                                    }
+                                    cx.notify();
+                                })),
+                                crate::controls::probe(
                                     danger_button("shot-note-discard", "Discard comment").on_click(cx.listener(|this, _, _, cx| {
                                         cx.stop_propagation();
                                         this.discard_shot_note(cx)
                                     })),
-                                    "shot note discard",
+                                    || "shot note discard",
                                 ),
                             )),
                         )
