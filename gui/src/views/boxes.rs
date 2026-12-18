@@ -292,8 +292,9 @@ fn row(cols: Columns, shell: &Shell, w: &World, b: &BoxStat, place: Place, cx: &
                 .flex()
                 .items_center()
                 .gap(px(theme::SPACE_8))
-                .when(matches!(place, Place::SubTotal(_) | Place::Part), |d| d.pl(px(21.)))
-                .when(place == Place::SubPart, |d| d.pl(px(42.)))
+                // A level in is one chevron and its gap, so a part's name sits under its group's.
+                .when(matches!(place, Place::SubTotal(_) | Place::Part), |d| d.pl(px(theme::ICON_SM + theme::SPACE_8)))
+                .when(place == Place::SubPart, |d| d.pl(px(2. * (theme::ICON_SM + theme::SPACE_8))))
                 .when_some(
                     Some(place).and_then(|p| if let Place::Total(open) | Place::SubTotal(open) = p { Some(open) } else { None }),
                     |d, open| d.child(icon(if open { "chevron-down" } else { "right" }, theme::ICON_SM, theme::muted())),
@@ -388,7 +389,7 @@ fn row(cols: Columns, shell: &Shell, w: &World, b: &BoxStat, place: Place, cx: &
                         div().relative().flex_none().child(
                             action(SharedString::from(format!("ports-{}", b.container)))
                                 .px(px(theme::SPACE_6))
-                                .rounded(px(5.))
+                                .rounded(px(theme::RADIUS_6))
                                 .bg(theme::white(if open { 0.14 } else { 0.08 }))
                                 .hover(|s| s.bg(theme::white(0.14)))
                                 .font_family(MONO)
@@ -518,7 +519,7 @@ fn row(cols: Columns, shell: &Shell, w: &World, b: &BoxStat, place: Place, cx: &
                             .flex()
                             .items_center()
                             .gap(px(theme::SPACE_6))
-                            .p(px(3.))
+                            .p(px(theme::SPACE_4))
                             .child(choice("Stop", false, gentle, cx))
                             .when(!ids.is_empty(), |d| {
                                 d.child(choice(
@@ -615,7 +616,7 @@ fn group_row() -> Div {
         .px(px(theme::SPACE_16))
         .flex()
         .items_center()
-        .gap(px(10.))
+        .gap(px(theme::SPACE_8))
         .bg(theme::white(0.02))
         .border_b_1()
         .border_color(theme::rule())
@@ -641,10 +642,10 @@ fn log_panel(shell: &Shell, tail: &LogTail, cx: &mut Context<Shell>) -> Div {
                 .flex_none()
                 .px(px(theme::SPACE_28))
                 .pt(px(theme::SPACE_12))
-                .pb(px(10.))
+                .pb(px(theme::SPACE_12))
                 .flex()
                 .items_center()
-                .gap(px(10.))
+                .gap(px(theme::SPACE_12))
                 .border_b_1()
                 .border_color(theme::rule())
                 .child(
@@ -670,7 +671,7 @@ fn log_panel(shell: &Shell, tail: &LogTail, cx: &mut Context<Shell>) -> Div {
                         .flex()
                         .flex_none()
                         .items_center()
-                        .gap(px(7.))
+                        .gap(px(theme::SPACE_6))
                         .child(charts::pulse(theme::working(), 0.0).size(px(12.)))
                         .child(div().text_size(px(theme::TEXT_SM)).font_weight(FontWeight::SEMIBOLD).text_color(theme::working()).child("Following"))
                         .into_any_element()
@@ -689,7 +690,7 @@ fn log_panel(shell: &Shell, tail: &LogTail, cx: &mut Context<Shell>) -> Div {
                 .min_h_0()
                 .overflow_y_scroll()
                 .px(px(theme::SPACE_28))
-                .py(px(10.))
+                .py(px(theme::SPACE_12))
                 .flex()
                 .flex_col()
                 .font_family(MONO)
