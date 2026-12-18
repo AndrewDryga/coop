@@ -1739,6 +1739,66 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     check("opening a task scrolls the board to its column", revealed);
     let _ = window.update(cx, |s, _, cx| s.close_task(cx));
     draw(cx);
+    // By label the board scrolls sideways. An up-and-down wheel over a long column moves that
+    // column only, and a sideways one moves the board only: GPUI read the first as sideways for
+    // the board too, so both moved.
+    let _ = window.update(cx, |s, _, cx| {
+        s.task_group = model::TaskGroup::Label;
+        s.scroll("board").handle.set_offset(point(px(0.), px(0.)));
+        cx.notify();
+    });
+    for _ in 0..4 {
+        draw(cx);
+    }
+    let long_column = window
+        .update(cx, |s, _, _| {
+            (0..12).map(|i| format!("column-l{i}")).find(|key| {
+                let h = s.scroll(key).handle;
+                h.max_offset().y > px(40.) && h.bounds().size.width > px(0.) && s.scroll("board").handle.bounds().contains(&h.bounds().center())
+            })
+        })
+        .ok()
+        .flatten();
+    let places = |cx: &mut gpui::AsyncApp| {
+        let key = long_column.clone().unwrap_or_default();
+        window.update(cx, |s, _, _| (s.scroll(&key).handle.offset(), s.scroll("board").handle.offset())).unwrap_or_default()
+    };
+    let turn = |cx: &mut gpui::AsyncApp, by: (f32, f32)| {
+        let key = long_column.clone().unwrap_or_default();
+        let position = window.update(cx, |s, _, _| s.scroll(&key).handle.bounds().center()).unwrap_or_default();
+        send(
+            cx,
+            vec![PlatformInput::Scroll(gpui::ScrollEvent {
+                position,
+                delta: gpui::ScrollDelta::Pixels(point(px(by.0), px(by.1))),
+                modifiers: Modifiers::default(),
+                touch_phase: gpui::TouchPhase::Moved,
+                source: Default::default(),
+            })],
+        );
+        draw(cx);
+    };
+    // Each turn after a pause, so it is a gesture of its own.
+    cx.background_executor().timer(Duration::from_millis(450)).await;
+    let (column_was, board_was) = places(cx);
+    turn(cx, (0., -120.));
+    let (column_down, board_down) = places(cx);
+    cx.background_executor().timer(Duration::from_millis(450)).await;
+    turn(cx, (-120., 0.));
+    let (column_side, board_side) = places(cx);
+    if long_column.is_none() || column_down.y >= column_was.y || board_down != board_was || column_side != column_down || board_side.x >= board_down.x {
+        println!("      column {long_column:?} {column_was:?} -> {column_down:?} -> {column_side:?}, board {board_was:?} -> {board_down:?} -> {board_side:?}");
+    }
+    check(
+        "a wheel over a column moves that column only, and a sideways one the board only",
+        long_column.is_some() && column_down.y < column_was.y && board_down == board_was && column_side == column_down && board_side.x < board_down.x,
+    );
+    let _ = window.update(cx, |s, _, cx| {
+        s.task_group = model::TaskGroup::State;
+        s.scroll("board").handle.set_offset(point(px(0.), px(0.)));
+        cx.notify();
+    });
+    draw(cx);
     check("the board starts at one height with a task's panel open or closed", top_open.is_some() && board_top(cx) == top_open);
     // The same for a project with no labels and no releases at the smallest window, where a
     // task's panel moves the Backlog chip to the toolbar's second row.

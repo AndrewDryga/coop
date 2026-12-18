@@ -1039,13 +1039,12 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
             div()
                 .id("box-columns")
                 .flex_none()
-                .track_scroll(&columns.handle)
                 .overflow_x_scroll()
                 .child(panel().min_w(px(MIN_TABLE)).flex().flex_col().child(header).children(rows).when(
                     boxes.is_empty() && groups.is_empty(),
                     |d| d.child(empty_state("boxes", "No box is running", "A box starts when an agent or a loop runs.")),
                 ))
-                .child(columns.sideways_bar())
+                .scrolled_sideways(&columns)
         })
         .children(super::overview::read_notices(w, &notes, cx))
         .scrolled(&shell.scroll("boxes"));

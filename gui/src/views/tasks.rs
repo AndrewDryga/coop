@@ -3138,10 +3138,9 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                             .h_full()
                             .flex()
                             .gap(px(theme::SPACE_16))
-                            .track_scroll(&board_scroll)
                             .when(scroll_board, |d| d.overflow_x_scroll())
                             .children(board)
-                            .child(shell.scroll("board").sideways_bar()),
+                            .scrolled_sideways(&shell.scroll("board")),
                     )
                     .when(cut_left, |d| d.child(edge("board-back", "left", "Show the columns before", false, cx)))
                     .when(cut_right, |d| d.child(edge("board-more", "right", "Show the next columns", true, cx)))

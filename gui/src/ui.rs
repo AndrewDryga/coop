@@ -17267,20 +17267,27 @@ impl Scroll {
 
     /// Takes the wheel event for this area or gives it up. Areas hear an event innermost first, and
     /// GPUI has moved this one already, so giving it up puts the area back where it stood.
-    fn wheel(&self, event: &gpui::ScrollEvent, line: Pixels) {
+    fn wheel(&self, event: &gpui::ScrollEvent, line: Pixels, sideways: bool) {
         let Some(mut w) = WHEEL.get() else { return };
         let (me, before) = (Rc::as_ptr(&self.rest) as usize, self.rest.get());
         let delta = event.delta.pixel_delta(line);
-        // An area that scrolls one way moves on a sideways turn too, as GPUI does it.
-        let dy = if delta.y == px(0.) { delta.x } else { delta.y };
-        let can = (dy > px(0.) && before.y < px(-0.5)) || (dy < px(0.) && before.y > px(0.5) - self.handle.max_offset().y);
+        // Only a turn mainly along the area's own way counts, so a column leaves a sideways turn
+        // to the board around it and the board leaves an up-and-down one to the column.
+        let (d, across, at, max) = if sideways {
+            (delta.x, delta.y, before.x, self.handle.max_offset().x)
+        } else {
+            (delta.y, delta.x, before.y, self.handle.max_offset().y)
+        };
+        let can = d.abs() >= across.abs() && ((d > px(0.) && at < px(-0.5)) || (d < px(0.) && at > px(0.5) - max));
         if w.owner == 0 && can {
             w.owner = me;
         }
         if w.owner == me {
             (w.last, w.at) = (std::time::Instant::now(), event.position);
             self.rest.set(self.handle.offset());
-            self.log_scrolled(-self.handle.offset().y);
+            if !sideways {
+                self.log_scrolled(-self.handle.offset().y);
+            }
             WHEEL.set(Some(w));
         } else {
             self.handle.set_offset(before);
@@ -17418,6 +17425,9 @@ pub fn axis_scrollbar(
 /// children, so the bar draws over them.
 pub trait Scrolled {
     fn scrolled(self, at: &Scroll) -> Self;
+    /// The same for an area that scrolls sideways, as the Tasks board: its bar runs along the
+    /// bottom, and it takes only sideways turns, so a list inside it keeps the up-and-down ones.
+    fn scrolled_sideways(self, at: &Scroll) -> Self;
 }
 
 impl Scrolled for Stateful<Div> {
@@ -17425,7 +17435,10 @@ impl Scrolled for Stateful<Div> {
         let (read, write, rest, wheel) = (at.handle.clone(), at.handle.clone(), at.rest.clone(), at.clone());
         let (drag, reveal) = (at.clone(), at.clone());
         self.track_scroll(&at.handle)
-            .on_scroll(move |event, window, _| wheel.wheel(event, window.line_height()))
+            // GPUI moves an area that scrolls one way on a turn across it too, so the board moved
+            // sideways while the column under the pointer moved down.
+            .restrict_scroll_to_axis()
+            .on_scroll(move |event, window, _| wheel.wheel(event, window.line_height(), false))
             .on_action(move |_: &crate::controls::Reveal, window, cx| {
                 if let Some(to) = crate::controls::revealing(reveal.handle.bounds(), reveal.handle.offset(), reveal.handle.max_offset()) {
                     reveal.handle.set_offset(to);
@@ -17447,6 +17460,14 @@ impl Scrolled for Stateful<Div> {
             at.grab.clone(),
         ))
     }
+
+    fn scrolled_sideways(self, at: &Scroll) -> Self {
+        let wheel = at.clone();
+        self.track_scroll(&at.handle)
+            .restrict_scroll_to_axis()
+            .on_scroll(move |event, window, _| wheel.wheel(event, window.line_height(), true))
+            .child(at.sideways_bar())
+    }
 }
 
 impl Scroll {
@@ -17463,10 +17484,13 @@ impl Scroll {
     /// The bar along the bottom of an area that scrolls sideways. The area tracks the handle and
     /// adds this as its last child.
     pub fn sideways_bar(&self) -> impl IntoElement + use<> {
-        let (read, write) = (self.handle.clone(), self.handle.clone());
+        let (read, write, rest) = (self.handle.clone(), self.handle.clone(), self.rest.clone());
         axis_scrollbar(
             true,
-            move || Track { view: read.bounds(), max: read.max_offset().x, at: -read.offset().x },
+            move || {
+                rest.set(read.offset());
+                Track { view: read.bounds(), max: read.max_offset().x, at: -read.offset().x }
+            },
             move |to| write.set_offset(point(-to, write.offset().y)),
             self.grab.clone(),
         )

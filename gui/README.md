@@ -405,7 +405,9 @@ The toolbar keeps two rows at every width, so the board does not move when a tas
 the views, search and **New task** on the first, the labels on the second. Short of room the
 search is an icon that opens the field over the row, and the Backlog chip leads the second row.
 Opening a task scrolls the board to its column. Where the edge cuts a column, an arrow shows the
-columns past it, and a scrollbar runs under the board.
+columns past it, and a scrollbar runs under the board. An up-and-down wheel over a column moves
+that column only; a sideways one moves the board. Every scrolling area takes only turns along its
+own way, and one gesture moves one area.
 
 A search or labels that match no task show one empty state with the typed text and a button
 that clears the search and the labels. An empty Todo column has a **New task** button.

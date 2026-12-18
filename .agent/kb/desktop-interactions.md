@@ -128,6 +128,12 @@ visible hitbox. An active selection uses window capture to continue past a clipp
 edge. Caret reveal follows movement, edits, focus and reflow. A wheel gesture alone
 must leave the scrolled position alone.
 
+GPUI moves an area that scrolls one way on a turn across it too (`paint_scroll_listener`: an
+`overflow_x_scroll` area reads an up-and-down turn as sideways) unless `restrict_scroll_to_axis`
+is set, and no area stops the event. So the shared `scrolled` and `scrolled_sideways` set it, and
+the wheel rule (`Scroll::wheel`) counts only a turn mainly along the area's own way. A scrolling
+area built from bare `overflow_*_scroll` stays outside that rule and moves with its neighbours.
+
 An area (`TextInput::area`, every reader) keeps its measured size and its shaped lines through
 `input::kept`, by text, runs, type size, width and line height. A long text is compared as the
 same copy (`Same`: address and length), not letter by letter, and every change makes a new copy;
@@ -1203,3 +1209,4 @@ missing service rules.
 - 2026-12-14 — thumbnails: one queue and worker in list order, asked for by drawn lists; only inside project and fork folders; picker draws like Screens.
 - 2026-12-18 — self-test-only places behind `controls::probe` and `--selftest`; PLACES drops places not drawn in the last frame.
 - 2026-12-18 — a file dragged in after a key press: GPUI's input kind ignores `FileDrop`; `pointer_watch` sends a pointer move.
+- 2026-12-18 — one-way scrolling areas read turns across them unless `restrict_scroll_to_axis`; the Tasks board moved with its columns.
