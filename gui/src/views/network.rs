@@ -276,9 +276,12 @@ fn endpoint(host: &str, port: u16) -> String {
 }
 
 /// `name` (a host from `endpoint`) in at most `room` characters. A name that must be cut keeps its
-/// first label and its registered domain (the last two labels) and loses the labels between, so
-/// two regional mirrors still read apart; an address, or a name with no such parts, loses its
-/// middle characters. Counts characters, so any text from a record is safe to pass.
+/// first label and its registered domain and loses the labels between, so two regional mirrors
+/// still read apart; with no room for that it keeps the domain whole after as much of its start as
+/// fits. The registered domain is the last two labels, or the last three under a two-letter
+/// country label after a label of two or three letters (`evil.co.uk`), so the owner always shows.
+/// An address, or a name with no such parts, loses its middle characters. Counts characters, so
+/// any text from a record is safe to pass.
 fn cut_host(name: &str, room: usize) -> String {
     let middle = |s: &str| -> String {
         let n = s.chars().count();
@@ -301,20 +304,32 @@ fn cut_host(name: &str, room: usize) -> String {
         _ => (name, ""),
     };
     let labels: Vec<&str> = host.split('.').collect();
-    if host.contains(':') || host.parse::<std::net::Ipv4Addr>().is_ok() || labels.len() < 4 || labels.iter().any(|l| l.is_empty()) {
+    if host.contains(':') || host.parse::<std::net::Ipv4Addr>().is_ok() || labels.iter().any(|l| l.is_empty()) {
+        return middle(name);
+    }
+    let letters = |l: &str, sizes: std::ops::RangeInclusive<usize>| sizes.contains(&l.len()) && l.bytes().all(|b| b.is_ascii_alphabetic());
+    let owner = match labels.as_slice() {
+        [.., second, last] if letters(last, 2..=2) && letters(second, 2..=3) => 3,
+        _ => 2,
+    };
+    if labels.len() <= owner {
         return middle(name);
     }
     let len = |s: &str| s.chars().count();
-    let mut kept = labels.len() - 2;
     let fits = |kept: usize| len(labels[0]) + len(".…") + labels[kept..].iter().map(|l| len(l) + 1).sum::<usize>() - 1 + len(port) <= room;
-    if !fits(kept) {
-        return middle(name);
+    let mut kept = labels.len() - owner;
+    if kept >= 2 && fits(kept) {
+        // Labels next to the domain go back in while they fit.
+        while kept > 2 && fits(kept - 1) {
+            kept -= 1;
+        }
+        return format!("{}.…{}{port}", labels[0], labels[kept..].join("."));
     }
-    // Labels next to the domain go back in while they fit.
-    while kept > 2 && fits(kept - 1) {
-        kept -= 1;
+    let domain = format!("{}{port}", labels[labels.len() - owner..].join("."));
+    match room.checked_sub(len(&domain) + 1) {
+        Some(head) => name.chars().take(head).chain(std::iter::once('…')).chain(domain.chars()).collect(),
+        None => middle(name),
     }
-    format!("{}.…{}{port}", labels[0], labels[kept..].join("."))
 }
 
 /// What the diagram says beside a host, in words, for the menu of the hosts it has no room for.
@@ -2573,13 +2588,21 @@ mod tests {
         // One label, or no label between the first and the domain: the middle characters go.
         assert_eq!(cut_host("averyveryverylonghostname", 9), "aver…name");
         assert_eq!(cut_host("cli-chat-proxy.grok.com", 17), "cli-chat…grok.com");
+        // Under a two-part country suffix the owner is the third label from the end.
+        assert_eq!(cut_host("login.accounts.evil.co.uk", 17), "login.…evil.co.uk");
+        assert_eq!(cut_host("login.accounts.evil.co.uk", 12), "l…evil.co.uk");
+        for room in 0..25 {
+            let shown = cut_host("login.accounts.evil.co.uk", room);
+            assert!(!shown.ends_with(".…co.uk") && !shown.ends_with("….co.uk"), "{shown} in {room}");
+        }
+        assert_eq!(cut_host("us-east-1.s3-mirror.packages.example.com", 20), "us-east-…example.com");
         // Addresses lose their middle characters.
         assert_eq!(cut_host("203.0.113.254:8080", 11), "203.0…:8080");
         assert_eq!(cut_host("[2001:db8:0:0:0:0:0:1]:8443", 11), "[2001…:8443");
         // A long name, and odd input: never longer than the room, never a panic.
         let long = format!("{}.packages.example.com", "a".repeat(100));
         assert_eq!(cut_host(&long, 30).chars().count(), 30);
-        for odd in ["", ".", "....", "..x..", "ü.ñ.é.ö", "ä", ":", "[", "a.b.c.d:", "日本語.例え.テスト.jp"] {
+        for odd in ["", ".", "....", "..x..", "ü.ñ.é.ö", "ä", ":", "[", "a.b.c.d:", "日本語.例え.テスト.jp", "a.b.c.co.uk", "x.y.co.uk"] {
             for room in 0..12 {
                 assert!(cut_host(odd, room).chars().count() <= room, "{odd:?} in {room}");
             }
