@@ -2520,7 +2520,8 @@ fn checks_tab(
                 d.child(div().flex_none().text_color(theme::muted()).child("on"))
                     .child(short_id(&l.commit, 8).flex_none().text_color(theme::body()))
             }),
-        (None, None) => div(),
+        // Never run: this line, the steps as not run, and no output box under them.
+        (None, None) => div().flex().items_center().child(div().flex_none().text_color(theme::body()).child("The checks have not run yet.")),
         (Some(op), _) => div()
             .flex()
             .items_center()
@@ -2557,7 +2558,7 @@ fn checks_tab(
         // coop kept no output of that run: one line, not an empty frame.
         div().mx(px(20.)).mt(px(12.)).text_size(px(12.5)).text_color(theme::muted()).child("This run's output was not kept. Run checks to see it again.")
     } else if !ran {
-        well().mt(px(12.)).child(blank("No output yet", ""))
+        div()
     } else {
         let check = picked.strip_prefix("check:").and_then(|i| i.parse::<usize>().ok()).and_then(|i| checks.get(i));
         let (name, state, shown): (String, StepState, Vec<&String>) = match check {
