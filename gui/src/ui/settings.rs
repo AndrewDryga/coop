@@ -348,7 +348,7 @@ impl Shell {
                 .gap(px(theme::SPACE_8))
                 .text_color(theme::muted())
                 .font_weight(FontWeight::MEDIUM)
-                .hover(|d| d.bg(theme::white(0.035)).text_color(theme::body()))
+                .hover(|d| d.bg(theme::wash_hover()).text_color(theme::body()))
                 .child(super::rail_glyph(icon("arrow", theme::ICON_LG, theme::cyan())))
                 .child(div().flex_1().min_w_0().clipped(if s.ready { "Install update" } else { "Update available" }))
                 .child(
