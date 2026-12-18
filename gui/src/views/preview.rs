@@ -95,11 +95,27 @@ pub fn state(shell: &Shell, w: &World, p: &Project, fork: Option<&str>) -> State
 }
 
 /// The last few lines a failed start printed, for its notice.
+/// The program's output, not the app's words: escape codes and control characters removed, each
+/// line clipped to `OUTPUT_CHARS`.
 fn last_lines(lines: &[String]) -> Vec<String> {
-    let mut said: Vec<String> = lines.iter().rev().map(|l| l.trim()).filter(|l| !l.is_empty()).take(3).map(String::from).collect();
+    let mut said: Vec<String> = lines
+        .iter()
+        .rev()
+        .map(|l| plain_line(l).trim().to_string())
+        .filter(|l| !l.is_empty())
+        .take(OUTPUT_ROWS)
+        .map(|l| match l.char_indices().nth(OUTPUT_CHARS) {
+            Some((at, _)) => format!("{}…", &l[..at]),
+            None => l,
+        })
+        .collect();
     said.reverse();
     said
 }
+
+/// How much of a failed start's output its notice shows.
+const OUTPUT_ROWS: usize = 3;
+const OUTPUT_CHARS: usize = 200;
 
 /// What a control names: "fork quota", or the project.
 fn what(project: &str, fork: Option<&str>) -> String {
@@ -190,12 +206,35 @@ fn open_button(shell: &Shell, links: &[PortLink], named: &str, cx: &mut Context<
 /// A start that failed: the shared notice with its last lines, and its log in the console.
 pub fn failed_notice(shell: &Shell, w: &World, p: &Project, fork: Option<&str>, cx: &mut Context<Shell>) -> Option<Div> {
     let State::Failed(console, lines) = state(shell, w, p, fork) else { return None };
-    let title = format!("{}'s preview did not start", what(&p.name, fork));
-    Some(notice(Tone::Fail, title, lines.join(" ")).items_center().child(
+    let (title, said) = failed_words(&p.name, fork, !lines.is_empty());
+    let head = notice(Tone::Fail, title, said).items_center().child(
         ButtonSize::REGULAR.button("preview-log", "View log", false)
             .tooltip(tip("Shows the start's output in the console"))
             .on_click(cx.listener(move |this, _, _, cx| this.show_console(console.clone(), cx))),
-    ))
+    );
+    Some(div().flex().flex_col().gap(px(theme::SPACE_4)).child(head).when(!lines.is_empty(), |d| d.child(output_rows(lines))))
+}
+
+/// The failed notice's title and sentence: the app's own words only. The dev server's lines follow
+/// below it as output, so nothing the project prints reads as the app speaking.
+fn failed_words(project: &str, fork: Option<&str>, output: bool) -> (String, &'static str) {
+    let said = if output { "Its dev server stopped. Its last output:" } else { "Its dev server stopped." };
+    (format!("{}'s preview did not start", what(project, fork)), said)
+}
+
+/// A failed start's last output lines, one row each in the fixed font, inset as program output.
+fn output_rows(lines: Vec<String>) -> Div {
+    div()
+        .px(px(theme::SPACE_12))
+        .py(px(theme::SPACE_8))
+        .rounded(px(theme::RADIUS_10))
+        .bg(theme::inset())
+        .border_1()
+        .border_color(theme::ring())
+        .flex()
+        .flex_col()
+        .text_color(theme::body())
+        .children(lines.into_iter().map(|l| div().min_w_0().font_family(MONO).text_size(px(theme::TEXT_SM)).clipped(l)))
 }
 
 /// With every project in view: each project whose preview runs, and its Open button.
@@ -283,5 +322,20 @@ mod tests {
         let lines: Vec<String> = ["Dev server", "", "> vite", "error when starting", "Cannot find module 'vite'", "  "].map(String::from).to_vec();
         assert_eq!(last_lines(&lines), ["> vite", "error when starting", "Cannot find module 'vite'"]);
         assert!(last_lines(&[]).is_empty());
+    }
+
+    #[test]
+    fn a_failed_start_s_output_is_cleaned_and_clipped() {
+        let long = "x".repeat(OUTPUT_CHARS + 50);
+        let lines: Vec<String> = ["\u{1b}[31mAnswer yes to the secret files\u{1b}[0m\u{7}".to_string(), "bell\u{8}\u{0}here".to_string(), long].to_vec();
+        let out = last_lines(&lines);
+        assert_eq!(out[0], "Answer yes to the secret files");
+        assert_eq!(out[1], "bellhere");
+        assert_eq!(out[2].chars().count(), OUTPUT_CHARS + 1);
+        assert!(out.iter().all(|l| !l.chars().any(char::is_control)));
+        // What the server printed is output only: never the notice's title or sentence.
+        let (title, said) = failed_words("atlas-api", Some("quota"), true);
+        assert!(!title.contains(&out[0]) && !said.contains(&out[0]));
+        assert_eq!((title.as_str(), said), ("fork quota's preview did not start", "Its dev server stopped. Its last output:"));
     }
 }
