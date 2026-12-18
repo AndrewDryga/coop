@@ -578,7 +578,7 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                 .items_center()
                 .justify_center()
                 .rounded(px(theme::RADIUS_6))
-                .hover(|s| s.bg(theme::white(0.14)))
+                .hover(|s| s.bg(theme::wash_pressed()))
                 .child(icon(glyph, theme::ICON_SM, theme::body()))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -599,7 +599,7 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
             .rounded(px(theme::RADIUS_8))
             .bg(alpha(theme::bg(), 0.86))
             .border_1()
-            .border_color(theme::white(0.10))
+            .border_color(theme::border_float())
             .occlude()
             .when_some(side, |d, side| {
                 d.child(
@@ -1041,7 +1041,7 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                                 .rounded(px(theme::RADIUS_8))
                                 .bg(alpha(theme::bg(), 0.9))
                                 .border_1()
-                                .border_color(theme::white(0.10))
+                                .border_color(theme::border_float())
                                 .text_size(px(theme::TEXT_BASE))
                                 .text_color(theme::body())
                                 .child(icon("comment", theme::ICON_SM, theme::muted()))
@@ -1164,7 +1164,7 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                         .rounded_full()
                         .bg(alpha(theme::bg(), 0.8))
                         .border_1()
-                        .border_color(theme::white(0.12))
+                        .border_color(theme::border_float())
                         .hover(|s| s.bg(theme::raised()))
                         .child(icon(glyph, theme::ICON_LG, theme::text()))
                         .on_click(cx.listener(move |this, _, _, cx| this.lightbox_step(false, by, cx)))
