@@ -1856,7 +1856,8 @@ EXAMPLES
 coop up: start this project's services and dev server
 
 Usage:
-  coop up [--serve [--watch]] [--json | --digest <digest> --yes]
+  coop up [--serve [--watch]]
+      [--json | --digest <digest> --yes [--allow-secret-files] [--restart-uses]]
 
   Starts the services in .agent/compose.yml, or the file set as box.compose in
   .agent/project.yaml, and waits until they are ready. Agents reach each

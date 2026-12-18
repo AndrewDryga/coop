@@ -1691,7 +1691,8 @@ EXAMPLES
 
 EXAMPLES
   coop fork open myfork</code></pre></div></section><section class="doc-section reference-section" id="coop-up-start-this-projects-services-and-dev-server"><h2>coop up: start this project&#39;s services and dev server</h2><div class="reference-code-frame"><pre class="code" role="region" aria-label="coop up: start this project&#39;s services and dev server code example" tabindex="0"><code>Usage:
-  coop up [--serve [--watch]] [--json | --digest &lt;digest&gt; --yes]
+  coop up [--serve [--watch]]
+      [--json | --digest &lt;digest&gt; --yes [--allow-secret-files] [--restart-uses]]
 
   Starts the services in .agent/compose.yml, or the file set as box.compose in
   .agent/project.yaml, and waits until they are ready. Agents reach each

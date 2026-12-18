@@ -28,7 +28,7 @@ import (
 // the file and the exact violation rather than retrying around it.
 
 // upSyntax is coop up's usage line, and upOptions the options a mistyped one is measured against.
-const upSyntax = "coop up [--serve [--watch]] [--json | --digest <digest> --yes]"
+const upSyntax = "coop up [--serve [--watch]] [--json | --digest <digest> --yes [--allow-secret-files] [--restart-uses]]"
 
 var upOptions = []string{"--serve", "--watch", "--json", "--digest", "--yes", "--allow-secret-files", "--restart-uses"}
 
