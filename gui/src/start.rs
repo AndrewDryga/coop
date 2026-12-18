@@ -1,5 +1,6 @@
-//! Structured service reviews for the simulated console and the headless `--start-probe`.
-//! The live desktop terminal runs interactive `coop up` directly.
+//! Start services: `coop up --json`'s review, answered in the app's panel. The yes hands the
+//! console `coop up --digest <digest> --yes`, which asks nothing and shows the start's output. The
+//! headless `--start-probe` runs that start itself and keeps its output here.
 
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Read};
@@ -21,6 +22,8 @@ pub struct Session {
     state: Mutex<State>,
     /// The person closed the panel: a start that has not begun never runs.
     cancelled: AtomicBool,
+    /// The window runs the approved start in its console (`take_start`) instead of here.
+    to_console: bool,
 }
 
 #[derive(Default)]
@@ -33,6 +36,8 @@ struct State {
     answers: Vec<bool>,
     /// `coop up --digest <digest> --yes` is running.
     starting: bool,
+    /// The approved start's arguments, for the console to run.
+    ready: Option<Vec<String>>,
     /// The start's output so far: its last `OUTPUT_LINES` lines, and how many came before them.
     output: VecDeque<String>,
     earlier: usize,
@@ -54,16 +59,22 @@ const OUTPUT_LINES: usize = 200;
 impl Session {
     /// Reads the project's start review with `coop up --json` in `dir`, in the background.
     pub fn start(project: &str, dir: &str) -> Arc<Session> {
-        Session::start_with(project, dir, live::find("coop"))
+        Session::start_with(project, dir, live::find("coop"), false)
     }
 
-    fn start_with(project: &str, dir: &str, program: PathBuf) -> Arc<Session> {
+    /// The same, for the window: the approved start is the console's to run (`take_start`).
+    pub fn for_console(project: &str, dir: &str) -> Arc<Session> {
+        Session::start_with(project, dir, live::find("coop"), true)
+    }
+
+    fn start_with(project: &str, dir: &str, program: PathBuf, to_console: bool) -> Arc<Session> {
         let session = Arc::new(Session {
             project: project.to_string(),
             dir: dir.to_string(),
             program,
             state: Mutex::new(State::default()),
             cancelled: AtomicBool::new(false),
+            to_console,
         });
         let shared = session.clone();
         std::thread::spawn(move || {
@@ -100,6 +111,7 @@ impl Session {
             program: PathBuf::new(),
             state: Mutex::new(State { doc: Some(doc), ..Default::default() }),
             cancelled: AtomicBool::new(false),
+            to_console: true,
         });
         session.start_when_answered();
         session
@@ -110,7 +122,6 @@ impl Session {
     }
 
     /// Ends the session when the person closes its panel. A start already running finishes.
-    #[cfg(test)]
     pub fn cancel(&self) {
         self.cancelled.store(true, Ordering::Relaxed);
     }
@@ -164,16 +175,22 @@ impl Session {
                 return;
             }
             let files = asked.iter().zip(&state.answers).any(|(q, yes)| *q == FILES_QUESTION && *yes);
-            if self.dir.is_empty() {
-                state.after = simulated_after(&doc, files);
-                state.done = Some(state.after.first().is_some_and(|l| l.starts_with("Services ready")));
-                return;
-            }
-            state.starting = true;
+            // Exactly the review shown: its digest, the yes to its volumes, and the files only on a yes.
             let mut args: Vec<String> = ["up", "--digest", &text(&doc, "digest"), "--yes"].map(String::from).to_vec();
             if files {
                 args.push("--allow-secret-files".into());
             }
+            if self.dir.is_empty() {
+                state.after = simulated_after(&doc, files);
+                state.done = Some(state.after.first().is_some_and(|l| l.starts_with("Services ready")));
+                state.ready = Some(args);
+                return;
+            }
+            if self.to_console {
+                state.ready = Some(args);
+                return;
+            }
+            state.starting = true;
             args
         };
         let shared = self.clone();
@@ -204,6 +221,19 @@ impl Session {
 
     pub fn done(&self) -> Option<bool> {
         self.lock().done
+    }
+
+    /// The approved start's `coop` arguments, once, for the console to run. A closed panel has none.
+    pub fn take_start(&self) -> Option<Vec<String>> {
+        if self.cancelled.load(Ordering::Relaxed) {
+            return None;
+        }
+        self.lock().ready.take()
+    }
+
+    /// The folder the start runs in.
+    pub fn dir(&self) -> &str {
+        &self.dir
     }
 
     pub fn review(&self) -> Review {
@@ -522,7 +552,7 @@ mod tests {
         let dir = scratch("order");
         let says = "'⚠ Secret files stay hidden from services' '  tls.key' 'Starting services from .agent/compose.yml' '[Compose output]' '✓ Services ready: db' '    http://localhost:43517 → db port 5432' >&2";
         let (program, args) = fake_coop(dir.as_path(), &review_doc(), 0, says);
-        let session = Session::start_with("p", dir.as_path().to_str().unwrap(), program);
+        let session = Session::start_with("p", dir.as_path().to_str().unwrap(), program, false);
         let review = wait(&session, |r| r.question.is_some());
         assert_eq!(review.question.as_deref(), Some(VOLUMES_QUESTION));
         assert!(review.asks, "the panel shows each question, the first too");
@@ -545,7 +575,7 @@ mod tests {
     fn a_no_to_the_volumes_starts_nothing() {
         let dir = scratch("no-volumes");
         let (program, args) = fake_coop(dir.as_path(), &review_doc(), 0, "ok");
-        let session = Session::start_with("p", dir.as_path().to_str().unwrap(), program);
+        let session = Session::start_with("p", dir.as_path().to_str().unwrap(), program, false);
         wait(&session, |r| r.question.is_some());
         session.answer(false);
         let review = session.review();
@@ -562,7 +592,7 @@ mod tests {
         doc["ask_volumes"] = false.into();
         doc["renewal"] = true.into();
         let (program, args) = fake_coop(dir.as_path(), &doc, 0, "ok");
-        let session = Session::start_with("p", dir.as_path().to_str().unwrap(), program);
+        let session = Session::start_with("p", dir.as_path().to_str().unwrap(), program, false);
         let review = wait(&session, |r| r.question.is_some());
         assert_eq!(review.question.as_deref(), Some(FILES_QUESTION));
         session.answer(false);
@@ -579,7 +609,7 @@ mod tests {
         std::fs::write(dir.join("slow"), "").unwrap();
         let doc = json!({"version": 1, "ask_volumes": false, "digest": "d3"});
         let (program, args) = fake_coop(dir.as_path(), &doc, 0, "ok");
-        let session = Session::start_with("p", dir.as_path().to_str().unwrap(), program);
+        let session = Session::start_with("p", dir.as_path().to_str().unwrap(), program, false);
         assert!(session.busy(), "reading the review");
         session.cancel();
         wait(&session, |r| r.working != Some(READING));
@@ -594,7 +624,7 @@ mod tests {
         let doc = json!({"version": 1, "ask_volumes": false, "digest": "d2"});
         let says = "'[Compose output]' '✗ Services were not started' '' 'The services review changed since it was shown.' '' 'Review it again: coop up --json' >&2";
         let (program, args) = fake_coop(dir.as_path(), &doc, 1, says);
-        let session = Session::start_with("p", dir.as_path().to_str().unwrap(), program);
+        let session = Session::start_with("p", dir.as_path().to_str().unwrap(), program, false);
         let review = wait(&session, |r| r.done.is_some());
         assert_eq!(review.done, Some(false));
         assert_eq!(review.after[0], "Services were not started");
@@ -616,7 +646,7 @@ mod tests {
             while [ ! -f go ]; do sleep 0.02; done; \
             printf '%s\\n' '  uses.api: Listening on http://localhost:5173' '✓ uses.api is ready' '✓ Services ready: db' >&2";
         let (program, _) = fake_coop(dir.as_path(), &doc, 0, says);
-        let session = Session::start_with("p", dir.as_path().to_str().unwrap(), program);
+        let session = Session::start_with("p", dir.as_path().to_str().unwrap(), program, false);
         let review = wait(&session, |r| r.parts.iter().any(|p| p.rows.len() == 2));
         assert_eq!(review.done, None);
         assert_eq!(review.working, Some(STARTING));
@@ -637,7 +667,7 @@ mod tests {
         let dir = scratch("long-output");
         let doc = json!({"version": 1, "ask_volumes": false, "digest": "d4"});
         let (program, _) = fake_coop(dir.as_path(), &doc, 0, "'x' >&2; seq 1 250 >&2; printf '%s\\n' '✓ Services ready: db' >&2");
-        let session = Session::start_with("p", dir.as_path().to_str().unwrap(), program);
+        let session = Session::start_with("p", dir.as_path().to_str().unwrap(), program, false);
         let review = wait(&session, |r| r.done.is_some());
         let rows = &review.parts.iter().find(|p| p.title == OUTPUT).unwrap().rows;
         assert_eq!(rows.len(), OUTPUT_LINES + 1);
@@ -650,11 +680,51 @@ mod tests {
         let dir = scratch("missing-dependency");
         let (program, args) = fake_coop(&dir, &review_doc(), 0, "");
         std::fs::write(&program, "#!/bin/sh\necho '✗ Missing producer' >&2\necho 'Run coop uses set api <folder>' >&2\nexit 1\n").unwrap();
-        let session = Session::start_with("web", dir.to_str().unwrap(), program);
+        let session = Session::start_with("web", dir.to_str().unwrap(), program, false);
         let review = wait(&session, |r| r.done.is_some());
         assert_eq!(review.done, Some(false));
         assert_eq!(review.after, ["Missing producer", "Run coop uses set api <folder>"]);
         assert!(!args.exists());
+    }
+
+    /// The window's start: the yes hands the console exactly the reviewed command, once, and runs
+    /// nothing itself; a closed panel hands over nothing.
+    #[test]
+    fn the_approved_start_is_the_console_s_to_run_by_its_digest() {
+        let dir = scratch("console");
+        let (program, args) = fake_coop(dir.as_path(), &review_doc(), 0, "ok");
+        let session = Session::start_with("p", dir.as_path().to_str().unwrap(), program.clone(), true);
+        wait(&session, |r| r.question.is_some());
+        assert_eq!(session.take_start(), None, "nothing is approved yet");
+        session.answer(true);
+        session.answer(true);
+        assert_eq!(session.take_start().unwrap(), ["up", "--digest", "d1", "--yes", "--allow-secret-files"]);
+        assert_eq!(session.take_start(), None, "handed over once");
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(!args.exists(), "the session ran coop up itself");
+        // A no to the files: the start leaves them hidden.
+        let session = Session::start_with("p", dir.as_path().to_str().unwrap(), program.clone(), true);
+        wait(&session, |r| r.question.is_some());
+        session.answer(true);
+        session.answer(false);
+        assert_eq!(session.take_start().unwrap(), ["up", "--digest", "d1", "--yes"]);
+        // A review that asks nothing is ready at once; a closed panel never starts.
+        let doc = json!({"version": 1, "ask_volumes": false, "digest": "d5"});
+        let (program, _) = fake_coop(dir.as_path(), &doc, 0, "ok");
+        let session = Session::start_with("p", dir.as_path().to_str().unwrap(), program.clone(), true);
+        let start = Instant::now();
+        let handed = loop {
+            match session.take_start() {
+                Some(args) => break args,
+                None if start.elapsed() < Duration::from_secs(10) => std::thread::sleep(Duration::from_millis(20)),
+                None => panic!("a review that asks nothing was never handed over"),
+            }
+        };
+        assert_eq!(handed, ["up", "--digest", "d5", "--yes"]);
+        let session = Session::start_with("p", dir.as_path().to_str().unwrap(), program, true);
+        wait(&session, |r| r.working != Some(READING));
+        session.cancel();
+        assert_eq!(session.take_start(), None);
     }
 
     #[test]

@@ -1607,17 +1607,20 @@ fn main() {
                                 shell.approve = Some(session);
                             }
                             // "services=<project>": Start services on a project whose services are
-                            // stopped, its console open on coop up's questions; "services-files" after a
-                            // yes to the volumes, "services-started" after both.
+                            // stopped, its review open beside the page on coop up's first question;
+                            // "services-files" after a yes to the volumes, "services-started" after both,
+                            // its start in the console.
                             (hook @ ("services" | "services-files" | "services-started"), project) => {
                                 shell.demo.update(|w| demo::services(w, project, false));
                                 shell.set_scope(Some(project.to_string()), None, cx);
-                                shell.services(project, "", ui::ServiceAction::Start, cx);
+                                shell.page = ui::Page::Boxes;
+                                let dir = shell.project_path(project).unwrap_or_default();
+                                shell.services(project, &dir, ui::ServiceAction::Start, cx);
                                 if hook != "services" {
-                                    shell.answer_demo_services(true, cx);
+                                    shell.answer_services(true, cx);
                                 }
                                 if hook == "services-started" {
-                                    shell.answer_demo_services(true, cx);
+                                    shell.answer_services(true, cx);
                                 }
                             }
                             // "services-in=<project>:<folder>": Start services with the coop on the PATH,

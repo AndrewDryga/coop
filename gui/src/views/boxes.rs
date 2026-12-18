@@ -789,10 +789,12 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
         header = header.child(div().flex_1());
         if let Some(p) = project {
             let active = shell.active_console(&format!("Services · {name}"), &p.path);
+            // Start services' review, while coop reads it or the panel beside the page asks.
+            let reviewing = shell.start_review.as_ref().filter(|s| s.project == name && s.done().is_none());
             // A terminal may be preparing the launch before the runtime has its first row.
             let missing = (p.dev_server && !server_running) || (!p.dev_server && p.compose && stop.is_none());
             if missing {
-                let state = if active.is_some() {
+                let state = if active.is_some() || reviewing.is_some() {
                     ServiceState::Starting
                 } else if w.runtime_down
                     || (!w.demo && !w.boxes_loaded)
@@ -806,7 +808,9 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
                 };
                 header = header.child(state_badge(&format!("project-{gi}"), state));
             }
-            if let Some(console) = active {
+            if reviewing.is_some_and(|s| s.review().working == Some(crate::start::READING)) {
+                header = header.child(busy_button(SharedString::from(format!("up-{gi}")), "Reading…").h(px(26.)));
+            } else if let Some(console) = active {
                 header = header.child(
                     button(SharedString::from(format!("services-terminal-{gi}")), "View terminal", false)
                         .h(px(26.))

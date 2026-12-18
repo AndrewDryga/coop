@@ -1385,18 +1385,32 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
             .flatten()
             .unwrap_or_default()
     };
-    let first = transcript(cx);
+    let asked = |cx: &mut gpui::AsyncApp| {
+        window
+            .update(cx, |shell, _, _| {
+                let open = views::network::services_panel_open(shell);
+                let review = shell.start_review.as_ref().map(|s| s.review()).unwrap_or_default();
+                (open, review.question, review.parts.iter().any(|p| p.rows.iter().any(|r| r.text.contains("atlas-api-shared-pgdata"))))
+            })
+            .unwrap_or_default()
+    };
+    let first = asked(cx);
     check(
-        "Start services shows the volume and its question in the bottom terminal",
-        first.0.contains(start::VOLUMES_QUESTION) && first.1.contains("atlas-api-shared-pgdata") && boxes(cx).1 == 0,
+        "Start services asks about the volumes in the panel, not in a terminal",
+        first.0 && first.1.as_deref() == Some(start::VOLUMES_QUESTION) && first.2 && boxes(cx).1 == 0 && !transcript(cx).0.contains("[y/N]"),
     );
-    let _ = window.update(cx, |shell, _, cx| shell.answer_demo_services(true, cx));
-    let second = transcript(cx);
-    let _ = window.update(cx, |shell, _, cx| shell.answer_demo_services(false, cx));
+    let _ = window.update(cx, |shell, _, cx| shell.answer_services(true, cx));
+    let second = asked(cx);
+    let _ = window.update(cx, |shell, _, cx| shell.answer_services(false, cx));
     send(cx, vec![]);
+    let started = transcript(cx);
     check(
-        "answering the volume and secret-file questions in the terminal starts the services",
-        second.0.contains(start::FILES_QUESTION) && boxes(cx).1 > 0 && transcript(cx).1.contains("Services ready"),
+        "answering in the panel starts the services, and the console shows only their output",
+        second.1.as_deref() == Some(start::FILES_QUESTION)
+            && boxes(cx).1 > 0
+            && started.1.contains("Services ready")
+            && !started.1.contains("[y/N]")
+            && window.update(cx, |shell, _, _| shell.start_review.is_none()).unwrap_or(false),
     );
     let _ = window.update(cx, |shell, _, cx| shell.close_consoles(cx));
     key(cx, "cmd-4");

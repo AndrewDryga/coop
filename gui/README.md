@@ -815,7 +815,11 @@ does not name it back is not read, nor is one whose object or ref store links el
 - On **Boxes**, **Start dev server** runs `coop up --serve` in the selected project when it
   declares `serve.command`. It starts or reuses automatic dependencies before launching the app.
   Projects without a dev server can use **Start services** to run `coop up` for Compose or
-  automatic dependencies. The bottom terminal updates build progress in place and keeps
+  automatic dependencies. Start services first reads `coop up --json`: a panel beside the page
+  shows the volumes, secret files and service images it would use and asks **Approve** or
+  **Decline**. The approved start runs as `coop up --digest <digest> --yes` in the bottom
+  terminal, which shows its output and asks nothing; a start with nothing to approve goes
+  straight there. The bottom terminal updates build progress in place and keeps
   the final steps, startup output and prompts in scrollback. Collapse the
   terminal to keep the dev server running. Closing its tab stops the foreground command.
   Quitting the desktop app also stops dev servers and Compose services it started,

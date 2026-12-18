@@ -4,7 +4,7 @@ description: the desktop app answers every approval in its own panel from coop's
 scope: architecture
 sources: [internal/cli/net_settings.go, gui/src/approve/settings.rs, gui/src/approve.rs, gui/src/start.rs, gui/src/views/network.rs, gui/src/ui.rs, internal/cli/net_approve_json.go, internal/cli/net_approve.go, internal/cli/up_review_json.go]
 check: make desktop-test
-updated: 2026-12-16
+updated: 2026-12-18
 ---
 
 # Answer approvals in the desktop app's own panel, not in a terminal
@@ -47,6 +47,10 @@ Leave empty history quiet. Show progress in the selected session while waiting
 for its first snapshot. Report a failed read only after the reader fails.
 
 ## Changelog
+- 2026-12-18 — Start services had gone back to an interactive `coop up` in the console. It now asks
+  in its panel beside Boxes and hands the console `coop up --digest <digest> --yes`, which shows the
+  output and asks nothing. Swept `gui/src`: one remains, Start dev server's `coop up --serve`,
+  which takes no `--digest` (its services and `uses:` restarts can still ask at the terminal).
 - 2026-12-16 — The owner flagged two identical reviews for Open. Checked
   project and fork mode edits, service rules and SSH follow-ups. Rule
   additions already have an explicit combined action. SSH still needs its

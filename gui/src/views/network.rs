@@ -1279,6 +1279,88 @@ fn review_row(row: &crate::approve::Row) -> Div {
 }
 
 /// A count of added or removed rows, as a small colored figure.
+/// One part of a review: its title, its counts of additions and removals, and its rows.
+fn review_part(part: &crate::approve::Part) -> Div {
+    let (plus, minus) = (part.rows.iter().filter(|r| r.mark == '+').count(), part.rows.iter().filter(|r| r.mark == '-').count());
+    div()
+        .mt(px(18.))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme::muted())
+                        .child(if part.title.is_empty() { "The request".to_string() } else { part.title.clone() }),
+                )
+                .child(div().flex_1())
+                .children(change_count("+", plus, theme::warning()))
+                .children(change_count("−", minus, theme::danger())),
+        )
+        .child(
+            panel().mt(px(8.)).p(px(6.)).bg(theme::bg()).flex().flex_col().gap(px(2.)).children(part.rows.iter().map(review_row)),
+        )
+}
+
+/// A review beside the page: its status and project, a close button, its headline, then its body
+/// and the foot that answers it.
+fn review_frame(
+    (label, color): (&'static str, gpui::Hsla),
+    name: String,
+    also: Option<Div>,
+    close: gpui::Stateful<Div>,
+    headline: String,
+    body: impl IntoElement,
+    foot: Div,
+) -> Div {
+    div()
+        .w(px(PANEL_WIDTH))
+        .h_full()
+        .flex()
+        .flex_col()
+        .bg(theme::rail())
+        .border_l_1()
+        .border_color(theme::rule())
+        .occlude()
+        .child(
+            div()
+                .flex_none()
+                .px(px(20.))
+                .pt(px(18.))
+                .pb(px(16.))
+                .border_b_1()
+                .border_color(theme::rule())
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(status(label, color))
+                        .child(dot_sep())
+                        .child(div().text_size(px(12.5)).text_color(theme::muted()).child(name))
+                        // A worktree's request is its own, apart from its repository's.
+                        .when_some(also, |d, also| d.child(dot_sep()).child(also))
+                        .child(div().flex_1())
+                        .child(close),
+                )
+                .child(
+                    div()
+                        .mt(px(10.))
+                        .font_family(DISPLAY)
+                        .text_size(px(19.))
+                        .line_height(px(25.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme::text())
+                        .child(headline),
+                ),
+        )
+        .child(body)
+        .child(foot)
+}
+
 fn change_count(sign: &str, n: usize, color: gpui::Hsla) -> Option<Div> {
     (n > 0)
         .then(|| div().font_family(MONO).text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(color).child(format!("{sign}{n}")))
@@ -1376,30 +1458,7 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
             (None, None) => None,
         })
         .children(preview.filter(|s| s.changed()).map(settings_preview))
-        .children(review.parts.iter().filter(|p| !p.rows.is_empty()).map(|part| {
-            let (plus, minus) = (part.rows.iter().filter(|r| r.mark == '+').count(), part.rows.iter().filter(|r| r.mark == '-').count());
-            div()
-                .mt(px(18.))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .child(
-                            div()
-                                .text_size(px(12.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(theme::muted())
-                                .child(if part.title.is_empty() { "The request".to_string() } else { part.title.clone() }),
-                        )
-                        .child(div().flex_1())
-                        .children(change_count("+", plus, theme::warning()))
-                        .children(change_count("−", minus, theme::danger())),
-                )
-                .child(
-                    panel().mt(px(8.)).p(px(6.)).bg(theme::bg()).flex().flex_col().gap(px(2.)).children(part.rows.iter().map(review_row)),
-                )
-        }))
+        .children(review.parts.iter().filter(|p| !p.rows.is_empty()).map(review_part))
         .scrolled(&shell.scroll("approval-body"));
 
     let foot =
@@ -1600,57 +1659,93 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
         }
     };
 
-    Some(
-        div()
-            .w(px(PANEL_WIDTH))
-            .h_full()
-            .flex()
-            .flex_col()
-            .bg(theme::rail())
-            .border_l_1()
-            .border_color(theme::rule())
-            .occlude()
-            .child(
-                div()
-                    .flex_none()
-                    .px(px(20.))
-                    .pt(px(18.))
-                    .pb(px(16.))
-                    .border_b_1()
-                    .border_color(theme::rule())
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .child(status(label, color))
-                            .child(dot_sep())
-                            .child(div().text_size(px(12.5)).text_color(theme::muted()).child(name.clone()))
-                            // A worktree's request is its own, apart from its repository's.
-                            .when_some(main_of(w, &name), |d, m| {
-                                let of = div().min_w_0().text_size(px(12.5)).text_color(theme::muted());
-                                d.child(dot_sep()).child(of.clipped(format!("worktree of {}", m.name)))
-                            })
-                            .child(div().flex_1())
-                            .child(
-                                icon_button("close-approval", "x", "Close approval")
-                                    .on_click(cx.listener(|this, _, _, cx| this.close_approval(cx))),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .mt(px(10.))
-                            .font_family(DISPLAY)
-                            .text_size(px(19.))
-                            .line_height(px(25.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(theme::text())
-                            .child(headline),
-                    ),
+    let worktree = main_of(w, &name).map(|m| div().min_w_0().text_size(px(12.5)).text_color(theme::muted()).clipped(format!("worktree of {}", m.name)));
+    let close = icon_button("close-approval", "x", "Close approval").on_click(cx.listener(|this, _, _, cx| this.close_approval(cx)));
+    Some(review_frame((label, color), name, worktree, close, headline, body, foot))
+}
+
+/// Whether Start services has a review to show beside the Boxes page: once coop has said what the
+/// start needs. While it reads, the group's row says so; a start that asks nothing never opens it.
+pub fn services_panel_open(shell: &Shell) -> bool {
+    shell.start_review.as_ref().is_some_and(|s| s.review().working != Some(crate::start::READING))
+}
+
+/// `coop up`'s review beside the Boxes page, opened by Start services. Its yes starts the services
+/// by the review's digest in the console, which asks nothing; see `start.rs`.
+pub fn services_panel(shell: &Shell, cx: &mut Context<Shell>) -> Option<Div> {
+    if !services_panel_open(shell) {
+        return None;
+    }
+    let session = shell.start_review.as_ref()?;
+    let name = session.project.clone();
+    let review = session.review();
+    let (label, color) = match review.done {
+        Some(true) => ("Started", theme::success()),
+        Some(false) => ("Not started", theme::danger()),
+        None if review.question.is_some() || review.needs_terminal.is_some() => ("Needs approval", theme::warning()),
+        None => ("Starting", theme::cyan()),
+    };
+    let body = div()
+        .id("services-body")
+        .flex_1()
+        .min_h_0()
+        .overflow_y_scroll()
+        .px(px(20.))
+        .pb(px(20.))
+        .children(review.parts.iter().filter(|p| !p.rows.is_empty()).map(review_part))
+        .scrolled(&shell.scroll("services-body"));
+    let said = |text: String, color: gpui::Hsla| div().text_size(px(13.)).line_height(px(19.)).text_color(color).child(text);
+    let buttons = || div().flex().items_center().gap(px(8.)).child(div().flex_1());
+    let foot =
+        div().flex_none().min_h(px(60.)).px(px(20.)).py(px(14.)).flex().flex_col().gap(px(12.)).border_t_1().border_color(theme::rule());
+    let foot = match (&review.question, review.done) {
+        // Only a terminal can answer this review: coop's reason, and coop up in the console.
+        (None, None) if review.needs_terminal.is_some() => {
+            let project = name.clone();
+            foot.children(review.needs_terminal.iter().flat_map(|why| why.lines()).map(|l| said(l.to_string(), theme::body()))).child(
+                buttons().child(
+                    button("services-console", "Answer in the console", true)
+                        .h(px(32.))
+                        .px(px(16.))
+                        .tooltip(tip("Runs coop up in the console below, where it asks its questions."))
+                        .on_click(cx.listener(move |this, _, _, cx| this.services_in_console(&project, cx))),
+                ),
             )
-            .child(body)
-            .child(foot),
-    )
+        }
+        // coop's question, in its words, and the two answers to it.
+        (Some(question), _) => foot.child(said(question.clone(), theme::text())).child(
+            buttons()
+                .child(
+                    button("services-no", "Decline", false)
+                        .h(px(32.))
+                        .px(px(16.))
+                        .on_click(cx.listener(|this, e: &gpui::ClickEvent, _, cx| this.answer_services_click(e, false, cx))),
+                )
+                .child(
+                    button("services-yes", "Approve", true)
+                        .h(px(32.))
+                        .px(px(16.))
+                        .on_click(cx.listener(|this, e: &gpui::ClickEvent, _, cx| this.answer_services_click(e, true, cx))),
+                ),
+        ),
+        // A no, or coop's refusal: what it said, and a fresh review.
+        (None, Some(false)) => foot.children(review.after.iter().map(|l| said(l.clone(), theme::body()))).child(
+            buttons().child(
+                button("services-again", "Review again", false)
+                    .h(px(32.))
+                    .px(px(16.))
+                    .on_click(cx.listener(|this, _, _, cx| this.review_services(cx))),
+            ),
+        ),
+        // The yes is on its way to the console.
+        _ => foot.child(
+            buttons()
+                .child(idle_button("services-no", "Decline", "The services are starting").h(px(32.)).px(px(16.)))
+                .child(busy_button("services-yes", "Starting…").h(px(32.)).px(px(16.))),
+        ),
+    };
+    let close = icon_button("close-services", "x", "Close").on_click(cx.listener(|this, _, _, cx| this.close_services(cx)));
+    Some(review_frame((label, color), name.clone(), None, close, format!("Start {name}'s services"), body, foot))
 }
 
 /// Why a box was refused a host, beside the page, and the rule to add to allow it. Adding the

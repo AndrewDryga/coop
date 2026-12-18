@@ -182,7 +182,6 @@ pub struct Console {
     pub follows: bool,
     /// Its command asks nothing, such as an image build, so there is no line to type an answer in.
     pub asks_nothing: std::sync::atomic::AtomicBool,
-    demo_start: Option<Arc<crate::start::Session>>,
     keys: std::sync::Mutex<Option<std::fs::File>>,
     pid: i32,
     /// The folder the command runs in.
@@ -244,7 +243,6 @@ impl Console {
             text: Arc::new(std::sync::Mutex::new(text)),
             follows: true,
             asks_nothing: Default::default(),
-            demo_start: None,
             keys: std::sync::Mutex::new(None),
             pid: 0,
             dir: String::new(),
@@ -572,6 +570,9 @@ pub struct Shell {
     pub blocked_saving: bool,
     /// The `coop approve` that runs behind that panel and waits for the person's answer.
     pub approve: Option<Arc<crate::approve::Session>>,
+    /// The `coop up` review Start services opened beside the Boxes page: its questions, then the
+    /// approved start, which runs in the console.
+    pub start_review: Option<Arc<crate::start::Session>>,
     pub live: Arc<Shared>,
     pub demo: Arc<Shared>,
     pub mode: Mode,
@@ -1513,6 +1514,7 @@ impl Shell {
             approval: None,
             approval_fork: None,
             approve: None,
+            start_review: None,
             subtask_input,
             create_subtasks: Vec::new(),
             subtask_editing: None,
@@ -3290,7 +3292,10 @@ impl Shell {
         follows: bool,
         cx: &mut Context<Self>,
     ) -> Option<Arc<Console>> {
-        let title = shell_line(argv);
+        // A reviewed start's digest is the review the person approved in the panel, not part of
+        // what the tab shows.
+        let reviewed = argv.get(1..3).is_some_and(|a| a[0] == "up" && a[1] == "--digest");
+        let title = if reviewed { "coop up".to_string() } else { shell_line(argv) };
         let operation = crate::diagnostics::command(argv);
         let started = std::time::Instant::now();
         // Following the same log again replaces the tab that followed it.
@@ -3312,7 +3317,6 @@ impl Shell {
             text: Default::default(),
             follows,
             asks_nothing: Default::default(),
-            demo_start: None,
             keys: std::sync::Mutex::new(terminal.try_clone().ok()),
             pid: child.id() as i32,
             dir: dir.to_string(),
@@ -3366,7 +3370,6 @@ impl Shell {
             text: agent.startup_output.clone(),
             follows: true,
             asks_nothing: Default::default(),
-            demo_start: None,
             keys: std::sync::Mutex::new(None),
             pid: 0,
             dir: agent.spec.dir.clone(),
@@ -3420,7 +3423,6 @@ impl Shell {
             text: Default::default(),
             follows: true,
             asks_nothing: Default::default(),
-            demo_start: None,
             keys: std::sync::Mutex::new(None),
             pid: 0,
             dir: self.project_path(&op.project).unwrap_or_default(),
@@ -4061,10 +4063,7 @@ impl Shell {
     fn console_send(&mut self, cx: &mut Context<Self>) {
         let Some(console) = self.console.clone() else { return };
         let line = self.console_input.read(cx).text();
-        if console.demo_start.is_some() {
-            let yes = matches!(line.trim().to_ascii_lowercase().as_str(), "y" | "yes");
-            self.answer_demo_services(yes, cx);
-        } else if let Some(keys) = console.keys.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        if let Some(keys) = console.keys.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
             use std::io::Write;
             let _ = keys.write_all(format!("{line}\n").as_bytes());
         }
@@ -4429,74 +4428,124 @@ impl Shell {
             .cloned()
     }
 
-    /// The same interactive coop up as the CLI, including its volume and secret-file questions.
+    /// Stops or starts a project's services. `coop down` asks nothing and keeps the volumes, so it runs
+    /// here. Start services reads `coop up --json` first: its volume and secret-file questions are
+    /// answered in a panel beside the page, and the approved start runs by its digest in the console,
+    /// which shows its output and asks nothing; see `start.rs`. `coop up --serve` takes no digest, so
+    /// Start dev server still runs it in the console.
     pub fn services(&mut self, project: &str, dir: &str, action: ServiceAction, cx: &mut Context<Self>) {
-        if action != ServiceAction::Stop {
-            let label = format!("Services · {project}");
-            if let Some(console) = self.active_console(&label, dir) {
-                return self.show_console(console, cx);
+        if action == ServiceAction::Stop {
+            if self.mode == Mode::Demo {
+                self.demo.update(|w| demo::services(w, project, false));
+                return self.say(format!("Stopped {project}'s services. Their data is kept."), cx);
             }
-            if self.mode == Mode::Live {
-                let command = if action == ServiceAction::Serve { "coop up --serve" } else { "coop up" };
-                return self.console(&label, dir, &words(command), false, cx);
-            }
-            let session = crate::start::Session::simulated(project, demo::services_review_json(project));
-            let review = session.review();
-            let mut text = live::ConsoleText::default();
-            for part in &review.parts {
-                text.feed(&format!("{}\n", part.title));
-                for row in &part.rows {
-                    text.feed(&format!("  {}\n", row.text));
-                }
-            }
-            if let Some(question) = review.question {
-                text.feed(&format!("{question} [y/N] "));
-            }
-            let console = Arc::new(Console {
-                operation: Default::default(),
-                label,
-                title: "coop up".into(),
-                text: Arc::new(std::sync::Mutex::new(text)),
-                follows: false,
-                asks_nothing: Default::default(),
-                keys: Default::default(),
-                demo_start: Some(session),
-                pid: 0,
-                dir: dir.into(),
-                stops: None,
-            });
-            self.consoles.push(console.clone());
+            return self.run_quiet(dir.to_string(), words("coop down"), format!("Stopped {project}'s services. Their data is kept."), cx);
+        }
+        let label = format!("Services · {project}");
+        if let Some(console) = self.active_console(&label, dir) {
             return self.show_console(console, cx);
         }
-        if self.mode == Mode::Demo {
-            self.demo.update(|w| demo::services(w, project, false));
-            return self.say(format!("Stopped {project}'s services. Their data is kept."), cx);
+        if self.mode == Mode::Live && action == ServiceAction::Serve {
+            return self.console(&label, dir, &words("coop up --serve"), false, cx);
         }
-        self.run_quiet(dir.to_string(), words("coop down"), format!("Stopped {project}'s services. Their data is kept."), cx);
+        // A second press while this project's review is open keeps that review.
+        if self.start_review.as_ref().is_some_and(|s| s.project == project && s.done().is_none()) {
+            return cx.notify();
+        }
+        if let Some(old) = self.start_review.take() {
+            old.cancel();
+        }
+        self.start_review = Some(match self.mode {
+            Mode::Demo => crate::start::Session::simulated(project, demo::services_review_json(project)),
+            Mode::Live => crate::start::Session::for_console(project, dir),
+        });
+        self.watch_services(cx); // a review that asks nothing starts at once
+        cx.notify();
     }
 
-    pub fn answer_demo_services(&mut self, yes: bool, cx: &mut Context<Self>) {
-        let Some(console) = self.console.clone() else { return };
-        let Some(session) = &console.demo_start else { return };
-        if session.done().is_some() {
-            return;
-        }
-        session.answer(yes);
-        let review = session.review();
-        let mut text = console.text.lock().unwrap_or_else(|e| e.into_inner());
-        text.feed(if yes { "y\n" } else { "n\n" });
-        if let Some(question) = review.question {
-            text.feed(&format!("{question} [y/N] "));
-        }
-        for line in review.after {
-            text.feed(&format!("{line}\n"));
-        }
-        text.exit = review.done.map(|ok| if ok { 0 } else { 1 });
-        drop(text);
-        if review.done == Some(true) {
-            self.demo.update(|w| demo::services(w, &session.project, true));
+    /// Reads the services' review again, after a start that was refused or declined.
+    pub fn review_services(&mut self, cx: &mut Context<Self>) {
+        let Some(session) = self.start_review.take() else { return };
+        self.services(&session.project, session.dir(), ServiceAction::Start, cx);
+    }
+
+    pub fn close_services(&mut self, cx: &mut Context<Self>) {
+        if let Some(session) = self.start_review.take() {
+            session.cancel();
         }
         cx.notify();
+    }
+
+    /// Runs `coop up` in the console, for the one review only a terminal can answer
+    /// (`needs_terminal`: a path JSON cannot carry).
+    pub fn services_in_console(&mut self, project: &str, cx: &mut Context<Self>) {
+        let Some(session) = self.start_review.take() else { return };
+        session.cancel();
+        self.console(&format!("Services · {project}"), session.dir(), &words("coop up"), false, cx);
+    }
+
+    /// A press of Approve or Decline. The next question appears where the buttons were, so the
+    /// second click of a double-click answers nothing.
+    pub fn answer_services_click(&mut self, click: &gpui::ClickEvent, yes: bool, cx: &mut Context<Self>) {
+        if click.click_count() == 1 {
+            self.answer_services(yes, cx);
+        }
+    }
+
+    pub fn answer_services(&mut self, yes: bool, cx: &mut Context<Self>) {
+        if let Some(session) = &self.start_review {
+            session.answer(yes);
+        }
+        self.watch_services(cx);
+        cx.notify();
+    }
+
+    /// Once a frame: closes the review when the person left the Boxes page, and hands an approved
+    /// start to the console, where its output shows.
+    fn watch_services(&mut self, cx: &mut Context<Self>) {
+        let Some(session) = self.start_review.clone() else { return };
+        if self.page != Page::Boxes {
+            return self.close_services(cx);
+        }
+        let Some(args) = session.take_start() else { return };
+        self.start_review = None;
+        let (project, dir) = (session.project.clone(), session.dir().to_string());
+        let label = format!("Services · {project}");
+        let argv: Vec<String> = std::iter::once("coop".to_string()).chain(args).collect();
+        let console = match self.mode {
+            Mode::Live => self.start_console(&label, &dir, &argv, false, cx),
+            // The simulated start prints what a real one says when it is done.
+            Mode::Demo => {
+                let review = session.review();
+                let mut text = live::ConsoleText::default();
+                for line in &review.after {
+                    text.feed(&format!("{line}\n"));
+                }
+                text.exit = review.done.map(|ok| if ok { 0 } else { 1 });
+                if review.done == Some(true) {
+                    self.demo.update(|w| demo::services(w, &project, true));
+                }
+                let console = Arc::new(Console {
+                    operation: Default::default(),
+                    label,
+                    title: "coop up".into(),
+                    text: Arc::new(std::sync::Mutex::new(text)),
+                    follows: false,
+                    asks_nothing: Default::default(),
+                    keys: Default::default(),
+                    pid: 0,
+                    dir,
+                    stops: None,
+                });
+                self.consoles.push(console.clone());
+                Some(console)
+            }
+        };
+        if let Some(console) = console {
+            // The review was answered in the panel: the start reads no input.
+            console.asks_nothing.store(true, Ordering::Relaxed);
+            self.show_console(console, cx);
+        }
     }
 
     /// Stops a fork's background loop: `coop fork stop <name>`. The fork's
@@ -12107,6 +12156,8 @@ impl Shell {
             self.close_blocked(cx)
         } else if self.page == Page::Network && self.approval.is_some() {
             self.close_approval(cx)
+        } else if self.page == Page::Boxes && self.start_review.is_some() {
+            self.close_services(cx)
         } else if self.page == Page::Boxes && self.tail.is_some() {
             self.close_log();
             cx.notify();
@@ -13202,6 +13253,7 @@ impl Render for Shell {
             self.switcher.get_mut().take();
         }
         self.watch_approval(cx);
+        self.watch_services(cx);
         self.want_history(cx);
         let t = now();
         self.frame_dt = ((t - self.last_frame) as f32).clamp(0.0, 0.1);
@@ -13307,7 +13359,8 @@ impl Render for Shell {
             .when(!bare, |d| d.child(self.rail(w, cx)))
             .child({
                 let task_panel = self.page == Page::Tasks && views::tasks::has_detail(self, w);
-                let net_panel = self.page == Page::Network && views::network::has_side_panel(self, w);
+                let net_panel = (self.page == Page::Network && views::network::has_side_panel(self, w))
+                    || (self.page == Page::Boxes && views::network::services_panel_open(self));
                 self.net_modal.set(net_panel && !views::network::panel_fits(window));
                 let side = if task_panel || net_panel { PANEL_WIDTH } else { 0. };
                 div()
@@ -13380,6 +13433,9 @@ impl Render for Shell {
                         .bg(alpha(theme::bg(), 0.72))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.clear_network_panel();
+                            if let Some(session) = this.start_review.take() {
+                                session.cancel();
+                            }
                             cx.notify();
                         })),
                 )
@@ -13389,6 +13445,10 @@ impl Render for Shell {
                 d.children(views::network::approval_panel(self, w, cx).map(|panel| framed("approval-panel").child(panel)))
                     .children(views::network::blocked_panel(self, w, cx).map(|panel| framed("blocked-panel").child(panel)))
                     .children(views::network::record_panel(self, w, cx).map(|panel| framed("record-panel").child(panel)))
+            })
+            .when(self.page == Page::Boxes && !onboarding, |d| {
+                let framed = |id: &'static str| side_panel(id).when_some(trap_focus(Trap::Panel).filter(|_| self.net_modal.get()), |d, focus| d.track_focus(&focus));
+                d.children(views::network::services_panel(self, cx).map(|panel| framed("services-panel").child(panel)))
             })
             .children(views::tasks::fork_ask(self, cx))
             .children(views::review::actions::panel(self, cx))
