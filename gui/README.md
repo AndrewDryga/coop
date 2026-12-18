@@ -735,7 +735,12 @@ the main action. In either preview, check the destination and edit the title.
 Write a summary or click the wand to draft one from task titles, completed
 steps and commit subjects. The picker beside the wand starts with your
 commit message model. Choosing a different model here saves it for PR
-summaries only. You can stop generation or edit the draft before sharing it.
+summaries only. While the summary is drafted, the field says **Writing a summary…**.
+You can stop generation or edit the draft before sharing it.
+
+An open PR with new commits lists them under **Commits to push**, and its button
+says **Pushing…** while they go. A merged PR says where it merged. A PR that cannot be
+updated from here says why.
 
 The summary appears first on GitHub. Each task shows its completed
 steps, screenshots and commit links inline. Each comparison shows the original

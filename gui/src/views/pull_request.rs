@@ -1027,6 +1027,11 @@ pub fn render(shell: &Shell, w: &World, form: &Form, source: &Source, held: Opti
         _ => None,
     };
     let push = !draft.outgoing.is_empty() && form.existing.as_ref().is_some_and(|pr| pr.state != PrState::Merged);
+    let merged = form.existing.as_ref().is_some_and(|pr| pr.state == PrState::Merged);
+    let unavailable = match form.issue() {
+        Some(PreviewIssue::Unavailable(reason)) => Some(*reason),
+        _ => None,
+    };
     let body = div()
         .id("pr-preview")
         .flex_1()
@@ -1035,17 +1040,18 @@ pub fn render(shell: &Shell, w: &World, form: &Form, source: &Source, held: Opti
         .flex()
         .flex_col()
         .gap(px(theme::SPACE_16))
+        .when(merged, |d| {
+            d.child(notice(Tone::Info, "Merged", format!("Merged into {} in {}.", draft.source.base, draft.repository)))
+        })
+        .when_some(unavailable, |d, reason| d.child(notice(Tone::Warn, "Cannot be updated from here", reason)))
         .when(push && (!draft.edit_body || !draft.tasks().is_empty()), |d| {
-            d.child(commit_rows(draft.outgoing.iter().map(|id| (id.as_str(), draft.subject(id), false))))
+            d.child(section("Commits to push", draft.outgoing.len()))
+                .child(commit_rows(draft.outgoing.iter().map(|id| (id.as_str(), draft.subject(id), false))))
         });
-    let body = if draft.edit_body && !form.existing.as_ref().is_some_and(|pr| pr.state == PrState::Merged) {
+    let body = if draft.edit_body && !merged {
         compose(body, shell, w, form, draft, stale.is_none() && branch.is_none(), cx)
     } else {
         body
-    };
-    let unavailable = match form.issue() {
-        Some(PreviewIssue::Unavailable(reason)) => Some(*reason),
-        _ => None,
     };
     let view_only =
         unavailable.is_some() || (!push && !draft.edit_body) || form.existing.as_ref().is_some_and(|pr| pr.state == PrState::Merged);
@@ -1061,8 +1067,6 @@ pub fn render(shell: &Shell, w: &World, form: &Form, source: &Source, held: Opti
             status(reason, theme::warning())
         } else if let Some(reason) = branch {
             div().text_color(theme::body()).child(reason)
-        } else if let Some(reason) = unavailable {
-            div().child(reason)
         } else if form.existing.is_some() || source.tracked.is_some() {
             div()
         } else {
@@ -1072,7 +1076,7 @@ pub fn render(shell: &Shell, w: &World, form: &Form, source: &Source, held: Opti
             Some(busy_button(
                 "pr-busy",
                 if push {
-                    "Updating…"
+                    "Pushing…"
                 } else if form.existing.as_ref().is_some_and(|pr| pr.state == PrState::Closed) {
                     "Reopening…"
                 } else if form.existing.is_some() {
@@ -1136,6 +1140,18 @@ pub fn render(shell: &Shell, w: &World, form: &Form, source: &Source, held: Opti
         .child(footer)
 }
 
+/// A heading over a list in the panel's body, with the list's length.
+fn section(label: &'static str, count: usize) -> Div {
+    div()
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(px(theme::SPACE_8))
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(label)
+        .child(num(count.to_string()).text_color(theme::muted()))
+}
+
 fn commit_rows<'a>(rows: impl Iterator<Item = (&'a str, &'a str, bool)>) -> Div {
     panel().flex().flex_col().children(rows.enumerate().map(|(i, (id, subject, outgoing))| {
         div()
@@ -1170,7 +1186,21 @@ fn compose(
     } else {
         None
     };
-    let tools = Purpose::Summary.tools(shell, w, held, form.drafting.as_ref(), cx);
+    // While a summary is drafted, the field says so, as the commit message field does.
+    let tools = Purpose::Summary.tools(shell, w, held, form.drafting.as_ref(), cx).when(form.drafting.is_some(), |d| {
+        d.child(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(theme::SPACE_6))
+                .ml(px(theme::SPACE_8))
+                .text_size(px(theme::TEXT_SM))
+                .text_color(theme::working())
+                .child(shell.spinner(theme::ICON_SM))
+                .child("Writing a summary…"),
+        )
+    });
     body = body
         .child(super::tasks::compose_card(form.summary.clone(), Some(tools), div(), 8.).flex_none())
         .when_some(form.draft_error.as_ref().filter(|_| can_generate), |d, e| {
@@ -1225,16 +1255,7 @@ fn compose(
             .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).child("Changes"))
             .child(commit_rows(draft.changes().map(|(id, subject)| (id, subject, draft.outgoing.iter().any(|s| s == id)))));
     } else {
-        body = body.child(
-            div()
-                .flex_none()
-                .flex()
-                .items_center()
-                .gap(px(theme::SPACE_8))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child("Completed tasks")
-                .child(num(draft.tasks().len().to_string()).text_color(theme::muted())),
-        );
+        body = body.child(section("Completed tasks", draft.tasks().len()));
     }
     for (i, task) in draft.tasks().iter().enumerate() {
         let mut card =
