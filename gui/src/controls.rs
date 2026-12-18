@@ -744,24 +744,35 @@ pub fn checkbox_if(
     enabled: bool,
     why: impl Into<SharedString>,
 ) -> Stateful<Div> {
-    let mark = div()
-        .size(px(16.))
-        .flex_none()
-        .rounded(px(theme::RADIUS_4))
-        .border_1()
-        .flex()
-        .items_center()
-        .justify_center();
     let mark = if enabled {
-        mark.border_color(theme::border_input()).when(on, |d| d.bg(theme::amber()).child(icon("check", 12., theme::on_accent()))) // scale: the check fills its 16-point box
+        check_mark(on)
     } else {
-        mark.border_color(theme::ring()).when(on, |d| d.child(icon("check", 12., theme::text_disabled()))) // scale: the check fills its 16-point box
+        check_box().border_color(theme::ring()).when(on, |d| d.child(icon("check", 12., theme::text_disabled()))) // scale: the check fills its 16-point box
     };
     let base = action_if(id, enabled).flex().items_center().gap(px(theme::SPACE_8)).child(mark).child(label.into());
     if enabled { base } else { disabled(base, why) }
 }
 
+/// The 16-point box of a checkbox that can be pressed, ticked in the chosen color when `on`. A
+/// picked card draws it alone, over its corner.
+pub fn check_mark(on: bool) -> Div {
+    check_box().border_color(theme::border_input()).when(on, |d| d.bg(theme::cyan()).border_color(theme::cyan()).child(icon("check", 12., theme::on_accent()))) // scale: the check fills its 16-point box
+}
+
+fn check_box() -> Div {
+    div().size(px(16.)).flex_none().rounded(px(theme::RADIUS_4)).border_1().flex().items_center().justify_center()
+}
+
+/// A chosen row or card, as `theme::border_selected` describes. The border is there in both
+/// states, so choosing moves nothing; an unchosen element sets its own border color after this.
+pub fn selected_row<E: Styled>(el: E, on: bool) -> E {
+    let el = el.border_1();
+    if on { el.bg(theme::raised()).border_color(theme::border_selected()) } else { el.border_color(gpui::transparent_black()) }
+}
+
 /// A filter or option that is on or off: its word, a count when it has one, and its color when on.
+/// Pass `theme::cyan()`, the color of a chosen option; another color only for a filter with a
+/// meaning of its own, such as failed-only in `theme::danger()`.
 pub fn toggle_chip(
     id: impl Into<gpui::ElementId>,
     label: impl Into<SharedString>,

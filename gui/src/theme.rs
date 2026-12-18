@@ -104,9 +104,18 @@ pub fn wash_hover() -> Hsla {
 pub fn fill_control() -> Hsla {
     white(0.06)
 }
-/// The fill of the chosen row, segment or tab.
+/// The fill of the chosen segment, tab or menu row.
 pub fn wash_selected() -> Hsla {
     white(0.07)
+}
+// What is chosen looks one way on every page:
+// - a chosen row or card: the `raised()` fill and a 1-point `border_selected()` in the same
+//   bounds, no colored frame (`controls::selected_row`);
+// - a chosen filter or option chip, and a ticked checkbox: cyan (`controls::toggle_chip`);
+// - never amber: amber is the main button's fill and the selected tab's underline.
+/// The border of a chosen row or card.
+pub fn border_selected() -> Hsla {
+    white(0.22)
 }
 /// A filled control under the pointer.
 pub fn wash_control_hover() -> Hsla {

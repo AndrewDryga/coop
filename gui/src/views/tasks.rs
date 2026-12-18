@@ -824,10 +824,8 @@ fn option_row(ix: usize, option: &str, recommended: bool, on: bool) -> gpui::Sta
         .items_start()
         .gap(px(9.))
         .rounded(px(8.))
-        .border_1()
-        .border_color(if on { alpha(theme::amber(), 0.75) } else { theme::white(0.12) })
-        .bg(if on { alpha(theme::amber(), 0.10) } else { theme::white(0.03) })
-        .hover(|s| s.bg(theme::white(0.07)))
+        .map(|d| selected_row(d, on))
+        .when(!on, |d| d.border_color(theme::white(0.12)).bg(theme::white(0.03)).hover(|s| s.bg(theme::white(0.07))))
         .when_some(letter, |d, letter| {
             d.child(
                 div()
@@ -836,7 +834,7 @@ fn option_row(ix: usize, option: &str, recommended: bool, on: bool) -> gpui::Sta
                     .text_size(px(12.5))
                     .line_height(px(20.))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(if on { theme::amber() } else { theme::muted() })
+                    .text_color(if on { theme::text() } else { theme::muted() })
                     .child(letter),
             )
         })
@@ -1067,7 +1065,7 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                                         let press = cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
                                             this.use_as_answer(&pick, window, cx)
                                         });
-                                        let chip = toggle_chip("use-recommendation", "Use recommendation", None, on, theme::amber());
+                                        let chip = toggle_chip("use-recommendation", "Use recommendation", None, on, theme::cyan());
                                         d.child(div().mt(px(12.)).flex().child(chip.on_click(press)))
                                     }),
                             )
@@ -1665,8 +1663,8 @@ fn draft_card(d: &DraftCard, labeled: bool, asking: bool, cx: &mut Context<Shell
         .rounded(px(10.))
         .border_1()
         .border_dashed()
-        .border_color(if d.open { alpha(theme::cyan(), 0.55) } else { theme::white(0.18) })
-        .when(d.open, |c| c.bg(theme::white(0.03)))
+        .border_color(if d.open { theme::border_selected() } else { theme::white(0.18) })
+        .when(d.open, |c| c.bg(theme::raised()))
         .when(!d.open, |c| {
             c.hover(|s| s.bg(theme::white(0.03)).border_color(theme::white(0.28)))
                 .tooltip(tip("Unsaved draft. Click to keep writing it."))
@@ -1910,19 +1908,20 @@ fn card(
         .flex()
         .flex_col()
         .rounded(px(10.))
-        .bg(if on { theme::raised() } else { theme::surface() })
-        .border_1()
-        .border_color(if on {
-            alpha(theme::cyan(), 0.55)
-        } else if let Some(c) = accent {
+        .map(|d| selected_row(d, on))
+        .when(!on, |d| d.bg(theme::surface()).border_color(if let Some(c) = accent {
             alpha(c, 0.35)
         } else if working && open {
             alpha(theme::success(), 0.3)
         } else {
             theme::ring()
-        })
+        }))
+        .relative()
         .overflow_hidden()
-        .hover(|s| s.bg(theme::raised()))
+        // A picked card shows the shared checkbox over its corner, so its title does not move.
+        .when(picked, |d| d.child(div().absolute().top(px(theme::SPACE_4)).right(px(theme::SPACE_4)).child(check_mark(true))))
+        // Under the pointer a card takes a light wash; only the chosen one is raised.
+        .when(!on, |d| d.hover(|s| s.bg(theme::surface().blend(theme::wash_hover()))))
         // A command-click or a shift-click picks the card along with the others picked.
         .map(|d| match cx.as_deref_mut() {
             Some(cx) => d.on_click(cx.listener(move |this, e: &gpui::ClickEvent, _, cx| {
@@ -1945,20 +1944,6 @@ fn card(
                         .flex()
                         .items_start()
                         .gap(px(7.))
-                        .when(picked, |d| {
-                            d.child(
-                                div()
-                                    .mt(px(2.))
-                                    .size(px(15.))
-                                    .flex_none()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .rounded(px(4.))
-                                    .bg(theme::cyan())
-                                    .child(icon("check", 11., theme::bg())),
-                            )
-                        })
                         .when(t.more.priority == "high", |d| d.child(div().mt(px(3.)).flex_none().child(icon("up", 13., theme::amber()))))
                         .when(t.more.priority == "low", |d| d.child(div().mt(px(3.)).flex_none().child(icon("down", 13., theme::muted()))))
                         .child(
@@ -3417,7 +3402,15 @@ fn thumb(id: SharedString, path: &str, side: f32) -> gpui::Stateful<Div> {
 /// The places of the names that hold what was typed in a menu's filter, in any case.
 fn matching<'a>(names: impl Iterator<Item = &'a str>, typed: &str) -> Vec<usize> {
     let typed = typed.trim().to_lowercase();
-    names.enumerate().filter(|(_, n)| n.to_lowercase().contains(&typed)).map(|(i, _)| i).collect()
+    let mut found: Vec<(usize, bool)> = names
+        .enumerate()
+        .map(|(i, n)| (i, n.to_lowercase()))
+        .filter(|(_, n)| n.contains(&typed))
+        .map(|(i, n)| (i, !n.starts_with(&typed)))
+        .collect();
+    // Names that start with what was typed come first, each group in its own order.
+    found.sort_by_key(|&(_, later)| later);
+    found.into_iter().map(|(i, _)| i).collect()
 }
 
 /// The New task form's project when there are too many for chips: a button that opens every
@@ -3574,7 +3567,7 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
                 .when((projects.len() > 1 || project.is_none()) && projects.len() <= PROJECT_CHIPS, |d| {
                     d.child(form_part("layers", "Project", div().flex().flex_wrap().gap(px(6.)).children(projects.iter().enumerate().map(|(i, p)| {
                         let (name, dir) = (p.name.clone(), p.path.clone());
-                        toggle_chip(("create-project", i), p.name.clone(), None, p.name == chosen, theme::amber()).on_click(cx.listener(
+                        toggle_chip(("create-project", i), p.name.clone(), None, p.name == chosen, theme::cyan()).on_click(cx.listener(
                             move |this, _, _, cx| {
                                 this.choose_destination(&name, Some(&dir), None, cx);
                             },
@@ -7193,6 +7186,15 @@ mod board_tests {
         assert_eq!(side("v21.png"), "After, 21st version");
         // A loose picture is not one side of a view: its caption is its name, not a side.
         assert_eq!(shot_side("/q/t/screenshots/notes.png"), "");
+    }
+
+    #[test]
+    fn a_menu_filter_lists_names_that_start_with_the_text_first() {
+        let names = ["atlas-api", "dispatch", "atlas-api-4", "orbit-web"];
+        assert_eq!(matching(names.into_iter(), "a"), [0, 2, 1]);
+        assert_eq!(matching(names.into_iter(), " ATLAS"), [0, 2]);
+        assert_eq!(matching(names.into_iter(), ""), [0, 1, 2, 3]);
+        assert!(matching(names.into_iter(), "zz").is_empty());
     }
 
     #[test]

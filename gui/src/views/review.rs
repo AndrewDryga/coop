@@ -4747,9 +4747,7 @@ fn item(id: SharedString, on: bool) -> Stateful<Div> {
         .items_center()
         .gap(px(12.))
         .rounded(px(10.))
-        .border_1()
-        .border_color(if on { alpha(theme::amber(), 0.5) } else { gpui::transparent_black() })
-        .when(on, |d| d.bg(theme::raised()))
+        .map(|d| selected_row(d, on))
         .when(!on, |d| d.hover(|s| s.bg(theme::white(0.035))))
 }
 
@@ -5287,9 +5285,7 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
                         .flex()
                         .items_center()
                         .rounded(px(theme::RADIUS_8))
-                        .border_1()
-                        .border_color(if lit { alpha(theme::amber(), 0.5) } else { gpui::transparent_black() })
-                        .when(lit, |d| d.bg(theme::raised()))
+                        .map(|d| selected_row(d, lit))
                         .when(!lit, |d| d.hover(|s| s.bg(theme::white(0.035))))
                         .on_click(cx.listener(move |this, _, _, cx| this.open_commit(&project, &sha, cx)))
                         .child(commit_line(format!("branch-{i}-commit-{n}"), facts, Density::Nested, lit))

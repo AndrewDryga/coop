@@ -13016,14 +13016,14 @@ impl Shell {
             let total: u32 = parts.iter().map(|p| p.0).sum();
             action(page.title())
                 .h(px(32.))
-                .px(px(10.))
+                .px(px(9.)) // scale: 10 from the edge with the chosen row's 1-point border
                 .flex()
                 .items_center()
                 .gap(px(10.))
                 .rounded(px(8.))
                 .text_color(if on { theme::text() } else { theme::muted() })
                 .font_weight(FontWeight::MEDIUM)
-                .when(on, |d| d.bg(theme::white(0.07)))
+                .map(|d| selected_row(d, on))
                 .when(!on, |d| d.hover(|s| s.bg(theme::white(0.035)).text_color(theme::body())))
                 .on_click(cx.listener(move |this, _, _, cx| this.go(page, cx)))
                 .child(icon(page.icon(), 16., if on { theme::amber() } else { theme::muted() }))
@@ -13067,12 +13067,12 @@ impl Shell {
         let row = |on: bool| {
             div()
                 .flex_none()
-                .px(px(10.))
+                .px(px(9.)) // scale: 10 from the edge with the chosen row's 1-point border
                 .flex()
                 .items_center()
                 .gap(px(10.))
                 .rounded(px(8.))
-                .when(on, |d| d.bg(theme::white(0.07)))
+                .map(|d| selected_row(d, on))
                 .when(!on, |d| d.hover(|s| s.bg(theme::white(0.035))))
         };
         let mut tree: Vec<gpui::AnyElement> = Vec::new();

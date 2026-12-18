@@ -1044,7 +1044,7 @@ fn compose(
                 .flex()
                 .items_center()
                 .gap(px(12.))
-                .child(toggle_chip("pr-images", "Include screenshots", Some(gallery.count), form.images, theme::amber()).on_click(
+                .child(toggle_chip("pr-images", "Include screenshots", Some(gallery.count), form.images, theme::cyan()).on_click(
                     cx.listener(|this, _, _, cx| {
                         if !this.publishing_pr
                             && let Some(form) = &mut this.pull_request

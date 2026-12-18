@@ -539,9 +539,8 @@ fn diagram(shell: &Shell, w: &World, sources: &[usize], hosts: &[Reached], cx: &
                 .items_center()
                 .gap(px(9.))
                 .rounded(px(8.))
-                .bg(theme::raised())
-                .border_1()
-                .border_color(if on { alpha(theme::amber(), 0.55) } else { theme::ring() })
+                .map(|d| selected_row(d, on))
+                .when(!on, |d| d.bg(theme::raised()).border_color(theme::ring()))
                 .hover(|st| st.bg(theme::white(0.09)))
                 // A click narrows every page to this one box.
                 .on_click(cx.listener(move |this, _, _, cx| this.set_scope(Some(project.clone()), Some(run.clone()), cx)))
