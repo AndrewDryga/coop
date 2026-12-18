@@ -3311,7 +3311,7 @@ impl Shell {
                         .items_center()
                         .justify_center()
                         .rounded(px(theme::RADIUS_6))
-                        .when(open, |d| d.bg(theme::white(0.08)))
+                        .when(open, |d| d.bg(theme::wash_control_hover()))
                         // The keyboard opens it with a press; Tab then walks the card.
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.run_menu = if this.run_menu == Some(menu) { None } else { Some(menu) };
@@ -3339,7 +3339,7 @@ impl Shell {
                                         .child(
                                             num(format!("{}%", (frac * 100.0).round() as u32)).text_color(color_or(color, theme::text())),
                                         )
-                                        .child(div().size(px(3.)).rounded_full().bg(theme::white(0.25)))
+                                        .child(div().size(px(3.)).rounded_full().bg(theme::placeholder()))
                                         .child(num(fmt_tokens(used)).text_color(theme::text()))
                                         .child(div().text_color(theme::muted()).child("/"))
                                         .child(num(fmt_tokens(size)).text_color(theme::muted()))
@@ -3871,8 +3871,8 @@ impl Shell {
                 .relative()
                 .border_r_1()
                 .border_color(theme::rule())
-                .when(open, |d| d.bg(theme::white(0.06)))
-                .hover(|s| s.bg(theme::white(0.06)))
+                .when(open, |d| d.bg(theme::wash_selected()))
+                .hover(|s| s.bg(theme::wash_hover()))
                 .when(!menu, |d| {
                     let now = match state {
                         TabState::Running => "Answering. ",
@@ -3907,8 +3907,8 @@ impl Shell {
                             .items_center()
                             .gap(px(theme::SPACE_4))
                             .rounded(px(theme::RADIUS_6))
-                            .bg(theme::white(if menu { 0.12 } else { 0.05 }))
-                            .hover(|s| s.bg(theme::white(0.12)))
+                            .bg(if menu { theme::wash_control_hover() } else { theme::fill_control() })
+                            .hover(|s| s.bg(theme::wash_control_hover()))
                             .when(!menu, |d| d.tooltip(tip("Another project's Super Agent")))
                             // Another project's agent that is answering, or has replied, shows here.
                             .children(self.project_threads.iter().filter(|(p, _)| *p != project).find_map(|(_, t)| {
@@ -4036,8 +4036,8 @@ impl Shell {
                     .relative()
                     .border_r_1()
                     .border_color(theme::rule())
-                    .when(open, |d| d.bg(theme::white(0.06)))
-                    .hover(|s| s.bg(theme::white(0.06)))
+                    .when(open, |d| d.bg(theme::wash_selected()))
+                    .hover(|s| s.bg(theme::wash_hover()))
                     .tooltip(tip(match (&tab, busy, unread) {
                         (StripTab::Fork(_), true, _) => "This fork's agent is working. Opens the fork.",
                         (StripTab::Fork(_), _, true) => "This fork's agent replied. Opens the fork.",
@@ -4115,8 +4115,8 @@ impl Shell {
                     .gap(px(theme::SPACE_8))
                     .border_r_1()
                     .border_color(theme::rule())
-                    .when(open, |d| d.bg(theme::white(0.06)))
-                    .hover(|s| s.bg(theme::white(0.06)))
+                    .when(open, |d| d.bg(theme::wash_selected()))
+                    .hover(|s| s.bg(theme::wash_hover()))
                     .tooltip(tip(if open { format!("{says}. Folds its output.") } else { format!("{says}. Shows its output.") }))
                     .child(tab_mark(state, i as f32 * 0.37))
                     .child(icon("terminal", theme::ICON_SM, theme::muted()))
@@ -4206,8 +4206,8 @@ impl Shell {
                 .relative()
                 .border_l_1()
                 .border_color(theme::rule())
-                .when(fold_menu, |d| d.bg(theme::white(0.06)))
-                .hover(|s| s.bg(theme::white(0.06)))
+                .when(fold_menu, |d| d.bg(theme::wash_selected()))
+                .hover(|s| s.bg(theme::wash_hover()))
                 .text_size(px(theme::TEXT_SM))
                 .text_color(theme::muted())
                 .gap(px(theme::SPACE_6))
@@ -4262,8 +4262,8 @@ impl Shell {
                 .relative()
                 .border_l_1()
                 .border_color(theme::rule())
-                .when(menu, |d| d.bg(theme::white(0.06)))
-                .hover(|s| s.bg(theme::white(0.06)))
+                .when(menu, |d| d.bg(theme::wash_selected()))
+                .hover(|s| s.bg(theme::wash_hover()))
                 .text_size(px(theme::TEXT_SM))
                 .text_color(theme::muted())
                 .when(!menu, |d| d.tooltip(tip("Tabs of the other projects. They keep running.")))
@@ -4302,7 +4302,7 @@ impl Shell {
                 .items_stretch()
                 .bg(theme::rail())
                 .border_t_1()
-                .border_color(theme::white(0.10))
+                .border_color(theme::ring())
                 .children(ask)
                 .child(
                     div()
@@ -4467,7 +4467,7 @@ impl Shell {
                 .flex_col()
                 .bg(theme::rail())
                 .border_t_1()
-                .border_color(theme::white(0.10))
+                .border_color(theme::ring())
                 .child(
                     div()
                         .flex_none()
@@ -6912,9 +6912,9 @@ impl Shell {
             .occlude()
             .cursor(gpui::CursorStyle::ResizeUpDown)
             .when(self.dock_drag.is_some(), |d| d.bg(theme::alpha(theme::cyan(), 0.5)))
-            .hover(|s| s.bg(theme::white(0.14)))
+            .hover(|s| s.bg(theme::white(0.14))) // wash: the drawer's drag edge under the pointer
             // A small handle at rest says the edge can be dragged.
-            .child(div().absolute().top(px(2.)).left(gpui::relative(0.5)).ml(px(-16.)).w(px(32.)).h(px(3.)).rounded_full().bg(theme::white(0.18)))
+            .child(div().absolute().top(px(2.)).left(gpui::relative(0.5)).ml(px(-16.)).w(px(32.)).h(px(3.)).rounded_full().bg(theme::white(0.18))) // wash: the drag handle at rest
             .when(self.dock_full, |d| d.invisible())
             .on_mouse_down(
                 gpui::MouseButton::Left,
@@ -7040,7 +7040,7 @@ impl Shell {
                 .flex_col()
                 .bg(theme::rail())
                 .border_t_1()
-                .border_color(theme::white(0.10))
+                .border_color(theme::ring())
                 .child(
                     // The same height, gap and icon as a console's heading, so switching tabs moves nothing.
                     div()
@@ -7159,7 +7159,7 @@ impl Shell {
             .h_full()
             .overflow_y_scroll()
             .border_l_1()
-            .border_color(theme::white(0.07))
+            .border_color(theme::rule())
             .flex()
             .flex_col()
             .pb(px(theme::SPACE_12));
@@ -7190,7 +7190,7 @@ impl Shell {
                             .flex_1()
                             .h(px(3.))
                             .rounded_full()
-                            .bg(theme::white(0.08))
+                            .bg(theme::white(0.08)) // wash: a progress bar's empty track
                             .child(div().h_full().rounded_full().bg(theme::success()).w(relative(d as f32 / n as f32))),
                     )
                     .child(num(format!("{d} of {n}")).flex_none().text_size(px(theme::TEXT_XS)).text_color(theme::muted()))
@@ -7205,9 +7205,9 @@ impl Shell {
                     .flex_col()
                     .gap(px(theme::SPACE_6))
                     .rounded(px(theme::RADIUS_8))
-                    .bg(theme::white(0.03))
+                    .bg(theme::wash_hover())
                     .border_1()
-                    .border_color(theme::white(0.07))
+                    .border_color(theme::ring())
                     .child(
                         div()
                             .flex()
@@ -7350,7 +7350,7 @@ impl Shell {
                     .items_start()
                     .gap(px(theme::SPACE_8))
                     .rounded(px(theme::RADIUS_6))
-                    .hover(|s| s.bg(theme::white(0.04)))
+                    .hover(|s| s.bg(theme::wash_hover()))
                     .child(div().pt(px(theme::SPACE_2)).child(icon("sparkles", theme::ICON_SM, theme::muted())))
                     .child(div().flex_1().min_w_0().text_size(px(theme::TEXT_MD)).line_height(px(18.)).text_color(theme::body()).child(ask))
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -7581,7 +7581,7 @@ impl Shell {
                         .h(px(140.))
                         .rounded(px(theme::RADIUS_4))
                         .overflow_hidden()
-                        .bg(theme::white(0.04))
+                        .bg(theme::wash_hover())
                         .children(thumb.map(|t| gpui::img(t).size_full().object_fit(gpui::ObjectFit::Contain))),
                 )
             })
@@ -13645,7 +13645,7 @@ impl Shell {
                     (Vec::new(), asks as u32, true)
                 }
                 Page::Needs => (Vec::new(), waiting as u32, true),
-                Page::Tasks => (vec![(queue[0], theme::working()), (queue[1], theme::attention()), (queue[2], theme::white(0.22))], open, false),
+                Page::Tasks => (vec![(queue[0], theme::working()), (queue[1], theme::attention()), (queue[2], theme::white(0.22))], open, false), // wash: the queued part of the Tasks bar
                 Page::Review => {
                     // The forks a person can act on: ready to read, or failed.
                     let waits = w
@@ -13671,7 +13671,7 @@ impl Shell {
                         vec![
                             (q.used.round() as u32, theme::danger().opacity(0.8)), // opacity: a chart fill
                             (q.left.round() as u32, theme::success().opacity(0.75)), // opacity: a chart fill
-                            (q.unknown * 100, theme::white(0.22)),
+                            (q.unknown * 100, theme::white(0.22)), // wash: the part of a limit not known
                             (q.signed_out * 100, theme::attention()),
                         ],
                         0,
@@ -13694,7 +13694,7 @@ impl Shell {
                 .text_color(if on { theme::text() } else { theme::muted() })
                 .font_weight(FontWeight::MEDIUM)
                 .map(|d| selected_row(d, on))
-                .when(!on, |d| d.hover(|s| s.bg(theme::white(0.035)).text_color(theme::body())))
+                .when(!on, |d| d.hover(|s| s.bg(theme::wash_hover()).text_color(theme::body())))
                 .on_click(cx.listener(move |this, _, _, cx| this.go(page, cx)))
                 .child(rail_glyph(icon(page.icon(), theme::ICON_LG, if on { theme::text() } else { theme::muted() })))
                 .child(div().flex_1().child(page.title()))
@@ -13743,7 +13743,7 @@ impl Shell {
                 .gap(px(theme::SPACE_8))
                 .rounded(px(theme::RADIUS_8))
                 .map(|d| selected_row(d, on))
-                .when(!on, |d| d.hover(|s| s.bg(theme::white(0.035))))
+                .when(!on, |d| d.hover(|s| s.bg(theme::wash_hover())))
         };
         let mut tree: Vec<gpui::AnyElement> = Vec::new();
         let all = self.scope.is_all() && !elsewhere;
@@ -13803,7 +13803,7 @@ impl Shell {
                     .child(rail_glyph(if running > 0 {
                         charts::pulse(theme::working(), i as f32 * 0.23).size(px(14.)).into_any_element()
                     } else {
-                        div().size(px(6.)).rounded_full().bg(theme::white(0.22)).into_any_element()
+                        div().size(px(6.)).rounded_full().bg(theme::glyph_idle()).into_any_element()
                     }))
                     .child(
                         div()
@@ -13846,7 +13846,7 @@ impl Shell {
                             // Drawn clear instead of hidden, so Tab can stop on it and show it.
                             .opacity(0.)
                             .group_hover("project", |s| s.opacity(1.))
-                            .hover(|s| s.bg(theme::white(0.12)))
+                            .hover(|s| s.bg(theme::wash_control_hover()))
                             .tooltip(tip("Takes the project off this list. The folder is not touched."))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();
@@ -14059,9 +14059,9 @@ impl Shell {
                                 .rounded(px(theme::RADIUS_10))
                                 .border_1()
                                 .border_dashed()
-                                .border_color(theme::white(0.14))
+                                .border_color(theme::border_outline())
                                 .text_align(gpui::TextAlign::Center)
-                                .hover(|s| s.bg(theme::white(0.04)).border_color(theme::white(0.22)))
+                                .hover(|s| s.bg(theme::wash_hover()).border_color(theme::border_hover()))
                                 .on_click(cx.listener(|this, _, _, cx| this.choose_project(cx)))
                                 .child(icon("folder", theme::ICON_LG, theme::muted()))
                                 .child(div().text_size(px(theme::TEXT_BASE)).font_weight(FontWeight::MEDIUM).text_color(theme::text())
@@ -14137,7 +14137,7 @@ impl Shell {
             .gap(px(theme::SPACE_16))
             .relative()
             .child(
-                div().absolute().left_0().right_0().bottom_0().h(px(1.)).bg(theme::white(0.10)).opacity((scrolled / 14.0).clamp(0.0, 1.0)), // opacity: the rule fades in as the list scrolls
+                div().absolute().left_0().right_0().bottom_0().h(px(1.)).bg(theme::rule()).opacity((scrolled / 14.0).clamp(0.0, 1.0)), // opacity: the rule fades in as the list scrolls
             )
             .child(
                 div()
@@ -14215,7 +14215,7 @@ impl Shell {
                             icon_button("nav-list", "sidebar", if self.wide_diff { "Shows the list  ⌘\\" } else { "Hides the list  ⌘\\" })
                                 .ml(px(theme::SPACE_8))
                                 // Pressed in while the list is hidden, so the button shows which way it is.
-                                .when(self.wide_diff, |d| d.bg(theme::wash_selected()).border_1().border_color(theme::white(0.22)))
+                                .when(self.wide_diff, |d| d.bg(theme::wash_selected()).border_1().border_color(theme::border_selected()))
                                 .on_click(cx.listener(|this, _, _, cx| this.toggle_list(cx))),
                         )
                     }),
@@ -15759,7 +15759,7 @@ fn tab_mark(state: TabState, phase: f32) -> Div {
         TabState::Running => crate::charts::pulse(theme::working(), phase).size(px(10.)).into_any_element(),
         TabState::Failed => icon("x-circle", theme::ICON_XS, theme::danger()).into_any_element(),
         TabState::Unread => div().size(px(7.)).rounded_full().bg(theme::cyan()).into_any_element(),
-        TabState::Idle => div().size(px(6.)).rounded_full().bg(theme::white(0.3)).into_any_element(),
+        TabState::Idle => div().size(px(6.)).rounded_full().bg(theme::glyph_idle()).into_any_element(),
     };
     div().size(px(11.)).flex_none().flex().items_center().justify_center().child(mark)
 }
@@ -16237,7 +16237,7 @@ pub fn stat_tile_of(glyph: &str, label: &str, value: Div, caption: String, chart
 /// A stat tile that opens what it counts: the same tile, a lighter border on hover, and a tooltip
 /// that says what a press opens. The caller adds the press.
 pub fn linked_tile(id: impl Into<gpui::ElementId>, tile: Div, opens: &str) -> gpui::Stateful<Div> {
-    interactive(tile.id(id)).hover(|s| s.border_color(theme::white(0.20))).tooltip(tip(opens.to_string()))
+    interactive(tile.id(id)).hover(|s| s.border_color(theme::border_hover())).tooltip(tip(opens.to_string()))
 }
 
 /// Checkouts as (repository, folder, project), grouped by repository in the order first met, each
@@ -16579,7 +16579,7 @@ pub fn need_row_in(
         .items_center()
         .gap(px(theme::SPACE_12))
         .when(ix > 0, |d| d.border_t_1().border_color(theme::rule()))
-        .hover(|s| s.bg(theme::white(0.02)))
+        .hover(|s| s.bg(theme::wash_hover()))
         // A click anywhere on the row does what its button does.
         .on_click(row_act)
         .child(
@@ -17231,7 +17231,7 @@ pub fn axis_scrollbar(
             window.paint_quad(
                 gpui::fill(
                     thumb,
-                    theme::white(if held {
+                    theme::white(if held { // wash: the scrollbar thumb held, under the pointer and at rest
                         0.42
                     } else if hot {
                         0.32
