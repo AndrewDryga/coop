@@ -1242,7 +1242,7 @@ fn followup_card(key: (usize, usize, usize), f: &FollowUp, uid: usize, cx: &mut 
         .child(
             div()
                 .id(("followup-why", uid))
-                .tooltip(tip("More than one commit closed this task, so it cannot be reopened."))
+                .tooltip(tip("More than two commits closed this task, or two it cannot be reopened on, so it cannot be reopened."))
                 .child(notice(
                     Tone::Warn,
                     format!("co:op cannot reopen \"{}\"", short(&f.title, 80)),

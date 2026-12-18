@@ -3069,8 +3069,9 @@ pub fn correction_task(sha: &str, subject: &str, closed: &str, comments: &[Comme
     argv
 }
 
-/// The exit code of `coop tasks reopen` when several commits carry the task's trailer, so a loop
-/// could not finish it again: a new task carries the feedback instead.
+/// The exit code of `coop tasks reopen` when the commits carrying the task's trailer are more than a
+/// loop could finish it again on (over two, or a second that is a merge or changes no file): a new
+/// task carries the feedback instead.
 pub const REOPEN_SEVERAL_COMMITS: i32 = 3;
 
 /// The exit code of `coop tasks reopen` when another co:op process kept the checkout busy for the

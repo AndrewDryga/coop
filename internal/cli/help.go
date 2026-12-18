@@ -1362,9 +1362,14 @@ OPTIONS
   the feedback asks only for a check or an answer. The final review checks
   both commits.
 
+  When two commits carry the trailer, as after a follow-up commit outside a
+  loop, the task keeps that pair: the newer commit must be built on the older
+  one and change files. The fix follows the same rules, and the final review
+  checks all three.
+
   A blocked task takes your answer instead: coop tasks unblock.
   co:op refuses while a loop's final review is running, and for a task with
-  several commits carrying its trailer.
+  more than two commits carrying its trailer, or two it cannot keep.
   While another co:op process is landing or checking commits in this
   checkout, the reopen waits up to 20 seconds for it, then changes nothing.
 
@@ -1376,7 +1381,7 @@ EXIT STATUS
   0  the task is back in todo
   1  co:op refused it, or could not read the queue or move the task
   2  invalid arguments, or the ID matches no task or several
-  3  the task has more than one commit
+  3  the task has commits a loop cannot finish it again on
   4  another co:op process kept the checkout busy; nothing was changed`,
 
 	"tasks resume": `coop tasks resume: end a task's wait for a host session

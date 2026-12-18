@@ -21,7 +21,8 @@ import (
 // reopens one (PrepareReviewReopen and MoveTrustedTasksFromDoneWith): it keeps that commit as its one
 // binding, and its fix is one commit without the trailer, or none. The reopen record names the
 // feedback round, so the next worker gets the person's words (FeedbackResumePrompt) and the rework
-// rules. A task no commit binds returns as ordinary work. Either way it goes to todo, for whichever
+// rules. A task two commits carry keeps that exact pair (reopenTwoCommits). A task no commit binds
+// returns as ordinary work. Either way it goes to todo, for whichever
 // loop takes it next; a person's reopen holds no lease.
 
 const reopenUsage = `coop tasks reopen <task-id> "<feedback>" [--json]`
@@ -29,8 +30,9 @@ const reopenUsage = `coop tasks reopen <task-id> "<feedback>" [--json]`
 // reopenedBy opens the log.md note a person's reopen writes (coopLogNotes).
 const reopenedBy = "Reopened with a person's feedback"
 
-// ReopenExitSeveralCommits is the exit code of a reopen refused because several commits carry the
-// task's trailer, so a program can offer a new task for the fix without reading the message.
+// ReopenExitSeveralCommits is the exit code of a reopen refused because the commits carrying the
+// task's trailer are more than a loop can finish it again on (over two, or a pair it cannot keep), so
+// a program can offer a new task for the fix without reading the message.
 const ReopenExitSeveralCommits = 3
 
 // ReopenExitBusy is the exit code of a reopen refused because another co:op process held the
@@ -245,27 +247,38 @@ func ReopenTask(project, root string, t Item, feedback string, now time.Time) (T
 		}
 		bound = bindings[t.ID]
 	}
-	if len(bound) > 1 {
+	several := func(why string) error {
 		refusal := ui.CommandFailed("Could not reopen "+id,
-			extraBindings(repo, t.ID, bound).facts("Task")+".\nA loop binds one commit per task, so it could not finish this task again.",
+			extraBindings(repo, t.ID, bound).facts("Task")+".\n"+why,
 			[2]string{"Add a task for the fix instead:", `coop tasks add "<title>"`})
 		refusal.ExitCode = ReopenExitSeveralCommits
-		return TaskReopen{}, refusal
+		return refusal
+	}
+	if len(bound) > 2 {
+		return TaskReopen{}, several("A loop can finish a task again on two commits at most, so it could not finish this one.")
 	}
 	var reopen *AuditReopenRecord
 	var pending *PendingReviewRecord
 	result := TaskReopen{Task: t}
 	shortID := ""
-	if len(bound) == 1 {
-		record, prior, err := PrepareReviewReopen(repo, root, t.ID, "")
-		if err != nil {
+	if len(bound) > 0 {
+		latest := bound[0]
+		var record AuditReopenRecord
+		var prior *PendingReviewRecord
+		var err error
+		if len(bound) == 2 {
+			record, prior, latest, err = reopenTwoCommits(repo, root, t.ID, bound)
+			if err != nil {
+				return TaskReopen{}, several("A loop could not finish it again on them: " + err.Error() + ".")
+			}
+		} else if record, prior, err = PrepareReviewReopen(repo, root, t.ID, ""); err != nil {
 			return TaskReopen{}, fmt.Errorf("reopen task %s on its commit %s: %w", t.ID, shortCommit(bound[0]), err)
 		}
 		reopen, pending = &record, prior
-		shortID = forkspace.GitOut(repo, "show", "-s", "--format=%h", bound[0])
-		result.Commit = markHidden(forkspace.GitOut(repo, "show", "-s", "--format=%h %s", bound[0]))
+		shortID = forkspace.GitOut(repo, "show", "-s", "--format=%h", latest)
+		result.Commit = markHidden(forkspace.GitOut(repo, "show", "-s", "--format=%h %s", latest))
 		if shortID == "" {
-			shortID = shortCommit(bound[0])
+			shortID = shortCommit(latest)
 		}
 	}
 	round, restoreFeedback, err := addTaskFeedbackRound(root, t.ID, feedback, shortID, now)
@@ -299,6 +312,59 @@ func ReopenTask(project, root string, t Item, feedback string, now time.Time) (T
 		}
 	}
 	return result, nil
+}
+
+// reopenTwoCommits is the review authority for a task two commits carry the trailer of: a close
+// outside a loop accepted a follow-up commit with the trailer (the close's log lists both). The
+// reopen binds the task to that exact pair, by content, the way a person's unblock accepts one
+// tagged repair (AcceptedTaskRepair): the older commit is its subject, the newer one, built on it,
+// its accepted repair, and the final review checks both and the fix. Nothing about the binding
+// loosens: the pair is fixed when the person reopens, the fix is one commit without the trailer or
+// none, and a third commit carrying it, or either of the two replaced, fails the completion closed
+// (acceptedRepairCommits). The newer commit must be a single-parent commit that changes files, as
+// unblock requires of a repair. A final review still waiting on the task keeps its own pair or, with
+// none, refuses. It returns the record, that waiting review, and the newer commit.
+func reopenTwoCommits(repo, root, id string, bound []string) (AuditReopenRecord, *PendingReviewRecord, string, error) {
+	if prior, ok, err := readPendingReviewRecord(root, id); err != nil {
+		return AuditReopenRecord{}, nil, "", err
+	} else if ok {
+		if prior.TaggedRepair == nil {
+			return AuditReopenRecord{}, nil, "", errors.New("a final review still waits on it")
+		}
+		record, prior, err := PrepareReviewReopen(repo, root, id, "")
+		if err != nil {
+			return AuditReopenRecord{}, nil, "", err
+		}
+		shas, err := acceptedRepairCommits(repo, record.BaselineHead, id, record.TaggedRepair)
+		if err != nil {
+			return AuditReopenRecord{}, nil, "", err
+		}
+		return record, prior, shas[1], nil
+	}
+	older, newer := bound[0], bound[1]
+	if _, err := rawAuditCommitsBetween(repo, older, newer); err != nil {
+		older, newer = newer, older
+		if _, err := rawAuditCommitsBetween(repo, older, newer); err != nil {
+			return AuditReopenRecord{}, nil, "", errors.New("neither commit is built on the other")
+		}
+	}
+	raw, err := rawAuditHistoryCount(repo, newer, 1)
+	if err != nil || len(raw) != 1 || raw[0].parent == "" {
+		return AuditReopenRecord{}, nil, "", fmt.Errorf("commit %s is a merge", shortCommit(newer))
+	}
+	if parentTree, err := auditCommitTree(repo, raw[0].parent); err != nil || raw[0].tree == parentTree {
+		return AuditReopenRecord{}, nil, "", fmt.Errorf("commit %s changes no file", shortCommit(newer))
+	}
+	subject, ok := bindingContent(repo, older)
+	repair, repairOK := bindingContent(repo, newer)
+	if !ok || !repairOK {
+		return AuditReopenRecord{}, nil, "", errors.New("co:op could not read the two commits")
+	}
+	record, err := captureAcceptedRepairReopen(repo, id, &AcceptedTaskRepair{Subject: subject, Repair: repair})
+	if err != nil {
+		return AuditReopenRecord{}, nil, "", err
+	}
+	return record, nil, newer, nil
 }
 
 // reopenedWithFeedback writes a person's feedback round into a reopened task's folder: the Feedback

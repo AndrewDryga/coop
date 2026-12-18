@@ -210,10 +210,19 @@ move to todo, not in progress, since no loop holds it. The record's `Feedback` f
 SHA-256 of the feedback round, whose text lives in a host-only `<key>.feedback.json` beside it
 (internal/tasks/feedback.go); task.md gets the words quoted, so a box that edits task.md never
 changes what the prompt quotes. With no finding, the dispute rule never fires on a person's words.
-A task no commit binds returns with no record, as ordinary work; one with two bindings is refused.
+A task no commit binds returns with no record, as ordinary work. One two commits bind (a close
+outside a loop accepted a follow-up carrying the trailer) gets a record whose `TaggedRepair` is that
+exact pair, older as subject, newer as repair (`reopenTwoCommits` then `captureAcceptedRepairReopen`):
+the same exception a person's unblock grants, so completion, `ExtraBindings` and the next review
+already treat it, and a third binding or a replaced one still fails closed. The newer commit must be
+built on the older, single-parent and change files, as `acceptTaggedRepair` demands. More than two
+bindings, or a pair that fails those rules, is refused with exit 3 and the app offers a follow-up.
+A pending review on the task keeps its own pair, or refuses without one.
 The move snapshots task.md too, and a failure restores the feedback record with everything else.
 
 ## Changelog
+- 2026-12-18 — a person's reopen takes a task two commits bind, on that pair (task
+  2026-12-18-let-coop-tasks-reopen-take-a-finished-task-that).
 - 2026-12-12 — a person's `coop tasks reopen` and its feedback record (task
   2026-12-09-send-a-person-s-review-comments-to-an-agent-reop). Checked against reopen.go,
   feedback.go, lease.go and review_dispute.go.
