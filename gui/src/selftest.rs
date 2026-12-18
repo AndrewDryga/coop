@@ -3259,7 +3259,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         found
     }).ok().flatten();
     send(cx, Vec::new());
-    if let Some((_, task)) = closed {
+    if let Some((sha, task)) = closed {
         let line = code_line(cx, "", 1);
         press_drawn(cx, &line).await;
         let _ = window.update(cx, |shell, _, cx| shell.comment_input.update(cx, |input, cx| input.set_text("Name the constant", cx)));
@@ -3275,6 +3275,37 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         };
         let back = draw_until(any, cx, "the commit's task back in todo, with the comment sent to it", reopened).await;
         check("sending them reopens the task the commit closed", back);
+        // The same commit once its task is gone, as when the simulation files the title again:
+        // the send fails as coop's refusal does, and the comment stays unsent.
+        let gone = "2026-01-01-a-task-that-is-gone";
+        let rename = |cx: &mut gpui::AsyncApp, to: &str| {
+            let _ = window.update(cx, |shell, _, _| {
+                shell.shared().update(|w| {
+                    if let Some(c) = w.shipped.iter_mut().find(|c| c.project == "ledger" && c.sha == sha) {
+                        c.task = to.to_string();
+                    }
+                })
+            });
+        };
+        rename(cx, gone);
+        let line = code_line(cx, "", 2);
+        press_drawn(cx, &line).await;
+        let _ = window.update(cx, |shell, _, cx| shell.comment_input.update(cx, |input, cx| input.set_text("Check the bounds", cx)));
+        send(cx, Vec::new());
+        send(cx, vec![enter()]);
+        let todo = |cx: &mut gpui::AsyncApp| {
+            window.update(cx, |shell, _, _| shell.shared().world.lock().map(|w| w.project("ledger").map_or(0, |p| p.tasks.iter().filter(|t| t.state == model::TaskState::Todo).count())).unwrap_or(0)).unwrap_or(0)
+        };
+        let todo_before = todo(cx);
+        let _ = window.update(cx, |shell, _, cx| shell.send_review(cx));
+        send(cx, Vec::new());
+        let refused = window
+            .update(cx, |shell, _, _| shell.toast.as_ref().is_some_and(|t| t.failed && t.text.contains(&format!("No task matching \"{gone}\""))))
+            .unwrap_or(false);
+        let unsent = comments(cx).1.iter().any(|c| c.text == "Check the bounds" && c.sent.is_none());
+        check("sending comments on a commit whose task is gone fails as coop does, reopens nothing and keeps them", refused && unsent && todo(cx) == todo_before);
+        rename(cx, &task);
+        let _ = window.update(cx, |shell, _, cx| shell.discard_review(cx));
     } else {
         check("sending them reopens the task the commit closed", false);
     }

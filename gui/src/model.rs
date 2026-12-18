@@ -4951,11 +4951,12 @@ impl Project {
     }
 
     /// For simulated data: a done task goes back to todo, as `coop tasks reopen` moves it.
-    pub fn reopen(&mut self, id: &str) {
-        if let Some(t) = self.tasks.iter_mut().find(|t| t.id == id || task_target(&t.id).1 == id) {
-            t.state = TaskState::Todo;
-        }
+    /// Whether the task is there to reopen.
+    pub fn reopen(&mut self, id: &str) -> bool {
+        let Some(t) = self.tasks.iter_mut().find(|t| t.id == id || task_target(&t.id).1 == id) else { return false };
+        t.state = TaskState::Todo;
         self.recount();
+        true
     }
 }
 

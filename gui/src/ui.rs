@@ -10146,11 +10146,17 @@ impl Shell {
                     let mut id = String::new();
                     if reopens {
                         id = argv.get(3).cloned().unwrap_or_default();
+                        let mut found = false;
                         self.demo.update(|w| {
                             if let Some(p) = w.projects.iter_mut().find(|p| p.name == project) {
-                                p.reopen(&id);
+                                found = p.reopen(&id);
                             }
                         });
+                        // The first line coop prints when it refuses to reopen a task that is gone,
+                        // which the live path shows: the comments stay unsent.
+                        if !found {
+                            return self.warn(format!("✗ No task matching \"{id}\""), cx);
+                        }
                     } else {
                         self.demo.update(|w| id = demo::add_task(w, &project, &argv));
                     }
