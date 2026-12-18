@@ -2770,12 +2770,22 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         shell.stage_push_refused("atlas-api", cx);
         shell.open_branch("atlas-api", cx);
     });
+    let pressed = std::time::Instant::now();
     let offered = press_drawn(cx, "branch update").await;
     let updating = window.update(cx, |shell, _, _| shell.pulling.iter().any(|n| n == "atlas-api")).unwrap_or(false);
     let ended = draw_until(any, cx, "the simulated update from the remote", |cx| {
         window.update(cx, |shell, _, _| !shell.pulling.iter().any(|n| n == "atlas-api")).unwrap_or(false)
     })
     .await;
+    if !ended {
+        // Only to name the cause: whether the update ends late or never. The check still fails.
+        let late = draw_until(any, cx, "the simulated update from the remote, late", |cx| {
+            window.update(cx, |shell, _, _| !shell.pulling.iter().any(|n| n == "atlas-api")).unwrap_or(false)
+        })
+        .await;
+        let toast = window.update(cx, |shell, _, _| (shell.pulling.clone(), shell.toast.as_ref().map(|t| t.text.clone()))).ok();
+        println!("      pressed {:.1} s ago, ended late {late}, pulling and toast {toast:?}", pressed.elapsed().as_secs_f32());
+    }
     let cleared = window.update(cx, |shell, _, _| shell.op.as_ref().is_some_and(|op| op.state.lock().is_ok_and(|s| s.push_failure.is_none()))).unwrap_or(false);
     let _ = crate::controls::take_place("branch update");
     send(cx, Vec::new());
