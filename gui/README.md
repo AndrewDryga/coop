@@ -1328,8 +1328,9 @@ shows that stage of a first launch for `--demo --shot`, from a plan saved from a
 `new-project-failed` show the New project form empty, filled in, on a folder that holds files, and
 after the folder could not be made; `clone`, `clone-ready`, `clone-refused`, `clone-running` and
 `clone-failed` show Clone from a URL the same way; nothing on the Mac is looked at. `apple-update` (Apple Container too old), `check-failed` (coop could
-not check the Mac) and `tools-other` (missing tools the page does not add by itself, with their
-buttons) show those problem lines. `--setup-test <folder>` sets a real folder up the way the page does
+not check the Mac), `tools-other` (missing tools the page does not add by itself, with their
+buttons), `uncommitted` (setup files not committed yet) and `commit-failed` (their commit failed
+because Git could not sign it) show those problem lines. `--setup-test <folder>` sets a real folder up the way the page does
 and checks coop then has nothing left to write. Give it a scratch folder and throwaway
 `XDG_CONFIG_HOME` and `XDG_STATE_HOME`.
 

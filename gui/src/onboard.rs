@@ -800,6 +800,9 @@ impl Setup {
     }
 }
 
+/// What the setup commit says when the files changed after they were listed.
+pub const SETUP_FILES_CHANGED: &str = "The setup files changed since they were listed, so nothing was committed. The list is read again.";
+
 impl Shell {
     /// The first launch: this Mac's coop lists no project and none was added here.
     pub fn welcome(&self, w: &World) -> bool {
@@ -1037,7 +1040,7 @@ impl Shell {
                 }
                 staged_change = Some(change);
             }
-            "prepare" | "ready" | "shallow" | "shallow-fork" | "uncommitted" | "tool-versions" | "tool-versions-preview" | "tools-unchecked"
+            "prepare" | "ready" | "shallow" | "shallow-fork" | "uncommitted" | "commit-failed" | "tool-versions" | "tool-versions-preview" | "tools-unchecked"
             | "tools-found" | "tools-missing" | "tools-other" | "tools-fix" | "tools-fix-building" | "tools-fix-failed" => {
                 if stage.starts_with("tool-versions") {
                     let text = "golang 1.27.5\nnodejs 26.2.0\n".to_string();
@@ -1047,7 +1050,7 @@ impl Shell {
                                Commit it: git add .tool-versions && git commit -m \"Add .tool-versions\" -- .tool-versions";
                     plan.notices.push(("A fork's box cannot be built until .tool-versions is committed".into(), why.into()));
                 }
-                if stage == "uncommitted" {
+                if matches!(stage, "uncommitted" | "commit-failed") {
                     plan.uncommitted = [".agent/project.yaml", ".agent/tasks/README.md", ".githooks/pre-commit", ".gitignore", "AGENTS.md"]
                         .map(String::from)
                         .to_vec();
@@ -1136,12 +1139,16 @@ impl Shell {
                 s.tool_versions_preview = s.plan.as_ref().and_then(|p| p.uncommitted_tool_versions.clone());
             }
             let prepared = [
-                "ready", "shallow", "shallow-fork", "uncommitted", "tool-versions", "tool-versions-preview",
+                "ready", "shallow", "shallow-fork", "uncommitted", "commit-failed", "tool-versions", "tool-versions-preview",
                 "tools-unchecked", "tools-found", "tools-missing", "tools-other",
             ];
             let built = prepared.contains(&stage);
             s.built = built.then(|| s.check.as_ref().map(|c| c.prepare.clone())).flatten();
             s.staged_signed_out = matches!(stage, "first" | "stopped" | "building" | "connect");
+            // The setup commit failed: Git could not sign it.
+            if stage == "commit-failed" {
+                s.commit_error = Some("error: gpg failed to sign the data\nfatal: failed to write commit object".into());
+            }
             if stage == "check-failed" {
                 (s.check, s.check_error) = (None, Some("The container runtime did not answer within 20 seconds.".into()));
             }
@@ -1444,8 +1451,7 @@ impl Shell {
                         this.setup_replan(cx);
                     }
                     Ok(setup::Committed::Stale) => {
-                        let why = "The setup files changed since they were listed, so nothing was committed. The list is read again.";
-                        s.commit_error = Some(why.into());
+                        s.commit_error = Some(SETUP_FILES_CHANGED.into());
                         this.setup_replan(cx);
                     }
                     Err(why) => s.commit_error = Some(why),

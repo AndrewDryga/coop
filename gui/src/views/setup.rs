@@ -512,7 +512,7 @@ fn files_row(s: &Setup, cx: &mut Context<Shell>) -> Part {
     }
     let Some(plan) = &s.plan else { return part(Mark::Busy, "Reading the project…", Vec::new()) };
     if plan.done() {
-        return part(Mark::Done, "Coop is set up in this project.", Vec::new());
+        return set_up_part(plan);
     }
     if s.applying {
         return part(Mark::Busy, "Writing the files…", Vec::new());
@@ -528,7 +528,7 @@ fn files_row(s: &Setup, cx: &mut Context<Shell>) -> Part {
     };
     // A project Coop set up before is done here, unless the person accepted a change to it.
     if !s.writes(plan) {
-        return part(Mark::Done, "Coop is set up in this project.", Vec::new());
+        return set_up_part(plan);
     }
     let count = |n: usize, word: &str| format!("{n} file{} {word}", if n == 1 { "" } else { "s" });
     let detail = match (new, changed) {
@@ -537,6 +537,25 @@ fn files_row(s: &Setup, cx: &mut Context<Shell>) -> Part {
         (n, c) => format!("{} to add and {c} to change. Your other files stay as they are.", count(n, "")).replace("  ", " "),
     };
     part(if s.planning { Mark::Busy } else { Mark::Todo }, detail, vec![look()])
+}
+
+/// The Project files line once Coop's files are written: set up, or not yet while some of them
+/// are not committed, which the part under it lists.
+fn set_up_part(plan: &setup::Plan) -> Part {
+    match set_up_words(plan.uncommitted.len()) {
+        (true, words) => part(Mark::Done, words, Vec::new()),
+        (false, words) => part(Mark::Todo, words, Vec::new()),
+    }
+}
+
+/// Whether the project is set up, and the sentence that says so: not while setup files wait
+/// to be committed.
+fn set_up_words(uncommitted: usize) -> (bool, String) {
+    match uncommitted {
+        0 => (true, "Coop is set up in this project.".into()),
+        1 => (false, "Coop's files are written; 1 is not committed yet.".into()),
+        n => (false, format!("Coop's files are written; {n} are not committed yet.")),
+    }
 }
 
 /// The languages the sandbox cannot build yet, with coop's offer to add them: a part of the
@@ -669,17 +688,16 @@ fn commit_row(s: &Setup, cx: &mut Context<Shell>) -> Option<Part> {
         });
     }
     let n = plan.uncommitted.len();
-    let title = if n == 1 { "1 setup file is not committed".to_string() } else { format!("{n} setup files are not committed") };
     if s.committing {
-        return Some(part(Mark::Busy, format!("{title}. Committing them…"), Vec::new()));
+        return Some(part(Mark::Busy, "Committing the setup files…", Vec::new()));
     }
     let shown = 6;
-    let mut lines = vec![format!("{title}. A fork starts from the last commit, so a task that runs in a fork does not have them.")];
+    let them = if n == 1 { "it" } else { "them" };
+    let mut lines = vec![format!("A fork starts from the last commit, so a task that runs in a fork does not have {them} yet.")];
     lines.extend(plan.uncommitted.iter().take(shown).cloned());
     if n > shown {
         lines.push(format!("and {} more", n - shown));
     }
-    lines.extend(s.commit_error.clone());
     let commit = match in_fork(s) {
         true => idle_button("setup-commit-files", "Commit the setup files", IN_FORK).into_any_element(),
         false => button("setup-commit-files", "Commit the setup files", false)
@@ -688,7 +706,21 @@ fn commit_row(s: &Setup, cx: &mut Context<Shell>) -> Option<Part> {
             .into_any_element(),
     };
     let mark = if s.commit_error.is_some() { Mark::Failed } else { Mark::Todo };
-    Some(part(mark, lines.join("\n"), vec![commit]))
+    let line = part(mark, lines.join("\n"), vec![commit]);
+    // Coop's or Git's reason is shown as it came, in the shared notice; the button above retries.
+    Some(match &s.commit_error {
+        Some(why) => line.under(div().pt(px(theme::SPACE_8)).child(notice(Tone::Fail, "Coop could not commit the setup files", commit_failure(why))).into_any_element()),
+        None => line,
+    })
+}
+
+/// What a failed setup commit says: coop's or Git's reason, then, unless the files changed under
+/// it, where to look when Git could not sign the commit.
+fn commit_failure(why: &str) -> String {
+    if why == crate::onboard::SETUP_FILES_CHANGED {
+        return why.to_string();
+    }
+    format!("{why}\nCoop signs this commit with your Git signing key. If Git could not sign it, check that the key is set up on this Mac, then commit the files again.")
 }
 
 /// The buttons for the commands coop names next on a line (`setup::next_actions`). `which` keeps
@@ -1926,6 +1958,21 @@ mod tests {
         assert!(most(&[Mark::Done, Mark::Todo]) == Mark::Todo);
         assert!(most(&[Mark::Todo, Mark::Busy]) == Mark::Busy);
         assert!(most(&[Mark::Done]) == Mark::Done);
+    }
+
+    /// Project files says set up only when nothing waits to be committed, and a failed commit
+    /// keeps coop's reason as it came, with where to look when Git could not sign it.
+    #[test]
+    fn project_files_agree_with_their_commit() {
+        assert_eq!(set_up_words(0), (true, "Coop is set up in this project.".to_string()));
+        assert_eq!(set_up_words(1), (false, "Coop's files are written; 1 is not committed yet.".to_string()));
+        assert_eq!(set_up_words(5), (false, "Coop's files are written; 5 are not committed yet.".to_string()));
+        let failed = commit_failure("error: gpg failed to sign the data");
+        assert!(failed.starts_with("error: gpg failed to sign the data\n"));
+        assert!(failed.contains("Git signing key"));
+        assert!(!failed.contains("git "), "no command as the way forward");
+        let changed = crate::onboard::SETUP_FILES_CHANGED;
+        assert_eq!(commit_failure(changed), changed, "files that changed are no signing problem");
     }
 
     /// The press that builds the sandbox has one label, on its line and in the footer.
