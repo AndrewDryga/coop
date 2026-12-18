@@ -4281,6 +4281,19 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     key(cx, "escape");
     send(cx, vec![]);
     check("Down through the switcher scrolls the focused row into view", scrolled.0 == Some(19) && scrolled.1 < 0.0);
+    // The switcher's empty field says where it goes; a menu that shares the field still says "Filter".
+    let placeholder = |cx: &mut gpui::AsyncApp| window.update(cx, |s, _, cx| s.menu_filter.read(cx).placeholder().to_string()).unwrap_or_default();
+    key(cx, "cmd-k");
+    let switcher = placeholder(cx);
+    key(cx, "escape");
+    let _ = window.update(cx, |s, window, cx| s.toggle_filter_menu("labels", window, cx));
+    let filter = placeholder(cx);
+    let _ = window.update(cx, |s, _, cx| s.shut_run_menu(cx));
+    send(cx, vec![]);
+    check(
+        "the switcher's field reads \"Go to a project, fork or task\" and a menu's reads \"Filter\"",
+        switcher == views::switcher::PLACEHOLDER && filter == "Filter",
+    );
     // Among thousands of finished tasks, Return in the filter opens the one typed.
     let _ = window.update(cx, |s, _, _| {
         s.shared().update(|w| {

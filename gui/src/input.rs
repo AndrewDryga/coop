@@ -492,6 +492,10 @@ impl TextInput {
 
     /// Replaces what is typed, with the cursor at the end.
     /// What the empty field shows. It draws with the field, so it notifies no one.
+    pub fn placeholder(&self) -> &str {
+        &self.placeholder
+    }
+
     pub fn set_placeholder(&mut self, placeholder: &str) {
         if self.placeholder != placeholder {
             self.placeholder = placeholder.to_string().into();

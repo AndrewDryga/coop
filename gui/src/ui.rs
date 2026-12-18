@@ -10950,7 +10950,12 @@ impl Shell {
 
     /// Opens or shuts a menu that lists a whole collection, with its filter field empty and focused.
     pub fn toggle_filter_menu(&mut self, menu: &'static str, window: &mut Window, cx: &mut Context<Self>) {
-        self.menu_filter.update(cx, |i, cx| i.set_text("", cx));
+        // The menus share one field: the switcher's says where it goes, the others' say "Filter".
+        let placeholder = if menu == views::switcher::MENU { views::switcher::PLACEHOLDER } else { "Filter" };
+        self.menu_filter.update(cx, |i, cx| {
+            i.set_placeholder(placeholder);
+            i.set_text("", cx)
+        });
         self.toggle_run_menu(menu, "", cx);
         if self.run_menu == Some(menu) {
             if self.menu_return.is_none() {

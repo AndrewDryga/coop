@@ -15,6 +15,8 @@ type Matches = (Vec<usize>, usize);
 
 /// The menu's name in `Shell::run_menu`.
 pub const MENU: &str = "switch";
+/// What the switcher's filter field says while it is empty.
+pub const PLACEHOLDER: &str = "Go to a project, fork or task";
 
 /// The rows drawn at most. Past them a line counts the rest, and typing narrows the list.
 pub const SHOWN: usize = 50;

@@ -4646,16 +4646,9 @@ pub(super) fn picker(id: &'static str, open: bool) -> gpui::Stateful<Div> {
     ButtonSize::REGULAR.ghost_frame(id, open).justify_start().px(px(theme::SPACE_8))
 }
 
+/// The closed model picker names the model only: the menu says which one is the default.
 fn model_label(models: &ModelList, choice: Option<&str>) -> Div {
-    div()
-        .min_w_0()
-        .flex()
-        .items_center()
-        .gap(px(4.))
-        .child(div().min_w_0().clipped(models.label(choice).to_owned()))
-        .when(choice.is_none() && models.configured.is_some(), |d| {
-            d.child(div().flex_none().text_color(theme::muted()).text_size(px(12.)).child("*"))
-        })
+    div().min_w_0().clipped(models.label(choice).to_owned())
 }
 
 pub(super) fn model_row(
@@ -4666,8 +4659,8 @@ pub(super) fn model_row(
     model: Option<&str>,
     selected: bool,
 ) -> gpui::Stateful<Div> {
-    let star = (model.is_none() && models.configured.is_some()).then(|| "*".into());
-    menu_row(id, icon, models.label(model).to_owned(), star, selected).when(model.is_none(), |d| d.tooltip(tip(models.hint(provider))))
+    let default = (model.is_none() && models.configured.is_some()).then(|| "· default".into());
+    menu_row(id, icon, models.label(model).to_owned(), default, selected).when(model.is_none(), |d| d.tooltip(tip(models.hint(provider))))
 }
 
 /// What a row of agent pickers is for, in front of it: without it the row reads as loose settings.
@@ -4924,7 +4917,10 @@ pub fn run_pickers(shell: &Shell, w: &World, at: u8, dir: String, cx: &mut Conte
                             cx.listener(move |this, _, _, cx| this.pick_run("effort", value.clone(), cx))
                         }))
                         .children(["low", "medium", "high", "xhigh", "max"].into_iter().enumerate().map(|(i, e)| {
-                            menu_row(("effort", i), None, e[..1].to_uppercase() + &e[1..], None, run_effort.as_deref() == Some(e)).on_click(
+                            // A menu row starts with a capital: "Extra high".
+                            let name = crate::model::effort_name(e);
+                            let name = name[..1].to_uppercase() + &name[1..];
+                            menu_row(("effort", i), None, name, None, run_effort.as_deref() == Some(e)).on_click(
                                 {
                                     let value: Option<String> = Some(e.to_string());
                                     cx.listener(move |this, _, _, cx| this.pick_run("effort", value.clone(), cx))
