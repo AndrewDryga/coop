@@ -1160,16 +1160,7 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                         .child(run_pickers(shell, w, 0, project.path.clone(), cx))
                         .children(thread.as_ref().and_then(|th| shell.context_meter("context-task", th, cx)))
                         .children(thread.as_ref().filter(|th| th.state() == crate::acp::State::Waiting).map(|_| {
-                            action("agent-end")
-                                .size(px(26.))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .rounded(px(6.))
-                                .opacity(0.55)
-                                .hover(|s| s.opacity(1.0).bg(theme::white(0.08)))
-                                .tooltip(tip("Stop this task's agent. It stops by itself after ten quiet minutes."))
-                                .child(icon("power", 14., theme::body()))
+                            icon_button("agent-end", "power", "Stop this task's agent. It stops by itself after ten quiet minutes.")
                                 .on_click(cx.listener(|this, _, _, cx| this.end_thread(cx)))
                         }))
                         .child(div().flex_1())
@@ -2656,13 +2647,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
             .on_click(cx.listener(|this, _, _, cx| this.toggle_run_menu("releases", "", cx)));
         let chip = if picked.is_some() {
             chip.child(
-                remover("release-clear")
-                    .size(px(16.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded_full()
-                    .hover(|s| s.bg(theme::white(0.12)))
+                remove_button("release-clear", 16.)
                     .tooltip(tip("Shows the tasks of every release"))
                     .child(icon("x", 10., theme::cyan()))
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -3064,7 +3049,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
             .w(px(36.))
             .child(
                 div().h(px(36.)).w_full().flex().items_center().when(right, |d| d.justify_end()).px(px(4.)).bg(theme::bg()).child(
-                    icon_button(id, glyph, says).size(px(24.)).on_click(cx.listener(move |_, _, _, cx| {
+                    IconSize::SMALL.button(id, glyph, says).on_click(cx.listener(move |_, _, _, cx| {
                         let (at, max) = (-handle.offset().x, handle.max_offset().x);
                         let to = if right { (at + px(step)).min(max) } else { (at - px(step)).max(px(0.)) };
                         handle.set_offset(gpui::point(-to, handle.offset().y));
@@ -3134,7 +3119,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                             _ => projects.first().filter(|_| projects.len() == 1).map(|p| p.name.clone()),
                         };
                         let Some(project) = one else {
-                            return d.when(!names.is_empty(), |d| d.child(div().flex_1()).child(icon_button_if("queue-choose","play","Run the queue",false,"Runs a project's queue: one loop takes its todo tasks one by one. Pick one project in the sidebar first.").size(px(24.))));
+                            return d.when(!names.is_empty(), |d| d.child(div().flex_1()).child(IconSize::SMALL.button_if("queue-choose","play","Run the queue",false,"Runs a project's queue: one loop takes its todo tasks one by one. Pick one project in the sidebar first.")));
                         };
                         let foreground = w.runs.iter().any(|r| r.project == project && r.kind == RunKind::Loop);
                         let detached = if shell.mode == Mode::Demo { Some(foreground) } else { w.project(&project).and_then(|p| p.background_loop) };
@@ -3380,13 +3365,7 @@ fn label_field(shell: &Shell, w: &World, labels: &[String], boxed: bool, window:
                 .text_color(theme::body())
                 .child(l.clone())
                 .child(
-                    remover(("label-drop", i))
-                        .size(px(16.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(4.))
-                        .hover(|s| s.bg(theme::white(0.14)))
+                    remove_button(("label-drop", i), 16.)
                         .on_click(cx.listener(move |this, _, _, cx| this.remove_label(&label, cx)))
                         .child(icon("x", 10., theme::muted())),
                 )
@@ -3718,14 +3697,7 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
                                         .child(sub.clone())
                                 })
                                 .child(
-                                    remover(("subtask-drop", i))
-                                        .size(px(18.))
-                                        .flex_none()
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .rounded(px(4.))
-                                        .hover(|s| s.bg(theme::white(0.10)))
+                                    remove_button(("subtask-drop", i), 18.)
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             cx.stop_propagation();
                                             this.subtask_editing = None;
@@ -3751,14 +3723,7 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
                                     .child(div().flex_1().min_w_0().child(shell.subtask_input.clone()))
                                     .when(typing, |d| {
                                         d.child(
-                                            remover("subtask-clear")
-                                                .size(px(18.))
-                                                .flex_none()
-                                                .flex()
-                                                .items_center()
-                                                .justify_center()
-                                                .rounded(px(4.))
-                                                .hover(|s| s.bg(theme::white(0.10)))
+                                            remove_button("subtask-clear", 18.)
                                                 .tooltip(tip("Remove this subtask"))
                                                 .on_click(cx.listener(|this, _, _, cx| {
                                                     this.subtask_input.update(cx, |i, cx| i.set_text("", cx));
@@ -3806,17 +3771,10 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
                                         },
                                     )))
                                     .child(
-                                        remover(("attached-drop", i))
+                                        remove_button_on(("attached-drop", i), 18., Some(alpha(theme::bg(), 0.85)))
                                             .absolute()
                                             .top(px(3.))
                                             .right(px(3.))
-                                            .size(px(18.))
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .rounded(px(9.))
-                                            .bg(alpha(theme::bg(), 0.85))
-                                            .hover(|s| s.bg(theme::bg()))
                                             .on_click(cx.listener(move |this, _, _, cx| {
                                                 cx.stop_propagation();
                                                 this.create_files.retain(|f| f.to_string_lossy() != drop);
@@ -3850,13 +3808,7 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
                                 )
                                 .child(num(size).text_size(px(11.5)).text_color(theme::muted()))
                                 .child(
-                                    remover(("file-drop", i))
-                                        .size(px(18.))
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .rounded(px(4.))
-                                        .hover(|s| s.bg(theme::white(0.10)))
+                                    remove_button(("file-drop", i), 18.)
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             this.create_files.retain(|f| f.to_string_lossy() != drop);
                                             cx.notify();
@@ -5010,14 +4962,7 @@ fn picked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                     ),
             )
             .child(
-                remover(("unpick", i))
-                    .size(px(22.))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(6.))
-                    .hover(|s| s.bg(theme::white(0.08)))
+                remove_button(("unpick", i), 22.)
                     .tooltip(tip("Take it out of the selection"))
                     .on_click(cx.listener(move |this, _, _, cx| this.pick_task(&project, &id, cx)))
                     .child(icon("x", 13., theme::muted())),
@@ -5339,7 +5284,7 @@ fn composer_box(shell: &Shell, thread: Option<&std::sync::Arc<crate::acp::Thread
 pub fn queued(shell: &Shell, to: crate::queue::To, cx: &mut Context<Shell>) -> Option<Div> {
     let line = shell.queues.line(&to)?;
     let small = |id: (&'static str, usize)| {
-        remover(id).size(px(20.)).flex_none().flex().items_center().justify_center().rounded(px(5.)).hover(|s| s.bg(theme::white(0.10)))
+        remove_button(id, theme::HEIGHT_INLINE)
     };
     let sending = shell.queue_sending(&to);
     let mut visible = line.items.iter().filter(|m| Some(m.id) != sending).peekable();

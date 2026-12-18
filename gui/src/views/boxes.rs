@@ -439,22 +439,15 @@ fn row(cols: Columns, shell: &Shell, w: &World, b: &BoxStat, place: Place, cx: &
                     None => "Asks the box to stop and waits up to 15 seconds.".to_string(),
                 };
                 cell.child(
-                    action_if("box-stop", able)
-                        .size(px(22.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(5.))
-                        .when(armed, |d| d.bg(theme::white(0.10)))
-                        .when(able && !armed, |d| d.opacity(0.45).hover(|s| s.opacity(1.0).bg(theme::white(0.10))))
-                        .map(|d| {
-                            if able {
-                                d.tooltip(tip("Stop or kill this box"))
-                            } else {
-                                disabled(d, "coop does not list this box, so it cannot be stopped from here.")
-                            }
-                        })
-                        .child(icon(if armed { "x" } else { "power" }, 13., if able { theme::muted() } else { theme::text_disabled() }))
+                    IconSize::SMALL
+                        .button_if(
+                            "box-stop",
+                            if armed { "x" } else { "power" },
+                            "Stop or kill this box",
+                            able,
+                            "coop does not list this box, so it cannot be stopped from here.",
+                        )
+                        .when(armed, |d| d.bg(theme::wash_control_hover()))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
                             if able {

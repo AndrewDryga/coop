@@ -111,34 +111,107 @@ pub fn take_place(key: &str) -> Option<gpui::Bounds<gpui::Pixels>> {
     PLACES.with_borrow_mut(|m| m.remove(key))
 }
 
+/// A Small (24) icon button's frame for a glyph the caller adds, at full strength: for a row's
+/// own buttons, which color their glyph or use `IconSize::quiet`.
 pub fn small_icon_button(id: impl Into<ElementId>) -> Stateful<Div> {
-    action(id)
-        .size(px(theme::HEIGHT_INLINE))
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .rounded(px(theme::RADIUS_6))
-        .hover(|s| s.opacity(1.).bg(theme::wash_control_hover()))
+    IconSize::SMALL.frame(action(id)).hover(|s| s.bg(theme::wash_control_hover()))
 }
 
+/// A tab's close mark: 20 points to see, 24 to press.
 pub fn tab_close(id: impl Into<ElementId>) -> Stateful<Div> {
+    remove_button(id, theme::HEIGHT_INLINE).child(icon("x", theme::ICON_XS, theme::muted()))
+}
+
+/// A small remove mark (a chip's ×, a row's ×) for the caller's glyph: `mark` points to see, in a
+/// 24-point press target that takes no more room than the mark, so nothing around it moves.
+pub fn remove_button(id: impl Into<ElementId>, mark: f32) -> Stateful<Div> {
+    remove_button_on(id, mark, None)
+}
+
+/// A remove mark with a fill of its own, for one that sits over a picture.
+pub fn remove_button_on(id: impl Into<ElementId>, mark: f32, fill: Option<gpui::Hsla>) -> Stateful<Div> {
+    let inset = (theme::HEIGHT_SMALL - mark) / 2.;
+    let radius = if mark >= theme::HEIGHT_INLINE { theme::RADIUS_6 } else { theme::RADIUS_4 };
     remover(id)
-        .size(px(theme::HEIGHT_INLINE))
+        .group("remove")
+        .relative()
+        .size(px(theme::HEIGHT_SMALL))
+        .m(px(-inset))
         .flex()
         .flex_none()
         .items_center()
         .justify_center()
-        .rounded(px(theme::RADIUS_6))
-        .hover(|s| s.bg(theme::wash_pressed()))
-        .child(icon("x", theme::ICON_XS, theme::muted()))
+        // The mark's fill, under the glyph the caller adds.
+        .child(
+            div()
+                .absolute()
+                .top(px(inset))
+                .left(px(inset))
+                .size(px(mark))
+                .rounded(px(radius))
+                .when_some(fill, |d, fill| d.bg(fill))
+                .group_hover("remove", |s| s.bg(theme::wash_pressed())),
+        )
+}
+
+/// How big an icon-only button is: Inline 20 inside a line of text (with 24 points of room
+/// around it), Small 24 in a row or a dense toolbar, Regular 28 in a toolbar or a heading.
+#[derive(Clone, Copy)]
+pub struct IconSize {
+    pub size: f32,
+    pub radius: f32,
+    pub glyph: f32,
+}
+
+impl IconSize {
+    pub const INLINE: IconSize = IconSize { size: theme::HEIGHT_INLINE, radius: theme::RADIUS_6, glyph: theme::ICON_SM };
+    pub const SMALL: IconSize = IconSize { size: theme::HEIGHT_SMALL, radius: theme::RADIUS_6, glyph: theme::ICON_SM };
+    pub const REGULAR: IconSize = IconSize { size: theme::HEIGHT_REGULAR, radius: theme::RADIUS_8, glyph: theme::ICON_MD };
+
+    fn frame(self, base: Stateful<Div>) -> Stateful<Div> {
+        base.size(px(self.size)).flex_none().flex().items_center().justify_center().rounded(px(self.radius))
+    }
+
+    pub fn button(self, id: impl Into<ElementId>, glyph: &str, label: impl Into<SharedString>) -> Stateful<Div> {
+        self.button_if(id, glyph, label, true, "")
+    }
+
+    /// An icon button that may not be pressable now: then it shows `why` in place of its label.
+    pub fn button_if(
+        self,
+        id: impl Into<ElementId>,
+        glyph: &str,
+        label: impl Into<SharedString>,
+        enabled: bool,
+        why: impl Into<SharedString>,
+    ) -> Stateful<Div> {
+        let base = self.frame(action_if(id, enabled));
+        if enabled {
+            base.hover(|s| s.bg(theme::wash_control_hover())).tooltip(tip(label)).child(icon(glyph, self.glyph, theme::muted()))
+        } else {
+            disabled(base, why).child(icon(glyph, self.glyph, theme::text_disabled()))
+        }
+    }
+
+    /// A row's quiet button: its glyph is muted until the pointer is on the row named `group`
+    /// (and so on the button too), then it takes the text color. Always drawn, never faded.
+    pub fn quiet(self, id: impl Into<ElementId>, glyph: &str, label: impl Into<SharedString>, group: &'static str) -> Stateful<Div> {
+        self.frame(action(id))
+            .hover(|s| s.bg(theme::wash_control_hover()))
+            .tooltip(tip(label))
+            .child(quiet_glyph(icon(glyph, self.glyph, theme::muted()), group))
+    }
+}
+
+/// A muted glyph that takes the text color while the row named `group` is under the pointer.
+pub fn quiet_glyph(glyph: gpui::Svg, group: &'static str) -> gpui::Svg {
+    glyph.group_hover(group, |s| s.text_color(theme::text()))
 }
 
 pub fn icon_button(id: impl Into<ElementId>, glyph: &str, label: impl Into<SharedString>) -> Stateful<Div> {
-    icon_button_if(id, glyph, label, true, "")
+    IconSize::REGULAR.button(id, glyph, label)
 }
 
-/// An icon button that may not be pressable now: then it shows `why` in place of its label.
 pub fn icon_button_if(
     id: impl Into<ElementId>,
     glyph: &str,
@@ -146,12 +219,7 @@ pub fn icon_button_if(
     enabled: bool,
     why: impl Into<SharedString>,
 ) -> Stateful<Div> {
-    let base = action_if(id, enabled).size(px(theme::HEIGHT_REGULAR)).flex_none().flex().items_center().justify_center().rounded(px(theme::RADIUS_8));
-    if enabled {
-        base.hover(|s| s.bg(theme::wash_control_hover())).tooltip(tip(label)).child(icon(glyph, theme::ICON_MD, theme::muted()))
-    } else {
-        disabled(base, why).child(icon(glyph, theme::ICON_MD, theme::text_disabled()))
-    }
+    IconSize::REGULAR.button_if(id, glyph, label, enabled, why)
 }
 
 /// How long the pointer rests on a control that cannot be pressed before it says why: shorter
@@ -218,14 +286,7 @@ pub fn search_field(clear: &'static str, field: &gpui::Entity<crate::input::Text
         .child(div().flex_1().min_w_0().child(field.clone()))
         .when(!field.read(cx).content.is_empty(), |d| {
             d.child(
-                remover(clear)
-                    .size(px(16.))
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .justify_center()
-                    .rounded_full()
-                    .hover(|s| s.bg(theme::wash_pressed()))
+                remove_button(clear, 16.)
                     .tooltip(tip("Clear the search"))
                     .child(icon("x", theme::ICON_XS, theme::muted()))
                     .on_click(cx.listener(move |_, _, _, cx| {
@@ -798,6 +859,43 @@ mod tests {
                 assert_eq!(bounds.size.height, px(size.height), "{name} {form}");
             }
         }
+    }
+
+    #[test]
+    #[cfg(debug_assertions)]
+    fn icon_buttons_come_in_three_square_sizes_and_removers_keep_a_small_target() {
+        struct Forms;
+        impl Render for Forms {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let sizes = [("inline", IconSize::INLINE), ("small", IconSize::SMALL), ("regular", IconSize::REGULAR)];
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_start()
+                    .gap(px(theme::SPACE_8))
+                    .children(sizes.map(|(name, size)| {
+                        let tag = move |form: &'static str| move || format!("{name}-{form}");
+                        div()
+                            .flex()
+                            .items_start()
+                            .child(size.button("a", "x", "Close").debug_selector(tag("button")))
+                            .child(size.button_if("b", "x", "Close", false, "Waits").debug_selector(tag("button_if")))
+                            .child(size.quiet("c", "x", "Close", "row").debug_selector(tag("quiet")))
+                    }))
+                    .child(div().p(px(theme::SPACE_8)).child(remove_button("r", 16.).debug_selector(|| "remove".into())))
+            }
+        }
+        let mut app = gpui::TestAppContext::single();
+        let (_, cx) = app.add_window_view(|_, _| Forms);
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        for (name, size) in [("inline", IconSize::INLINE), ("small", IconSize::SMALL), ("regular", IconSize::REGULAR)] {
+            for form in ["button", "button_if", "quiet"] {
+                let bounds = cx.debug_bounds(Box::leak(format!("{name}-{form}").into_boxed_str())).unwrap();
+                assert_eq!(bounds.size, gpui::size(px(size.size), px(size.size)), "{name} {form}");
+            }
+        }
+        let remove = cx.debug_bounds("remove").unwrap();
+        assert_eq!(remove.size, gpui::size(px(theme::HEIGHT_SMALL), px(theme::HEIGHT_SMALL)));
     }
 
     #[test]

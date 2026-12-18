@@ -130,7 +130,6 @@ pub(super) fn time(shell: &Shell, p: &Project, c: &Ahead, compact: bool, cx: &Co
             small_icon_button(SharedString::from(format!("uncommit-{compact}-{}", p.name)))
                 .absolute()
                 .right_0()
-                .size(px(22.))
                 .opacity(0.)
                 .group_hover("commit-row", |s| s.opacity(1.))
                 .child(icon("undo", 15., theme::body()))

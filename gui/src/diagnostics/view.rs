@@ -375,10 +375,8 @@ fn event_row(position: usize, row: &Row, events: &VecDeque<Entry>, peak: f64, vi
                 .tooltip(tip(timestamp)),
         )
         .child(
-            icon_button(("copy-event", id), "copy", "Copy event")
-                .size(px(24.))
-                .opacity(0.)
-                .group_hover("diagnostic-row", |s| s.opacity(1.))
+            IconSize::SMALL
+                .quiet(("copy-event", id), "copy", "Copy event", "diagnostic-row")
                 .on_click(cx.listener(move |shell, _, _, cx| {
                     cx.stop_propagation();
                     cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()));

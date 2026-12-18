@@ -4293,14 +4293,14 @@ impl Shell {
                 .child(
                     div()
                         .flex_none()
-                        .h(px(44.))
-                        .px(px(28.))
+                        .h(px(DRAWER_HEAD))
+                        .px(px(theme::SPACE_28))
                         .flex()
                         .items_center()
-                        .gap(px(12.))
+                        .gap(px(theme::SPACE_12))
                         .border_b_1()
                         .border_color(theme::rule())
-                        .child(icon("terminal", 15., theme::muted()))
+                        .child(icon("terminal", theme::ICON_MD, theme::muted()))
                         .child(
                             div()
                                 .flex_1()
@@ -4338,16 +4338,7 @@ impl Shell {
                         })
                         .child(self.dock_toggle(cx))
                         .child(
-                            action("collapse-console")
-                                .size(px(28.))
-                                .flex_none()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .rounded(px(8.))
-                                .hover(|s| s.bg(theme::white(0.08)))
-                                .tooltip(tip("Collapses the console. Its tab stays below."))
-                                .child(icon("chevron-down", 15., theme::muted()))
+                            icon_button("collapse-console", "chevron-down", "Collapses the console. Its tab stays below.")
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.console = None;
                                     cx.notify();
@@ -4761,10 +4752,10 @@ impl Shell {
     pub fn main_log_button(&self, place: &str, b: &BoxStat, cx: &Context<Self>) -> Stateful<Div> {
         let (container, project, cli) = (b.container.clone(), b.group.clone(), b.runtime_cli.clone());
         let open = self.shows_log_of(&container);
+        let glyph = icon("terminal", theme::ICON_SM, if open { theme::cyan() } else { theme::muted() });
         small_icon_button(SharedString::from(format!("{place}-log-{container}")))
-            .when(!open, |d| d.opacity(0.55))
             .tooltip(tip(format!("Show main container logs for {project}")))
-            .child(icon("terminal", 13., if open { theme::cyan() } else { theme::body() }))
+            .child(if open { glyph } else { quiet_glyph(glyph, RAIL_ROW) })
             .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
                 this.open_log(&container, &project, &cli, cx)
@@ -6574,16 +6565,7 @@ impl Shell {
     /// The button that makes the bottom drawer cover the middle of the window, and back.
     fn dock_toggle(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let full = self.dock_full;
-        action("dock-full")
-            .size(px(26.))
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .rounded(px(6.))
-            .hover(|s| s.bg(theme::white(0.08)))
-            .tooltip(tip(if full { "Back to the drawer's size" } else { "Cover the page with this" }))
-            .child(icon(if full { "minimize" } else { "maximize" }, 13., theme::muted()))
+        icon_button("dock-full", if full { "minimize" } else { "maximize" }, if full { "Back to the drawer's size" } else { "Cover the page with this" })
             .on_click(cx.listener(|this, _, _, cx| {
                 this.dock_full = !this.dock_full;
                 cx.notify();
@@ -6682,14 +6664,15 @@ impl Shell {
                 .border_t_1()
                 .border_color(theme::white(0.10))
                 .child(
+                    // The same height, gap and icon as a console's heading, so switching tabs moves nothing.
                     div()
-                        .h(px(38.))
+                        .h(px(DRAWER_HEAD))
                         .flex_none()
-                        .px(px(28.))
+                        .px(px(theme::SPACE_28))
                         .flex()
                         .items_center()
-                        .gap(px(10.))
-                        .child(icon("comment", 14., theme::muted()))
+                        .gap(px(theme::SPACE_12))
+                        .child(icon("comment", theme::ICON_MD, theme::muted()))
                         .child(
                             div()
                                 .text_size(px(12.5))
@@ -6701,14 +6684,7 @@ impl Shell {
                         .children(self.startup_toggle(thread.key(), &timing, None, cx))
                         .child(self.dock_toggle(cx))
                         .child(
-                            action("agent-fold")
-                                .size(px(26.))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .rounded(px(6.))
-                                .hover(|s| s.bg(theme::white(0.08)))
-                                .child(icon("chevron-down", 14., theme::muted()))
+                            icon_button("agent-fold", "chevron-down", "Folds the drawer. Its tab stays below.")
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.switch_agent(None, cx);
                                     cx.notify();
@@ -6759,17 +6735,8 @@ impl Shell {
                                             .children(self.context_meter("context-agent", &thread, cx))
                                             .when(waiting, |d| {
                                                 d.child(
-                                                    action("agent-rest")
-                                                        .size(px(24.))
-                                                        .flex()
-                                                        .flex_none()
-                                                        .items_center()
-                                                        .justify_center()
-                                                        .rounded(px(6.))
-                                                        .opacity(0.6)
-                                                        .hover(|s| s.opacity(1.0).bg(theme::white(0.08)))
-                                                        .child(icon("power", 13., theme::muted()))
-                                                        .tooltip(tip("Stops this agent. Your next message starts it again."))
+                                                    IconSize::SMALL
+                                                        .button("agent-rest", "power", "Stops this agent. Your next message starts it again.")
                                                         .on_click(cx.listener(move |this, _, _, cx| {
                                                             rest.close();
                                                             this.say("The agent is stopped. Your next message starts it again.", cx);
@@ -13140,12 +13107,12 @@ impl Shell {
                     // Shown while the pointer is on the row: takes the project off the list.
                     .child(rail_slot().child(
                         action(("project-remove", i))
-                            .size(px(18.))
+                            .size(px(theme::HEIGHT_SMALL))
                             .flex()
                             .flex_none()
                             .items_center()
                             .justify_center()
-                            .rounded(px(5.))
+                            .rounded(px(theme::RADIUS_6))
                             // Drawn clear instead of hidden, so Tab can stop on it and show it.
                             .opacity(0.)
                             .group_hover("project", |s| s.opacity(1.))
@@ -13170,10 +13137,7 @@ impl Shell {
                 let on = self.scope.run.as_deref() == Some(r.id.as_str());
                 let (project, run) = (p.name.clone(), r.id.clone());
                 let talk = self.run_talk(w, &p.name, &r.name).map(|task| (p.name.clone(), task)).map(|(project, task)| {
-                    small_icon_button(SharedString::from(format!("agent-talk-{i}-{k}")))
-                        .opacity(0.3)
-                        .child(icon("comment", 12., theme::text()))
-                        .tooltip(tip("Open the conversation"))
+                    IconSize::SMALL.quiet(SharedString::from(format!("agent-talk-{i}-{k}")), "comment", "Open the conversation", RAIL_ROW)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
                             this.open_talk(&project, &task, cx)
@@ -13188,10 +13152,7 @@ impl Shell {
                         let (project, fork) =
                             (p.name.clone(), (r.kind == RunKind::Fork).then(|| r.name.trim_start_matches("fork ").to_string()));
                         Some(
-                            small_icon_button(SharedString::from(format!("agent-output-{i}-{k}")))
-                                .opacity(0.3)
-                                .tooltip(tip("Show its output"))
-                                .child(icon("terminal", 12., theme::body()))
+                            IconSize::SMALL.quiet(SharedString::from(format!("agent-output-{i}-{k}")), "terminal", "Show its output", RAIL_ROW)
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     cx.stop_propagation();
                                     this.show_run_output(&project, fork.as_deref(), cx)
@@ -13203,6 +13164,7 @@ impl Shell {
                 let (before, last) = if own.is_some() { (talk, own) } else { (None, talk) };
                 tree.push(
                     interactive(row(on).id(SharedString::from(format!("agent-{i}-{k}"))))
+                        .group(RAIL_ROW)
                         .h(px(26.))
                         .pl(px(36. + if main.is_some() { RAIL_INDENT } else { 0. }))
                         .on_click(cx.listener(move |this, _, _, cx| this.set_scope(Some(project.clone()), Some(run.clone()), cx)))
@@ -13439,12 +13401,10 @@ impl Shell {
                                 || !self.back.is_empty(),
                             "No page to go back to",
                         )
-                        .size(px(26.))
                         .on_click(cx.listener(|this, _, _, cx| this.go_back(cx))),
                     )
                     .child(
                         icon_button_if("nav-forward", "right", "Forward  ⌘]", !self.forward.is_empty(), "No page to go forward to")
-                            .size(px(26.))
                             .on_click(cx.listener(|this, _, _, cx| this.go_forward(cx))),
                     )
                     .child(
@@ -13497,7 +13457,6 @@ impl Shell {
                     .when(self.page == Page::Review && self.standalone_checkout().is_none(), |d| {
                         d.child(
                             icon_button("nav-list", "sidebar", if self.wide_diff { "Show the list  ⌘\\" } else { "Hide the list  ⌘\\" })
-                                .size(px(26.))
                                 .ml(px(8.))
                                 .on_click(cx.listener(|this, _, _, cx| this.toggle_list(cx))),
                         )
@@ -14629,6 +14588,9 @@ impl Render for Tip {
 }
 
 /// What to pass to `.tooltip(..)` for a line of plain text.
+/// The height of the bottom drawer's heading, the agent's and a console's alike.
+const DRAWER_HEAD: f32 = 44.;
+
 pub fn tip(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
     let text: SharedString = text.into();
     move |_, cx| cx.new(|_| Tip(text.clone(), None)).into()
@@ -14819,6 +14781,9 @@ pub(crate) fn rail_slot() -> Div {
 /// How far a worktree sits in from its repository in the sidebar: an icon and its gap, so its
 /// name starts where the agents' names do.
 const RAIL_INDENT: f32 = 23.;
+
+/// The group of a sidebar agent row: its quiet buttons light up while the pointer is on it.
+const RAIL_ROW: &str = "rail-row";
 
 /// What a tab in the strip at the foot of the window shows about its work.
 #[derive(Clone, Copy, PartialEq, Debug)]

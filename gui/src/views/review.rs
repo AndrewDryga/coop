@@ -2733,17 +2733,8 @@ fn fork_activity(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut
                 .children(thread.as_ref().and_then(|t| shell.context_meter("context-fork", t, cx)))
                 .when(alive, |d| {
                     d.child(
-                        action("fork-agent-rest")
-                            .size(px(24.))
-                            .flex()
-                            .flex_none()
-                            .items_center()
-                            .justify_center()
-                            .rounded(px(6.))
-                            .opacity(0.6)
-                            .hover(|s| s.opacity(1.0).bg(theme::white(0.08)))
-                            .child(icon("power", 13., theme::muted()))
-                            .tooltip(tip("Stops this agent. Your next message starts it again."))
+                        IconSize::SMALL
+                            .button("fork-agent-rest", "power", "Stops this agent. Your next message starts it again.")
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 if let Some(t) = &rest {
                                     t.close();

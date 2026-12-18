@@ -661,7 +661,7 @@ impl PageRange {
             fmt_count(total as u64)
         };
         let arrow = |id, glyph, label, target: f32, enabled, why: &'static str| {
-            icon_button_if(id, glyph, label, enabled, why).size(px(24.)).when(enabled, |b| {
+            IconSize::SMALL.button_if(id, glyph, label, enabled, why).when(enabled, |b| {
                 let handle = scroll.handle.clone();
                 b.on_click(cx.listener(move |_, _, _, cx| {
                     handle.set_offset(gpui::point(px(0.), px(-target)));

@@ -280,14 +280,10 @@ pub(super) fn hunk(
         let to = r.feed.neighbor(i, n, back);
         let from = preview.clone();
         let name = if back { "up" } else { "down" };
-        let base = tool(name, to.is_some()).w(px(20.));
-        let base = match to {
-            Some(_) => base.child(icon(name, 13., theme::body())).tooltip(tip(if back { "Previous hunk" } else { "Next hunk" })),
-            None => disabled(base, if back { "This is the first hunk" } else { "This is the last hunk" })
-                .child(icon(name, 13., theme::text_disabled())),
-        };
-        base.when_some(to, |d, to| {
-            d.hover(|s| s.bg(theme::white(0.08))).on_click(cx.listener(move |this, _, _, cx| {
+        let (label, why) = if back { ("Previous hunk", "This is the first hunk") } else { ("Next hunk", "This is the last hunk") };
+        // Inline: the toolbar is one diff row high.
+        IconSize::INLINE.button_if(name, name, label, to.is_some(), why).when_some(to, |d, to| {
+            d.on_click(cx.listener(move |this, _, _, cx| {
                 if let Some(r) = this.checkout.as_mut().filter(|r| r.feed.valid(i, &from)) {
                     r.feed.jump(to);
                     cx.notify();

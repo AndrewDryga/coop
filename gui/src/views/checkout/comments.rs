@@ -509,8 +509,7 @@ pub(super) fn toolbar(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div
             let enabled = !c.composing() && r.feed.adjacent_file(back).is_some();
             let why = if c.composing() { FINISH_COMMENT } else { last };
             bar = bar.child(
-                icon_button_if(("checkout-navigate", back as usize), icon, label, enabled, why)
-                    .size(px(23.))
+                IconSize::SMALL.button_if(("checkout-navigate", back as usize), icon, label, enabled, why)
                     .when(enabled, |d| d.on_click(cx.listener(move |this, _, _, cx| this.next_checkout_file(back, cx)))),
             );
         }
@@ -537,8 +536,7 @@ pub(super) fn toolbar(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div
         for (back, icon, label) in [(true, "chevron-up", "Previous comment"), (false, "chevron-down", "Next comment")] {
             let ix = adjacent(&order, at, back).filter(|_| !c.composing());
             bar = bar.child(
-                icon_button_if(("comment-jump", back as usize), icon, label, ix.is_some(), FINISH_COMMENT)
-                    .size(px(23.))
+                IconSize::SMALL.button_if(("comment-jump", back as usize), icon, label, ix.is_some(), FINISH_COMMENT)
                     .when_some(ix, |d, ix| d.on_click(cx.listener(move |this, _, window, cx| jump(this, ix, window, cx)))),
             );
         }
