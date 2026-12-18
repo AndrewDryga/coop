@@ -36,8 +36,9 @@ struct Reached {
 }
 
 /// The policy's hosts for the scope: the rules of each project shown, and the
-/// provider access of each agent shown. With no box to name an agent, every
-/// agent's provider access is listed, because any of them may run next.
+/// provider access of each agent shown. A box that names no agent lists every agent's provider
+/// access; with no box at all only the project's own rules are listed, not providers for agents
+/// the person may never run.
 fn allowed<'a>(w: &'a World, scope: &Scope, sources: &[usize]) -> Vec<(&'a Rule, u16, &'static str)> {
     let shown: Vec<&NetSource> = sources.iter().filter_map(|i| w.net.sources.get(*i)).collect();
     let mut rules = Vec::new();
@@ -52,7 +53,7 @@ fn allowed<'a>(w: &'a World, scope: &Scope, sources: &[usize]) -> Vec<(&'a Rule,
         }
     };
     for r in &w.provider_rules {
-        if agents.is_empty() || agents.contains(&r.agent.as_str()) {
+        if !shown.is_empty() && (agents.is_empty() || agents.contains(&r.agent.as_str())) {
             add(r, "Model provider");
         }
     }
@@ -616,7 +617,19 @@ fn diagram(shell: &Shell, w: &World, sources: &[usize], hosts: &[Reached], cx: &
                             .child(scramble(6, 95 + i).text_size(px(12.)))
                     }));
                 }
-                None => status.child("No agent is running"),
+                None => {
+                    return d.child(
+                        div()
+                            .absolute()
+                            .left(px(FRAME_X))
+                            .top(px(TOP))
+                            .w(px(FRAME_W))
+                            .h(px(frame_h))
+                            .flex()
+                            .items_center()
+                            .child(empty_state("network", "No agent is running", "").py(px(theme::SPACE_16))),
+                    );
+                }
             };
             d.child(status.absolute().left(px(FRAME_X)).top(px(TOP + 34.)).w(px(FRAME_W)).px(px(16.)))
         });
@@ -2571,6 +2584,26 @@ mod tests {
         assert_eq!(rules.iter().filter(|(_, _, group)| *group == "Model provider").count(), 1);
         // Each host is one row on the map.
         assert_eq!(reached(&w, &Scope::default(), &all).len(), 200);
+    }
+
+    #[test]
+    fn with_no_session_the_map_lists_only_the_projects_rules() {
+        let rule = |host: &str, agent: &str| Rule { host: host.into(), agent: agent.into(), ports: vec![443], proto: "TLS".into(), ..Default::default() };
+        let project = Project {
+            name: "api".into(),
+            policy: Some(Policy { rules: vec![rule("github.com", "")], ..Default::default() }),
+            ..Default::default()
+        };
+        let providers = vec![rule("api.anthropic.com", "claude"), rule("chatgpt.com", "codex")];
+        let mut w = World { projects: vec![project], provider_rules: providers, ..Default::default() };
+        let scope = narrowed("api", &[]);
+        let groups = |w: &World, sources: &[usize]| allowed(w, &scope, sources).iter().map(|(r, _, g)| (r.host.clone(), *g)).collect::<Vec<_>>();
+        assert_eq!(groups(&w, &[]), [("github.com".to_string(), "Project rules")]);
+        // A box that names no agent may use any provider; one that names an agent, only its own.
+        w.net.sources = vec![NetSource { project: "api".into(), ..Default::default() }];
+        assert_eq!(groups(&w, &[0]).len(), 3);
+        w.net.sources[0].agent = "codex".into();
+        assert_eq!(groups(&w, &[0]), [("chatgpt.com".to_string(), "Model provider"), ("github.com".to_string(), "Project rules")]);
     }
 
     #[test]

@@ -568,8 +568,9 @@ may reach.
   button that runs `coop approve` in the console.
 - Provider hosts carry the mark of their agent. The window asks `coop net check` about each host
   the networking guide lists for an agent, and shows only the ones coop confirms.
-- With a box whose agent is known, only that agent's provider hosts are listed. With none, every
-  agent's are, because any of them may run next.
+- With a box whose agent is known, only that agent's provider hosts are listed; a box that names
+  no agent lists every agent's. With no box running, the frame says **No agent is running** and
+  the map lists only the project's own rules.
 - The map draws up to 18 hosts. Hosts that wait for approval and blocked hosts are drawn before
   the others, and **and N more** under the map opens a list of the hosts it left out.
 - Press a blocked host on the map, or a Blocked row in Connections, to open why it was blocked and
@@ -1307,7 +1308,7 @@ while its preview is prepared.
 edits; on simulated data they are two sample files.
 `problem` in `COOP_GUI_TASKS` stages a status read that timed out, as an Overview notice, and
 `problem=<text>` one with that text. `fresh` leaves one project as first setup leaves it: no
-runs, forks, needs or commits, and only the setup task; `fresh=open` also opens that task, as
+runs, forks, needs, commits or sessions on the network map, and only the setup task; `fresh=open` also opens that task, as
 setup does. `no-needs` leaves nothing waiting for the person, for the empty Needs you page.
 `diagnostics` opens Diagnostics, and `diagnostics=events` fills it first with simulated events
 (repeated readings, failures, warnings, startup steps), held in memory only; a `click=` on a row
