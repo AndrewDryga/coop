@@ -60,7 +60,7 @@ fn label_text(text: gpui::StyledText, full: SharedString) -> gpui::InteractiveTe
 #[track_caller]
 pub fn short_id(full: &str, length: usize) -> Div {
     let short: String = full.chars().take(length).collect();
-    div().font_family(theme::MONO).text_size(px(12.)).child(label_text(gpui::StyledText::new(short), full.to_owned().into()))
+    div().font_family(theme::MONO).text_size(px(theme::TEXT_SM)).child(label_text(gpui::StyledText::new(short), full.to_owned().into()))
 }
 
 pub fn action(id: impl Into<ElementId>) -> Stateful<Div> {
@@ -95,25 +95,25 @@ pub fn focus_ring() -> Vec<gpui::BoxShadow> {
 
 pub fn small_icon_button(id: impl Into<ElementId>) -> Stateful<Div> {
     action(id)
-        .size(px(20.))
+        .size(px(theme::HEIGHT_INLINE))
         .flex()
         .flex_none()
         .items_center()
         .justify_center()
-        .rounded(px(5.))
-        .hover(|s| s.opacity(1.).bg(theme::white(0.10)))
+        .rounded(px(theme::RADIUS_6))
+        .hover(|s| s.opacity(1.).bg(theme::wash_control_hover()))
 }
 
 pub fn tab_close(id: impl Into<ElementId>) -> Stateful<Div> {
     remover(id)
-        .size(px(18.))
+        .size(px(theme::HEIGHT_INLINE))
         .flex()
         .flex_none()
         .items_center()
         .justify_center()
-        .rounded(px(5.))
-        .hover(|s| s.bg(theme::white(0.12)))
-        .child(icon("x", 11., theme::muted()))
+        .rounded(px(theme::RADIUS_6))
+        .hover(|s| s.bg(theme::wash_pressed()))
+        .child(icon("x", theme::ICON_XS, theme::muted()))
 }
 
 pub fn icon_button(id: impl Into<ElementId>, glyph: &str, label: &'static str) -> Stateful<Div> {
@@ -122,47 +122,47 @@ pub fn icon_button(id: impl Into<ElementId>, glyph: &str, label: &'static str) -
 
 pub fn icon_button_if(id: impl Into<ElementId>, glyph: &str, label: impl Into<SharedString>, enabled: bool) -> Stateful<Div> {
     action_if(id, enabled)
-        .size(px(28.))
+        .size(px(theme::HEIGHT_REGULAR))
         .flex_none()
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(8.))
-        .when(enabled, |button| button.hover(|s| s.bg(theme::white(0.08))))
+        .rounded(px(theme::RADIUS_8))
+        .when(enabled, |button| button.hover(|s| s.bg(theme::wash_control_hover())))
         .tooltip(tip(label))
-        .child(icon(glyph, 15., if enabled { theme::muted() } else { alpha(theme::muted(), 0.35) }))
+        .child(icon(glyph, theme::ICON_MD, if enabled { theme::muted() } else { alpha(theme::muted(), 0.35) }))
 }
 
 /// Shared floating navigation for conversations and terminal output.
 pub fn scroll_steps(id: impl Into<ElementId>, fresh: bool) -> Stateful<Div> {
     div()
         .id(id)
-        .p(px(2.))
+        .p(px(theme::SPACE_2))
         .flex()
         .items_center()
-        .gap(px(1.))
+        .gap(px(theme::SPACE_1))
         .rounded_full()
         .bg(theme::raised())
         .border_1()
-        .border_color(theme::white(0.14))
+        .border_color(theme::border_float())
         .opacity(if fresh { 0.85 } else { 0.4 })
         .hover(|s| s.opacity(1.0))
         .occlude()
 }
 
 pub fn tab_bar() -> Div {
-    div().flex_none().flex().flex_wrap().items_center().gap_x(px(4.)).border_b_1().border_color(theme::rule())
+    div().flex_none().flex().flex_wrap().items_center().gap_x(px(theme::SPACE_4)).border_b_1().border_color(theme::rule())
 }
 
 pub fn tab_button(id: impl Into<ElementId>, on: bool) -> Stateful<Div> {
     action(id)
         .flex_none()
         .whitespace_nowrap()
-        .h(px(34.))
-        .px(px(10.))
+        .h(px(theme::ROW_TAB))
+        .px(px(theme::SPACE_12))
         .flex()
         .items_center()
-        .gap(px(7.))
+        .gap(px(theme::SPACE_6))
         .font_weight(FontWeight::MEDIUM)
         .text_color(if on { theme::text() } else { theme::muted() })
         .border_b_2()
@@ -173,17 +173,17 @@ pub fn tab_button(id: impl Into<ElementId>, on: bool) -> Stateful<Div> {
 pub fn search_field(clear: &'static str, field: &gpui::Entity<crate::input::TextInput>, cx: &mut gpui::Context<crate::ui::Shell>) -> Div {
     let input = field.clone();
     div()
-        .h(px(28.))
-        .px(px(8.))
+        .h(px(theme::HEIGHT_REGULAR))
+        .px(px(theme::SPACE_8))
         .flex()
         .flex_none()
         .items_center()
-        .gap(px(6.))
-        .rounded(px(8.))
-        .bg(theme::white(0.04))
+        .gap(px(theme::SPACE_6))
+        .rounded(px(theme::RADIUS_8))
+        .bg(theme::wash_hover())
         .border_1()
-        .map(|d| crate::input::framed(d, field, theme::white(0.08)))
-        .child(icon("search", 13., theme::muted()))
+        .map(|d| crate::input::framed(d, field, theme::ring()))
+        .child(icon("search", theme::ICON_SM, theme::muted()))
         .child(div().flex_1().min_w_0().child(field.clone()))
         .when(!field.read(cx).content.is_empty(), |d| {
             d.child(
@@ -194,9 +194,9 @@ pub fn search_field(clear: &'static str, field: &gpui::Entity<crate::input::Text
                     .items_center()
                     .justify_center()
                     .rounded_full()
-                    .hover(|s| s.bg(theme::white(0.12)))
+                    .hover(|s| s.bg(theme::wash_pressed()))
                     .tooltip(tip("Clear the search"))
-                    .child(icon("x", 10., theme::muted()))
+                    .child(icon("x", theme::ICON_XS, theme::muted()))
                     .on_click(cx.listener(move |_, _, _, cx| {
                         cx.stop_propagation();
                         input.update(cx, |i, cx| i.set_text("", cx));
@@ -217,34 +217,34 @@ pub fn segmented(parts: impl IntoIterator<Item = Stateful<Div>, IntoIter: ExactS
     let parts = parts.into_iter();
     let count = parts.len();
     div()
-        .h(px(30.))
+        .h(px(theme::HEIGHT_REGULAR))
         .flex()
         .flex_none()
         .items_stretch()
-        .rounded(px(8.))
+        .rounded(px(theme::RADIUS_8))
         .bg(theme::inset())
         .border_1()
-        .border_color(theme::white(0.14))
+        .border_color(theme::border_float())
         .overflow_hidden()
         .children(parts.enumerate().map(|(i, part)| {
-            part.when(i == 0, |d| d.rounded_l(px(7.)))
-                .when(i > 0, |d| d.border_l_1().border_color(theme::white(0.10)))
-                .when(i + 1 == count, |d| d.rounded_r(px(7.)))
+            part.when(i == 0, |d| d.rounded_l(px(theme::RADIUS_INNER)))
+                .when(i > 0, |d| d.border_l_1().border_color(theme::border_control()))
+                .when(i + 1 == count, |d| d.rounded_r(px(theme::RADIUS_INNER)))
         }))
 }
 
 pub fn segment(id: impl Into<ElementId>, label: impl Into<SharedString>, on: bool) -> Stateful<Div> {
     action(id)
-        .px(px(12.))
+        .px(px(theme::SPACE_12))
         .flex()
         .flex_none()
         .items_center()
-        .text_size(px(12.5))
+        .text_size(px(theme::TEXT_BASE))
         .font_weight(FontWeight::MEDIUM)
         .whitespace_nowrap()
         .text_color(if on { theme::text() } else { theme::muted() })
-        .when(on, |d| d.bg(theme::white(0.07)))
-        .when(!on, |d| d.hover(|s| s.bg(theme::white(0.04)).text_color(theme::text())))
+        .when(on, |d| d.bg(theme::wash_selected()))
+        .when(!on, |d| d.hover(|s| s.bg(theme::wash_hover()).text_color(theme::text())))
         .child(label.into())
 }
 
@@ -253,14 +253,14 @@ fn button_frame(base: Stateful<Div>, label: impl Into<SharedString>) -> Stateful
 }
 
 fn frame(base: Stateful<Div>) -> Stateful<Div> {
-    base.h(px(28.))
-        .px(px(12.))
+    base.h(px(theme::HEIGHT_REGULAR))
+        .px(px(theme::SPACE_12))
         .flex()
         .flex_none()
         .items_center()
         .justify_center()
-        .rounded(px(8.))
-        .text_size(px(12.5))
+        .rounded(px(theme::RADIUS_8))
+        .text_size(px(theme::TEXT_BASE))
         .font_weight(FontWeight::SEMIBOLD)
         .whitespace_nowrap()
 }
@@ -270,11 +270,11 @@ pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>, primary:
     if primary {
         base.bg(theme::amber()).text_color(theme::on_accent()).hover(|s| s.bg(theme::amber_hover()))
     } else {
-        base.bg(theme::white(0.06))
+        base.bg(theme::fill_control())
             .border_1()
-            .border_color(theme::white(0.10))
+            .border_color(theme::border_control())
             .text_color(theme::text())
-            .hover(|s| s.bg(theme::white(0.10)))
+            .hover(|s| s.bg(theme::wash_control_hover()))
     }
 }
 
@@ -285,8 +285,8 @@ pub fn danger_button(id: impl Into<ElementId>, label: &'static str) -> Stateful<
 pub fn idle_button(id: impl Into<ElementId>, label: &'static str, why: impl Into<SharedString>) -> Stateful<Div> {
     button_frame(div().id(id), label)
         .border_1()
-        .border_color(theme::white(0.08))
-        .text_color(theme::white(0.36))
+        .border_color(theme::ring())
+        .text_color(theme::text_disabled())
         .tooltip(tip(why))
         .tooltip_show_delay(std::time::Duration::from_millis(120))
 }
@@ -295,10 +295,10 @@ pub fn idle_button(id: impl Into<ElementId>, label: &'static str, why: impl Into
 /// press until the command ends.
 pub fn busy_button(id: impl Into<ElementId>, doing: &'static str) -> Stateful<Div> {
     frame(div().id(id))
-        .gap(px(7.))
+        .gap(px(theme::SPACE_6))
         .border_1()
-        .border_color(theme::white(0.10))
-        .bg(theme::white(0.04))
+        .border_color(theme::border_control())
+        .bg(theme::wash_hover())
         .text_color(theme::body())
         .child(crate::charts::pulse(theme::cyan(), 0.0).size(px(10.)).flex_none())
         .child(doing)
@@ -308,18 +308,18 @@ pub fn checkbox(id: &'static str, label: &'static str, on: bool, enabled: bool) 
     action_if(id, enabled)
         .flex()
         .items_center()
-        .gap(px(9.))
+        .gap(px(theme::SPACE_8))
         .when(!enabled, |d| d.opacity(0.48))
         .child(
             div()
                 .size(px(16.))
-                .rounded(px(4.))
+                .rounded(px(theme::RADIUS_4))
                 .border_1()
-                .border_color(theme::white(0.25))
+                .border_color(theme::border_input())
                 .flex()
                 .items_center()
                 .justify_center()
-                .when(on, |d| d.bg(theme::amber()).child(icon("check", 12., theme::on_accent()))),
+                .when(on, |d| d.bg(theme::amber()).child(icon("check", 12., theme::on_accent()))), // scale: the check fills its 16-point box
         )
         .child(label)
 }
@@ -333,19 +333,19 @@ pub fn toggle_chip(
     color: gpui::Hsla,
 ) -> gpui::Stateful<Div> {
     action(id)
-        .h(px(28.))
-        .px(px(10.))
+        .h(px(theme::HEIGHT_REGULAR))
+        .px(px(theme::SPACE_12))
         .flex()
         .flex_none()
         .items_center()
-        .gap(px(6.))
-        .rounded(px(14.))
-        .text_size(px(12.))
+        .gap(px(theme::SPACE_6))
+        .rounded_full()
+        .text_size(px(theme::TEXT_SM))
         .font_weight(FontWeight::MEDIUM)
         .border_1()
-        .when(on, |d| d.bg(alpha(color, 0.14)).border_color(alpha(color, 0.5)).text_color(color))
+        .when(on, |d| d.bg(theme::tint_chip(color)).border_color(alpha(color, 0.5)).text_color(color))
         .when(!on, |d| {
-            d.bg(theme::white(0.04)).border_color(theme::white(0.08)).text_color(theme::body()).hover(|s| s.bg(theme::white(0.08)))
+            d.bg(theme::wash_hover()).border_color(theme::ring()).text_color(theme::body()).hover(|s| s.bg(theme::wash_control_hover()))
         })
         .child(label.into())
         .when_some(count, |d, n| d.child(num(n.to_string()).text_color(if on { color } else { theme::muted() })))
@@ -357,16 +357,16 @@ pub fn disabled_menu_row(id: &'static str, label: &'static str, why: &'static st
 
 fn menu_item(id: impl Into<ElementId>, enabled: bool) -> Stateful<Div> {
     action_if(id, enabled)
-        .h(px(30.))
-        .px(px(8.))
+        .h(px(theme::ROW_MENU))
+        .px(px(theme::SPACE_8))
         .flex()
         .flex_none()
         .items_center()
-        .gap(px(8.))
-        .rounded(px(6.))
-        .text_size(px(13.))
+        .gap(px(theme::SPACE_8))
+        .rounded(px(theme::RADIUS_6))
+        .text_size(px(theme::TEXT_MD))
         .text_color(if enabled { theme::text() } else { theme::muted() })
-        .when(enabled, |d| d.hover(|s| s.bg(theme::white(0.09))))
+        .when(enabled, |d| d.hover(|s| s.bg(theme::wash_control_hover())))
 }
 
 /// A choice in a menu: what it is, a quieter note beside it, and a check on the one chosen.
@@ -378,14 +378,14 @@ pub fn menu_row(
     on: bool,
 ) -> gpui::Stateful<Div> {
     menu_item(id, true)
-        .when(on, |d| d.bg(theme::white(0.07)))
+        .when(on, |d| d.bg(theme::wash_selected()))
         .children(mark)
         .child(div().min_w_0().clipped(label))
         .when_some(note, |d, note| {
-            d.child(div().min_w_0().max_w(gpui::relative(0.46)).text_size(px(12.)).text_color(theme::muted()).clipped(note))
+            d.child(div().min_w_0().max_w(gpui::relative(0.46)).text_size(px(theme::TEXT_SM)).text_color(theme::muted()).clipped(note))
         })
         .child(div().flex_1())
-        .when(on, |d| d.child(icon("check", 14., theme::amber())))
+        .when(on, |d| d.child(icon("check", theme::ICON_SM, theme::amber())))
 }
 
 #[cfg(all(test, feature = "shots"))]
@@ -403,7 +403,7 @@ mod tests {
                     .w(px(280.))
                     .flex()
                     .flex_col()
-                    .text_size(px(14.))
+                    .text_size(px(14.)) // scale: the clipping test measures this size
                     .line_height(px(24.))
                     .child(div().w(px(64.)).clipped("immersive-server"))
                     .child(div().w(px(240.)).clipped("coop"))

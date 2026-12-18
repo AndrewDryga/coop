@@ -81,6 +81,128 @@ pub fn alpha(c: Hsla, a: f32) -> Hsla {
     Hsla { a, ..c }
 }
 
+// White washes and borders: the few steps every surface picks from.
+/// A row or a quiet control under the pointer.
+pub fn wash_hover() -> Hsla {
+    white(0.04)
+}
+/// The fill of a secondary button or a tag.
+pub fn fill_control() -> Hsla {
+    white(0.06)
+}
+/// The fill of the chosen row, segment or tab.
+pub fn wash_selected() -> Hsla {
+    white(0.07)
+}
+/// A filled control under the pointer.
+pub fn wash_control_hover() -> Hsla {
+    white(0.10)
+}
+/// A small glyph button under the pointer, or a press.
+pub fn wash_pressed() -> Hsla {
+    white(0.14)
+}
+pub fn border_control() -> Hsla {
+    white(0.10)
+}
+/// Menus, tooltips and the segmented frame: anything that floats or groups.
+pub fn border_float() -> Hsla {
+    white(0.14)
+}
+/// The edge of a checkbox or a text field.
+pub fn border_input() -> Hsla {
+    white(0.25)
+}
+/// The words of a control that cannot be pressed now.
+pub fn text_disabled() -> Hsla {
+    white(0.36)
+}
+/// Stands in for what is still loading, and the dot between facts.
+pub fn placeholder() -> Hsla {
+    white(0.22)
+}
+
+// A status color as a tint: the box behind it, its edge, and a chip.
+pub fn tint_bg(c: Hsla) -> Hsla {
+    alpha(c, 0.07)
+}
+pub fn tint_border(c: Hsla) -> Hsla {
+    alpha(c, 0.28)
+}
+pub fn tint_chip(c: Hsla) -> Hsla {
+    alpha(c, 0.12)
+}
+
+/// Terminal blue and magenta, which the brand colors do not cover.
+pub fn ansi_blue() -> Hsla {
+    gpui::hsla(0.60, 0.78, 0.72, 1.0)
+}
+pub fn ansi_magenta() -> Hsla {
+    gpui::hsla(0.82, 0.62, 0.74, 1.0)
+}
+/// The page dimmed behind a panel or a question that covers it.
+pub fn scrim() -> Hsla {
+    alpha(bg(), 0.72)
+}
+/// The shadow under anything that floats: tooltips, toasts, menus, cards.
+pub fn shadow_float() -> Vec<gpui::BoxShadow> {
+    use gpui::px;
+    vec![gpui::BoxShadow::new(px(0.), px(8.), gpui::black().opacity(0.5)).blur_radius(px(24.))]
+}
+
+// Sizes, in points. A view takes these names, never a number: `px(theme::SPACE_8)`.
+// `theme::tests` fails on a literal off these scales in a file it checks.
+
+/// Text sizes, smallest first. The line heights that go with them follow.
+pub const TEXT_XS: f32 = 11.5; // chips, tags, counts, axis labels
+pub const TEXT_SM: f32 = 12.; // meta lines, mono, section labels
+pub const TEXT_BASE: f32 = 12.5; // body, controls, tooltips, notices
+pub const TEXT_MD: f32 = 13.; // menu rows, row titles, fields
+pub const TEXT_LG: f32 = 13.5; // panel headings, empty-state titles
+pub const TEXT_XL: f32 = 17.; // side-panel and dialog titles, the breadcrumb
+pub const TEXT_TITLE: f32 = 22.; // page titles, in DISPLAY
+pub const TEXT_FIGURE: f32 = 30.; // the figure on a tile, in DISPLAY
+pub const LINE_BASE: f32 = 18.;
+pub const LINE_FIGURE: f32 = 36.;
+
+/// Gaps, padding and margins. 1 is for hairlines only.
+pub const SPACE_1: f32 = 1.;
+pub const SPACE_2: f32 = 2.;
+pub const SPACE_4: f32 = 4.;
+pub const SPACE_6: f32 = 6.;
+pub const SPACE_8: f32 = 8.;
+pub const SPACE_12: f32 = 12.;
+pub const SPACE_16: f32 = 16.;
+pub const SPACE_20: f32 = 20.;
+pub const SPACE_24: f32 = 24.;
+pub const SPACE_28: f32 = 28.;
+pub const SPACE_32: f32 = 32.;
+/// The space between a page's edge and its content.
+pub const PAGE_GUTTER: f32 = SPACE_28;
+
+/// Corner radii; a pill or a dot is `rounded_full()`.
+pub const RADIUS_2: f32 = 2.; // bars, meters, tiny squares
+pub const RADIUS_4: f32 = 4.; // checkbox, keycap, inner chips
+pub const RADIUS_6: f32 = 6.; // chip, tag, menu row, small controls
+pub const RADIUS_8: f32 = 8.; // controls
+pub const RADIUS_10: f32 = 10.; // floating cards, notices
+pub const RADIUS_12: f32 = 12.; // panels
+/// The inside corner of a part that sits in an 8 frame with a 1-point border.
+pub const RADIUS_INNER: f32 = RADIUS_8 - 1.;
+
+/// Control heights: an icon button inside a line, and the Regular control.
+pub const HEIGHT_INLINE: f32 = 20.;
+pub const HEIGHT_REGULAR: f32 = 28.;
+pub const ROW_MENU: f32 = 30.;
+pub const ROW_TAB: f32 = 34.;
+pub const PANEL_HEAD: f32 = 46.;
+
+/// Icon sizes: in chips and close marks, beside text, in icon buttons, in navigation.
+pub const ICON_XS: f32 = 11.;
+pub const ICON_SM: f32 = 13.;
+pub const ICON_MD: f32 = 15.;
+pub const ICON_LG: f32 = 17.;
+
 /// Figures that keep their width, so a changing number does not shift its row.
 pub fn tnum() -> FontFeatures {
     static F: LazyLock<FontFeatures> = LazyLock::new(|| FontFeatures(Arc::new(vec![("tnum".to_string(), 1)])));
@@ -282,4 +404,158 @@ pub fn fonts() -> Vec<Cow<'static, [u8]>> {
         Cow::Borrowed(include_bytes!("../assets/fonts/InterDisplay-SemiBold.ttf").as_slice()),
         Cow::Borrowed(include_bytes!("../assets/fonts/InterDisplay-Bold.ttf").as_slice()),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TEXT: &[f32] = &[TEXT_XS, TEXT_SM, TEXT_BASE, TEXT_MD, TEXT_LG, TEXT_XL, TEXT_TITLE, TEXT_FIGURE];
+    // Past 32 a page's layout takes over: steps of 8 to 64, then anything.
+    const SPACE: &[f32] =
+        &[0., SPACE_1, SPACE_2, SPACE_4, SPACE_6, SPACE_8, SPACE_12, SPACE_16, SPACE_20, SPACE_24, SPACE_28, SPACE_32, 40., 48., 56., 60., 64.];
+    const RADIUS: &[f32] = &[0., RADIUS_2, RADIUS_4, RADIUS_6, RADIUS_8, RADIUS_10, RADIUS_12];
+    const ICON: &[f32] = &[ICON_XS, ICON_SM, ICON_MD, ICON_LG];
+    const SPACE_CALLS: &[&str] = &["gap", "gap_x", "gap_y", "p", "px", "py", "pt", "pb", "pl", "pr", "m", "mx", "my", "mt", "mb", "ml", "mr"];
+
+    /// Files still drawn with sizes off the scales. Each leaves this list in its own task; every
+    /// other file under src/ is checked, new ones included.
+    const NOT_YET: &[&str] = &[
+        "diagnostics/view.rs",
+        "input.rs",
+        "ui.rs",
+        "ui/settings.rs",
+        "views/accounts.rs",
+        "views/activity.rs",
+        "views/boxes.rs",
+        "views/checkout.rs",
+        "views/checkout/comments.rs",
+        "views/checkout/composer.rs",
+        "views/checkout/feed.rs",
+        "views/checkout/history.rs",
+        "views/checkout/selection.rs",
+        "views/draft.rs",
+        "views/lightbox.rs",
+        "views/needs.rs",
+        "views/network.rs",
+        "views/overview.rs",
+        "views/pull_request.rs",
+        "views/review.rs",
+        "views/review/actions.rs",
+        "views/setup.rs",
+        "views/switcher.rs",
+        "views/tasks.rs",
+        "views/timeline.rs",
+    ];
+
+    /// The shared drawing functions of ui.rs, checked one by one while the rest of it waits.
+    const SHARED: &[&str] = &[
+        "icon", "agent_icon", "notice", "tip_frame", "pointer_gap", "joined", "section", "panel", "page_link", "panel_head", "chip", "tag",
+        "status", "meter", "mono", "keycap", "dot_sep", "figure", "more_mark", "stat_tile", "scramble", "loading_state", "page_state",
+        "empty", "empty_state", "diff_squares",
+    ];
+
+    /// The number a literal starts with, as in `12.` or `11.5`; None for a name or an expression.
+    fn literal(rest: &str) -> Option<f32> {
+        let end = rest.find(|c: char| !(c.is_ascii_digit() || c == '.')).unwrap_or(rest.len());
+        rest[..end].parse().ok().filter(|_| rest[end..].starts_with(')') || rest[end..].starts_with(','))
+    }
+
+    /// Each literal text size, gap, padding, margin, radius or icon size off its scale, as
+    /// "line: kind value". A line that says `// scale:` and why is left alone.
+    fn off_scale(source: &str, first_line: usize) -> Vec<String> {
+        let mut found = Vec::new();
+        for (n, line) in source.lines().enumerate() {
+            if line.contains("// scale:") {
+                continue;
+            }
+            let mut check = |kind: &str, scale: &[f32], value: Option<f32>| {
+                if let Some(v) = value
+                    && !scale.contains(&v)
+                    && !(kind == "space" && v > 64.)
+                {
+                    found.push(format!("{}: {kind} {v}", first_line + n));
+                }
+            };
+            for (at, _) in line.match_indices(".text_size(px(") {
+                check("text", TEXT, literal(&line[at + 14..]));
+            }
+            for (at, _) in line.match_indices(".rounded") {
+                let rest = &line[at + 8..];
+                if let Some(open) = rest.find("(px(").filter(|&o| rest[..o].chars().all(|c| c == '_' || c.is_ascii_lowercase())) {
+                    check("radius", RADIUS, literal(&rest[open + 4..]));
+                }
+            }
+            for call in SPACE_CALLS {
+                for (at, _) in line.match_indices(&format!(".{call}(px(")) {
+                    check("space", SPACE, literal(&line[at + call.len() + 5..]));
+                }
+            }
+            for (at, _) in line.match_indices("icon(") {
+                if line[..at].ends_with(|c: char| c.is_ascii_alphanumeric() || c == '_') {
+                    continue;
+                }
+                let args = &line[at + 5..];
+                if let Some(comma) = args.find(", ") {
+                    check("icon", ICON, literal(&args[comma + 2..]));
+                }
+            }
+        }
+        found
+    }
+
+    /// The lines of `fn name(` in `source`, through the brace that closes it, and where they start.
+    /// A public one comes first: a private method may share the name.
+    fn function<'a>(source: &'a str, name: &str) -> Option<(&'a str, usize)> {
+        let lines: Vec<&str> = source.lines().collect();
+        let at = |head: String| lines.iter().position(|l| l.trim_start().starts_with(&head));
+        let start = at(format!("pub fn {name}(")).or_else(|| at(format!("fn {name}(")))?;
+        let indent = lines[start].len() - lines[start].trim_start().len();
+        let end = (start..lines.len()).find(|&i| lines[i] == format!("{}}}", " ".repeat(indent)))?;
+        let from = lines[..start].iter().map(|l| l.len() + 1).sum::<usize>();
+        let to = lines[..=end].iter().map(|l| l.len() + 1).sum::<usize>();
+        Some((&source[from..to.min(source.len())], start + 1))
+    }
+
+    fn sources(dir: &std::path::Path, root: &std::path::Path, out: &mut Vec<(String, String)>) {
+        for entry in std::fs::read_dir(dir).unwrap().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                sources(&path, root, out);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                let name = path.strip_prefix(root).unwrap().to_string_lossy().into_owned();
+                out.push((name, std::fs::read_to_string(&path).unwrap()));
+            }
+        }
+    }
+
+    #[test]
+    fn sizes_stay_on_the_scales() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = Vec::new();
+        sources(&root, &root, &mut files);
+        let mut wrong = Vec::new();
+        for (name, source) in &files {
+            if !NOT_YET.contains(&name.as_str()) {
+                wrong.extend(off_scale(source, 1).into_iter().map(|w| format!("{name}:{w}")));
+            }
+        }
+        let ui = &files.iter().find(|(name, _)| name == "ui.rs").unwrap().1;
+        for name in SHARED {
+            let (body, line) = function(ui, name).unwrap_or_else(|| panic!("ui.rs has no fn {name}"));
+            wrong.extend(off_scale(body, line).into_iter().map(|w| format!("ui.rs:{w} (fn {name})")));
+        }
+        for name in NOT_YET {
+            assert!(files.iter().any(|(f, _)| f == name), "{name} is gone: take it off NOT_YET");
+        }
+        assert!(wrong.is_empty(), "sizes off the scales in theme.rs; use its names:\n{}", wrong.join("\n"));
+    }
+
+    #[test]
+    fn off_scale_literals_are_found_and_named_sizes_pass() {
+        let source = "div().text_size(px(14.)).gap(px(theme::SPACE_8))\n.rounded_l(px(5.)).px(px(12.))\nicon(glyph, 14., c).mt(px(side + 2.))\n.p(px(7.)) // scale: a reason\n.pb(px(90.))";
+        assert_eq!(off_scale(source, 1), ["1: text 14", "2: radius 5", "3: icon 14"]);
+        let (body, line) = function("    fn f(self) {}\na\npub fn f() {\n    x\n}\nb", "f").unwrap();
+        assert_eq!((body, line), ("pub fn f() {\n    x\n}\n", 3));
+    }
 }

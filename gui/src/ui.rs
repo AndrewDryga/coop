@@ -12961,7 +12961,7 @@ impl Shell {
             .border_r_1()
             .border_color(theme::rule())
             .child(div().h(px(52.)).flex_none())
-            .child(div().flex_none().px(px(20.)).pb(px(18.)).child(img("coop-lockup.svg").w(px(92.)).h(px(25.))))
+            .child(div().flex_none().px(px(theme::SPACE_20)).pb(px(18.)).child(img("coop-lockup.svg").w(px(92.)).h(px(25.))))
             .child(div().flex_none().px(px(10.)).flex().flex_col().gap(px(2.)).children(nav))
             .children(self.update_link(cx))
             .child(
@@ -13096,9 +13096,9 @@ impl Shell {
         div()
             .h(px(72.))
             .flex_none()
-            .pl(px(28.))
+            .pl(px(theme::PAGE_GUTTER))
             // The Project Agent button stays in view beside an open side panel.
-            .pr(px(side + if side > 0.0 { 16.0 } else { 28.0 }))
+            .pr(px(side + if side > 0.0 { theme::SPACE_16 } else { theme::PAGE_GUTTER }))
             .flex()
             .items_center()
             .justify_between()
@@ -13150,7 +13150,7 @@ impl Shell {
                                         .relative()
                                         .top(px(0.5))
                                         .ml(px(8.))
-                                        .text_size(px(17.))
+                                        .text_size(px(theme::TEXT_XL))
                                         .line_height(px(TITLE_HEIGHT))
                                         .font_weight(FontWeight::MEDIUM)
                                         .text_color(theme::muted())
@@ -13198,7 +13198,7 @@ impl Shell {
     }
 }
 
-const TITLE_SIZE: f32 = 22.;
+const TITLE_SIZE: f32 = theme::TEXT_TITLE;
 const TITLE_HEIGHT: f32 = 28.;
 
 // GPUI aligns box bottoms. Match the title's space below the baseline,
@@ -13427,7 +13427,7 @@ impl Render for Shell {
                         .bottom_0()
                         .left(px(RAIL))
                         .right(px(PANEL_WIDTH))
-                        .bg(alpha(theme::bg(), 0.72))
+                        .bg(theme::scrim())
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.clear_network_panel();
                             if let Some(session) = this.start_review.take() {
@@ -13464,7 +13464,7 @@ impl Render for Shell {
                 let toast_left = if bare { 0. } else { RAIL };
                 let stays = toast.lasts().is_none();
                 d.child(
-                    div().absolute().bottom(px(16.) + px(dock)).left(px(toast_left)).right_0().px(px(24.)).flex().justify_center().child(
+                    div().absolute().bottom(px(16.) + px(dock)).left(px(toast_left)).right_0().px(px(theme::SPACE_24)).flex().justify_center().child(
                         div()
                             .id("toast")
                             .occlude()
@@ -13488,13 +13488,7 @@ impl Render for Shell {
                             .bg(theme::raised())
                             .border_1()
                             .border_color(if toast.failed { alpha(theme::danger(), 0.45) } else { theme::white(0.14) })
-                            .shadow(vec![gpui::BoxShadow {
-                                color: gpui::black().opacity(0.5),
-                                offset: gpui::point(px(0.), px(8.)),
-                                blur_radius: px(24.),
-                                spread_radius: px(0.),
-                                inset: false,
-                            }])
+                            .shadow(theme::shadow_float())
                             .child(div().flex_none().child(if toast.failed {
                                 icon("alert", 15., theme::danger())
                             } else {
@@ -14192,26 +14186,35 @@ pub fn notice(tone: Tone, title: impl Into<SharedString>, detail: impl Into<Shar
     let detail: SharedString = detail.into();
     div()
         .flex_none()
-        .px(px(12.))
-        .py(px(9.))
+        .px(px(theme::SPACE_12))
+        .py(px(theme::SPACE_8))
         .flex()
         .items_start()
-        .gap(px(10.))
-        .rounded(px(9.))
-        .bg(theme::alpha(color, 0.07))
+        .gap(px(theme::SPACE_8))
+        .rounded(px(theme::RADIUS_10))
+        .bg(theme::tint_bg(color))
         .border_1()
-        .border_color(theme::alpha(color, 0.28))
+        .border_color(theme::tint_border(color))
         .font_family(SANS)
-        .child(div().mt(px(2.)).flex_none().child(icon(glyph, 14., color)))
+        .child(div().mt(px(theme::SPACE_2)).flex_none().child(icon(glyph, theme::ICON_SM, color)))
         .child(
             div()
                 .flex_1()
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .gap(px(2.))
-                .child(div().text_size(px(12.5)).line_height(px(18.)).font_weight(FontWeight::MEDIUM).text_color(theme::text()).child(title.into()))
-                .when(!detail.is_empty(), |d| d.child(div().text_size(px(12.5)).line_height(px(18.)).text_color(theme::body()).child(detail))),
+                .gap(px(theme::SPACE_2))
+                .child(
+                    div()
+                        .text_size(px(theme::TEXT_BASE))
+                        .line_height(px(theme::LINE_BASE))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(theme::text())
+                        .child(title.into()),
+                )
+                .when(!detail.is_empty(), |d| {
+                    d.child(div().text_size(px(theme::TEXT_BASE)).line_height(px(theme::LINE_BASE)).text_color(theme::body()).child(detail))
+                }),
         )
 }
 
@@ -14219,26 +14222,22 @@ struct Tip(SharedString, Option<&'static str>);
 
 /// How wide a tooltip can be.
 const TIP: f32 = 340.;
+/// A tooltip's padding and border on both sides: what its text has less than the card.
+const TIP_INSIDE: f32 = 2. * (theme::SPACE_12 + 1.);
 
 /// The raised card every tooltip is drawn on.
 fn tip_frame() -> Div {
     div()
         .max_w(px(TIP))
-        .px(px(10.))
-        .py(px(7.))
-        .rounded(px(8.))
+        .px(px(theme::SPACE_12))
+        .py(px(theme::SPACE_6))
+        .rounded(px(theme::RADIUS_8))
         .bg(theme::raised())
         .border_1()
-        .border_color(theme::white(0.14))
-        .shadow(vec![gpui::BoxShadow {
-            color: gpui::black().opacity(0.5),
-            offset: gpui::point(px(0.), px(6.)),
-            blur_radius: px(18.),
-            spread_radius: px(0.),
-            inset: false,
-        }])
+        .border_color(theme::border_float())
+        .shadow(theme::shadow_float())
         .font_family(SANS)
-        .text_size(px(12.5))
+        .text_size(px(theme::TEXT_BASE))
         .line_height(relative(1.45))
         .text_color(theme::text())
 }
@@ -14246,19 +14245,19 @@ fn tip_frame() -> Div {
 // GPUI puts the tooltip one point from the pointer and can flip it above the cursor.
 // Leave the hovered control visible on either side, including near window edges.
 fn pointer_gap(card: Div) -> Div {
-    div().py(px(16.)).child(card)
+    div().py(px(theme::SPACE_16)).child(card)
 }
 
 impl Render for Tip {
     fn render(&mut self, window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        let wide = wraps(window, &self.0, FontWeight::NORMAL, TIP - 22.);
+        let wide = wraps(window, &self.0, FontWeight::NORMAL, TIP - TIP_INSIDE);
         let frame = tip_frame().when(wide, |d| d.w(px(TIP)));
         #[cfg(all(test, feature = "shots", debug_assertions))]
         let frame = frame.debug_selector(|| format!("tip-{}", self.0));
         frame
             .child(self.0.clone())
             .when_some(self.1, |d, command| {
-                d.flex().flex_col().gap(px(2.)).child(div().font_family(MONO).text_size(px(11.5)).text_color(theme::muted()).child(command))
+                d.flex().flex_col().gap(px(theme::SPACE_2)).child(div().font_family(MONO).text_size(px(theme::TEXT_XS)).text_color(theme::muted()).child(command))
             })
             .map(pointer_gap)
     }
@@ -14286,7 +14285,7 @@ fn wraps(window: &mut Window, text: &SharedString, weight: FontWeight, room: f32
     }
     let font = gpui::Font { weight, ..gpui::font(SANS) };
     let run = gpui::TextRun { len: text.len(), font, color: theme::text(), background_color: None, underline: None, strikethrough: None };
-    window.text_system().shape_line(text.clone(), px(12.5), &[run], None).width > px(room)
+    window.text_system().shape_line(text.clone(), px(theme::TEXT_BASE), &[run], None).width > px(room)
 }
 
 /// Whether one of a commit card's plain lines wraps in a commit tooltip: the last line, where the
@@ -14298,7 +14297,7 @@ fn card_wraps(window: &mut Window, card: &CommitCard) -> bool {
 
 /// How wide a commit's tooltip can be, and the room for text inside its padding and border.
 const COMMIT_TIP: f32 = 380.;
-const COMMIT_TIP_ROOM: f32 = COMMIT_TIP - 22.;
+const COMMIT_TIP_ROOM: f32 = COMMIT_TIP - TIP_INSIDE;
 
 struct CommitTip(SharedString, CommitCard);
 
@@ -14424,11 +14423,11 @@ pub fn joined() -> Div {
         .min_w_0()
         .flex()
         .items_center()
-        .rounded(px(7.))
+        .rounded(px(theme::RADIUS_6))
         .border_1()
-        .border_color(theme::white(0.10))
+        .border_color(theme::border_control())
         .overflow_hidden()
-        .text_size(px(12.))
+        .text_size(px(theme::TEXT_SM))
 }
 
 /// A section of a `joined` pill. Every section after the first draws the rule
@@ -14437,12 +14436,12 @@ pub fn section(id: impl Into<ElementId>, first: bool, tint: Option<Hsla>) -> Sta
     div()
         .id(id)
         .h_full()
-        .px(px(7.))
+        .px(px(theme::SPACE_6))
         .flex()
         .items_center()
-        .gap(px(5.))
-        .when(!first, |d| d.border_l_1().border_color(theme::white(0.10)))
-        .when_some(tint, |d, c| d.bg(alpha(c, 0.11)))
+        .gap(px(theme::SPACE_4))
+        .when(!first, |d| d.border_l_1().border_color(theme::border_control()))
+        .when_some(tint, |d, c| d.bg(theme::tint_chip(c)))
 }
 
 // Keep each tab's icon in place as its status changes between a dot and a pulse.
@@ -14458,7 +14457,7 @@ fn tab_mark(busy: bool, color: Hsla, phase: f32) -> Div {
 /// A matte surface with a quiet ring, as the brand guide builds one.
 pub fn panel() -> Div {
     // Never shrinks: a page scrolls when its panels do not fit.
-    div().flex_shrink_0().bg(theme::surface()).border_1().border_color(theme::ring()).rounded(px(12.))
+    div().flex_shrink_0().bg(theme::surface()).border_1().border_color(theme::ring()).rounded(px(theme::RADIUS_12))
 }
 
 /// The one link style: a word in the accent color with an arrow, opening a page. Every panel
@@ -14468,40 +14467,40 @@ pub fn page_link(id: impl Into<ElementId>, label: impl Into<SharedString>, page:
         .flex()
         .flex_none()
         .items_center()
-        .gap(px(4.))
-        .text_size(px(12.5))
+        .gap(px(theme::SPACE_4))
+        .text_size(px(theme::TEXT_BASE))
         .font_weight(FontWeight::MEDIUM)
         .text_color(theme::cyan())
         .hover(|s| s.text_color(theme::text()))
         .on_click(cx.listener(move |this, _, _, cx| this.go(page, cx)))
         .child(label.into())
-        .child(icon("arrow", 13., theme::cyan()))
+        .child(icon("arrow", theme::ICON_SM, theme::cyan()))
 }
 
 pub fn panel_head(title: &str, right: impl IntoElement) -> Div {
     div()
-        .h(px(46.))
+        .h(px(theme::PANEL_HEAD))
         .flex_none()
-        .px(px(16.))
+        .px(px(theme::SPACE_16))
         .flex()
         .items_center()
         .justify_between()
-        .gap(px(12.))
-        .child(div().text_size(px(13.5)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(title.to_string()))
+        .gap(px(theme::SPACE_12))
+        .child(div().text_size(px(theme::TEXT_LG)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(title.to_string()))
         .child(right)
 }
 
 pub fn chip(text: impl Into<SharedString>, color: Hsla) -> Div {
     div()
-        .h(px(20.))
-        .px(px(7.))
+        .h(px(theme::HEIGHT_INLINE))
+        .px(px(theme::SPACE_6))
         .flex()
         .flex_none()
         .items_center()
-        .rounded(px(6.))
-        .bg(alpha(color, 0.12))
+        .rounded(px(theme::RADIUS_6))
+        .bg(theme::tint_chip(color))
         .text_color(color)
-        .text_size(px(11.5))
+        .text_size(px(theme::TEXT_XS))
         .font_weight(FontWeight::SEMIBOLD)
         .whitespace_nowrap()
         .child(text.into())
@@ -14509,15 +14508,15 @@ pub fn chip(text: impl Into<SharedString>, color: Hsla) -> Div {
 
 pub fn tag(text: impl Into<SharedString>) -> Div {
     div()
-        .h(px(20.))
-        .px(px(7.))
+        .h(px(theme::HEIGHT_INLINE))
+        .px(px(theme::SPACE_6))
         .flex()
         .flex_none()
         .items_center()
-        .rounded(px(6.))
-        .bg(theme::white(0.06))
+        .rounded(px(theme::RADIUS_6))
+        .bg(theme::fill_control())
         .text_color(theme::body())
-        .text_size(px(11.5))
+        .text_size(px(theme::TEXT_XS))
         .font_weight(FontWeight::MEDIUM)
         .whitespace_nowrap()
         .child(text.into())
@@ -14529,12 +14528,12 @@ pub fn status(text: impl Into<SharedString>, color: Hsla) -> Div {
         .flex()
         .flex_none()
         .items_center()
-        .gap(px(6.))
-        .text_size(px(12.))
+        .gap(px(theme::SPACE_6))
+        .text_size(px(theme::TEXT_SM))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(color)
         .whitespace_nowrap()
-        .child(div().size(px(6.)).rounded(px(3.)).bg(color))
+        .child(div().size(px(6.)).rounded_full().bg(color))
         .child(text.into())
 }
 
@@ -14593,10 +14592,10 @@ fn running_segment(width: f32, color: Hsla, focused: bool) -> Svg {
 pub fn meter(frac: f32, color: Hsla) -> Div {
     div()
         .h(px(4.))
-        .rounded(px(2.))
-        .bg(theme::white(0.09))
+        .rounded(px(theme::RADIUS_2))
+        .bg(theme::wash_control_hover())
         .overflow_hidden()
-        .child(div().h_full().rounded(px(2.)).bg(color).w(relative(frac.clamp(0.0, 1.0))))
+        .child(div().h_full().rounded(px(theme::RADIUS_2)).bg(color).w(relative(frac.clamp(0.0, 1.0))))
 }
 
 /// A project row picked up from the list. It is also what follows the pointer.
@@ -14670,7 +14669,7 @@ impl Render for DragProject {
 }
 
 pub fn mono(text: impl Into<SharedString>) -> Div {
-    div().font_family(MONO).text_size(px(12.)).child(text.into())
+    div().font_family(MONO).text_size(px(theme::TEXT_SM)).child(text.into())
 }
 
 /// Text whose digits keep one width.
@@ -14683,23 +14682,23 @@ pub fn keycap(glyph: &'static str, tone: Hsla) -> Div {
     div()
         .h(px(16.))
         .min_w(px(16.))
-        .px(px(4.))
+        .px(px(theme::SPACE_4))
         .flex()
         .flex_none()
         .items_center()
         .justify_center()
-        .rounded(px(4.))
+        .rounded(px(theme::RADIUS_4))
         .border_1()
-        .border_color(alpha(tone, 0.28))
+        .border_color(theme::tint_border(tone))
         .font_family(SANS)
-        .text_size(px(10.5))
+        .text_size(px(10.5)) // scale: fits the 16-point cap
         .font_weight(FontWeight::MEDIUM)
         .text_color(alpha(tone, 0.75))
         .child(glyph)
 }
 
 pub fn dot_sep() -> Div {
-    div().flex_none().text_color(theme::white(0.25)).child("·")
+    div().flex_none().text_color(theme::placeholder()).child("·")
 }
 
 /// The big figure on a tile.
@@ -14707,8 +14706,8 @@ pub fn figure(text: impl Into<SharedString>) -> Div {
     div()
         .font_family(DISPLAY)
         .font_features(tnum())
-        .text_size(px(30.))
-        .line_height(px(36.))
+        .text_size(px(theme::TEXT_FIGURE))
+        .line_height(px(theme::LINE_FIGURE))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(theme::text())
         .whitespace_nowrap()
@@ -14731,9 +14730,9 @@ pub fn more_mark(n: usize) -> Div {
         .flex_none()
         .items_center()
         .justify_center()
-        .rounded(px(7.))
-        .bg(theme::white(0.06))
-        .text_size(px(11.))
+        .rounded(px(theme::RADIUS_6))
+        .bg(theme::fill_control())
+        .text_size(px(theme::TEXT_XS))
         .font_features(tnum())
         .font_weight(FontWeight::MEDIUM)
         .text_color(theme::muted())
@@ -14745,22 +14744,22 @@ pub fn stat_tile(glyph: &str, label: &str, value: String, caption: String, chart
     panel()
         .flex_1()
         .min_w_0()
-        .p(px(16.))
+        .p(px(theme::SPACE_16))
         .flex()
         .flex_col()
-        .child(div().flex().items_center().gap(px(7.)).child(icon(glyph, 14., theme::muted())).child(
-            div().min_w_0().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).text_color(theme::muted()).clipped(label.to_string()),
+        .child(div().flex().items_center().gap(px(theme::SPACE_6)).child(icon(glyph, theme::ICON_SM, theme::muted())).child(
+            div().min_w_0().text_size(px(theme::TEXT_BASE)).font_weight(FontWeight::MEDIUM).text_color(theme::muted()).clipped(label.to_string()),
         ))
         .child(
             div()
-                .mt(px(6.))
+                .mt(px(theme::SPACE_6))
                 .flex()
                 .items_end()
-                .gap(px(12.))
+                .gap(px(theme::SPACE_12))
                 .child(figure(value).flex_none())
                 .child(div().flex_1().min_w_0().flex().justify_end().child(div().w_full().max_w(px(124.)).h(px(36.)).child(chart))),
         )
-        .when(!caption.is_empty(), |d| d.child(div().mt(px(6.)).text_size(px(12.5)).line_height(relative(1.4)).text_color(theme::muted()).child(caption)))
+        .when(!caption.is_empty(), |d| d.child(div().mt(px(theme::SPACE_6)).text_size(px(theme::TEXT_BASE)).line_height(relative(1.4)).text_color(theme::muted()).child(caption)))
 }
 
 /// Checkouts as (repository, folder, project), grouped by repository in the order first met, each
@@ -14804,7 +14803,7 @@ pub fn scramble(chars: usize, seed: usize) -> Div {
             GLYPHS[(h.finish() % GLYPHS.len() as u64) as usize] as char
         })
         .collect();
-    div().flex().flex_none().font_family(MONO).text_color(theme::white(0.22)).whitespace_nowrap().child(text)
+    div().flex().flex_none().font_family(MONO).text_color(theme::placeholder()).whitespace_nowrap().child(text)
 }
 
 pub fn account_name_ok(name: &str) -> bool {
@@ -14831,8 +14830,8 @@ impl Shell {
             .flex_col()
             .items_center()
             .justify_center()
-            .gap(px(12.))
-            .text_size(px(13.))
+            .gap(px(theme::SPACE_12))
+            .text_size(px(theme::TEXT_MD))
             .text_color(theme::muted())
             .child(self.spinner(28.))
             .child(label)
@@ -14853,32 +14852,32 @@ pub fn empty(title: &str, hint: &str) -> Div {
 pub fn empty_state(picture: &str, title: &str, hint: &str) -> Div {
     div()
         .w_full()
-        .py(px(32.))
-        .px(px(16.))
+        .py(px(theme::SPACE_32))
+        .px(px(theme::SPACE_16))
         .flex()
         .flex_col()
         .items_center()
-        .gap(px(5.))
+        .gap(px(theme::SPACE_4))
         .text_align(gpui::TextAlign::Center)
         .when(!picture.is_empty(), |d| {
             d.child(
                 div()
                     .size(px(38.))
-                    .mb(px(7.))
+                    .mb(px(theme::SPACE_8))
                     .flex()
                     .flex_none()
                     .items_center()
                     .justify_center()
-                    .rounded(px(10.))
-                    .bg(theme::white(0.05))
+                    .rounded(px(theme::RADIUS_10))
+                    .bg(theme::fill_control())
                     .border_1()
-                    .border_color(theme::white(0.07))
-                    .child(icon(picture, 17., theme::muted())),
+                    .border_color(theme::ring())
+                    .child(icon(picture, theme::ICON_LG, theme::muted())),
             )
         })
-        .child(div().text_size(px(13.5)).text_color(theme::text()).font_weight(FontWeight::MEDIUM).child(title.to_string()))
+        .child(div().text_size(px(theme::TEXT_LG)).text_color(theme::text()).font_weight(FontWeight::MEDIUM).child(title.to_string()))
         .when(!hint.is_empty(), |d| {
-            d.child(div().max_w(px(420.)).text_color(theme::muted()).text_size(px(12.5)).line_height(px(18.)).child(hint.to_string()))
+            d.child(div().max_w(px(420.)).text_color(theme::muted()).text_size(px(theme::TEXT_BASE)).line_height(px(theme::LINE_BASE)).child(hint.to_string()))
         })
 }
 
@@ -14920,9 +14919,9 @@ pub fn diff_squares(added: u64, removed: u64) -> Div {
     } else {
         ((added as f64 / total as f64) * 5.0).round().clamp(if added > 0 { 1.0 } else { 0.0 }, if removed > 0 { 4.0 } else { 5.0 }) as usize
     };
-    div().flex().flex_none().items_center().gap(px(2.)).children((0..5).map(move |i| {
-        div().size(px(7.)).rounded(px(2.)).bg(if total == 0 {
-            theme::white(0.12)
+    div().flex().flex_none().items_center().gap(px(theme::SPACE_2)).children((0..5).map(move |i| {
+        div().size(px(7.)).rounded(px(theme::RADIUS_2)).bg(if total == 0 {
+            theme::wash_pressed()
         } else if i < green {
             theme::success()
         } else {

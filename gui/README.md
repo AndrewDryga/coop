@@ -1040,7 +1040,7 @@ the Release menu.
 | `package.sh` | The release build: bundle, signature, disk image, notarization |
 | `src/views/` | One file per page |
 | `src/charts.rs` | Sparklines, the scrolling throughput chart and the boundary diagram |
-| `src/theme.rs` | Colors, fonts and icons, from `brand/DESIGN.md` |
+| `src/theme.rs` | Colors, fonts, icons and the size scales (text, spacing, radii, heights, icons), from `brand/DESIGN.md`; its test keeps literal sizes on the scales |
 
 The Inter fonts in `assets/fonts` are static cuts of `site/assets/fonts/InterVariable.woff2`.
 The lockup in the rail and the app icon come from `brand/assets`. The provider marks in
