@@ -28,19 +28,20 @@ fn welcome(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
         .flex_col()
         .items_center()
         .justify_center()
-        .gap(px(14.))
+        .gap(px(theme::SPACE_16))
         .px(px(40.))
         // A folder dropped anywhere on the page opens it.
         .on_drop(cx.listener(|this, dropped: &gpui::ExternalPaths, _, cx| this.add_projects(dropped.paths().to_vec(), cx)))
         .child(img("coop-lockup.svg").w(px(176.)).h(px(48.)))
         .child(
             div()
-                .mt(px(14.))
+                // With the column's gap, 28 points under the lockup.
+                .mt(px(theme::SPACE_12))
                 // Wide enough for the sentence on one line at the default window size.
                 .max_w(px(720.))
                 .text_align(gpui::TextAlign::Center)
                 .font_family(DISPLAY)
-                .text_size(px(26.))
+                .text_size(px(26.)) // scale: the welcome's one display line, kept on purpose
                 .line_height(px(34.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(theme::text())
@@ -50,21 +51,21 @@ fn welcome(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
             div()
                 .max_w(px(600.))
                 .text_align(gpui::TextAlign::Center)
-                .text_size(px(14.))
+                .text_size(px(theme::TEXT_LG))
                 .line_height(px(21.))
                 .text_color(theme::body())
                 .child("Open a project folder, or start a new one. You see every file Coop adds before it is written."),
         )
         .child(
             div()
-                .mt(px(12.))
+                .mt(px(theme::SPACE_12))
                 .flex()
                 .items_center()
-                .gap(px(10.))
+                .gap(px(theme::SPACE_8))
                 .child(
                     HERO.button("welcome-open", "Open a project", true)
-                        .gap(px(10.))
-                        .child(div().text_size(px(12.)).font_weight(FontWeight::MEDIUM).text_color(alpha(theme::on_accent(), 0.7)).child("⌘O"))
+                        .gap(px(theme::SPACE_8))
+                        .child(div().text_size(px(theme::TEXT_SM)).font_weight(FontWeight::MEDIUM).text_color(alpha(theme::on_accent(), 0.7)).child("⌘O"))
                         .on_click(cx.listener(|this, _, _, cx| this.choose_project(cx))),
                 )
                 .child(
@@ -83,13 +84,13 @@ fn welcome(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                         .on_click(cx.listener(|this, _, window, cx| this.enter_demo(window, cx))),
                 ),
         )
-        .child(div().text_size(px(12.5)).text_color(theme::muted()).child(match &shell.opening {
+        .child(div().text_size(px(theme::TEXT_BASE)).text_color(theme::muted()).child(match &shell.opening {
             Some(name) => format!("Reading {name}…"),
             None => "You can also drop a folder on this window.".to_string(),
         }))
         .children(
             (!w.notes.is_empty())
-                .then(|| div().mt(px(10.)).w_full().max_w(px(560.)).child(notice(Tone::Fail, "Coop could not start", w.notes.join(" ")))),
+                .then(|| div().mt(px(theme::SPACE_12)).w_full().max_w(px(560.)).child(notice(Tone::Fail, "Coop could not start", w.notes.join(" ")))),
         )
 }
 
@@ -106,14 +107,14 @@ enum Mark {
 
 fn mark(m: Mark) -> AnyElement {
     match m {
-        Mark::Done => icon("check-circle", 18., theme::success()).into_any_element(),
-        Mark::Todo => icon("ring", 18., theme::white(0.32)).into_any_element(),
-        Mark::Problem => icon("alert", 18., theme::warning()).into_any_element(),
-        Mark::Failed => icon("x-circle", 18., theme::danger()).into_any_element(),
+        Mark::Done => icon("check-circle", theme::ICON_LG, theme::success()).into_any_element(),
+        Mark::Todo => icon("ring", theme::ICON_LG, theme::white(0.32)).into_any_element(),
+        Mark::Problem => icon("alert", theme::ICON_LG, theme::warning()).into_any_element(),
+        Mark::Failed => icon("x-circle", theme::ICON_LG, theme::danger()).into_any_element(),
         // A ring that breathes: the app's clock draws it, as it draws every pulse.
         Mark::Busy => {
             let phase = if crate::charts::still() { 0.64 } else { ((now() * 2.4).sin() as f32 + 1.0) / 2.0 };
-            icon("ring", 18., alpha(theme::cyan(), 0.45 + 0.55 * phase)).into_any_element()
+            icon("ring", theme::ICON_LG, alpha(theme::cyan(), 0.45 + 0.55 * phase)).into_any_element()
         }
     }
 }
@@ -163,6 +164,13 @@ impl Part {
     }
 }
 
+/// A list line's side padding, the room its mark takes and the gap after it. A panel under a
+/// line starts its text at `TEXT_X`, under the line's sentence.
+const LINE_PAD: f32 = theme::SPACE_16;
+const MARK_W: f32 = 18.;
+const LINE_GAP: f32 = theme::SPACE_16;
+const TEXT_X: f32 = LINE_PAD + MARK_W + LINE_GAP;
+
 /// One line of the list: its title with the most urgent part's mark, then each part's sentence
 /// and buttons, one under the other. A part after the first is something more on the same line,
 /// such as the files that are not committed under Project files.
@@ -175,28 +183,28 @@ fn list_line(title: &'static str, parts: Vec<Part>) -> Div {
         out = out
             .child(
                 div()
-                    .when(first, |d| d.min_h(px(58.)).py(px(11.)))
-                    .when(!first, |d| d.pb(px(11.)))
-                    .px(px(18.))
+                    .when(first, |d| d.min_h(px(58.)).py(px(theme::SPACE_12)))
+                    .when(!first, |d| d.pb(px(theme::SPACE_12)))
+                    .px(px(LINE_PAD))
                     .flex()
                     .items_center()
-                    .gap(px(14.))
+                    .gap(px(LINE_GAP))
                     // A later part leaves the mark's place empty, so its sentence starts under the title.
-                    .child(div().flex_none().w(px(18.)).when(first, |d| d.child(mark(m))))
+                    .child(div().flex_none().w(px(MARK_W)).when(first, |d| d.child(mark(m))))
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
                             .flex()
                             .flex_col()
-                            .gap(px(1.))
+                            .gap(px(theme::SPACE_1))
                             .when(first, |d| {
-                                d.child(div().text_size(px(13.5)).font_weight(FontWeight::MEDIUM).text_color(theme::text()).child(title))
+                                d.child(div().text_size(px(theme::TEXT_LG)).font_weight(FontWeight::MEDIUM).text_color(theme::text()).child(title))
                             })
                             .when(!detail.is_empty(), |d| {
                                 d.child(
                                     div()
-                                        .text_size(px(12.5))
+                                        .text_size(px(theme::TEXT_BASE))
                                         .line_height(px(18.))
                                         .text_color(if matches!(p.mark, Mark::Problem | Mark::Failed) { theme::body() } else { theme::muted() })
                                         .child(detail),
@@ -204,7 +212,7 @@ fn list_line(title: &'static str, parts: Vec<Part>) -> Div {
                             })
                             .children(p.under),
                     )
-                    .child(div().flex_none().flex().items_center().gap(px(8.)).children(p.actions)),
+                    .child(div().flex_none().flex().items_center().gap(px(theme::SPACE_8)).children(p.actions)),
             )
             .children(p.below);
     }
@@ -216,12 +224,12 @@ fn list_line(title: &'static str, parts: Vec<Part>) -> Div {
 fn progress_bar(step: Option<(u32, u32)>) -> AnyElement {
     let done = step.map_or(0.03, |(n, of)| (n as f32 / of as f32).clamp(0.03, 1.0));
     div()
-        .mt(px(7.))
+        .mt(px(theme::SPACE_8))
         .h(px(4.))
         .w_full()
-        .rounded(px(2.))
+        .rounded(px(theme::RADIUS_2))
         .bg(theme::white(0.08))
-        .child(div().h_full().w(gpui::relative(done)).rounded(px(2.)).bg(theme::cyan()))
+        .child(div().h_full().w(gpui::relative(done)).rounded(px(theme::RADIUS_2)).bg(theme::cyan()))
         .into_any_element()
 }
 
@@ -249,7 +257,7 @@ fn stop_build(n: usize, image: bool, shell: &Shell, cx: &mut Context<Shell>) -> 
 }
 
 fn divider() -> Div {
-    div().h(px(1.)).mx(px(18.)).bg(theme::rule())
+    div().h(px(1.)).mx(px(LINE_PAD)).bg(theme::rule())
 }
 
 fn git_row(s: &Setup, cx: &mut Context<Shell>) -> Part {
@@ -605,7 +613,7 @@ fn instructions_preview(shell: &Shell, p: &crate::onboard::Proposal, cx: &mut Co
     let change = p.change();
     let body: AnyElement = match (&p.plan, &p.error, change) {
         (_, Some(why), _) => notice(Tone::Fail, "Coop could not show the change", why.clone()).into_any_element(),
-        (None, None, _) => div().text_size(px(12.5)).text_color(theme::muted()).child("Reading the change…").into_any_element(),
+        (None, None, _) => div().text_size(px(theme::TEXT_BASE)).text_color(theme::muted()).child("Reading the change…").into_any_element(),
         (Some(_), None, None) if p.incomplete() => notice(
             Tone::Warn,
             "The full change is too large to preview",
@@ -630,15 +638,15 @@ fn instructions_preview(shell: &Shell, p: &crate::onboard::Proposal, cx: &mut Co
         .tooltip(tip("Closes the preview. AGENTS.md stays out of the files to write."))
         .on_click(cx.listener(|this, _, _, cx| this.setup_close_instructions(cx)));
     div()
-        .px(px(18.))
-        .pb(px(14.))
-        .pl(px(50.))
+        .px(px(LINE_PAD))
+        .pb(px(theme::SPACE_12))
+        .pl(px(TEXT_X))
         .flex()
         .flex_col()
-        .gap(px(10.))
-        .child(div().text_size(px(12.5)).text_color(theme::muted()).child("AGENTS.md as Coop would change it"))
+        .gap(px(theme::SPACE_12))
+        .child(div().text_size(px(theme::TEXT_BASE)).text_color(theme::muted()).child("AGENTS.md as Coop would change it"))
         .child(body)
-        .child(div().flex().justify_end().gap(px(8.)).child(cancel).child(accept))
+        .child(div().flex().justify_end().gap(px(theme::SPACE_8)).child(cancel).child(accept))
 }
 
 /// Why a press that writes, commits or builds waits in a fork's folder: its setup is the checkout's.
@@ -780,15 +788,15 @@ fn fork_box_row(shell: &Shell, s: &Setup, w: &World, cx: &mut Context<Shell>) ->
         .on_click(cx.listener(|this, _, _, cx| this.setup_close_tool_versions(cx)));
     let says = ".tool-versions as the commit would hold it. Your other changes, staged or not, stay as they are.";
     let preview = div()
-        .px(px(18.))
-        .pb(px(14.))
-        .pl(px(50.))
+        .px(px(LINE_PAD))
+        .pb(px(theme::SPACE_12))
+        .pl(px(TEXT_X))
         .flex()
         .flex_col()
-        .gap(px(10.))
-        .child(div().text_size(px(12.5)).text_color(theme::muted()).child(says))
+        .gap(px(theme::SPACE_12))
+        .child(div().text_size(px(theme::TEXT_BASE)).text_color(theme::muted()).child(says))
         .child(diff_panel(shell, "setup-tool-versions-content", s.tool_versions_rows(), &s.tool_versions_scroll, cx))
-        .child(div().flex().justify_end().gap(px(8.)).when(!s.committing_tool_versions, |d| d.child(cancel)).child(commit));
+        .child(div().flex().justify_end().gap(px(theme::SPACE_8)).when(!s.committing_tool_versions, |d| d.child(cancel)).child(commit));
     Some(line.below(preview.into_any_element()))
 }
 
@@ -971,14 +979,14 @@ fn fix_part(shell: &Shell, s: &Setup, w: &World, fix: &ToolFix, check: Option<&s
             let image = format!("Then the project's sandbox is rebuilt{from} with {mode}, and the tools are checked in it.");
             let says = "These files change. Your other files stay as they are.";
             let panel = div()
-                .px(px(18.))
-                .pb(px(14.))
-                .pl(px(50.))
+                .px(px(LINE_PAD))
+                .pb(px(theme::SPACE_12))
+                .pl(px(TEXT_X))
                 .flex()
                 .flex_col()
-                .gap(px(10.))
+                .gap(px(theme::SPACE_12))
                 .children(fix.note.clone().map(|(title, why)| notice(Tone::Warn, title, why)))
-                .child(div().text_size(px(12.5)).text_color(theme::muted()).child(says))
+                .child(div().text_size(px(theme::TEXT_BASE)).text_color(theme::muted()).child(says))
                 .children(fix.plan.as_ref().map(|plan| {
                     // As tall as the longer of the list and the open file, up to the setup review's height.
                     let tall = (plan.files().count() as f32 * 28. + 12.).max(fix.rows.len() as f32 * 22.).clamp(120., 380.);
@@ -986,7 +994,7 @@ fn fix_part(shell: &Shell, s: &Setup, w: &World, fix: &ToolFix, check: Option<&s
                     let press = (Shell::setup_fix_show_file as fn(&mut Shell, &str, &mut Context<Shell>), Shell::setup_fix_toggle_group as fn(&mut Shell, setup::Purpose, &mut Context<Shell>));
                     change_viewer(shell, "setup-fix-content", plan, shown, press, cx).h(px(tall))
                 }))
-                .child(div().text_size(px(12.5)).text_color(theme::body()).child(image));
+                .child(div().text_size(px(theme::TEXT_BASE)).text_color(theme::body()).child(image));
             // A change waiting for the answer below the list, not a problem of its own.
             let detail = std::iter::once(format!("Add {names} to the sandbox.")).chain(lines).collect::<Vec<_>>().join("\n");
             part(Mark::Todo, detail, Vec::new()).below(panel.into_any_element())
@@ -1157,23 +1165,23 @@ fn review(shell: &Shell, s: &Setup, cx: &mut Context<Shell>) -> Option<Div> {
         div()
             .flex()
             .items_center()
-            .gap(px(10.))
-            .child(div().w(px(84.)).flex_none().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).text_color(theme::body()).child(label))
-            .child(div().flex().flex_wrap().gap(px(6.)).children(chips))
-            .child(div().flex_1().min_w_0().text_size(px(12.)).text_color(theme::muted()).child(hint))
+            .gap(px(theme::SPACE_12))
+            .child(div().w(px(84.)).flex_none().text_size(px(theme::TEXT_BASE)).font_weight(FontWeight::MEDIUM).text_color(theme::body()).child(label))
+            .child(div().flex().flex_wrap().gap(px(theme::SPACE_6)).children(chips))
+            .child(div().flex_1().min_w_0().text_size(px(theme::TEXT_SM)).text_color(theme::muted()).child(hint))
     };
     Some(
         div()
             .flex()
             .flex_col()
-            .gap(px(12.))
+            .gap(px(theme::SPACE_12))
             .children(instructions)
             .child(
                 panel()
                     .p(px(theme::PAD_CARD))
                     .flex()
                     .flex_col()
-                    .gap(px(10.))
+                    .gap(px(theme::SPACE_12))
                     // What setup adds, in plain words, before any choice or file.
                     .child(div().text_size(px(theme::TEXT_LG)).font_weight(FontWeight::MEDIUM).text_color(theme::text()).child(plan.summary()))
                     .child(choice(
@@ -1186,22 +1194,22 @@ fn review(shell: &Shell, s: &Setup, cx: &mut Context<Shell>) -> Option<Div> {
                         "Databases and helpers your agents can start. Leave off if the project has its own.",
                         services.map(|c| c.into_any_element()).collect(),
                     ))
-                    .child(div().text_size(px(12.5)).text_color(theme::body())
+                    .child(div().text_size(px(theme::TEXT_BASE)).text_color(theme::body())
                         .child("Coop saves the files it writes to the project's history. Files you already edited stay as they are."))
                     .when_some(s.build_offer(), |d, (_, pins)| {
-                        d.child(div().text_size(px(12.5)).text_color(theme::body())
+                        d.child(div().text_size(px(theme::TEXT_BASE)).text_color(theme::body())
                             .child("This also approves the generated Dockerfile and these .tool-versions for a build with ordinary network access."))
-                            .child(div().font_family(MONO).text_size(px(12.)).child(pins.trim_end().to_string()))
+                            .child(div().font_family(MONO).text_size(px(theme::TEXT_SM)).child(pins.trim_end().to_string()))
                     })
                     // What changes outside the files, as what it does; coop's words, with the paths
                     // and settings, are in the tooltip.
                     .children((!plan.effects.is_empty()).then(|| {
-                        div().pt(px(4.)).flex().flex_col().gap(px(3.)).children(plan.effects.iter().enumerate().map(|(i, e)| {
+                        div().pt(px(theme::SPACE_4)).flex().flex_col().gap(px(theme::SPACE_4)).children(plan.effects.iter().enumerate().map(|(i, e)| {
                             div()
                                 .id(("setup-effect", i))
                                 .flex()
-                                .gap(px(8.))
-                                .text_size(px(12.5))
+                                .gap(px(theme::SPACE_8))
+                                .text_size(px(theme::TEXT_BASE))
                                 .text_color(theme::body())
                                 .tooltip(tip(e.detail.clone()))
                                 .child(div().text_color(theme::muted()).child("+"))
@@ -1380,14 +1388,14 @@ fn line(r: &DiffRow) -> AnyElement {
         .flex()
         .items_center()
         .font_family(MONO)
-        .text_size(px(12.))
+        .text_size(px(theme::TEXT_SM))
         .whitespace_nowrap()
         .overflow_hidden();
     let number = |n: Option<u32>| {
         div()
             .w(px(44.))
             .flex_none()
-            .pr(px(8.))
+            .pr(px(theme::SPACE_8))
             .text_align(gpui::TextAlign::Right)
             .text_color(theme::faint())
             .child(n.map(|n| n.to_string()).unwrap_or_default())
@@ -1395,7 +1403,7 @@ fn line(r: &DiffRow) -> AnyElement {
     match r.kind {
         RowKind::File => base.into_any_element(),
         RowKind::Hunk => super::review::hunk_row(base.id(gpui::SharedString::from(r.text.clone())), &r.text, true).into_any_element(),
-        RowKind::Note => base.px(px(14.)).font_family(theme::SANS).text_color(theme::muted()).child(r.text.clone()).into_any_element(),
+        RowKind::Note => base.px(px(14.)).font_family(theme::SANS).text_color(theme::muted()).child(r.text.clone()).into_any_element(), // scale: on hunk_row's edge
         kind => {
             let (bg, sign) = match kind {
                 RowKind::Add => (alpha(theme::success(), 0.09), "+"),
@@ -1423,7 +1431,7 @@ fn footer(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
         return div()
             .flex()
             .justify_end()
-            .gap(px(10.))
+            .gap(px(theme::SPACE_8))
             .child(HERO.button("setup-close-fix", "Cancel", false).on_click(cx.listener(|this, _, _, cx| this.setup_close_fix(cx))))
             .child(
                 HERO.button("setup-confirm-fix", "Change the files and rebuild", true)
@@ -1535,7 +1543,7 @@ fn footer(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
     div()
         .flex()
         .items_center()
-        .gap(px(10.))
+        .gap(px(theme::SPACE_8))
         // Nothing is left to work out once the files are written.
         .when(!s.plan.as_ref().is_some_and(|p| p.done()), |d| d.child(
             {
@@ -1551,7 +1559,7 @@ fn footer(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
         // The page's title scrolls away under the files. What they are written to stays in view.
         .when(s.reviewing && matches!(step, Step::Write), |d| {
             let to = format!("To {}", s.name);
-            d.child(div().min_w_0().text_size(px(12.5)).text_color(theme::muted()).clipped(to))
+            d.child(div().min_w_0().text_size(px(theme::TEXT_BASE)).text_color(theme::muted()).clipped(to))
         })
         // Once the files are there the project works; preparing the sandbox can wait for the first task.
         .when(matches!(step, Step::Prepare) && !in_fork(s), |d| {
@@ -1581,12 +1589,12 @@ fn page(shell: &Shell, s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
         .max_w(px(PAGE_WIDTH))
         .flex()
         .flex_col()
-        .gap(px(16.))
+        .gap(px(theme::SPACE_16))
         .child(
             div()
                 .flex()
                 .items_center()
-                .gap(px(10.))
+                .gap(px(theme::SPACE_8))
                 .child(
                     icon_button(
                         "setup-back",
@@ -1608,7 +1616,7 @@ fn page(shell: &Shell, s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
                         .child(
                             div()
                                 .font_family(DISPLAY)
-                                .text_size(px(22.))
+                                .text_size(px(theme::TEXT_TITLE))
                                 .line_height(px(28.))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(theme::text())
@@ -1617,13 +1625,13 @@ fn page(shell: &Shell, s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
                         .child(
                             div()
                                 .font_family(MONO)
-                                .text_size(px(12.))
+                                .text_size(px(theme::TEXT_SM))
                                 .text_color(theme::muted())
                                 .clipped(shown),
                         ),
                 ),
         )
-        .when(!found.is_empty(), |d| d.child(div().text_size(px(13.5)).text_color(theme::body()).child(found)))
+        .when(!found.is_empty(), |d| d.child(div().text_size(px(theme::TEXT_LG)).text_color(theme::body()).child(found)))
         .child(
             panel()
                 .flex()
@@ -1648,15 +1656,15 @@ fn page(shell: &Shell, s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
         )
         .children(s.apply_error.clone().map(|(title, why)| notice(Tone::Fail, title, why)));
     // Its own child of the page, so the page can scroll to it.
-    let files = review(shell, s, cx).map(|r| div().w_full().max_w(px(PAGE_WIDTH)).pt(px(16.)).flex().flex_col().gap(px(16.)).child(r));
+    let files = review(shell, s, cx).map(|r| div().w_full().max_w(px(PAGE_WIDTH)).pt(px(theme::SPACE_16)).flex().flex_col().gap(px(theme::SPACE_16)).child(r));
     let scrolling = div()
         .id("setup-page")
         .size_full()
         .overflow_y_scroll()
         // Clear of the window's own buttons, which sit over the top left corner.
         .pt(px(56.))
-        .pb(px(20.))
-        .px(px(28.))
+        .pb(px(theme::SPACE_20))
+        .px(px(theme::SPACE_28))
         .flex()
         .flex_col()
         .items_center()
@@ -1667,8 +1675,8 @@ fn page(shell: &Shell, s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
     div().flex_1().min_h_0().flex().flex_col().child(div().flex_1().min_h_0().child(scrolling)).child(
         div()
             .flex_none()
-            .px(px(28.))
-            .py(px(14.))
+            .px(px(theme::SPACE_28))
+            .py(px(theme::SPACE_16))
             .border_t_1()
             .border_color(theme::rule())
             .flex()
@@ -1818,12 +1826,12 @@ fn new_project(shell: &Shell, form: &crate::onboard::NewProject, cx: &mut Contex
         .max_w(px(720.))
         .flex()
         .flex_col()
-        .gap(px(16.))
+        .gap(px(theme::SPACE_16))
         .child(
             div()
                 .flex()
                 .items_center()
-                .gap(px(10.))
+                .gap(px(theme::SPACE_8))
                 .child(
                     crate::controls::icon_button_if("new-project-back", "left", "Back. Nothing is made.", !busy, STOP_FIRST)
                         .on_click(cx.listener(move |this, _, _, cx| if !busy { this.new_project_close(cx) })),
@@ -1868,8 +1876,8 @@ fn new_project(shell: &Shell, form: &crate::onboard::NewProject, cx: &mut Contex
                 .min_h_0()
                 .overflow_y_scroll()
                 .pt(px(56.))
-                .pb(px(20.))
-                .px(px(28.))
+                .pb(px(theme::SPACE_20))
+                .px(px(theme::SPACE_28))
                 .flex()
                 .flex_col()
                 .items_center()
@@ -1879,8 +1887,8 @@ fn new_project(shell: &Shell, form: &crate::onboard::NewProject, cx: &mut Contex
         .child(
             div()
                 .flex_none()
-                .px(px(28.))
-                .py(px(14.))
+                .px(px(theme::SPACE_28))
+                .py(px(theme::SPACE_16))
                 .border_t_1()
                 .border_color(theme::rule())
                 .flex()
@@ -1892,7 +1900,7 @@ fn new_project(shell: &Shell, form: &crate::onboard::NewProject, cx: &mut Contex
                         .flex()
                         .items_center()
                         .justify_end()
-                        .gap(px(10.))
+                        .gap(px(theme::SPACE_8))
                         .child(if busy {
                             HERO.idle("new-project-cancel", "Cancel", STOP_FIRST).into_any_element()
                         } else {

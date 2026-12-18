@@ -480,7 +480,6 @@ mod tests {
     const NOT_YET: &[&str] = &[
         "diagnostics/view.rs",
         "views/activity.rs",
-        "views/setup.rs",
     ];
 
     /// The shared drawing functions of ui.rs, checked one by one while the rest of it waits.
