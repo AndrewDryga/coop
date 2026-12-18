@@ -1849,20 +1849,27 @@ pub fn services_panel(shell: &Shell, cx: &mut Context<Shell>) -> Option<Div> {
         .pb(px(theme::SPACE_20))
         .children(review.parts.iter().filter(|p| !p.rows.is_empty()).map(review_part))
         .children(also_starts(&session.start_uses()))
+        // The box waits for its network access: the app's words lead the body, and the access
+        // review Needs you opens sits right under them.
+        .when(access, |body| {
+            body.child(
+                div().mt(px(18.)).flex().flex_col().gap(px(theme::SPACE_12)).child(notice(Tone::Warn, crate::start::ACCESS_TITLE, crate::start::ACCESS_DETAIL)).child(
+                    div().flex().child(
+                        ButtonSize::LARGE.button("services-access", "Review access", true)
+                            .tooltip(tip("Opens the network access review for this checkout."))
+                            .on_click(cx.listener(|this, _, _, cx| this.review_start_access(cx))),
+                    ),
+                ),
+            )
+        })
         .scrolled(&shell.scroll("services-body"));
     let said = |text: String, color: gpui::Hsla| div().text_size(px(theme::TEXT_MD)).line_height(px(19.)).text_color(color).child(text);
     let buttons = || div().flex().items_center().gap(px(theme::SPACE_8)).child(div().flex_1());
     let foot =
         div().flex_none().min_h(px(60.)).px(px(theme::SPACE_20)).py(px(14.)).flex().flex_col().gap(px(theme::SPACE_12)).border_t_1().border_color(theme::rule());
     let foot = match (&review.question, review.done) {
-        // The box waits for its network access: the app's words, and the access review Needs you opens.
-        _ if access => foot.child(notice(Tone::Warn, crate::start::ACCESS_TITLE, crate::start::ACCESS_DETAIL)).child(
-            buttons().child(
-                ButtonSize::LARGE.button("services-access", "Review access", true)
-                    .tooltip(tip("Opens the network access review for this checkout."))
-                    .on_click(cx.listener(|this, _, _, cx| this.review_start_access(cx))),
-            ),
-        ),
+        // The access notice and its button lead the body, so there is no foot.
+        _ if access => div(),
         // Only a terminal can answer this review: coop's reason, and coop up in the console.
         (None, None) if let Some(why) = &review.needs_terminal => {
             let project = name.clone();

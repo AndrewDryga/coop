@@ -2393,26 +2393,46 @@ pub fn services_review_json(project: &str) -> serde_json::Value {
 
 /// What `coop up --serve --json` prints for a project's simulated dev server: the services' review
 /// without the volumes approved before, a `uses:` dependency started before its approval changed,
-/// and the dev server in an open project.
-pub fn serve_review_json(project: &str) -> serde_json::Value {
+/// and the dev server in the network mode the project's simulated policy approved.
+pub fn serve_review_json(w: &World, project: &str) -> serde_json::Value {
+    // Every simulated policy is filtered; a waiting request names the mode approved before it.
+    let egress = match w.project(project).and_then(|p| p.policy.as_ref()) {
+        Some(policy) => policy.pending.as_ref().map(|p| p.mode.as_str()).filter(|m| !m.is_empty()).unwrap_or("filtered"),
+        None => "open",
+    };
     let mut doc = services_review_json(project);
     doc["ask_volumes"] = false.into();
     doc["restart_uses"] = serde_json::json!(["auth"]);
-    doc["serve"] = serde_json::json!({"command": "npm run dev -- --host 0.0.0.0", "watch": false, "egress": "open", "services": true});
+    doc["serve"] = serde_json::json!({"command": "npm run dev -- --host 0.0.0.0", "watch": false, "egress": egress, "services": true});
     doc["digest"] = "4d0f6a2b8c1e3f5a7b9c0d2e4f6a8b1c3d5e7f9a0b2c4d6e8f1a3b5c7d9e0f2a".into();
     doc
 }
 
 /// The same dev server's review when two approved `uses:` dependencies are not running: the start
 /// starts them first, which `start_uses` names.
-pub fn serve_uses_review_json(project: &str) -> serde_json::Value {
-    let mut doc = serve_review_json(project);
+pub fn serve_uses_review_json(w: &World, project: &str) -> serde_json::Value {
+    let mut doc = serve_review_json(w, project);
     doc.as_object_mut().map(|d| d.remove("restart_uses"));
     doc["start_uses"] = serde_json::json!([
         {"name": "auth", "path": "/Users/riley/code/auth", "ports": [22683, 28087]},
         {"name": "billing", "path": "/Users/riley/code/payments/services/billing-service-checkout", "ports": [31544]}
     ]);
     doc
+}
+
+/// The start review names the network mode the project's simulated policy approved: ledger waits
+/// on filtered rules, so its review is filtered too, never open.
+#[test]
+fn a_dev_server_review_names_the_project_s_simulated_network_mode() {
+    let (mut w, _) = seed(&mut Rng(0x9E3779B97F4A7C15));
+    let egress = |w: &World, project: &str| serve_review_json(w, project)["serve"]["egress"].as_str().unwrap_or_default().to_string();
+    for p in &w.projects {
+        assert_eq!(egress(&w, &p.name), "filtered", "{}", p.name);
+    }
+    // A project with no policy, or one coop does not know, has an open network.
+    w.projects[1].policy = None;
+    assert_eq!(egress(&w, &w.projects[1].name.clone()), "open");
+    assert_eq!(egress(&w, "nowhere"), "open");
 }
 
 /// The end of a simulated container's log.

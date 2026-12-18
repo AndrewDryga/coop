@@ -4746,9 +4746,10 @@ impl Shell {
             self.start_page = self.page;
             return cx.notify();
         }
+        let serve_review = || demo::serve_review_json(&self.shared().world.lock().unwrap_or_else(|e| e.into_inner()), project);
         self.start_review = Some(match (self.mode, fork) {
-            (Mode::Demo, Some(fork)) => crate::start::Session::simulated_fork(project, fork, demo::serve_review_json(project), false),
-            (Mode::Demo, None) if serve.is_some() => crate::start::Session::simulated(project, demo::serve_review_json(project), serve),
+            (Mode::Demo, Some(fork)) => crate::start::Session::simulated_fork(project, fork, serve_review(), false),
+            (Mode::Demo, None) if serve.is_some() => crate::start::Session::simulated(project, serve_review(), serve),
             (Mode::Demo, None) => crate::start::Session::simulated(project, demo::services_review_json(project), None),
             (Mode::Live, Some(fork)) => crate::start::Session::for_fork(project, fork, dir, serve.unwrap_or(false)),
             (Mode::Live, None) => crate::start::Session::for_console(project, dir, serve),

@@ -2077,7 +2077,7 @@ fn main() {
                                 shell.set_scope(Some(project.to_string()), None, cx);
                                 shell.page = ui::Page::Boxes;
                                 shell.start_review = Some(if hook == "serve-uses" {
-                                    start::Session::simulated(project, demo::serve_uses_review_json(project), Some(false))
+                                    start::Session::simulated(project, demo::serve_uses_review_json(&shell.shared().world.lock().unwrap_or_else(|e| e.into_inner()), project), Some(false))
                                 } else {
                                     start::Session::simulated_reading(project, "Downloading postgres:18 for service postgres…", Some(false))
                                 });

@@ -1119,8 +1119,8 @@ does not name it back is not read, nor is one whose object or ref store links el
   **View log**. A project with no `serve.command` offers **Set up preview**, which files a task for
   its agent. With All projects chosen, Overview lists each project whose preview runs, with **Open**.
   While the checkout's network access waits for approval (the request Needs you offers to review),
-  Start preview reads no start review: its panel says the access must be approved first, and
-  **Review access** opens that access review, the fork's own for a fork. Start again after approving.
+  Start preview reads no start review: its panel opens with a notice that the access must be approved
+  first and **Review access** under it, which opens that access review, the fork's own for a fork. Start again after approving.
   A start the console ran that ends refused while the access waits opens the same panel.
 - **Review** offers the same control in a fork's header, left of **Merge**: the review reads
   `coop up --serve` in the fork's folder and asks its own questions, and the console tab is named
@@ -1378,7 +1378,7 @@ so the next `hover=`, `click=`, `wheel=` or `key=` step brings up **While you we
 low-disk warning shows.
 `serve-uses=<project>` opens a dev server's review that also starts two `uses:` dependencies, and
 `serve-downloading=<project>` one still being read while coop downloads a service image.
-`preview=<project>[:<fork>]` presses Start preview on the page shown, its review beside it (`preview=ledger` and `preview=orbit-web:calendar` wait for network access, so they show Review access);
+`preview=<project>[:<fork>]` presses Start preview on the page shown, its review beside it (`preview=ledger` and `preview=orbit-web:calendar` wait for network access, so they show the access notice and Review access at the top of the panel; a review names the network mode the project's simulated policy approved);
 `preview-starting=…` stages an approved start before its box serves, `preview-running=…` gives the
 preview's box two addresses, and `preview-failed=…` a start that failed. The simulated atlas-api has a dev server.
 `merge` asks the Review page's merge, before its second press. `agent=preview` has the agent offer a
