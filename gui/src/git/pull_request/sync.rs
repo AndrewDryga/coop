@@ -25,6 +25,7 @@ struct Link {
 pub struct Incoming {
     link: Link,
     remote: String,
+    pub title: String,
     pub state: PrState,
     pub count: u64,
     pub diverged: bool,
@@ -102,7 +103,8 @@ impl Link {
         if state == PrState::Merged && source.head != self.synced {
             return Ok(None);
         }
-        let mut incoming = Incoming { link: self.clone(), remote: remote.to_owned(), count: 0, diverged: false, state };
+        let title = pr["title"].as_str().unwrap_or_default().trim().to_owned();
+        let mut incoming = Incoming { link: self.clone(), remote: remote.to_owned(), title, count: 0, diverged: false, state };
         // A manual fast-forward, or a crash just after moving the ref,
         // can leave the local receipt one pull behind.
         if remote == source.head && remote != self.synced {
@@ -124,7 +126,9 @@ impl Link {
                 incoming.diverged = true;
             }
         } else if remote != self.synced {
-            if source.head != self.synced {
+            // Closed PRs may have lost their branches. A different tip
+            // can't be reopened from this fork, even if it was once ahead.
+            if state != PrState::Open || source.head != self.synced {
                 incoming.diverged = true;
             } else {
                 let range = api(&format!("compare/{}...{remote}?per_page=1", self.synced))?;
@@ -171,7 +175,8 @@ impl Incoming {
             base: draft.source.base.clone(),
             synced: draft.source.head.clone(),
         };
-        Self { link, remote: draft.source.head.clone(), count: 0, diverged: false, state: PrState::Open }
+        let title = draft.existing.as_ref().map_or(&draft.title, |pr| &pr.title).clone();
+        Self { link, title, remote: draft.source.head.clone(), count: 0, diverged: false, state: PrState::Open }
     }
 
     pub fn local_changes(&self, source: &Source) -> bool {
@@ -182,12 +187,40 @@ impl Incoming {
         format!("https://github.com/{}/pull/{}", self.link.repo, self.link.number)
     }
 
+    pub fn repository(&self) -> &str {
+        &self.link.repo
+    }
+
+    pub fn remote_head(&self) -> &str {
+        &self.remote
+    }
+
+    pub fn base(&self) -> &str {
+        &self.link.base
+    }
+
+    pub fn branch(&self) -> &str {
+        &self.link.branch
+    }
+
     pub fn number(&self) -> u64 {
         self.link.number
     }
 
+    // Renaming a PR changes its display, not the update being approved.
+    pub fn same_update(&self, other: &Self) -> bool {
+        self.link == other.link
+            && self.remote == other.remote
+            && self.state == other.state
+            && self.count == other.count
+            && self.diverged == other.diverged
+    }
+
     pub fn pull(&self, source: &Source) -> Result<()> {
-        ensure!(self.count > 0 && check_incoming(source)?.as_ref() == Some(self), "The pull request changed. Check the new commit count.");
+        ensure!(
+            self.count > 0 && check_incoming(source)?.is_some_and(|fresh| self.same_update(&fresh)),
+            "The pull request changed. Check the new commit count."
+        );
         checkout::ensure_idle(&source.workspace)?;
         let _lock = checkout::ForkWrite::lock(&source.dir, &source.fork, &source.workspace, source.isolated, "pull")?;
         self.advance(source, &format!("https://github.com/{}.git", self.link.repo))
@@ -361,6 +394,25 @@ mod tests {
         let update = link.check(&source, &gh).unwrap().unwrap();
         assert_eq!(update.count, 2);
         assert!(!update.diverged);
+        // The same visible fork can close, reopen, or merge between reads.
+        // GitHub may no longer be able to compare a deleted source branch.
+        pr["state"] = "closed".into();
+        pr["merged"] = false.into();
+        pr["merged_at"] = Value::Null;
+        respond(&pr, &Value::Null);
+        let closed = link.check(&source, &gh).unwrap().unwrap();
+        assert_eq!((closed.state, closed.count), (PrState::Closed, 0));
+        assert!(closed.diverged);
+        pr["merged"] = true.into();
+        pr["merged_at"] = "2026-12-17T12:00:00Z".into();
+        respond(&pr, &Value::Null);
+        let done = link.check(&source, &gh).unwrap().unwrap();
+        assert_eq!((done.number(), done.state, done.count), (42, PrState::Merged, 0));
+        pr["state"] = "open".into();
+        pr["merged"] = false.into();
+        pr["merged_at"] = Value::Null;
+        respond(&pr, &comparison);
+        assert!(link.check(&source, &gh).unwrap().as_ref() == Some(&update));
         comparison["behind_by"] = 1.into();
         respond(&pr, &comparison);
         assert!(link.check(&source, &gh).unwrap().unwrap().diverged);
@@ -375,7 +427,10 @@ mod tests {
         assert!(update.advance(&source, url).is_err());
         fs::remove_file(fork.join("mine")).unwrap();
         let mut wrong = update.clone();
+        wrong.title = "Rename this PR".into();
+        assert!(update.same_update(&wrong) && update != wrong);
         wrong.count = 1;
+        assert!(!update.same_update(&wrong));
         assert!(wrong.advance(&source, url).is_err());
         wrong.remote = old.clone();
         assert!(wrong.advance(&source, url).is_err());
@@ -393,13 +448,16 @@ mod tests {
         assert_eq!(saved.synced, new);
         assert_eq!(saved.branch, link.branch);
         source.head = new.clone();
+        pr["title"] = "Improve sign-in".into();
         pr["head"]["ref"] = saved.branch.clone().into();
         pr["merged"] = false.into();
         pr["merged_at"] = Value::Null;
         respond(&pr, &comparison);
         let pulled = saved.check(&source, &gh).unwrap().unwrap();
         assert_eq!(pulled.state, PrState::Closed);
+        assert!(!pulled.diverged);
         assert_eq!(pulled.number(), 42);
+        assert_eq!(pulled.title, "Improve sign-in");
         link.save(&source).unwrap();
         pr["state"] = "open".into();
         pr["head"]["ref"] = link.branch.clone().into();
@@ -411,8 +469,14 @@ mod tests {
         s.ok(&other, &["switch", "topic"]);
         s.ok(&other, &["merge", "--no-ff", "-m", "merge", "side"]);
         s.ok(&other, &["push", url, &push]);
-        let merged =
-            Incoming { link: saved, remote: s.ok(&other, &["rev-parse", "HEAD"]), count: 2, diverged: false, state: PrState::Open };
+        let merged = Incoming {
+            link: saved,
+            title: String::new(),
+            remote: s.ok(&other, &["rev-parse", "HEAD"]),
+            count: 2,
+            diverged: false,
+            state: PrState::Open,
+        };
         assert!(merged.advance(&source, url).unwrap_err().to_string().contains("merge commit"));
         assert_eq!(s.ok(&fork, &["rev-parse", "HEAD"]), new);
         fs::remove_file(path).unwrap();

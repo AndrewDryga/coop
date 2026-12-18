@@ -1029,6 +1029,7 @@ pub struct Shell {
     pub pull_request: Option<views::pull_request::Form>,
     pub publishing_pr: bool,
     pub pr_watch: Option<views::pull_request::Watch>,
+    pub actions: views::review::actions::Actions,
     pub pulling_pr: Option<crate::git::pull_request::Source>,
     /// The merge button was pressed and waits for its second press.
     pub confirm_merge: bool,
@@ -1201,6 +1202,7 @@ impl Shell {
                         let visible = this.focused && !this.dock_full && !this.diagnostics_open && this.setup.is_none();
                         this.tick_checkout_return(visible, cx);
                         this.refresh_review(cx);
+                        this.refresh_linked_pr(Duration::from_secs(30), cx);
                         this.refresh_open_docs(cx);
                         this.sync_updates(cx);
                     }
@@ -1651,6 +1653,7 @@ impl Shell {
             pull_request: None,
             publishing_pr: false,
             pr_watch: None,
+            actions: Default::default(),
             pulling_pr: None,
             confirm_merge: false,
             confirm_push: None,

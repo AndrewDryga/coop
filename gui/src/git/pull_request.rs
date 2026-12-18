@@ -1,5 +1,6 @@
 //! A fork is a local checkout, not a GitHub repository. Publish the exact
 //! reviewed commits to the project's origin only after a person sees the PR.
+pub mod actions;
 mod evidence;
 mod publish;
 mod sync;
@@ -171,7 +172,7 @@ fn parent(view: &OpView, base: &str) -> Result<String> {
 }
 
 // Plain text only. Checklist items are agent-authored and must not be able
-// to close a details block, embed tracking images or mention GitHub users.
+// to inject markup, embed tracking images or mention GitHub users.
 fn plain(text: &str) -> String {
     let mut out = String::new();
     for c in text.split_whitespace().collect::<Vec<_>>().join(" ").chars() {
@@ -392,13 +393,12 @@ fn description(draft: &Draft, images: bool) -> String {
         let title = plain(&task.title);
         let commits = draft.commits_for(task);
         let views = &draft.gallery.tasks[i];
-        if task.completed.is_empty() && commits.is_empty() && (!images || views.is_empty()) {
-            out.push_str(&format!("**{title}**\n\n"));
-            continue;
-        }
-        out.push_str(&format!("<details>\n<summary><strong>{title}</strong></summary>\n\n"));
+        out.push_str(&format!("### {title}\n\n"));
         for step in &task.completed {
             out.push_str(&format!("- [x] {}\n", plain(step)));
+        }
+        if !task.completed.is_empty() {
+            out.push('\n');
         }
         if images {
             for group in views {
@@ -410,13 +410,12 @@ fn description(draft: &Draft, images: bool) -> String {
                     format!("![{}]({path})", pic.label)
                 };
                 if !group.view.is_empty() {
-                    out.push_str(&format!("\n#### {}\n\n", plain(&group.caption())));
+                    out.push_str(&format!("#### {}\n\n", plain(&group.caption())));
                 }
                 if let Some(pair) = group.comparison() {
                     out.push_str(&format!("{}\n\n", image(pair)));
-                    out.push_str("<details>\n<summary>Original screenshots</summary>\n\n");
                     out.push_str(&format!(
-                        "| Before | After |\n| --- | --- |\n| {} | {} |\n\n</details>\n\n",
+                        "| Before | After |\n| --- | --- |\n| {} | {} |\n\n",
                         image(&group.pictures[0]),
                         image(&group.pictures[1])
                     ));
@@ -428,13 +427,11 @@ fn description(draft: &Draft, images: bool) -> String {
             }
         }
         if !commits.is_empty() {
-            out.push('\n');
             out.push_str(if commits.len() == 1 { "Commit " } else { "Commits " });
             let links = commits.iter().map(|sha| format!("[{}](https://github.com/{}/commit/{sha})", &sha[..8], draft.repository));
             out.push_str(&links.collect::<Vec<_>>().join(" · "));
-            out.push('\n');
+            out.push_str("\n\n");
         }
-        out.push_str("\n</details>\n\n");
     }
     let extra = draft.other_commits().map(|s| format!("- {}", plain(s))).collect::<Vec<_>>();
     if !extra.is_empty() {

@@ -346,6 +346,34 @@ impl Draft {
         Ok(published)
     }
 
+    // An empty lease allows creation only. If the response is lost, read
+    // back the branch and its base before deciding whether to retry.
+    fn push_head(&self, url: &str, head: &str, old: Option<&str>, target: &str) -> Result<()> {
+        let push = self.git(&[
+            "push",
+            "--no-follow-tags",
+            &format!("--force-with-lease={head}:{}", old.unwrap_or_default()),
+            url,
+            &format!("{target}:{head}"),
+        ]);
+        let message = if old.is_none() {
+            "Could not restore the PR branch. Check your permission to create branches on GitHub."
+        } else {
+            "The pull request is open. GitHub did not confirm the push."
+        };
+        let result = run(push, message);
+        let pushed = self.remote_refs(url, std::iter::once(head))?;
+        match pushed.get(head).map(String::as_str) {
+            Some(actual) if actual == target => Ok(()),
+            actual => {
+                if actual == old {
+                    result?;
+                }
+                bail!(PreviewIssue::Changed("The GitHub branch changed."))
+            }
+        }
+    }
+
     pub(super) fn reopen(&self, number: u64, url: &str) -> Result<Published> {
         let head = format!("refs/heads/{}", self.branch);
         let previous = self.previous.as_deref();
@@ -359,46 +387,52 @@ impl Draft {
             self.git_text(&["merge-base", "--is-ancestor", old, &self.source.head])?;
         }
         // Closed PRs can retain the old SHA after a deletion or force push.
-        let tips = self.remote_refs(url, std::iter::once(&head))?;
-        let remote = tips.get(&head).ok_or(PreviewIssue::Unavailable("Restore the deleted branch on GitHub first."))?;
-        ensure!(pr["head"]["sha"] == *remote, PreviewIssue::Unavailable("The GitHub branch now points to a different commit."));
+        let tips = self.remote_refs(url, std::iter::once(head.as_str()))?;
+        let remote = previous.unwrap_or(&self.source.head);
+        ensure!(pr["head"]["sha"] == remote, PreviewIssue::Changed("The pull request's commit changed."));
+        if let Some(tip) = tips.get(&head) {
+            ensure!(tip == remote, PreviewIssue::Unavailable("The GitHub branch now points to a different commit."));
+        } else {
+            ensure!(
+                current.state == PrState::Closed
+                    && self.existing.as_ref().is_some_and(|p| p.number == number && p.state == PrState::Closed),
+                PreviewIssue::Unavailable("The pull request branch is missing.")
+            );
+            // Only restore what was already published. New commits wait
+            // until GitHub confirms this same PR has reopened.
+            self.push_head(url, &head, None, remote)?;
+            let (restored, detail) = self.pull(number)?;
+            ensure!(
+                restored.state == PrState::Closed && detail["head"]["sha"] == remote,
+                PreviewIssue::Changed("The pull request changed.")
+            );
+        }
         if current.state == PrState::Closed {
             ensure!(
                 self.existing.as_ref().is_none_or(|p| p.state == PrState::Closed),
                 PreviewIssue::Changed("The pull request was closed.")
             );
             let cmd = self.github(&["pr", "reopen", &number.to_string(), "--repo", &self.repository]);
-            // Verify even after a timeout. Never push to a still-closed PR.
+            // Verify even after a timeout before publishing newer commits.
             let _ = output_within(cmd, Duration::from_secs(120));
             let (updated, detail) = self.pull(number)?;
             ensure!(updated.state != PrState::Merged, PreviewIssue::Existing(updated));
-            ensure!(updated.state == PrState::Open, "PR #{number} is still closed. Check your permission to reopen it on GitHub.");
+            if updated.state != PrState::Open {
+                let restored = if tips.contains_key(&head) { "" } else { "Branch restored. No new commits were pushed. " };
+                bail!("{restored}PR #{number} is still closed. Check your permission to reopen it on GitHub.");
+            }
             pr = detail;
         }
-        if let Some(old) = previous
-            && remote == old
-        {
+        if let Some(old) = previous {
             self.push_lfs(url)?;
             self.check_link(number, old)?;
             let (latest, detail) = self.pull(number)?;
             ensure!(latest.state == PrState::Open && detail["head"]["sha"] == old, PreviewIssue::Changed("The pull request changed."));
             ensure!(
-                self.remote_refs(url, std::iter::once(&head))?.get(&head) == Some(remote),
+                self.remote_refs(url, std::iter::once(head.as_str()))?.get(&head).is_some_and(|tip| tip == old),
                 PreviewIssue::Changed("The GitHub branch changed.")
             );
-            let push = self.git(&[
-                "push",
-                "--no-follow-tags",
-                &format!("--force-with-lease={head}:{old}"),
-                url,
-                &format!("{}:{head}", self.source.head),
-            ]);
-            let result = run(push, "The pull request is open. GitHub did not confirm the push.");
-            let pushed = self.remote_refs(url, std::iter::once(&head))?;
-            if pushed.get(&head) != Some(&self.source.head) {
-                result?;
-                bail!(PreviewIssue::Changed("The GitHub branch changed."));
-            }
+            self.push_head(url, &head, Some(old), &self.source.head)?;
             // GitHub may report the previous SHA briefly after Git confirms
             // the update. Poll only that exact PR, never repeat the write.
             for delay in [0, 300, 900, 1800] {
@@ -497,7 +531,7 @@ impl Draft {
         self.confirm_open(&created, url, attach)
     }
 
-    fn remote_refs<'a>(&self, url: &str, refs: impl Iterator<Item = &'a String>) -> Result<BTreeMap<String, String>> {
+    fn remote_refs<'a>(&self, url: &str, refs: impl Iterator<Item = &'a str>) -> Result<BTreeMap<String, String>> {
         let base = format!("refs/heads/{}", self.source.base);
         let mut check = self.git(&["ls-remote", "--refs", url, &base]);
         check.args(refs);
@@ -527,7 +561,7 @@ impl Draft {
         if images && let (Some(branch), Some(sha)) = (self.image_branch(), self.evidence.as_ref()) {
             refs.push((format!("refs/heads/{branch}"), sha));
         }
-        let read_refs = || self.remote_refs(url, refs.iter().map(|(name, _)| name));
+        let read_refs = || self.remote_refs(url, refs.iter().map(|(name, _)| name.as_str()));
         let existing = read_refs()?;
         let mut push = self.git(&["push", "--atomic", "--no-follow-tags"]);
         let mut specs = Vec::new();

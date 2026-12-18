@@ -686,7 +686,15 @@ fn main() {
         let setup_test = args.setup_test.clone();
         let (comments, compose, comment_test, push_test) = (args.comments.clone(), args.compose, args.comment_test.clone(), args.push_test);
         let checks_available = mode == Mode::Live && options.show && !notify_test;
-        let window = cx.open_window(options, move |_, cx| cx.new(|cx| Shell::new(live, demo, mode, page, cx)));
+        let window = cx.open_window(options, move |window, cx| cx.new(|cx| {
+            cx.observe_window_activation(window, |shell: &mut Shell, window, cx| {
+                if window.is_window_active() {
+                    shell.refresh_linked_pr(Duration::from_secs(5), cx);
+                }
+            })
+            .detach();
+            Shell::new(live, demo, mode, page, cx)
+        }));
         cx.on_window_closed(|cx, _| cx.quit()).detach();
         menus_and_keys(cx, checks_available);
         // The name macOS shows on a notification from this app.

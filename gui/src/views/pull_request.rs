@@ -1,6 +1,6 @@
 //! The final click is the only action that can send a branch or pictures.
 use std::sync::{Arc, atomic::Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::{Context, Div, Entity, FontWeight, div, prelude::*, px};
 
@@ -31,7 +31,14 @@ pub struct Watch {
     source: Source,
     incoming: Option<Incoming>,
     pub(super) failed: bool,
-    _task: gpui::Task<()>,
+    checked: Option<Instant>,
+    task: Option<gpui::Task<()>>,
+}
+
+impl Watch {
+    pub(super) fn current(&self) -> Option<&Incoming> {
+        self.incoming.as_ref()
+    }
 }
 
 impl Shell {
@@ -42,13 +49,19 @@ impl Shell {
         let Landing::Fork { project, name } = self.landing.as_ref()? else { return None };
         let p = w.project(project)?;
         let f = p.forks.iter().find(|f| f.name == *name)?;
-        let review = self.review.as_deref()?;
+        let Some(review) = self.review.as_deref() else {
+            // A local refresh temporarily clears the review. Keep the last
+            // result for this checkout until the new head is known.
+            let last = &self.pr_watch.as_ref()?.source;
+            return (last.project == *project && last.fork == *name && last.dir == p.path && last.workspace == f.path)
+                .then(|| last.clone());
+        };
         let target = source(p, f, Some(review));
         (review.failed.is_empty() && target.head.len() == 40).then_some(target)
     }
 
-    // Only the visible fork can poll. For a fork without a saved PR the
-    // worker finishes after one local file check, without invoking gh.
+    // Only watch the visible fork. Until a PR is saved, a check just
+    // looks for the local record without invoking GitHub CLI.
     pub fn sync_pr_watch(&mut self, w: &World, cx: &mut Context<Self>) {
         let Some(source) = self.selected_pr(w) else {
             self.pr_watch = None;
@@ -60,44 +73,60 @@ impl Shell {
         self.watch_pr(source, None, cx);
     }
 
+    // A check in progress has no completion time. Timer, focus and retry
+    // all use the same path, so none can queue a second concurrent probe.
+    pub(crate) fn refresh_linked_pr(&mut self, minimum_age: Duration, cx: &mut Context<Self>) {
+        if let Some(watch) = &self.pr_watch
+            && watch.checked.is_some_and(|at| at.elapsed() >= minimum_age)
+            && !self.publishing_pr
+            && self.pulling_pr.is_none()
+            && self.review.is_some()
+        {
+            self.watch_pr(watch.source.clone(), watch.incoming.clone(), cx);
+        }
+    }
+
     fn watch_pr(&mut self, source: Source, incoming: Option<Incoming>, cx: &mut Context<Self>) {
         let target = source.clone();
         let task = cx.spawn(async move |this, cx| {
-            loop {
-                let current = target.clone();
-                let result = cx.background_executor().spawn(async move { check_incoming(&current) }).await;
-                let stop = matches!(result, Ok(None));
+            let current = target.clone();
+            let result = cx.background_executor().spawn(async move { check_incoming(&current) }).await;
+            let _ = this.update(cx, |shell, cx| {
+                let Some(watch) = shell.pr_watch.as_mut().filter(|w| w.source == target) else { return };
+                watch.checked = Some(Instant::now());
                 let failed = result.is_err();
                 let incoming = result.ok().flatten();
-                if this
-                    .update(cx, |shell, cx| {
-                        if let Some(watch) = &mut shell.pr_watch
-                            && watch.source == target
-                            && (watch.failed != failed || (!failed && watch.incoming != incoming))
-                        {
-                            watch.failed = failed;
-                            // A transient failure mustn't turn a known Pull back into Merge.
-                            if !failed {
-                                watch.incoming = incoming;
-                            }
-                            if watch.incoming.as_ref().is_some_and(|pr| pr.count > 0 || pr.diverged) {
-                                shell.confirm_merge = false;
-                            }
-                            cx.notify();
-                        }
-                    })
-                    .is_err()
-                    || stop
-                {
+                if watch.failed == failed && (failed || watch.incoming == incoming) {
                     return;
                 }
-                cx.background_executor().timer(Duration::from_secs(60)).await;
-            }
+                watch.failed = failed;
+                // A transient failure mustn't turn a known Pull back into Merge.
+                if !failed {
+                    watch.incoming = incoming;
+                }
+                if watch.incoming.as_ref().is_some_and(|pr| pr.count > 0 || pr.diverged || pr.state == PrState::Merged) {
+                    shell.confirm_merge = false;
+                }
+                cx.notify();
+            });
         });
-        self.pr_watch = Some(Watch { source, incoming, failed: false, _task: task });
+        let failed = self.pr_watch.as_ref().is_some_and(|w| w.source == source && w.failed);
+        self.pr_watch = Some(Watch { source, incoming, failed, checked: None, task: Some(task) });
     }
 
-    fn watched_pr(&self, source: &Source) -> Option<&Incoming> {
+    pub(super) fn displayed_pr(&self, source: &Source) -> Option<&Incoming> {
+        let watch = self.pr_watch.as_ref()?;
+        // Keep the heading steady during the local checkout reread.
+        (watch.source == *source
+            || (self.review.is_none()
+                && watch.source.dir == source.dir
+                && watch.source.workspace == source.workspace
+                && watch.source.fork == source.fork))
+            .then(|| watch.current())
+            .flatten()
+    }
+
+    pub(super) fn watched_pr(&self, source: &Source) -> Option<&Incoming> {
         self.pr_watch.as_ref().filter(|w| w.source == *source)?.incoming.as_ref()
     }
 
@@ -105,20 +134,12 @@ impl Shell {
         self.watched_pr(source).filter(|pr| pr.state == PrState::Open)
     }
 
-    pub(super) fn pr_action(&self, source: &Source) -> &'static str {
-        match self.watched_pr(source).map(|pr| pr.state) {
-            Some(PrState::Merged) => "View merged pull request…",
-            Some(PrState::Closed) => "Reopen pull request…",
-            _ => "Create pull request…",
-        }
-    }
-
     pub(super) fn pull_pr(&mut self, source: Source, incoming: Incoming, cx: &mut Context<Self>) {
         if self.op_running()
             || self.pulling.contains(&source.project)
             || self.fork_agent_alive(&source.project, &source.fork)
             || self.fork_count() != Some(Ok(0))
-            || self.linked_pr(&source) != Some(&incoming)
+            || !self.linked_pr(&source).is_some_and(|pr| pr.same_update(&incoming))
         {
             return;
         }
@@ -131,7 +152,9 @@ impl Shell {
             let result = cx.background_executor().spawn(async move { incoming.pull(&target) }).await;
             let _ = this.update(cx, |shell, cx| {
                 shell.pulling_pr = None;
-                shell.pr_watch = None;
+                if shell.pr_watch.as_ref().is_some_and(|watch| watch.source == source) {
+                    shell.pr_watch = None;
+                }
                 shell.live.poke.store(true, Ordering::Relaxed);
                 if matches!(&shell.landing, Some(Landing::Fork { project, name }) if *project == source.project && *name == source.fork) {
                     shell.round = None;
@@ -344,6 +367,7 @@ impl Shell {
         self.publishing_pr = true;
         cx.spawn(async move |this, cx| {
             let copy = draft.clone();
+            let submitted_title = title.trim().to_owned();
             let result = cx.background_executor().spawn(async move { copy.publish(&title, &summary, images) }).await;
             let _ = this.update(cx, |this, cx| {
                 this.publishing_pr = false;
@@ -356,10 +380,16 @@ impl Shell {
                             this.close_pr_preview();
                         }
                         if let Some(watch) = this.pr_watch.as_mut().filter(|w| w.source == draft.source) {
-                            let linked = Incoming::published(&draft, pr.number);
+                            let mut linked = Incoming::published(&draft, pr.number);
+                            if draft.existing.is_none() {
+                                linked.title = submitted_title;
+                            }
                             if pr.tracking_failed {
                                 // There's no saved record to poll. Keep the verified
                                 // link usable while the person is still on this fork.
+                                watch.task = None;
+                                watch.checked = None;
+                                watch.failed = false;
                                 watch.incoming = Some(linked);
                             } else {
                                 this.watch_pr(draft.source.clone(), Some(linked), cx);
@@ -389,6 +419,7 @@ impl Shell {
                                     if draft.outgoing.is_empty() && this.pr_watch.as_ref().is_some_and(|w| w.source == draft.source) {
                                         let mut found = Incoming::published(&draft, pr.number);
                                         found.state = pr.state;
+                                        found.title = pr.title;
                                         this.watch_pr(draft.source.clone(), Some(found), cx);
                                     }
                                 }
@@ -408,6 +439,127 @@ impl Shell {
     }
 }
 
+impl PrState {
+    fn look(self) -> (&'static str, &'static str, gpui::Hsla) {
+        match self {
+            Self::Open => ("Open", "pull-request", theme::success()),
+            Self::Closed => ("Closed", "pull-request", theme::danger()),
+            Self::Merged => ("Merged", "merge", theme::cyan()),
+        }
+    }
+
+    fn glyph(self) -> gpui::Svg {
+        let (_, symbol, color) = self.look();
+        icon(symbol, 19., color)
+    }
+
+    pub(super) fn badge(self, number: Option<u64>) -> Div {
+        let (label, _, color) = self.look();
+        match number {
+            Some(n) => status(format!("PR #{n} {}", label.to_lowercase()), color),
+            None => status(label, color),
+        }
+    }
+}
+
+fn pr_number(number: u64, cx: &gpui::App) -> Div {
+    header_text(div(), DISPLAY, 17., FontWeight::MEDIUM, cx).flex_none().text_color(theme::muted()).child(format!("#{number}"))
+}
+
+pub(super) fn visit(url: String, primary: bool, cx: &Context<Shell>) -> gpui::Stateful<Div> {
+    button("visit-pr", "Open on GitHub", primary)
+        .gap(px(6.))
+        .child(icon("external", 13., if primary { theme::on_accent() } else { theme::muted() }))
+        .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)))
+}
+
+pub(super) fn publish_button(source: &Source, label: &'static str, cx: &Context<Shell>) -> gpui::Stateful<Div> {
+    let source = source.clone();
+    button("update-pr", label, true).on_click(cx.listener(move |this, _, _, cx| this.preview_pr(source.clone(), cx)))
+}
+
+fn branches(repo: Option<&str>, head: &str, base: &str, cx: &gpui::App) -> Div {
+    let head = match repo {
+        Some(repo) => super::review::project_branch(repo, head, cx),
+        None => super::review::branch_label(head, cx),
+    };
+    div().flex().items_center().min_w_0().gap(px(7.)).child(head.text_color(theme::body())).child(icon("arrow", 13., theme::muted())).child(
+        div().font_family(theme::MONO).text_size(px(12.)).flex_none().max_w(px(120.)).text_color(theme::text()).clipped(base.to_owned()),
+    )
+}
+
+pub(super) fn destination(shell: &Shell, pr: &Incoming, compact: bool, cx: &Context<Shell>) -> Div {
+    let url = pr.url();
+    let (label, symbol, color) = pr.state.look();
+    let title = if pr.title.is_empty() { "Pull request" } else { &pr.title };
+    let identity = action("linked-pr-number")
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(px(5.))
+        .text_color(color)
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_size(px(13.))
+        .hover(|s| s.underline())
+        .tooltip(tip(format!("{} #{} · {title}", pr.repository(), pr.number())))
+        .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)))
+        .child(icon(symbol, 15., color))
+        .child(format!("{label} #{}", pr.number()));
+    div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap(px(3.))
+        .child(
+            div().flex().items_center().gap(px(8.)).child(identity).child(
+                div()
+                    .min_w_0()
+                    .font_family(DISPLAY)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme::text())
+                    .text_size(px(15.))
+                    .clipped(title.to_owned()),
+            ),
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .child(branches(None, pr.branch(), pr.base(), cx))
+                .when_some(shell.actions.pr(pr), |d, summary| d.child(super::review::actions::badge("pr-actions", summary, compact, cx))),
+        )
+}
+
+fn preview_heading(shell: &Shell, draft: &Draft, existing: Option<&ExistingPr>, cx: &Context<Shell>) -> Div {
+    let mut title = div().flex_1().min_w_0().flex().items_end().gap(px(8.));
+    let mut actions = div().flex().items_center();
+    let mut details = div().flex().items_center().gap(px(10.)).min_w_0().text_color(theme::body());
+    let name = header_text(div(), DISPLAY, 18., FontWeight::SEMIBOLD, cx).min_w_0().text_color(theme::text());
+    let glyph = if let Some(pr) = existing {
+        title = title.child(name.clipped(pr.title.clone())).child(pr_number(pr.number, cx));
+        details = details.child(pr.state.badge(None));
+        if let Some(watched) = shell.displayed_pr(&draft.source).filter(|w| w.number() == pr.number)
+            && let Some(summary) = shell.actions.pr(watched)
+        {
+            details = details.child(super::review::actions::badge("preview-actions", summary, false, cx));
+        }
+        actions = actions.child(visit(format!("https://github.com/{}/pull/{}", draft.repository, pr.number), false, cx));
+        pr.state.glyph()
+    } else {
+        title = title.child(name.child("New pull request"));
+        icon("pull-request", 19., theme::body())
+    };
+    div()
+        .flex_none()
+        .flex()
+        .flex_col()
+        .gap(px(6.))
+        .child(super::review::review_heading(glyph, title, actions))
+        .child(details.child(branches(Some(&draft.repository), &draft.branch, &draft.source.base, cx)))
+}
+
 pub fn render(shell: &Shell, w: &World, form: &Form, source: &Source, held: Option<String>, cx: &mut Context<Shell>) -> Div {
     let close = |label, cx: &mut Context<Shell>| {
         button("close-pr", label, false).on_click(cx.listener(|this, _, _, cx| {
@@ -416,23 +568,6 @@ pub fn render(shell: &Shell, w: &World, form: &Form, source: &Source, held: Opti
         }))
     };
     let pane = div().flex_1().min_w_0().min_h_0().flex().flex_col().px(px(20.)).pb(px(16.)).gap(px(14.));
-    let heading_text = match &form.existing {
-        Some(pr) if pr.state == PrState::Merged => "Merged pull request",
-        Some(pr) if pr.state == PrState::Open && form.draft.as_ref().is_some_and(|draft| draft.edit_body || !draft.outgoing.is_empty()) => {
-            "Update pull request"
-        }
-        Some(pr) if pr.state == PrState::Open => "Pull request",
-        Some(_) => "Reopen pull request",
-        None if form.draft.is_none() => "Pull request",
-        None => "New pull request",
-    };
-    let heading = div()
-        .flex_none()
-        .flex()
-        .items_center()
-        .gap(px(10.))
-        .child(div().font_family(DISPLAY).font_weight(FontWeight::SEMIBOLD).text_size(px(19.)).child(heading_text))
-        .child(div().flex_1().min_w_0().text_color(theme::muted()).clipped(source.fork.clone()));
     let reload = |cx: &mut Context<Shell>| {
         let source = source.clone();
         if let Some(why) = &held {
@@ -442,7 +577,13 @@ pub fn render(shell: &Shell, w: &World, form: &Form, source: &Source, held: Opti
         }
     };
     let Some(draft) = &form.draft else {
-        return pane.child(heading.child(close("Cancel", cx))).child(match &form.error {
+        let heading = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .child(header_text(div(), DISPLAY, 18., FontWeight::SEMIBOLD, cx).child("Pull request"))
+            .child(close("Cancel", cx));
+        return pane.child(heading).child(match &form.error {
             Some(e) => notice(Tone::Warn, "Preview unavailable", format!("{e:#}")).items_center().child(reload(cx)),
             None => div().text_color(theme::muted()).child("Preparing preview…"),
         });
@@ -457,64 +598,18 @@ pub fn render(shell: &Shell, w: &World, form: &Form, source: &Source, held: Opti
         Some(PreviewIssue::Branch(why)) => Some(*why),
         _ => None,
     };
-    let body = div().id("pr-preview").flex_1().min_h_0().overflow_y_scroll().flex().flex_col().gap(px(14.)).child(
-        div()
-            .flex_none()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap(px(8.))
-            .text_size(px(13.))
-            .text_color(theme::body())
-            .child(div().min_w_0().font_weight(FontWeight::SEMIBOLD).clipped(draft.repository.clone()))
-            .child(
-                div()
-                    .min_w_0()
-                    .max_w_full()
-                    .font_family(theme::MONO)
-                    .text_size(px(12.))
-                    .text_color(theme::cyan())
-                    .clipped(draft.branch.clone()),
-            )
-            .child(icon("arrow", 14., theme::muted()))
-            .child(div().min_w_0().max_w_full().font_family(theme::MONO).text_size(px(12.)).clipped(draft.source.base.clone())),
-    );
     let push = !draft.outgoing.is_empty() && form.existing.as_ref().is_some_and(|pr| pr.state != PrState::Merged);
-    let body = if let Some(pr) = &form.existing {
-        let url = format!("https://github.com/{}/pull/{}", draft.repository, pr.number);
-        body.child(
-            panel()
-                .flex()
-                .items_center()
-                .gap(px(12.))
-                .p(px(14.))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .gap(px(4.))
-                        .child(div().font_weight(FontWeight::SEMIBOLD).child(pr.title.clone()))
-                        .child(div().text_color(theme::muted()).text_size(px(12.)).child(format!(
-                            "{} #{} · {}",
-                            draft.repository,
-                            pr.number,
-                            match pr.state {
-                                PrState::Merged => "Merged",
-                                PrState::Closed => "Closed",
-                                PrState::Open => "Open",
-                            }
-                        ))),
-                )
-                .child(button("visit-closed-pr", "Open on GitHub", false).on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)))),
-        )
+    let body = div()
+        .id("pr-preview")
+        .flex_1()
+        .min_h_0()
+        .overflow_y_scroll()
+        .flex()
+        .flex_col()
+        .gap(px(14.))
         .when(push && (!draft.edit_body || !draft.tasks().is_empty()), |d| {
             d.child(commit_rows(draft.outgoing.iter().map(|id| (id.as_str(), draft.subject(id), false))))
-        })
-    } else {
-        body
-    };
+        });
     let body = if draft.edit_body && !form.existing.as_ref().is_some_and(|pr| pr.state == PrState::Merged) {
         compose(body, shell, w, form, draft, stale.is_none() && branch.is_none(), cx)
     } else {
@@ -578,7 +673,11 @@ pub fn render(shell: &Shell, w: &World, form: &Form, source: &Source, held: Opti
                 let action = match &held {
                     Some(why) => idle_button("reopen-pr", label, why.clone()),
                     None if form.drafting.is_some() => idle_button("reopen-pr", label, "Review the summary before publishing."),
-                    None => button("reopen-pr", label, true).on_click(cx.listener(|this, _, _, cx| this.publish_pr(cx))),
+                    None => button("reopen-pr", label, true)
+                        .when(pr.state == PrState::Closed, |b| {
+                            b.tooltip(tip("If the branch was deleted, Coop restores it at the last published commit."))
+                        })
+                        .on_click(cx.listener(|this, _, _, cx| this.publish_pr(cx))),
                 };
                 let suffix = match draft.outgoing.len() {
                     0 => format!("#{}", pr.number),
@@ -596,7 +695,7 @@ pub fn render(shell: &Shell, w: &World, form: &Form, source: &Source, held: Opti
         } else {
             button("publish-pr", "Create pull request", true).on_click(cx.listener(|this, _, _, cx| this.publish_pr(cx)))
         });
-    pane.child(heading)
+    pane.child(preview_heading(shell, draft, form.existing.as_ref(), cx))
         .child(body)
         .when_some(form.error.as_ref().filter(|_| form.issue().is_none()), |d, error| {
             d.child(notice(Tone::Fail, "Could not confirm the pull request", format!("{error:#}")))
@@ -701,9 +800,7 @@ fn compose(
                 .gap(px(8.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .child("Completed tasks")
-                .child(num(draft.tasks().len().to_string()).text_color(theme::muted()))
-                .child(div().flex_1())
-                .child(div().min_w_0().text_color(theme::muted()).text_size(px(12.)).clipped("Details collapse on GitHub")),
+                .child(num(draft.tasks().len().to_string()).text_color(theme::muted())),
         );
     }
     for (i, task) in draft.tasks().iter().enumerate() {

@@ -456,12 +456,12 @@ steps and commit subjects. The picker beside the wand starts with your
 commit message model. Choosing a different model here saves it for PR
 summaries only. You can stop generation or edit the draft before sharing it.
 
-The summary appears first on GitHub. Expand a task to see its completed
-steps, screenshots and commit links. Each comparison shows the original
+The summary appears first on GitHub. Each task shows its completed
+steps, screenshots and commit links inline. Each comparison shows the original
 and latest image side by side, with the changes outlined on both. With
 numbered versions and no original, Coop compares the last two. Click a
 screenshot in the desktop preview to enlarge it. Use the arrows to see the
-other versions and the comparison. On GitHub, expand **Original screenshots**.
+other versions and the comparison. GitHub shows the originals below the comparison.
 Tasks without images still appear. With no tasks, the description lists
 the commits.
 
@@ -491,9 +491,11 @@ After publishing, you return to the fork in Review. Click **PR #42** to
 open it on GitHub. The arrow beside it offers **Merge locally…**.
 Discarding the local fork leaves the PR and its branch on GitHub.
 
-If you closed a PR without merging it, choose **Reopen pull request…** from the fork menu.
+If you closed a PR without merging it, choose **Reopen PR…** in the fork header.
 Check the branches, summary, completed tasks and screenshots, then click
-**Reopen PR #42**. Coop refreshes the description from the current fork.
+**Reopen PR #42**. If the source branch was deleted, Coop recreates it at
+the PR's last published commit. It leaves a branch that moved to a different
+commit untouched. Once the PR is open, Coop refreshes the description from the current fork.
 The PR keeps its title, discussion and any text around Coop's task list.
 Edit the summary or click the wand to draft a new one.
 If someone edits the description on GitHub, reload the preview to see

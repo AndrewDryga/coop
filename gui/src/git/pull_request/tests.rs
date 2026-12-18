@@ -68,11 +68,13 @@ fn complete_task_sections_use_only_latest_safe_images() {
     assert_eq!(request["pr"]["tasks"][0]["title"], "Sign in with email");
     assert!(!request.to_string().contains("screenshots") && !request.to_string().contains(&draft.source.workspace));
     assert!(draft.body(&"x".repeat(65536), true).is_err());
-    assert_eq!(body.matches("<details>").count(), 2);
+    assert!(!body.contains("<details>") && !body.contains("<summary>"));
+    assert!(body.contains("### Sign in with email\n\n- [x] Keep users signed in"));
+    assert!(body.contains("### Fix navigation"));
     assert_eq!(body.matches(&format!("/commit/{}", draft.source.head)).count(), 1);
-    assert_eq!(body.matches("</details>").count(), 2);
+    assert_eq!(body.matches("![").count(), 3);
     assert!(body.contains("Fix navigation") && body.contains("Keep users signed in"));
-    assert!(body.contains("![Comparison](") && body.contains("Original screenshots") && body.contains(draft.evidence.as_ref().unwrap()));
+    assert!(body.contains("![Comparison](") && body.contains("| Before | After |") && body.contains(draft.evidence.as_ref().unwrap()));
     assert!(
         !body.contains("private diagnostic") && !body.contains("@people") && !body.contains("![leak]") && !body.contains(&draft.source.dir)
     );
@@ -173,6 +175,7 @@ fn reopen_keeps_the_number_and_recovers_a_lost_reply_without_writing_twice() {
     let url = remote.to_str().unwrap();
     s.ok(&s.dir.join("project"), &["push", url, &format!("{}:refs/heads/{}", draft.source.head, draft.branch)]);
     let before = s.ok(&remote, &["show-ref"]);
+    s.ok(&remote, &["update-ref", "-d", &format!("refs/heads/{}", draft.branch)]);
     let closed = closed_pr(&draft);
     let mut open = closed.clone();
     open["state"] = json!("open");
@@ -200,6 +203,7 @@ exit 1"#,
     assert_eq!(draft.branch, "coop/fix-login-abcdef123456");
     assert_eq!(pr.title, "Keep the original title");
     assert!(pr.state == PrState::Closed && !log.exists());
+    assert_eq!(s.ok(&remote, &["for-each-ref", "--format=%(refname)"]), "refs/heads/main");
     for _ in 0..2 {
         let result = draft.reopen(pr.number, url).unwrap();
         assert_eq!(result.number, 32);
@@ -221,7 +225,7 @@ fn reopen_refreshes_the_reviewed_description_once_and_preserves_manual_markdown(
     let intro = "Keep **this** [guide](./README.md).";
     let footer = "\n\n## Test plan\n\n<details>\n<summary>Manual</summary>\n\nSign in\n</details>";
     closed["body"] = json!(format!(
-        "{intro}\n\n## Completed tasks\n\n<details>\n<summary>Earlier</summary>\n\nTask &#183; one\n\n</details>\n\n**Fix navigation**{footer}"
+        "{intro}\n\n## Completed tasks\n\n<details>\n<summary>Earlier</summary>\n\nTask &#183; one\n\n<details>\n<summary>Original screenshots</summary>\n\nold\n</details>\n\n</details>\n\n**Fix navigation**{footer}"
     ));
     let mut open = closed.clone();
     open["state"] = json!("open");
@@ -345,13 +349,17 @@ case "$*" in
             if [ -f '{log}.seen' ]; then echo '{pushed}'; else touch '{log}.seen'; echo '{open}'; fi
         elif [ -f '{log}' ]; then echo '{open}'
         else echo '{pr}'; fi;;
-    "pr reopen 32 --repo example/product") echo reopen >> '{log}';;
+    "pr reopen 32 --repo example/product")
+        test "$(git --git-dir='{url}' rev-parse '{head}')" = '{original}' || exit 1
+        if [ ! -f permitted ]; then touch denied; exit 1; fi
+        echo reopen >> '{log}';;
     "pr edit 32 --repo example/product --body-file body.md")
         if [ ! -f updated.json ]; then exit 1; fi
         echo edit >> edited;;
     *) exit 1;;
 esac"#,
                 source.head,
+                original = prior.source.head,
                 log = log.display()
             ),
         );
@@ -366,9 +374,16 @@ esac"#,
         assert!(draft.reopen(32, url).is_err());
         assert!(!log.exists());
         assert_eq!(s.ok(&remote, &["rev-parse", &head]), draft.parent);
-        s.ok(&remote, &["update-ref", &head, &prior.source.head]);
+        s.ok(&remote, &["update-ref", "-d", &head]);
         if closed {
             let preview = draft.existing.as_ref().unwrap();
+            // A failed reopen leaves only the previously published commit.
+            let error = draft.refresh(preview, "Login updates", false, url).unwrap_err();
+            assert!(error.to_string().contains("Branch restored. No new commits were pushed."));
+            assert!(draft.view.dir.join("denied").exists());
+            assert!(!draft.view.dir.join("edited").exists());
+            assert_eq!(s.ok(&remote, &["rev-parse", &head]), prior.source.head);
+            fs::write(draft.view.dir.join("permitted"), "").unwrap();
             let body = draft.body("Login updates", false).unwrap();
             assert!(body.contains("## Other changes\n\n- Test login\n- Extend login"));
             // Reopen and the fast-forward succeed, but the description does
@@ -382,6 +397,10 @@ esac"#,
             }
             assert_eq!(fs::read_to_string(draft.view.dir.join("edited")).unwrap(), "edit\n");
             assert_eq!(fs::read_to_string(draft.view.dir.join("body.md")).unwrap(), body);
+        } else {
+            assert!(draft.reopen(32, url).is_err());
+            assert_eq!(s.ok(&remote, &["for-each-ref", "--format=%(refname)"]), "refs/heads/main");
+            s.ok(&remote, &["update-ref", &head, &prior.source.head]);
         }
         for _ in 0..2 {
             assert_eq!(draft.reopen(32, url).unwrap().number, 32);

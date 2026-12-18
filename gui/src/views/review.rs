@@ -2,6 +2,8 @@
 //! commits it leaves on the branch are signed and pushed, and what already
 //! shipped stays readable below.
 
+pub(crate) mod actions;
+
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -12,7 +14,9 @@ use gpui::{
     relative, uniform_list,
 };
 
+use super::pull_request;
 use crate::charts;
+use crate::git::pull_request::PrState;
 use crate::demo;
 use crate::live;
 use crate::model::*;
@@ -158,7 +162,7 @@ pub fn advance(shell: &mut Shell, cx: &mut Context<Shell>) {
 fn standing_color(standing: &str) -> Hsla {
     match standing {
         "Ready to merge" => theme::success(),
-        "To review" | "Changes requested" | "PR updated" | "Branches differ" => theme::amber(),
+        "To review" | "Changes requested" => theme::amber(),
         "Failed" | "Checks failed" => theme::danger(),
         "Changed after review" | "Merge conflict" | "Cleanup needed" | "Waiting for services" => theme::warning(),
         "Running" => theme::cyan(),
@@ -2673,7 +2677,7 @@ pub(super) fn project_branch(project: &str, branch: &str, cx: &gpui::App) -> Div
         .when(!branch.is_empty(), |d| d.child(branch_label(branch, cx)))
 }
 
-fn branch_label(branch: &str, cx: &gpui::App) -> Div {
+pub(super) fn branch_label(branch: &str, cx: &gpui::App) -> Div {
     div()
         .flex()
         .min_w_0()
@@ -2684,7 +2688,7 @@ fn branch_label(branch: &str, cx: &gpui::App) -> Div {
 }
 
 // Let the actions take their own row before they cover a project name or status.
-fn review_heading(glyph: impl IntoElement, title: Div, actions: Div) -> Div {
+pub(super) fn review_heading(glyph: impl IntoElement, title: Div, actions: impl Into<Option<Div>>) -> Div {
     div()
         .flex()
         .flex_wrap()
@@ -2711,7 +2715,7 @@ fn review_heading(glyph: impl IntoElement, title: Div, actions: Div) -> Div {
                 )
                 .child(title),
         )
-        .child(actions.max_w_full().flex_wrap())
+        .when_some(actions.into(), |d, actions| d.child(actions.ml_auto().max_w_full().flex_wrap()))
 }
 
 fn checks_button(id: &'static str, cx: &Context<Shell>) -> Stateful<Div> {
@@ -2731,11 +2735,12 @@ fn confirm_merge(this: &mut Shell, cx: &mut Context<Shell>) {
     cx.notify();
 }
 
-fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, compact: bool, cx: &mut Context<Shell>) -> Div {
+fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32, cx: &mut Context<Shell>) -> Div {
+    let compact = width < 690.;
     let asked = shell.asked.get(&(project.name.clone(), f.name.clone())).copied();
     let review = shell.review.clone();
     let busy = shell.op_running();
-    let source = super::pull_request::source(project, f, review.as_deref());
+    let source = pull_request::source(project, f, review.as_deref());
     let into = source.base.clone();
     let commits = review.as_ref().map(|r| r.commits.len()).unwrap_or(0);
     let show_project = shell.scope.project.as_ref() != Some(&project.name);
@@ -2768,28 +2773,20 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, compact: b
             None
         }
     };
+    let published = shell.watched_pr(&source);
+    let destination = shell.displayed_pr(&source);
     let linked = shell.linked_pr(&source);
-    let pr_action = shell.pr_action(&source);
     let incoming = linked.filter(|pr| pr.count > 0 || pr.diverged);
     let ahead = linked.is_some_and(|pr| pr.local_changes(&source));
     let pulling = shell.pulling_pr.as_ref() == Some(&source);
     if let Some(form) = shell.pull_request.as_ref().filter(|form| form.matches(&source)) {
-        return super::pull_request::render(shell, w, form, &source, held("publish"), cx);
+        return pull_request::render(shell, w, form, &source, held("publish"), cx);
     }
     let standing = standing_of(shell, &project.name, f);
     let broken = standing == "Failed";
     // coop refused the last merge for the person's checkout: once it is clean, the same merge goes.
     let refused = run_read(shell, &project.name, f).is_some_and(|r| r.refused && !r.stale);
     let merge_label = if refused { "Merge again" } else { "Merge" };
-    let visit = |pr: &crate::git::pull_request::Incoming, primary, cx: &mut Context<Shell>| {
-        let url = pr.url();
-        button("visit-linked-pr", "PR", primary)
-            .gap(px(4.))
-            .child(format!("#{}", pr.number()))
-            .tooltip(tip("Open pull request on GitHub"))
-            .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)))
-    };
-
     let hold = held("merge");
     let can_merge = !broken && incoming.is_none() && !pulling && hold.is_none();
     let direct = refused || (checked && standing != "Checks failed");
@@ -2816,7 +2813,9 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, compact: b
             this.restart_fork(&project, &name, &agent, cx)
         }
     };
+    let reopen = published.is_some_and(|pr| pr.state == PrState::Closed && !pr.diverged) && held("publish").is_none();
     let checkout = checkout_action(shell, &project.name, cx);
+    let below = destination.is_some() && width < if checkout.is_some() { 990. } else { 780. };
     let actions = div()
         .flex()
         .flex_none()
@@ -2831,12 +2830,8 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, compact: b
         .when(shell.pr_watch.as_ref().is_some_and(|w| w.failed), |d| d.child(
             icon_button("pr-retry", "alert", "Couldn’t check for PR updates. Click to retry.")
                 .on_click(cx.listener(|this, _, _, cx| {
-                    this.pr_watch = None;
-                    cx.notify();
+                    this.refresh_linked_pr(std::time::Duration::ZERO, cx);
                 }))))
-        .when_some(linked.filter(|_| (ahead && can_merge) || recovery.is_some() || incoming.is_some() || pulling), |d, pr| {
-            d.child(visit(pr, false, cx))
-        })
         .child({
             let choices = (shell.run_menu == Some("merge-more")).then(|| {
                 let discard = if busy || review.is_none() {
@@ -2852,9 +2847,11 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, compact: b
                         },
                     ))
                 };
-                let publish = shell.mode == Mode::Live && held("publish").is_none() && (linked.is_none() || (broken && ahead));
-                let merge = can_merge && (!direct || linked.is_some());
-                let checks = can_merge && !direct && linked.is_some();
+                let publish = shell.mode == Mode::Live
+                    && held("publish").is_none()
+                    && (published.is_none() || (broken && ahead) || (reopen && recovery.is_some()));
+                let merge = can_merge && (!direct || published.is_some());
+                let checks = can_merge && !direct && published.is_some();
                 let retry = can_merge && standing == "Checks failed";
                 super::tasks::menu_card("menu-merge", 238., cx)
                     .when(checks, |d| {
@@ -2865,14 +2862,14 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, compact: b
                     })
                     .when(publish, |d| {
                         let source = source.clone();
-                        let label = if ahead { "Push commits…" } else { pr_action };
+                        let label = if ahead { "Push commits…" } else if reopen { "Reopen PR…" } else { "Create pull request…" };
                         d.child(
                             menu_row("fork-pr", None, label.into(), None, false)
                                 .on_click(cx.listener(move |this, _, _, cx| this.preview_pr(source.clone(), cx))),
                         )
                     })
                     .when(merge, |d| {
-                        let label = if linked.is_some() { "Merge locally…" } else { "Merge…" };
+                        let label = if published.is_some() { "Merge locally…" } else { "Merge…" };
                         d.child(
                             menu_row("merge-anyway", None, label.into(), None, false)
                                 .tooltip(tip("Confirm before running checks and merging into your local branch."))
@@ -2929,17 +2926,12 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, compact: b
                 } else {
                     (button(id, label, true).tooltip(tip(hint)).on_click(cx.listener(restart.clone())), true)
                 }
-            } else if let Some(pr) = linked {
-                if ahead && can_merge {
-                    let source = source.clone();
-                    (
-                        button("update-pr", "Push commits…", true)
-                            .on_click(cx.listener(move |this, _, _, cx| this.preview_pr(source.clone(), cx))),
-                        true,
-                    )
-                } else {
-                    (visit(pr, true, cx), true)
-                }
+            } else if reopen {
+                (pull_request::publish_button(&source, "Reopen PR…", cx), true)
+            } else if ahead && can_merge {
+                (pull_request::publish_button(&source, "Push commits…", cx), true)
+            } else if let Some(pr) = destination {
+                (pull_request::visit(pr.url(), true, cx), true)
             } else if !can_merge {
                 (idle_button("fork-merge", merge_label, hold.unwrap_or_else(|| "Restart the failed loop first.".into())), false)
             } else if direct {
@@ -2963,6 +2955,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, compact: b
         let separator = !std::mem::take(&mut first);
         d.when(separator && !compact, |d| d.child(dot_sep()))
     };
+    let (beside, underneath) = if below { (None, Some(actions)) } else { (Some(actions), None) };
     let header = div()
         .flex_none()
         .px(px(20.))
@@ -2970,26 +2963,29 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, compact: b
         .flex()
         .flex_col()
         .gap(px(10.))
-        .child(review_heading(
-            agent_icon(&agent_of(&f.agent), RunKind::Fork, 18., theme::text()),
-            div()
+        .child({
+            let title = div()
                 .flex_1()
                 .min_w_0()
                 .flex()
-                .items_end()
+                .items_center()
                 .gap(px(10.))
                 .child(
                     header_text(div().id("review-fork-name"), DISPLAY, 18., FontWeight::SEMIBOLD, cx)
                         .min_w_0()
+                        .when(destination.is_some(), |d| d.max_w(relative(0.34)))
                         .text_color(theme::text())
                         .clipped(f.name.clone())
                         .when(!f.branch.is_empty(), |d| d.tooltip(tip(format!("Branch {}", f.branch)))),
                 )
-                .child(icon("arrow", 14., theme::muted()).self_center())
-                .child(branch_label(&into, cx).text_color(theme::body()))
-                .when(f.isolated, |d| d.child(tag("isolated").self_center())),
-            actions,
-        ))
+                .when(f.isolated && destination.is_none(), |d| d.child(tag("isolated")))
+                .child(icon("arrow", 15., theme::muted()))
+                .child(match destination {
+                    Some(pr) => pull_request::destination(shell, pr, compact, cx),
+                    None => branch_label(&into, cx).text_color(theme::body()),
+                });
+            review_heading(agent_icon(&agent_of(&f.agent), RunKind::Fork, 18., theme::text()), title, beside)
+        })
         .child(
             // What the tabs below do not already say: where, who, how big, how far.
             div()
@@ -3000,6 +2996,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, compact: b
                 .gap_y(px(4.))
                 .text_size(px(12.5))
                 .text_color(theme::muted())
+                .when(f.isolated && destination.is_some(), |d| part(d).child(tag("isolated")))
                 .when(show_project, |d| part(d).child(div().flex_none().text_color(theme::body()).child(project.name.clone())))
                 .when(!f.agent.is_empty(), |d| part(d).child(mono(f.agent.clone()).flex_none().text_color(theme::body())))
                 .when(added + removed > 0, |d| part(d).child(counts(added, removed)))
@@ -3010,7 +3007,8 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, compact: b
                         .when(f.blocked > 0, |d| d.child(status(format!("{} blocked", f.blocked), theme::amber())))
                 })
                 .when_some(f.request_label(), |d, label| part(d).child(label))
-                .when(!f.updated.is_empty(), |d| part(d).child(div().flex_none().child(format!("updated {}", f.updated)))),
+                .when(!f.updated.is_empty(), |d| part(d).child(div().flex_none().child(format!("updated {}", f.updated))))
+                .when_some(underneath, |d, a| d.child(a.ml_auto().max_w_full().flex_wrap())),
         )
         // A change a new review cannot take: coop's own line says what moved and what to do.
         .when(f.state == "changed" && !f.drift_line.is_empty() && !f.reviews_again(), |d| {
@@ -3118,8 +3116,8 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, compact: b
             if f.blocked > 0 {
                 said.push_str(&format!(" {} {} blocked.", f.blocked, if f.blocked == 1 { "task stays" } else { "tasks stay" }));
             }
-            if let Some(pr) = linked {
-                said.push_str(&format!(" PR #{} and its branch stay on GitHub.", pr.number()));
+            if let Some(pr) = published {
+                said.push_str(&format!(" PR #{} stays on GitHub.", pr.number()));
             } else if shell.pr_watch.as_ref().is_some_and(|watch| watch.failed) {
                 said.push_str(" GitHub is unchanged.");
             }
@@ -3452,7 +3450,7 @@ fn fork_commits(shell: &Shell, project: &Project, fork: &Fork, r: &ForkReview, c
             r.commits.iter().take(shown).enumerate().map(|(i, (sha, title))| {
                 let dir = if fork.isolated { fork.path.clone() } else { project.path.clone() };
                 let id = sha.clone();
-                commit_row(i, sha, title, None)
+                commit_row(i, sha, title, None, shell.actions.commit(project, sha), cx)
                     .on_click(cx.listener(move |this, _, _, cx| this.inspect_commit(dir.clone(), id.clone(), cx)))
             }),
         );
@@ -3480,6 +3478,7 @@ fn fork_commits(shell: &Shell, project: &Project, fork: &Fork, r: &ForkReview, c
         )
         .child(short_id(&c.sha, 8).text_color(theme::muted()))
         .child(div().min_w_0().flex_1().clipped(title.clone()))
+        .when_some(shell.actions.commit(project, &c.sha), |d, summary| d.child(actions::badge("fork-commit-actions", summary, false, cx)))
         .child(wrap_button(shell, cx));
     let pane = well().child(head);
     let Some((body, diff)) = &c.loaded else { return pane.child(blank("Reading commit…", "")) };
@@ -3544,7 +3543,14 @@ fn commit_list(shell: &Shell, key: &'static str, rows: impl Iterator<Item = Stat
     )
 }
 
-fn commit_row(i: usize, sha: &str, subject: &str, metadata: Option<&Ahead>) -> Stateful<Div> {
+fn commit_row(
+    i: usize,
+    sha: &str,
+    subject: &str,
+    metadata: Option<&Ahead>,
+    summary: Option<crate::git::pull_request::actions::Summary>,
+    cx: &Context<Shell>,
+) -> Stateful<Div> {
     action(("ahead", i))
         .flex_none()
         .h(px(44.))
@@ -3563,6 +3569,7 @@ fn commit_row(i: usize, sha: &str, subject: &str, metadata: Option<&Ahead>) -> S
         })
         .child(short_id(sha, 8).flex_none().text_color(theme::muted()))
         .child(div().flex_1().min_w_0().text_color(theme::text()).clipped(subject.to_owned()))
+        .when_some(summary, |d, s| d.child(actions::badge(("row-actions", i), s, true, cx)))
         .when_some(metadata, |d, c| d.child(num(fmt_ago(c.at)).flex_none().text_size(px(12.)).text_color(theme::muted())))
 }
 
@@ -3829,8 +3836,9 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, cx: &m
         div().flex_1().min_h_0().flex().items_center().child(empty_state(icon, title, hint))
     } else {
         commit_list(shell, "branch-commits", listed.iter().enumerate().map(|(i, c)| {
+            let summary = shell.actions.commit(project, &c.sha);
             let (project, sha) = (project.name.clone(), c.sha.clone());
-            commit_row(i, &c.sha, &c.subject, (!plain).then_some(c))
+            commit_row(i, &c.sha, &c.subject, (!plain).then_some(c), summary, cx)
                 .on_click(cx.listener(move |this, _, _, cx| this.open_commit(&project, &sha, cx)))
         }))
     };
@@ -3979,6 +3987,9 @@ fn commit_detail(shell: &Shell, w: &World, project: &str, sha: &str, cx: &mut Co
                                 .child(mono(sha.chars().take(8).collect::<String>()))
                         })
                         .when_some(at, |d, at| d.child(dot_sep()).child(num(fmt_ago(at))))
+                        .when_some(w.project(project).and_then(|p| shell.actions.commit(p, sha)), |d, summary| {
+                            d.child(dot_sep()).child(actions::badge("commit-actions", summary, false, cx))
+                        })
                         .when_some(totals, |d, (files, added, removed)| {
                             d.child(dot_sep())
                                 .child(num(format!("{files} {}", if files == 1 { "file" } else { "files" })))
@@ -4209,7 +4220,7 @@ pub fn has_list(w: &World, scope: &Scope) -> bool {
         || !shipped_list(w, scope).0.is_empty()
 }
 
-pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<Shell>) -> impl IntoElement {
+pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Context<Shell>) -> impl IntoElement {
     if let Some(review) = shell.standalone_checkout() {
         return super::checkout::render(shell, review, w, cx).into_any_element();
     }
@@ -4217,7 +4228,7 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
     let (mut commits, older) = shipped_list(w, &shell.scope);
     // The search narrows every section by name, subject, project and sha.
     let list = if wide(shell, w) { 0. } else { list_width(window) };
-    let compact = f32::from(window.viewport_size().width) - RAIL - list < 690.;
+    let detail_width = f32::from(window.viewport_size().width) - RAIL - list;
     let typed = shell.review_search.read(cx).content.trim().to_lowercase();
     let q = typed.as_str();
 
@@ -4271,14 +4282,10 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
     for (i, (p, f)) in forks.iter().enumerate() {
         let on = shell.landing == Some(Landing::Fork { project: p.name.clone(), name: f.name.clone() });
         let standing = standing_of(shell, &p.name, f);
-        let standing = if on && standing == "Ready to merge" {
-            match shell.linked_pr(&super::pull_request::source(p, f, shell.review.as_deref())) {
-                Some(pr) if pr.diverged => "Branches differ",
-                Some(pr) if pr.count > 0 => "PR updated",
-                _ => standing,
-            }
+        let published = if on {
+            shell.displayed_pr(&pull_request::source(p, f, shell.review.as_deref()))
         } else {
-            standing
+            None
         };
         let (project, name) = (p.name.clone(), f.name.clone());
         list.push(
@@ -4339,8 +4346,17 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
                                                 .text_color(theme::body())
                                                 .child(standing),
                                         )
+                                } else if let Some(pr) = published.filter(|_| standing == "Ready to merge") {
+                                    match pr.state {
+                                        PrState::Open if pr.diverged => status("Branches differ", theme::amber()),
+                                        PrState::Open if pr.count > 0 => status("PR updated", theme::amber()),
+                                        _ => pr.state.badge(Some(pr.number())),
+                                    }
                                 } else {
                                     status(standing, standing_color(standing))
+                                })
+                                .when_some(published.and_then(|pr| shell.actions.pr(pr)), |d, summary| {
+                                    d.child(actions::badge(("fork-actions", i), summary, true, cx))
                                 })
                                 .when(!f.updated.is_empty(), |d| {
                                     d.child(div().min_w_0().text_size(px(12.)).text_color(theme::muted()).clipped(f.updated.clone()))
@@ -4570,6 +4586,9 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
                             .text_color(if lit { theme::text() } else { theme::body() })
                             .clipped(c.subject.clone()),
                     )
+                    .when_some(shell.actions.commit(p, &c.sha), |d, summary| {
+                        d.child(actions::badge(SharedString::from(format!("branch-actions-{i}-{n}")), summary, true, cx))
+                    })
                     .child(num(fmt_ago(c.at)).flex_none().text_size(px(11.5)).text_color(theme::muted()))
                     .into_any_element(),
             );
@@ -4629,6 +4648,9 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
         );
     }
     let shown = shell.rows_shown("landing", 60, commits.len());
+    if shell.mode == Mode::Live && window.is_window_active() && !shell.dock_full {
+        shell.sync_actions(w, &commits[..shown.min(commits.len())], list.len(), cx);
+    }
     // A list the wide diff hides keeps its last place, which may be its end.
     // Under a search the end of the list is always in view, so older commits are read on a press.
     if q.is_empty() && !wide(shell, w) && shown >= commits.len() && shell.near_end("landing") {
@@ -4688,6 +4710,9 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
                                 .child(dot_sep())
                                 .child(num(commit_age(c.at)))
                                 .child(div().flex_1())
+                                .when_some(w.project(&c.project).and_then(|p| shell.actions.commit(p, &c.sha)), |d, summary| {
+                                    d.child(actions::badge(("shipped-actions", i), summary, true, cx))
+                                })
                                 .child(row_counts(c.added, c.removed)),
                         ),
                 )
@@ -4779,7 +4804,7 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
     let detail = match &shell.landing {
         Some(Landing::Fork { project, name }) => {
             match w.project(project).and_then(|p| p.forks.iter().find(|f| f.name == *name).map(|f| (p, f))) {
-                Some((p, f)) => fork_detail(shell, w, p, f, compact, cx),
+                Some((p, f)) => fork_detail(shell, w, p, f, detail_width, cx),
                 None => blank("That fork is gone", ""),
             }
         }
