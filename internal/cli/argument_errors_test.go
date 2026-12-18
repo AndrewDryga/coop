@@ -11,16 +11,26 @@ import (
 	"github.com/AndrewDryga/coop/internal/ui"
 )
 
-// helpUsageLine is the first syntax line of a command's help page, whether the page writes it beside
-// "Usage:" or on the next line.
+// helpUsageLine is the syntax of a command's help page, whether the page writes it beside "Usage:"
+// or on the next line, with a synopsis wrapped over several lines joined by single spaces. The Usage
+// block ends at the first blank line. A page that lists several forms fails the test: its row names
+// the one-line usage it expects instead, so no form goes unchecked.
 func helpUsageLine(t *testing.T, page string) string {
 	t.Helper()
 	_, after, ok := strings.Cut(manualPage(page), "\nUsage:")
 	if !ok {
 		t.Fatalf("coop help %s has no Usage line", page)
 	}
-	line, _, _ := strings.Cut(strings.TrimLeft(after, " \n"), "\n")
-	return line
+	block, _, _ := strings.Cut(strings.TrimLeft(after, " \n"), "\n\n")
+	var parts []string
+	for i, line := range strings.Split(block, "\n") {
+		line = strings.TrimSpace(line)
+		if i > 0 && strings.HasPrefix(line, "coop ") {
+			t.Fatalf("coop help %s lists several forms under Usage; give its row the usage it expects", page)
+		}
+		parts = append(parts, line)
+	}
+	return strings.Join(parts, " ")
 }
 
 // Every command refuses a token it did not take by one rule: a token that starts with "-" is an
@@ -29,6 +39,18 @@ func helpUsageLine(t *testing.T, page string) string {
 func TestArgumentRefusalsShareOneRule(t *testing.T) {
 	forkVerb := func(verb string) func(*app, []string) (int, error) {
 		return func(a *app, args []string) (int, error) { return a.cmdFork(append([]string{verb}, args...)) }
+	}
+	// The refusal's usage for a page that lists several forms; any other page's is its help synopsis.
+	usages := map[string]string{
+		// coop help approve writes its three forms on their own lines; TestApproveUsageNamesEveryOption
+		// pins that the help and this one-line refusal usage name the same options.
+		"approve": approveUsage,
+		// These refuse with the first form their help lists.
+		"fork merge": "coop fork merge <name> [<options>]",
+		"fork rm":    "coop fork rm <name> [<options>]",
+		"fork logs":  "coop fork logs [<name>] [--follow] [--all]",
+		"build":      "coop build [--egress <mode>]",
+		"fork":       "coop fork <name> [<target|preset>] [<options>]",
 	}
 	cases := []struct {
 		page string
@@ -65,7 +87,10 @@ func TestArgumentRefusalsShareOneRule(t *testing.T) {
 	}
 	for _, tc := range cases {
 		command := "coop " + tc.page
-		usage := helpUsageLine(t, tc.page)
+		usage, ok := usages[tc.page]
+		if !ok {
+			usage = helpUsageLine(t, tc.page)
+		}
 		for _, bad := range []struct{ arg, want string }{
 			{"--bogus", fmt.Sprintf("Unknown option %q for %q — See available options: %s", "--bogus", command, ui.HelpCommand(command))},
 			{"extra", fmt.Sprintf("Unexpected argument %q for %q — Usage: %s — Help: %s", "extra", command, usage, ui.HelpCommand(command))},
