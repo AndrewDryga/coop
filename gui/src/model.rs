@@ -395,6 +395,11 @@ impl Fork {
         })
     }
 
+    /// The fork's loop gave up and nothing runs in the fork now. A fork that could not start has no loop.
+    pub fn loop_stopped(&self) -> bool {
+        !self.error.is_empty() && self.state != "idle" && !self.running
+    }
+
     pub fn merge_hold(&self) -> Option<&'static str> {
         match self.state.as_str() {
             "conflict" if self.isolated => Some("Resolve the conflict with the project branch before merging."),
@@ -2471,6 +2476,64 @@ pub fn undo_task(subject: &str, commits: &[(String, String)], closed: &str) -> V
         "Run the project's checks and commit the reversal".into(),
     ]
     .to_vec()
+}
+
+/// How many of the last output lines go to an agent with "Fix with the agent" or "Ask why".
+pub const OUTPUT_TAIL: usize = 40;
+
+/// The end of some output as a fenced block an agent reads: the last `OUTPUT_TAIL` lines, with
+/// no control characters (coop refuses them in feedback) and no line long enough to bury the rest.
+fn output_tail(lines: &[String]) -> String {
+    let end = lines.iter().rposition(|l| !l.trim().is_empty()).map_or(0, |i| i + 1);
+    let kept = lines[..end].iter().skip(end.saturating_sub(OUTPUT_TAIL)).map(|l| {
+        let clean: String = l.chars().filter(|c| *c == '\t' || !c.is_control()).collect::<String>().replace("```", "'''");
+        if clean.chars().count() > 400 { format!("{}…", clean.chars().take(399).collect::<String>()) } else { clean }
+    });
+    format!("```\n{}\n```", kept.collect::<Vec<_>>().join("\n"))
+}
+
+/// What "Fix with the agent" sends a fork's loop about a check that failed on it, as the feedback of
+/// `coop fork rework`. It stands on its own: the agent has not seen this window.
+pub fn check_fix(check: &str, how: &str, output: &[String]) -> String {
+    let mut text = format!(
+        "The project check \"{}\" failed on this fork's commits: {}. Coop runs it before the fork can merge.",
+        short(check, 120),
+        short(how, 160)
+    );
+    if output.iter().any(|l| !l.trim().is_empty()) {
+        text.push_str(&format!("\n\nThe end of its output:\n\n{}", output_tail(output)));
+    }
+    text.push_str(
+        "\n\nFind the cause, fix it in the fork's code, and run the check again until it passes. \
+         Not done: skipping, weakening or deleting the check or a test it runs.",
+    );
+    text
+}
+
+/// What "Ask why" says in a fork's conversation about its loop that stopped: coop's reason and the end
+/// of the loop's output. It asks for the cause and a fix, not for changes yet.
+pub fn loop_question(reason: &str, output: &[String]) -> String {
+    let mut text = format!("This fork's loop stopped: {}", short(reason, 200));
+    if output.iter().any(|l| !l.trim().is_empty()) {
+        text.push_str(&format!("\n\nThe end of the loop's output:\n\n{}", output_tail(output)));
+    }
+    text.push_str("\n\nWhy did it stop, and what would fix it? Answer first. Change nothing until I say so.");
+    text
+}
+
+/// Why a loop that gave up stopped, from the end of its output: the cause coop prints under
+/// "Stopped after N failed attempts" as "Last attempt: …", whose words can wrap onto more lines.
+pub fn loop_cause(lines: &[String]) -> Option<String> {
+    let at = lines.iter().rposition(|l| l.trim_start().starts_with("Last attempt: "))?;
+    let mut words = vec![lines[at].trim_start()["Last attempt: ".len()..].trim().to_string()];
+    for l in lines[at + 1..].iter().map(|l| l.trim()) {
+        if l.is_empty() || l.ends_with(" did not finish.") {
+            break;
+        }
+        words.push(l.to_string());
+    }
+    let cause = words.join(" ");
+    (!cause.is_empty()).then(|| short(&cause, 240))
 }
 
 /// Review comments on a commit that is already on the branch, as the
@@ -5171,6 +5234,38 @@ mod op_tests {
         assert!(one.iter().any(|a| a.contains("It is 1 commit,")) && !one.iter().any(|a| a.contains("closed task")));
         // Every value is one argument; none can be read as an option.
         assert!(argv[3..].iter().step_by(2).skip(1).all(|v| !v.starts_with('-')));
+    }
+
+    #[test]
+    fn a_failed_check_and_a_stopped_loop_go_to_the_agent_with_their_output() {
+        let mut output: Vec<String> = (1..=60).map(|i| format!("line {i}")).collect();
+        output.push("FAIL TestExport\u{1b}[0m ```".into());
+        output.push(String::new());
+        let fix = check_fix("Project checks", "Failed after 26s, exit code 1", &output);
+        assert!(fix.starts_with("The project check \"Project checks\" failed on this fork's commits: Failed after 26s, exit code 1."));
+        // The end of the output, cleaned for coop's feedback rule, and nothing before it.
+        assert!(fix.contains("line 60\nFAIL TestExport[0m '''\n```") && fix.contains("line 22\n") && !fix.contains("line 21\n"));
+        assert!(!fix.chars().any(|c| c.is_control() && c != '\n'));
+        assert!(fix.contains("Not done: skipping, weakening or deleting the check"));
+        // A check whose output was not kept still names what failed.
+        assert!(!check_fix("lint", "Failed", &[]).contains("```"));
+
+        let ask = loop_question("The loop stopped after 5 failed tries in a row.", &output);
+        assert!(ask.starts_with("This fork's loop stopped: The loop stopped after 5 failed tries in a row."));
+        assert!(ask.contains("line 60") && ask.contains("Change nothing until I say so."));
+
+        // coop's own words under "Stopped after N failed attempts", wrapped or not.
+        let log: Vec<String> = [
+            "✗ Stopped after 5 failed attempts",
+            "",
+            "      Last attempt: make check-local exited with status 2: TestMonthView",
+            "      expected 7 columns",
+            "      Show the week view did not finish.",
+        ]
+        .map(String::from)
+        .to_vec();
+        assert_eq!(loop_cause(&log).as_deref(), Some("make check-local exited with status 2: TestMonthView expected 7 columns"));
+        assert_eq!(loop_cause(&log[..1]), None);
     }
 
     #[test]

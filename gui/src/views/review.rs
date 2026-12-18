@@ -2071,9 +2071,17 @@ fn failed_says(c: &Check, secs: f64) -> String {
     format!("Failed after {}{}", lasted(secs), c.exit.map(|code| format!(", exit code {code}")).unwrap_or_default())
 }
 
+/// A check that failed on what the fork is now: its name, how it failed and what it printed.
+#[derive(Clone)]
+struct Failed {
+    name: String,
+    how: String,
+    output: Vec<String>,
+}
+
 /// The check that failed on what the fork is now, from this window's last run or else from the
-/// fork's last review or merge: its name and how it failed.
-fn failed_check(shell: &Shell, project: &str, f: &Fork, head: &str) -> Option<(String, String)> {
+/// fork's last review or merge.
+fn failed_check(shell: &Shell, project: &str, f: &Fork, head: &str) -> Option<Failed> {
     if let Some(op) = displayed_run(shell, project, f, head) {
         let mut state = op.state.lock().unwrap_or_else(|e| e.into_inner());
         if state.exit.is_none() || refused_for_checkout(&op, state.exit) || checks_changed(f, head, Some(&op)) {
@@ -2081,16 +2089,61 @@ fn failed_check(shell: &Shell, project: &str, f: &Fork, head: &str) -> Option<(S
         }
         let read = state.read();
         if read.rebase == StepState::Failed {
-            return Some(("rebase".into(), "The fork's commits did not apply on the project branch".into()));
+            let how = "The fork's commits did not apply on the project branch".into();
+            return Some(Failed { name: "rebase".into(), how, output: state.lines.clone() });
         }
         let c = read.checks.iter().find(|c| c.state == StepState::Failed)?;
         // The run's own exit code stands in for a check that did not report one.
         let c = Check { exit: c.exit.or(state.exit.filter(|code| *code != 0)), ..c.clone() };
-        return Some((c.title(), failed_says(&c, check_took(&c, &state.at, state.ended))));
+        let output = match state.lines.get(c.lines.clone()) {
+            Some(own) if !own.is_empty() => own.to_vec(),
+            _ => c.output.clone(),
+        };
+        return Some(Failed { name: c.title(), how: failed_says(&c, check_took(&c, &state.at, state.ended)), output });
     }
     let last = f.last_checks.as_ref().filter(|l| !l.passed && !checks_changed(f, head, None))?;
     let c = last.list.iter().find(|c| c.state == StepState::Failed)?;
-    Some((c.title(), failed_says(c, check_took(c, &[], None))))
+    Some(Failed { name: c.title(), how: failed_says(c, check_took(c, &[], None)), output: c.output.clone() })
+}
+
+/// Why "Fix with the agent" and "Ask why" cannot send now, when they cannot: the fork's agent is at
+/// work, or this window is already sending something.
+fn agent_held(shell: &Shell, f: &Fork) -> Option<&'static str> {
+    if f.running || f.detached {
+        Some("The fork's agent is at work. Wait for it to stop.")
+    } else if shell.sending {
+        Some("Sending to the fork. Wait for it to finish.")
+    } else if shell.op_running() {
+        Some("Another command is running. Wait for it to finish.")
+    } else {
+        None
+    }
+}
+
+/// "Fix with the agent": the failed check's name and the end of its output go to the fork's loop,
+/// the way Request changes sends a review, and the loop starts on them. In the header it is the
+/// main button; beside a check it is a small plain one.
+fn fix_button(id: &'static str, shell: &Shell, project: &str, f: &Fork, failed: &Failed, header: bool, cx: &Context<Shell>) -> Stateful<Div> {
+    let size = if header { ButtonSize::REGULAR } else { ButtonSize::SMALL };
+    if let Some(why) = agent_held(shell, f) {
+        return size.idle(id, "Fix with the agent", why);
+    }
+    let (project, name, failed) = (project.to_owned(), f.name.clone(), failed.clone());
+    size.button(id, "Fix with the agent", header)
+        .tooltip(tip(format!("Sends {} and the end of its output to the fork's agent, which works on a fix in the background.", failed.name)))
+        .on_click(cx.listener(move |this, _, _, cx| {
+            cx.stop_propagation();
+            this.fix_check(&project, &name, &failed.name, &failed.how, &failed.output, cx)
+        }))
+}
+
+/// The end of a fork's loop output as this window has it: the simulated log, or the one it follows.
+fn loop_tail(shell: &Shell, w: &World, project: &str, f: &Fork) -> Option<Vec<String>> {
+    if w.demo {
+        return Some(demo::fork_log(w, project, &f.name));
+    }
+    let tail = shell.fork_tail.as_ref().filter(|t| t.container == f.name && t.role == project && t.loaded.load(Ordering::Relaxed))?;
+    Some(tail.lines.lock().unwrap_or_else(|e| e.into_inner()).clone())
 }
 
 /// The checks a fork goes through before it lands, each with how it stands,
@@ -2186,6 +2239,7 @@ fn checks_tab(
     // Asked before the run's state is held below: asking takes the same lock.
     let op_running = shell.op_running();
     let head = review.and_then(|r| r.commits.first()).map(|c| c.0.as_str()).unwrap_or_default();
+    let fix = (f.state != "conflict").then(|| failed_check(shell, &project.name, f, head)).flatten();
     let run = displayed_run(shell, &project.name, f, head);
     let mut guard = run.as_ref().map(|op| op.state.lock().unwrap_or_else(|e| e.into_inner()));
     let read = guard.as_mut().map_or_else(|| Arc::new(CheckRead::not_run()), |state| state.read());
@@ -2299,7 +2353,7 @@ fn checks_tab(
         let failed = checks.iter().position(|c| c.state == StepState::Failed);
         failed.or_else(|| checks.iter().rposition(&printed)).map(|i| format!("check:{i}")).unwrap_or_else(|| "rebase".into())
     });
-    let row = |key: String, state: StepState, name: String, chip: Option<String>, says: String, right: String, has_output: bool| {
+    let row = |key: String, state: StepState, name: String, chip: Option<String>, says: String, action: Option<Stateful<Div>>, has_output: bool| {
         // A failed step is picked even when no output of it was kept.
         let on = picked == key && (has_output || state == StepState::Failed);
         let first = key == "rebase";
@@ -2358,7 +2412,8 @@ fn checks_tab(
                             .clipped(says),
                     ),
             )
-            .when(!right.is_empty(), |d| d.child(num(right).flex_none().text_size(px(12.)).text_color(theme::muted())))
+            // A step's own button sits before the arrow that opens its output.
+            .children(action.map(|a| a.flex_none()))
             .when(has_output, |d| d.child(icon("arrow", 13., if on { theme::text() } else { theme::white(0.25) })))
     };
     // Why the checks cannot run now, when they cannot. The button says it under the pointer.
@@ -2385,7 +2440,7 @@ fn checks_tab(
         format!("Rebase onto {into}"),
         None,
         rebase_says,
-        String::new(),
+        None,
         ran,
     ));
     if exit.is_none()
@@ -2409,7 +2464,7 @@ fn checks_tab(
                 "Project checks".into(),
                 None,
                 "The project names no checks, so a merge runs none.".into(),
-                String::new(),
+                None,
                 false,
             )
             .child(if shell.checks_asked.contains(&project.name) {
@@ -2427,19 +2482,21 @@ fn checks_tab(
         );
     }
     for (i, c) in checks.iter().enumerate() {
+        // The check that failed on what the fork is now can go to the fork's agent from its row.
+        let failed = fix.as_ref().filter(|x| c.state == StepState::Failed && x.name == c.title());
         steps = steps.child(row(
             format!("check:{i}"),
             c.state,
             c.title(),
             Some(c.command.clone()).filter(|c| !c.is_empty()),
             check_says(c),
-            String::new(),
+            failed.map(|failed| fix_button("check-fix", shell, &project.name, f, failed, false, cx)),
             printed(c),
         ));
     }
     let steps =
-        steps.child(row("flags".into(), flag_state, "Changes that need your review".into(), None, flag_says, String::new(), false)).child(
-            row("left".into(), left_state, "Uncommitted changes in this fork".into(), None, left_says.to_string(), String::new(), false)
+        steps.child(row("flags".into(), flag_state, "Changes that need your review".into(), None, flag_says, None, false)).child(
+            row("left".into(), left_state, "Uncommitted changes in this fork".into(), None, left_says.to_string(), None, false)
                 .when(uncommitted, |d| d.child(look_buttons("left", project, f, cx))),
         );
 
@@ -3073,6 +3130,8 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
     // The checks passed on the commit the fork is at now: in a run from this window, or in the
     // last run coop recorded. A project with no checks has nothing to pass.
     let head = source.head.clone();
+    // The check that failed on what the fork is now: the fork's agent can be asked to fix it.
+    let fix = (f.state != "conflict").then(|| failed_check(shell, &project.name, f, &head)).flatten();
     let checked = review.as_ref().and_then(|r| r.checks.as_ref()).is_some_and(|c| !c.configured)
         || match displayed_run(shell, &project.name, f, &head) {
             Some(op) => {
@@ -3132,7 +3191,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
             "The agent rebases onto the project branch and reviews the result."
         };
         Some(("fork-review-again", "Review again", hint.to_owned()))
-    } else if broken || (standing == "Checks failed" && hold.is_some()) {
+    } else if broken || (standing == "Checks failed" && hold.is_some() && fix.is_none()) {
         Some(("fork-restart", "Restart loop", "The agent works through the fork's tasks again in the background.".to_owned()))
     } else {
         None
@@ -3145,6 +3204,9 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
         }
     };
     let reopen = published.is_some_and(|pr| pr.state == PrState::Closed && !pr.diverged) && held("publish").is_none();
+    // While the checks have failed, the main button asks the fork's agent to fix them, and Run
+    // checks and Restart loop wait in the menu.
+    let fix_face = fix.is_some() && !pulling && incoming.is_none() && cleanup.is_none() && recovery.is_none();
     let checkout = checkout_action(shell, &project.name, Some(&f.name), cx);
     let below = destination.is_some() && width < if checkout.is_some() { 990. } else { 780. };
     let actions = div()
@@ -3173,8 +3235,9 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                     && held("publish").is_none()
                     && (destination.is_none() || (broken && ahead) || (reopen && recovery.is_some()));
                 let merge = can_merge && (!direct || destination.is_some());
-                let checks = can_merge && !direct && destination.is_some();
-                let retry = can_merge && standing == "Checks failed";
+                let runnable = !busy && !f.running && review.as_ref().is_some_and(|r| r.failed.is_empty() && !r.commits.is_empty());
+                let checks = (can_merge && !direct && destination.is_some()) || (fix_face && runnable);
+                let retry = (can_merge && standing == "Checks failed") || (fix_face && !busy && !f.running && !f.detached);
                 super::tasks::menu_card("menu-merge", 238., cx)
                     .when_some(cleanup, |d, pr| d.child(github_row(pr, cx)))
                     .when(checks, |d| {
@@ -3253,6 +3316,8 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                 } else {
                     (button(id, label, true).tooltip(tip(hint)).on_click(cx.listener(restart.clone())), true)
                 }
+            } else if let Some(failed) = fix.as_ref().filter(|_| fix_face) {
+                (fix_button("fork-fix", shell, &project.name, f, failed, true, cx), agent_held(shell, f).is_none())
             } else if reopen {
                 (pull_request::publish_button(&source, "Reopen PR…", cx), true)
             } else if ahead && can_merge {
@@ -3547,9 +3612,9 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
     // fork's editor gets a private copy from coop, so only the whole fork opens.
     let editor = (!f.isolated).then(live::editor_name);
     // The check that failed, for the Summary: only while the fork waits for the person.
-    let failed = (shell.tab == Tab::Summary && !f.running && !f.detached && f.state != "conflict")
-        .then(|| failed_check(shell, &project.name, f, &head))
-        .flatten();
+    let failed = fix.clone().filter(|_| shell.tab == Tab::Summary && !f.running && !f.detached);
+    // A stopped loop's last words, for the cause its notice states and for Ask why.
+    let stopped = (shell.tab == Tab::Summary && f.loop_stopped()).then(|| loop_tail(shell, w, &project.name, f));
     let body = match (shell.tab, &review, edits) {
         (Tab::Files, _, Some(local)) => super::checkout::render(shell, local, w, cx),
         (Tab::Activity, _, _) => fork_activity(shell, w, project, f, cx),
@@ -3593,20 +3658,46 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                 .when(!f.launch_wait.is_empty(), |d| d.child(notice(Tone::Warn, "Waiting for services", f.launch_wait.clone())))
                 .when(!f.error.is_empty(), |d| {
                     let reason = if f.state == "idle" { "The fork could not start" } else { "The fork's loop stopped" };
-                    d.child(notice(Tone::Fail, reason, loop_error_words(&f.error)))
+                    let words = loop_error_words(&f.error);
+                    let Some(tail) = stopped.clone() else { return d.child(notice(Tone::Fail, reason, words)) };
+                    let cause = tail.as_deref().and_then(loop_cause);
+                    let says = match &cause {
+                        Some(cause) => format!("{words} The last try ended with: {cause}"),
+                        None => words.clone(),
+                    };
+                    let ask = match (agent_held(shell, f), tail) {
+                        (Some(why), _) => ButtonSize::SMALL.idle("ask-why", "Ask why", why),
+                        (None, None) => ButtonSize::SMALL.idle("ask-why", "Ask why", "Reading the loop's output…"),
+                        (None, Some(tail)) => {
+                            let (project, name) = (project.name.clone(), f.name.clone());
+                            ButtonSize::SMALL
+                                .button("ask-why", "Ask why", false)
+                                .tooltip(tip("Sends the end of the loop's output to the fork's agent and opens the conversation for its answer."))
+                                .on_click(cx.listener(move |this, _, _, cx| this.ask_why_stopped(&project, &name, &words, &tail, cx)))
+                        }
+                    };
+                    d.child(notice(Tone::Fail, reason, says).items_center().child(ask.flex_none()))
                 })
-                .when_some(failed, |d, (name, how)| {
+                .when_some(failed, |d, failed| {
                     d.child(
                         notice(
                             Tone::Fail,
-                            format!("Checks failed: {name}"),
-                            format!("{how}. Restart loop puts the fork's agent back to work on its tasks, and the checks run again when it is done."),
+                            format!("Checks failed: {}", failed.name),
+                            format!("{}. Fix with the agent sends the end of its output to the fork's agent, and the checks run again when it is done.", failed.how),
                         )
                         .items_center()
-                        .child(ButtonSize::SMALL.button("failed-checks", "Go to checks", false).flex_none().on_click(cx.listener(|this, _, _, cx| {
-                            this.tab = Tab::Checks;
-                            cx.notify();
-                        }))),
+                        .child(
+                            div()
+                                .flex()
+                                .flex_none()
+                                .gap(px(8.))
+                                // The header holds it as the main button, unless a stopped loop holds the header.
+                                .when(!fix_face, |d| d.child(fix_button("failed-fix", shell, &project.name, f, &failed, false, cx)))
+                                .child(ButtonSize::SMALL.button("failed-checks", "Go to checks", false).on_click(cx.listener(|this, _, _, cx| {
+                                    this.tab = Tab::Checks;
+                                    cx.notify();
+                                }))),
+                        ),
                     )
                 })
                 .when_some(asked, |d, a| {

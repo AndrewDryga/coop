@@ -2737,10 +2737,14 @@ pub fn fork_log(w: &World, project: &str, name: &str) -> Vec<String> {
         out.push(String::new());
     }
     if !f.error.is_empty() {
-        out.push("⚠ The loop stopped".to_string());
-        out.push(format!("      {}", f.error));
+        // As coop's loop prints a stop after failed attempts: the cause under the headline.
+        let open = f.tasks.iter().find(|t| t.state != TaskState::Done).map_or("The task", |t| t.title.as_str());
+        out.push("✗ Stopped after 5 failed attempts".to_string());
         out.push(String::new());
-        out.push(format!("  Continue it: coop fork {name} -d"));
+        out.push(format!("      Last attempt: {agent} exited with status 2: make check-local failed in TestMonthView"));
+        out.push(format!("      {open} did not finish."));
+        out.push(String::new());
+        out.push(format!("  Continue: coop fork {name} -d"));
     } else if f.running {
         // One more line every few seconds, so the tab reads as live.
         let lines = work_lines(project);

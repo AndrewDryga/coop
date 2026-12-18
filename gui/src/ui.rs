@@ -5933,6 +5933,17 @@ impl Shell {
         cx.notify();
     }
 
+    /// "Ask why" on a fork whose loop stopped: coop's reason and the end of the loop's output go to the
+    /// fork's agent in its conversation, which opens to show the answer.
+    pub fn ask_why_stopped(&mut self, project: &str, fork: &str, reason: &str, output: &[String], cx: &mut Context<Self>) {
+        let text = crate::model::loop_question(reason, output);
+        let shown = format!("Why did the loop stop? {reason} The end of its output went with this question.");
+        if self.say_to_fork(project, fork, text, Some(shown), cx) {
+            self.tab = Tab::Activity;
+        }
+        cx.notify();
+    }
+
     pub fn stop_fork_thread(&mut self, cx: &mut Context<Self>) {
         if let Some(Landing::Fork { project, name }) = self.landing.clone() {
             if let Some(t) = self.fork_thread(&project, &name) {
@@ -9423,20 +9434,45 @@ impl Shell {
     /// background. The loop does the work with its checks and its own review.
     pub fn rework_review(&mut self, cx: &mut Context<Self>) {
         let Some(Landing::Fork { project, name }) = self.landing.clone() else { return };
-        let landing = Landing::Fork { project: project.clone(), name: name.clone() };
         let pending: Vec<Comment> = self.open_comments().iter().filter(|c| c.unsent()).cloned().collect();
         let note = self.review_note.read(cx).text();
         let feedback = review_feedback(&pending, &note);
-        if feedback.trim().is_empty() || self.sending {
+        if feedback.trim().is_empty() {
             return;
         }
+        self.rework(project, name, feedback, pending, Some(note), "your review", cx);
+    }
+
+    /// "Fix with the agent" on a failed check: its name and the end of its output go to the fork's loop
+    /// the way a review does, and the loop starts on them in the background.
+    pub fn fix_check(&mut self, project: &str, name: &str, check: &str, how: &str, output: &[String], cx: &mut Context<Self>) {
+        let feedback = crate::model::check_fix(check, how, output);
+        self.rework(project.to_owned(), name.to_owned(), feedback, Vec::new(), None, "the failed check", cx);
+    }
+
+    /// Starts a fork's loop on `feedback` with `coop fork rework`. `pending` and `note` are the review
+    /// it carries, marked sent once coop takes it; `about` ends the line that says the loop started.
+    fn rework(
+        &mut self,
+        project: String,
+        name: String,
+        feedback: String,
+        pending: Vec<Comment>,
+        note: Option<String>,
+        about: &'static str,
+        cx: &mut Context<Self>,
+    ) {
+        if self.sending {
+            return;
+        }
+        let landing = Landing::Fork { project: project.clone(), name: name.clone() };
         self.run_menu = None;
         if self.mode == Mode::Demo {
             let lines: Vec<(String, String)> = pending.iter().map(|c| (c.file.clone(), c.code.clone())).collect();
             self.demo.update(|w| demo::request_changes(w, &project, &name, lines));
-            self.mark_sent(&landing, "the fork's loop", &pending, Some(&note), cx);
+            self.mark_sent(&landing, "the fork's loop", &pending, note.as_deref(), cx);
             self.tab = Tab::Output;
-            return self.say(format!("Simulated: fork {name}'s loop started on your review"), cx);
+            return self.say(format!("Simulated: fork {name}'s loop started on {about}"), cx);
         }
         let Some(dir) = self.project_path(&project) else { return self.warn("That project's folder is not here any more.", cx) };
         self.sending = true;
@@ -9450,13 +9486,13 @@ impl Shell {
                 this.sending = false;
                 match result {
                     Ok(out) if out.status.success() => {
-                        this.mark_sent(&landing, "the fork's loop", &pending, Some(&note), cx);
+                        this.mark_sent(&landing, "the fork's loop", &pending, note.as_deref(), cx);
                         shared.poke.store(true, Ordering::Relaxed);
                         // Its output is where the work shows.
                         if this.landing.as_ref() == Some(&landing) {
                             this.tab = Tab::Output;
                         }
-                        this.say(format!("Fork {name}'s loop started on your review"), cx);
+                        this.say(format!("Fork {name}'s loop started on {about}"), cx);
                     }
                     // coop says why: the fork runs, its branch changed since its review, its task is blocked.
                     Ok(out) => this.warn(command_failure(&out.stdout, &out.stderr).map(|why| plain_line(&why)).unwrap_or_else(|| "coop did not start the rework".into()), cx),
@@ -10496,6 +10532,12 @@ impl Shell {
     fn sync_fork_log(&mut self) {
         let showing = match (&self.landing, self.page, self.tab) {
             (Some(Landing::Fork { project, name }), Page::Review, Tab::Output) => Some((project.clone(), name.clone())),
+            // A loop that stopped printed why at the end of its last run: the Summary's notice says
+            // it, and Ask why sends it to the fork's agent.
+            (Some(Landing::Fork { project, name }), Page::Review, Tab::Summary) if self.mode == Mode::Live && {
+                let w = self.live.world.lock().unwrap_or_else(|e| e.into_inner());
+                w.project(project).and_then(|p| p.forks.iter().find(|f| &f.name == name)).is_some_and(|f| f.loop_stopped())
+            } => Some((project.clone(), name.clone())),
             _ => None,
         };
         if showing != self.fork_log_for {

@@ -885,6 +885,14 @@ lists as in conflict shows its rebase step failed, and earlier results as out of
 refused for the project folder's uncommitted edits keeps its steps, not run, under a notice that
 names the changed files; **Merge again** stays off until none are left.
 
+**Fix with the agent** sits on a failed check's row, in the Summary's notice, and is the fork's
+main button while its checks have failed (Run checks and Restart loop move to the arrow's menu).
+It sends the check's name, how it failed and the last 40 lines of its output to the fork's loop
+through `coop fork rework`, the path Request changes takes, and the Loop output tab shows the work.
+A fork whose loop stopped says coop's reason, and the cause coop printed under "Last attempt:" at
+the end of the loop's output; **Ask why** sends those lines to the fork's agent in the
+Conversation tab and opens it. Both are off, with the reason on hover, while the fork's agent works.
+
 ## Comments for an agent
 
 Each hunk starts with a row that names the lines it covers, such as **Lines 38–64**, and the

@@ -4801,6 +4801,41 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         conflict.merge_hold().is_some_and(|why| why.contains("Rebase the fork"))
             && isolated.merge_hold().is_some_and(|why| !why.contains("Rebase")),
     );
+    // Fix with the agent hands a failed check to the fork's loop, which starts on it. Ask why puts a
+    // stopped loop's last words in the fork's conversation and opens it. Forks of their own: the
+    // self-test merged the simulated ones by now.
+    let (fixed, asked) = window
+        .update(cx, |s, _, cx| {
+            let shared = s.shared().clone();
+            let fork = |name: &str, error: &str| model::Fork { name: name.into(), state: "ready".into(), error: error.into(), ..Default::default() };
+            let log = {
+                let mut w = shared.world.lock().unwrap_or_else(|e| e.into_inner());
+                let Some(p) = w.projects.iter_mut().find(|p| p.name == "ledger") else { return (false, false) };
+                p.forks.extend([fork("check-fix", ""), fork("loop-stop", "iteration failed 5 times since the last success")]);
+                demo::fork_log(&w, "ledger", "loop-stop")
+            };
+            let running = |name: &str| {
+                let w = shared.world.lock().unwrap_or_else(|e| e.into_inner());
+                w.project("ledger").and_then(|p| p.forks.iter().find(|f| f.name == name)).is_some_and(|f| f.running)
+            };
+            s.open_fork("ledger", "check-fix", cx);
+            s.fix_check("ledger", "check-fix", "Project checks", "Failed after 26s, exit code 1", &["--- FAIL: TestExport".into()], cx);
+            let fixed = running("check-fix") && s.tab == ui::Tab::Output;
+            s.open_fork("ledger", "loop-stop", cx);
+            s.tab = ui::Tab::Summary;
+            s.ask_why_stopped("ledger", "loop-stop", "The loop stopped after 5 failed tries in a row.", &log, cx);
+            let asked = model::loop_cause(&log).is_some_and(|cause| cause.contains("TestMonthView"))
+                && s.tab == ui::Tab::Activity
+                && s.fork_thread("ledger", "loop-stop").is_some_and(|t| !t.is_empty());
+            if let Some(p) = shared.world.lock().unwrap_or_else(|e| e.into_inner()).projects.iter_mut().find(|p| p.name == "ledger") {
+                p.forks.retain(|f| f.name != "check-fix" && f.name != "loop-stop");
+            }
+            (fixed, asked)
+        })
+        .unwrap_or((false, false));
+    send(cx, vec![]);
+    check("Fix with the agent starts the fork's loop on the failed check and shows its output", fixed);
+    check("Ask why sends a stopped loop's last words to the fork's agent and opens the conversation", asked);
     // A merge coop refused for the person's uncommitted checkout (exit 3) leaves the fork as it was,
     // not "Checks failed" with only Restart loop; any other failed merge still reads as one.
     let after_merge = |cx: &mut gpui::AsyncApp, exit: i32| {
