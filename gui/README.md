@@ -588,7 +588,8 @@ may reach.
 - With a box whose agent is known, only that agent's provider hosts are listed; a box that names
   no agent lists every agent's. With no box running, the frame says **No agent is running** and
   the map lists only the project's own rules.
-- A host name too long for its row loses its start, so the domain stays readable; hover shows it whole.
+- A host name with no chart beside it takes the chart's room. One too long for its row loses its middle labels:
+  its first label and its domain stay, so regional mirrors read apart; hover shows it whole.
 - The map draws up to 18 hosts. Hosts that wait for approval and blocked hosts are drawn before
   the others, and **and N more** under the map opens a list of the hosts it left out.
 - Press a blocked host on the map, or a Blocked row in Connections, to open why it was blocked and

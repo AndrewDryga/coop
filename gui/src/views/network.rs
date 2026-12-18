@@ -275,6 +275,48 @@ fn endpoint(host: &str, port: u16) -> String {
     }
 }
 
+/// `name` (a host from `endpoint`) in at most `room` characters. A name that must be cut keeps its
+/// first label and its registered domain (the last two labels) and loses the labels between, so
+/// two regional mirrors still read apart; an address, or a name with no such parts, loses its
+/// middle characters. Counts characters, so any text from a record is safe to pass.
+fn cut_host(name: &str, room: usize) -> String {
+    let middle = |s: &str| -> String {
+        let n = s.chars().count();
+        if n <= room {
+            return s.to_string();
+        }
+        if room == 0 {
+            return String::new();
+        }
+        let head = room / 2;
+        let tail = room - 1 - head;
+        s.chars().take(head).chain(std::iter::once('…')).chain(s.chars().skip(n - tail)).collect()
+    };
+    if name.chars().count() <= room {
+        return name.to_string();
+    }
+    // A port stays with the name; an IPv6 address in brackets is an address.
+    let (host, port) = match name.rsplit_once(':') {
+        Some((host, port)) if !host.contains(':') && !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) => (host, &name[host.len()..]),
+        _ => (name, ""),
+    };
+    let labels: Vec<&str> = host.split('.').collect();
+    if host.contains(':') || host.parse::<std::net::Ipv4Addr>().is_ok() || labels.len() < 4 || labels.iter().any(|l| l.is_empty()) {
+        return middle(name);
+    }
+    let len = |s: &str| s.chars().count();
+    let mut kept = labels.len() - 2;
+    let fits = |kept: usize| len(labels[0]) + len(".…") + labels[kept..].iter().map(|l| len(l) + 1).sum::<usize>() - 1 + len(port) <= room;
+    if !fits(kept) {
+        return middle(name);
+    }
+    // Labels next to the domain go back in while they fit.
+    while kept > 2 && fits(kept - 1) {
+        kept -= 1;
+    }
+    format!("{}.…{}{port}", labels[0], labels[kept..].join("."))
+}
+
 /// What the diagram says beside a host, in words, for the menu of the hosts it has no room for.
 fn note(r: &Reached) -> String {
     match r.dest.verdict {
@@ -382,24 +424,48 @@ fn diagram(shell: &Shell, w: &World, sources: &[usize], hosts: &[Reached], cx: &
             Verdict::Blocked => theme::danger(),
             Verdict::Unknown => theme::muted(),
         };
-        let right = match d.verdict {
-            _ if r.pending => {
-                div().text_size(px(theme::TEXT_SM)).font_weight(FontWeight::SEMIBOLD).text_color(theme::attention()).child("Needs approval")
-            }
-            _ if r.unused => div(),
-            Verdict::Blocked => {
-                num(format!("{}×", r.conns)).text_size(px(theme::TEXT_SM)).font_weight(FontWeight::SEMIBOLD).text_color(theme::danger())
-            }
-            _ if r.rate > 50.0 => num(fmt_rate(r.rate as f64)).text_size(px(theme::TEXT_SM)).text_color(theme::body()),
-            _ if r.bytes > 0 => num(fmt_bytes(r.bytes as f64)).text_size(px(theme::TEXT_SM)).text_color(theme::muted()),
-            Verdict::Unknown => div().text_size(px(theme::TEXT_SM)).text_color(theme::muted()).child("Not attributed"),
-            _ => num(format!("{} conn", r.conns)).text_size(px(theme::TEXT_SM)).text_color(theme::muted()),
+        let (said, bold) = match d.verdict {
+            _ if r.pending => ("Needs approval".to_string(), true),
+            _ if r.unused => (String::new(), false),
+            Verdict::Blocked => (format!("{}×", r.conns), true),
+            _ if r.rate > 50.0 => (fmt_rate(r.rate as f64), false),
+            _ if r.bytes > 0 => (fmt_bytes(r.bytes as f64), false),
+            Verdict::Unknown => ("Not attributed".to_string(), false),
+            _ => (format!("{} conn", r.conns), false),
         };
-        // The traffic of the last minute, in its own slot beside the figure.
-        let chart = (!blocked && !r.unused).then(|| {
+        let said_color = match d.verdict {
+            _ if r.pending => theme::attention(),
+            Verdict::Blocked => theme::danger(),
+            _ if r.rate > 50.0 => theme::body(),
+            _ => theme::muted(),
+        };
+        let right = num(said.clone()).text_size(px(theme::TEXT_SM)).text_color(said_color).when(bold, |d| d.font_weight(FontWeight::SEMIBOLD));
+        // The traffic of the last 30 seconds, in its own slot beside the figure. A host with none
+        // has no chart, and its name takes the slot.
+        let activity = (!blocked && !r.unused).then(|| {
             let samples = r.from.iter().map(|&(_, i)| &w.net.links[i]).filter(|link| w.net.sources[link.src].live).map(|link| &link.hist);
-            div().child(charts::backdrop(host_activity(samples, now_t), theme::cyan()).size_full())
+            host_activity(samples, now_t)
         });
+        let chart = activity.filter(|a| a.iter().any(|&v| v > 0.)).map(|a| div().child(charts::backdrop(a, theme::cyan()).size_full()));
+        let chart_shown = chart.is_some();
+        let provider = w.provider_rules.iter().find(|p| p.matches(&d.host, d.port)).filter(|_| d.verdict == Verdict::Allowed);
+        // What is left for the name: the card less its padding, border, dot, icon, chart and figure.
+        let text = cx.text_system();
+        let width = |family: &'static str, words: &str| -> f32 {
+            let font = text.resolve_font(&gpui::font(family));
+            words.chars().filter_map(|c| text.advance(font, px(theme::TEXT_SM), c).ok()).map(|a| f32::from(a.width)).sum()
+        };
+        // Figures beside a chart share a 64-point column; with no chart the figure takes only its width.
+        let figure_w = width(theme::SANS, &said) * if bold { 1.05 } else { 1. };
+        let figure_w = if chart_shown { figure_w.max(64.) } else { figure_w };
+        let room = DEST_W - 2. * 10. - 2. - 6. - theme::SPACE_8 * 2.
+            - if provider.is_some() { 12. + theme::SPACE_8 } else { 0. }
+            - if chart.is_some() { 44. + theme::SPACE_8 } else { 0. }
+            - figure_w;
+        // One character to spare: the estimate must never leave GPUI to cut the domain off the end.
+        let chars = (room / width(MONO, "0").max(1.)).floor() as usize;
+        let full = endpoint(&d.host, d.port);
+        let shown = cut_host(&full, chars.saturating_sub(1));
         let card = div()
                 .id(("net-dest", i))
                 .size_full()
@@ -424,10 +490,7 @@ fn diagram(shell: &Shell, w: &World, sources: &[usize], hosts: &[Reached], cx: &
                 } else {
                     div().size(px(6.)).flex_none().rounded_full().bg(color)
                 })
-                .when_some(
-                    w.provider_rules.iter().find(|p| p.matches(&d.host, d.port)).filter(|_| d.verdict == Verdict::Allowed),
-                    |n, rule| n.child(agent_icon(&rule.agent, RunKind::Run, 12., theme::muted())),
-                )
+                .when_some(provider, |n, rule| n.child(agent_icon(&rule.agent, RunKind::Run, 12., theme::muted())))
                 .child(
                     div()
                         .flex_1()
@@ -436,10 +499,10 @@ fn diagram(shell: &Shell, w: &World, sources: &[usize], hosts: &[Reached], cx: &
                         .text_size(px(theme::TEXT_SM))
                         .text_color(if r.unused { theme::body() } else { theme::text() })
                         .id(("network-host", i))
-                        // A long name loses its start, not the domain that says whose host it is.
-                        .clipped_path(endpoint(&d.host, d.port)),
+                        // A long name loses its middle: its first label and its domain stay.
+                        .clipped_as(shown, full),
                 )
-                .child(figure(chart, right.when(!r.unused, |d| d.min_w(px(64.)))));
+                .child(figure(chart, right.when(chart_shown, |d| d.min_w(px(64.)))));
         // A blocked host opens why it was blocked and its rule; a waiting one, its approval; an
         // allowed one says which rule allows it.
         let card = match host_opens(shell, w, r) {
@@ -2495,6 +2558,32 @@ mod tests {
         assert!(settings_lock(&terminal).is_some_and(|why| why.contains("console")));
         let asking = Review { answered: vec![("Approve?".into(), true)], question: Some("Trust these host keys?".into()), ..Default::default() };
         assert_eq!(settings_lock(&asking), Some("Answer the question below first"));
+    }
+
+    #[test]
+    fn a_cut_host_keeps_its_first_label_and_domain() {
+        // Whole when it fits.
+        assert_eq!(cut_host("mirror-6.packages.example.com", 29), "mirror-6.packages.example.com");
+        assert_eq!(cut_host("localhost", 4).chars().count(), 4);
+        // Many labels: the middle goes, the labels beside the domain come back while they fit.
+        assert_eq!(cut_host("us-east-1.s3-mirror.packages.example.com", 31), "us-east-1.…packages.example.com");
+        assert_eq!(cut_host("us-east-1.s3-mirror.packages.example.com", 24), "us-east-1.…example.com");
+        assert_ne!(cut_host("us-west-2.s3-mirror.packages.example.com", 24), cut_host("us-east-1.s3-mirror.packages.example.com", 24));
+        assert_eq!(cut_host("mirror-6.packages.example.com:8443", 26), "mirror-6.…example.com:8443");
+        // One label, or no label between the first and the domain: the middle characters go.
+        assert_eq!(cut_host("averyveryverylonghostname", 9), "aver…name");
+        assert_eq!(cut_host("cli-chat-proxy.grok.com", 17), "cli-chat…grok.com");
+        // Addresses lose their middle characters.
+        assert_eq!(cut_host("203.0.113.254:8080", 11), "203.0…:8080");
+        assert_eq!(cut_host("[2001:db8:0:0:0:0:0:1]:8443", 11), "[2001…:8443");
+        // A long name, and odd input: never longer than the room, never a panic.
+        let long = format!("{}.packages.example.com", "a".repeat(100));
+        assert_eq!(cut_host(&long, 30).chars().count(), 30);
+        for odd in ["", ".", "....", "..x..", "ü.ñ.é.ö", "ä", ":", "[", "a.b.c.d:", "日本語.例え.テスト.jp"] {
+            for room in 0..12 {
+                assert!(cut_host(odd, room).chars().count() <= room, "{odd:?} in {room}");
+            }
+        }
     }
 
     #[test]
