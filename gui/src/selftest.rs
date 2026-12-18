@@ -5585,6 +5585,28 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     press_drawn(cx, fold).await;
     let shown = window.update(cx, |s, _, _| !s.branch_rows.contains_key("atlas-api")).unwrap_or(false);
     check("an unpushed commit opens from under its branch row, and the row's arrow folds and shows them", opened && folded && shown);
+    // The undo button at the end of the branch's row takes back its newest commit, a fresh one put
+    // on top here, so the commit opened above stays.
+    hold(cx, true);
+    let fresh = "7a0c1e2f3d4b5a6978877665544332211009988a";
+    let _ = window.update(cx, |s, _, cx| {
+        s.shared().update(|w| {
+            if let Some(b) = w.projects.iter_mut().find(|p| p.name == "atlas-api").and_then(|p| p.branch.as_mut()) {
+                b.ahead.insert(0, model::Ahead { sha: fresh.into(), subject: "Try a shorter retry delay".into(), signed: true, at: std::time::SystemTime::now() });
+            }
+        });
+        cx.notify();
+    });
+    send(cx, vec![]);
+    let pressed = press_drawn(cx, "review undo atlas-api").await;
+    let undone = window
+        .update(cx, |s, _, _| {
+            let w = s.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+            w.project("atlas-api").and_then(|p| p.branch.as_ref()).is_some_and(|b| b.ahead.first().is_some_and(|c| c.sha != fresh))
+        })
+        .unwrap_or(false);
+    hold(cx, false);
+    check("the undo button at the end of a branch's row takes back its newest commit", pressed && undone);
     // A search that finds nothing offers Clear search, which empties the field.
     let _ = window.update(cx, |s, _, cx| s.review_search.update(cx, |i, cx| i.set_text("zzzzqq", cx)));
     press_drawn(cx, "review clear search").await;

@@ -665,9 +665,10 @@ The Review page follows work from a fork to the remote:
    the detail pane, reads the same way: its subject, then its id, its time, its signing and its size.
    Signing shows only for a person who signs commits: the list marks a commit still unsigned, the
    detail pane says Signed or Unsigned.
-   To take back the latest local commit, choose **Uncommit** in the branch's
-   action menu or in that commit's header, or hover over its row in either list
-   and click the arrow in place of the timestamp. This moves the branch back one
+   To take back the latest local commit, choose **Undo last commit** in the branch's
+   action menu (disabled, with the reason, while it cannot run), **Uncommit** in that
+   commit's header, or the undo button at the end of the branch's row in the list,
+   which shows under the pointer or when Tab reaches the row. This moves the branch back one
    commit, like `git reset --soft HEAD^`. Your files and Git staging area stay
    intact, and the toast says the changes are in Uncommitted changes. Repeat to
    take back another commit.

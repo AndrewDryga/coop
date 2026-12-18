@@ -84,64 +84,74 @@ impl Tip {
 
 const TIP: &str = "Undo the last commit and keep its changes.";
 
-/// The project's newest commit, when it can be taken back now: none while a command runs.
-fn ready(shell: &Shell, p: &Project) -> Option<Tip> {
-    if shell.op_running() || shell.pulling.contains(&p.name) {
-        return None;
-    }
-    Tip::for_commit(p, &unpushed(p)?.ahead.first()?.sha)
+/// The project's newest commit when it can be taken back now, or why it cannot: the one rule for
+/// the branch row's button, the branch menu's row and the commit's header.
+fn ready(shell: &Shell, p: &Project) -> Result<Tip, &'static str> {
+    undoable(shell.op_running(), shell.pulling.contains(&p.name), p)
 }
 
-/// "Uncommit" in the branch's action menu, for its newest commit.
-pub(super) fn menu_entry(shell: &Shell, p: &Project, cx: &Context<Shell>) -> Option<Stateful<Div>> {
-    let target = ready(shell, p)?;
-    Some(menu_row("branch-uncommit", None, "Uncommit".into(), None, false).tooltip(tip(TIP)).on_click(cx.listener(
-        move |shell, _, _, cx| {
-            shell.run_menu = None;
-            target.clone().apply(shell, cx);
-        },
-    )))
+/// `ready` for a command running anywhere (`busy`) or an update from the remote here (`pulling`).
+fn undoable(busy: bool, pulling: bool, p: &Project) -> Result<Tip, &'static str> {
+    if busy {
+        return Err("Another command is running. Wait for it to finish.");
+    }
+    if pulling {
+        return Err("An update from the remote is running here. Wait for it to finish.");
+    }
+    let Some(b) = p.branch.as_ref().filter(|b| !b.ahead.is_empty()) else { return Err("No local commits to undo") };
+    if b.upstream.is_empty() {
+        return Err("This branch is not on the remote yet, so Coop cannot tell which commits are only on this Mac.");
+    }
+    if p.background_loop == Some(true) {
+        return Err("A loop is running in this project. Undo the last commit once it has finished.");
+    }
+    Tip::for_commit(p, &b.ahead[0].sha).ok_or("No local commits to undo")
+}
+
+/// "Undo last commit" in the branch's action menu: listed always, and disabled with the reason
+/// when the newest commit cannot be taken back now.
+pub(super) fn menu_entry(shell: &Shell, p: &Project, cx: &Context<Shell>) -> Stateful<Div> {
+    const LABEL: &str = "Undo last commit";
+    match ready(shell, p) {
+        Err(why) => disabled_menu_row("branch-uncommit", LABEL, why),
+        Ok(target) => menu_row("branch-uncommit", None, LABEL.into(), None, false).tooltip(tip(TIP)).on_click(cx.listener(
+            move |shell, _, _, cx| {
+                shell.run_menu = None;
+                target.clone().apply(shell, cx);
+            },
+        )),
+    }
 }
 
 /// "Uncommit" in an opened commit's header, when it is the branch's newest commit.
 pub(super) fn header_button(shell: &Shell, p: &Project, sha: &str, cx: &Context<Shell>) -> Option<Stateful<Div>> {
-    let target = ready(shell, p).filter(|t| t.sha == sha)?;
+    let target = ready(shell, p).ok().filter(|t| t.sha == sha)?;
     Some(button("commit-uncommit", "Uncommit", false).flex_none().tooltip(tip(TIP)).on_click(cx.listener(
         move |shell, _, _, cx| target.clone().apply(shell, cx),
     )))
 }
 
-pub(super) fn time(shell: &Shell, p: &Project, c: &Ahead, compact: bool, cx: &Context<Shell>) -> Div {
-    let size = px(if compact { 11.5 } else { 12. });
-    let timed = || div().flex_none().child(ago(SharedString::from(format!("unpushed-at-{}", c.sha)), c.at).text_size(size).text_color(theme::muted()));
-    let Some(target) = Tip::for_commit(p, &c.sha) else { return timed() };
-    if shell.op_running() || shell.pulling.contains(&p.name) {
-        return timed();
-    }
-    // Here the pointer on the time shows the undo button over it, whose tooltip says what it does.
-    let time = num(fmt_ago(c.at)).flex_none().text_size(size).text_color(theme::muted());
-    // Keep the timestamp's width on hover so the subject never jumps.
-    div()
-        .relative()
-        .flex_none()
-        .flex()
-        .items_center()
-        .h(px(22.))
-        .min_w(px(22.))
-        .child(time.group_hover("commit-row", |s| s.invisible()))
-        .child(
-            small_icon_button(SharedString::from(format!("uncommit-{compact}-{}", p.name)))
-                .absolute()
-                .right_0()
-                .opacity(0.)
-                .group_hover("commit-row", |s| s.opacity(1.))
-                .child(icon("undo", 15., theme::body()))
-                .tooltip(tip(TIP))
-                .on_click(cx.listener(move |shell, _, _, cx| {
-                    cx.stop_propagation();
-                    target.clone().apply(shell, cx);
-                })),
-        )
+/// The group a branch's row in the list carries, so its undo button shows under the pointer.
+pub(super) const BRANCH_ROW: &str = "branch-row";
+
+/// The undo button at the end of a branch's row in the list, before its fold arrow. Its place is
+/// always kept, so nothing moves when it shows: under the pointer, or while the row or the
+/// button has the focus. Not drawn while the newest commit cannot be taken back; the branch
+/// menu's row says why then.
+pub(super) fn row_button(shell: &Shell, p: &Project, cx: &Context<Shell>) -> Div {
+    let slot = div().flex_none().size(px(theme::HEIGHT_SMALL));
+    let Ok(target) = ready(shell, p) else { return slot };
+    let undo = IconSize::SMALL
+        .button(SharedString::from(format!("branch-uncommit-{}", p.name)), "undo", TIP)
+        // Drawn clear instead of hidden, so Tab can stop on it and show it.
+        .opacity(0.)
+        .group_hover(BRANCH_ROW, |s| s.opacity(1.))
+        .in_focus(|s| s.opacity(1.))
+        .on_click(cx.listener(move |shell, _, _, cx| {
+            cx.stop_propagation();
+            target.clone().apply(shell, cx);
+        }));
+    slot.child(crate::controls::probe(undo, || format!("review undo {}", p.name)))
 }
 
 #[cfg(test)]
@@ -164,5 +174,27 @@ mod tests {
         p.background_loop = None;
         p.branch.as_mut().unwrap().upstream.clear();
         assert!(Tip::for_commit(&p, "new").is_none());
+    }
+
+    #[test]
+    fn undoing_the_last_commit_says_why_it_cannot_run() {
+        let ahead = vec![Ahead { sha: "new".into(), subject: "new".into(), signed: true, at: SystemTime::UNIX_EPOCH }];
+        let mut p = Project {
+            name: "app".into(),
+            branch: Some(Branch { name: "main".into(), upstream: "origin/main".into(), ahead, ..Default::default() }),
+            ..Default::default()
+        };
+        assert_eq!(undoable(false, false, &p).map(|t| t.sha), Ok("new".to_string()));
+        assert_eq!(undoable(true, false, &p).err(), Some("Another command is running. Wait for it to finish."));
+        assert_eq!(undoable(false, true, &p).err(), Some("An update from the remote is running here. Wait for it to finish."));
+        p.background_loop = Some(true);
+        assert!(undoable(false, false, &p).err().unwrap().starts_with("A loop is running"));
+        p.background_loop = None;
+        p.branch.as_mut().unwrap().upstream.clear();
+        assert!(undoable(false, false, &p).err().unwrap().starts_with("This branch is not on the remote yet"));
+        p.branch.as_mut().unwrap().ahead.clear();
+        assert_eq!(undoable(false, false, &p).err(), Some("No local commits to undo"));
+        p.branch = None;
+        assert_eq!(undoable(false, false, &p).err(), Some("No local commits to undo"));
     }
 }

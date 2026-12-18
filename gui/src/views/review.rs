@@ -4369,6 +4369,13 @@ fn commit_list(shell: &Shell, key: &'static str, rows: impl Iterator<Item = Stat
     )
 }
 
+/// When an unpushed commit was made. Nothing else shows in its place: undoing the newest one is
+/// on its branch's row and in the branch's menu, so a commit's row never changes under the pointer.
+fn unpushed_time(c: &Ahead, compact: bool) -> Div {
+    let size = px(if compact { theme::TEXT_XS } else { theme::TEXT_SM });
+    div().flex_none().child(ago(SharedString::from(format!("unpushed-at-{}", c.sha)), c.at).text_size(size).text_color(theme::muted()))
+}
+
 /// A row of a commit list in the detail pane: the fork's commits, or a branch's. `known` is what
 /// the project's history says of the commit (the task it closed and its size), when it has it.
 fn commit_row(
@@ -4384,7 +4391,7 @@ fn commit_row(
     let facts = CommitFacts {
         subject: subject.to_owned(),
         sha: sha.to_owned(),
-        time: metadata.map(|(p, c)| uncommit::time(shell, p, c, false, cx).into_any_element()),
+        time: metadata.map(|(_, c)| unpushed_time(c, false).into_any_element()),
         size: known.1,
         signed: metadata.filter(|(p, _)| p.branch.as_ref().is_some_and(Branch::signs)).map(|(_, c)| c.signed),
         task: known.0,
@@ -4619,7 +4626,7 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
                             .into_any_element(),
                     })
                 })
-                .children(uncommit::menu_entry(shell, project, cx))
+                .child(uncommit::menu_entry(shell, project, cx))
                 .child(
                     menu_row("push-fetch", None, "Check the remote".into(), None, false)
                         .on_click(cx.listener(move |this, _, _, cx| this.sync_branch(&fetch, false, cx))),
@@ -5683,6 +5690,7 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
         shell.step_row(ListStep::Landing(Landing::Branch { project: project.clone() }), "landing", list.len());
         list.push(
             item(SharedString::from(format!("branch-{i}")), on)
+                .group(uncommit::BRANCH_ROW)
                 .on_click(cx.listener(move |this, _, _, cx| this.open_branch(&project, cx)))
                 // The same glyph as the branch's header; folding is its own button at the end.
                 .child(list_box(30.).child(icon("up", theme::ICON_MD, theme::text())))
@@ -5692,6 +5700,7 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
                     b,
                     branch_word(shell, &p.name, b),
                 ))
+                .child(uncommit::row_button(shell, p, cx))
                 .when(!b.ahead.is_empty() && found.is_none(), |d| {
                     d.child(crate::controls::probe(
                         small_icon_button(("branch-fold", i))
@@ -5719,7 +5728,7 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
                     let facts = CommitFacts {
                         subject: c.subject.clone(),
                         sha: c.sha.clone(),
-                        time: Some(uncommit::time(shell, p, c, true, cx).into_any_element()),
+                        time: Some(unpushed_time(c, true).into_any_element()),
                         size,
                         // The branch's row counts the unsigned ones; a row says only its own.
                         signed: (b.signs() && !c.signed).then_some(false),
