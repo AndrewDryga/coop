@@ -50,7 +50,7 @@ pub fn facts(ix: usize, r: &Run) -> Div {
                 // Three pips: working, checking, reviewing. The lit ones are done or under way.
                 .when(at > 0, |d| {
                     d.child(div().flex().items_center().gap(px(theme::SPACE_2)).children(
-                        (1..=3).map(|i| div().w(px(4.)).h(px(4.)).rounded(px(1.)).bg(if i <= at { color } else { theme::white(0.18) })),
+                        (1..=3).map(|i| div().w(px(4.)).h(px(4.)).rounded(px(1.)).bg(if i <= at { color } else { theme::white(0.18) })), // scale: 2 would make a 4-point square a dot
                     ))
                 })
                 .when(!r.step.is_empty(), |d| {
@@ -371,7 +371,7 @@ pub fn throughput(shell: &Shell, w: &World, window: &Window, t: &Throughput, hei
     div()
         .h(px(height))
         .flex()
-        .gap(px(10.))
+        .gap(px(theme::SPACE_8))
         .child(
             div()
                 .w(px(62.))
@@ -636,7 +636,7 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
             .justify_center()
             .rounded(px(theme::RADIUS_6))
             .bg(theme::alpha(color, 0.10))
-            .child(icon(glyph, 14., color))
+            .child(icon(glyph, theme::ICON_SM, color))
     }))
     .when(more > 0, |d| d.child(more_mark(more)));
 
@@ -753,7 +753,7 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
             vec![
                 empty_state("play", "Nothing is running", "Start a task and an agent works on it in a box.")
                     .child(
-                        div().mt(px(10.)).child(
+                        div().mt(px(theme::SPACE_12)).child(
                             button("running-new-task", "New task", true)
                                 .on_click(cx.listener(|this, _, window, cx| this.start_task(window, cx))),
                         ),
@@ -796,7 +796,7 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
             cx,
         ))
         .child(div().px(px(theme::SPACE_16)).pt(px(theme::SPACE_12)).border_t_1().border_color(theme::rule()).child(throughput(shell, w, window, &traffic, 84., 90.0)))
-        .child(div().px(px(theme::SPACE_16)).py(px(10.)).flex().items_center().justify_end().min_w_0().child(legend(&traffic)));
+        .child(div().px(px(theme::SPACE_16)).py(px(theme::SPACE_12)).flex().items_center().justify_end().min_w_0().child(legend(&traffic)));
 
     // Accounts are this Mac's, not a project's, so the scope does not narrow
     // them. The ones that stop work come first: a lost sign-in, then the
@@ -875,12 +875,12 @@ fn figure_line(
         .px(px(theme::SPACE_16))
         .flex()
         .items_center()
-        .gap(px(10.))
+        .gap(px(theme::SPACE_8))
         .hover(|s| s.bg(theme::white(0.03)))
         .border_t_1()
         .border_color(theme::rule())
         .on_click(cx.listener(move |this, _, _, cx| this.go(page, cx)))
-        .child(icon(glyph, 14., color))
+        .child(icon(glyph, theme::ICON_SM, color))
         .child(div().flex_1().min_w_0().text_size(px(theme::TEXT_BASE)).text_color(theme::text()).clipped(label.into()))
         .child(num(value).flex_none().text_size(px(theme::TEXT_BASE)).font_weight(FontWeight::MEDIUM).text_color(color))
 }
@@ -923,12 +923,12 @@ fn limit_line(ix: usize, provider: &str, a: &Account, loaded: bool, cx: &mut Con
         .px(px(theme::SPACE_16))
         .flex()
         .items_center()
-        .gap(px(10.))
+        .gap(px(theme::SPACE_8))
         .hover(|s| s.bg(theme::white(0.03)))
         .when(ix > 0, |d| d.border_t_1().border_color(theme::rule()))
         .on_click(cx.listener(|this, _, _, cx| this.go(Page::Accounts, cx)))
         .tooltip(tip(hint))
-        .child(agent_icon(provider, RunKind::Run, 14., theme::text()))
+        .child(agent_icon(provider, RunKind::Run, theme::ICON_SM, theme::text()))
         .child(div().flex_none().max_w(px(230.)).font_family(MONO).text_size(px(theme::TEXT_BASE)).text_color(theme::text()).clipped(name))
         .child(div().flex_1().min_w_0().text_size(px(theme::TEXT_SM)).text_color(theme::muted()).clipped(about))
         .when_some(target, |d, target| {
