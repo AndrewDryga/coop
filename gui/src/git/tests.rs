@@ -1166,6 +1166,48 @@ fn a_renamed_or_mode_only_local_change_acts_on_its_own_paths() {
     assert_eq!(s.ok(&repo, &["status", "--porcelain"]), "");
 }
 
+// A staged rename's two literal rows know each other, for display only: the pairing comes from
+// the staged raw diff the snapshot already read, and Stage and Commit still take each path alone.
+#[test]
+fn a_staged_rename_pairs_its_two_rows_for_display() {
+    let s = Scratch::new("staged-rename");
+    s.signing_key();
+    let repo = s.dir.join("work");
+    std::fs::create_dir(&repo).unwrap();
+    let dir = repo.to_str().unwrap();
+    s.ok(&repo, &["init", "-q"]);
+    s.ok(&repo, &["config", "user.name", "Pat"]);
+    s.ok(&repo, &["config", "user.email", "pat@example.invalid"]);
+    for (name, text) in [("old name", "moved\n"), ("twin a", "twin\n"), ("twin b", "twin\n"), ("empty", ""), ("edited", "one\n")] {
+        std::fs::write(repo.join(name), text).unwrap();
+    }
+    s.ok(&repo, &["add", "."]);
+    s.ok(&repo, &["commit", "-qm", "base"]);
+    s.ok(&repo, &["mv", "--", "old name", "-new name"]);
+    // Two deletions of the same content and one copy back: no way to tell which moved.
+    s.ok(&repo, &["mv", "--", "twin a", "twin c"]);
+    s.ok(&repo, &["rm", "-q", "--", "twin b"]);
+    // Any two empty files would pair, and an edited move is not the same content.
+    s.ok(&repo, &["mv", "--", "empty", "still empty"]);
+    s.ok(&repo, &["mv", "--", "edited", "edited too"]);
+    std::fs::write(repo.join("edited too"), "two\n").unwrap();
+    s.ok(&repo, &["add", "--", "edited too"]);
+    let data = checkout::inspect(dir).unwrap();
+    let status = |name: &str| data.files.iter().find(|f| f.path == name).map(|f| f.status.as_str());
+    assert_eq!((status("old name"), status("-new name")), (Some("D "), Some("A ")));
+    let renames = data.staged_renames();
+    assert_eq!(renames.get("-new name"), Some(&checkout::Moved::From("old name".into())));
+    assert_eq!(renames.get("old name"), Some(&checkout::Moved::To("-new name".into())));
+    assert_eq!(renames.len(), 2, "{renames:?}");
+    // Commit only the new name: the old one stays a staged deletion, and the pair stays with it.
+    let new = data.files.iter().position(|f| f.path == "-new name").unwrap();
+    checkout::apply_selection(dir, &data, &[new], Some("add the new name")).unwrap();
+    assert_eq!(s.ok(&repo, &["show", "--name-status", "--format=", "HEAD"]), "A\t-new name");
+    let data = checkout::inspect(dir).unwrap();
+    assert_eq!(data.files.iter().find(|f| f.path == "old name").map(|f| f.status.as_str()), Some("D "));
+    assert!(data.staged_renames().is_empty());
+}
+
 // Git quotes a path with a quote, a tab or a byte above ASCII (core.quotepath is on by default).
 // A diff names each file by its real name, which is also the key Viewed and the file list use.
 #[test]

@@ -1003,6 +1003,9 @@ file's mode is a row in words, **Made executable** or **No longer executable**, 
 hover, above any hunk of the same file. A last line with no newline has a row under it, **No newline
 at the end of the file**, with that line's sign. Uncommitted changes reads without rename detection,
 so a staged rename there is its deleted old path and its new path, each staged or discarded by name.
+The two rows say they belong together: the new path's row reads **Renamed from** the old path and the
+deleted row **Renamed to** the new one, in place of the folder, which the name shows on hover. Only a
+deletion whose exact content is staged again under one other path pairs; an empty file never does.
 
 Click a line in a fork or commit diff to comment on it. A comment stays under its line,
 and nothing is sent until you press the button above the diff. All the comments on one commit or
@@ -1396,7 +1399,7 @@ writing a commit message.
 simulated one. `COOP_GUI_DIFF=kinds` shows a sample with a binary, a renamed, a deleted, a
 mode-only and an empty file, a last line with no newline, tabs and wide characters, and
 `COOP_GUI_DIFF=long` one file with 3,000 changed lines. With `COOP_GUI_DO=fork-edits`, `kinds` also
-adds a mode-only change and a lost final newline to the fork's own edits.
+adds a mode-only change, a lost final newline and a staged rename to the fork's own edits.
 `COOP_GUI_GROW` gives the simulation more than it has, for a picture of a crowded page: a comma
 list of `runs` (twenty more boxes in one project), `long-name` (a need from a project with a
 60-character name), `accounts` (twenty accounts), `providers` (a fifth provider), `needs`

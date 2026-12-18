@@ -626,6 +626,10 @@ impl Shell {
                 None => return,
             };
             let mut snapshot = checkout::simulated(&paths);
+            // `COOP_GUI_DIFF=kinds` also stages a rename, as `git mv` leaves it.
+            if r.fork.is_some() && std::env::var("COOP_GUI_DIFF").as_deref() == Ok("kinds") {
+                snapshot.simulate_rename("docs/quota.md", "docs/rate-limits.md");
+            }
             if let Some(fork) = &r.fork {
                 snapshot.branch = format!("refs/heads/{}", fork.branch);
             }
@@ -639,10 +643,13 @@ impl Shell {
                     "README.md" => vec!["@@ -1 +1 @@\n-Five requests per minute.\n+Ten requests per minute.\n"],
                     "scripts/release.sh" => vec!["old mode 100644\nnew mode 100755\n"],
                     "docs/limits.md" => vec!["@@ -2 +2 @@\n-Five requests per minute.\n+Ten requests per minute.\n\\ No newline at end of file\n"],
+                    "docs/quota.md" => vec!["deleted file mode 100644\n@@ -1,2 +0,0 @@\n-# Rate limits\n-Ten requests per minute.\n"],
+                    "docs/rate-limits.md" => vec!["new file mode 100644\n@@ -0,0 +1,2 @@\n+# Rate limits\n+Ten requests per minute.\n"],
                     _ => vec!["@@ -1 +1 @@\n-  port: 3000\n+  port: 3001\n"],
                 });
                 file.set_demo_content(&hunks.concat());
-                let patch = format!("Working tree\ndiff --git a/demo b/demo\n{}", hunks.concat());
+                let layer = if file.status.ends_with(' ') { "Staged" } else { "Working tree" };
+                let patch = format!("{layer}\ndiff --git a/demo b/demo\n{}", hunks.concat());
                 slots.push(feed::Slot::new(feed::Preview::new(file, Ok(patch))));
                 let lines = |sign: char| hunks.iter().flat_map(|h| h.lines()).filter(|l| l.starts_with(sign)).count() as u32;
                 snapshot.stats.insert(file.path.clone(), (lines('+'), lines('-')));
@@ -930,6 +937,7 @@ fn file_list(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div {
             cx.processor(move |this: &mut Shell, range: std::ops::Range<usize>, _, cx| {
                 let Some(r) = &this.checkout else { return Vec::new() };
                 let current = r.feed.current_file();
+                let renames = r.snapshot.staged_renames();
                 range
                     .filter_map(|n| {
                         let &i = r.feed.files().get(n)?;
@@ -1008,13 +1016,31 @@ fn file_list(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div {
                                                         .text_color(if active { theme::text() } else { theme::body() })
                                                         .clipped_as(name.to_owned(), f.path.clone()),
                                                 )
-                                                .when(!parent.is_empty(), |d| {
-                                                    d.child(
+                                                // A staged rename names its other half in place of the folder,
+                                                // which the name shows on hover.
+                                                .map(|d| match renames.get(&f.path) {
+                                                    Some(moved) => {
+                                                        let (said, other) = match moved {
+                                                            checkout::Moved::From(path) => ("Renamed from", path),
+                                                            checkout::Moved::To(path) => ("Renamed to", path),
+                                                        };
+                                                        d.child(
+                                                            div()
+                                                                .flex()
+                                                                .gap(px(theme::SPACE_4))
+                                                                .text_color(theme::muted())
+                                                                .text_size(px(theme::TEXT_XS))
+                                                                .child(div().flex_none().child(said))
+                                                                .child(div().min_w_0().clipped_path(other.clone())),
+                                                        )
+                                                    }
+                                                    None if !parent.is_empty() => d.child(
                                                         div()
                                                             .text_color(theme::muted())
                                                             .text_size(px(theme::TEXT_XS))
                                                             .clipped_path(parent.to_owned()),
-                                                    )
+                                                    ),
+                                                    None => d,
                                                 }),
                                         )
                                         .child(match stats {

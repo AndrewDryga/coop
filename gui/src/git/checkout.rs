@@ -60,6 +60,59 @@ impl Snapshot {
     pub fn same_base(&self, other: &Self) -> bool {
         self.branch == other.branch && self.head == other.head && self.staged == other.staged
     }
+
+    /// Staged renames, for display only: each staged deletion whose content is staged again
+    /// under exactly one new path, keyed by both paths. Read from the staged raw diff the
+    /// snapshot already holds (`--no-renames`), so Stage, Discard and Commit still act on each
+    /// path alone. A content deleted or added more than once, or an empty file, pairs nothing.
+    pub fn staged_renames(&self) -> HashMap<String, Moved> {
+        // An empty blob, for SHA-1 and SHA-256 repositories: any two empty files would pair.
+        const EMPTY: [&str; 2] =
+            ["e69de29bb2d1d6434b8b29ae775ad8c2e48c5391", "473a0f4c3be8a93681a267e3b1e9a7dcda1185436fe141f7749120a303721813"];
+        let mut gone: HashMap<&str, Vec<&str>> = HashMap::new();
+        let mut added: HashMap<&str, Vec<&str>> = HashMap::new();
+        let mut fields = self.staged.split(|&b| b == 0);
+        // With --no-renames the raw diff alternates ":<mode> <mode> <id> <id> <status>" and one path.
+        while let (Some(header), Some(path)) = (fields.next(), fields.next()) {
+            let (Ok(header), Ok(path)) = (std::str::from_utf8(header), std::str::from_utf8(path)) else { continue };
+            if !safe_path(path) {
+                continue;
+            }
+            match header.split(' ').collect::<Vec<_>>()[..] {
+                [_, _, id, _, "D"] if !EMPTY.contains(&id) => gone.entry(id).or_default().push(path),
+                [_, _, _, id, "A"] if !EMPTY.contains(&id) => added.entry(id).or_default().push(path),
+                _ => {}
+            }
+        }
+        let mut out = HashMap::new();
+        for (id, from) in gone {
+            if let ([from], Some([to])) = (&from[..], added.get(id).map(Vec::as_slice)) {
+                out.insert(to.to_string(), Moved::From(from.to_string()));
+                out.insert(from.to_string(), Moved::To(to.to_string()));
+            }
+        }
+        out
+    }
+
+    /// For a picture: `from` deleted and staged again as `to`, as `git mv` leaves them.
+    pub fn simulate_rename(&mut self, from: &str, to: &str) {
+        let id = "8f3c0e6b2d1a4c5e9b7f0a1d2c3e4f5a6b7c8d9e";
+        let zero = "0".repeat(40);
+        for (path, status, record) in
+            [(from, "D ", format!(":100644 000000 {id} {zero} D")), (to, "A ", format!(":000000 100644 {zero} {id} A"))]
+        {
+            self.files.push(Change { path: path.into(), status: status.into(), fingerprint: Some([0; 32]) });
+            self.staged.extend(record.bytes().chain([0]).chain(path.bytes()).chain([0]));
+        }
+    }
+}
+
+/// Where a staged rename's other half is: on the new path's row, the path it came from; on the
+/// deleted path's row, the path it went to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Moved {
+    From(String),
+    To(String),
 }
 
 pub fn simulated(paths: &[String]) -> Snapshot {
