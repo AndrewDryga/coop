@@ -1860,6 +1860,12 @@ type semanticHistoryCommit struct {
 }
 
 func semanticHistoryCommitsExact(repo string, rawHistory []rawAuditCommit) ([]semanticHistoryCommit, error) {
+	return semanticHistoryCommitsRepeating(repo, rawHistory, nil)
+}
+
+// semanticHistoryCommitsRepeating is semanticHistoryCommitsExact where the tasks repeats names may
+// be bound by more than one commit of rawHistory. Only auditReopenCurrentHistory passes one.
+func semanticHistoryCommitsRepeating(repo string, rawHistory []rawAuditCommit, repeats func(task string) bool) ([]semanticHistoryCommit, error) {
 	commits := make([]TaskTrailerCommit, len(rawHistory))
 	for i := range rawHistory {
 		raw := rawHistory[i]
@@ -1876,12 +1882,13 @@ func semanticHistoryCommitsExact(repo string, rawHistory []rawAuditCommit) ([]se
 	if err != nil {
 		return nil, err
 	}
-	return semanticHistoryCommitsFromChangeTrees(commits, changeTrees)
+	return semanticHistoryCommitsFromChangeTrees(commits, changeTrees, repeats)
 }
 
 func semanticHistoryCommitsFromChangeTrees(
 	commits []TaskTrailerCommit,
 	changeTrees []string,
+	repeats func(task string) bool,
 ) ([]semanticHistoryCommit, error) {
 	if len(changeTrees) != len(commits) {
 		return nil, errors.New("complete audit history changes are incomplete")
@@ -1897,7 +1904,7 @@ func semanticHistoryCommitsFromChangeTrees(
 		}
 		if len(commit.Values) == 1 {
 			taskIDs[i] = commit.Values[0]
-			if seen[taskIDs[i]] {
+			if seen[taskIDs[i]] && (repeats == nil || !repeats(taskIDs[i])) {
 				return nil, fmt.Errorf("commit %s adds a duplicate task binding %s", shortCommit(commit.fullSHA), taskIDs[i])
 			}
 			seen[taskIDs[i]] = true
@@ -2923,7 +2930,14 @@ func auditReopenCurrentHistory(repo, head, id string, record AuditReopenRecord) 
 	); err != nil {
 		return nil, fmt.Errorf("read current raw audit history: %w", err)
 	}
-	complete, err := semanticHistoryCommitsExact(repo, rawCurrent)
+	// Another task may be bound more than once here: outside a loop a follow-up commit may carry its
+	// trailer again (2026-12-18), and that must not stop this task closing. Its commits are judged
+	// below (repeatedTaskBindings); the reopened task's own binding stays exactly one.
+	recorded := map[string]bool{id: true}
+	for _, commit := range record.History {
+		recorded[commit.TaskID] = true
+	}
+	complete, err := semanticHistoryCommitsRepeating(repo, rawCurrent, func(task string) bool { return !recorded[task] })
 	if err != nil {
 		return nil, fmt.Errorf("read current complete audit history: %w", err)
 	}
@@ -2956,7 +2970,8 @@ func auditReopenCurrentHistory(repo, head, id string, record AuditReopenRecord) 
 			continue
 		}
 		if commit.semantic.TaskID != "" &&
-			len(bindings[commit.semantic.TaskID]) != 1 {
+			len(bindings[commit.semantic.TaskID]) != 1 &&
+			!repeatedTaskBindings(complete[len(record.History)+1:], id, commit.semantic.TaskID, bindings) {
 			return nil, fmt.Errorf("task %s no longer has exactly one reachable history binding: %s", commit.semantic.TaskID, shortCommits(bindings[commit.semantic.TaskID]))
 		}
 	}
@@ -2966,6 +2981,27 @@ func auditReopenCurrentHistory(repo, head, id string, record AuditReopenRecord) 
 		return nil, err
 	}
 	return complete[1:], nil
+}
+
+// repeatedTaskBindings reports that task, another task than the reopened id, may keep several
+// commits carrying its trailer in this audit: every one of them landed after the history the review
+// recorded (later, the replayed commits after it), as when a follow-up commit outside a loop repeats
+// a finished task's trailer. A task the review recorded keeps the one-binding rule, so a later commit
+// binding it again still makes the record stale for a person's unblock to move it past them
+// (movedAuditReopen), and so does a binding before the reopened task's commit or among commits a
+// moved record sets aside. Git must still read the same commits (auditReopenGitBindings), a rewrite
+// of the reopened task's commit still needs every task bound once (auditReopenCompletionValid), and a
+// loop attempt that adds a trailer is still judged by its own range checks.
+func repeatedTaskBindings(later []semanticHistoryCommit, id, task string, bindings map[string][]string) bool {
+	if task == id || len(bindings[task]) < 2 {
+		return false
+	}
+	for _, sha := range bindings[task] {
+		if !slices.ContainsFunc(later, func(c semanticHistoryCommit) bool { return c.sha == sha && c.semantic.TaskID == task }) {
+			return false
+		}
+	}
+	return true
 }
 
 // auditReopenGitBindings refuses when Git's own reading of HEAD's history binds the task, a task of
@@ -3017,6 +3053,11 @@ func auditReopenGitBindings(repo, head, id string, record AuditReopenRecord, raw
 		if len(read) == 1 && len(raw[task]) == 1 && strings.HasPrefix(raw[task][0], read[0]) {
 			continue
 		}
+		// Another task bound several times after the review (repeatedTaskBindings): Git must read
+		// the same commits.
+		if i >= recorded && len(raw[task]) > 1 && sameBindings(read, raw[task]) {
+			continue
+		}
 		shown := "none"
 		if len(read) > 0 {
 			shown = shortCommits(read)
@@ -3029,6 +3070,24 @@ func auditReopenGitBindings(repo, head, id string, record AuditReopenRecord, raw
 			bindingLabel(task), shown, CoopTaskTrailer, bindingLabel(task))
 	}
 	return nil
+}
+
+// sameBindings reports that Git's abbreviated reading and the raw parse's full ids are one set.
+func sameBindings(read, raw []string) bool {
+	if len(read) != len(raw) {
+		return false
+	}
+	for _, sha := range raw {
+		if !slices.ContainsFunc(read, func(short string) bool { return short != "" && strings.HasPrefix(sha, short) }) {
+			return false
+		}
+	}
+	for _, short := range read {
+		if !slices.ContainsFunc(raw, func(sha string) bool { return short != "" && strings.HasPrefix(sha, short) }) {
+			return false
+		}
+	}
+	return true
 }
 
 // auditShallowRefusal refuses a shallow history. Git's log stops at a shallow boundary, which a box
@@ -3256,7 +3315,19 @@ func rebasedAuditReopenRecord(repo, base, head, id string, record AuditReopenRec
 		}
 		rebased.BaselineHead = forkspace.GitOut(repo, "rev-parse", "--verify", head+"^{commit}")
 		rebased.History = history
-		return rebased, nil
+		if validateAuditReopenRecord(rebased, id) == nil {
+			return rebased, nil
+		}
+		// Another task bound more than once after the review (repeatedTaskBindings) cannot join
+		// History, which holds each task to one commit. The record keeps its reviewed history and
+		// sets those commits and the repair aside as a person's unblock does (movedAuditReopen), so
+		// the reopened task and the tasks the review recorded keep every check.
+		moved, err := movedAuditReopen(repo, id, unmovedAuditReopen(record), head)
+		if err != nil {
+			return AuditReopenRecord{}, err
+		}
+		moved.UnblockPending, moved.Repaired = false, true
+		return moved, nil
 	}
 	baseHistory, err := auditReopenCurrentHistory(repo, base, id, record)
 	if err != nil {

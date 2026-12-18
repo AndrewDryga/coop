@@ -114,3 +114,53 @@ func TestReopenStillRefusesCommitsALoopCannotFinishOn(t *testing.T) {
 		})
 	}
 }
+
+// A merge as the newer commit, and a final review still waiting on the task without an accepted
+// pair, refuse with the several-commits exit code and change nothing.
+func TestReopenRefusesAMergedPairAndAWaitingReview(t *testing.T) {
+	t.Run("merge", func(t *testing.T) {
+		repo, git := gitRepo(t)
+		git("commit", "-q", "--allow-empty", "-m", "base")
+		if err := os.WriteFile(filepath.Join(repo, "f.txt"), []byte("one\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		git("add", "f.txt")
+		git("commit", "-q", "-m", "One\n\nCoop-Task: m")
+		git("checkout", "-q", "-b", "side")
+		if err := os.WriteFile(filepath.Join(repo, "g.txt"), []byte("side\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		git("add", "g.txt")
+		git("commit", "-q", "-m", "Side")
+		git("checkout", "-q", "-")
+		git("merge", "-q", "--no-ff", "-m", "Merge the side\n\nCoop-Task: m", "side")
+		root := filepath.Join(repo, TasksRoot)
+		doneTask(t, repo, root, "m")
+		code, err := CmdTasksFolder(repo, root, []string{"reopen", "m", "fix", "--json"})
+		if code != ReopenExitSeveralCommits || err == nil || !strings.Contains(err.Error(), "is a merge") {
+			t.Fatalf("reopen = %d, %v", code, err)
+		}
+		if _, ok, _ := ReadAuditReopenRecord(root, "m"); ok {
+			t.Fatal("a refusal left review authority")
+		}
+	})
+	t.Run("waiting review without a pair", func(t *testing.T) {
+		repo, root, _, assignment, subject, plan := pendingReviewTestCompletion(t)
+		if err := assignment.Lease.MarkCompletedForReview(repo, subject, plan, false); err != nil {
+			t.Fatal(err)
+		}
+		if err := assignment.Lease.Release(); err != nil {
+			t.Fatal(err)
+		}
+		writeTaskFile(t, filepath.Join(repo, "change.txt"), "review me again\n")
+		git(t, repo, "add", "change.txt")
+		git(t, repo, "commit", "-qm", "follow up\n\nCoop-Task: review-me")
+		code, err := CmdTasksFolder(repo, root, []string{"reopen", "review-me", "fix", "--json"})
+		if code != ReopenExitSeveralCommits || err == nil || !strings.Contains(err.Error(), "a final review still waits on it") {
+			t.Fatalf("reopen = %d, %v", code, err)
+		}
+		if current, _ := mustCurrentTask(t, root, "review-me"); current.State != StateDone {
+			t.Fatalf("refused task moved to %s", current.State)
+		}
+	})
+}

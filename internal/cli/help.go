@@ -1327,7 +1327,9 @@ OPTIONS
   lists them in its log, unless a loop is running in the checkout or a final
   review waits on the task itself. A final review that waits on an earlier
   task does not hold the close back. co:op prints that task, and its review
-  can still reopen it.
+  can still reopen it. A task reopened before such commits still closes when
+  every commit carrying the other task's trailer came after the reopen. If
+  one came earlier, done says to block the reopened task and unblock it first.
 
   --force is for a person at a terminal who has checked the work. co:op leaves
   the checklist as it is and notes what was open in the task's log.

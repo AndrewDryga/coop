@@ -93,7 +93,18 @@ replacement grafts, shallow boundaries, malformed objects, oversized commits or 
 non-commit parents therefore fail closed without discarding ancestry or blocking the batch reader.
 The generation may still re-close an independently disproved finding
 without changing Git. A duplicate/redirected binding, message-only receipt rewrite, or task-local
-forgery is rejected. Failed attempts retain the generation;
+forgery is rejected. One exception, the only place the audit lets a task be bound twice
+(`repeatedTaskBindings`, 2026-12-18): a task the review did not record may carry its trailer on
+several commits when every one of them landed after the recorded history, on the path replayed to
+HEAD, and Git reads the same commits (`sameBindings`), as when a follow-up commit outside a loop
+repeats a finished task's trailer. A recorded task bound again still makes the record stale for the
+unblock that sets those commits aside. The reopened task's own binding, a binding outside that history,
+a rewrite of the subject (`auditReopenCompletionValid` still wants one binding per replayed task)
+and a loop attempt's own trailers keep the old rules; where they refuse, `coop tasks done` prints
+block then unblock ("restored or validated audited baseline"), which moves the record past the
+commits (`TestThePrintedRecoveryClosesAStillRefusedTask`). A blocked or timed-out attempt that
+committed the fix over such commits rebases onto a moved record (`rebasedAuditReopenRecord`), since
+History holds each task to one commit. Failed attempts retain the generation;
 when a validated rewrite parks the task blocked for external acceptance, the still-held lease
 rebases that same generation to the rewritten subject while retaining the descendant baseline.
 Unblocking therefore resumes the same single-use authority rather than requiring another rewrite.
@@ -221,6 +232,8 @@ A pending review on the task keeps its own pair, or refuses without one.
 The move snapshots task.md too, and a failure restores the feedback record with everything else.
 
 ## Changelog
+- 2026-12-18 — another task's repeated trailer after a reopened task's commit no longer stops it
+  closing (task 2026-12-18-let-a-reopened-task-close-when-a-later-commit-re).
 - 2026-12-18 — a person's reopen takes a task two commits bind, on that pair (task
   2026-12-18-let-coop-tasks-reopen-take-a-finished-task-that).
 - 2026-12-12 — a person's `coop tasks reopen` and its feedback record (task

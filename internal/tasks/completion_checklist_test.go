@@ -579,8 +579,10 @@ func TestForcedCloseOfAPendingSubjectNamesAReviewWaitingOnAnEarlierTask(t *testi
 // reopened, or sits parked at the round cap, the review's reopen gives the same record before and
 // after the close: the earlier task's commit alone, rework from HEAD, nothing replayed, so a re-close
 // without a commit or one repair settles it and no rewrite can. A task reopened before the later
-// commits landed holds authority they made stale, and it is as stale before the close as after: a
-// person's unblock moves it past them either way. A parked task keeps the close from nothing: a
+// commits landed keeps its authority: another task's commits after the review may carry that task's
+// trailer more than once (repeatedTaskBindings, 2026-12-18), so the reopened task still closes with
+// its own one repair or none, before the close as after; a person's unblock would still move it past
+// them. A parked task keeps the close from nothing: a
 // loop leaves it parked, so a close that waited on it would wait for a person.
 func TestClosingALaterTaskLeavesAnEarlierReviewAsItWas(t *testing.T) {
 	reopen := func(t *testing.T, repo, root, id string) {
@@ -610,7 +612,7 @@ func TestClosingALaterTaskLeavesAnEarlierReviewAsItWas(t *testing.T) {
 			later()
 			reopen(t, repo, root, id)
 		}},
-		"reopened before the later commits": {state: StateInProgress, reopened: true, stale: true, arrange: func(t *testing.T, repo, root, id string, later func()) {
+		"reopened before the later commits": {state: StateInProgress, reopened: true, arrange: func(t *testing.T, repo, root, id string, later func()) {
 			reopen(t, repo, root, id)
 			later()
 		}},
@@ -692,8 +694,10 @@ func TestClosingALaterTaskLeavesAnEarlierReviewAsItWas(t *testing.T) {
 					if (seen.Stale != "") != tc.stale {
 						t.Fatalf("%s: the reopened task's authority at HEAD = %q; want it stale = %t", when, seen.Stale, tc.stale)
 					}
-					// A person's unblock moves stale authority past the later commits, closed or not.
-					if moved, err := auditReopenForUnblock(repo, head, subject.ID, stored); err != nil || !setAside(moved) {
+					// A person's unblock moves the authority past the later commits, closed or not, or
+					// keeps it where it already holds at HEAD.
+					if moved, err := auditReopenForUnblock(repo, head, subject.ID, stored); err != nil ||
+						!setAside(moved) && !AuditReopenCurrentValid(repo, head, subject.ID, moved) {
 						t.Fatalf("%s: an unblock would give %+v, %v; want the later commits set aside", when, moved, err)
 					}
 				}
