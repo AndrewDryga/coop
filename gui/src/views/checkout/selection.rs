@@ -7,21 +7,38 @@ pub(super) fn single_hunk(targets: &Selection) -> bool {
     targets.len() == 1 && matches!(targets.values().next(), Some(Pick::Hunks { ids, .. }) if ids.len() == 1)
 }
 
-pub(super) fn check(on: bool, partial: bool) -> Div {
+/// A file's staging box. One that cannot be pressed now has no fill and the disabled ink.
+pub(super) fn check(on: bool, partial: bool, enabled: bool) -> Div {
+    let (edge, ink) = match (on, enabled) {
+        (_, false) => (theme::ring(), theme::text_disabled()),
+        (true, true) => (theme::amber(), theme::on_accent()),
+        (false, true) => (theme::white(0.25), theme::on_accent()),
+    };
     div()
         .size(px(14.))
         .flex_none()
         .rounded(px(4.))
         .border_1()
-        .border_color(if on { theme::amber() } else { theme::white(0.25) })
+        .border_color(edge)
         .flex()
         .items_center()
         .justify_center()
         .when(on, |d| {
-            d.bg(theme::amber())
-                .when(partial, |d| d.child(div().w(px(8.)).h(px(2.)).bg(theme::on_accent())))
-                .when(!partial, |d| d.child(icon("check", 12., theme::on_accent())))
+            d.when(enabled, |d| d.bg(theme::amber()))
+                .when(partial, |d| d.child(div().w(px(8.)).h(px(2.)).bg(ink)))
+                .when(!partial, |d| d.child(icon("check", 12., ink)))
         })
+}
+
+/// Why a file's staging box takes no press now.
+pub(super) fn stage_why(selectable: bool, loading: bool) -> &'static str {
+    if !selectable {
+        "Read only: this file cannot be staged from here"
+    } else if loading {
+        "Wait for the changes to load"
+    } else {
+        "Wait for Git to finish"
+    }
 }
 
 // File navigation and the context menu share a highlight. Only explicit
@@ -263,28 +280,36 @@ pub(super) fn hunk(
         let to = r.feed.neighbor(i, n, back);
         let from = preview.clone();
         let name = if back { "up" } else { "down" };
-        tool(name, to.is_some())
-            .w(px(20.))
-            .child(icon(name, 13., if to.is_some() { theme::body() } else { theme::white(0.2) }))
-            .tooltip(tip(if back { "Previous hunk" } else { "Next hunk" }))
-            .when_some(to, |d, to| {
-                d.hover(|s| s.bg(theme::white(0.08))).on_click(cx.listener(move |this, _, _, cx| {
-                    if let Some(r) = this.checkout.as_mut().filter(|r| r.feed.valid(i, &from)) {
-                        r.feed.jump(to);
-                        cx.notify();
-                    }
-                }))
-            })
+        let base = tool(name, to.is_some()).w(px(20.));
+        let base = match to {
+            Some(_) => base.child(icon(name, 13., theme::body())).tooltip(tip(if back { "Previous hunk" } else { "Next hunk" })),
+            None => disabled(base, if back { "This is the first hunk" } else { "This is the last hunk" })
+                .child(icon(name, 13., theme::text_disabled())),
+        };
+        base.when_some(to, |d, to| {
+            d.hover(|s| s.bg(theme::white(0.08))).on_click(cx.listener(move |this, _, _, cx| {
+                if let Some(r) = this.checkout.as_mut().filter(|r| r.feed.valid(i, &from)) {
+                    r.feed.jump(to);
+                    cx.notify();
+                }
+            }))
+        })
     };
     let select = tool(if staged { "unstage-hunk" } else { "select-hunk" }, enabled)
         .w(px(68.))
         .gap(px(4.))
         .when(staged, |d| d.text_color(theme::cyan()).child(icon("check", 12., theme::cyan())))
         .child(if staged { "Staged" } else { "Stage" })
-        .tooltip(tip(format!(
-            "{}\n{range}",
-            if staged { "Unstage this hunk from the Coop commit" } else { "Stage this hunk for the Coop commit" }
-        )))
+        .map(|d| {
+            if enabled {
+                d.tooltip(tip(format!(
+                    "{}\n{range}",
+                    if staged { "Unstage this hunk from the Coop commit" } else { "Stage this hunk for the Coop commit" }
+                )))
+            } else {
+                disabled(d, stage_why(true, r.loading))
+            }
+        })
         .when(enabled, |d| {
             d.hover(|s| s.bg(theme::white(0.08))).on_click(cx.listener(move |this, _, _, cx| {
                 if !this.checkout_writing

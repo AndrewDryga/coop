@@ -732,7 +732,12 @@ fn sections(
             let line = top + n as f32 * SECTION_H + 12.0;
             let before = said_at.iter().any(|t| *t < line - 2.0);
             let step = |id: &'static str, glyph: &'static str, says: &'static str, goes: bool, cx: &mut Context<Shell>| {
-                icon_button_if(id, glyph, says, goes).rounded_full().when(goes, |d| {
+                let why = match id {
+                    "talk-start" => "Already at the start of the conversation",
+                    "talk-prev" => "No earlier message of yours or open question",
+                    _ => "Already at the newest message",
+                };
+                icon_button_if(id, glyph, says, goes, why).rounded_full().when(goes, |d| {
                     d.on_click(cx.listener(move |this, _, _, cx| match id {
                         "talk-start" => {
                             if let Some(ix) = talk_at {
@@ -2839,11 +2844,11 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                                     .items_center()
                                     .gap(px(2.))
                                     .child(
-                                        icon_button_if("timeline-zoom-out", "minus", if less { "Zoom out  ⌘ scroll" } else { "Zoomed out as far as the chart goes" }, less)
+                                        icon_button_if("timeline-zoom-out", "minus", "Zoom out  ⌘ scroll", less, "Zoomed out as far as the chart goes")
                                             .when(less, |d| d.on_click(cx.listener(|this, _, _, cx| this.timeline_zoom(1.0 / 1.5, cx)))),
                                     )
                                     .child(
-                                        icon_button_if("timeline-zoom-in", "plus", if more { "Zoom in  ⌘ scroll" } else { "Zoomed in as far as the chart goes" }, more)
+                                        icon_button_if("timeline-zoom-in", "plus", "Zoom in  ⌘ scroll", more, "Zoomed in as far as the chart goes")
                                             .when(more, |d| d.on_click(cx.listener(|this, _, _, cx| this.timeline_zoom(1.5, cx)))),
                                     )
                                     .child(
@@ -3122,7 +3127,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                             _ => projects.first().filter(|_| projects.len() == 1).map(|p| p.name.clone()),
                         };
                         let Some(project) = one else {
-                            return d.when(!names.is_empty(), |d| d.child(div().flex_1()).child(icon_button_if("queue-choose","play","Runs a project's queue: one loop takes its todo tasks one by one. Pick one project in the sidebar first.",false).size(px(24.))));
+                            return d.when(!names.is_empty(), |d| d.child(div().flex_1()).child(icon_button_if("queue-choose","play","Run the queue",false,"Runs a project's queue: one loop takes its todo tasks one by one. Pick one project in the sidebar first.").size(px(24.))));
                         };
                         let foreground = w.runs.iter().any(|r| r.project == project && r.kind == RunKind::Loop);
                         let detached = if shell.mode == Mode::Demo { Some(foreground) } else { w.project(&project).and_then(|p| p.background_loop) };
@@ -3131,7 +3136,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                             d.child(div().flex_1()).child(small("queue-stop", "pause", theme::success()).tooltip(tip("Stop the queue after the task the loop is on.")).on_click(cx.listener(move |this, _, _, cx| this.stop_queue(&name, cx))))
                         } else if foreground || detached.is_none() {
                             let why = if foreground { "The loop is running in a terminal. Stop it there." } else { "Waiting for the loop status." };
-                            d.child(div().flex_1()).child(icon_button_if("queue-busy","pause",why,false))
+                            d.child(div().flex_1()).child(icon_button_if("queue-busy","pause","Stop the queue",false,why))
                         } else if names.is_empty() {
                             d
                         } else {
@@ -3473,6 +3478,11 @@ fn project_picker(shell: &Shell, projects: &[&Project], chosen: &str, cx: &mut C
         .when(open, |d| d.child(gpui::deferred(menu).with_priority(2)))
 }
 
+/// Why the New task form cannot file into a queue `coop` could not read.
+fn unreadable_queue(path: &str) -> String {
+    format!("Coop cannot read the task folder {path}")
+}
+
 /// How the New task form names a queue: Root for the project's own, else the subproject's folder.
 fn queue_label(path: &str) -> &str {
     if path == ".agent/tasks" { "Root" } else { path.strip_suffix("/.agent/tasks").unwrap_or(path) }
@@ -3494,18 +3504,7 @@ fn queue_picker(shell: &Shell, p: &Project, chosen: Option<&str>, cx: &mut Conte
             let label = queue_label(&path).to_owned();
             // Out of the Tab order, as it takes no press.
             if !ok {
-                return div()
-                    .id(("create-queue", i))
-                    .h(px(30.))
-                    .px(px(8.))
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap(px(8.))
-                    .text_size(px(13.))
-                    .text_color(theme::white(0.36))
-                    .tooltip(tip(format!("Unavailable: {path}")))
-                    .child(div().min_w_0().clipped(label))
+                return disabled_menu_row(("create-queue", i), label, unreadable_queue(&path))
                     .child(div().flex_1())
                     .child(div().flex_none().text_size(px(12.)).child("Unavailable"));
             }
@@ -3656,7 +3655,7 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
                                 let (path, name, dir) = (path.clone(), p.name.clone(), p.path.clone());
                                 let label = queue_label(&path);
                                 if !ok {
-                                    return idle_button(("queue", i), "Unavailable", path.clone()).child(format!(" · {label}"));
+                                    return idle_button(("queue", i), "Unavailable", unreadable_queue(&path)).child(format!(" · {label}"));
                                 }
                                 toggle_chip(("queue", i), label.to_owned(), None, queue == Some(path.as_str()), theme::cyan())
                                     .tooltip(tip(path.clone()))
@@ -5535,7 +5534,7 @@ pub fn message_box(
             .tooltip(tip(hint))
             .on_click(send)
     } else {
-        compose_action(id, false).bg(theme::white(0.06)).child(icon(glyph, 15., theme::muted())).tooltip(tip(why))
+        compose_idle(id, glyph, why)
     };
     let actions =
         div().flex().gap(px(6.)).child(submit).when(busy, |d| d.child(compose_stop("message-stop", "Stop the agent").on_click(stop)));
@@ -5552,6 +5551,12 @@ pub(super) fn compose_stop(id: &'static str, hint: &'static str) -> gpui::Statef
 
 fn compose_action(id: &'static str, enabled: bool) -> gpui::Stateful<Div> {
     action_if(id, enabled).size(px(28.)).flex().flex_none().items_center().justify_center().rounded(px(8.))
+}
+
+/// A message card's button that cannot be pressed now: the shared disabled look, framed as
+/// `idle_button` is, so it never reads as a resting button.
+fn compose_idle(id: &'static str, glyph: &str, why: &'static str) -> gpui::Stateful<Div> {
+    disabled(compose_action(id, false).border_1().border_color(theme::ring()), why).child(icon(glyph, 15., theme::text_disabled()))
 }
 
 pub(super) fn compose_card(input: gpui::Entity<crate::input::TextInput>, tools: Option<Div>, act: impl IntoElement, bottom: f32) -> Div {
@@ -5577,16 +5582,15 @@ pub fn note_box(
     does: &'static str,
     add: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> Div {
-    let round = compose_action("note-add", ready);
     let act = if ready {
-        round
+        compose_action("note-add", true)
             .bg(theme::amber())
             .hover(|s| s.bg(theme::amber_hover()))
             .child(icon("plus", 15., theme::on_accent()))
             .tooltip(tip(does))
             .on_click(add)
     } else {
-        round.bg(theme::white(0.06)).child(icon("plus", 15., theme::muted())).tooltip(tip(why))
+        compose_idle("note-add", "plus", why)
     };
     compose_card(input, None, act, 4.)
 }

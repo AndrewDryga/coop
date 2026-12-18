@@ -455,13 +455,14 @@ fn row(cols: Columns, shell: &Shell, w: &World, b: &BoxStat, place: Place, cx: &
                         .rounded(px(5.))
                         .when(armed, |d| d.bg(theme::white(0.10)))
                         .when(able && !armed, |d| d.opacity(0.45).hover(|s| s.opacity(1.0).bg(theme::white(0.10))))
-                        .when(!able, |d| d.opacity(0.2))
-                        .tooltip(tip(if able {
-                            "Stop or kill this box"
-                        } else {
-                            "coop does not list this box, so it cannot be stopped from here."
-                        }))
-                        .child(icon(if armed { "x" } else { "power" }, 13., theme::muted()))
+                        .map(|d| {
+                            if able {
+                                d.tooltip(tip("Stop or kill this box"))
+                            } else {
+                                disabled(d, "coop does not list this box, so it cannot be stopped from here.")
+                            }
+                        })
+                        .child(icon(if armed { "x" } else { "power" }, 13., if able { theme::muted() } else { theme::text_disabled() }))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
                             if able {

@@ -478,9 +478,9 @@ pub(crate) fn panel(shell: &Shell, cx: &mut Context<Shell>) -> Option<gpui::AnyE
         .text_size(px(12.))
         .font_weight(FontWeight::MEDIUM)
         .text_color(theme::body())
-        .child(icon("sparkles", 14., theme::amber()))
+        .child(icon("sparkles", 14., if ready { theme::amber() } else { theme::text_disabled() }))
         .child("Ask Super Agent")
-        .when(!ready, |d| d.opacity(0.5))
+        .map(|d| if ready { d } else { disabled(d, "Wait for the checks to load") })
         .when(ready, |d| {
             d.hover(|s| s.bg(theme::white(0.07)).text_color(theme::text()))
                 .tooltip(tip("Send these checks to the project Super Agent"))

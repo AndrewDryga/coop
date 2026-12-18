@@ -1073,9 +1073,10 @@ show a stopped agent. `said-files=<folder>` puts messages that
 name files in that folder in the project conversation, with one file missing; `hover=` and
 `click=` then rest on or press a tag.
 The pointer and key steps in `COOP_GUI_TASKS` run in their order, in window points:
-`hover=<x>x<y>`, `click=<x>x<y>` (also `right-click=`, `cmd-click=`, `shift-click=`),
+`hover=<x>x<y>` (rests there first, and again in its place after earlier steps), `click=<x>x<y>` (also `right-click=`, `cmd-click=`, `shift-click=`),
 `wheel=<x>x<y>x<dy>`, `type=<text>` and `key=<name>`. `key=` presses and releases one key:
-`tab`, `shift-tab`, `escape`, `enter`, `up` or `down`. A `key=tab` after a click shows that
+`tab`, `shift-tab`, `escape`, `enter`, `up`, `down` or `settings` (presses Command-comma, which opens Settings). After it, `updates=off`, `checks` or `on`
+stands in for the updater the demo lacks, so the sheet shows its update options in that state. A `key=tab` after a click shows that
 control's focus ring in the shot.
 `COOP_GUI_DO=settings` opens the Settings sheet; `settings:configuration` or `settings:reader`
 shows that runtime problem and `settings:changed` another runtime chosen than the one running.

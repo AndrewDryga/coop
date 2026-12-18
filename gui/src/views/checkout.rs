@@ -936,7 +936,8 @@ fn file_list(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div {
                                         .flex()
                                         .items_center()
                                         .justify_center()
-                                        .child(selection::check(checked, partial))
+                                        .child(selection::check(checked, partial, enabled))
+                                        .map(|d| if enabled { d } else { disabled(d, selection::stage_why(f.selectable(), r.loading)) })
                                         .when(enabled, |d| {
                                             d.on_click(cx.listener(move |this, _, _, cx| {
                                                 this.stage_file(&ticket, i, cx);

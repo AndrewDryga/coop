@@ -458,6 +458,9 @@ fn ordered(r: &Review) -> Vec<usize> {
     order
 }
 
+/// Why the diff's tools wait while a comment is being written.
+const FINISH_COMMENT: &str = "Finish or cancel the comment first";
+
 fn adjacent(order: &[usize], cursor: Option<usize>, back: bool) -> Option<usize> {
     let pos = cursor.and_then(|ix| order.iter().position(|&i| i == ix));
     if back {
@@ -500,10 +503,13 @@ pub(super) fn toolbar(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div
         .text_size(px(12.))
         .text_color(theme::muted());
     if files {
-        for (back, icon, label) in [(true, "left", "Previous file"), (false, "right", "Next file  ⇧⌘U")] {
+        for (back, icon, label, last) in
+            [(true, "left", "Previous file", "This is the first file"), (false, "right", "Next file  ⇧⌘U", "This is the last file")]
+        {
             let enabled = !c.composing() && r.feed.adjacent_file(back).is_some();
+            let why = if c.composing() { FINISH_COMMENT } else { last };
             bar = bar.child(
-                icon_button_if(("checkout-navigate", back as usize), icon, label, enabled)
+                icon_button_if(("checkout-navigate", back as usize), icon, label, enabled, why)
                     .size(px(23.))
                     .when(enabled, |d| d.on_click(cx.listener(move |this, _, _, cx| this.next_checkout_file(back, cx)))),
             );
@@ -531,7 +537,7 @@ pub(super) fn toolbar(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div
         for (back, icon, label) in [(true, "chevron-up", "Previous comment"), (false, "chevron-down", "Next comment")] {
             let ix = adjacent(&order, at, back).filter(|_| !c.composing());
             bar = bar.child(
-                icon_button_if(("comment-jump", back as usize), icon, label, ix.is_some())
+                icon_button_if(("comment-jump", back as usize), icon, label, ix.is_some(), FINISH_COMMENT)
                     .size(px(23.))
                     .when_some(ix, |d, ix| d.on_click(cx.listener(move |this, _, window, cx| jump(this, ix, window, cx)))),
             );
@@ -546,6 +552,7 @@ pub(super) fn toolbar(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div
                 if folded { "chevrons-down" } else { "chevrons-up" },
                 if folded { "Expand all files" } else { "Collapse all files" },
                 !c.composing(),
+                FINISH_COMMENT,
             )
             .when(!c.composing(), |d| {
                 d.on_click(cx.listener(|this, _, _, cx| {

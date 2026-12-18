@@ -116,21 +116,34 @@ pub fn tab_close(id: impl Into<ElementId>) -> Stateful<Div> {
         .child(icon("x", theme::ICON_XS, theme::muted()))
 }
 
-pub fn icon_button(id: impl Into<ElementId>, glyph: &str, label: &'static str) -> Stateful<Div> {
-    icon_button_if(id, glyph, label, true)
+pub fn icon_button(id: impl Into<ElementId>, glyph: &str, label: impl Into<SharedString>) -> Stateful<Div> {
+    icon_button_if(id, glyph, label, true, "")
 }
 
-pub fn icon_button_if(id: impl Into<ElementId>, glyph: &str, label: impl Into<SharedString>, enabled: bool) -> Stateful<Div> {
-    action_if(id, enabled)
-        .size(px(theme::HEIGHT_REGULAR))
-        .flex_none()
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(theme::RADIUS_8))
-        .when(enabled, |button| button.hover(|s| s.bg(theme::wash_control_hover())))
-        .tooltip(tip(label))
-        .child(icon(glyph, theme::ICON_MD, if enabled { theme::muted() } else { alpha(theme::muted(), 0.35) }))
+/// An icon button that may not be pressable now: then it shows `why` in place of its label.
+pub fn icon_button_if(
+    id: impl Into<ElementId>,
+    glyph: &str,
+    label: impl Into<SharedString>,
+    enabled: bool,
+    why: impl Into<SharedString>,
+) -> Stateful<Div> {
+    let base = action_if(id, enabled).size(px(theme::HEIGHT_REGULAR)).flex_none().flex().items_center().justify_center().rounded(px(theme::RADIUS_8));
+    if enabled {
+        base.hover(|s| s.bg(theme::wash_control_hover())).tooltip(tip(label)).child(icon(glyph, theme::ICON_MD, theme::muted()))
+    } else {
+        disabled(base, why).child(icon(glyph, theme::ICON_MD, theme::text_disabled()))
+    }
+}
+
+/// How long the pointer rests on a control that cannot be pressed before it says why: shorter
+/// than a label's tooltip, as the reason is what the person came for.
+pub const WHY_DELAY: std::time::Duration = std::time::Duration::from_millis(120);
+
+/// The one look of a control that cannot be pressed now: no fill, the disabled text color, and
+/// the reason on hover. A control with a frame keeps it, in `theme::ring()`. Never an opacity.
+pub fn disabled(base: Stateful<Div>, why: impl Into<SharedString>) -> Stateful<Div> {
+    base.text_color(theme::text_disabled()).tooltip(tip(why)).tooltip_show_delay(WHY_DELAY)
 }
 
 /// Shared floating navigation for conversations and terminal output.
@@ -312,13 +325,7 @@ impl ButtonSize {
     }
 
     pub fn idle(self, id: impl Into<ElementId>, label: impl Into<SharedString>, why: impl Into<SharedString>) -> Stateful<Div> {
-        self.frame(div().id(id))
-            .child(label.into())
-            .border_1()
-            .border_color(theme::ring())
-            .text_color(theme::text_disabled())
-            .tooltip(tip(why))
-            .tooltip_show_delay(std::time::Duration::from_millis(120))
+        disabled(self.frame(div().id(id)).child(label.into()).border_1().border_color(theme::ring()), why)
     }
 
     /// A button whose command is running: a dot that breathes, and what it is doing. It takes no
@@ -351,24 +358,33 @@ pub fn busy_button(id: impl Into<ElementId>, doing: impl Into<SharedString>) -> 
     ButtonSize::REGULAR.busy(id, doing)
 }
 
-pub fn checkbox(id: &'static str, label: &'static str, on: bool, enabled: bool) -> Stateful<Div> {
-    action_if(id, enabled)
+pub fn checkbox(id: impl Into<ElementId>, label: impl Into<SharedString>, on: bool) -> Stateful<Div> {
+    checkbox_if(id, label, on, true, "")
+}
+
+/// A checkbox that may not be pressable now: then it drops its fill and says `why` on hover.
+pub fn checkbox_if(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    on: bool,
+    enabled: bool,
+    why: impl Into<SharedString>,
+) -> Stateful<Div> {
+    let mark = div()
+        .size(px(16.))
+        .flex_none()
+        .rounded(px(theme::RADIUS_4))
+        .border_1()
         .flex()
         .items_center()
-        .gap(px(theme::SPACE_8))
-        .when(!enabled, |d| d.opacity(0.48))
-        .child(
-            div()
-                .size(px(16.))
-                .rounded(px(theme::RADIUS_4))
-                .border_1()
-                .border_color(theme::border_input())
-                .flex()
-                .items_center()
-                .justify_center()
-                .when(on, |d| d.bg(theme::amber()).child(icon("check", 12., theme::on_accent()))), // scale: the check fills its 16-point box
-        )
-        .child(label)
+        .justify_center();
+    let mark = if enabled {
+        mark.border_color(theme::border_input()).when(on, |d| d.bg(theme::amber()).child(icon("check", 12., theme::on_accent()))) // scale: the check fills its 16-point box
+    } else {
+        mark.border_color(theme::ring()).when(on, |d| d.child(icon("check", 12., theme::text_disabled()))) // scale: the check fills its 16-point box
+    };
+    let base = action_if(id, enabled).flex().items_center().gap(px(theme::SPACE_8)).child(mark).child(label.into());
+    if enabled { base } else { disabled(base, why) }
 }
 
 /// A filter or option that is on or off: its word, a count when it has one, and its color when on.
@@ -398,8 +414,8 @@ pub fn toggle_chip(
         .when_some(count, |d, n| d.child(num(n.to_string()).text_color(if on { color } else { theme::muted() })))
 }
 
-pub fn disabled_menu_row(id: &'static str, label: &'static str, why: &'static str) -> Stateful<Div> {
-    menu_item(id, false).child(label).tooltip(tip(why))
+pub fn disabled_menu_row(id: impl Into<ElementId>, label: impl Into<SharedString>, why: impl Into<SharedString>) -> Stateful<Div> {
+    disabled(menu_item(id, false), why).child(div().min_w_0().clipped(label))
 }
 
 fn menu_item(id: impl Into<ElementId>, enabled: bool) -> Stateful<Div> {
@@ -412,7 +428,7 @@ fn menu_item(id: impl Into<ElementId>, enabled: bool) -> Stateful<Div> {
         .gap(px(theme::SPACE_8))
         .rounded(px(theme::RADIUS_6))
         .text_size(px(theme::TEXT_MD))
-        .text_color(if enabled { theme::text() } else { theme::muted() })
+        .text_color(theme::text())
         .when(enabled, |d| d.hover(|s| s.bg(theme::wash_control_hover())))
 }
 
@@ -538,6 +554,43 @@ mod tests {
             for form in ["button", "danger", "idle", "busy"] {
                 let bounds = cx.debug_bounds(Box::leak(format!("{name}-{form}").into_boxed_str())).unwrap();
                 assert_eq!(bounds.size.height, px(size.height), "{name} {form}");
+            }
+        }
+    }
+
+    #[test]
+    #[cfg(debug_assertions)]
+    fn a_disabled_control_says_why_in_place_of_its_label() {
+        struct Controls(bool);
+        impl Render for Controls {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let on = self.0;
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_start()
+                    .child(icon_button_if("next", "right", "Next file", on, "This is the last file"))
+                    .child(checkbox_if("pick", "Download updates", false, on, "Needs Check for updates"))
+            }
+        }
+        let mut app = gpui::TestAppContext::single();
+        let (view, cx) = app.add_window_view(|_, _| Controls(false));
+        // The icon button, then the checkbox under it.
+        for (at, label, why) in [(point(px(14.), px(14.)), "tip-Next file", "tip-This is the last file"), (point(px(8.), px(36.)), "", "tip-Needs Check for updates")] {
+            for enabled in [false, true] {
+                view.update(cx, |v, cx| {
+                    v.0 = enabled;
+                    cx.notify();
+                });
+                cx.simulate_mouse_move(point(px(300.), px(300.)), None, Default::default());
+                cx.simulate_mouse_move(at, None, Default::default());
+                cx.dispatcher.advance_clock(std::time::Duration::from_secs(1));
+                cx.run_until_parked();
+                cx.update(|window, cx| window.draw(cx).clear(cx));
+                assert_eq!(cx.debug_bounds(why).is_some(), !enabled, "{why} while enabled is {enabled}");
+                if !label.is_empty() {
+                    assert_eq!(cx.debug_bounds(label).is_some(), enabled, "{label} while enabled is {enabled}");
+                }
             }
         }
     }

@@ -423,23 +423,44 @@ impl Shell {
             if !about {
                 let allowed = s.checks && s.downloads;
                 updates = updates
-                    .child(checkbox("auto-check", "Check at launch and every four hours", s.checks, true).on_click(cx.listener(
+                    .child(checkbox("auto-check", "Check at launch and every four hours", s.checks).on_click(cx.listener(
                         move |this, _, _, cx| {
                             cx.global::<Updater>().set_checks(!s.checks);
                             this.sync_updates(cx);
                         },
                     )))
-                    .child(checkbox("auto-download", "Download updates and install on quit", s.downloads, s.checks).when(s.checks, |d| {
-                        d.on_click(cx.listener(move |this, _, _, cx| {
-                            cx.global::<Updater>().set_downloads(!s.downloads);
-                            this.sync_updates(cx);
-                        }))
-                    }))
-                    .child(checkbox("install-idle", "Install and restart when idle", prefs.install_idle, allowed).when(allowed, |d| {
-                        d.on_click(cx.listener(move |this, _, _, cx| {
-                            this.set_preferences(Preferences { install_idle: !prefs.install_idle, ..prefs }, cx);
-                        }))
-                    }))
+                    // Each option needs the ones above it: set in under them, and saying so while it is off.
+                    .child(
+                        checkbox_if(
+                            "auto-download",
+                            "Download updates and install on quit",
+                            s.downloads,
+                            s.checks,
+                            "Needs Check at launch and every four hours.",
+                        )
+                        .ml(px(theme::SPACE_24))
+                        .when(s.checks, |d| {
+                            d.on_click(cx.listener(move |this, _, _, cx| {
+                                cx.global::<Updater>().set_downloads(!s.downloads);
+                                this.sync_updates(cx);
+                            }))
+                        }),
+                    )
+                    .child(
+                        checkbox_if(
+                            "install-idle",
+                            "Install and restart when idle",
+                            prefs.install_idle,
+                            allowed,
+                            if s.checks { "Needs Download updates and install on quit." } else { "Needs Check at launch and every four hours." },
+                        )
+                        .ml(px(theme::SPACE_24))
+                        .when(allowed, |d| {
+                            d.on_click(cx.listener(move |this, _, _, cx| {
+                                this.set_preferences(Preferences { install_idle: !prefs.install_idle, ..prefs }, cx);
+                            }))
+                        }),
+                    )
                     .child(hint(
                         "These apply at once. Installing when idle waits for a minute in the background with no agents, services or queued work in any project.",
                     ));

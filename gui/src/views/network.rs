@@ -566,8 +566,8 @@ impl PageRange {
         } else {
             fmt_count(total as u64)
         };
-        let arrow = |id, glyph, label, target: f32, enabled| {
-            icon_button_if(id, glyph, label, enabled).size(px(24.)).when(enabled, |b| {
+        let arrow = |id, glyph, label, target: f32, enabled, why: &'static str| {
+            icon_button_if(id, glyph, label, enabled, why).size(px(24.)).when(enabled, |b| {
                 let handle = scroll.handle.clone();
                 b.on_click(cx.listener(move |_, _, _, cx| {
                     handle.set_offset(gpui::point(px(0.), px(-target)));
@@ -575,20 +575,28 @@ impl PageRange {
                 }))
             })
         };
-        let (back, forward, newer, older) = if runs {
-            ("newer-runs", "older-runs", "Newer runs", "Older runs")
+        let (back, forward, newer, older, newest, oldest) = if runs {
+            ("newer-runs", "older-runs", "Newer runs", "Older runs", "Already showing the newest runs", "Already showing the oldest runs")
         } else {
-            ("newer-connections", "older-connections", "Newer connections", "Older connections")
+            (
+                "newer-connections",
+                "older-connections",
+                "Newer connections",
+                "Older connections",
+                "Already showing the newest connections",
+                "Already showing the oldest connections",
+            )
         };
         div().flex().items_center().gap(px(4.)).when(total > 0, |d| d.child(num(count).text_size(px(12.)).text_color(theme::muted()))).when(
             self.limit > 0.,
             |d| {
-                d.child(arrow(back, "left", newer, self.newer, self.top > 0.)).child(arrow(
+                d.child(arrow(back, "left", newer, self.newer, self.top > 0., newest)).child(arrow(
                     forward,
                     "right",
                     older,
                     self.older,
                     self.top < self.limit,
+                    oldest,
                 ))
             },
         )
@@ -1160,12 +1168,17 @@ fn network_settings(mode: &str, services: bool, locked: Option<&'static str>, cx
                 .child(hint),
         )
         .child(
-            checkbox("project-services", "Use project services", services && !offline, enabled && !offline)
+            checkbox_if(
+                "project-services",
+                "Use project services",
+                services && !offline,
+                enabled && !offline,
+                locked.unwrap_or("Offline blocks every connection, so the box cannot reach project services."),
+            )
                 .mt(px(12.))
                 .h(px(28.))
                 .flex_row_reverse()
                 .justify_between()
-                .when_some(locked, |d, why| d.tooltip(tip(why)))
                 .when(enabled && !offline, |d| {
                     d.on_click(cx.listener(move |this, _, _, cx| {
                         if let Some(session) = &this.approve {

@@ -645,16 +645,16 @@ fn heading(shell: &Shell, p: usize, cx: &mut Context<Shell>) -> AnyElement {
                     .px(px(7.))
                     .rounded(px(6.))
                     .border_1()
-                    .border_color(theme::white(0.12))
+                    .border_color(if enabled { theme::white(0.12) } else { theme::ring() })
                     .text_size(px(12.))
                     .text_color(theme::body())
-                    .child(selection::check(pick.is_some(), pick.is_some() && !full))
+                    .child(selection::check(pick.is_some(), pick.is_some() && !full, enabled))
                     .child(match pick {
                         Some(_) if full => "Staged",
                         Some(_) => "Partial",
                         None => "Stage file",
                     })
-                    .when(!enabled, |d| d.opacity(0.45))
+                    .map(|d| if enabled { d } else { disabled(d, selection::stage_why(true, r.loading)) })
                     .when(enabled, |d| d.hover(|s| s.bg(theme::white(0.07))))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();

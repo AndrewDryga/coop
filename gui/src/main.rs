@@ -1841,11 +1841,34 @@ fn main() {
                     });
                     continue;
                 }
+                // A hover after other steps rests the pointer there again, over what those steps opened.
+                if kind == "hover" && steps.split(',').next() != Some(step) {
+                    let Some((Ok(x), Ok(y))) = at.split_once('x').map(|(x, y)| (x.parse::<f32>(), y.parse::<f32>())) else { continue };
+                    let _ = cx.update_window(any, |_, window, cx| {
+                        window.dispatch_event(gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent { position: gpui::point(gpui::px(x), gpui::px(y)), pressed_button: None, modifiers: Default::default() }), cx);
+                    });
+                    cx.background_executor().timer(Duration::from_millis(900)).await;
+                    continue;
+                }
+                // "updates=<checks>" stands in for the updater the demo lacks, so the open Settings
+                // sheet shows its update options: "off" (no checks), "checks" (checks, no downloads)
+                // or "on" (both).
+                if mode == Mode::Demo && kind == "updates" {
+                    let (checks, downloads) = (at != "off", at == "on");
+                    let status = updater::Status { checks, downloads, offered: false, ready: false, last_check: None };
+                    let _ = window.update(cx, |shell, _, cx| {
+                        shell.update_status = Some(status);
+                        cx.notify();
+                    });
+                    let _ = cx.update_window(any, |_, window, cx| window.draw(cx).clear(cx));
+                    continue;
+                }
                 // "key=<name>" presses one key and lets it go, as a hand does: "tab", "shift-tab",
-                // "escape", "enter", "up", "down". Tab lights the focus ring for a picture.
+                // "escape", "enter", "up", "down", "settings" (Command-comma: a comma would end the step).
+                // Tab lights the focus ring for a picture.
                 if mode == Mode::Demo && kind == "key" {
-                    let Some(name) = ["tab", "shift-tab", "escape", "enter", "up", "down"].into_iter().find(|k| *k == at) else { continue };
-                    let Ok(keystroke) = gpui::Keystroke::parse(name) else { continue };
+                    let Some(name) = ["tab", "shift-tab", "escape", "enter", "up", "down", "settings"].into_iter().find(|k| *k == at) else { continue };
+                    let Ok(keystroke) = gpui::Keystroke::parse(if name == "settings" { "cmd-," } else { name }) else { continue };
                     let _ = cx.update_window(any, |_, window, cx| {
                         window.dispatch_event(gpui::PlatformInput::KeyDown(gpui::KeyDownEvent { keystroke: keystroke.clone(), is_held: false, prefer_character_input: false }), cx);
                         window.dispatch_event(gpui::PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke }), cx);

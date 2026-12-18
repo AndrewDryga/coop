@@ -130,16 +130,14 @@ impl Purpose {
                 }
             }))
         } else {
-            let hint = match (held, &chosen.target, self) {
-                (Some(why), _, _) => why.to_owned(),
-                (_, None, _) => "Choose a signed-in provider first.".into(),
-                (_, Some(agent), Self::Commit) => format!("Generate a commit message with {agent} using only the selected changes."),
-                (_, Some(agent), Self::Summary) => {
-                    format!("Send task titles, completed steps and commit subjects to {agent} for a summary.")
-                }
+            let hint = match (&chosen.target, self) {
+                (None, _) => String::new(),
+                (Some(agent), Self::Commit) => format!("Generate a commit message with {agent} using only the selected changes."),
+                (Some(agent), Self::Summary) => format!("Send task titles, completed steps and commit subjects to {agent} for a summary."),
             };
+            let why = held.unwrap_or("Choose a signed-in provider first.");
             let target = chosen.target.filter(|_| held.is_none());
-            icon_button_if("generate-draft", "wand", hint, target.is_some()).when_some(target, |d, target| {
+            icon_button_if("generate-draft", "wand", hint, target.is_some(), why).when_some(target, |d, target| {
                 d.on_click(cx.listener(move |this, _, _, cx| match self {
                     Self::Commit => this.draft_checkout_message(target.clone(), cx),
                     Self::Summary => this.draft_pr_summary(target.clone(), cx),

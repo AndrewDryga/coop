@@ -3565,7 +3565,12 @@ impl Shell {
         let at_end = used <= -max + 40.0;
         let before = said_at.iter().any(|t| *t < top + 10.0);
         let step = |id: &'static str, to: &'static str, glyph: &'static str, says: &'static str, goes: bool, cx: &mut Context<Self>| {
-            icon_button_if(id, glyph, says, goes)
+            let why = match to {
+                "start" => "Already at the start of the conversation",
+                "prev" => "No earlier message of yours or open question",
+                _ => "Already at the newest message",
+            };
+            icon_button_if(id, glyph, says, goes, why)
                 .rounded(px(6.))
                 .when(goes, |d| d.on_click(cx.listener(move |this, _, _, cx| this.step_talk(fork, to, cx))))
         };
@@ -13296,12 +13301,13 @@ impl Shell {
                                 || self.pull_request.is_some()
                                 || self.viewing_fork_commit()
                                 || !self.back.is_empty(),
+                            "No page to go back to",
                         )
                         .size(px(26.))
                         .on_click(cx.listener(|this, _, _, cx| this.go_back(cx))),
                     )
                     .child(
-                        icon_button_if("nav-forward", "right", "Forward  ⌘]", !self.forward.is_empty())
+                        icon_button_if("nav-forward", "right", "Forward  ⌘]", !self.forward.is_empty(), "No page to go forward to")
                             .size(px(26.))
                             .on_click(cx.listener(|this, _, _, cx| this.go_forward(cx))),
                     )
@@ -15778,7 +15784,8 @@ impl Scroll {
         let fresh = self.paused_count(total).unwrap_or(0);
         let step = |id: &'static str, glyph: &'static str, says: &'static str, goes: bool, to: i8, cx: &mut Context<Shell>| {
             let at = self.clone();
-            icon_button_if((id, key), glyph, says, goes).rounded_full().relative().when(goes, |d| {
+            let why = if to < 0 { "Already at the first line" } else { "Already at the newest line" };
+            icon_button_if((id, key), glyph, says, goes, why).rounded_full().relative().when(goes, |d| {
                 d.on_click(cx.listener(move |_, _, _, cx| {
                     let max = at.handle.max_offset().y;
                     let page = at.handle.bounds().size.height * 0.9;
