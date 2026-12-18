@@ -6089,7 +6089,7 @@ mod tests {
         let (providers, _, _) = parse_usage(&report.to_string());
         let w = World { providers, ..Default::default() };
         assert_eq!(w.providers[0].accounts[0].tightest().unwrap().label, "week");
-        assert_eq!((w.quota().remaining(), w.quota().unknown), (Some(40.), 1));
+        assert_eq!((w.quota().average_used(), w.quota().unknown), (Some(60.), 1));
     }
 
     #[test]

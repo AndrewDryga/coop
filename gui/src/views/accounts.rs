@@ -104,7 +104,8 @@ fn account(provider: &str, a: &Account, ix: usize, plan_row: bool, cx: &mut Cont
                         )))
                         .when(a.default, |d| d.child(tag("default")))
                         .child(div().flex_1())
-                        .child(if a.ok { status("Signed in", theme::success()) } else { status("Sign in again", theme::warning()) }),
+                        // A signed-out account says so once, in the notice that holds its Sign in.
+                        .when(a.ok, |d| d.child(status("Signed in", theme::success()))),
                 )
                 .when(plan_row, |d| {
                     let plan = if a.plan.is_empty() { String::new() } else { plan_name(provider, &a.plan) };
@@ -136,7 +137,18 @@ fn account(provider: &str, a: &Account, ix: usize, plan_row: bool, cx: &mut Cont
                     d.child(div().text_size(px(12.5)).text_color(theme::muted()).child("No limits reported for this account."))
                 })
                 .when(!a.ok, |d| {
-                    d.child(notice(Tone::Warn, "Signed out", "Its limits show once you sign in. Until then a loop skips this account."))
+                    d.child(
+                        notice(Tone::Warn, "Signed out", "Its limits show once you sign in. Until then a loop skips this account.")
+                            .when_some(command, |d, c| {
+                                // The card's own command names the account; a plain agent@name is the fallback.
+                                let target = login_target(&words(&c)).unwrap_or_else(|| format!("{}@{}", provider.to_lowercase(), a.name));
+                                d.child(
+                                    button(SharedString::from(format!("login-{provider}-{ix}")), "Sign in", true)
+                                        .tooltip(tip(format!("Opens the sign-in for {target} in the panel below.")))
+                                        .on_click(cx.listener(move |this, _, _, cx| this.sign_in(&target, cx))),
+                                )
+                            }),
+                    )
                 }),
         )
         .child(
@@ -149,26 +161,24 @@ fn account(provider: &str, a: &Account, ix: usize, plan_row: bool, cx: &mut Cont
                 .flex()
                 .items_center()
                 .gap(px(10.))
-                .child(div().flex_1().min_w_0().text_size(px(12.)).text_color(theme::muted()).clipped(a.status.clone()))
+                // When it was read; a signed-out account's state is in its notice above.
+                .child(div().flex_1().min_w_0().text_size(px(12.)).text_color(theme::muted()).when(a.ok, |d| d.clipped(a.status.clone())))
                 .when_some(a.estimate.clone(), |d, e| {
-                    d.child(num(fmt_money(&e).trim_end_matches("/30d").to_string()).text_size(px(12.5)).text_color(theme::body()))
-                })
-                .when_some(command, |d, c| {
-                    // The card's own command names the account; a plain agent@name is the fallback.
-                    let target = login_target(&words(&c)).unwrap_or_else(|| format!("{}@{}", provider.to_lowercase(), a.name));
                     d.child(
-                        button(SharedString::from(format!("login-{provider}-{ix}")), "Sign in", true)
-                            .tooltip(tip(format!("Opens the sign-in for {target} in the panel below.")))
-                            .on_click(cx.listener(move |this, _, _, cx| this.sign_in(&target, cx))),
+                        num(fmt_money(&e).trim_end_matches("/30d").to_string())
+                            .id(SharedString::from(format!("estimate-{provider}-{ix}")))
+                            .text_size(px(12.5))
+                            .text_color(theme::body())
+                            .tooltip(tip(estimate_tip(&a.plan))),
                     )
                 }),
         )
 }
 
-/// The most account columns that fit the Usage left tile at a readable width.
+/// The most account columns that fit the Usage tile at a readable width.
 const TILE_COLUMNS: usize = 11;
 
-/// Which accounts the Usage left tile draws a column for, by their place in `accounts`, and how
+/// Which accounts the Usage tile draws a column for, by their place in `accounts`, and how
 /// many it counts instead. Past `TILE_COLUMNS` it draws nine, the signed-out ones and then the
 /// ones with least left first, in their order, and a count of the rest beside them.
 fn tile_columns(accounts: &[&Account]) -> (Vec<usize>, usize) {
@@ -181,6 +191,23 @@ fn tile_columns(accounts: &[&Account]) -> (Vec<usize>, usize) {
     shown.truncate(TILE_COLUMNS - 2);
     shown.sort_unstable();
     (shown, accounts.len() - (TILE_COLUMNS - 2))
+}
+
+/// What a card's estimate is: the value of the use, not a bill, and covered by a plan when it has one.
+fn estimate_tip(plan: &str) -> String {
+    let value = "Value of what this account used in 30 days, at API prices.";
+    if plan.is_empty() { value.into() } else { format!("{value} Its subscription covers it.") }
+}
+
+/// The estimate tile's line: that the subscriptions cover the value when every signed-in account
+/// has a plan, then why the figure may be low.
+fn covered_why(accounts: &[&Account], why: &str) -> String {
+    let covered = accounts.iter().any(|a| a.ok) && accounts.iter().filter(|a| a.ok).all(|a| !a.plan.is_empty());
+    match (covered, why.is_empty()) {
+        (true, true) => "Your subscription covers it".into(),
+        (true, false) => format!("Your subscription covers it · {why}"),
+        (false, _) => why.to_string(),
+    }
 }
 
 pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<Shell>) -> impl IntoElement {
@@ -200,7 +227,7 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
             .child(agent_icon(&p.name, RunKind::Run, 14., if out { theme::warning() } else { theme::text() }))
     }))
     .when(more > 0, |d| d.child(more_mark(more)));
-    // One thin column per account: how much of its tightest limit is left.
+    // One thin column per account: how much of its tightest limit is used, filling upward with use.
     let quota = w.quota();
     let all: Vec<&Account> = w.providers.iter().flat_map(|p| &p.accounts).collect();
     let (shown, rest) = tile_columns(&all);
@@ -228,7 +255,7 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
                 .rounded(px(2.))
                 .bg(theme::white(0.08))
                 .overflow_hidden()
-                .child(div().w_full().h(gpui::relative(((100.0 - used) / 100.0).clamp(0., 1.))).bg(color.opacity(0.85)))
+                .child(div().w_full().h(gpui::relative((used / 100.0).clamp(0., 1.))).bg(color.opacity(0.85)))
     }))
     .when(rest > 0, |d| {
         d.child(num(format!("+{rest}")).flex_none().text_size(px(11.)).line_height(px(11.)).text_color(theme::muted()))
@@ -251,16 +278,16 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
         ))
         .child(stat_tile(
             "gauge",
-            "Usage left",
-            quota.remaining().map(|l| format!("{l:.0}%")).unwrap_or_else(|| "–".into()),
+            "Usage",
+            quota.average_used().map(|u| format!("{u:.0}% used")).unwrap_or_else(|| "–".into()),
             if quota.unknown > 0 { format!("{} with known limits", quota.known) } else { String::new() },
             columns,
         ))
         .child(stat_tile(
             "bolt",
-            "30-day estimate at API prices",
+            "30-day value at API prices",
             estimate.unwrap_or_else(|| "–".into()),
-            w.estimate_why.clone(),
+            covered_why(&all, &w.estimate_why),
             div(),
         ));
 
@@ -406,5 +433,18 @@ mod tests {
         let mut many: Vec<Account> = (0..20).map(|n| account(true, n as f32)).collect();
         many[3] = account(false, 0.);
         assert_eq!(tile_columns(&many.iter().collect::<Vec<_>>()), (vec![3, 12, 13, 14, 15, 16, 17, 18, 19], 11));
+    }
+
+    /// The estimate says a subscription covers it only when every signed-in account has a plan.
+    #[test]
+    fn estimate_is_covered_only_when_every_signed_in_account_has_a_plan() {
+        let plan = |ok: bool, plan: &str| Account { ok, plan: plan.into(), ..Default::default() };
+        let (max, key, out) = (plan(true, "max"), plan(true, ""), plan(false, ""));
+        assert_eq!(covered_why(&[&max, &out], ""), "Your subscription covers it");
+        assert_eq!(covered_why(&[&max], "2 requests have no known price"), "Your subscription covers it · 2 requests have no known price");
+        assert_eq!(covered_why(&[&max, &key], "why"), "why");
+        assert_eq!(covered_why(&[&out], ""), "");
+        assert!(estimate_tip("max").ends_with("Its subscription covers it."));
+        assert!(!estimate_tip("").contains("subscription"));
     }
 }

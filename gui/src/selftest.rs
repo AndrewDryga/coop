@@ -2007,11 +2007,11 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     let _ = window.update(cx, |shell, _, cx| {
         shell.close_consoles(cx);
         shell.go(Page::Accounts, cx);
-        shell.scroll("accounts").handle.set_offset(point(px(0.), px(-300.)));
+        shell.scroll("accounts").handle.set_offset(point(px(0.), px(0.)));
     });
     send(cx, Vec::new());
-    // codex@personal's card, signed out: its Sign in button.
-    click(cx, 976.0, 642.0);
+    // codex@personal's card, signed out: the Sign in button inside its notice, in view unscrolled.
+    click(cx, 970.0, 793.0);
     snap(cx, "accounts-sign-in");
     check("Sign in on a signed-out account's card opens the app's sign-in tab", sign_in_tab(cx));
     let _ = window.update(cx, |shell, _, cx| {

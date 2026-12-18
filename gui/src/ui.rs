@@ -12848,16 +12848,16 @@ impl Shell {
                 Page::Boxes => (Vec::new(), w.service_boxes_in(&self.scope).count() as u32, false),
                 Page::Accounts => {
                     let q = w.quota();
-                    if let Some(left) = q.remaining() {
-                        figure = format!("{left:.0}%");
+                    if let Some(used) = q.average_used() {
+                        figure = format!("{used:.0}%");
                     }
                     if w.signed_out() {
                         figure = "Sign in".into();
                     }
                     (
                         vec![
-                            (q.left.round() as u32, theme::success().opacity(0.75)),
                             (q.used.round() as u32, theme::danger().opacity(0.8)),
+                            (q.left.round() as u32, theme::success().opacity(0.75)),
                             (q.unknown * 100, theme::white(0.22)),
                             (q.signed_out * 100, theme::amber()),
                         ],

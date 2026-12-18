@@ -1554,8 +1554,10 @@ pub struct Quota {
 }
 
 impl Quota {
-    pub fn remaining(&self) -> Option<f32> {
-        (self.known != 0).then(|| self.left / self.known as f32)
+    /// The average share used of each account's tightest limit, as the providers and the cards
+    /// count it: the same measure in the sidebar, the Accounts tile and on every card.
+    pub fn average_used(&self) -> Option<f32> {
+        (self.known != 0).then(|| self.used / self.known as f32)
     }
 }
 

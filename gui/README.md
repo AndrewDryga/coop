@@ -360,9 +360,11 @@ the agent gets what you wrote with its first message.
 | Accounts | `coop credentials --json` and `coop usage --json` |
 | Overview | All of the above, `coop status --json` for the boxes running and who works in each, and `git log` for commits that carry a `Coop-Task` trailer |
 
-The account summary averages the remaining percentage of each signed-in account's tightest
-known limit. An unreadable limit contributes no percentage. The 30-day amounts estimate
-the value of recorded requests at list prices. Shared history counts once in the provider
+The account summary averages the percentage used of each signed-in account's tightest
+known limit; the sidebar, the Usage tile, the Overview and the cards all count usage as used.
+An unreadable limit contributes no percentage. The 30-day amounts estimate the value of
+recorded requests at list prices, which a subscription covers. A signed-out account's card
+says so in one notice that holds its Sign in button. Shared history counts once in the provider
 and overall totals. A partial figure covers only the requests Coop could price.
 
 ## Blocked activity
