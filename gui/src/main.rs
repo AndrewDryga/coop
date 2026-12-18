@@ -1435,6 +1435,12 @@ fn main() {
                                             shell.followups.insert((t.key(), t.items().len() - 1, 1000), followup);
                                         }
                                     }
+                                    // "agent=md": the agent answers with the markdown file COOP_GUI_MD names.
+                                    if how == "md" {
+                                        if let Some(text) = std::env::var("COOP_GUI_MD").ok().and_then(|f| std::fs::read_to_string(f).ok()) {
+                                            t.push(acp::Item::Agent(text));
+                                        }
+                                    }
                                     // "agent=long": a conversation longer than the drawer, and a file in the message.
                                     if how == "long" {
                                         for n in 1..=4 {

@@ -1397,6 +1397,7 @@ low-disk warning shows.
 preview's box two addresses, and `preview-failed=…` a start that failed. The simulated atlas-api has a dev server.
 `merge` asks the Review page's merge, before its second press. `agent=preview` has the agent offer a
 preview of fork quota and of a fork atlas-api does not have, which draws no button.
+`agent=md` has the agent answer with the markdown file `COOP_GUI_MD` names, as `thread=` does in a task.
 `COOP_GUI_FIRST_READ=1` runs an Auto review on the open fork, for its findings; `running`,
 `nothing` or `failed` shows one under way, one that found nothing or one that failed.
 `drafting=on` in `COOP_GUI_TASKS`, after the clicks that stage files, shows Uncommitted changes

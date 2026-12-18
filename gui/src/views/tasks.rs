@@ -401,6 +401,7 @@ fn parse_prose(text: &str, skip_title: bool) -> Vec<Prose> {
 /// A task document's blocks, each run of text in a field that can be selected and copied.
 fn draw_prose(blocks: &[Prose], doc: &Doc, cx: &mut Context<Shell>) -> Div {
     let mut out = div().flex().flex_col();
+    let mut tables = 0;
     for block in blocks {
         out = match block {
             Prose::Code(rich) => out.child(
@@ -413,7 +414,12 @@ fn draw_prose(blocks: &[Prose], doc: &Doc, cx: &mut Context<Shell>) -> Div {
                     .text_color(theme::body())
                     .child(doc.read(rich, cx)),
             ),
-            Prose::Table { head, rows, right } => out.child(table_view(head, rows, right, None).mt(px(theme::SPACE_12))),
+            Prose::Table { head, rows, right } => {
+                tables += 1;
+                let key = format!("doc-table-{}-{}-{tables}", doc.kind, doc.slot);
+                let frame = (gpui::ElementId::from(("doc-table", doc.slot ^ tables)), doc.shell.scroll(&key));
+                out.child(table_view(head, rows, right, frame, None).mt(px(theme::SPACE_12)))
+            }
             Prose::Quote(rich) => out.child(
                 div()
                     .mt(px(theme::SPACE_8))
@@ -5691,17 +5697,38 @@ fn column_weights(head: &[crate::markdown::Rich], rows: &[Vec<crate::markdown::R
     longest.into_iter().map(|n| n.clamp(5, 34) as f32).collect()
 }
 
+/// The width of one character of a table's text, a little over the average so a word measured
+/// by it fits on one line.
+const TABLE_CHAR: f32 = 7.5;
+
+/// Each column's narrowest width in points: its longest word, within bounds, plus the cell's
+/// padding. A word or a number then stays on one line, and a table whose columns need more than
+/// the panel scrolls sideways instead of breaking words into letters.
+fn column_floors(head: &[crate::markdown::Rich], rows: &[Vec<crate::markdown::Rich>]) -> Vec<f32> {
+    let mut longest = vec![0usize; head.len().max(1)];
+    for cells in std::iter::once(head).chain(rows.iter().map(Vec::as_slice)) {
+        for (c, cell) in cells.iter().enumerate().take(longest.len()) {
+            let word = cell.text.split_whitespace().map(|w| w.chars().count()).max().unwrap_or(0);
+            longest[c] = longest[c].max(word);
+        }
+    }
+    longest.into_iter().map(|n| n.clamp(4, 20) as f32 * TABLE_CHAR + 2. * theme::SPACE_12 + 1.).collect()
+}
+
 /// A table as a grid. Each column gets room by its longest cell, within bounds, so one long
-/// cell does not starve the rest.
+/// cell does not starve the rest, and never less than its longest word. When the columns need
+/// more than the width there is, the table scrolls sideways inside its own frame.
 fn table_view(
     head: &[crate::markdown::Rich],
     rows: &[Vec<crate::markdown::Rich>],
     right: &[bool],
+    (id, scroll): (gpui::ElementId, Scroll),
     mut open: Option<(usize, &mut Context<Shell>)>,
-) -> Div {
+) -> gpui::Stateful<Div> {
     use crate::markdown::Rich;
     let cols = head.len().max(1);
     let weights = column_weights(head, rows);
+    let floors = column_floors(head, rows);
     let weight = |c: usize| weights[c];
     let total: f32 = weights.iter().sum();
     let mut row = |cells: &[Rich], top: bool, at: usize| {
@@ -5714,11 +5741,12 @@ fn table_view(
             line = line.child(
                 div()
                     .w(relative(weight(c) / total))
-                    .min_w_0()
+                    .min_w(px(floors[c]))
                     .px(px(theme::SPACE_12))
                     .py(px(theme::SPACE_6))
                     .when(c > 0, |d| d.border_l_1().border_color(theme::white(0.07)))
-                    .when(at_right, |d| d.flex().justify_end())
+                    // Aligned as text, so a value wider than its column wraps inside it.
+                    .when(at_right, |d| d.text_right())
                     .children(cells.get(c).map(|cell| {
                         // A cell is not selected, so a click anywhere in it opens what it names.
                         match (cell.links.first(), open.as_mut()) {
@@ -5738,6 +5766,8 @@ fn table_view(
         line
     };
     let mut table = div()
+        .w_full()
+        .min_w(px(floors.iter().sum::<f32>() + 2.))
         .rounded(px(theme::RADIUS_8))
         .border_1()
         .border_color(theme::white(0.10))
@@ -5749,7 +5779,35 @@ fn table_view(
     for (at, cells) in rows.iter().enumerate() {
         table = table.child(row(cells, false, at + 1));
     }
-    table
+    // The bar runs under the frame, in room kept for it once the table is wider than its place.
+    let wide = scroll.handle.max_offset().x > px(0.);
+    let handle = scroll.handle.clone();
+    // The wheel rule's name for this table: its id, which the conversation's place cannot be.
+    let me = {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        id.hash(&mut hasher);
+        hasher.finish() as usize | 1
+    };
+    div()
+        .id(id)
+        .w_full()
+        .flex()
+        .overflow_x_scroll()
+        // An up-down turn belongs to the conversation around the table.
+        .restrict_scroll_to_axis()
+        .when(wide, |d| d.pb(px(theme::SPACE_12)))
+        .track_scroll(&scroll.handle)
+        .on_scroll(move |event, window, _| {
+            // A sideways turn over a table that scrolls belongs to the table, even at its end:
+            // the conversation around it would read it as an up-down turn.
+            let d = event.delta.pixel_delta(window.line_height());
+            if d.x.abs() > d.y.abs() {
+                wheel_owner(me, handle.max_offset().x > px(0.), event.position);
+            }
+        })
+        .child(table)
+        .child(scroll.sideways_bar())
 }
 
 /// A code block's copy button. It shows a check for a moment after a press, in place of a toast
@@ -5860,7 +5918,10 @@ fn rich_view(
                         )
                     })
             }
-            Block::Table { head, rows, right } => table_view(head, rows, right, Some((uid, &mut *cx))),
+            Block::Table { head, rows, right } => {
+                let frame = (gpui::ElementId::from(("md-table", uid)), shell.scroll(&format!("md-table-{}-{uid}", key.0)));
+                div().child(table_view(head, rows, right, frame, Some((uid, &mut *cx))))
+            }
             Block::Quote(rich) => div()
                 .flex()
                 .gap(px(theme::SPACE_12))
@@ -7824,7 +7885,7 @@ mod queued_tests {
 
 #[cfg(test)]
 mod table_tests {
-    use super::column_weights;
+    use super::{column_floors, column_weights};
     use crate::markdown::Rich;
 
     #[test]
@@ -7842,5 +7903,32 @@ mod table_tests {
         };
         assert_eq!(column_weights(&head, &rows), (0..6).map(scan).collect::<Vec<_>>());
         assert_eq!(column_weights(&[], &[]), [5.0]);
+    }
+
+    #[test]
+    fn column_floors_hold_each_columns_longest_word() {
+        // The ten-column table the state review found squeezed to one letter per line.
+        let cells = |line: &str| line.split('|').map(|c| Rich::plain(c.trim())).collect::<Vec<_>>();
+        let head = cells("Name|State|Owner|Project|Started|Finished|Cost|Tokens|Branch|Notes");
+        let rows = vec![cells(
+            "export-csv-for-the-monthly-report|In progress|claude-work|atlas-api|Dec 14 09:12|Dec 15 18:40|$12.40|1,204,113|feature/export-month-csv|waits on review",
+        )];
+        let floors = column_floors(&head, &rows);
+        let room = |c: usize| floors[c] - 2. * crate::theme::SPACE_12 - 1.;
+        // Every word up to 20 characters fits its column on one line, so no cell runs into the next.
+        for (c, cell) in head.iter().chain(&rows[0]).enumerate().map(|(i, cell)| (i % 10, cell)) {
+            for word in cell.text.split_whitespace().filter(|w| w.chars().count() <= 20) {
+                assert!(word.chars().count() as f32 * super::TABLE_CHAR <= room(c), "{word} in column {c}");
+            }
+        }
+        assert_eq!(room(6), 6. * super::TABLE_CHAR, "\"Cost\" and \"$12.40\"");
+        assert_eq!(room(7), 9. * super::TABLE_CHAR, "\"1,204,113\" on one line");
+        // A longer word is held to 20 characters and wraps inside its column; a column of short
+        // words keeps a few characters of room.
+        assert_eq!(room(0), 20. * super::TABLE_CHAR);
+        assert_eq!(column_floors(&cells("A|B"), &[]).iter().map(|f| f - 2. * crate::theme::SPACE_12 - 1.).collect::<Vec<_>>(), [30., 30.]);
+        // Together the ten columns need more than a side panel, so that table scrolls sideways.
+        assert!(floors.iter().sum::<f32>() > super::PANEL_WIDTH);
+        assert_eq!(column_floors(&[], &[]).len(), 1);
     }
 }
