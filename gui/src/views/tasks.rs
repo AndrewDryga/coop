@@ -4865,7 +4865,7 @@ pub fn menu_card(id: &'static str, width: f32, cx: &mut Context<Shell>) -> gpui:
         }))
 }
 
-pub(super) fn menu_head(text: impl Into<SharedString>) -> Div {
+pub(crate) fn menu_head(text: impl Into<SharedString>) -> Div {
     div()
         .h(px(26.))
         .px(px(theme::SPACE_8))

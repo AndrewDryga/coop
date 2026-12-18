@@ -198,6 +198,68 @@ pub struct Console {
     pub(crate) dir: String,
     /// The command that stops what this console shows: a loop or a fork's loop.
     pub stops: Option<Vec<String>>,
+    /// Its place in the list of background work and in the strip of tabs.
+    pub work: WorkMarks,
+}
+
+/// Where a console stands as background work: whether the strip shows its tab, when it started
+/// and ended, and whether the person saw how it ended.
+pub struct WorkMarks {
+    /// The strip shows its tab: it was opened, by the person or because it asks something.
+    pub tab: std::sync::atomic::AtomicBool,
+    /// The person saw how it ended: its output, or the list of background work.
+    pub seen: std::sync::atomic::AtomicBool,
+    /// Its failure was told in a toast.
+    reported: std::sync::atomic::AtomicBool,
+    /// How many of a branch action's lines its tab copied.
+    fed: std::sync::atomic::AtomicUsize,
+    pub started: std::time::SystemTime,
+    /// When the window first saw it end.
+    pub ended: std::sync::OnceLock<std::time::SystemTime>,
+}
+
+impl Default for WorkMarks {
+    fn default() -> Self {
+        Self {
+            tab: Default::default(),
+            seen: Default::default(),
+            reported: Default::default(),
+            fed: Default::default(),
+            started: std::time::SystemTime::now(),
+            ended: Default::default(),
+        }
+    }
+}
+
+/// How many finished actions the list of background work shows, from the last hour.
+const WORK_KEPT: usize = 20;
+
+/// One piece of background work: a command in a console, or a branch action.
+#[derive(Clone)]
+pub enum Work {
+    Console(Arc<Console>),
+    Op(Arc<Op>),
+}
+
+impl Work {
+    /// Opens its output in a console tab: live while it runs, what it kept once it ended.
+    pub fn open(&self, shell: &mut Shell, cx: &mut Context<Shell>) {
+        match self {
+            Work::Console(console) => shell.show_console(console.clone(), cx),
+            Work::Op(op) => shell.show_operation_log(op, cx),
+        }
+    }
+}
+
+/// A row of the list of background work.
+struct WorkRow {
+    label: String,
+    dir: String,
+    started: std::time::SystemTime,
+    ended: Option<std::time::SystemTime>,
+    exit: Option<i32>,
+    seen: bool,
+    work: Work,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -268,6 +330,7 @@ impl Console {
             pid: 0,
             dir: String::new(),
             stops: None,
+            work: Default::default(),
         })
     }
 
@@ -296,7 +359,19 @@ impl Console {
             pid: 0,
             dir: dir.to_string(),
             stops: None,
+            work: Default::default(),
         })
+    }
+
+    /// `ran`, started `ago` seconds before now; one that ended took `took` seconds.
+    #[cfg(feature = "shots")]
+    pub fn ran_ago(label: &str, dir: &str, lines: &[&str], exit: Option<i32>, ago: u64, took: u64) -> Arc<Console> {
+        let mut console = Arc::into_inner(Self::ran(label, "", dir, lines, exit)).expect("a new console has one owner");
+        console.work.started = std::time::SystemTime::now() - Duration::from_secs(ago);
+        if exit.is_some() {
+            let _ = console.work.ended.set(console.work.started + Duration::from_secs(took));
+        }
+        Arc::new(console)
     }
 }
 
@@ -1179,6 +1254,8 @@ pub struct Shell {
     /// The command the window is running or ran last, and its output.
     pub op: Option<Arc<Op>>,
     op_settled: bool,
+    /// The branch actions whose failure the person saw, by address: in the list or their output.
+    ops_seen: std::collections::HashSet<usize>,
     pub pull_request: Option<views::pull_request::Form>,
     pub publishing_pr: bool,
     pub pr_watches: views::pull_request::Watches,
@@ -1350,6 +1427,7 @@ impl Shell {
                     this.restore_scope(cx);
                     this.open_listed(cx);
                     this.sync_console(cx);
+                    this.watch_work(cx);
                     this.sync_thread(cx);
                     this.deliver_queued(cx);
                     this.sync_investigations(cx);
@@ -1900,6 +1978,7 @@ impl Shell {
             review_request: 0,
             op: None,
             op_settled: true,
+            ops_seen: Default::default(),
             pull_request: None,
             publishing_pr: false,
             pr_watches: Default::default(),
@@ -3244,6 +3323,7 @@ impl Shell {
                 pid: 0,
                 dir: dir.into(),
                 stops: None,
+                work: Default::default(),
             });
             self.consoles.push(console.clone());
             self.show_console(console.clone(), cx);
@@ -3606,6 +3686,7 @@ impl Shell {
             pid: child.id() as i32,
             dir: dir.to_string(),
             stops: stop_argv(argv),
+            work: Default::default(),
         });
         let text = console.text.clone();
         text.lock().unwrap_or_else(|e| e.into_inner()).last_output = Some(started);
@@ -3659,6 +3740,7 @@ impl Shell {
             pid: 0,
             dir: agent.spec.dir.clone(),
             stops: None,
+            work: Default::default(),
         });
         self.consoles.push(tab.clone());
         self.show_console(tab, cx);
@@ -3712,19 +3794,31 @@ impl Shell {
             pid: 0,
             dir: self.project_path(&op.project).unwrap_or_default(),
             stops: None,
+            work: Default::default(),
         });
-        {
-            let mut text = console.text.lock().unwrap_or_else(|e| e.into_inner());
-            for line in &state.lines {
-                text.feed(line);
-                text.feed("\n");
-            }
-            text.exit = state.exit;
-            text.revision = text.revision.wrapping_add(1);
-        }
         drop(state);
+        Self::feed_op(&console);
         self.consoles.push(console.clone());
         self.show_console(console, cx);
+    }
+
+    /// Copies what a branch action printed since the last copy into the tab that shows it, so the
+    /// tab of one that still runs goes on with it.
+    fn feed_op(console: &Console) {
+        let Some(op) = console.operation.upgrade() else { return };
+        let Ok(state) = op.state.try_lock() else { return };
+        let fed = console.work.fed.load(Ordering::Relaxed);
+        let mut text = console.text.lock().unwrap_or_else(|e| e.into_inner());
+        if state.lines.len() <= fed && text.exit == state.exit {
+            return;
+        }
+        for line in state.lines.iter().skip(fed) {
+            text.feed(line);
+            text.feed("\n");
+        }
+        text.exit = state.exit;
+        text.revision = text.revision.wrapping_add(1);
+        console.work.fed.store(state.lines.len(), Ordering::Relaxed);
     }
 
     /// A task's title, for a tab that names the task.
@@ -3736,6 +3830,11 @@ impl Shell {
 
     /// Opens one of the consoles.
     pub fn show_console(&mut self, console: Arc<Console>, cx: &mut Context<Self>) {
+        console.work.tab.store(true, Ordering::Relaxed);
+        console.work.seen.store(true, Ordering::Relaxed);
+        if let Some(op) = console.operation.upgrade() {
+            self.ops_seen.insert(Arc::as_ptr(&op) as usize);
+        }
         self.console_focus.set(!console.follows && !console.asks_nothing.load(Ordering::Relaxed));
         self.switch_agent(None, cx);
         self.console = Some(console);
@@ -3749,8 +3848,8 @@ impl Shell {
 
     /// Closes every terminal tab.
     pub fn close_consoles(&mut self, cx: &mut Context<Self>) {
-        for console in self.consoles.clone() {
-            self.remove_console(&console);
+        for console in self.consoles.clone().iter().filter(|c| c.work.tab.load(Ordering::Relaxed)) {
+            self.remove_console(console);
         }
         cx.notify();
     }
@@ -3763,6 +3862,226 @@ impl Shell {
             self.console = None;
         }
         self.live.poke.store(true, Ordering::Relaxed);
+    }
+
+    /// Takes a finished command's tab off the strip. It stays in the list of background work.
+    fn hide_console(&mut self, console: &Arc<Console>) {
+        console.work.tab.store(false, Ordering::Relaxed);
+        if self.console.as_ref().is_some_and(|c| Arc::ptr_eq(c, console)) {
+            self.console = None;
+        }
+    }
+
+    /// The background work of the last hour: every console that runs a command (not one that
+    /// follows a log) and every branch action the window holds, running first, then the last 20
+    /// that ended, newest first. `w` names a branch action's folder; a frame passes its own copy
+    /// of the projects, which is locked while it draws.
+    fn background_work(&self, w: Option<&World>) -> (Vec<WorkRow>, Vec<WorkRow>) {
+        let mut rows: Vec<WorkRow> = self
+            .consoles
+            .iter()
+            .filter(|c| !c.follows)
+            .map(|c| {
+                let exit = c.text.lock().unwrap_or_else(|e| e.into_inner()).exit;
+                WorkRow {
+                    label: c.label.clone(),
+                    dir: c.dir.clone(),
+                    started: c.work.started,
+                    ended: exit.and(c.work.ended.get().copied()),
+                    exit,
+                    seen: c.work.seen.load(Ordering::Relaxed),
+                    work: Work::Console(c.clone()),
+                }
+            })
+            .collect();
+        let mut ops: Vec<&Arc<Op>> = self.op.iter().chain(self.check_runs.values()).collect();
+        ops.dedup_by(|a, b| Arc::ptr_eq(a, b));
+        for op in ops {
+            let (exit, ended) = op.state.lock().map(|s| (s.exit, s.ended)).unwrap_or_default();
+            let ago = |at: f64| std::time::SystemTime::now() - Duration::from_secs_f64((now() - at).max(0.));
+            rows.push(WorkRow {
+                label: Self::operation_label(op),
+                dir: w.and_then(|w| w.project(&op.project)).map(|p| p.path.clone()).unwrap_or_default(),
+                started: op.started,
+                ended: exit.and(ended.map(ago)),
+                exit,
+                seen: self.ops_seen.contains(&(Arc::as_ptr(op) as usize)),
+                work: Work::Op(op.clone()),
+            });
+        }
+        let hour = std::time::SystemTime::now() - Duration::from_secs(3600);
+        let (running, mut done): (Vec<WorkRow>, Vec<WorkRow>) = rows.into_iter().partition(|r| r.exit.is_none());
+        done.retain(|r| r.ended.is_some_and(|at| at >= hour));
+        done.sort_by(|a, b| b.ended.cmp(&a.ended));
+        done.truncate(WORK_KEPT);
+        (running, done)
+    }
+
+    /// Notes when each command ends, tells a failure nobody watched in a toast with Show output,
+    /// and lets go of finished work past the list's last hour or its 20 rows.
+    fn watch_work(&mut self, cx: &mut Context<Self>) {
+        let shown = self.console.clone().filter(|_| self.agent_open.is_none());
+        let mut failed = None;
+        for console in self.consoles.iter().filter(|c| !c.follows) {
+            let Some(code) = console.text.lock().unwrap_or_else(|e| e.into_inner()).exit else { continue };
+            let _ = console.work.ended.set(std::time::SystemTime::now());
+            if code == 0 || console.work.reported.swap(true, Ordering::Relaxed) {
+                continue;
+            }
+            if shown.as_ref().is_some_and(|c| Arc::ptr_eq(c, console)) {
+                console.work.seen.store(true, Ordering::Relaxed);
+            } else if !console.work.seen.load(Ordering::Relaxed) {
+                failed = Some(console.clone());
+            }
+        }
+        if let Some(console) = failed {
+            self.say_failed_with(format!("{} failed", console.label), Work::Console(console), cx);
+        }
+        // A finished command without a tab leaves once the list no longer shows it.
+        let (_, done) = self.background_work(None);
+        let listed = |c: &Arc<Console>| done.iter().any(|r| matches!(&r.work, Work::Console(k) if Arc::ptr_eq(k, c)));
+        let gone: Vec<Arc<Console>> = self
+            .consoles
+            .iter()
+            .filter(|c| {
+                !c.follows
+                    && !c.work.tab.load(Ordering::Relaxed)
+                    && c.text.lock().is_ok_and(|t| t.exit.is_some())
+                    && c.work.ended.get().is_some()
+                    && !listed(c)
+            })
+            .cloned()
+            .collect();
+        for console in gone {
+            self.consoles.retain(|c| !Arc::ptr_eq(c, &console));
+        }
+    }
+
+    /// A failure toast whose Show output opens `work`'s output. Diagnostics already has the event.
+    fn say_failed_with(&mut self, text: String, work: Work, cx: &mut Context<Self>) {
+        (self.toast_held, self.toast_copied, self.toast_confirm) = (false, false, false);
+        self.toast = Some(Toast { text: text.into(), at: now(), failed: true, fix: None, open: Some(Made::Output(work)), report: None, output: String::new() });
+        cx.notify();
+    }
+
+    /// Gives the failure toast on screen a Show output button for `work`.
+    fn offer_output(&mut self, work: Work) {
+        if let Some(toast) = self.toast.as_mut().filter(|t| t.failed) {
+            toast.open = Some(Made::Output(work));
+        }
+    }
+
+    /// Opens the list of background work. Opening it is seeing how each action ended.
+    fn toggle_work_list(&mut self, cx: &mut Context<Self>) {
+        let (_, done) = self.background_work(None);
+        for row in &done {
+            match &row.work {
+                Work::Console(c) => c.work.seen.store(true, Ordering::Relaxed),
+                Work::Op(op) => {
+                    self.ops_seen.insert(Arc::as_ptr(op) as usize);
+                }
+            }
+        }
+        self.toggle_run_menu("strip-work", "", cx);
+    }
+
+    /// The control at the right end of the window's bottom bar: what runs in the background now,
+    /// a failure the person has not seen, and a list of both with what ended in the last hour.
+    fn work_control(&self, w: &World, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
+        let (running, done) = self.background_work(Some(w));
+        let unseen = done.iter().filter(|r| r.exit != Some(0) && !r.seen).count();
+        let menu = self.run_menu == Some("strip-work");
+        // By its folder, else by the project its label ends with, as "Box build · ledger" does.
+        let project_of = |row: &WorkRow| {
+            w.projects
+                .iter()
+                .find(|p| !row.dir.is_empty() && p.path == row.dir)
+                .or_else(|| w.projects.iter().find(|p| row.label.ends_with(&format!(" · {}", p.name))))
+                .map(|p| p.name.clone())
+        };
+        let what = |row: &WorkRow, project: &Option<String>| match project {
+            Some(p) => row.label.strip_suffix(&format!(" · {p}")).unwrap_or(&row.label).to_string(),
+            None => row.label.clone(),
+        };
+        let control = action("strip-work")
+            .h_full()
+            .px(px(theme::SPACE_12))
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(theme::SPACE_6))
+            .relative()
+            .border_l_1()
+            .border_color(theme::rule())
+            .when(menu, |d| d.bg(theme::wash_selected()))
+            .hover(|s| s.bg(theme::wash_hover()))
+            .text_size(px(theme::TEXT_SM))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(theme::muted())
+            .when(!menu, |d| d.tooltip(tip("Background work: what runs now and what ended in the last hour")))
+            .map(|d| match (running.len(), unseen) {
+                (0, 0) => d.child(icon("terminal", theme::ICON_SM, theme::muted())).child("Recent work"),
+                (0, _) => d.child(icon("x-circle", theme::ICON_SM, theme::danger())),
+                (n, _) => d.child(self.spinner(theme::ICON_SM)).text_color(theme::body()).child(format!("{n} running")),
+            })
+            .when(unseen > 0, |d| {
+                d.when(!running.is_empty(), |d| d.child(dot_sep())).child(div().text_color(theme::danger()).child(format!("{unseen} failed")))
+            })
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_work_list(cx)));
+        let control = crate::controls::probe(control, || "strip-work");
+        if !menu {
+            return control;
+        }
+        // The self-test presses a row by its label: the first with that label, a running one first.
+        let mut named = std::collections::HashSet::new();
+        let row = |i: usize, row: &WorkRow, first: bool, cx: &mut Context<Self>| {
+            let project = project_of(row);
+            let took = row.ended.unwrap_or_else(std::time::SystemTime::now).duration_since(row.started).unwrap_or_default().as_secs();
+            let (mark, word, tint) = match row.exit {
+                None => (self.spinner(theme::ICON_SM).into_any_element(), "Running", theme::muted()),
+                Some(0) => (icon("check-circle", theme::ICON_SM, theme::success()).into_any_element(), "Finished", theme::success()),
+                Some(_) => (icon("x-circle", theme::ICON_SM, theme::danger()).into_any_element(), "Failed", theme::danger()),
+            };
+            let work = row.work.clone();
+            let base = menu_row(("strip-work-row", i), Some(mark), what(row, &project), project, false);
+            if first { crate::controls::probe(base, || format!("work row {}", row.label)) } else { base }
+            .child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(px(theme::SPACE_6))
+                    .text_size(px(theme::TEXT_SM))
+                    .text_color(theme::muted())
+                    .child(div().text_color(tint).child(word))
+                    .child(dot_sep())
+                    .child(num(fmt_dur(took)))
+                    .when_some(row.ended, |d, at| d.child(dot_sep()).child(ago(("strip-work-ago", i), at))),
+            )
+            .tooltip(tip("Shows its output"))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.run_menu = None;
+                work.open(this, cx);
+            }))
+        };
+        let mut card = views::tasks::menu_card("menu-strip-work", theme::MENU_WIDE, cx).bottom(relative(1.)).right(px(8.)).above_gap(6.);
+        if running.is_empty() && done.is_empty() {
+            card = card.child(views::tasks::menu_head("No background work in the last hour"));
+        }
+        if !running.is_empty() {
+            card = card.child(views::tasks::menu_head("Running"));
+            for (i, r) in running.iter().enumerate() {
+                card = card.child(row(i, r, named.insert(r.label.clone()), cx));
+            }
+        }
+        if !done.is_empty() {
+            card = card.child(views::tasks::menu_head("Recently finished"));
+            for (i, r) in done.iter().enumerate() {
+                card = card.child(row(running.len() + i, r, named.insert(r.label.clone()), cx));
+            }
+        }
+        control.child(gpui::deferred(card))
     }
 
     /// Opens a task's panel at the end of its conversation.
@@ -4107,7 +4426,7 @@ impl Shell {
                     })),
             );
         }
-        for (i, console) in self.consoles.iter().enumerate() {
+        for (i, console) in self.consoles.iter().enumerate().filter(|(_, c)| c.work.tab.load(Ordering::Relaxed)) {
             let project = project_of(console);
             if let Some(project) = project.as_ref().filter(|p| !in_scope(p)) {
                 others.push((console.label.clone(), project.clone(), StripTab::Console(console.clone())));
@@ -4178,7 +4497,12 @@ impl Shell {
                                 }))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     cx.stop_propagation();
-                                    this.remove_console(&gone);
+                                    // A finished command stays in the list of background work.
+                                    if gone.follows {
+                                        this.remove_console(&gone);
+                                    } else {
+                                        this.hide_console(&gone);
+                                    }
                                     cx.notify();
                                 })),
                         )
@@ -4367,7 +4691,8 @@ impl Shell {
                         .child(div().flex_1().min_w_0().h_full().flex().items_stretch().overflow_hidden().children(tabs))
                         .children(fold),
                 )
-                .children(more),
+                .children(more)
+                .child(self.work_control(w, cx)),
         )
     }
 
@@ -4386,6 +4711,7 @@ impl Shell {
     /// Copies what the console printed into the text a person selects from: its last 800 lines.
     fn sync_console(&mut self, cx: &mut Context<Self>) {
         let Some(console) = self.console.clone() else { return };
+        Self::feed_op(&console);
         let (shown, spans) = {
             let text = console.text.lock().unwrap_or_else(|e| e.into_inner());
             let scroll = self.scroll_on("console-output", &self.console_scroll);
@@ -4675,7 +5001,12 @@ impl Shell {
             let builds = check.ok().and_then(|c| c.rebuild).unwrap_or(first);
             let _ = this.update(cx, |this, cx| {
                 if builds {
-                    this.console(&format!("Building · {project}"), &dir, &argv, false, cx);
+                    // The build runs in the background: the list in the bottom bar shows it.
+                    if this.mode == Mode::Demo {
+                        this.console(&format!("Building · {project}"), &dir, &argv, false, cx);
+                    } else {
+                        this.start_console(&format!("Building · {project}"), &dir, &argv, false, cx);
+                    }
                 } else {
                     this.run_then(dir, argv, done, then, cx);
                 }
@@ -4983,6 +5314,7 @@ impl Shell {
                     // The project's or the fork's folder, as a real start's, so its group row follows the console.
                     dir: self.shared().world.lock().ok().and_then(|w| crate::views::preview::folder(&w, &project, session.fork.as_deref())).unwrap_or(dir),
                     stops: None,
+                    work: Default::default(),
                 });
                 self.consoles.push(console.clone());
                 Some(console)
@@ -4991,8 +5323,9 @@ impl Shell {
         if let Some(console) = console {
             // The review was answered in the panel: the start reads no input.
             console.asks_nothing.store(true, Ordering::Relaxed);
-            self.start_handed = Some((session, console.clone()));
-            self.show_console(console, cx);
+            // It asks nothing: it runs in the background, in the list in the bottom bar.
+            self.start_handed = Some((session, console));
+            cx.notify();
         }
     }
 
@@ -10673,7 +11006,10 @@ impl Shell {
         self.op_settled = true;
         match (op.kind, exit) {
             (OpKind::Checks, 0) => self.say("The checks passed.", cx),
-            (OpKind::Checks, _) => self.warn("The checks failed. Their output is on the Checks tab.", cx),
+            (OpKind::Checks, _) => {
+                self.warn_as("Checks", "The checks failed. Their output is on the Checks tab.", cx);
+                self.offer_output(Work::Op(op.clone()));
+            }
             (OpKind::Merge, 0) => {
                 // The fork is gone and its commits are on the branch, so the
                 // branch is what to look at next: sign, then push.
@@ -10692,11 +11028,14 @@ impl Shell {
                     self.warn("Merge paused. Review local changes in Checks.", cx);
                 }
             }
-            (OpKind::Merge, _) => self.warn("co:op did not merge it. The output says why.", cx),
+            (OpKind::Merge, _) => {
+                self.warn_as("Merge", "co:op did not merge it. The output says why.", cx);
+                self.offer_output(Work::Op(op.clone()));
+            }
             (OpKind::Sign, 0) => self.say("Signed.", cx),
             (OpKind::Sign, _) => {
-                self.op_console(&op, cx);
-                self.warn("co:op could not sign. The output says why.", cx);
+                self.warn_as("Sign", "co:op could not sign. The output says why.", cx);
+                self.offer_output(Work::Op(op.clone()));
             }
             (OpKind::Push, 0) => {
                 self.just_merged = self.just_merged.take().filter(|(p, _)| !op.projects.contains(p));
@@ -10712,14 +11051,15 @@ impl Shell {
                 self.say(if op.projects.len() == 1 { format!("{did}.") } else { format!("{did} {} branches.", op.projects.len()) }, cx)
             }
             (OpKind::Push, _) => {
-                self.op_console(&op, cx);
                 let Some(failure) = op.state.lock().ok().and_then(|s| s.push_failure.clone()) else {
-                    return self.warn("Push failed", cx);
+                    self.warn_as("Push", "Push failed", cx);
+                    return self.offer_output(Work::Op(op.clone()));
                 };
                 let visible =
                     self.page == Page::Review && matches!(&self.landing, Some(Landing::Branch { project }) if project == &failure.project);
                 if !visible {
-                    self.warn(format!("{} · {}", failure.project, failure.reason), cx);
+                    self.warn_as("Push", format!("{} · {}", failure.project, failure.reason), cx);
+                    self.offer_output(Work::Op(op.clone()));
                 }
             }
         }
@@ -14779,6 +15119,7 @@ impl Render for Shell {
                                 let label = match &made {
                                     Made::Task { .. } => "Open the task",
                                     Made::Fork { .. } => "Open the fork",
+                                    Made::Output(_) => "Show output",
                                 };
                                 d.child(ButtonSize::SMALL.button("toast-open", label, false).flex_none().on_click(cx.listener(
                                     move |this, _, _, cx| {
@@ -14786,6 +15127,7 @@ impl Render for Shell {
                                         match &made {
                                             Made::Task { project, id } => this.open_task(project, id, cx),
                                             Made::Fork { project, name } => this.open_fork(project, name, cx),
+                                            Made::Output(work) => work.open(this, cx),
                                         }
                                     },
                                 )))
@@ -14959,6 +15301,8 @@ pub struct ForkAsk {
 pub enum Made {
     Task { project: String, id: String },
     Fork { project: String, name: String },
+    /// A background action's output.
+    Output(Work),
 }
 
 /// The command that settles a failure, run in the console on a press.

@@ -793,7 +793,7 @@ fn args() -> Args {
 const TASK_STEPS: &[&str] = &[
     "group", "screens", "seen", "seen-half", "visit-seen", "screen", "send-note", "close-viewer",
     "show-seen", "pick-screens", "feed-scroll", "rail-scroll", "days", "done", "stacked", "down", "pan",
-    "zoom", "backlog", "release", "releases", "picker", "consoles", "consoles-failed", "console", "discard",
+    "zoom", "backlog", "release", "releases", "picker", "consoles", "consoles-failed", "work", "work-list", "console", "discard",
     "merge", "said-files", "dock", "agent", "pick", "stack", "thread", "queue", "queue-stop", "queue-edit",
     "chat", "diagnostics", "users", "boxes-open", "record", "viewed", "fold", "span", "review", "problem",
     "no-checks", "offline", "away", "idle", "disk", "stalled", "quiet", "conflict", "changed", "checkout",
@@ -1474,6 +1474,27 @@ fn main() {
                                     }
                                 }
                             }
+                            // "work=running|failed|seen": background work in the bottom bar's list, run by
+                            // nothing: two running and one finished; or one failed the person has not
+                            // seen, or has. "work-list" opens the list.
+                            ("work", how) => {
+                                let at = |p: &str| shell.project_path(p).unwrap_or_default();
+                                let ran = |label: &str, p: &str, exit, ago, took| {
+                                    ui::Console::ran_ago(&format!("{label} · {p}"), &at(p), &["Step 1 of 3", "Step 2 of 3"], exit, ago, took)
+                                };
+                                let mut staged = vec![ran("Services", "dispatch", Some(0), 1500, 42)];
+                                match how {
+                                    "running" => staged.extend([ran("Box build", "atlas-api", None, 130, 0), ran("Services", "ledger", None, 40, 0)]),
+                                    "failed" | "seen" => {
+                                        let failed = ran("Box build", "ledger", Some(1), 300, 74);
+                                        failed.work.seen.store(how == "seen", std::sync::atomic::Ordering::Relaxed);
+                                        staged.push(failed);
+                                    }
+                                    _ => {}
+                                }
+                                shell.consoles.extend(staged);
+                            }
+                            ("work-list", _) => shell.run_menu = Some("strip-work"),
                             // The console after a command that printed a few lines. Live mode only.
                             ("console", _) => shell.console("Loop · Say hi", "/tmp", &["sh".to_string(), "-c".to_string(), std::env::var("COOP_GUI_CONSOLE_CMD").unwrap_or_else(|_| "echo first line; seq 1 30; echo a long line that should wrap when the window is narrow enough to need it: the quick brown fox jumps over the lazy dog again and again and again and again and again and again and again and again and again and again".to_string())], false, cx),
                             ("discard", _) => shell.confirm_discard = true,

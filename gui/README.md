@@ -1185,6 +1185,15 @@ does not name it back is not read, nor is one whose object or ref store links el
   to stop. **Ready** means a passing runtime health check or, for a dev server without one,
   that all its verified local TCP ports accepted connections. Hover the status to tell which.
   With no reliable readiness signal the row says **Running**.
+- **Background work** sits at the right end of the window's bottom bar. Work the app starts by
+  itself or that asks nothing (box builds, a start of services or a preview after its review, a
+  first loop's build, setup's builds, a push, sign, merge or checks) runs without opening a tab. The
+  control reads **N running** with a spinner while work runs and **N failed** in red for a failure
+  not yet seen; pressing it lists what runs (what, project, for how long) and what ended in the last
+  hour, the last 20 (result, how long it took, how long ago). Pressing a row opens its output in a
+  console tab, live while it runs. A failure also shows a toast with **Show output**. A command that
+  asks something (a sign-in, `git push` at a terminal, a fix coop named) still opens its tab.
+  Closing a finished command's tab keeps it in the list.
 - **Boxes → Diagnostics** and **Help → Diagnostics** show the latest 160 events on this
   device across all projects. Search by project, event or result. Select **Failures** or
   **Warnings** to narrow the list. Open **Startup steps** and click **Duration** to
@@ -1470,7 +1479,9 @@ list of `runs` (twenty more boxes in one project), `long-name` (a need from a pr
 (thirty more needs of every kind), `hosts` (sixteen more hosts on the network map),
 `net-runs` (forty ended network runs), `ports` (five ports on one database) and `low-ports` (five ports on
 a database whose ports menu opens near the bottom of a 720-point window). `consoles=<n>` in `COOP_GUI_TASKS` opens that many
-command tabs (`consoles-failed=<n>`: the one before the last fails), and `picker=<dir>` opens the screenshot viewer on that folder's pictures, choosing one to compare.
+command tabs (`consoles-failed=<n>`: the one before the last fails). `work=running` stages background
+work for the bottom bar's list (two running, one finished), `work=failed` one failed the person has not
+seen, `work=seen` the same once seen, and `work-list` opens the list. And `picker=<dir>` opens the screenshot viewer on that folder's pictures, choosing one to compare.
 `shots=<a>;<b>` opens the viewer on those files, then `compare`, `change=<n>` (go to change n),
 `note` (a box drawn for a comment on a task's picture; `note=fork` on a fork's) and
 `send-note=<text>` (add the comment).

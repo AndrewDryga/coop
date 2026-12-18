@@ -1982,6 +1982,28 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         s.diagnostics.close();
         cx.notify();
     });
+    // Background work runs without a tab. Its list in the bottom bar opens a finished action's
+    // output in a tab, and opening the list counts as seeing how it ended.
+    let broken = crate::ui::Console::ran_ago("Box build · ledger", "", &["exit status 1"], Some(1), 60, 5);
+    let _ = window.update(cx, |s, _, cx| {
+        s.console = None;
+        s.consoles.push(broken.clone());
+        cx.notify();
+    });
+    let relaxed = std::sync::atomic::Ordering::Relaxed;
+    let quiet = !broken.work.tab.load(relaxed) && !broken.work.seen.load(relaxed);
+    press_drawn(cx, "strip-work").await;
+    let seen = broken.work.seen.load(relaxed);
+    press_drawn(cx, "work row Box build · ledger").await;
+    let opened = window
+        .update(cx, |s, _, _| s.console.as_ref().is_some_and(|c| std::sync::Arc::ptr_eq(c, &broken)) && broken.work.tab.load(relaxed))
+        .unwrap_or(false);
+    check("Background work opens no tab by itself, and its list opens a finished action's output", quiet && seen && opened);
+    let _ = window.update(cx, |s, _, cx| {
+        s.remove_console(&broken);
+        s.toast = None;
+        cx.notify();
+    });
     // Rows and their buttons are pressed where they were last drawn, by name, so a layout change
     // never moves a press onto another control.
     let place = |cx: &mut gpui::AsyncApp, key: &str| {
@@ -2140,10 +2162,15 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     let second = asked(cx);
     let _ = window.update(cx, |shell, _, cx| shell.answer_services(false, cx));
     send(cx, vec![]);
+    // The start runs in the background: its output opens from the list in the bottom bar.
+    let tabless = window.update(cx, |shell, _, _| shell.console.is_none()).unwrap_or(false);
+    press_drawn(cx, "strip-work").await;
+    press_drawn(cx, "work row Services · atlas-api").await;
     let started = transcript(cx);
     check(
-        "answering in the panel starts the services, and the console shows only their output",
-        second.1.as_deref() == Some(start::FILES_QUESTION)
+        "answering in the panel starts the services without a tab, and its output from the list shows only theirs",
+        tabless
+            && second.1.as_deref() == Some(start::FILES_QUESTION)
             && boxes(cx).1 > 0
             && started.1.contains("Services ready")
             && !started.1.contains("[y/N]")
@@ -2167,6 +2194,8 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     let restart = serving(cx);
     let _ = window.update(cx, |shell, _, cx| shell.answer_services(false, cx));
     send(cx, vec![]);
+    press_drawn(cx, "strip-work").await;
+    press_drawn(cx, "work row Services · atlas-api").await;
     let started = window
         .update(cx, |shell, _, _| {
             let console = shell.console.as_ref().map(|c| (c.title.clone(), c.text.lock().unwrap().lines.join("\n"))).unwrap_or_default();
@@ -2236,6 +2265,8 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     });
     send(cx, vec![]);
     let serving = previewing(cx);
+    press_drawn(cx, "strip-work").await;
+    press_drawn(cx, "work row Services · atlas-api").await;
     let console = window.update(cx, |shell, _, _| shell.console.as_ref().map(|c| c.label.clone())).ok().flatten();
     let first = press(cx, "preview-stop");
     let armed = previewing(cx);
@@ -2280,6 +2311,8 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     });
     send(cx, vec![]);
     let serving = fork_previewing(cx) && !previewing(cx);
+    press_drawn(cx, "strip-work").await;
+    press_drawn(cx, "work row Preview · atlas-api · fork quota").await;
     let console = window.update(cx, |shell, _, _| shell.console.as_ref().map(|c| c.label.clone())).ok().flatten();
     let first = press(cx, "preview-stop");
     let armed = fork_previewing(cx);
@@ -2540,7 +2573,8 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         send(cx, Vec::new());
         let page = window.update(cx, |s, _, _| s.scroll("network").handle).unwrap_or_default();
         let _ = cx.update_window(any, |_, window, cx| window.blur(cx));
-        for _ in 0..3 {
+        // The bottom bar's background work control is the window's last stop, one more to pass.
+        for _ in 0..4 {
             key(cx, "shift-tab");
         }
         send(cx, Vec::new());
