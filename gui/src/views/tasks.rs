@@ -3918,14 +3918,14 @@ fn discard_draft_card(shell: &Shell, d: &DraftCard, at: Option<usize>, cx: &mut 
         Tone::Fail,
         question,
         div().child("Its typed text, subtasks and files are lost."),
-        crate::controls::placed(
+        crate::controls::probe(
             button("draft-cancel", "Cancel", false).track_focus(&shell.confirm_focus).on_click(cx.listener(|this, _, _, cx| {
                 cx.stop_propagation();
                 this.keep_draft(cx)
             })),
-            "draft cancel",
+            || "draft cancel",
         ),
-        crate::controls::placed(
+        crate::controls::probe(
             danger_button("draft-discard-go", "Discard draft").on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
                 match at {
@@ -3933,7 +3933,7 @@ fn discard_draft_card(shell: &Shell, d: &DraftCard, at: Option<usize>, cx: &mut 
                     None => this.discard_create(cx),
                 }
             })),
-            "draft discard go",
+            || "draft discard go",
         ),
     )
 }
