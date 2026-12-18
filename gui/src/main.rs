@@ -1637,6 +1637,8 @@ fn main() {
                             }
                             ("new", _) => shell.start_task(window, cx),
                             ("open", title) => shell.open_task_titled(title, cx),
+                            // A blocked task's one text box switched to writing to its agent.
+                            ("ask-agent", _) => shell.ask_agent_instead(true, window, cx),
                             // "folder=<path>": a real task folder's files in the panel, to see how they read.
                             ("folder", path) => shell.show_task_folder(path, cx),
                             ("attach", list) => shell.attach(list.split(';').map(std::path::PathBuf::from).collect(), cx),

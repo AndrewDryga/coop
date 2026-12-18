@@ -302,6 +302,11 @@ Search covers the whole task archive, including cards beyond the first page. Whe
 queues use the same task ID, the cards show their queue and actions use that queue.
 If a selection would still be ambiguous, run the queues separately.
 
+A blocked task's panel has one text box at its foot. While a question is open it answers that
+question (the picked one when there are several) with **Send answer** or Return; an option or
+**Use recommendation** fills it. **Ask an agent instead** turns it into the message box to the
+task's agent, which leaves the task blocked, and **Answer the question instead** turns it back.
+
 In **New task**, up to five projects are buttons. With more, the project button opens a list
 of every project with a filter field. Projects with multiple queues show the destination beside the project.
 Subprojects follow the same rule: up to five destinations, Root included, are buttons; with more,

@@ -654,6 +654,8 @@ pub struct Shell {
     /// the question's number. Without one the first open question is the one being answered.
     pub question_pick: Option<(String, String, usize)>,
     pub answer_input: gpui::Entity<crate::input::TextInput>,
+    /// A blocked task's panel shows the message box to its agent in place of the answer box.
+    pub asking_agent: bool,
     /// Set when a task opens, so the next frame puts the cursor in the answer field.
     pub want_focus: Cell<bool>,
     /// The Tasks page: what is typed in its search, which quick filters and labels are on, how
@@ -1290,7 +1292,7 @@ impl Shell {
         let account_name = cx.new(|cx| crate::input::TextInput::new("Account name, such as work", cx).bare());
         cx.subscribe(&account_name, |this: &mut Shell, _, _: &crate::input::Submitted, cx| this.add_account(cx)).detach();
         let console_text = cx.new(|cx| crate::input::TextInput::new("", cx).reader());
-        let answer_input = cx.new(|cx| crate::input::TextInput::new("Your answer", cx).area().sends().low());
+        let answer_input = cx.new(|cx| crate::input::TextInput::new("Your answer", cx).area().sends().bare().low());
         let thread_input =
             cx.new(|cx| crate::input::TextInput::new("Ask an agent about this task", cx).area().sends().bare().low().chips());
         cx.subscribe(&thread_input, |this: &mut Shell, _, _: &crate::input::BeganWriting, cx| this.prepare_task_agent(cx)).detach();
@@ -1641,6 +1643,7 @@ impl Shell {
             answer_key: String::new(),
             question_pick: None,
             answer_input,
+            asking_agent: false,
             want_focus: Cell::new(false),
             sending: false,
             review_as_new: false,
@@ -5296,9 +5299,18 @@ impl Shell {
 
     pub fn use_as_answer(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.answer_input.update(cx, |i, cx| i.set_text(text.trim(), cx));
+        // The answer box is the panel's only text box again, at its foot.
+        self.asking_agent = false;
         let focus = self.answer_input.read(cx).focus_handle(cx);
         window.focus(&focus, cx);
-        self.scroll("task-body").handle.set_offset(gpui::point(px(0.), px(0.)));
+        cx.notify();
+    }
+
+    /// A blocked task's panel: the box at its foot answers the question, or writes to its agent.
+    pub fn ask_agent_instead(&mut self, ask: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.asking_agent = ask;
+        let field = if ask { &self.thread_input } else { &self.answer_input };
+        window.focus(&field.read(cx).focus_handle(cx), cx);
         cx.notify();
     }
 
@@ -8159,6 +8171,7 @@ impl Shell {
     pub fn pick_question(&mut self, number: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some((project, id)) = self.task.clone() else { return };
         self.question_pick = Some((project, id, number));
+        self.asking_agent = false;
         self.refresh_open_docs(cx);
         let focus = self.answer_input.read(cx).focus_handle(cx);
         window.focus(&focus, cx);
@@ -12605,6 +12618,7 @@ impl Shell {
         self.delete_armed = None;
         self.answer_key.clear();
         self.answer_input.update(cx, |i, cx| i.set_text("", cx));
+        self.asking_agent = false;
         self.want_focus.set(true);
         if !self.task.as_ref().is_some_and(|(p, t)| p == project && t == id) {
             self.scroll("task-body").handle.set_offset(Default::default());

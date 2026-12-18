@@ -1810,6 +1810,33 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     let before_answer = blocked(cx);
     let _ = window.update(cx, |shell, _, cx| shell.open_first_blocked(cx));
     send(cx, Vec::new());
+    // The panel's one text box is the answer box, and it has the keyboard: a typed key lands in it.
+    let type_x = |cx: &mut gpui::AsyncApp| {
+        let _ = cx.update_window(any, |_, window, cx| {
+            window.dispatch_keystroke(Keystroke { modifiers: Modifiers::default(), key: "x".into(), key_char: Some("x".into()) }, cx);
+        });
+        send(cx, vec![]);
+    };
+    type_x(cx);
+    let typed_answer = window.update(cx, |shell, _, cx| shell.answer_input.read(cx).text() == "x" && shell.thread_input.read(cx).text().is_empty()).unwrap_or(false);
+    // Its switch turns it into the message box to the agent and back; the answer stays.
+    let _ = window.update(cx, |shell, window, cx| shell.ask_agent_instead(true, window, cx));
+    send(cx, Vec::new());
+    type_x(cx);
+    let to_agent = window.update(cx, |shell, _, cx| shell.asking_agent && shell.thread_input.read(cx).text() == "x").unwrap_or(false);
+    let _ = window.update(cx, |shell, window, cx| {
+        shell.thread_input.update(cx, |i, cx| i.set_text("", cx));
+        shell.ask_agent_instead(false, window, cx);
+    });
+    send(cx, Vec::new());
+    let back = window.update(cx, |shell, _, cx| !shell.asking_agent && shell.answer_input.read(cx).text() == "x").unwrap_or(false);
+    check(
+        "a blocked task's one text box answers, and its switch writes to the agent and back",
+        typed_answer && to_agent && back,
+    );
+    if !(typed_answer && to_agent && back) {
+        println!("      answered {typed_answer:?}, to the agent {to_agent:?}, back {back:?}");
+    }
     let _ = window.update(cx, |shell, _, cx| shell.answer_input.update(cx, |i, cx| i.set_text("B", cx)));
     send(cx, Vec::new());
     let field = window.update(cx, |shell, _, cx| shell.answer_input.read(cx).text()).unwrap_or_default();

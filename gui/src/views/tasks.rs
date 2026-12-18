@@ -884,7 +884,21 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
     }
     let question_ready = !decision_text.trim().is_empty();
     let waiting = t.state == TaskState::Blocked && shell.docs.is_none() && !question_ready;
-    if !waiting && shell.want_focus.take() && t.state == TaskState::Blocked && question_ready {
+    // While a question is open the one box at the panel's foot answers it, unless the person
+    // switched it to writing to the task's agent.
+    let question_open = question_ready && t.state == TaskState::Blocked;
+    let answering = question_open && !shell.asking_agent;
+    if answering {
+        let named = asking.map(|q| q.question.trim().to_string()).unwrap_or_else(|| {
+            decision_text.lines().map(|l| l.trim().trim_start_matches('#').trim().trim_matches('*').trim()).find(|l| !l.is_empty()).unwrap_or_default().to_string()
+        });
+        let named = match named.char_indices().nth(90) {
+            Some((at, _)) => format!("{}…", named[..at].trim_end()),
+            None => named,
+        };
+        shell.answer_input.update(cx, |i, _| i.set_placeholder(&format!("Your answer to: {named}")));
+    }
+    if !waiting && shell.want_focus.take() && answering {
         window.focus(&answer_focus, cx);
     }
     div()
@@ -1062,33 +1076,16 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                                         d.child(decision_label("Recommendation"))
                                             .child(div().mt(px(4.)).text_color(theme::body()).line_height(relative(1.6)).child(said))
                                     })
-                                    .child(div().mt(px(12.)).child(shell.answer_input.clone()))
-                                    .child(
-                                        div()
-                                            .mt(px(10.))
-                                            .flex()
-                                            .items_center()
-                                            .gap(px(10.))
-                                            .when(!recommendation.is_empty(), |d| {
-                                                let pick = recommendation.clone();
-                                                let on = typed == recommendation;
-                                                let press = cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
-                                                    this.use_as_answer(&pick, window, cx)
-                                                });
-                                                let chip =
-                                                    toggle_chip("use-recommendation", "Use recommendation", None, on, theme::amber());
-                                                d.child(chip.on_click(press))
-                                            })
-                                            .child(div().flex_1())
-                                            .child(if shell.sending {
-                                                button("send-answer", "Sending…", false)
-                                            } else if typed.is_empty() {
-                                                idle_button("send-answer", "Send answer", "Type your answer first.")
-                                            } else {
-                                                button("send-answer", "Send answer", true)
-                                                    .on_click(cx.listener(|this, _, _, cx| this.send_answer(cx)))
-                                            }),
-                                    ),
+                                    // It fills the answer box at the panel's foot.
+                                    .when(!recommendation.is_empty(), |d| {
+                                        let pick = recommendation.clone();
+                                        let on = typed == recommendation;
+                                        let press = cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
+                                            this.use_as_answer(&pick, window, cx)
+                                        });
+                                        let chip = toggle_chip("use-recommendation", "Use recommendation", None, on, theme::amber());
+                                        d.child(div().mt(px(12.)).flex().child(chip.on_click(press)))
+                                    }),
                             )
                         })
                         .into_any_element(),
@@ -1193,8 +1190,37 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                         .child(div().flex_1())
                         .children(run_bar(shell, w, project, t, cx)),
                 )
-                .child(composer(shell, thread.as_ref(), cx)),
+                .when(question_open, |d| d.child(box_switch(answering, cx)))
+                .child(if answering { answer_box(shell, &typed, cx) } else { composer(shell, thread.as_ref(), cx) }),
         )
+}
+
+/// The quiet control over a blocked task's one text box: it answers the question, or it writes
+/// to the task's agent, which leaves the task blocked.
+fn box_switch(answering: bool, cx: &mut Context<Shell>) -> gpui::Stateful<Div> {
+    let (glyph, says) = if answering { ("comment", "Ask an agent instead") } else { ("question", "Answer the question instead") };
+    action("box-switch")
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .text_size(px(12.))
+        .text_color(theme::muted())
+        .hover(|s| s.text_color(theme::text()))
+        .child(icon(glyph, 12., theme::muted()))
+        .child(says)
+        .on_click(cx.listener(move |this, _, window, cx| this.ask_agent_instead(answering, window, cx)))
+}
+
+/// A blocked task's answer box, pinned where the message box is: Return or Send answer sends.
+fn answer_box(shell: &Shell, typed: &str, cx: &mut Context<Shell>) -> Div {
+    let send = if shell.sending {
+        button("send-answer", "Sending…", false)
+    } else if typed.is_empty() {
+        idle_button("send-answer", "Send answer", "Type your answer first.")
+    } else {
+        button("send-answer", "Send answer", true).on_click(cx.listener(|this, _, _, cx| this.send_answer(cx)))
+    };
+    compose_card(shell.answer_input.clone(), None, send, 12.)
 }
 
 /// Whether a task passes the page's search and labels, and, with a release picked, is among
