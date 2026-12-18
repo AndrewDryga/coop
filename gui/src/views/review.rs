@@ -367,17 +367,19 @@ fn file_row(
     // The first changed line of the file is where the editor opens.
     let line = rows[ix + 1..].iter().take_while(|r| r.kind != RowKind::File).find_map(|r| r.new).unwrap_or(1);
     let (project, path, fold, mark) = (project.to_string(), row.text.clone(), row.text.clone(), row.text.clone());
+    // The path stays the key; what is drawn is one line.
+    let shown = path_line(&row.text);
     file_heading(("file", ix), folded)
         .on_click(cx.listener(move |this, _, _, cx| this.toggle_fold(&fold, cx)))
         .child(
             div()
                 .id(("file-fold", ix))
                 .flex_none()
-                .tooltip(tip(format!("{} {}", if folded { "Expand" } else { "Fold" }, row.text)))
+                .tooltip(tip(format!("{} {shown}", if folded { "Expand" } else { "Fold" })))
                 .child(icon(if folded { "right" } else { "chevron-down" }, theme::ICON_SM, theme::muted())),
         )
         // A renamed file: its old path, muted, then an arrow to the new one.
-        .when_some(row.detail.clone(), |d, from| {
+        .when_some(row.detail.as_deref().map(path_line), |d, from| {
             d.child(div().min_w_0().font_family(MONO).text_size(px(theme::TEXT_BASE)).text_color(theme::muted()).clipped_path(from.clone()))
                 .child(
                     div()
@@ -394,7 +396,7 @@ fn file_row(
                 .font_family(MONO)
                 .text_size(px(theme::TEXT_BASE))
                 .text_color(if viewed { theme::muted() } else { theme::text() })
-                .clipped_path(row.text.clone()),
+                .clipped_path(shown.clone()),
         )
         .when_some(editor, |d, editor| {
             d.child(
@@ -406,7 +408,7 @@ fn file_row(
                     .justify_center()
                     .rounded(px(theme::RADIUS_6))
                     .hover(|s| s.bg(theme::white(0.10)))
-                    .tooltip(tip(format!("Opens {} at line {line} in {editor}", row.text)))
+                    .tooltip(tip(format!("Opens {shown} at line {line} in {editor}")))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
                         this.open_in_editor(&project, &path, line, cx)
@@ -1451,7 +1453,7 @@ fn file_menu(shell: &Shell, files: &Arc<Vec<FileSpan>>, cx: &mut Context<Shell>)
                                 // Viewed or not, as the column of a checklist.
                                 let mark = done_mark(shell.is_viewed(file)).into_any_element();
                                 let path = file.path.clone();
-                                menu_row(("diff-file", i), Some(mark), file.path.clone(), None, false)
+                                menu_row(("diff-file", i), Some(mark), path_line(&file.path), None, false)
                                     .w_full()
                                     .when(i == current, |d| d.bg(theme::wash_selected()))
                                     .child(counts(added, removed))
@@ -4250,7 +4252,7 @@ fn fork_commits(shell: &Shell, project: &Project, fork: &Fork, r: &ForkReview, c
         c.headers.clone(),
         move |_, i, _| {
             file_heading_frame(div().id(("commit-file", i)), false)
-                .child(div().min_w_0().font_family(MONO).clipped_path(spans[i].path.clone()))
+                .child(div().min_w_0().font_family(MONO).clipped_path(path_line(&spans[i].path)))
                 .into_any_element()
         },
         cx,

@@ -10919,7 +10919,8 @@ impl Shell {
     /// fork's folder. The editor is the one `coop fork open` would use.
     pub fn open_in_editor(&mut self, project: &str, file: &str, line: u32, cx: &mut Context<Self>) {
         if self.mode == Mode::Demo {
-            return self.say(format!("Simulated data. On this Mac this opens {file} at line {line} in {}.", live::editor_name()), cx);
+            let name = path_line(file);
+            return self.say(format!("Simulated data. On this Mac this opens {name} at line {line} in {}.", live::editor_name()), cx);
         }
         let dir = match &self.landing {
             Some(Landing::Fork { name, .. }) => {
@@ -10934,19 +10935,21 @@ impl Shell {
 
     /// Opens a file of a folder in the editor, at a line.
     fn open_file(&mut self, dir: &str, file: &str, line: u32, cx: &mut Context<Self>) {
+        // The name on one line for what is said; the path itself opens.
+        let name = path_line(file);
         if self.mode == Mode::Demo {
-            return self.say(format!("Simulated data. On this Mac this opens {file} at line {line} in {}.", live::editor_name()), cx);
+            return self.say(format!("Simulated data. On this Mac this opens {name} at line {line} in {}.", live::editor_name()), cx);
         }
         let path = format!("{dir}/{file}");
         if !std::path::Path::new(&path).is_file() {
-            return self.warn(format!("{file} is not in that folder now. It may have been moved or deleted since."), cx);
+            return self.warn(format!("{name} is not in that folder now. It may have been moved or deleted since."), cx);
         }
         let editor = live::editor();
         if editor.is_empty() {
             // No editor is set anywhere: macOS opens it in its app for text.
             return match std::process::Command::new("/usr/bin/open").args(["-t", &path]).spawn() {
-                Ok(_) => self.say(format!("Opened {file}"), cx),
-                Err(err) => self.warn(format!("Could not open {file}: {err}"), cx),
+                Ok(_) => self.say(format!("Opened {name}"), cx),
+                Err(err) => self.warn(format!("Could not open {name}: {err}"), cx),
             };
         }
         let (argv, terminal) = editor_argv(&editor, &path, line);
@@ -10961,7 +10964,7 @@ impl Shell {
             .stderr(std::process::Stdio::null())
             .spawn()
         {
-            Ok(_) => self.say(format!("Opened {file} in {}", live::editor_name()), cx),
+            Ok(_) => self.say(format!("Opened {name} in {}", live::editor_name()), cx),
             Err(err) => self.warn(format!("Could not start {}: {err}", argv[0]), cx),
         }
     }

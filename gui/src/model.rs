@@ -2065,6 +2065,93 @@ pub fn parse_checkout_diff(text: &str) -> Diff {
 
 const FILE_PREVIEW_ROWS: usize = 12_000;
 
+/// Reads the C-style quoted string Git prints for a path with a quote, a backslash, a control
+/// character or a byte above ASCII: `"caf\303\251.txt"`. Returns the name and the text after
+/// the closing quote, or `None` when `text` does not start with a whole, well-formed one. Bytes
+/// that are not UTF-8 read as U+FFFD; a NUL, which no path holds, counts as malformed.
+fn unquote_prefix(text: &str) -> Option<(String, &str)> {
+    let body = text.strip_prefix('"')?;
+    let bytes = body.as_bytes();
+    let mut name = Vec::new();
+    let mut i = 0;
+    while let Some(&b) = bytes.get(i) {
+        i += 1;
+        name.push(match b {
+            b'"' => return Some((String::from_utf8_lossy(&name).into_owned(), &body[i..])),
+            b'\\' => {
+                let c = *bytes.get(i)?;
+                i += 1;
+                match c {
+                    b'a' => 7,
+                    b'b' => 8,
+                    b't' => b'\t',
+                    b'n' => b'\n',
+                    b'v' => 11,
+                    b'f' => 12,
+                    b'r' => b'\r',
+                    b'"' | b'\\' => c,
+                    // Three octal digits, the first at most 3, so the byte never overflows.
+                    b'0'..=b'3' => {
+                        let rest = bytes.get(i..i + 2)?;
+                        if !rest.iter().all(|d| (b'0'..=b'7').contains(d)) {
+                            return None;
+                        }
+                        i += 2;
+                        let byte = (c - b'0') * 64 + (rest[0] - b'0') * 8 + (rest[1] - b'0');
+                        if byte == 0 {
+                            return None;
+                        }
+                        byte
+                    }
+                    _ => return None,
+                }
+            }
+            b => b,
+        });
+    }
+    None
+}
+
+/// A path as Git printed it in a diff: decoded when Git quoted it, as it is otherwise, and as
+/// it is when the quoting is malformed.
+pub fn git_path(text: &str) -> String {
+    match unquote_prefix(text) {
+        Some((name, "")) => name,
+        _ => text.to_string(),
+    }
+}
+
+/// The new path of a `diff --git a/<old> b/<new>` header, either side quoted or not.
+fn header_path(rest: &str) -> String {
+    let new = if let Some((_, after)) = unquote_prefix(rest) {
+        // A quoted old path ends at its quote: the new one follows one space later.
+        after.strip_prefix(' ').map(git_path)
+    } else if rest.ends_with('"') {
+        // An unquoted old path and a quoted new one: the new one is the quoted tail that reads whole.
+        rest.match_indices(" \"b/").map(|(i, _)| &rest[i + 1..]).find_map(|tail| unquote_prefix(tail).filter(|(_, after)| after.is_empty()).map(|(name, _)| name))
+    } else {
+        None
+    };
+    let new = new.unwrap_or_else(|| rest.rsplit_once(" b/").map_or(rest, |p| p.1).to_string());
+    match new.strip_prefix("b/") {
+        Some(path) => path.to_string(),
+        None => new,
+    }
+}
+
+/// A path on one line, to draw: a name may hold a tab or a newline, which would break the row.
+/// Each control character shows as its visible symbol (␉ for a tab, ␊ for a newline).
+pub fn path_line(path: &str) -> String {
+    path.chars()
+        .map(|c| match c {
+            '\u{0}'..='\u{1f}' => char::from_u32(0x2400 + c as u32).unwrap_or('\u{fffd}'),
+            '\u{7f}' => '\u{2421}',
+            c if c.is_control() => '\u{fffd}',
+            c => c,
+        })
+        .collect()
+}
+
 fn parse_patch(text: &str, max_rows: Option<usize>, local: bool) -> Diff {
     use std::hash::{DefaultHasher, Hash, Hasher};
 
@@ -2123,7 +2210,7 @@ fn parse_patch(text: &str, max_rows: Option<usize>, local: bool) -> Diff {
             };
             rows.push(DiffRow { kind: RowKind::Note, text: NO_NEWLINE.into(), old: None, new: None, counts: (0, 0), detail: Some(side.into()) });
         } else if let (Some(from), Some(i)) = (line.strip_prefix("rename from "), file_row.filter(|_| !in_hunk)) {
-            rows[i].detail = Some(from.to_string());
+            rows[i].detail = Some(git_path(from));
         } else if local
             && (matches!(line, "Staged" | "Working tree" | "New file" | "Preview truncated")
                 || (file_row.is_none() && !in_hunk && !line.starts_with("diff --git ")))
@@ -2136,7 +2223,7 @@ fn parse_patch(text: &str, max_rows: Option<usize>, local: bool) -> Diff {
         } else if let Some(rest) = line.strip_prefix("diff --git ") {
             in_hunk = false;
             old_mode = None;
-            let path = rest.rsplit_once(" b/").map(|p| p.1).unwrap_or(rest).to_string();
+            let path = header_path(rest);
             d.files += 1;
             file_row = Some(rows.len());
             rows.push(DiffRow { kind: RowKind::File, text: path, old: None, new: None, counts: (0, 0), detail: None });
@@ -5476,6 +5563,32 @@ mod op_tests {
         for raw in ["@@ nonsense @@", "diff --git a/x b/x", "@@ -x +1 @@", "@@ -1 +1"] {
             assert_eq!(label(raw), None, "{raw}");
         }
+    }
+
+    #[test]
+    fn a_quoted_git_path_reads_as_its_real_name() {
+        assert_eq!(git_path(r#""caf\303\251.txt""#), "café.txt");
+        assert_eq!(git_path(r#""a\tb\nc\rd\ae\bf\fg\vh""#), "a\tb\nc\rd\u{7}e\u{8}f\u{c}g\u{b}h");
+        assert_eq!(git_path(r#""say \"hi\" \\ there""#), r#"say "hi" \ there"#);
+        // Bytes that are not UTF-8 read lossily.
+        assert_eq!(git_path(r#""bad\377\376.txt""#), "bad\u{fffd}\u{fffd}.txt");
+        // An unquoted path is the name as it is.
+        assert_eq!(git_path("plain name.txt"), "plain name.txt");
+        // Malformed: kept as Git printed it, never a panic or a loop.
+        for raw in [r#""open"#, r#""ends in \"#, r#""bad \q escape""#, r#""short \30""#, r#""short \3""#, r#""digit \389""#, r#""nul \000""#, r#""x" trailing"#, "\"", r#""\"#] {
+            assert_eq!(git_path(raw), raw, "{raw}");
+        }
+        assert_eq!(git_path(r#""""#), "");
+        // A header with either side quoted, or neither.
+        assert_eq!(header_path(r#""a/x y\t" "b/x y\t""#), "x y\t");
+        assert_eq!(header_path(r#""a/old \"q\"" b/new"#), "new");
+        assert_eq!(header_path(r#"a/old "b/caf\303\251""#), "café");
+        assert_eq!(header_path("a/with space b/with space"), "with space");
+        assert_eq!(header_path(r#""a/broken \q" "b/fine""#), r#"fine"#);
+        assert_eq!(header_path(r#""a/open"#), r#""a/open"#);
+        assert_eq!(header_path(r#"a/x "b/bad \q""#), r#"a/x "b/bad \q""#);
+        // Drawn on one line: control characters show as their symbols.
+        assert_eq!(path_line("a\tb\nc\u{7f}d\u{85}e"), "a\u{2409}b\u{240a}c\u{2421}d\u{fffd}e");
     }
 
     #[test]

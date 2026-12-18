@@ -1166,6 +1166,34 @@ fn a_renamed_or_mode_only_local_change_acts_on_its_own_paths() {
     assert_eq!(s.ok(&repo, &["status", "--porcelain"]), "");
 }
 
+// Git quotes a path with a quote, a tab or a byte above ASCII (core.quotepath is on by default).
+// A diff names each file by its real name, which is also the key Viewed and the file list use.
+#[test]
+fn a_diff_names_a_file_with_special_characters_by_its_real_name() {
+    let s = Scratch::new("quoted-paths");
+    let repo = s.dir.join("work");
+    std::fs::create_dir(&repo).unwrap();
+    s.ok(&repo, &["init", "-q"]);
+    std::fs::write(repo.join("old \"name\".txt"), "one\n").unwrap();
+    s.ok(&repo, &["add", "."]);
+    s.ok(&repo, &["commit", "-qm", "base"]);
+    s.ok(&repo, &["mv", "--", "old \"name\".txt", "café menu.txt"]);
+    for name in ["tab\there.txt", "with space.txt", "-dash ünï.txt", "back\\slash.txt"] {
+        std::fs::write(repo.join(name), "x\n").unwrap();
+    }
+    s.ok(&repo, &["add", "."]);
+    s.ok(&repo, &["commit", "-qm", "names"]);
+    let text = s.ok(&repo, &["show", "--format=", "HEAD"]);
+    assert!(text.contains(r#""b/caf\303\251 menu.txt""#) && text.contains(r#""a/tab\there.txt""#), "{text}");
+    let diff = crate::model::parse_review_diff(&text);
+    let files: Vec<&str> = diff.spans.iter().map(|f| f.path.as_str()).collect();
+    assert_eq!(files, ["-dash ünï.txt", "back\\slash.txt", "café menu.txt", "tab\there.txt", "with space.txt"]);
+    let renamed = &diff.rows[diff.spans[2].row];
+    assert_eq!(renamed.detail.as_deref(), Some("old \"name\".txt"));
+    assert_eq!(crate::model::path_line(&diff.spans[3].path), "tab\u{2409}here.txt");
+    assert_eq!(diff.files, 5);
+}
+
 #[test]
 fn checkout_watch_tracks_edits_and_the_linked_index() {
     use std::time::{Duration, Instant};

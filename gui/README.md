@@ -995,7 +995,10 @@ Each hunk starts with a row that names the lines it covers, such as **Lines 38‚Ä
 function Git found for it; Git's own `@@` header is on hover. Fork and commit diffs, Uncommitted
 changes, Discarded changes and setup's previews draw it the same way, and comments and the comment
 field look and sit the same under the code on every diff.
-A renamed file's header shows its old path, muted, then an arrow and the new path. A change to a
+A renamed file's header shows its old path, muted, then an arrow and the new path. A path Git
+prints in quotes, for a name with a quote, a tab or a letter outside ASCII, shows as its real name,
+and Viewed, the file list and the editor button use that name; a tab or other control character in
+a name shows as its symbol, such as ‚êâ, so the name stays on one line. A change to a
 file's mode is a row in words, **Made executable** or **No longer executable**, with the modes on
 hover, above any hunk of the same file. A last line with no newline has a row under it, **No newline
 at the end of the file**, with that line's sign. Uncommitted changes reads without rename detection,
