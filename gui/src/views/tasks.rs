@@ -1611,7 +1611,7 @@ impl Render for DragCard {
 /// other kind takes ideas and promotes them. It lights up only under a card it would take.
 fn drop_zone<E: InteractiveElement>(el: E, to_backlog: bool, cx: &mut Context<Shell>) -> E {
     el.can_drop(move |dragged, _, _| dragged.downcast_ref::<DragTask>().is_some_and(|d| d.backlog != to_backlog))
-        .drag_over::<DragTask>(|s, _, _, _| s.bg(alpha(theme::cyan(), 0.07)).border_color(alpha(theme::cyan(), 0.5)))
+        .drag_over::<DragTask>(|s, _, _, _| s.bg(theme::wash_drop()).border_color(alpha(theme::cyan(), 0.5)))
         .on_drop(cx.listener(move |this, d: &DragTask, _, cx| this.drop_card(&d.project, &d.id, to_backlog, cx)))
 }
 
