@@ -10675,6 +10675,52 @@ impl Shell {
         self.start_op(OpKind::Push, cx);
     }
 
+    /// The demo's "push-refused:<project>": that branch's push as it ends when the remote has
+    /// commits this Mac lacks, with git's own lines in its log. Nothing runs; on live projects it
+    /// does nothing.
+    pub fn stage_push_refused(&mut self, project: &str, cx: &mut Context<Self>) {
+        if self.mode != Mode::Demo || self.op_running() {
+            return;
+        }
+        let branch = {
+            let world = self.demo.world.lock().unwrap_or_else(|e| e.into_inner());
+            world.project(project).and_then(|p| p.branch.clone()).filter(|b| !b.ahead.is_empty())
+        };
+        let Some(b) = branch else { return };
+        let n = b.ahead.len();
+        let lines = [
+            format!("{project} · {}", b.name),
+            format!("  Pushing {n} {} to {}", if n == 1 { "commit" } else { "commits" }, b.upstream),
+            format!("To github.com:acme/{project}.git"),
+            format!(" ! [rejected]        {0} -> {0} (non-fast-forward)", b.name),
+            format!("error: failed to push some refs to 'github.com:acme/{project}.git'"),
+            "hint: Updates were rejected because the tip of your current branch is behind".to_string(),
+            "hint: its remote counterpart. Integrate the remote changes (e.g.".to_string(),
+            "hint: 'git pull ...') before pushing again.".to_string(),
+        ];
+        let op = Arc::new(Op {
+            kind: OpKind::Push,
+            project: project.to_string(),
+            target: String::new(),
+            projects: vec![project.to_string()],
+            started: std::time::SystemTime::now(),
+            basis: String::new(),
+            size: (0, 0),
+            state: Default::default(),
+        });
+        for line in &lines {
+            op.say(line.clone());
+        }
+        let reason = push_reason(&lines[1..]);
+        op.state.lock().unwrap_or_else(|e| e.into_inner()).push_failure = Some(PushFailure { project: project.to_string(), branch: b.name, reason });
+        op.end(1);
+        self.op = Some(op);
+        self.op_settled = false;
+        self.select_landing(Landing::Branch { project: project.to_string() }, cx);
+        self.tab = Tab::Summary;
+        cx.notify();
+    }
+
     /// The projects Update from the remote runs in: shown here, not pulling already, and following a
     /// remote. A project whose loop runs is skipped.
     pub fn rebases(&self, p: &Project) -> bool {

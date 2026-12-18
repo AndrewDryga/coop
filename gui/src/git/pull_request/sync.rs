@@ -289,6 +289,17 @@ impl Incoming {
         Self { link, title, remote: draft.source.head.clone(), count: 0, diverged: false, state: PrState::Open }
     }
 
+    /// The demo's pull request for a fork, built in memory: GitHub's branch is at `remote`, and
+    /// `synced` is the commit this Mac last sent or took. It reads nothing and reaches no network.
+    pub fn demo(draft: &Draft, number: u64, title: &str, state: PrState, remote: &str, synced: &str) -> Self {
+        let mut pr = Self::published(draft, number);
+        pr.link.synced = synced.to_owned();
+        pr.remote = remote.to_owned();
+        pr.title = title.to_owned();
+        pr.state = state;
+        pr
+    }
+
     /// A prior merge on a branch that has moved is not evidence that the current tip shipped.
     pub fn merged_at_tip(&self) -> bool {
         self.state == PrState::Merged && !self.diverged && self.link.synced == self.remote

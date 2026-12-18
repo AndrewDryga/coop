@@ -1331,7 +1331,18 @@ control's focus ring in the shot.
 `COOP_GUI_DO=settings` opens the Settings sheet; `settings:configuration` or `settings:reader`
 shows that runtime problem and `settings:changed` another runtime chosen than the one running.
 `COOP_GUI_DO=pr-preview` with `--land fork:<project>/<fork>` opens that fork's pull request panel
-while its preview is prepared.
+while its preview is prepared. `COOP_GUI_DO=pr:<state>` on simulated data builds that fork's pull
+request in memory, with no git, gh or network: the panel as `draft` (title and summary filled),
+`drafting` (a summary being written), `summary-error`, `failed-preview` (no preview could be made),
+`changed` (the fork changed under it), `unavailable`, `publishing`, `publish-failed`, `existing` (an
+open pull request whose description is updated), `closed` (Reopen PR), `push` and `pushing` (commits
+to send to an open one) or `merged`; the header as `published` (the title links to GitHub),
+`incoming` (Get the latest), `pulling`, `diverged`, `ahead` (Push commits…), `reopen`, `merged-tip`
+(Delete locally…), `verifying` or `unchecked` (the check for updates failed). `publishing`,
+`pushing` and `pulling` hold until the window closes.
+`COOP_GUI_DO=push` on simulated data pushes every branch that waits; `push:<project>` pushes that one
+branch, signing first when it has unsigned commits (`dispatch`); `push-refused:<project>` ends that
+branch's push as the remote refuses it for commits this Mac lacks.
 `COOP_GUI_DO=fork-edits` with `--land fork:<project>/<name>` shows that fork's own uncommitted
 edits; on simulated data they are two sample files.
 `blocked=<project>:203.0.113.7` in `COOP_GUI_TASKS` opens the blocked panel for an address tried on

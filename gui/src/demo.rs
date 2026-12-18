@@ -2545,6 +2545,11 @@ pub fn discard_fork(w: &mut World, project: &str, name: &str) {
 
 type ForkPlan = (&'static str, &'static [(&'static str, &'static [&'static str])]);
 
+/// A simulated fork's tasks, oldest first, each with its subtasks; none for a fork with no plan.
+pub fn fork_plan(fork: &str) -> &'static [(&'static str, &'static [&'static str])] {
+    FORK_TASKS.iter().find(|(name, _)| *name == fork).map_or(&[], |(_, tasks)| tasks)
+}
+
 /// The tasks each simulated fork was given, oldest first, each with its
 /// subtasks. The first `done` are finished; a running fork works on the next.
 const FORK_TASKS: &[ForkPlan] = &[
@@ -2622,7 +2627,7 @@ const FORK_TASKS: &[ForkPlan] = &[
 ];
 
 fn fork_tasks(name: &str, done: u32, running: bool, failed: bool) -> Vec<ForkTask> {
-    let Some((_, pool)) = FORK_TASKS.iter().find(|(fork, _)| *fork == name) else { return Vec::new() };
+    let pool = fork_plan(name);
     let mut tasks = Vec::new();
     for (i, (title, steps)) in pool.iter().enumerate() {
         let i = i as u32;

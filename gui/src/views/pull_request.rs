@@ -209,7 +209,10 @@ impl Shell {
     pub fn sync_pr_watch(&mut self, w: &World, cx: &mut Context<Self>) {
         self.pr_watches.sync(w);
         let Some((source, repo)) = self.selected_pr(w) else {
-            self.pr_watches.fork = None;
+            // Simulated projects have no pull request to watch, except the one a demo stage set.
+            if self.mode == Mode::Live {
+                self.pr_watches.fork = None;
+            }
             return;
         };
         if source.tracked.is_some() {
@@ -397,7 +400,9 @@ impl Shell {
     }
 
     pub(super) fn pull_pr(&mut self, source: Source, incoming: Incoming, cx: &mut Context<Self>) {
-        if self.op_running()
+        // A demo stage's pull request has nothing on GitHub to pull.
+        if self.mode != Mode::Live
+            || self.op_running()
             || self.pulling.contains(&source.project)
             || self.fork_agent_alive(&source.project, &source.fork)
             || self.fork_count() != Some(Ok(0))
@@ -501,6 +506,115 @@ impl Shell {
             generated: None,
             draft_error: None,
         });
+        cx.notify();
+    }
+
+    /// The demo's "pr:<state>": the open fork's pull request in that state, built in memory from
+    /// the simulated fork. It runs no git or gh and reaches no network; on live projects it does
+    /// nothing. gui/README.md lists the states.
+    pub(crate) fn stage_pr(&mut self, state: &str, cx: &mut Context<Self>) {
+        if self.mode != Mode::Demo {
+            return;
+        }
+        let Some(Landing::Fork { project, name }) = self.landing.clone() else { return };
+        let Some((source, repo, done)) = ({
+            let w = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+            w.project(&project)
+                .and_then(|p| p.forks.iter().find(|f| f.name == name).map(|f| (source(p, f, self.review.as_deref()), p.github.clone(), f.done)))
+        }) else {
+            return;
+        };
+        let commits = self.review.as_ref().map(|r| r.commits.clone()).unwrap_or_default();
+        let tasks: Vec<_> = crate::demo::fork_plan(&name).iter().take(done.max(1) as usize).copied().collect();
+        let number = 128;
+        let pr_title = tasks.first().map_or("Pull request", |t| t.0);
+        // GitHub's branch: two commits past the fork, or the fork's own commits from the second on.
+        let ahead = "9f3c2a17be0d4c5e8a6b1f2d3c4e5a6b7c8d9e0f";
+        let older = commits.get(1).map_or(ahead, |c| c.0.as_str()).to_owned();
+        let head = source.head.clone();
+        let draft = |existing: Option<PrState>, outgoing: usize| {
+            Draft::demo(source.clone(), &repo, &commits, &tasks, existing.map(|s| (number, pr_title, s)), outgoing)
+        };
+        // The header's states: what the watch over the fork's pull request found.
+        let found = match state {
+            "published" => Some((PrState::Open, head.as_str(), head.as_str(), 0, false)),
+            "incoming" => Some((PrState::Open, ahead, head.as_str(), 2, false)),
+            "diverged" => Some((PrState::Open, ahead, head.as_str(), 0, true)),
+            "ahead" => Some((PrState::Open, older.as_str(), older.as_str(), 0, false)),
+            "reopen" => Some((PrState::Closed, head.as_str(), head.as_str(), 0, false)),
+            "merged-tip" => Some((PrState::Merged, head.as_str(), head.as_str(), 0, false)),
+            "pulling" => Some((PrState::Open, ahead, head.as_str(), 2, false)),
+            "verifying" | "unchecked" => Some((PrState::Open, head.as_str(), head.as_str(), 0, false)),
+            _ => None,
+        };
+        if let Some((pr_state, remote, synced, count, diverged)) = found {
+            let mut pr = Incoming::demo(&draft(None, 0), number, pr_title, pr_state, remote, synced);
+            pr.count = count;
+            pr.diverged = diverged;
+            let known = !matches!(state, "verifying" | "unchecked");
+            self.close_pr_preview();
+            self.pr_watches.set(Watch {
+                source: source.clone(),
+                repo,
+                receipt: Some(pr.link.clone()),
+                heading: None,
+                incoming: known.then(|| pr.clone()),
+                failed: state == "unchecked",
+                checked: Some(Instant::now()),
+                ready: None,
+                // A finished task in hand keeps the watch from ever reading GitHub again.
+                task: Some(gpui::Task::ready(())),
+            });
+            match state {
+                "published" => self.say(format!("{} #{number} is open on GitHub.", pr.link.repository()), cx),
+                "pulling" => self.pulling_pr = Some(source),
+                _ => {}
+            }
+            return cx.notify();
+        }
+        // The panel's states.
+        let (draft, error): (Option<Draft>, Option<anyhow::Error>) = match state {
+            "draft" | "drafting" | "summary-error" | "publishing" => (Some(draft(None, 0)), None),
+            "failed-preview" => (None, Some(anyhow::anyhow!("Set origin to a GitHub repository before opening a pull request."))),
+            "publish-failed" => (Some(draft(None, 0)), Some(anyhow::anyhow!("Could not verify the pull request's status on GitHub."))),
+            "changed" => (Some(draft(None, 0)), Some(PreviewIssue::Changed("The commits on the target branch changed.").into())),
+            "unavailable" => {
+                (Some(draft(Some(PrState::Open), 0)), Some(PreviewIssue::Unavailable("The GitHub branch now points to a different commit.").into()))
+            }
+            "existing" => {
+                let mut d = draft(Some(PrState::Open), 0);
+                d.edit_body = true;
+                (Some(d), None)
+            }
+            "closed" => (Some(draft(Some(PrState::Closed), 0)), None),
+            "push" | "pushing" => (Some(draft(Some(PrState::Open), 2)), None),
+            "merged" => (Some(draft(Some(PrState::Merged), 0)), None),
+            _ => return,
+        };
+        let title = cx.new(|cx| TextInput::new("Pull request title", cx));
+        let summary = cx.new(|cx| TextInput::new("Describe what changed and why", cx).area().bare().low());
+        if let Some(d) = &draft {
+            title.update(cx, |input, cx| input.set_text(&d.title, cx));
+            // A summary being written, or one that could not be, leaves the field empty.
+            if d.edit_body && !matches!(state, "drafting" | "summary-error") {
+                let text = "Clients over their quota now get 429 with a Retry-After header, so they can wait and try again instead of failing.";
+                summary.update(cx, |input, cx| input.set_text(text, cx));
+            }
+        }
+        let summary_error = (state == "summary-error").then(|| "The agent stopped before it wrote a summary. Try again.".to_owned());
+        self.pull_request = Some(Form {
+            source,
+            title,
+            existing: draft.as_ref().and_then(|d| d.existing.clone()),
+            draft: draft.map(Arc::new),
+            images: true,
+            error,
+            summary,
+            drafting: (state == "drafting").then(|| Arc::new(())),
+            generated: None,
+            draft_error: summary_error,
+        });
+        self.publishing_pr = matches!(state, "publishing" | "pushing");
         cx.notify();
     }
 

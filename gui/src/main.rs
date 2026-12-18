@@ -1032,6 +1032,8 @@ fn main() {
                     ("autoreview", _) => shell.first_read(cx),
                     // The open fork's pull request panel while its preview is prepared.
                     ("pr-preview", _) => shell.stage_pr_preview(cx),
+                    // "pr:<state>": the open fork's pull request in that state, built in memory (demo only).
+                    ("pr", state) => shell.stage_pr(state, cx),
                     ("fork-edits", _) => shell.show_fork_edits(true, cx),
                     // Update from the remote, as Shipped's header presses it. It pulls for real in every
                     // project in view, so give it scratch projects.
@@ -1041,7 +1043,9 @@ fn main() {
                         shell.scroll("landing").handle.scroll_to_bottom();
                         cx.notify();
                     }
-                    // Push all, on simulated data only: it would push for real.
+                    // Push all, or "push:<project>" that one branch (signing first when it has unsigned
+                    // commits), on simulated data only: it would push for real.
+                    ("push", one) if mode == Mode::Demo && !one.is_empty() => shell.ask_push(vec![one.to_string()], false, cx),
                     ("push", _) if mode == Mode::Demo => {
                         let projects: Vec<String> = shell
                             .shared()
@@ -1054,6 +1058,8 @@ fn main() {
                             .unwrap_or_default();
                         shell.ask_push(projects, true, cx);
                     }
+                    // "push-refused:<project>": that branch's push as the remote refuses it (demo only).
+                    ("push-refused", project) => shell.stage_push_refused(project, cx),
                     // A setup the last window was closed on, as the next window opens it again.
                     ("resume", dir) => shell.resume_setup(dir.to_string(), cx),
                     // The Settings sheet; "settings:configuration" or "settings:reader" with that runtime

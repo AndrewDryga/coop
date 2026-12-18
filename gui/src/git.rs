@@ -1011,6 +1011,15 @@ fn op_view(dir: &str) -> std::io::Result<OpView> {
     made.inspect_err(|_| _ = std::fs::remove_dir_all(&view_dir))
 }
 
+/// The view a demo pull request holds in place of a real one: it names a folder that cannot
+/// exist, as /dev/null is a file, so it runs nothing, and dropping it reads, writes and removes
+/// nothing.
+fn inert_view() -> OpView {
+    let none = PathBuf::from("/dev/null/coop-demo");
+    let repo = Repo { work: none.clone(), git_dir: none.clone(), common: none.clone() };
+    OpView { dir: none.clone(), repo, cwd: none, dropped: Vec::new(), head: Vec::new(), git_dir: None, shallow: None }
+}
+
 /// Refuses a repository that borrows objects from another (`objects/info/alternates`, or
 /// `http-alternates`) for a fetch, pull or push: a fetch tells the remote the other repository's
 /// branch tips, and a push could send its objects. Readers still follow alternates, as forkspace's

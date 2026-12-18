@@ -94,6 +94,37 @@ fn complete_task_sections_use_only_latest_safe_images() {
 }
 
 #[test]
+fn a_demo_draft_is_built_in_memory_and_names_no_folder() {
+    let source = Source {
+        tracked: None,
+        project: "atlas-api".into(),
+        dir: "/nowhere/atlas-api".into(),
+        workspace: "/nowhere/quota".into(),
+        fork: "quota".into(),
+        head: "a".repeat(40),
+        base: "main".into(),
+        isolated: false,
+        done: 2,
+    };
+    let commits = [("a".repeat(40), "Return 429".to_string()), ("b".repeat(40), "Cover it".to_string()), ("c".repeat(40), "Document it".to_string())];
+    let tasks: [(&str, &[&str]); 2] = [("Return 429 over quota", &["Map the error"]), ("Cover the error path", &[])];
+    let draft = Draft::demo(source.clone(), "acme/atlas-api", &commits, &tasks, None, 0);
+    assert_eq!(draft.branch, "coop/quota-aaaaaaaaaaaa");
+    assert!(draft.edit_body && draft.existing.is_none() && draft.outgoing.is_empty());
+    assert_eq!(draft.title, "quota");
+    // Commits belong to the tasks in turn, and each task has its (empty) list of pictures.
+    assert_eq!(draft.commits_for(&draft.tasks()[0]), [commits[0].0.clone(), commits[2].0.clone()]);
+    assert_eq!(draft.gallery.tasks.len(), 2);
+    assert!(draft.view.dir.starts_with("/dev/null"));
+    let merged = Draft::demo(source.clone(), "acme/atlas-api", &commits, &tasks, Some((7, "Return 429", PrState::Merged)), 0);
+    assert!(!merged.edit_body && merged.existing.as_ref().is_some_and(|pr| pr.number == 7));
+    let push = Draft::demo(source, "acme/atlas-api", &commits, &[], Some((7, "Return 429", PrState::Open)), 2);
+    assert!(!push.edit_body && push.outgoing == [commits[0].0.clone(), commits[1].0.clone()] && push.title == "Return 429");
+    let pr = Incoming::demo(&push, 7, "Return 429", PrState::Merged, &"b".repeat(40), &"b".repeat(40));
+    assert!(pr.merged_at_tip() && pr.link.url() == "https://github.com/acme/atlas-api/pull/7");
+}
+
+#[test]
 fn summary_without_task_records_keeps_the_commit_list() {
     let s = Scratch::new("pr-commits-only");
     let (mut source, mut doc) = fixture(&s);

@@ -212,6 +212,68 @@ impl Draft {
         Self::build(source, Some(review), gh, None)
     }
 
+    /// The demo's draft, built in memory from the fork's commits: `tasks` are titles with their
+    /// completed steps, `existing` the pull request found for the branch, and the first `outgoing`
+    /// commits are not on it yet. It runs no git or gh and reads no file; the panel never publishes
+    /// it, as publishing waits for live projects. Its `existing` has no description.
+    pub fn demo(
+        source: Source,
+        repository: &str,
+        commits: &[(String, String)],
+        tasks: &[(&str, &[&str])],
+        existing: Option<(u64, &str, PrState)>,
+        outgoing: usize,
+    ) -> Self {
+        let commits: Vec<Commit> = commits.iter().map(|(id, subject)| Commit { id: id.clone(), subject: subject.clone() }).collect();
+        let tasks: Vec<Task> = tasks
+            .iter()
+            .enumerate()
+            .map(|(i, (title, done))| Task {
+                task_id: format!("demo-task-{i}"),
+                title: (*title).to_owned(),
+                dir: PathBuf::new(),
+                completed: done.iter().map(|s| (*s).to_owned()).collect(),
+                screenshots: Vec::new(),
+            })
+            .collect();
+        // Each commit belongs to one task in turn, as a loop's commits do.
+        let mut task_commits = BTreeMap::<String, Vec<String>>::new();
+        for (i, commit) in commits.iter().enumerate().filter(|_| !tasks.is_empty()) {
+            task_commits.entry(tasks[i % tasks.len()].task_id.clone()).or_default().push(commit.id.clone());
+        }
+        let title = match &tasks[..] {
+            [task] => short(&task.title, 120),
+            [] => commits.first().map_or_else(String::new, |c| short(&c.subject, 120)),
+            _ => short(&source.fork.replace(['-', '_'], " "), 120),
+        };
+        let branch = format!("{}{}", source.branch_prefix(), source.head.get(..12).unwrap_or(&source.head));
+        let existing = existing.map(|(number, title, state)| ExistingPr { number, title: title.to_owned(), state, body: String::new() });
+        // As a first preview decides it; a stage of a reload after a partial reopen sets it again.
+        let edit_body = existing.as_ref().is_none_or(|pr| pr.state == PrState::Closed);
+        let outgoing = commits.iter().take(outgoing).map(|c| c.id.clone()).collect();
+        // No pictures: a gallery with an empty list for each task, as one is drawn per task.
+        let mut gallery = Gallery::default();
+        gallery.tasks = tasks.iter().map(|_| Vec::new()).collect();
+        let review = Review { fork: source.fork.clone(), into: source.base.clone(), isolated: source.isolated, commits, tasks };
+        Self {
+            source,
+            repository: repository.to_owned(),
+            branch,
+            title,
+            existing,
+            edit_body,
+            outgoing,
+            previous: None,
+            gallery,
+            review,
+            task_commits,
+            parent: String::new(),
+            gh: PathBuf::new(),
+            evidence: None,
+            view: super::inert_view(),
+        }
+    }
+
     fn build(source: Source, review: Option<Review>, gh: PathBuf, resume: Option<u64>) -> Result<Self> {
         let view = op_view(&source.dir)?;
         let repository = repository(&view)?;
