@@ -1413,7 +1413,8 @@ OPTIONS
   --label <name>      add a label; repeat for more labels
   --no-label <name>   remove a label; repeat for more labels
   --waits-on <id>     make a todo task wait until another task is done
-  --no-waits-on       let a todo or blocked task start without waiting
+  --no-waits-on       remove a todo or blocked task's wait; a blocked task
+                      stays blocked
   --json              print the task's id, path, state, priority, labels,
                       rank and wait as JSON
 

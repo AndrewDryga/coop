@@ -103,15 +103,25 @@ func TestSessionOrdersTheQueueWithSetWaitsOn(t *testing.T) {
 // A loop box is offered the tool too and names its agent by the task it works; a fork, whose
 // projection holds one task, is refused.
 func TestLoopAgentOrdersTheQueueAndAForkCannot(t *testing.T) {
-	root := queue(t, map[string]string{"t1": tasks.StateInProgress, "t2": tasks.StateTodo, "t3": tasks.StateTodo})
+	root, _ := committedQueue(t, map[string]string{"t1": tasks.StateInProgress, "t2": tasks.StateTodo, "t3": tasks.StateTodo})
 	sess := newSession(t, newServer(t, root, "t1"))
 	sess.mustCall("tasks_set_waits_on", map[string]any{"id": "t3", "waits_on": "t2"})
 	if log := taskLog(t, root, "t3"); !strings.Contains(log, "- Set to wait for t2 by the loop agent working t1\n") {
 		t.Fatalf("log.md = %q", log)
 	}
-	// Its own task waits with tasks_wait, which checks for its commit first.
-	if text := sess.mustRefuse("tasks_set_waits_on", map[string]any{"id": "t1", "waits_on": "t2"}); !strings.Contains(text, "only a todo task") {
+	// Its own task waits with tasks_wait, which checks for its commit first, and once it waits in
+	// todo this tool can neither change nor drop that wait.
+	if text := sess.mustRefuse("tasks_set_waits_on", map[string]any{"id": "t1", "waits_on": "t2"}); !strings.Contains(text, "make it wait with tasks_wait") {
 		t.Fatalf("set the wait of the assigned task = %s", text)
+	}
+	sess.mustCall("tasks_wait", map[string]any{"id": "t1", "on": "t2", "reason": "the docs must not land before the fix"})
+	for _, on := range []string{"", "t3"} {
+		if text := sess.mustRefuse("tasks_set_waits_on", map[string]any{"id": "t1", "waits_on": on}); !strings.Contains(text, "make it wait with tasks_wait") {
+			t.Fatalf("change the assigned task's own wait to %q = %s", on, text)
+		}
+	}
+	if item, _, _ := tasks.CurrentTask(root, "t1"); item.State != tasks.StateTodo || item.WaitsOn != "t2" {
+		t.Fatalf("the assigned task's wait changed: %+v", item)
 	}
 
 	forkRoot := queue(t, map[string]string{"t1": tasks.StateInProgress, "t2": tasks.StateTodo})
@@ -178,5 +188,52 @@ func TestProposeFilesATaskThatWaits(t *testing.T) {
 	}
 	if ideas, _ := tasks.ReadBacklog(root); len(ideas) != 0 {
 		t.Fatalf("refused proposals filed ideas: %+v", ideas)
+	}
+}
+
+// A task another live process leases, a backlog idea named as the task or as the task it waits
+// for, and a proposal's wait on an id in two queues are refused with nothing changed.
+func TestSetWaitsOnRefusesHeldTasksIdeasAndAmbiguousIDs(t *testing.T) {
+	root := queue(t, map[string]string{"free": tasks.StateTodo, "held": tasks.StateTodo, "idea": tasks.StateBacklog, "twice": tasks.StateTodo})
+	held, _, err := tasks.CurrentTask(root, "held")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lease, _, err := tasks.TryTaskLease(root, held, tasks.TaskLeaseOwner{RunID: "loop", PID: os.Getpid(), Provider: "gemini"})
+	if err != nil || lease == nil {
+		t.Fatalf("fixture lease: %v", err)
+	}
+	defer lease.Release()
+	second := queueIn(t, filepath.Dir(filepath.Dir(root)), filepath.Join("second", ".agent", "tasks"), map[string]string{"twice": tasks.StateTodo})
+	server, err := New(Authority{Workspace: filepath.Dir(filepath.Dir(root)), QueueRoots: []string{root, second},
+		Owner: tasks.TaskLeaseOwner{RunID: "test-run", PID: os.Getpid(), Provider: "test", Target: "test"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess := newSession(t, server)
+	before := taskFiles(t, root)
+	for _, refused := range []struct {
+		args map[string]any
+		want string
+	}{
+		{map[string]any{"id": "held", "waits_on": "free"}, "held by another live process"},
+		{map[string]any{"id": "idea", "waits_on": "free"}, "no task with id"},
+		{map[string]any{"id": "free", "waits_on": "idea"}, "no task idea is in the queue"},
+	} {
+		if text := sess.mustRefuse("tasks_set_waits_on", refused.args); !strings.Contains(text, refused.want) {
+			t.Errorf("tasks_set_waits_on %v = %s, want %q", refused.args, text, refused.want)
+		}
+	}
+	if text := sess.mustRefuse("tasks_propose", proposal("Ambiguous", map[string]any{"waits_on": "twice"})); !strings.Contains(text, "twice is in more than one task queue") {
+		t.Errorf("propose waiting on an id in two queues = %s", text)
+	}
+	after := taskFiles(t, root)
+	if len(after) != len(before) {
+		t.Fatalf("refusals changed the queue's files: %d then %d", len(before), len(after))
+	}
+	for path, content := range before {
+		if after[path] != content {
+			t.Fatalf("refusals changed %s", path)
+		}
 	}
 }

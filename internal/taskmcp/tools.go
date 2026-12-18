@@ -1132,6 +1132,11 @@ func (s *Server) setWaitsOn(_ context.Context, args json.RawMessage) *toolResult
 	if r != nil {
 		return r
 	}
+	// The task this run works waits only through tasks_wait, which checks for its commit; after
+	// that it sits in todo, where this tool would let it change or drop its own wait unchecked.
+	if loc.item.ID == s.authority.Assigned {
+		return refusal(fmt.Sprintf("%s is the task this run works: make it wait with tasks_wait, and leave its wait to the loop once it waits", loc.item.ID))
+	}
 	changed := false
 	if r := s.underLease(loc, "set the wait of", func() error {
 		// Read again under the lease: the task may have moved or changed its wait since locate.

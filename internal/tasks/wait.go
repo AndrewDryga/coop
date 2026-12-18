@@ -390,18 +390,33 @@ func CheckNewWaitsOn(hosts []string, on string) error {
 }
 
 // SetWaitsOn orders the queue: it makes item, a todo task in one of hosts, wait for the task on
-// names, or with on == "" start without waiting (a blocked task too, whose wait could not be met).
-// by names who did it in the log.md note. It reports whether task.md changed. A refusal changes
-// nothing. The caller keeps other writers off the task: a box's tool leases it, as for any write.
+// names, or with on == "" no longer wait (a blocked task too, whose wait could not be met), and
+// bumps its updated: line. by names who did it in the log.md note. It reports whether task.md
+// changed. A refusal or a failed write changes nothing: task.md and log.md are put back as they
+// were. The caller keeps other writers off the task: a box's tool leases it, as for any write.
 func SetWaitsOn(hosts []string, item Item, on, by string) (bool, error) {
 	note, err := waitsOnChange(hosts, item, on, by)
 	if note == "" || err != nil {
 		return false, err
 	}
-	if err := setTaskWaitsOn(item.Dir, on); err != nil {
-		return false, err
+	return true, writeWaitsOn(item.Dir, on, note)
+}
+
+// writeWaitsOn writes the waits_on and updated: lines of dir's task.md and the log.md note, or on
+// a failure puts both files back as they were.
+func writeWaitsOn(dir, on, note string) error {
+	metadata, err := snapshotTaskMetadata(dir, "task.md", "log.md")
+	if err != nil {
+		return err
 	}
-	return true, AppendTaskLogStrict(item.Dir, note)
+	err = setTaskFrontmatter(dir, [2]string{waitsOnField, on}, [2]string{"updated", clock().Format(time.RFC3339)})
+	if err == nil {
+		err = AppendTaskLogStrict(dir, note)
+	}
+	if err != nil {
+		return errors.Join(err, restoreTaskMetadata(dir, metadata))
+	}
+	return nil
 }
 
 // waitsOnChange checks SetWaitsOn's change and returns its log.md note, or "" when the task already
@@ -549,7 +564,7 @@ func parkBrokenWait(task QueuedTask, why string) error {
 			". The loop skips a waiting task, so without a change nobody would ever work it.",
 		Options: []string{
 			"Keep the wait: settle " + on + " first (answer its decision, or add it to the queue), then send this task back.",
-			"Drop the wait: delete the waits_on line in this task's task.md, then send it back to be worked now.",
+			"Drop the wait: run coop tasks edit " + ui.SafeInline(id) + " --no-waits-on, then send it back to be worked now.",
 		},
 		Recommendation: "A. Keep the wait when the order still matters, so this task does not land before the work it depends on.",
 	})
@@ -568,6 +583,12 @@ func parkBrokenWait(task QueuedTask, why string) error {
 // setTaskWaitsOn writes (on != "") or removes (on == "") the waits_on line of dir's task.md, adding
 // a frontmatter block when the file has none. Every other line is kept as it was.
 func setTaskWaitsOn(dir, on string) error {
+	return setTaskFrontmatter(dir, [2]string{waitsOnField, on})
+}
+
+// setTaskFrontmatter writes (or with an empty value removes) each key's line of dir's task.md
+// frontmatter, as setTaskWaitsOn does one.
+func setTaskFrontmatter(dir string, fields ...[2]string) error {
 	root, err := OpenTaskMetadataRoot(dir)
 	if err != nil {
 		return err
@@ -577,7 +598,10 @@ func setTaskWaitsOn(dir, on string) error {
 	if err != nil {
 		return err
 	}
-	updated := withFrontmatterField(string(data), waitsOnField, on)
+	updated := string(data)
+	for _, field := range fields {
+		updated = withFrontmatterField(updated, field[0], field[1])
+	}
 	if updated == string(data) {
 		return nil
 	}

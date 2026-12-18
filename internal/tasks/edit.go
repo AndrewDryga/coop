@@ -326,6 +326,13 @@ func tasksFolderEdit(root string, args []string) (int, error) {
 	if waitNote != "" {
 		edited = withFrontmatterField(edited, waitsOnField, on)
 	}
+	// The wait's note follows task.md, and a note that cannot be written puts task.md back.
+	var before map[string]taskMetadataSnapshot
+	if waitNote != "" {
+		if before, err = snapshotTaskMetadata(t.Dir, "task.md", "log.md"); err != nil {
+			return -1, err
+		}
+	}
 	if edited != content {
 		edited = withFrontmatterField(edited, "updated", clock().Format(time.RFC3339))
 		if err := AtomicWriteTaskFile(dir, "task.md", []byte(edited)); err != nil {
@@ -334,7 +341,7 @@ func tasksFolderEdit(root string, args []string) (int, error) {
 	}
 	if waitNote != "" {
 		if err := AppendTaskLogStrict(t.Dir, waitNote); err != nil {
-			return -1, err
+			return -1, errors.Join(err, restoreTaskMetadata(t.Dir, before))
 		}
 	}
 	// The moved task is written first. A task the loop claims meanwhile leaves todo, and its

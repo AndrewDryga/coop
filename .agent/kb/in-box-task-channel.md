@@ -281,7 +281,11 @@ chose daily over every push, since the image takes minutes and many downloads to
   `queueIndex.waitOnTask` and writes with `setTaskWaitsOn`, and log.md names the actor
   (`tasks.JournalActor` for a session, "the loop agent working <id>" in a loop). `tasks_propose` takes a
   `waits_on` for kind task, checked by `tasks.CheckNewWaitsOn`; a fork refuses both. The host's form is
-  `coop tasks edit --waits-on/--no-waits-on`.
+  `coop tasks edit --waits-on/--no-waits-on`. The circle check and the write are not atomic across
+  tasks: two writers can set A→B and B→A at once, and SettleTaskWaits then blocks both with a
+  decision, which is the accepted outcome. By the owner's decision of 2026-12-18 an agent may make
+  many tasks wait: that shows in `coop tasks`, and a person undoes it per task with `--no-waits-on`.
+  The tool refuses the task its own loop run works, which waits only through `tasks_wait`.
 - 2026-12-15 — overlap the stock ACP task socket with protection setup. Preserve the
   execution label, task admission point and cleanup order on setup failure.
 - 2026-12-14 — `tasks_propose` takes an optional `not_before` for kind task: `tasks.CheckNotBefore`

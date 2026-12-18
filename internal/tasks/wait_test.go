@@ -184,7 +184,7 @@ func TestTaskWaitThatCannotBeMetNeedsADecision(t *testing.T) {
 			t.Fatalf("%s after settle = %+v", id, parked)
 		}
 		decision := readWaitFile(t, filepath.Join(parked.Dir, "decision.md"))
-		if !strings.Contains(decision, why) || !strings.Contains(decision, "delete the waits_on line") {
+		if !strings.Contains(decision, why) || !strings.Contains(decision, "--no-waits-on") {
 			t.Fatalf("%s decision = %q, want %q", id, decision, why)
 		}
 	}

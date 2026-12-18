@@ -25,6 +25,10 @@ func TestSetWaitsOnOrdersTheQueueForTheLoop(t *testing.T) {
 	if docs.State != StateTodo || docs.WaitsOn != "zeta-bridge" {
 		t.Fatalf("waiting task = %+v", docs)
 	}
+	// As coop tasks edit does, the change bumps updated:.
+	if body := readWaitFile(t, filepath.Join(docs.Dir, "task.md")); !strings.Contains(body, "\nwaits_on: zeta-bridge\nupdated: ") {
+		t.Fatalf("task.md = %q", body)
+	}
 	const note = "Set to wait for zeta-bridge by claude (PID 7)"
 	log := readWaitFile(t, filepath.Join(docs.Dir, "log.md"))
 	if !strings.Contains(log, "- "+note+"\n") || !coopLogNote(note) || LogHasEntry(log) {
@@ -220,5 +224,73 @@ func TestTasksEditSetsAndRemovesAWait(t *testing.T) {
 	}
 	if log := readWaitFile(t, filepath.Join(login.Dir, "log.md")); !strings.Contains(log, "- Set to start without waiting for 2026-12-10-cache-warmup, by ") {
 		t.Fatalf("log.md after --no-waits-on = %q", log)
+	}
+}
+
+// coop tasks edit refuses a wait for a task that is not todo, a backlog idea, or on a done task or
+// an idea, and refuses to remove the wait of a task in progress, with the file left as it was.
+func TestTasksEditRefusesWaitsTheLoopCannotUse(t *testing.T) {
+	root := t.TempDir()
+	lintedTask(t, root, StateTodo, "open", "")
+	lintedTask(t, root, StateInProgress, "doing", "")
+	lintedTask(t, root, StateBlocked, "asked", "")
+	lintedTask(t, root, StateDone, "shipped", "")
+	lintedTask(t, root, StateBacklog, "someday", "")
+	files := map[string]string{}
+	for _, item := range append(mustReadTaskTree(t, root), mustReadBacklog(t, root)...) {
+		files[item.ID] = readWaitFile(t, filepath.Join(item.Dir, "task.md"))
+	}
+	for _, c := range []struct {
+		args []string
+		code int
+		want string
+	}{
+		{[]string{"doing", "--waits-on", "open"}, 1, "doing is in_progress: only a todo task can be set to wait."},
+		{[]string{"doing", "--no-waits-on"}, 1, "doing is in_progress: only a todo task can be set to wait."},
+		{[]string{"asked", "--waits-on", "open"}, 1, "asked is blocked: only a todo task can be set to wait."},
+		{[]string{"shipped", "--waits-on", "open"}, 1, "Its state is done."},
+		{[]string{"someday", "--waits-on", "open"}, 1, "someday is backlog: only a todo task can be set to wait."},
+		{[]string{"open", "--waits-on", "shipped"}, 1, "shipped is already done, so there is nothing to wait for."},
+		{[]string{"open", "--waits-on", "someday"}, 2, `No task matching "someday"`},
+	} {
+		var code int
+		var err error
+		captureStderr(t, func() { code, err = tasksFolderEdit(root, c.args) })
+		if code != c.code || err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("edit %q = %d, %v; want %d and %q", c.args, code, err, c.code, c.want)
+		}
+	}
+	for _, item := range append(mustReadTaskTree(t, root), mustReadBacklog(t, root)...) {
+		if got := readWaitFile(t, filepath.Join(item.Dir, "task.md")); got != files[item.ID] || pathExists(filepath.Join(item.Dir, "log.md")) {
+			t.Errorf("a refused edit changed %s:\n%s", item.ID, got)
+		}
+	}
+}
+
+// A wait whose log.md note cannot be written leaves task.md as it was: the tool never reports a
+// refusal for a change it made.
+func TestSetWaitsOnPutsTaskMDBackWhenTheNoteFails(t *testing.T) {
+	root := t.TempDir()
+	lintedTask(t, root, StateTodo, "first", "")
+	lintedTask(t, root, StateTodo, "second", "")
+	second, _ := mustCurrentTask(t, root, "second")
+	before := readWaitFile(t, filepath.Join(second.Dir, "task.md"))
+	// A log.md one byte short of its limit: it reads, but the note cannot be appended.
+	if err := os.WriteFile(filepath.Join(second.Dir, "log.md"), []byte(strings.Repeat("x", taskMetadataFileLimit-1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if changed, err := SetWaitsOn([]string{root}, second, "first", "claude (PID 7)"); err == nil {
+		t.Fatalf("set with an unwritable log = %v, %v", changed, err)
+	}
+	if got := readWaitFile(t, filepath.Join(second.Dir, "task.md")); got != before {
+		t.Fatalf("task.md after a failed note:\n%s", got)
+	}
+	// coop tasks edit puts task.md back the same way, its other changes too.
+	var code int
+	captureStderr(t, func() {
+		code, _ = tasksFolderEdit(root, []string{"second", "--waits-on", "first", "--priority", "high"})
+	})
+	if got := readWaitFile(t, filepath.Join(second.Dir, "task.md")); code == 0 || got != before {
+		t.Fatalf("edit with a full log = %d, task.md:\n%s", code, got)
 	}
 }
