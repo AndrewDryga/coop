@@ -1302,10 +1302,16 @@ fn screens_chip(key: &str, total: usize, new: usize) -> gpui::Stateful<Div> {
         .tooltip(tip(format!("{new} of {total} screenshots not opened yet")))
 }
 
-/// Whether the Screens view lists a finished task: it has pictures not opened, the person asked for
-/// the seen ones too, or it was on the list earlier in this visit.
+/// Whether the Screens view lists a finished task: it has pictures not opened, or the person asked
+/// for the seen ones too. One whose pictures were all opened in the viewer stays while the viewer
+/// is open, so no card leaves under it, and leaves when it closes, as Mark seen makes it.
 pub fn listed_in_screens(shell: &Shell, project: &str, id: &str, new: usize) -> bool {
-    new > 0 || shell.screens_show_seen || shell.screens_visit.borrow().contains(&(project.to_string(), id.to_string()))
+    let visited = shell.screens_visit.borrow().contains(&(project.to_string(), id.to_string()));
+    stays_in_screens(new, shell.screens_show_seen, visited, shell.lightbox.is_some())
+}
+
+fn stays_in_screens(new: usize, show_seen: bool, visited: bool, viewing: bool) -> bool {
+    new > 0 || show_seen || (visited && viewing)
 }
 
 /// A task in the Screens view: its pictures as its panel shows them, how many of those are not
@@ -1400,7 +1406,7 @@ fn screens_feed(
             (n, 0) => format!("All {n} seen"),
             (n, new) => format!("{} of {n} seen", n - new),
         };
-        // Opened on this visit: it stays, quieter, until the person leaves the view.
+        // Opened while the viewer is open: it stays, quieter, until the viewer closes.
         let done = new == 0 && !shell.screens_show_seen && !picked;
         let head = SharedString::from(format!("screens-head-{i}"));
         let open = (project.clone(), id.clone());
@@ -2585,8 +2591,8 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
             })
             .filter(|screen| listed_in_screens(shell, &screen.project.name, &screen.task.id, screen.new))
             .collect();
-        // A task listed with pictures to open stays for this visit once they are all opened; one
-        // listed only by Show seen does not, so turning Show seen off takes it away.
+        // A task listed with pictures to open stays while the viewer shows them; one listed only by
+        // Show seen does not, so turning Show seen off takes it away.
         let unopened = screens.iter().filter(|s| s.new > 0);
         shell.screens_visit.borrow_mut().extend(unopened.map(|s| (s.project.name.clone(), s.task.id.clone())));
     }
@@ -7595,6 +7601,19 @@ mod board_tests {
             subtasks: Vec::new(),
             more: TaskMore { labels: labels.iter().map(|l| l.to_string()).collect(), ..Default::default() },
         }
+    }
+
+    #[test]
+    fn the_screens_view_lists_a_task_while_a_picture_is_new_however_it_was_seen() {
+        // A picture not opened lists the task; Show seen lists every task.
+        assert!(stays_in_screens(1, false, false, false));
+        assert!(stays_in_screens(0, true, false, false));
+        // Seen in the viewer: it stays while the viewer is open, and leaves when it closes.
+        assert!(stays_in_screens(0, false, true, true));
+        assert!(!stays_in_screens(0, false, true, false));
+        // Mark seen takes the task off this visit's list, so it leaves at once, the viewer open or not.
+        assert!(!stays_in_screens(0, false, false, true));
+        assert!(!stays_in_screens(0, false, false, false));
     }
 
     #[test]

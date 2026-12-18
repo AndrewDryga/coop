@@ -699,7 +699,8 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         }
         let opened = window.update(cx, |shell, _, _| shell.task == Some((project.clone(), id.clone()))).unwrap_or(false);
         check("the date line under a task's title in the Screens view opens its panel", opened);
-        // A task whose pictures were all opened stays in the Screens view until the person leaves it.
+        // A task whose pictures were all opened in the viewer stays in the Screens view while the
+        // viewer shows them, and leaves when it closes, as Mark seen makes it.
         let key = model::shot_key(&picture.to_string_lossy());
         let listed = |cx: &mut gpui::AsyncApp| {
             window
@@ -714,15 +715,17 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
             shell.screens_show_seen = false;
         });
         let _ = cx.update_window(any, |_, window, cx| window.draw(cx).clear(cx));
-        let _ = window.update(cx, |shell, _, cx| shell.mark_seen(key.clone(), cx));
+        let every = picture.to_string_lossy().into_owned();
+        let _ = window.update(cx, |shell, _, cx| shell.open_screen(&project, &id, vec![every], 0, cx));
         let _ = cx.update_window(any, |_, window, cx| window.draw(cx).clear(cx));
-        let stays = key.is_some() && listed(cx);
-        let _ = window.update(cx, |shell, _, cx| {
-            shell.task_group = model::TaskGroup::State;
-            cx.notify();
-        });
+        let opened = window.update(cx, |shell, _, _| key.as_ref().is_some_and(|k| shell.seen.contains(k))).unwrap_or(false);
+        let stays = opened && listed(cx);
+        let _ = window.update(cx, |shell, _, cx| shell.close_lightbox(cx));
         let _ = cx.update_window(any, |_, window, cx| window.draw(cx).clear(cx));
-        check("a task whose screenshots were all opened stays in the Screens view until it is left", stays && !listed(cx));
+        check("a task whose screenshots were all opened stays while the viewer shows them and leaves when it closes", stays && !listed(cx));
+        if !(stays && !listed(cx)) {
+            println!("     opened {opened}, listed while viewing {stays}");
+        }
         // A task listed only by Show seen goes when Show seen is turned off.
         let shown = |cx: &mut gpui::AsyncApp, all: bool| {
             let _ = window.update(cx, |shell, _, cx| {
