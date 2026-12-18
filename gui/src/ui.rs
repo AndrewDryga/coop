@@ -5243,15 +5243,12 @@ impl Shell {
         });
         // The viewer stays open for the next box.
         self.shot_input.update(cx, |i, cx| i.set_text("", cx));
+        // A line under the viewer's bar counts the comments added and says where they wait.
         if let Some(view) = self.lightbox.as_mut() {
             view.mark = None;
             view.boxing = None;
+            view.notes += 1;
         }
-        let added = match task {
-            Some(_) if to_agent => format!("Added to the Super agent's message in {project}"),
-            _ => "Added to your message".to_string(),
-        };
-        self.say(added, cx);
         cx.notify();
     }
 

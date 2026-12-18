@@ -1004,6 +1004,9 @@ list of `runs` (twenty more boxes in one project), `long-name` (a need from a pr
 (thirty more needs of every kind), `hosts` (sixteen more hosts on the network map),
 `net-runs` (forty ended network runs) and `ports` (five ports on one database). `consoles=<n>` in `COOP_GUI_TASKS` opens that many
 command tabs, and `picker=<dir>` opens the screenshot viewer on that folder's pictures, choosing one to compare.
+`shots=<a>;<b>` opens the viewer on those files, then `compare`, `change=<n>` (go to change n),
+`note` (a box drawn for a comment on a task's picture; `note=fork` on a fork's) and
+`send-note=<text>` (add the comment).
 `release=<tag>` or `release=unreleased` picks that release on the Tasks page, and `releases` opens
 the Release menu.
 

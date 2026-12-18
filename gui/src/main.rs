@@ -1674,9 +1674,13 @@ fn main() {
                                 shell.open_lightbox(shots, n.parse().unwrap_or(0), cx);
                             }
                             // The viewer on the files named, then "compare" and "zoom=<times>" for a shot.
-                            // A box drawn on the open picture, waiting for its comment.
-                            ("note", _) => {
+                            // A box drawn on the open picture, waiting for its comment; "note=fork" as
+                            // on a fork's pictures, where the comment goes to the review.
+                            ("note", how) => {
                                 if let Some(view) = shell.lightbox.as_mut() {
+                                    if how == "fork" {
+                                        view.about = Some((true, "atlas-api".into(), "quota".into()));
+                                    }
                                     view.about.get_or_insert((false, "atlas-api".into(), "x".into()));
                                     view.noting = true;
                                     view.mark = Some((300.0, 200.0, 900.0, 520.0));

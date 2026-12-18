@@ -578,6 +578,8 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
                     && text.contains(&format!("[@v1.png] of task {id}: the area"))
                     && text.contains("[@v1-2.png] of task 2026-12-14-another: the area")
                     && shell.agent_files.len() == 2
+                    // The viewer stays open and says where the comment waits.
+                    && shell.lightbox.as_ref().is_some_and(|v| v.notes == 1 && v.mark.is_none())
             })
             .unwrap_or(false);
         check("a comment from the Screens view goes to the Super agent, names its task, and same-named pictures both attach", sent);
@@ -586,8 +588,6 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
             shell.agent_input.update(cx, |i, cx| i.set_text("", cx));
             shell.agent_files.clear();
             shell.ask_agent(cx);
-            // Its "Added to …" note would cover the window's bottom for the checks after.
-            shell.toast = None;
             if !had_thread {
                 shell.project_threads.remove(&project);
             }

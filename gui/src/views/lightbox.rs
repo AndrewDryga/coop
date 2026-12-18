@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use gpui::Focusable;
-use gpui::{Context, Div, FontWeight, MouseButton, SharedString, Window, div, prelude::*, px, uniform_list};
+use gpui::{Context, Div, FontWeight, MouseButton, Window, div, prelude::*, px, uniform_list};
 
 use crate::model::*;
 use crate::theme::{self, alpha};
@@ -43,6 +43,11 @@ pub struct Lightbox {
     pub sliding: bool,
     /// The change the view last went to.
     pub change: Option<usize>,
+    /// The change box under the pointer. It and the current change are the only boxes that show
+    /// their number: numbers on every box pile up where changes are close.
+    pub hovered: Option<usize>,
+    /// How many comments on these pictures were added to a message since the viewer opened.
+    pub notes: usize,
     /// Whose pictures these are: a fork (true) or a task, its project, and its name or id.
     /// A comment on a picture goes to that conversation.
     pub about: Option<(bool, String, String)>,
@@ -117,6 +122,8 @@ impl Lightbox {
             split: 0.5,
             sliding: false,
             change: None,
+            hovered: None,
+            notes: 0,
             fit_scale: Cell::new(1.0),
             sizes: RefCell::default(),
             frame: Cell::new((1.0, 1.0, 1.0, 1.0)),
@@ -207,6 +214,20 @@ impl Lightbox {
         self.mark = None;
         self.boxing = None;
         self.change = None;
+        self.hovered = None;
+    }
+
+    /// Where a comment on these pictures goes: the words of the button that adds it, the same
+    /// with its key, and the place it waits. None when the pictures belong to no conversation.
+    pub fn note_place(&self) -> Option<(&'static str, &'static str, &'static str)> {
+        Some(match self.about.as_ref()? {
+            (true, _, _) => ("Add to the review", "Add to the review  ⏎", "the review"),
+            // No task or fork named: the project's own conversation, or the Screens view's.
+            (false, _, name) if name.is_empty() => {
+                ("Add to the Super agent's message", "Add to the Super agent's message  ⏎", "the Super agent's message")
+            }
+            _ => ("Add to the task's message", "Add to the task's message  ⏎", "the task's message"),
+        })
     }
 
     /// Turns the comparison on. The second picture is this one's named before or after, or the
@@ -331,22 +352,38 @@ pub fn compare(a: &str, b: &str) -> Result<Marks, String> {
     Ok(Marks { mask: file, regions: diff.regions, area: diff.area, share: diff.share, same_size: ia.dimensions() == ib.dimensions() })
 }
 
-fn tool(id: &'static str, on: bool) -> gpui::Stateful<Div> {
-    action(id)
-        .h(px(28.))
-        .min_w(px(28.))
-        .px(px(8.))
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .gap(px(6.))
-        .rounded(px(7.))
-        .text_size(px(12.5))
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(if on { theme::text() } else { theme::body() })
-        .when(on, |d| d.bg(theme::white(0.12)))
-        .hover(|s| s.bg(theme::white(0.10)).text_color(theme::text()))
+/// An icon button as a part of a `segmented` group: the group draws the corners.
+fn icon_part(id: &'static str, glyph: &str, label: &'static str) -> gpui::Stateful<Div> {
+    icon_button(id, glyph, label).rounded_none()
+}
+
+/// A change number's height, in points.
+const NUMBER: f32 = 18.0;
+
+/// Where a change box's number goes, in pane points: above the box's top left corner; below the
+/// box when above would leave the pane or cover `avoid`, the other number shown; inside the box
+/// when neither fits. It never leaves the pane sideways. `b` is the box (left, top, width,
+/// height), `w` the number's width, `pane` the pane's width and height.
+fn number_spot(b: (f32, f32, f32, f32), w: f32, pane: (f32, f32), avoid: Option<(f32, f32, f32)>) -> (f32, f32) {
+    const GAP: f32 = 3.0;
+    let x = (b.0 - 1.0).min(pane.0 - w - 2.0).max(2.0);
+    let fits = |&(x, y): &(f32, f32)| {
+        x >= 2.0
+            && x + w <= pane.0 - 2.0
+            && y >= 2.0
+            && y + NUMBER <= pane.1 - 2.0
+            && avoid.is_none_or(|(ax, ay, aw)| x + w + GAP <= ax || ax + aw + GAP <= x || y + NUMBER + GAP <= ay || ay + NUMBER + GAP <= y)
+    };
+    let inside = (b.1 + GAP).min(pane.1 - NUMBER - 2.0).max(2.0);
+    let ys = [b.1 - NUMBER - GAP, b.1 + b.3 + GAP, inside];
+    // Last, beside the other number at the same height.
+    let beside = avoid.map(|(ax, _, aw)| [ax + aw + GAP, ax - w - GAP]).unwrap_or([x, x]);
+    ys.iter().map(|y| (x, *y)).chain(ys.iter().flat_map(|y| beside.map(|bx| (bx, *y)))).find(fits).unwrap_or((x, inside))
+}
+
+/// A change number's width for its text, at the 11.5 point bold figures it is drawn in.
+fn number_width(n: usize) -> f32 {
+    (n.to_string().len() as f32 * 7.0 + 10.0).max(NUMBER)
 }
 
 fn name_of(path: &str) -> String {
@@ -397,7 +434,7 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
         .filter(|d| view.marks && Some((&d.a, &d.b)) == right.as_ref().map(|r| (&left, r)))
         .and_then(|d| d.result.clone())
         .and_then(|r| r.ok());
-    let pink = gpui::Hsla::from(gpui::rgb(0xff2e88));
+    let pink = theme::diff_mark();
 
     let picture = |path: &String| {
         let (iw, ih) = view.size(path);
@@ -410,10 +447,26 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
             .object_fit(gpui::ObjectFit::Fill)
     };
     // What marks the changes on a picture: everything else dimmed, and a box around each. The
-    // one the view went to is drawn heavier and carries its number.
-    let marked = |d: gpui::Stateful<Div>| -> gpui::Stateful<Div> {
+    // one the view went to is drawn heavier; it and the one under the pointer carry their
+    // numbers, placed so they stay in the pane and clear of each other.
+    const PAD: f32 = 5.0;
+    let boxed = |(x, y, w, h): (u32, u32, u32, u32)| {
+        (origin.0 + x as f32 * scale - PAD, origin.1 + y as f32 * scale - PAD, w as f32 * scale + 2.0 * PAD, h as f32 * scale + 2.0 * PAD)
+    };
+    let numbers: Vec<(usize, (f32, f32))> = marks
+        .as_ref()
+        .map(|m| {
+            let mut placed: Vec<(usize, (f32, f32))> = Vec::new();
+            for i in [view.change, view.hovered.filter(|h| Some(*h) != view.change)].into_iter().flatten() {
+                let Some(r) = m.regions.get(i) else { continue };
+                let avoid = placed.first().map(|(j, (x, y))| (*x, *y, number_width(j + 1)));
+                placed.push((i, number_spot(boxed(*r), number_width(i + 1), (pw, ph), avoid)));
+            }
+            placed
+        })
+        .unwrap_or_default();
+    let marked = |d: gpui::Stateful<Div>, cx: &mut Context<Shell>| -> gpui::Stateful<Div> {
         let Some(m) = marks.as_ref() else { return d };
-        let numbered = m.regions.len() <= 40;
         let current = view.change.filter(|&c| c >= 400).and_then(|c| m.regions.get(c).map(|r| (c, r)));
         d.child(
             gpui::img(m.mask.clone())
@@ -425,39 +478,49 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                 .object_fit(gpui::ObjectFit::Fill),
         )
         // The first 400 boxes, and always the one the view went to.
-        .children(m.regions.iter().enumerate().take(400).chain(current).map(|(i, (x, y, w, h))| {
+        .children(m.regions.iter().enumerate().take(400).chain(current).map(|(i, r)| {
             let on = view.change == Some(i);
-            const PAD: f32 = 5.0;
+            let (l, t, w, h) = boxed(*r);
             div()
+                .id(("change-box", i))
                 .absolute()
-                .left(px(origin.0 + *x as f32 * scale - PAD))
-                .top(px(origin.1 + *y as f32 * scale - PAD))
-                .w(px(*w as f32 * scale + 2.0 * PAD))
-                .h(px(*h as f32 * scale + 2.0 * PAD))
+                .left(px(l))
+                .top(px(t))
+                .w(px(w))
+                .h(px(h))
                 .rounded(px(5.))
                 .map(|d| if on { d.border_2() } else { d.border_1() })
                 .border_color(if on { pink } else { alpha(pink, 0.75) })
-                .when(on || numbered, |d| {
-                    d.child(
-                        div()
-                            .absolute()
-                            .left(px(-1.))
-                            .top(px(-19.))
-                            .h(px(16.))
-                            .min_w(px(16.))
-                            .px(px(4.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(px(4.))
-                            .bg(if on { pink } else { alpha(pink, 0.8) })
-                            .text_size(px(10.5))
-                            .font_weight(FontWeight::BOLD)
-                            .font_features(theme::tnum())
-                            .text_color(gpui::white())
-                            .child((i + 1).to_string()),
-                    )
-                })
+                .on_hover(cx.listener(move |this, over: &bool, _, cx| {
+                    if let Some(view) = this.lightbox.as_mut() {
+                        if *over {
+                            view.hovered = Some(i);
+                        } else if view.hovered == Some(i) {
+                            view.hovered = None;
+                        }
+                    }
+                    cx.notify();
+                }))
+        }))
+        // Over the boxes, so a number is never under a neighbor's outline.
+        .children(numbers.iter().map(|&(i, (x, y))| {
+            let on = view.change == Some(i);
+            div()
+                .absolute()
+                .left(px(x))
+                .top(px(y))
+                .h(px(NUMBER))
+                .w(px(number_width(i + 1)))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(4.))
+                .bg(if on { pink } else { alpha(pink, 0.85) })
+                .text_size(px(11.5))
+                .font_weight(FontWeight::BOLD)
+                .font_features(theme::tnum())
+                .text_color(gpui::white())
+                .child((i + 1).to_string())
         }))
     };
     // In a comparison each picture says which one it is and can be swapped for the next.
@@ -610,7 +673,7 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                 .child(picture(newer))
                 .child(div().absolute().left_0().top_0().w(px(at)).h(px(ph)).overflow_hidden().bg(theme::inset()).child(picture(&left)));
             vec![
-                marked(pane)
+                marked(pane, cx)
                     .when_some(view.marked().filter(|_| noting), |d, (l, t, r, b)| {
                         d.child(
                             div()
@@ -665,7 +728,7 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
             .iter()
             .enumerate()
             .map(|(i, path)| {
-                marked(stage(i, cx).child(picture(path))).when(comparing, |d| d.child(label(i, path, cx).left(px(10.)))).when_some(
+                marked(stage(i, cx).child(picture(path)), cx).when(comparing, |d| d.child(label(i, path, cx).left(px(10.)))).when_some(
                     view.marked().filter(|_| noting),
                     |d, (l, t, r, b)| {
                         d.child(
@@ -687,26 +750,26 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
     };
 
     let percent = (scale * sf * 100.0).round() as i32;
-    let verdict = match (&view.diff, comparing && view.marks) {
-        (Some(d), true) if Some((&d.a, &d.b)) == right.as_ref().map(|r| (&left, r)) => Some(match &d.result {
-            None => ("Comparing…".to_string(), theme::muted()),
-            Some(Err(why)) => (format!("Cannot compare: {why}"), theme::danger()),
-            Some(Ok(m)) if m.share == 0.0 => (
-                if m.same_size { "No difference".to_string() } else { "Sizes differ, the shared area is the same".to_string() },
-                theme::success(),
+    let compared = view.diff.as_ref().filter(|d| comparing && view.marks && Some((&d.a, &d.b)) == right.as_ref().map(|r| (&left, r)));
+    // A comparison that failed says so in a notice under the bar, not in the bar's words.
+    let failed = compared.and_then(|d| d.result.as_ref()).and_then(|r| r.as_ref().err()).cloned();
+    let verdict = compared.and_then(|d| match &d.result {
+        None => Some(("Comparing…".to_string(), theme::muted())),
+        Some(Err(_)) => None,
+        Some(Ok(m)) if m.share == 0.0 => Some((
+            if m.same_size { "No difference".to_string() } else { "Sizes differ, the shared area is the same".to_string() },
+            theme::success(),
+        )),
+        Some(Ok(m)) => Some((
+            format!(
+                "{} · {} of the picture{}",
+                if m.regions.len() == 1 { "1 change".to_string() } else { format!("{} changes", m.regions.len()) },
+                if m.share < 0.001 { "under 0.1%".to_string() } else { format!("{:.1}%", m.share * 100.0) },
+                if m.same_size { "" } else { " · sizes differ" }
             ),
-            Some(Ok(m)) => (
-                format!(
-                    "{} · {} of the picture{}",
-                    if m.regions.len() == 1 { "1 change".to_string() } else { format!("{} changes", m.regions.len()) },
-                    if m.share < 0.001 { "under 0.1%".to_string() } else { format!("{:.1}%", m.share * 100.0) },
-                    if m.same_size { "" } else { " · sizes differ" }
-                ),
-                pink,
-            ),
-        }),
-        _ => None,
-    };
+            pink,
+        )),
+    });
     let side = (!comparing).then(|| shot_label(&left)).flatten();
 
     Some(
@@ -803,121 +866,69 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                         d.child(div().min_w_0().text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(color).clipped(text))
                     })
                     .child(div().flex_1())
-                    .child(
-                        div()
-                            .h(px(32.))
-                            .p(px(2.))
-                            .flex()
-                            .flex_none()
-                            .items_center()
-                            .gap(px(2.))
-                            .rounded(px(9.))
-                            .bg(theme::white(0.05))
-                            .child(
-                                tool("zoom-out", false)
-                                    .child(icon("minus", 14., theme::body()))
-                                    .on_click(cx.listener(|this, _, _, cx| this.lightbox_zoom(1.0 / 1.4, cx))),
-                            )
-                            .child(
-                                tool("zoom-fit", false)
-                                    .min_w(px(54.))
-                                    .font_features(theme::tnum())
-                                    .child(SharedString::from(format!("{percent}%")))
-                                    .tooltip(tip("Fit to the window".to_string()))
-                                    .on_click(cx.listener(|this, _, _, cx| this.lightbox_fit(cx))),
-                            )
-                            .child(
-                                tool("zoom-in", false)
-                                    .child(icon("plus", 14., theme::body()))
-                                    .on_click(cx.listener(|this, _, _, cx| this.lightbox_zoom(1.4, cx))),
-                            )
-                            .child(
-                                tool("zoom-actual", percent == 100)
-                                    .child("1:1")
-                                    .tooltip(tip("One picture pixel per screen pixel".to_string()))
-                                    .on_click(cx.listener(|this, _, window, cx| this.lightbox_actual(window, cx))),
-                            ),
-                    )
+                    .child(segmented([
+                        icon_part("zoom-out", "minus", "Zoom out  ⌘−")
+                            .on_click(cx.listener(|this, _, _, cx| this.lightbox_zoom(1.0 / 1.4, cx))),
+                        segment("zoom-fit", format!("{percent}%"), false)
+                            .min_w(px(56.))
+                            .justify_center()
+                            .font_features(theme::tnum())
+                            .tooltip(tip("Fit to the window  ⌘0"))
+                            .on_click(cx.listener(|this, _, _, cx| this.lightbox_fit(cx))),
+                        icon_part("zoom-in", "plus", "Zoom in  ⌘+")
+                            .on_click(cx.listener(|this, _, _, cx| this.lightbox_zoom(1.4, cx))),
+                        segment("zoom-actual", "1:1", percent == 100)
+                            .tooltip(tip("One picture pixel per screen pixel"))
+                            .on_click(cx.listener(|this, _, window, cx| this.lightbox_actual(window, cx))),
+                    ]))
                     .when(many, |d| {
                         d.child(
-                            div()
-                                .h(px(32.))
-                                .p(px(2.))
-                                .flex()
-                                .flex_none()
-                                .items_center()
-                                .gap(px(2.))
-                                .rounded(px(9.))
-                                .bg(theme::white(0.05))
-                                .child(
-                                    tool("compare", comparing || picking)
-                                        .child(icon("columns", 14., if comparing || picking { theme::text() } else { theme::body() }))
-                                        .child("Compare")
-                                        .on_click(cx.listener(|this, _, _, cx| this.lightbox_compare(cx))),
-                                )
-                                .when(comparing, |d| {
-                                    d.child(
-                                        segmented([
-                                            segment("side", "Side by side", !swipe)
-                                                .on_click(cx.listener(|this, _, _, cx| this.lightbox_swipe(false, cx))),
-                                            segment("swipe", "Swipe", swipe)
-                                                .tooltip(tip("Both pictures in one place, with a divider to drag across them"))
-                                                .on_click(cx.listener(|this, _, _, cx| this.lightbox_swipe(true, cx))),
-                                        ])
-                                        .h(px(28.)),
-                                    )
-                                    .child(
-                                        tool("marks", view.marks)
-                                            .child(div().size(px(8.)).rounded(px(2.)).bg(pink))
-                                            .child("Differences")
-                                            .on_click(cx.listener(|this, _, _, cx| this.lightbox_marks(cx))),
-                                    )
-                                }),
+                            toggle_chip("compare", "Compare", None, comparing || picking, theme::cyan())
+                                .tooltip(tip("Show this picture beside another one and mark where they differ"))
+                                .on_click(cx.listener(|this, _, _, cx| this.lightbox_compare(cx))),
                         )
+                        .when(comparing, |d| {
+                            d.child(segmented([
+                                segment("side", "Side by side", !swipe).on_click(cx.listener(|this, _, _, cx| this.lightbox_swipe(false, cx))),
+                                segment("swipe", "Swipe", swipe)
+                                    .tooltip(tip("Both pictures in one place, with a divider to drag across them"))
+                                    .on_click(cx.listener(|this, _, _, cx| this.lightbox_swipe(true, cx))),
+                            ]))
+                            .child(
+                                toggle_chip("marks", "Differences", None, view.marks, theme::cyan())
+                                    .child(div().size(px(8.)).rounded(px(2.)).bg(pink))
+                                    .tooltip(tip("Outline each place the two pictures differ and dim the rest"))
+                                    .on_click(cx.listener(|this, _, _, cx| this.lightbox_marks(cx))),
+                            )
+                        })
                     })
                     .when_some(marks.as_ref().filter(|m| !m.regions.is_empty()), |d, m| {
-                        d.child(
+                        d.child(segmented([
+                            icon_part("change-prev", "up", "Previous change  ↑")
+                                .on_click(cx.listener(|this, _, window, cx| this.lightbox_change(-1, window, cx))),
                             div()
-                                .h(px(32.))
-                                .p(px(2.))
+                                .id("change-count")
+                                .min_w(px(46.))
                                 .flex()
-                                .flex_none()
                                 .items_center()
-                                .gap(px(2.))
-                                .rounded(px(9.))
-                                .bg(theme::white(0.05))
-                                .child(
-                                    tool("change-prev", false)
-                                        .child(icon("up", 14., theme::body()))
-                                        .tooltip(tip("Previous change  ↑"))
-                                        .on_click(cx.listener(|this, _, window, cx| this.lightbox_change(-1, window, cx))),
-                                )
-                                .child(
-                                    div()
-                                        .min_w(px(46.))
-                                        .text_align(gpui::TextAlign::Center)
-                                        .text_size(px(12.5))
-                                        .font_features(theme::tnum())
-                                        .text_color(theme::body())
-                                        .child(match view.change {
-                                            Some(at) => format!("{} / {}", at + 1, m.regions.len()),
-                                            None => m.regions.len().to_string(),
-                                        }),
-                                )
-                                .child(
-                                    tool("change-next", false)
-                                        .child(icon("down", 14., theme::body()))
-                                        .tooltip(tip("Next change  ↓"))
-                                        .on_click(cx.listener(|this, _, window, cx| this.lightbox_change(1, window, cx))),
-                                ),
-                        )
+                                .justify_center()
+                                .text_size(px(12.5))
+                                .font_features(theme::tnum())
+                                .text_color(theme::body())
+                                .child(match view.change {
+                                    Some(at) => format!("{} / {}", at + 1, m.regions.len()),
+                                    None => m.regions.len().to_string(),
+                                }),
+                            icon_part("change-next", "down", "Next change  ↓")
+                                .on_click(cx.listener(|this, _, window, cx| this.lightbox_change(1, window, cx))),
+                        ]))
                     })
-                    .when(view.about.is_some() && !picking, |d| {
+                    .when_some(view.note_place().filter(|_| !picking), |d, (add, _, _)| {
+                        // The tool and the button that adds the comment say where it goes in the same words.
+                        let lower = add.replacen("Add to", "add it to", 1);
                         d.child(
-                            tool("shot-note", view.noting)
-                                .child(icon("comment", 14., if view.noting { theme::text() } else { theme::body() }))
-                                .child("Comment")
-                                .tooltip(tip("Drag a box on the picture and write what should change there. It goes to the agent."))
+                            toggle_chip("shot-note", "Comment", None, view.noting, theme::cyan())
+                                .tooltip(tip(format!("Draw a box on the picture, write what should change there, and {lower}")))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     if let Some(view) = this.lightbox.as_mut() {
                                         view.noting = !view.noting;
@@ -928,13 +939,47 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                         )
                     })
                     .child(
-                        tool("lightbox-close", false)
-                            .child(icon("x", 16., theme::body()))
-                            .on_click(cx.listener(|this, _, _, cx| this.close_lightbox(cx))),
+                        icon_button("lightbox-close", "x", "Close  esc").on_click(cx.listener(|this, _, _, cx| this.close_lightbox(cx))),
                     ),
             )
             .children(stages)
+            // Under the bar: a comparison that failed, and where the comments added wait.
+            .child(
+                div()
+                    .absolute()
+                    .top(px(BAR + 12.))
+                    .left_0()
+                    .right_0()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(8.))
+                    .when_some(failed, |d, why| {
+                        // On the window's ground, so the picture under it does not show through the tint.
+                        d.child(div().max_w(px(520.)).rounded(px(9.)).bg(theme::bg()).child(notice(Tone::Fail, "Could not compare", why)))
+                    })
+                    .when_some(view.note_place().filter(|_| view.notes > 0), |d, (_, _, place)| {
+                        let count = if view.notes == 1 { "1 comment waits".to_string() } else { format!("{} comments wait", view.notes) };
+                        d.child(
+                            div()
+                                .h(px(28.))
+                                .px(px(12.))
+                                .flex()
+                                .items_center()
+                                .gap(px(8.))
+                                .rounded(px(8.))
+                                .bg(alpha(theme::bg(), 0.9))
+                                .border_1()
+                                .border_color(theme::white(0.10))
+                                .text_size(px(12.5))
+                                .text_color(theme::body())
+                                .child(icon("comment", 13., theme::muted()))
+                                .child(format!("{count} in {place}")),
+                        )
+                    }),
+            )
             .when(noting && view.mark.is_some() && view.boxing.is_none(), |d| {
+                let note_button = view.note_place().map(|(_, add, _)| add).unwrap_or("Add the comment  ⏎");
                 let typed = !shell.shot_input.read(cx).content.trim().is_empty();
                 // The same card a message to an agent is written in.
                 d.child(
@@ -956,7 +1001,7 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                             shell.shot_input.clone(),
                             typed,
                             "Write what should change in the box first.",
-                            "Add to your message  ⏎",
+                            note_button,
                             cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.send_shot_note(cx)),
                         )),
                 )
@@ -1067,7 +1112,41 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
 
 #[cfg(test)]
 mod tests {
-    use super::Lightbox;
+    use super::{Lightbox, NUMBER, number_spot};
+
+    #[test]
+    fn a_change_number_stays_in_its_pane_and_clear_of_the_other_number() {
+        let pane = (400.0, 300.0);
+        // Room above: the number sits on the box's top left corner.
+        assert_eq!(number_spot((50.0, 100.0, 80.0, 40.0), 20.0, pane, None), (49.0, 100.0 - NUMBER - 3.0));
+        // A box at the pane's top: below it, never cut by the top edge.
+        let (_, y) = number_spot((50.0, 0.0, 80.0, 40.0), 20.0, pane, None);
+        assert_eq!(y, 43.0);
+        // A box filling the pane: inside it.
+        assert_eq!(number_spot((-10.0, -10.0, 420.0, 320.0), 20.0, pane, None), (2.0, 2.0));
+        // A box past the right edge: the number moves left into the pane.
+        assert_eq!(number_spot((395.0, 100.0, 40.0, 40.0), 26.0, pane, None).0, 400.0 - 26.0 - 2.0);
+        // Two close boxes: the second number goes where it does not touch the first.
+        let first = number_spot((50.0, 100.0, 30.0, 20.0), 20.0, pane, None);
+        for b in [(54.0, 102.0, 30.0, 20.0), (50.0, 100.0, 30.0, 20.0), (60.0, 0.0, 30.0, 300.0)] {
+            let (x, y) = number_spot(b, 26.0, pane, Some((first.0, first.1, 20.0)));
+            let apart = x + 26.0 <= first.0 || first.0 + 20.0 <= x || y + NUMBER <= first.1 || first.1 + NUMBER <= y;
+            assert!(apart, "{b:?} put its number at {x},{y} over {first:?}");
+            assert!(x >= 0.0 && x + 26.0 <= pane.0 && y >= 0.0 && y + NUMBER <= pane.1);
+        }
+    }
+
+    #[test]
+    fn a_comment_says_where_it_goes() {
+        let mut view = Lightbox::new(vec!["/x/a.png".into()], 0);
+        assert_eq!(view.note_place(), None);
+        view.about = Some((true, "atlas-api".into(), "quota".into()));
+        assert_eq!(view.note_place().map(|p| (p.0, p.2)), Some(("Add to the review", "the review")));
+        view.about = Some((false, "atlas-api".into(), "2026-12-14-a".into()));
+        assert_eq!(view.note_place().map(|p| p.0), Some("Add to the task's message"));
+        view.about = Some((false, "atlas-api".into(), String::new()));
+        assert_eq!(view.note_place().map(|p| p.0), Some("Add to the Super agent's message"));
+    }
 
     #[test]
     fn a_viewer_reads_only_the_sizes_of_the_pictures_it_shows() {

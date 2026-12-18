@@ -60,6 +60,11 @@ pub fn danger() -> Hsla {
 pub fn on_accent() -> Hsla {
     hex(0x0E1014)
 }
+/// The outline around each place two compared screenshots differ: a color no screenshot of
+/// the app itself uses.
+pub fn diff_mark() -> Hsla {
+    hex(0xFF2E88)
+}
 
 /// White at a low alpha: the ring around a surface and the rules between rows.
 pub fn white(alpha: f32) -> Hsla {
