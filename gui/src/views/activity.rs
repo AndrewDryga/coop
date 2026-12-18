@@ -834,7 +834,8 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
             }))
         }))
         .when(a.setup || rows.hidden_setup > 0, |d| {
-            d.child(
+            // Placed, so the window self-test presses it where the layout put it.
+            d.child(crate::controls::placed(
                 toggle_chip("activity-setup", if a.setup { "Hide coop's network checks" } else { "Show coop's network checks" }, (!a.setup).then_some(rows.hidden_setup), a.setup, theme::cyan())
                     .tooltip(tip("Coop checks that filtered networking works, in coop net setup and before filtered boxes run, by trying addresses that must be blocked. Those tries are blocked on purpose, so they are hidden here. No agent made them."))
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -842,7 +843,8 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                         this.activity.top();
                         cx.notify();
                     })),
-            )
+                "activity-setup",
+            ))
         });
     let has_filters = pinned_shown || !a.filters.is_empty() || a.setup || rows.hidden_setup > 0;
     let error = view.history && a.failed && !w.demo;

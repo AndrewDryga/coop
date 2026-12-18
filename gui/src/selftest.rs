@@ -4483,12 +4483,17 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     send(cx, vec![]);
     snap(cx, "blocked-activity");
     let setup = |cx: &mut gpui::AsyncApp| window.update(cx, |s, _, _| s.activity.setup).unwrap_or(false);
+    // The chip is pressed where it was drawn last.
+    let chip = |cx: &mut gpui::AsyncApp| {
+        if let Some(at) = crate::controls::take_place("activity-setup").map(|b| b.center()) {
+            click(cx, f32::from(at.x), f32::from(at.y));
+        }
+        send(cx, vec![]);
+    };
     let hidden = !setup(cx);
-    click(cx, 358., 87.);
-    send(cx, vec![]);
+    chip(cx);
     let shown = setup(cx);
-    click(cx, 358., 87.);
-    send(cx, vec![]);
+    chip(cx);
     check("coop's setup checks are hidden until their chip is pressed", hidden && shown && !setup(cx));
     click(cx, 585., 334.);
     send(cx, vec![]);
