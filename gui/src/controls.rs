@@ -93,6 +93,24 @@ pub fn focus_ring() -> Vec<gpui::BoxShadow> {
     ]
 }
 
+thread_local! {
+    /// Where each element `placed` marks was drawn last, by its key.
+    static PLACES: std::cell::RefCell<std::collections::HashMap<SharedString, gpui::Bounds<gpui::Pixels>>> = Default::default();
+}
+
+/// Notes where `base` is drawn under `key`, so the window self-test presses a control where
+/// the layout put it, not at a point that holds only while its text wraps the same way.
+pub fn placed<E: ParentElement + Styled>(base: E, key: impl Into<SharedString>) -> E {
+    let key = key.into();
+    let note = move |bounds, _: &mut gpui::Window, _: &mut gpui::App| PLACES.with_borrow_mut(|m| m.insert(key, bounds));
+    base.relative().child(gpui::canvas(note, |_, _, _, _| {}).absolute().inset_0())
+}
+
+/// Where the element `placed` under `key` was drawn since the last call, if it was.
+pub fn take_place(key: &str) -> Option<gpui::Bounds<gpui::Pixels>> {
+    PLACES.with_borrow_mut(|m| m.remove(key))
+}
+
 pub fn small_icon_button(id: impl Into<ElementId>) -> Stateful<Div> {
     action(id)
         .size(px(theme::HEIGHT_INLINE))

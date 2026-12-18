@@ -2158,9 +2158,23 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         shell.go(Page::Accounts, cx);
         shell.scroll("accounts").handle.set_offset(point(px(0.), px(0.)));
     });
+    // codex@personal's card, signed out: the Sign in button inside its notice, pressed where it was
+    // drawn, after scrolling it into view when the cards above it have grown.
+    let sign_in = "sign-in codex@personal";
+    let _ = crate::controls::take_place(sign_in);
     send(cx, Vec::new());
-    // codex@personal's card, signed out: the Sign in button inside its notice, in view unscrolled.
-    click(cx, 970.0, 773.0);
+    let mut place = crate::controls::take_place(sign_in);
+    let view = window.update(cx, |shell, _, _| shell.scroll("accounts").handle.bounds()).unwrap_or_default();
+    if let Some(below) = place.map(|b| b.bottom() - view.bottom()).filter(|below| *below > px(0.)) {
+        let _ = window.update(cx, |shell, _, _| shell.scroll("accounts").handle.set_offset(point(px(0.), -(below + px(24.)))));
+        send(cx, Vec::new());
+        place = crate::controls::take_place(sign_in);
+    }
+    if let Some(at) = place.map(|b| b.center()) {
+        click(cx, f32::from(at.x), f32::from(at.y));
+    } else {
+        println!("      the account card's Sign in was not drawn");
+    }
     snap(cx, "accounts-sign-in");
     check("Sign in on a signed-out account's card opens the app's sign-in tab", sign_in_tab(cx));
     let _ = window.update(cx, |shell, _, cx| {
@@ -2737,7 +2751,10 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     }).unwrap_or(false);
     check("an open finished task keeps its row when the timeline moves far from its dates", stays && still);
     if !steady { println!("      {row_was:?} {row_now:?}"); }
-    // A commit mark's tooltip is a card that lists what the commit changed.
+    // A commit mark's tooltip is a card that lists what the commit changed. The simulation holds
+    // still meanwhile: a task it finishes moves rows and a commit it adds can change which mark is
+    // the first that waited, after the list was scrolled to that mark's row.
+    hold(cx, true);
     let ready = window.update(cx, |shell, _, cx| {
         (shell.page, shell.scope, shell.task_group) = (Page::Tasks, Default::default(), model::TaskGroup::Timeline);
         (shell.timeline_scale, shell.timeline_pan) = (1.0, 0.0);
@@ -2805,7 +2822,6 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     snap(cx, "fork-commit-tip");
     let waits = commit_card(cx);
     // Commits minutes apart on one task draw marks over each other: one target whose card lists each.
-    hold(cx, true);
     let _ = window.update(cx, |shell, _, cx| {
         shell.shared().update(|w| demo::stack_commits(w, 2));
         shell.stack_card.replace(None);

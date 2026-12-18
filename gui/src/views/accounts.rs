@@ -143,11 +143,13 @@ fn account(provider: &str, a: &Account, ix: usize, plan_row: bool, cx: &mut Cont
                             .when_some(command, |d, c| {
                                 // The card's own command names the account; a plain agent@name is the fallback.
                                 let target = login_target(&words(&c)).unwrap_or_else(|| format!("{}@{}", provider.to_lowercase(), a.name));
-                                d.child(
+                                let place = format!("sign-in {target}");
+                                d.child(crate::controls::placed(
                                     button(SharedString::from(format!("login-{provider}-{ix}")), "Sign in", true)
                                         .tooltip(tip(format!("Opens the sign-in for {target} in the panel below.")))
                                         .on_click(cx.listener(move |this, _, _, cx| this.sign_in(&target, cx))),
-                                )
+                                    place,
+                                ))
                             }),
                     )
                 }),
