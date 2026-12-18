@@ -1543,8 +1543,9 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     let restored = diagnostics(cx);
     click(cx, 371., 36.);
     check("Diagnostics shares the Boxes header and navigation history", opened && returned && restored && !diagnostics(cx));
-    let services_y = 294.0;
-    let container_y = 342.0;
+    // The tiles start at the top of the page, as on Overview, so the table's rows sit 30pt higher.
+    let services_y = 264.0;
+    let container_y = 312.0;
     click(cx, 1383.0, container_y);
     let armed = window.update(cx, |shell, _, _| shell.delete_armed.is_some()).unwrap_or(false);
     key(cx, "tab");
