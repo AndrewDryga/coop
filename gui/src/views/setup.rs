@@ -256,7 +256,7 @@ fn divider() -> Div {
     div().h(px(1.)).mx(px(LINE_PAD)).bg(theme::rule())
 }
 
-fn git_row(s: &Setup, cx: &mut Context<Shell>) -> Part {
+fn git_row(shell: &Shell, s: &Setup, cx: &mut Context<Shell>) -> Part {
     let (Some(plan), check) = (&s.plan, &s.check) else { return part(Mark::Busy, "Reading the folder…", Vec::new()) };
     if check.as_ref().is_some_and(|c| !c.git_installed) {
         return part(
@@ -284,19 +284,40 @@ fn git_row(s: &Setup, cx: &mut Context<Shell>) -> Part {
         );
     }
     if plan.offers_fetch() {
+        // The last Fetch the full history here: running, or ended for want of a password.
+        let fetch = shell.history_fetch.as_ref().filter(|op| op.target == s.dir).and_then(|op| op.state.lock().ok());
+        if fetch.as_ref().is_some_and(|f| f.exit.is_none()) {
+            return part(Mark::Busy, "Fetching the full history…", Vec::new());
+        }
+        let sign_in = fetch.is_some_and(|f| f.exit != Some(0) && f.push_failure.as_ref().is_some_and(|p| p.reason == AUTH_FAILED));
+        let terminal = sign_in.then(|| {
+            crate::controls::probe(
+                button("setup-git-fetch-terminal", "Fetch in a terminal", false)
+                    .tooltip(tip("Runs git fetch --unshallow in a terminal tab, where Git can ask for your password or passphrase."))
+                    .on_click(cx.listener(|this, _, _, cx| this.setup_fetch_history_in_terminal(cx))),
+                || "setup fetch in a terminal",
+            )
+            .into_any_element()
+        });
         return part(
             Mark::Problem,
             "This checkout is a shallow clone, so its history is incomplete. co:op needs the whole history to check an agent's work, so no task can run here yet. You can still set up and write tasks.",
             vec![
-                button("setup-git-fetch", "Fetch the full history", false)
-                    .tooltip(tip("Runs git fetch --unshallow in this folder and shows its output. Nothing else is changed."))
-                    .on_click(cx.listener(|this, _, _, cx| this.setup_fetch_history(cx)))
-                    .into_any_element(),
+                crate::controls::probe(
+                    button("setup-git-fetch", "Fetch the full history", false)
+                        .tooltip(tip("Runs git fetch --unshallow in this folder. Nothing else is changed."))
+                        .on_click(cx.listener(|this, _, _, cx| this.setup_fetch_history(cx))),
+                    || "setup fetch history",
+                )
+                .into_any_element(),
                 button("setup-git-recheck", "Check again", false)
                     .tooltip(tip("Reads the folder again, after a fetch here or in a terminal."))
                     .on_click(cx.listener(|this, _, _, cx| this.setup_replan(cx)))
                     .into_any_element(),
-            ],
+            ]
+            .into_iter()
+            .chain(terminal)
+            .collect(),
         );
     }
     if plan.git_repository {
@@ -1749,7 +1770,7 @@ fn page(shell: &Shell, s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
             panel()
                 .flex()
                 .flex_col()
-                .child(list_line(GIT, vec![git_row(s, cx)]))
+                .child(list_line(GIT, vec![git_row(shell, s, cx)]))
                 .child(divider())
                 .child(list_line(RUNTIME, vec![runtime_row(s, w, cx)]))
                 .child(divider())

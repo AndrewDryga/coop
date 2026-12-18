@@ -300,6 +300,20 @@ fn change_rows(c: &setup::Change) -> Arc<Vec<crate::model::DiffRow>> {
 }
 
 /// The AGENTS.md change a plan writes.
+/// A Fetch the full history of project `name` in `dir`, not started yet.
+fn history_op(name: &str, dir: &str) -> Arc<model::Op> {
+    Arc::new(model::Op {
+        kind: model::OpKind::History,
+        project: name.to_string(),
+        target: dir.to_string(),
+        projects: Vec::new(),
+        started: std::time::SystemTime::now(),
+        basis: String::new(),
+        size: (0, 0),
+        state: Default::default(),
+    })
+}
+
 fn instructions_change(plan: &Plan) -> Option<&setup::Change> {
     plan.changes.iter().find(|c| c.path == "AGENTS.md")
 }
@@ -930,7 +944,8 @@ impl Shell {
 
     /// Puts the window in one stage of a first launch, from a plan saved from a real project:
     /// welcome, first (no runtime, no account), stopped, building, connect, tools, review, prepare, ready,
-    /// shallow (ready, in a shallow clone), shallow-fork (the same in a fork's folder), or add
+    /// shallow (ready, in a shallow clone), shallow-fork (the same in a fork's folder), shallow-auth
+/// (shallow, after Fetch the full history failed for sign-in), or add
     /// (a second project, on a Mac that lists others).
     #[cfg(feature = "shots")]
     pub fn stage_setup(&mut self, stage: &str, cx: &mut Context<Self>) {
@@ -1045,7 +1060,7 @@ impl Shell {
                 }
                 staged_change = Some(change);
             }
-            "prepare" | "ready" | "shallow" | "shallow-fork" | "uncommitted" | "commit-failed" | "commit-unchecked" | "read-failed" | "tool-versions" | "tool-versions-preview"
+            "prepare" | "ready" | "shallow" | "shallow-fork" | "shallow-auth" | "uncommitted" | "commit-failed" | "commit-unchecked" | "read-failed" | "tool-versions" | "tool-versions-preview"
             | "tool-versions-failed" | "tools-unchecked" | "tools-check-failed" | "tools-found" | "tools-missing" | "tools-other" | "tools-fix" | "tools-fix-building" | "tools-fix-failed" => {
                 if stage.starts_with("tool-versions") {
                     let text = "golang 1.27.5\nnodejs 26.2.0\n".to_string();
@@ -1106,6 +1121,19 @@ impl Shell {
             proposed
         });
         self.show_setup(plan, Some(check), matches!(stage, "review" | "add" | "instructions"), cx);
+        // Fetch the full history ended as Git needs a password it cannot ask for in the app.
+        if stage == "shallow-auth"
+            && let Some(s) = &self.setup
+        {
+            let op = history_op(&s.name, &s.dir);
+            op.say("Fetching the full history");
+            op.say("fatal: could not read Username for 'https://github.com': terminal prompts disabled");
+            op.state.lock().unwrap_or_else(|e| e.into_inner()).push_failure =
+                Some(model::PushFailure { project: s.name.clone(), branch: String::new(), reason: model::AUTH_FAILED });
+            op.end(128);
+            self.history_fetch = Some(op.clone());
+            self.fetched_history(&op, 128, cx);
+        }
         if let Some(s) = &mut self.setup {
             if stage == "instructions-added" {
                 (s.choices.add_instructions, s.reviewing, s.open_file) = (true, true, Some("AGENTS.md".into()));
@@ -1905,14 +1933,57 @@ impl Shell {
         }
     }
 
-    /// Fetches the rest of a shallow clone's history, in a console the person watches. The
-    /// person asked for it; setup never fetches by itself, and never in a fork, whose agent
-    /// writes the .git/config a fetch obeys.
+    /// Fetches the rest of a shallow clone's history in the app, listed in the background work
+    /// (`ui::fetch_history`). The person asked for it; setup never fetches by itself, and never in
+    /// a fork, whose agent writes the .git/config a fetch obeys.
     pub fn setup_fetch_history(&mut self, cx: &mut Context<Self>) {
         let Some(s) = self.setup.as_ref().filter(|s| s.plan.as_ref().is_some_and(Plan::offers_fetch)) else { return };
+        if self.history_fetch.as_ref().is_some_and(|op| op.state.lock().is_ok_and(|st| st.exit.is_none())) {
+            return;
+        }
+        let (dir, demo) = (s.dir.clone(), self.mode == Mode::Demo);
+        let op = history_op(&s.name, &dir);
+        self.history_fetch = Some(op.clone());
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let run = op.clone();
+            let exit = cx.background_executor().spawn(async move { crate::ui::fetch_history(&run, &dir, demo) }).await;
+            let _ = this.update(cx, |this, cx| this.fetched_history(&op, exit, cx));
+        })
+        .detach();
+    }
+
+    /// Says how Fetch the full history ended. After a fetch the page reads the folder again; a
+    /// failure shows its output on a press, and one for sign-in leaves Fetch in a terminal on the
+    /// Git line.
+    fn fetched_history(&mut self, op: &Arc<model::Op>, exit: i32, cx: &mut Context<Self>) {
+        self.live.poke.store(true, Ordering::Relaxed);
+        if exit == 0 {
+            self.say("Fetched the full history.", cx);
+            let here = self.setup.as_mut().filter(|s| s.dir == op.target);
+            match self.mode {
+                // The simulated folder has its history now.
+                Mode::Demo => here.and_then(|s| s.plan.as_mut()).into_iter().for_each(|p| p.history_unreadable = false),
+                _ if here.is_some() => self.setup_replan(cx),
+                _ => {}
+            }
+            return cx.notify();
+        }
+        let auth = op.state.lock().is_ok_and(|s| s.push_failure.as_ref().is_some_and(|f| f.reason == model::AUTH_FAILED));
+        let says = match auth {
+            true => "Git needs a password or a passphrase to fetch the full history. Fetch in a terminal asks for it.",
+            false => "co:op could not fetch the full history. The output says why.",
+        };
+        self.say_failed("Fetch the full history", says, &op.target, "", cx);
+        self.offer_output(crate::ui::Work::Op(op.clone()));
+    }
+
+    /// Fetch the full history in a console, where Git can ask for a password: offered only after
+    /// the fetch in the app failed for sign-in.
+    pub fn setup_fetch_history_in_terminal(&mut self, cx: &mut Context<Self>) {
+        let Some(s) = self.setup.as_ref().filter(|s| s.plan.as_ref().is_some_and(Plan::offers_fetch)) else { return };
         let dir = s.dir.clone();
-        let argv = ["git", "fetch", "--unshallow"].map(String::from);
-        self.console("Fetch the full history", &dir, &argv, false, cx);
+        self.console("Fetch the full history", &dir, &["git", "fetch", "--unshallow"].map(String::from), false, cx);
     }
 
     /// Shows the runtime's line as checking again at once. The page asks coop every few seconds,

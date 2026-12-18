@@ -2179,6 +2179,8 @@ pub fn op_script(w: &World, kind: OpKind, project: &str, target: &str, projects:
     let mut lines = Vec::new();
     match kind {
         OpKind::Checks => lines.extend(check_lines(project, target, &gate, true, false)),
+        // Setup's history fetch simulates itself (`ui::fetch_history`).
+        OpKind::History => {}
         OpKind::Merge => {
             lines.push((300, format!("Merge fork {target} into main")));
             lines.push((600, "Rebasing onto main".to_string()));
@@ -2275,7 +2277,7 @@ pub fn publishes_linked(w: &World, projects: &[String]) -> Option<(String, Strin
 /// What a simulated command changes once it has finished.
 pub fn op_apply(w: &mut World, kind: OpKind, project: &str, target: &str, projects: &[String]) {
     match kind {
-        OpKind::Checks => {}
+        OpKind::Checks | OpKind::History => {}
         OpKind::Push => {
             // Everything ahead is on the upstream now, signed; a new branch follows its remote.
             for p in w.projects.iter_mut().filter(|p| projects.contains(&p.name)) {

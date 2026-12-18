@@ -1202,10 +1202,10 @@ does not name it back is not read, nor is one whose object or ref store links el
   With no reliable readiness signal the row says **Running**.
 - **Background work** sits at the right end of the window's bottom bar. Work the app starts by
   itself or that asks nothing (box builds, a start of services or a preview after its review, a
-  first loop's build, setup's builds, a push, sign, merge or checks) runs without opening a tab. The
-  control reads **N running** with a spinner while work runs and **N failed** in red for a failure
-  not yet seen; pressing it lists what runs (what, project, for how long) and what ended in the last
-  hour, the last 20 (result, how long it took, how long ago). Pressing a row opens its output in a
+  first loop's build, setup's builds and its Fetch the full history, a push, sign, merge or checks)
+  runs without opening a tab. The control reads **N running** with a spinner while work runs and
+  **N failed** in red for a failure not yet seen; pressing it lists what runs (what, project, for
+  how long) and what ended in the last hour, the last 20 (result, how long it took, how long ago). Pressing a row opens its output in a
   console tab, live while it runs. A failure also shows a toast with **Show output**. A command that
   asks something (a sign-in, `git push` at a terminal, a fix coop named) still opens its tab.
   Closing a finished command's tab keeps it in the list.
@@ -1381,8 +1381,9 @@ open -n target/co-op.app --args --notify-test
   comment, which adds a task to its queue.
 - `--notify-test` posts one test notification and quits.
 
-`COOP_GUI_SETUP=welcome`, `first`, `stopped`, `building`, `connect`, `review`, `prepare`, `ready` or `add`
-shows that stage of a first launch for `--demo --shot`, from a plan saved from a real project in
+`COOP_GUI_SETUP=welcome`, `first`, `stopped`, `building`, `connect`, `review`, `prepare`, `ready`,
+`shallow`, `shallow-fork`, `shallow-auth` (after Fetch the full history failed for sign-in, with
+**Fetch in a terminal**) or `add` shows that stage of a first launch for `--demo --shot`, from a plan saved from a real project in
 `fixtures/setup-plan.json`. `new-project`, `new-project-ready`, `new-project-exists` and
 `new-project-failed` show the New project form empty, filled in, on a folder that holds files, and
 after the folder could not be made; `clone`, `clone-ready`, `clone-refused`, `clone-running` and

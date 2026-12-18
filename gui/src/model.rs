@@ -795,6 +795,8 @@ pub enum OpKind {
     Sign,
     /// Signs what is unsigned, then pushes.
     Push,
+    /// Fetches the rest of a shallow clone's history, from setup. Its `target` is the folder.
+    History,
 }
 
 impl OpKind {
@@ -805,6 +807,7 @@ impl OpKind {
             OpKind::Merge => "Merge",
             OpKind::Sign => "Sign",
             OpKind::Push => "Push",
+            OpKind::History => "Full history",
         }
     }
 }

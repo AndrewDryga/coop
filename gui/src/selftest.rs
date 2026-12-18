@@ -7187,6 +7187,42 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     send(cx, vec![]);
     snap(cx, "setup-ready");
     check("written files leave the sandbox to build, and then the project opens", prepare.2 == Some(onboard::Step::Prepare) && ready.2 == Some(onboard::Step::Open));
+    // Fetch the full history runs in the app, with no tab, listed in the background work, and the
+    // Git line is whole once it ends. A fetch that failed for sign-in offers Fetch in a terminal.
+    stage(cx, "shallow");
+    let tabs = |cx: &mut gpui::AsyncApp| window.update(cx, |s, _, _| s.consoles.len()).unwrap_or(0);
+    let before = tabs(cx);
+    let pressed = press_drawn(cx, "setup fetch history").await;
+    let listed = window.update(cx, |s, _, _| s.background_labels().iter().any(|l| l.starts_with("Full history · "))).unwrap_or(false);
+    let ended = |cx: &mut gpui::AsyncApp| {
+        window.update(cx, |s, _, _| s.history_fetch.as_ref().and_then(|op| op.state.lock().ok().and_then(|st| st.exit))).ok().flatten()
+    };
+    let until = std::time::Instant::now() + Duration::from_secs(18);
+    while ended(cx).is_none() && std::time::Instant::now() < until {
+        cx.background_executor().timer(Duration::from_millis(50)).await;
+    }
+    send(cx, vec![]);
+    let whole = window
+        .update(cx, |s, _, _| {
+            let said = [&s.toast, &s.toast_next].into_iter().flatten().any(|t| t.text.as_ref() == "Fetched the full history.");
+            said && s.setup.as_ref().and_then(|setup| setup.plan.as_ref()).is_some_and(|p| !p.history_unreadable)
+        })
+        .unwrap_or(false);
+    let tabless = tabs(cx) == before;
+    stage(cx, "shallow-auth");
+    let offered = drawn_box(any, cx, "setup fetch in a terminal").await.is_some();
+    if !(pressed && listed && whole && tabless && offered) {
+        println!("      pressed {pressed}, listed {listed}, whole {whole}, tabless {tabless}, offered {offered}");
+    }
+    check(
+        "Fetch the full history runs in the app with no terminal, and offers one after a sign-in failure",
+        pressed && listed && whole && tabless && offered,
+    );
+    let _ = window.update(cx, |s, _, cx| {
+        s.history_fetch = None;
+        s.toast = None;
+        cx.notify();
+    });
     // A second project's setup keeps the rail with the other projects, and Back leaves the page.
     let add = stage(cx, "add");
     send(cx, vec![]);

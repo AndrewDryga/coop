@@ -1309,6 +1309,8 @@ pub struct Shell {
     pub pulling: Vec<String>,
     /// The last check or merge run on each fork, by (simulated, project, fork).
     pub check_runs: HashMap<(bool, String, String), Arc<Op>>,
+    /// The newest Fetch the full history from setup, running or ended.
+    pub history_fetch: Option<Arc<Op>>,
     /// The step whose output the Checks tab shows, when one was clicked.
     pub step: Option<String>,
     /// The card being dragged on the Tasks board, and the width of the cards there.
@@ -2014,6 +2016,7 @@ impl Shell {
             just_merged: None,
             pulling: Vec::new(),
             check_runs: HashMap::new(),
+            history_fetch: None,
             step: None,
             drag_task: Default::default(),
             card_w: Rc::new(Cell::new(280.)),
@@ -3803,6 +3806,7 @@ impl Shell {
             OpKind::Push => "git push",
             OpKind::Checks => "Fork checks",
             OpKind::Merge => "Fork merge",
+            OpKind::History => "git fetch --unshallow",
         };
         let console = Arc::new(Console {
             operation,
@@ -3813,7 +3817,7 @@ impl Shell {
             asks_nothing: Default::default(),
             keys: std::sync::Mutex::new(None),
             pid: 0,
-            dir: self.project_path(&op.project).unwrap_or_default(),
+            dir: if op.kind == OpKind::History { op.target.clone() } else { self.project_path(&op.project).unwrap_or_default() },
             stops: None,
             work: Default::default(),
         });
@@ -3915,14 +3919,17 @@ impl Shell {
                 }
             })
             .collect();
-        let mut ops: Vec<&Arc<Op>> = self.op.iter().chain(self.check_runs.values()).collect();
+        let mut ops: Vec<&Arc<Op>> = self.op.iter().chain(self.check_runs.values()).chain(self.history_fetch.iter()).collect();
         ops.dedup_by(|a, b| Arc::ptr_eq(a, b));
         for op in ops {
             let (exit, ended) = op.state.lock().map(|s| (s.exit, s.ended)).unwrap_or_default();
             let ago = |at: f64| std::time::SystemTime::now() - Duration::from_secs_f64((now() - at).max(0.));
             rows.push(WorkRow {
                 label: Self::operation_label(op),
-                dir: w.and_then(|w| w.project(&op.project)).map(|p| p.path.clone()).unwrap_or_default(),
+                dir: match op.kind {
+                    OpKind::History => op.target.clone(),
+                    _ => w.and_then(|w| w.project(&op.project)).map(|p| p.path.clone()).unwrap_or_default(),
+                },
                 started: op.started,
                 ended: exit.and(ended.map(ago)),
                 exit,
@@ -3936,6 +3943,12 @@ impl Shell {
         done.sort_by(|a, b| b.ended.cmp(&a.ended));
         done.truncate(WORK_KEPT);
         (running, done)
+    }
+
+    /// The labels of the background work list, running first: what the self-test reads.
+    pub fn background_labels(&self) -> Vec<String> {
+        let (running, done) = self.background_work(None);
+        running.into_iter().chain(done).map(|r| r.label).collect()
     }
 
     /// Notes when each command ends, tells a failure nobody watched in a toast with Show output,
@@ -3994,7 +4007,7 @@ impl Shell {
     }
 
     /// Gives the failure toast on screen a Show output button for `work`.
-    fn offer_output(&mut self, work: Work) {
+    pub fn offer_output(&mut self, work: Work) {
         if let Some(toast) = self.toast.as_mut().filter(|t| t.failed) {
             toast.open = Some(Made::Output(work));
         }
@@ -11090,6 +11103,8 @@ impl Shell {
                         steps.push(Step::run(&dir, vec!["coop".into(), "fork".into(), "merge".into(), target.clone(), "--yes".into()]))
                     }
                     OpKind::Sign => steps.push(Step::run(&dir, words("coop sign"))),
+                    // Setup starts its own (`fetch_history`); `start_op` returned above.
+                    OpKind::History => {}
                     OpKind::Push => {
                         let branch = {
                             let world = self.live.world.lock().unwrap_or_else(|e| e.into_inner());
@@ -11298,6 +11313,8 @@ impl Shell {
                     None => self.say(if op.projects.len() == 1 { format!("{did}.") } else { format!("{did} {} branches.", op.projects.len()) }, cx),
                 }
             }
+            // A history fetch is setup's own and never `self.op`: `fetched_history` reports it.
+            (OpKind::History, _) => {}
             (OpKind::Push, _) => {
                 let Some(failure) = op.state.lock().ok().and_then(|s| s.push_failure.clone()) else {
                     self.warn_as("Push", "Push failed", cx);
@@ -17617,6 +17634,34 @@ mod need_route_tests {
 /// the operation's log as it grows. The output is a file and not a pipe so
 /// that the command is not cut off if the window closes while it runs: a
 /// merge must be allowed to finish.
+/// Fetches the rest of a shallow clone's history in `dir`, in the app: `git fetch --unshallow`
+/// through `git::op` like a branch's push, with no terminal, so Git fails and says why where it
+/// would ask for a password. Ends `op`, keeps its output for Diagnostics, and returns the exit.
+/// A failure for sign-in is kept as the op's `push_failure`, so setup offers a terminal.
+pub fn fetch_history(op: &Arc<Op>, dir: &str, demo: bool) -> i32 {
+    op.say("Fetching the full history");
+    let exit = if demo {
+        std::thread::sleep(Duration::from_millis(1500));
+        op.say("  Simulated: the rest of the history is here");
+        0
+    } else {
+        let step = Step { env: vec![("GIT_TERMINAL_PROMPT".into(), "0".into())], ..Step::run(dir, words("git fetch --unshallow")) };
+        run_logged(op, &step, 0)
+    };
+    if exit != 0 {
+        let mut state = op.state.lock().unwrap_or_else(|e| e.into_inner());
+        let reason = push_reason(&state.lines);
+        state.push_failure = Some(PushFailure { project: op.project.clone(), branch: String::new(), reason });
+    }
+    op.end(exit);
+    if !demo {
+        let result = if exit == 0 { "Finished".into() } else { format!("Failed · exit {exit}") };
+        let source = crate::diagnostics::Source::Operation(Arc::downgrade(op));
+        crate::diagnostics::record(dir, op.kind.label(), op.started.elapsed().unwrap_or_default().as_secs_f64(), &result, Some(source));
+    }
+    exit
+}
+
 fn run_logged(op: &Op, step: &Step, nth: usize) -> i32 {
     use std::io::{Read, Seek, SeekFrom};
     let say = |line: String| op.say(line);
