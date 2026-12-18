@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -320,6 +321,21 @@ func TestExplainNeverFabricatesARuleFromThinEvidence(t *testing.T) {
 	}
 	if got := render("dns_denied", "unapproved_name", false); strings.Contains(got, netIncompleteRecording) {
 		t.Errorf("a complete run claimed missing detail:\n%s", got)
+	}
+	// A record that lost detail cannot prove why no rule fits, so neither view gives a reason.
+	thin := func(truncated bool) netExplanation {
+		return netExplanation{RunID: netTestRun, Host: "example.org", Causes: []netExplainCause{{Count: 1,
+			Explanation: networkstate.EventExplanation{RunID: netTestRun, DetailTruncated: truncated, Message: networkstate.DiagnosticReason("dns_name_invalid"),
+				Event: networkview.Denial{ID: netTestEventID, Kind: "dns_denied", Reason: "dns_name_invalid", Name: "example.org", At: time.Unix(1, 0).UTC()}}}}}
+	}
+	if got := netExplanationNoFix(thin(false)); got != tooThin {
+		t.Errorf("no_fix for a complete record = %q", got)
+	}
+	if got := netExplanationNoFix(thin(true)); got != "" {
+		t.Errorf("no_fix for a record that lost detail = %q", got)
+	}
+	if got := render("dns_denied", "dns_name_invalid", true); strings.Contains(got, tooThin) {
+		t.Errorf("the person view gave a reason for a record that lost detail:\n%s", got)
 	}
 }
 
@@ -921,6 +937,78 @@ func TestNetBlockedProposesALikelyRuleForARefusedHTTPSName(t *testing.T) {
 	} {
 		if fix := netExplanationFix(netExplanation{Host: "registry.npmjs.org", Causes: []netExplainCause{cause}}); fix != nil {
 			t.Fatalf("%s: proposed %+v, want no rule", name, fix)
+		}
+	}
+}
+
+// A direct connection to an address no name of the run resolved to, as a program configured with
+// postgres://93.184.216.34:5432 makes, is found by that address. The record proves the address, the
+// port and TCP, so the rule for that one public address is drafted, and coop net settings takes it as
+// it is. A private address gets no draft, and neither does a protected one.
+func TestBlockedFindsAndDraftsAnUnnamedAddress(t *testing.T) {
+	a, repo := servicesProject(t, "box: {egress: filtered}\n", "")
+	store := netHostFixture(t)
+	at := time.Date(2026, 9, 10, 16, 3, 0, 0, time.UTC)
+	refused := func(id, peer, reason string, port int) networkview.Denial {
+		return networkview.Denial{ID: strings.Repeat(id, 16), Source: "kernel", Basis: "observed-socket-and-captured-policy", Sequence: 1,
+			Kind: "direct_tcp_attempt", Reason: reason, Peer: peer + ":" + strconv.Itoa(port), Port: &port, At: at}
+	}
+	run := netSealRun(t, store, netRecordRun(t, store, repo),
+		refused("a1", "93.184.216.34", "fixed_egress_policy", 5432), refused("a2", "93.184.216.34", "fixed_egress_policy", 443),
+		refused("b1", "192.168.1.10", "fixed_egress_policy", 5432), refused("c1", "93.184.216.35", "protected_destination", 5432),
+		refused("c2", "172.17.0.1", "protected_destination", 5432),
+		refused("d1", "93.184.216.36", "fixed_egress_policy", 443), refused("d2", "93.184.216.36", "fixed_egress_policy", 53))
+	blocked := func(args ...string) (netExplanation, string) {
+		t.Helper()
+		got := captureStdout(t, func() {
+			if code, err := a.netDiagnostic("blocked", append(args, "--run", run.ID)); code != 0 || err != nil {
+				t.Fatalf("coop net blocked %v = (%d, %v)", args, code, err)
+			}
+		})
+		var info netExplanation
+		if slices.Contains(args, "--json") {
+			if err := json.Unmarshal([]byte(got), &info); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return info, got
+	}
+	const rule = "  - to: {cidr: \"93.184.216.34/32\"}\n    protocol: tcp\n    ports: [5432]\n"
+	info, _ := blocked("93.184.216.34:5432", "--json")
+	if info.Host != "93.184.216.34" || len(info.Causes) != 1 || info.Fix == nil || info.Fix.YAML != rule || info.Fix.Likely || info.NoFix != "" {
+		t.Fatalf("explanation %+v fix %+v", info, info.Fix)
+	}
+	plan := settingsRun(t, a, "--json", "--add-rule", info.Host, info.Fix.YAML)
+	if plan.Added == nil || plan.Added.To.CIDR != "93.184.216.34/32" {
+		t.Fatalf("settings did not take the draft: %+v", plan)
+	}
+	// Port 443 belongs to the gateway, so the whole address drafts the other port only.
+	if info, _ := blocked("93.184.216.34", "--json"); len(info.Causes) != 2 || info.Fix == nil || info.Fix.YAML != rule {
+		t.Fatalf("both ports: %+v", info.Fix)
+	}
+	_, text := blocked("93.184.216.34:5432")
+	for _, want := range []string{"93.184.216.34 was blocked\n", rule, netAddressRuleNote} {
+		if !strings.Contains(text, want) {
+			t.Errorf("blocked lost %q:\n%s", want, text)
+		}
+	}
+	// Each address that gets no rule says why: once, where its cause does not already say it.
+	for peer, reason := range map[string]string{
+		"192.168.1.10":  "Coop offers rules for public addresses only.",
+		"93.184.216.35": "",
+		"172.17.0.1":    "",
+		"93.184.216.36": "No rule is offered for ports 443 and 53. The gateway uses them itself.",
+	} {
+		info, _ := blocked(peer, "--json")
+		if len(info.Causes) == 0 || info.Fix != nil || info.NoFix != reason {
+			t.Errorf("%s: fix %+v, no_fix %q", peer, info.Fix, info.NoFix)
+		}
+		_, text := blocked(peer)
+		if strings.Contains(text, "- to:") || reason != "" && !strings.Contains(text, "\n"+reason+"\n") {
+			t.Errorf("%s printed:\n%s", peer, text)
+		}
+		if reason == "" && !strings.Contains(text, "This address is protected.") {
+			t.Errorf("%s lost its cause:\n%s", peer, text)
 		}
 	}
 }

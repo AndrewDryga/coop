@@ -130,6 +130,7 @@ func TestApprovalReviewColorsAdditionsYellowNeverGreen(t *testing.T) {
 // The mode is always the shared description, and an unrestricted request earns
 // its red warning whether or not the mode itself changed.
 func TestApprovalReviewExplainsTheModeInHumanWords(t *testing.T) {
+	addressRule := egress.Rule{To: egress.Destination{CIDR: "93.184.216.34/32"}, Protocol: "tcp", Ports: []int{5432}}
 	filtered := &networkstate.Approval{Posture: egress.Filtered, Envelope: []egress.Rule{approvalRule("github.com")}}
 	for name, tc := range map[string]struct {
 		before *networkstate.Approval
@@ -147,6 +148,18 @@ func TestApprovalReviewExplainsTheModeInHumanWords(t *testing.T) {
 		"open unchanged": {before: &networkstate.Approval{Posture: egress.Open}, after: &networkstate.Approval{Posture: egress.Open},
 			want:   []string{"NETWORK ACCESS\n  Unrestricted: nothing is blocked.\n", netOpenWarning},
 			absent: []string{"NETWORK RULES"}},
+		// A new rule for an address says what it allows: no name is checked.
+		"address rule": {before: filtered, after: &networkstate.Approval{Posture: egress.Filtered, Envelope: []egress.Rule{approvalRule("github.com"), addressRule}},
+			want: []string{"  + 93.184.216.34:5432 · TCP\n  " + netAddressRuleNote + "\n"}},
+		"address range": {after: &networkstate.Approval{Posture: egress.Filtered, Envelope: []egress.Rule{{To: egress.Destination{CIDR: "93.184.216.0/24"}, Protocol: "udp", Ports: []int{5000}}}},
+			want: []string{netAddressRuleNote}},
+		"address rule kept": {before: &networkstate.Approval{Posture: egress.Filtered, Envelope: []egress.Rule{addressRule}},
+			after:  &networkstate.Approval{Posture: egress.Filtered, Envelope: []egress.Rule{addressRule, approvalRule("github.com")}},
+			absent: []string{netAddressRuleNote}},
+		"service rule": {after: &networkstate.Approval{Posture: egress.Filtered, Envelope: []egress.Rule{{To: egress.Destination{Service: "db"}, Protocol: "tcp", Ports: []int{5432}}}},
+			want: []string{"  + service db:5432 · TCP\n"}, absent: []string{netAddressRuleNote}},
+		"name rule": {after: &networkstate.Approval{Posture: egress.Filtered, Envelope: []egress.Rule{approvalRule("github.com")}},
+			absent: []string{netAddressRuleNote}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var b bytes.Buffer

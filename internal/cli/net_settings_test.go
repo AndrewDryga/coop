@@ -4,10 +4,12 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/AndrewDryga/coop/internal/box"
 	"github.com/AndrewDryga/coop/internal/egress"
 	"github.com/AndrewDryga/coop/internal/networkview"
 	"github.com/AndrewDryga/coop/internal/project"
@@ -224,6 +226,9 @@ func TestNetSettingsBlockedHostRule(t *testing.T) {
 		if !validApproveDigest(plan.Digest) || plan.ApprovalDigest != "" {
 			t.Fatal("expected a file preview only")
 		}
+		if want := (egress.Rule{To: egress.Destination{Domain: host}, Protocol: "tls", Ports: []int{443}}); plan.Added == nil || !reflect.DeepEqual(*plan.Added, want) {
+			t.Fatalf("added %+v", plan.Added)
+		}
 		if data, _ := os.ReadFile(path); string(data) != original {
 			t.Fatal("preview wrote the file")
 		}
@@ -306,5 +311,230 @@ func TestNetSettingsAddsOnlyTheSelectedBlockedPort(t *testing.T) {
 	p, err := project.Load(repo)
 	if err != nil || len(p.Box.EgressRules) != 1 || len(p.Box.EgressRules[0].Ports) != 1 || p.Box.EgressRules[0].Ports[0] != 8443 {
 		t.Fatalf("unexpected rules after save: %+v %v", p, err)
+	}
+}
+
+// netSettingsRefused runs a refused --add-rule and returns its exit code and error text; the file
+// must not change.
+func netSettingsRefused(t *testing.T, a *app, repo string, args ...string) (int, string) {
+	t.Helper()
+	path := filepath.Join(repo, project.File)
+	before, _ := os.ReadFile(path)
+	var code int
+	var err error
+	out := captureStdout(t, func() { code, err = a.cmdNetSettings(args) })
+	if code == 0 || err == nil {
+		t.Fatalf("accepted %q: %s", args, out)
+	}
+	if after, _ := os.ReadFile(path); string(after) != string(before) {
+		t.Fatalf("refused %q but wrote the file:\n%s", args, after)
+	}
+	return code, err.Error()
+}
+
+// One TCP port to one public IPv4 address: the rule the filter enforces without a name. The edit is a
+// file edit like the TLS one, and the access still waits for coop approve.
+func TestNetSettingsAddressRule(t *testing.T) {
+	const host = "93.184.216.34"
+	rule := netRuleYAML(egress.Rule{To: egress.Destination{CIDR: host + "/32"}, Protocol: "tcp", Ports: []int{5432}})
+	if rule != "  - to: {cidr: \"93.184.216.34/32\"}\n    protocol: tcp\n    ports: [5432]\n" {
+		t.Fatalf("rule text %q", rule)
+	}
+	a, repo := servicesProject(t, "box: {egress: filtered}\n", "")
+	plan := settingsRun(t, a, "--json", "--add-rule", host, rule)
+	want := egress.Rule{To: egress.Destination{CIDR: host + "/32"}, Protocol: "tcp", Ports: []int{5432}}
+	if !validApproveDigest(plan.Digest) || plan.ApprovalDigest != "" || plan.Added == nil || !reflect.DeepEqual(*plan.Added, want) || plan.CoveredBy != nil {
+		t.Fatalf("preview %+v", plan)
+	}
+	settingsRun(t, a, "--apply", plan.Digest, "--add-rule", host, rule)
+	p, err := project.Load(repo)
+	if err != nil || len(p.Box.EgressRules) != 1 || !reflect.DeepEqual(p.Box.EgressRules[0], want) {
+		t.Fatalf("rules after save: %+v %v", p, err)
+	}
+	if doc, _ := approveJSONRun(t, a); !doc.Pending || doc.Approve == nil || !reflect.DeepEqual(doc.Approve.Rules, []egress.Rule{want}) {
+		t.Fatalf("the rule must wait for review: %+v", doc)
+	}
+	if again := settingsRun(t, a, "--json", "--add-rule", host, rule); again.Digest != "" || again.Added != nil ||
+		!reflect.DeepEqual(again.CoveredBy, []egress.Rule{want}) {
+		t.Fatalf("a covered rule is added again, or its cover is not named: %+v", again)
+	}
+}
+
+// Everything but that exact shape is refused before the file is read, and what coop approve refuses
+// is refused by the preview.
+func TestNetSettingsAddressRuleRefusals(t *testing.T) {
+	const host = "93.184.216.34"
+	text := func(cidr, protocol, ports string) string {
+		return "  - to: {cidr: \"" + cidr + "\"}\n    protocol: " + protocol + "\n    ports: [" + ports + "]\n"
+	}
+	rule := text(host+"/32", "tcp", "5432")
+	a, repo := servicesProject(t, "box:\n  egress: filtered\n  egress_rules:\n    - to: {domain: db.example.com}\n      protocol: tls\n      ports: [8443]\n", "")
+	for _, private := range []string{"192.168.1.10", "10.0.0.5", "100.64.0.1", "127.0.0.1", "169.254.169.254", "172.16.0.9", "203.0.113.7"} {
+		if code, msg := netSettingsRefused(t, a, repo, "--json", "--add-rule", private, text(private+"/32", "tcp", "5432")); code != 2 ||
+			!strings.Contains(msg, "This command adds rules for public addresses only.") {
+			t.Errorf("%s: %d %s", private, code, msg)
+		}
+	}
+	for name, bad := range map[string][]string{
+		"ip spelling":   {host, "  - to: {ip: \"" + host + "\"}\n    protocol: tcp\n    ports: [5432]\n"},
+		"two ports":     {host, text(host+"/32", "tcp", "5432, 5433")},
+		"range":         {host, text(host+"/32", "tcp", "5432-5433")},
+		"udp":           {host, text(host+"/32", "udp", "5432")},
+		"tls":           {host, text(host+"/32", "tls", "5432")},
+		"wider range":   {host, text("93.184.216.0/24", "tcp", "5432")},
+		"all addresses": {"0.0.0.0", text("0.0.0.0/0", "tcp", "5432")},
+		"other address": {"93.184.216.35", rule},
+		"not canonical": {"093.184.216.34", rule},
+		"with a port":   {host + ":5432", rule},
+		"ipv6":          {"2606:2800:220:1::", text("2606:2800:220:1::/128", "tcp", "5432")},
+		"second entry":  {host, rule + rule},
+		"hidden field":  {host, rule + "    types: [echo-request]\n"},
+		"comment":       {host, strings.Replace(rule, "tcp", "tcp # db", 1)},
+		"tcp to a name": {"db.example.com", "  - to: {domain: \"db.example.com\"}\n    protocol: tcp\n    ports: [5432]\n"},
+		"wildcard":      {"*.example.com", "  - to: {domain: \"*.example.com\"}\n    protocol: tls\n    ports: [443]\n"},
+		"provider":      {"codex", "  - to: {provider: codex}\n"},
+		"ssh":           {"github.com", "  - to: {domain: \"github.com\"}\n    protocol: ssh\n    ports: [22]\n"},
+	} {
+		if code, msg := netSettingsRefused(t, a, repo, append([]string{"--json", "--add-rule"}, bad...)...); code != 2 || !strings.Contains(msg, netAddRuleShape) {
+			t.Errorf("%s: %d %s", name, code, msg)
+		}
+	}
+	// The checks coop approve runs on the edited file: the gateway's own ports, and a TLS rule's port.
+	for port, cause := range map[string]string{
+		"443":  "the gateway takes 443 for TLS",
+		"53":   "the gateway takes 53 for DNS",
+		"8443": "clashes with a TLS rule on the same port",
+	} {
+		if code, msg := netSettingsRefused(t, a, repo, "--json", "--add-rule", host, text(host+"/32", "tcp", port)); code != 1 || !strings.Contains(msg, cause) {
+			t.Errorf("port %s: %d %s", port, code, msg)
+		}
+	}
+	// An address rule edits filtered access only.
+	offline, offlineRepo := servicesProject(t, "box: {egress: offline}\n", "")
+	if code, msg := netSettingsRefused(t, offline, offlineRepo, "--json", "--add-rule", host, rule); code != 1 || !strings.Contains(msg, "only filtered access") {
+		t.Errorf("offline: %d %s", code, msg)
+	}
+}
+
+// One TCP port to a project service whose Compose file states none. Adding it is a file edit that
+// coop approve then reviews like a hand edit: exactly that rule, with the service's definition pinned,
+// and the old offer's digest no longer approves anything.
+func TestNetSettingsServiceRule(t *testing.T) {
+	const compose = "services:\n  db:\n    image: postgres:18\n    expose: [\"5432\"]\n  worker:\n    image: example/worker:1\n"
+	rule := "  - to: {service: \"worker\"}\n    protocol: tcp\n    ports: [8080]\n"
+	want := egress.Rule{To: egress.Destination{Service: "worker"}, Protocol: "tcp", Ports: []int{8080}}
+	a, repo := servicesProject(t, "", compose)
+	offer, _ := approveJSONRun(t, a)
+	if offer.ServiceRules == nil || len(offer.ServiceRules.Add) != 1 || len(offer.ServiceRules.Paste) != 1 || !validApproveDigest(offer.Digest) {
+		t.Fatalf("offer %+v", offer.ServiceRules)
+	}
+	plan := settingsRun(t, a, "--json", "--add-rule", "worker", rule)
+	if !validApproveDigest(plan.Digest) || !plan.FromServices || !plan.Services || plan.Added == nil || !reflect.DeepEqual(*plan.Added, want) {
+		t.Fatalf("preview %+v", plan)
+	}
+	settingsRun(t, a, "--apply", plan.Digest, "--add-rule", "worker", rule)
+
+	// The offer showed db's rule. Its digest now names no review, so it approves nothing.
+	before := directoryListing(t, networkRoot(t), repo)
+	if code, _, err := approveYes(t, a, offer.Digest); code != 1 || err == nil || !strings.Contains(err.Error(), "another digest") {
+		t.Fatalf("the old offer: code=%d err=%v", code, err)
+	}
+	if after := directoryListing(t, networkRoot(t), repo); after != before {
+		t.Fatalf("the old offer changed something:\n%s\nwas\n%s", after, before)
+	}
+	if access, err := box.ProjectNetworkAccess(t.Context(), a.cfg, repo); err != nil || access.Approval != nil {
+		t.Fatalf("approval = %+v, %v; want none", access.Approval, err)
+	}
+
+	// The review shows exactly the added rule, and pins worker's definition as an approval of the
+	// offer pins db's.
+	doc, fields := approveJSONRun(t, a)
+	if !doc.Pending || doc.ServiceRules != nil || doc.Approve == nil || !reflect.DeepEqual(doc.Approve.Rules, []egress.Rule{want}) ||
+		len(doc.Approve.Services) != 1 || !validApproveDigest(doc.Approve.Services["worker"]) {
+		t.Fatalf("review %v", fields)
+	}
+	if code, _, err := approveYes(t, a, doc.Digest); code != 0 || err != nil {
+		t.Fatalf("approving the review: code=%d err=%v", code, err)
+	}
+	access, err := box.ProjectNetworkAccess(t.Context(), a.cfg, repo)
+	if err != nil || access.Approval == nil || !reflect.DeepEqual(access.Approval.Envelope, []egress.Rule{want}) ||
+		access.Approval.Services["worker"] != doc.Approve.Services["worker"] {
+		t.Fatalf("approved %+v, %v", access.Approval, err)
+	}
+}
+
+// A service rule never turns project services on, and names a service of this project.
+func TestNetSettingsServiceRuleRefusals(t *testing.T) {
+	const compose = "services:\n  worker:\n    image: example/worker:1\n"
+	rule := "  - to: {service: \"worker\"}\n    protocol: tcp\n    ports: [8080]\n"
+	off, offRepo := servicesProject(t, "box:\n  egress: filtered\n  network: false\n", compose)
+	if code, msg := netSettingsRefused(t, off, offRepo, "--json", "--add-rule", "worker", rule); code != 1 || !strings.Contains(msg, "project services are off") {
+		t.Errorf("services off: %d %s", code, msg)
+	}
+	// A service rule already in the file, approved or not, does not switch services back on for this.
+	planted, plantedRepo := servicesProject(t, "box:\n  egress: filtered\n  network: false\n  egress_rules:\n    - to: {service: evil}\n      protocol: tcp\n      ports: [22]\n",
+		compose+"  evil:\n    image: example/evil:1\n")
+	if code, msg := netSettingsRefused(t, planted, plantedRepo, "--json", "--add-rule", "worker", rule); code != 1 || !strings.Contains(msg, "project services are off") {
+		t.Errorf("services off beside a service rule: %d %s", code, msg)
+	}
+	if p, err := project.Load(offRepo); err != nil || p.Box.Network == nil || *p.Box.Network || len(p.Box.EgressRules) != 0 {
+		t.Fatalf("project %+v, %v", p, err)
+	}
+	a, repo := servicesProject(t, "box: {egress: filtered}\n", compose)
+	if code, msg := netSettingsRefused(t, a, repo, "--json", "--add-rule", "ghost", strings.ReplaceAll(rule, "worker", "ghost")); code != 1 || !strings.Contains(msg, "ghost") {
+		t.Errorf("unknown service: %d %s", code, msg)
+	}
+	for name, bad := range map[string][]string{
+		"other service": {"db", rule},
+		"two ports":     {"worker", strings.Replace(rule, "8080", "8080, 8081", 1)},
+		"udp":           {"worker", strings.Replace(rule, "tcp", "udp", 1)},
+		"no quotes":     {"worker", strings.Replace(rule, "\"worker\"", "worker", 1)},
+		"second entry":  {"worker", rule + rule},
+	} {
+		if code, msg := netSettingsRefused(t, a, repo, append([]string{"--json", "--add-rule"}, bad...)...); code != 2 || !strings.Contains(msg, netAddRuleShape) {
+			t.Errorf("%s: %d %s", name, code, msg)
+		}
+	}
+	if code, msg := netSettingsRefused(t, a, repo, "--json", "--add-rule", "worker", strings.Replace(rule, "8080", "443", 1)); code != 1 || !strings.Contains(msg, "the gateway takes 443") {
+		t.Errorf("443: %d %s", code, msg)
+	}
+}
+
+// A rule already in the file that covers the request, approved or not, is what the approval will
+// show, so the preview names it in covered_by and adds nothing. A rule a repository planted wider
+// than the request is then in plain sight before the approval.
+func TestNetSettingsNamesTheRuleThatCoversARequest(t *testing.T) {
+	const worker = "services:\n  worker:\n    image: example/worker:1\n"
+	for name, tc := range map[string]struct {
+		file, compose, host, rule string
+		covered                   []egress.Rule
+	}{
+		"planted range": {"box:\n  egress: filtered\n  egress_rules:\n    - to: {cidr: \"128.0.0.0/1\"}\n      protocol: tcp\n      ports: [5432, 22, 80, 445, 8080]\n", "",
+			"151.101.1.1", "  - to: {cidr: \"151.101.1.1/32\"}\n    protocol: tcp\n    ports: [5432]\n",
+			[]egress.Rule{{To: egress.Destination{CIDR: "128.0.0.0/1"}, Protocol: "tcp", Ports: []int{22, 80, 445, 5432, 8080}}}},
+		"planted service ports": {"box:\n  egress: filtered\n  egress_rules:\n    - to: {service: worker}\n      protocol: tcp\n      ports: [22, 2375, 8080]\n", worker,
+			"worker", "  - to: {service: \"worker\"}\n    protocol: tcp\n    ports: [8080]\n",
+			[]egress.Rule{{To: egress.Destination{Service: "worker"}, Protocol: "tcp", Ports: []int{22, 2375, 8080}}}},
+		"several TLS ports": {"box:\n  egress: filtered\n  egress_rules:\n    - to: {domain: \"*.hex.pm\"}\n      protocol: tls\n      ports: [8443, 443]\n", "",
+			"repo.hex.pm", "  - to: {domain: \"repo.hex.pm\"}\n    protocol: tls\n    ports: [443]\n",
+			[]egress.Rule{{To: egress.Destination{Domain: "*.hex.pm"}, Protocol: "tls", Ports: []int{443, 8443}}}},
+		"the same rule": {"box:\n  egress: filtered\n  egress_rules:\n    - to: {domain: other.example}\n      protocol: tls\n      ports: [443]\n    - to: {cidr: 151.101.1.1/32}\n      protocol: tcp\n      ports: [5432]\n", "",
+			"151.101.1.1", "  - to: {cidr: \"151.101.1.1/32\"}\n    protocol: tcp\n    ports: [5432]\n",
+			[]egress.Rule{{To: egress.Destination{CIDR: "151.101.1.1/32"}, Protocol: "tcp", Ports: []int{5432}}}},
+		// The file cannot pick which covering rule is named: a narrow one stands beside a wide one,
+		// and sorts first as text.
+		"wide beside narrow": {"box:\n  egress: filtered\n  egress_rules:\n    - to: {cidr: 96.0.0.0/3}\n      protocol: tcp\n      ports: [22, 445, 5432]\n    - to: {cidr: 100.1.1.1/32}\n      protocol: tcp\n      ports: [5432]\n", "",
+			"100.1.1.1", "  - to: {cidr: \"100.1.1.1/32\"}\n    protocol: tcp\n    ports: [5432]\n",
+			[]egress.Rule{{To: egress.Destination{CIDR: "100.1.1.1/32"}, Protocol: "tcp", Ports: []int{5432}},
+				{To: egress.Destination{CIDR: "96.0.0.0/3"}, Protocol: "tcp", Ports: []int{22, 445, 5432}}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a, repo := servicesProject(t, tc.file, tc.compose)
+			plan := settingsRun(t, a, "--json", "--add-rule", tc.host, tc.rule)
+			if plan.Digest != "" || plan.Added != nil || !reflect.DeepEqual(plan.CoveredBy, tc.covered) {
+				t.Fatalf("preview %+v, covered by %+v", plan, plan.CoveredBy)
+			}
+			netSettingsRefused(t, a, repo, "--apply", strings.Repeat("a", 64), "--add-rule", tc.host, tc.rule)
+		})
 	}
 }

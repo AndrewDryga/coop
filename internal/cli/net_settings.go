@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"net/netip"
 	"os"
 	"strings"
 
@@ -13,8 +14,42 @@ import (
 
 type networkSettingsJSON struct {
 	scaffold.NetworkSettings
-	Project        string `json:"project,omitempty"`
-	ApprovalDigest string `json:"approval_digest,omitempty"`
+	Project        string       `json:"project,omitempty"`
+	ApprovalDigest string       `json:"approval_digest,omitempty"`
+	Added          *egress.Rule `json:"added,omitempty"` // the rule --add-rule writes, as the file gets it
+}
+
+const netAddRuleShape = "Use the single-port rule for this host from coop net blocked: TLS for a name, TCP for an address or project service."
+
+// netAddRule is the one rule --add-rule takes for host, or the cause it is refused: the exact
+// single-port entry coop net blocked prints, as one canonical list item, so a hidden field, a second
+// entry or a second port cannot ride along. A name is TLS only, because the filter ties a name to a
+// connection only by its TLS server name. Raw TCP goes to what the filter enforces without a name:
+// one public IPv4 address or one project service. Every other rule is a hand edit of the project
+// file. The preview still runs the checks coop approve runs on the edited file.
+func netAddRule(host, text string) (egress.Rule, string) {
+	rules, err := egress.DecodeRules([]byte("egress_rules:\n" + text))
+	if err != nil || len(rules) != 1 || len(rules[0].Ports) != 1 || netRuleYAML(rules[0]) != text {
+		return egress.Rule{}, netAddRuleShape
+	}
+	rule := rules[0]
+	switch {
+	case rule.Protocol == "tls" && rule.To.Domain == host && !strings.Contains(host, "*"):
+	case rule.Protocol == "tcp" && rule.To.Service != "" && rule.To.Service == host:
+	case rule.Protocol == "tcp" && rule.To.CIDR != "" && rule.To.CIDR == host+"/32":
+		address, err := netip.ParseAddr(host)
+		if err != nil || !address.Is4() || address.String() != host {
+			return egress.Rule{}, netAddRuleShape
+		}
+		// A private or shared address is a machine near this computer, such as a router or a NAS.
+		// The project file can still name one; this command does not.
+		if !egress.PublicAnswer(address, nil) {
+			return egress.Rule{}, "This command adds rules for public addresses only."
+		}
+	default:
+		return egress.Rule{}, netAddRuleShape
+	}
+	return rule, ""
 }
 
 // Editing a request is separate from approving it. In particular, never
@@ -40,15 +75,14 @@ func (a *app) cmdNetSettings(args []string) (int, error) {
 		return 2, invalid("Preview the change with --json or save it with --apply <digest>.")
 	}
 	if len(args) == 3 {
-		// Only the exact host entry printed by net blocked. A service,
-		// wildcard, SSH host or a second entry needs its own review.
-		rules, err := egress.DecodeRules([]byte("egress_rules:\n" + args[2]))
-		if args[0] != "--add-rule" || err != nil || len(rules) != 1 || rules[0].To.Domain == "" ||
-			rules[0].To.Domain != args[1] || strings.Contains(args[1], "*") || rules[0].Protocol != "tls" ||
-			len(rules[0].Ports) != 1 || netRuleYAML(rules[0]) != args[2] {
-			return 2, invalid("Use the single-port TLS rule for this host from coop net blocked.")
+		if args[0] != "--add-rule" {
+			return 2, invalid(netAddRuleShape)
 		}
-		rule = &rules[0]
+		added, cause := netAddRule(args[1], args[2])
+		if cause != "" {
+			return 2, invalid(cause)
+		}
+		rule = &added
 	} else if len(args) > 0 {
 		m, err := egress.ParseWord(args[0])
 		if err != nil {
@@ -91,6 +125,9 @@ func (a *app) cmdNetSettings(args []string) (int, error) {
 	doc := networkSettingsJSON{NetworkSettings: plan}
 	if rule != nil {
 		doc.Project = repo
+		if plan.Digest != "" { // an existing rule that covers it leaves the file as it is
+			doc.Added = rule
+		}
 	}
 	if plan.Proposed != nil && plan.Mode != plan.FromMode {
 		doc.ApprovalDigest = a.modeApprovalDigest(repo, plan, mode)

@@ -1214,10 +1214,25 @@ Add this rule under box.egress_rules in .agent/project.yaml:
 Then run:
   coop approve
 </code></pre></div>
+<p>A program that connects to an IPv4 address, such as <code>postgres://93.184.216.34:5432</code>, makes no
+lookup, so its attempt has no host name. <code>coop net blocked 93.184.216.34:5432</code> finds it by the
+address. For a public address it shows a rule for TCP to that one address on the ports it tried,
+except 443 and 53, which the gateway uses itself. A filtered box can reach a host name only over
+TLS. To reach a service without TLS, connect by address. A rule for an address allows every service
+at that address on its ports. Coop cannot check a name or what is sent. A private address gets no
+suggested rule. Add one to <code>.agent/project.yaml</code> yourself if the box should reach it.</p>
+<p><code>coop net settings --json --add-rule &lt;host&gt; &lt;yaml&gt;</code> previews adding the suggested rule, with the
+rule in <code>added</code> and a digest. <code>--apply &lt;digest&gt;</code> with the same arguments saves it. It takes one
+port and only these rules: TLS to the host name, TCP to the public IPv4 address, or TCP to a
+project service unless the file sets <code>box.network: false</code>. When a rule already in the file covers
+the request, approved or not, nothing is added and there is no digest. <code>covered_by</code> then lists
+every rule that covers it, and these can allow more than you asked for. Nothing is allowed until
+<code>coop approve</code>.</p>
 <p>With <code>--run</code>, you can supply an exact event ID instead of a host. When no recorded block matches,
 the command says so and exits <code>1</code>, as <code>grep</code> does. With <code>--json</code>, the entry it shows is in <code>fix</code>:
 <code>file</code>, <code>key</code> (<code>box.egress_rules</code> or <code>box.ssh</code>), <code>yaml</code>, <code>likely</code> (true when the record shows
-only a lookup, so the rule assumes TLS on port 443) and <code>then</code> (<code>coop approve</code>).</p>
+only a lookup, so the rule assumes TLS on port 443) and <code>then</code> (<code>coop approve</code>). When the command
+offers no rule and says why, <code>no_fix</code> has that sentence.</p>
 </section><section class="doc-section reference-section" id="runs-checks-and-exports"><h2>Runs, checks and exports</h2>
 <p><code>coop net runs</code> shows this project&#39;s 25 newest runs, and marks a run that is still running <code>live</code>.
 The listings use the same project as <code>coop run</code>: the Git repository you&#39;re in, or the current

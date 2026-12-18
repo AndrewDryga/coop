@@ -546,6 +546,11 @@ func writeNetAccessChange(w io.Writer, p ui.Palette, before *networkstate.Approv
 	if rows := netRuleDiffRows(approved, add, remove, netRuleLabels{}); len(rows) != 0 {
 		fmt.Fprintf(w, "\n%s%s\n", p.Bold(p.Cyan("NETWORK RULES")), netRuleLegend(p, rows))
 		writeNetRuleRows(w, p, rows, 2)
+		if slices.ContainsFunc(add, func(rule egress.Rule) bool {
+			return (rule.Protocol == "tcp" || rule.Protocol == "udp") && (rule.To.CIDR != "" || rule.To.IP != "")
+		}) {
+			fmt.Fprintf(w, "  %s\n", netAddressRuleNote)
+		}
 	}
 }
 

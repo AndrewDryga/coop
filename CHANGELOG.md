@@ -8,6 +8,7 @@
 - Workers expire unused task sources after 30 days and stop copying unmerged PR objects into later jobs.
 - New boxes install Debian security updates for the account utilities inherited from the Node image.
 - New boxes use Node.js 26.15.1, which fixes CVE-2026-143945.
+- `coop net settings --add-rule` also adds one TCP port to a public IPv4 address or to a project service, and its preview shows the rule as `added`, or the rules in the file that already cover the request as `covered_by`. `coop net blocked <address>` finds a connection to an address no looked-up name explains and drafts that rule. `coop approve` says that a rule for an address allows every service at that address on its ports.
 
 ## 18.2.0
 

@@ -999,10 +999,27 @@ Then run:
   coop approve
 ```
 
+A program that connects to an IPv4 address, such as `postgres://93.184.216.34:5432`, makes no
+lookup, so its attempt has no host name. `coop net blocked 93.184.216.34:5432` finds it by the
+address. For a public address it shows a rule for TCP to that one address on the ports it tried,
+except 443 and 53, which the gateway uses itself. A filtered box can reach a host name only over
+TLS. To reach a service without TLS, connect by address. A rule for an address allows every service
+at that address on its ports. Coop cannot check a name or what is sent. A private address gets no
+suggested rule. Add one to `.agent/project.yaml` yourself if the box should reach it.
+
+`coop net settings --json --add-rule <host> <yaml>` previews adding the suggested rule, with the
+rule in `added` and a digest. `--apply <digest>` with the same arguments saves it. It takes one
+port and only these rules: TLS to the host name, TCP to the public IPv4 address, or TCP to a
+project service unless the file sets `box.network: false`. When a rule already in the file covers
+the request, approved or not, nothing is added and there is no digest. `covered_by` then lists
+every rule that covers it, and these can allow more than you asked for. Nothing is allowed until
+`coop approve`.
+
 With `--run`, you can supply an exact event ID instead of a host. When no recorded block matches,
 the command says so and exits `1`, as `grep` does. With `--json`, the entry it shows is in `fix`:
 `file`, `key` (`box.egress_rules` or `box.ssh`), `yaml`, `likely` (true when the record shows
-only a lookup, so the rule assumes TLS on port 443) and `then` (`coop approve`).
+only a lookup, so the rule assumes TLS on port 443) and `then` (`coop approve`). When the command
+offers no rule and says why, `no_fix` has that sentence.
 
 ## Runs, checks and exports
 

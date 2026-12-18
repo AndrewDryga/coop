@@ -152,12 +152,34 @@ func parseNetDiagnosticArgs(verb string, args []string) (netDiagnosticOptions, e
 		opts.hostKey = opts.query
 		return opts, nil
 	}
+	// A connection the box made to an address with no name it looked up is recorded by that address.
+	if address, port, ok := netAddressQuery(opts.query); ok {
+		opts.query, opts.port = address, port
+		return opts, nil
+	}
 	host, port, err := netQueryHost(opts.query)
 	if err != nil {
 		return opts, netInvalidAddress(command)
 	}
 	opts.query, opts.port = host, port
 	return opts, nil
+}
+
+// netAddressQuery reads an IPv4 address, with or without a port, in the form a record keeps it.
+func netAddressQuery(value string) (string, int, bool) {
+	host, port := value, 0
+	if h, p, ok := networkreport.SplitPeer(value); ok {
+		n, err := strconv.Atoi(p)
+		if err != nil || n < 1 || n > 65535 {
+			return "", 0, false
+		}
+		host, port = h, n
+	}
+	address, err := netip.ParseAddr(host)
+	if err != nil || !address.Is4() || address.String() != host {
+		return "", 0, false
+	}
+	return host, port, true
 }
 
 // netDiagnosticUsage and netDiagnosticExample are each verb's own syntax, so a
@@ -581,6 +603,8 @@ type netExplanation struct {
 	SSH []netSSHCause `json:"ssh,omitempty"`
 	// Fix is the entry the person view prints to allow this, when the record proves one.
 	Fix *netFix `json:"fix,omitempty"`
+	// NoFix is why there is no Fix, where the person view says why.
+	NoFix string `json:"no_fix,omitempty"`
 	// lossy: the run's record lost or trimmed refusals, so an absence here proves nothing.
 	lossy bool
 	// port is the one the query named, 0 for any: the port a likely fix for a lookup allows.
@@ -713,6 +737,9 @@ func (a *app) netBlocked(opts netDiagnosticOptions) (int, error) {
 		}
 		if opts.json {
 			explanation.Fix = netExplanationFix(explanation)
+			if explanation.Fix == nil {
+				explanation.NoFix = netExplanationNoFix(explanation)
+			}
 			return 0, netWriteJSON(os.Stdout, explanation)
 		}
 		return 0, netRender(os.Stdout, func(b *bytes.Buffer) { writeNetBlocked(b, p, time.Now(), explanation, opts.hostKey) })
@@ -793,7 +820,8 @@ func netExplainHost(evidence *networkstate.Evidence, runID, host string, port in
 	index := map[string]*group{}
 	var order []string
 	for _, denial := range inspection.Observed.Denials {
-		if denial.Name != host || port != 0 && denial.Port != nil && *denial.Port != port {
+		address, _, _ := networkreport.SplitPeer(denial.Peer)
+		if denial.Name != host && (denial.Name != "" || address != host) || port != 0 && denial.Port != nil && *denial.Port != port {
 			continue
 		}
 		key := networkreport.RefusalLabel(denial) + " " + denial.Request // two refused requests are two causes
@@ -882,9 +910,14 @@ func writeNetExplanation(w io.Writer, p ui.Palette, now time.Time, explanation n
 			assumption, netRuleYAML(rule), p.Cyan("coop approve"))
 		return
 	}
+	if rule, ok := netAddressRule(explanation); ok {
+		fmt.Fprintf(w, "\nAdd this rule under box.egress_rules in .agent/project.yaml:\n\n%s\n%s\n\nThen run:\n  %s\n",
+			netRuleYAML(rule), netAddressRuleNote, p.Cyan("coop approve"))
+		return
+	}
 	lines, hosts := netSecretLines(explanation), netSecretHostRules(explanation)
 	if len(lines) == 0 && len(hosts) == 0 {
-		if reason := netNoDraftReason(first); reason != "" {
+		if reason := netExplanationNoFix(explanation); reason != "" {
 			fmt.Fprintf(w, "\n%s\n", reason)
 		}
 		return
@@ -936,7 +969,70 @@ func netExplanationFix(explanation netExplanation) *netFix {
 	if rule, _, ok := netLikelyRule(explanation); ok {
 		return fix("box.egress_rules", netRuleYAML(rule), true)
 	}
+	if rule, ok := netAddressRule(explanation); ok {
+		return fix("box.egress_rules", netRuleYAML(rule), false)
+	}
 	return nil
+}
+
+// netAddressNoDraftReason is why direct connections to one address with no name get no rule
+// (netAddressRule): the address is not public, or every port tried is one the gateway uses.
+// A protected address already says so in its cause.
+func netAddressNoDraftReason(explanation netExplanation) string {
+	host, gateway := "", true
+	for _, cause := range explanation.Causes {
+		event := cause.Explanation.Event
+		address, _, ok := networkreport.SplitPeer(event.Peer)
+		if event.Kind != "direct_tcp_attempt" || event.Reason != "fixed_egress_policy" || event.Name != "" || !ok ||
+			event.Port == nil || host != "" && address != host {
+			return ""
+		}
+		host = address
+		gateway = gateway && (*event.Port == 443 || *event.Port == 53)
+	}
+	ip, err := netip.ParseAddr(host)
+	switch {
+	case err != nil || !ip.Is4():
+		return ""
+	case !egress.PublicAnswer(ip, nil):
+		return "Coop offers rules for public addresses only."
+	case gateway:
+		return "No rule is offered for ports 443 and 53. The gateway uses them itself."
+	}
+	return ""
+}
+
+// netAddressRuleNote is what a rule for an address allows, said wherever one is drafted or reviewed.
+const netAddressRuleNote = "A rule for an address allows every service at that address on its ports. Coop cannot check a name or what is sent."
+
+// netAddressRule is the raw TCP rule that would have let direct connections to one address through,
+// when the record has no name for it: the record proves the address, the port and TCP. Ports 443 and
+// 53 belong to the gateway, so they join no draft. A private or shared address gets none, because
+// coop net settings adds rules for public addresses only.
+func netAddressRule(explanation netExplanation) (egress.Rule, bool) {
+	host := ""
+	var ports []int
+	for _, cause := range explanation.Causes {
+		event := cause.Explanation.Event
+		address, _, ok := networkreport.SplitPeer(event.Peer)
+		if event.Kind != "direct_tcp_attempt" || event.Reason != "fixed_egress_policy" || event.Name != "" || !ok ||
+			event.Port == nil || host != "" && address != host {
+			return egress.Rule{}, false
+		}
+		host = address
+		if *event.Port != 443 && *event.Port != 53 {
+			ports = append(ports, *event.Port)
+		}
+	}
+	ip, err := netip.ParseAddr(host)
+	if err != nil || !ip.Is4() || !egress.PublicAnswer(ip, nil) || len(ports) == 0 {
+		return egress.Rule{}, false
+	}
+	rules, err := egress.NormalizeRules([]egress.Rule{{To: egress.Destination{IP: host}, Protocol: "tcp", Ports: ports}})
+	if err != nil {
+		return egress.Rule{}, false
+	}
+	return rules[0], true
 }
 
 // netSSHEntry is the box.ssh entry that would have let the gateway's SSH route take these
@@ -1199,6 +1295,17 @@ func netRuleYAML(rule egress.Rule) string {
 	return b.String()
 }
 
+// netExplanationNoFix is why the person view offers no entry, for an explanation that has none: ""
+// when it has nothing to say, and always "" for a record that lost detail, which says that instead
+// and so cannot prove why no rule fits. The person view and --json both ask it.
+func netExplanationNoFix(explanation netExplanation) string {
+	if len(explanation.Causes) == 0 || explanation.Causes[0].Explanation.DetailTruncated ||
+		len(netSecretLines(explanation)) != 0 || len(netSecretHostRules(explanation)) != 0 {
+		return ""
+	}
+	return netNoDraftReason(explanation)
+}
+
 // netNoDraftReason says why this refusal comes with no rule to copy, and says
 // it ONLY where a rule is the kind of thing that could have helped. A protected
 // address, an unsupported capability or a connection that failed on its own
@@ -1206,8 +1313,14 @@ func netRuleYAML(rule egress.Rule) string {
 // destination should be allowed. So did the agent's sign-in broker: it refused
 // a request to a provider the run may reach, and no rule changes what a
 // sign-in may carry. What is left is the honest case: the record names no
-// transport or port, so there is nothing exact to write down.
-func netNoDraftReason(event networkview.Denial) string {
+// transport or port, so there is nothing exact to write down. A connection to an
+// address with no name gets a rule only where coop net settings adds one, so it
+// says which of those limits it met.
+func netNoDraftReason(explanation netExplanation) string {
+	if reason := netAddressNoDraftReason(explanation); reason != "" {
+		return reason
+	}
+	event := explanation.Causes[0].Explanation.Event
 	if netBlockedVerb(event.Reason) != "was blocked" || event.Port != nil {
 		return ""
 	}

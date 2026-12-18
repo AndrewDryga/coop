@@ -25,6 +25,8 @@ type NetworkSettings struct {
 	FromServices bool          `json:"from_services"`
 	Removed      []egress.Rule `json:"removed,omitempty"`
 	Digest       string        `json:"digest,omitempty"`
+	// CoveredBy is every rule in the file that already covers an added rule, which is then not added.
+	CoveredBy []egress.Rule `json:"covered_by,omitempty"`
 	// Proposed is the parsed preview, for a read-only host access review.
 	Proposed *project.Project `json:"-"`
 }
@@ -83,11 +85,27 @@ func ProjectNetworkSettings(repo string, inherited func() (egress.Mode, error), 
 		if current != egress.Filtered || mode != current || services != on {
 			return plan, errors.New("only filtered access uses host rules")
 		}
-		for _, existing := range b.EgressRules {
-			if egress.Covers(existing, *rule) {
-				rule = nil
-				break
+		// This command never adds a service rule while the file says network: false. Whether a
+		// service starts is decided by the approval, which shows every service rule and pins its
+		// definition.
+		if rule.To.Service != "" && b.Network != nil && !*b.Network {
+			return plan, errors.New("project services are off. Turn them on before adding a rule for a service")
+		}
+		// A second rule would not narrow what the approval grants: it takes the file's rules whole.
+		// So the edit is skipped, and every rule that covers the request is named, because those
+		// rules, approved or not, are what the approval will show. Naming one would let the file
+		// choose a narrow one to stand in front of a wide one.
+		existing, err := egress.NormalizeRules(b.EgressRules)
+		if err != nil {
+			return plan, err
+		}
+		for _, r := range existing {
+			if egress.Covers(r, *rule) {
+				plan.CoveredBy = append(plan.CoveredBy, r)
 			}
+		}
+		if len(plan.CoveredBy) != 0 {
+			rule = nil
 		}
 		if rule != nil {
 			b.EgressRules, err = egress.NormalizeRules(append(b.EgressRules, *rule))

@@ -2562,7 +2562,9 @@ OPTIONS
   Shows a rule you can copy when the record proves the remote address and port.
   A host:port, such as example.com:8443, shows only blocks on that port.
   A blocked DNS lookup records no port, so it shows TLS on the port you
-  gave, or on 443, as the likely fix.
+  gave, or on 443, as the likely fix. A connection to an IPv4 address
+  that no looked-up name explains is found by that address, and a public
+  address gets a TCP rule for it.
   An exact event ID can replace the host when --run is supplied.
 
 EXAMPLES
@@ -2687,8 +2689,11 @@ Usage: coop net settings --json [<mode> <services>]
   mode removes only service rules.
 
   For a filtered project, --add-rule takes the exact fix.yaml from
-  coop net blocked <host> --run <run> --json as one argument. It accepts
-  one TLS port on that host. A rule already covered needs no edit.
+  coop net blocked <host> --run <run> --json as one argument, with one
+  port. It accepts TLS for a hostname, or TCP for a public IPv4 address
+  or a project service. A rule for a service needs services on. The
+  preview shows the rule it adds in added. When rules in the file
+  already cover it, nothing is added, and covered_by lists them all.
 
   Without a choice, --json shows the current project settings. With a
   choice, it previews the edit, including removed rules and a digest.
