@@ -1458,10 +1458,14 @@ impl Shell {
         let shot_input = cx.new(|cx| crate::input::TextInput::new("What should change in this box?", cx).area().sends().bare().low());
         cx.subscribe(&shot_input, |this: &mut Shell, _, _: &crate::input::Submitted, cx| this.send_shot_note(cx)).detach();
         // The field takes Escape before the shell does: the viewer's own order decides, so a typed
-        // comment asks first and an empty one closes its box.
-        cx.subscribe(&shot_input, |this: &mut Shell, _, nudge: &crate::input::Nudge, cx| {
+        // comment asks first and an empty one closes its box. The field let go of the keyboard
+        // before it said so: the question gets the field as the place Cancel returns to.
+        cx.subscribe(&shot_input, |this: &mut Shell, input, nudge: &crate::input::Nudge, cx| {
             if *nudge == crate::input::Nudge::Escape && this.lightbox.is_some() {
                 this.dismiss_lightbox(cx);
+                if this.lightbox.as_ref().is_some_and(|v| v.asking.is_some()) {
+                    this.confirm_return = Some(gpui::Focusable::focus_handle(input.read(cx), cx));
+                }
             }
         })
         .detach();
@@ -11266,6 +11270,8 @@ impl Shell {
     /// Discards the typed comment and its box, and closes the viewer when its close button asked.
     pub fn discard_shot_note(&mut self, cx: &mut Context<Self>) {
         self.shot_input.update(cx, |i, cx| i.set_text("", cx));
+        // The field goes with its box: the keyboard does not go back into it.
+        self.confirm_return = None;
         let close = self.lightbox.as_mut().and_then(|v| {
             v.mark = None;
             v.boxing = None;
@@ -14349,7 +14355,8 @@ impl Render for Shell {
         if confirming != self.confirm_was_open {
             if confirming != closed {
                 if self.confirm_was_open == closed {
-                    self.confirm_return = window.focused(cx);
+                    // Kept when the opener set it: a field that let go of the keyboard to ask.
+                    self.confirm_return = window.focused(cx).or(self.confirm_return.take());
                 }
                 window.focus(&self.confirm_focus, cx);
             } else if let Some(back) = self.confirm_return.take() {

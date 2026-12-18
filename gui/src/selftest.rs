@@ -1279,6 +1279,45 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     });
     check("escape in the comment's field over typed text asks and keeps the text", focused && asked.unwrap_or(false));
     let _ = window.update(cx, |shell, _, cx| shell.discard_shot_note(cx));
+    // Cancel gives the keyboard back to the field, so typing goes on where it stopped: by Return
+    // on the focused Cancel, and by Escape on the question.
+    let type_in = |cx: &mut gpui::AsyncApp, text: &str| {
+        for c in text.chars() {
+            let _ = cx.update_window(any, |_, window, cx| {
+                window.dispatch_keystroke(Keystroke { modifiers: Modifiers::default(), key: c.to_string(), key_char: Some(c.to_string()) }, cx);
+            });
+        }
+    };
+    let typed_on = note_in_field(cx, "") && {
+        let _ = window.update(cx, |shell, _, _| {
+            if let Some(view) = shell.lightbox.as_mut() {
+                view.mark = Some((10., 10., 40., 30.));
+            }
+        });
+        send(cx, vec![]);
+        let _ = window.update(cx, |shell, window, cx| window.focus(&gpui::Focusable::focus_handle(shell.shot_input.read(cx), cx), cx));
+        send(cx, vec![]);
+        type_in(cx, "cut");
+        key(cx, "escape");
+        send(cx, vec![]);
+        key(cx, "enter");
+        send(cx, vec![]);
+        type_in(cx, "s");
+        key(cx, "escape");
+        send(cx, vec![]);
+        key(cx, "escape");
+        send(cx, vec![]);
+        type_in(cx, "!");
+        window
+            .update(cx, |shell, window, cx| {
+                shell.lightbox.as_ref().is_some_and(|v| v.asking.is_none() && v.mark.is_some())
+                    && shell.shot_input.read(cx).text() == "cuts!"
+                    && gpui::Focusable::focus_handle(shell.shot_input.read(cx), cx).is_focused(window)
+            })
+            .unwrap_or(false)
+    };
+    check("Cancel on the comment's question puts the cursor back in its field", typed_on);
+    let _ = window.update(cx, |shell, _, cx| shell.discard_shot_note(cx));
     let focused = note_in_field(cx, "");
     let closed = window.update(cx, |shell, _, _| shell.lightbox.as_ref().is_some_and(|v| v.asking.is_none() && v.mark.is_none()));
     check("escape in an empty comment's field closes its box at once", focused && closed.unwrap_or(false));
