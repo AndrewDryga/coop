@@ -1021,6 +1021,34 @@ fn menu_item(id: impl Into<ElementId>, enabled: bool) -> Stateful<Div> {
         })
 }
 
+/// A choice in a menu whose label alone does not say what it does: the label, and under it a
+/// quieter line with the result. With `why`, it cannot be chosen now and says why on hover,
+/// out of the Tab order as `disabled_menu_row` is.
+pub fn menu_choice(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    does: impl Into<SharedString>,
+    why: Option<SharedString>,
+) -> Stateful<Div> {
+    let base = action_if(id, why.is_none())
+        .px(px(theme::SPACE_8))
+        .py(px(theme::SPACE_6))
+        .flex()
+        .flex_none()
+        .flex_col()
+        .gap(px(theme::SPACE_2))
+        .rounded(px(theme::RADIUS_6))
+        .text_size(px(theme::TEXT_MD));
+    let base = match why {
+        Some(why) => reasoned(base, why, false),
+        None => base
+            .text_color(theme::text())
+            .hover(|s| s.bg(theme::wash_control_hover()))
+            .focus_visible(|s| s.bg(theme::wash_control_hover()).shadow(focus_ring())),
+    };
+    base.child(div().child(label.into())).child(div().text_size(px(theme::TEXT_SM)).text_color(theme::muted()).child(does.into()))
+}
+
 /// A choice in a menu: what it is, a quieter note beside it, and a check on the one chosen. The
 /// check alone marks it: a fill is what the pointer and the keyboard highlight.
 pub fn menu_row(

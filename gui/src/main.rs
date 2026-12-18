@@ -2070,6 +2070,8 @@ fn main() {
                                     shell.create_inputs[at + 1].update(cx, |i, cx| i.set_text(text, cx));
                                 }
                             }
+                            // "details": the form's Details fold open.
+                            ("details", _) => shell.create_details = true,
                             ("subtask", text) => shell.create_subtasks.push(text.to_string()),
                             ("typing", text) => shell.subtask_input.update(cx, |i, cx| i.set_text(text, cx)),
                             ("create", _) => shell.create_task(cx),

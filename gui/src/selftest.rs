@@ -4381,6 +4381,45 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         })
         .unwrap_or(false);
     check("the form investigates a task until its context, acceptance and approach are written", follows);
+    // Writing the details leaves the main button's words and width as they were: the line over it
+    // says what changes. Details opens with a press, and the next form opens it the same way.
+    let create_w = |cx: &mut gpui::AsyncApp| {
+        let _ = crate::controls::take_place("create go");
+        draw(cx);
+        crate::controls::take_place("create go").map(|b| b.size.width)
+    };
+    let bare = create_w(cx);
+    let _ = window.update(cx, |s, _, cx| {
+        for input in &s.create_inputs[1..4] {
+            input.update(cx, |i, cx| i.set_text("Written by hand.", cx));
+        }
+    });
+    let written = create_w(cx);
+    check("writing the details keeps the form's main button's words and width", bare.is_some() && bare == written);
+    let _ = window.update(cx, |s, _, cx| {
+        for input in &s.create_inputs[1..4] {
+            input.update(cx, |i, cx| i.set_text("", cx));
+        }
+    });
+    let _ = crate::controls::take_place("create details");
+    draw(cx);
+    match crate::controls::take_place("create details").map(|b| b.center()) {
+        Some(at) => click(cx, f32::from(at.x), f32::from(at.y)),
+        None => println!("      the form's Details was not drawn"),
+    }
+    let kept = window
+        .update(cx, |s, window, cx| {
+            let opened = s.create_details;
+            let title = s.create_inputs[0].read(cx).text();
+            s.discard_create(cx);
+            s.start_task(window, cx);
+            let kept = s.create_details;
+            s.create_details = false;
+            s.create_inputs[0].update(cx, |i, cx| i.set_text(&title, cx));
+            opened && kept
+        })
+        .unwrap_or(false);
+    check("the New task form's Details opens with a press and stays open on the next form", kept);
     // What the board holds for a task of atlas-api, by its title: in the queue, in the backlog,
     // its card in Todo, and what that card says.
     let stands = |s: &ui::Shell, title: &str| -> (bool, bool, bool, Option<ui::Investigating>) {
@@ -4618,8 +4657,10 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         .unwrap_or(false);
     check("an idea saved with an investigation is described in the backlog and stays there", idea);
     // Tab in the subtask field adds what is typed and stays there for the next one; an empty field moves on.
+    // The subtasks are under the form's Details, opened for these checks.
     let _ = window.update(cx, |s, window, cx| {
         s.start_task(window, cx);
+        s.create_details = true;
         s.subtask_input.update(cx, |i, cx| i.set_text("First step", cx));
         let focus = gpui::Focusable::focus_handle(s.subtask_input.read(cx), cx);
         window.focus(&focus, cx);
@@ -4637,6 +4678,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         .update(cx, |s, window, cx| {
             let gone = !gpui::Focusable::focus_handle(s.subtask_input.read(cx), cx).is_focused(window) && s.create_subtasks.len() == 1;
             s.discard_create(cx);
+            s.create_details = false;
             gone
         })
         .unwrap_or(false);
@@ -4984,6 +5026,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     let _ = window.update(cx, |s, window, cx| {
         s.go(Page::Tasks, cx);
         s.start_task(window, cx);
+        s.create_details = true;
         s.create_subtasks = vec!["first".into(), "second".into()];
         s.edit_subtask(0, window, cx);
     });
@@ -5008,6 +5051,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
             s.end_subtask_edit(cx);
             let dropped = s.create_subtasks == vec!["rewritten".to_string()];
             s.discard_create(cx);
+            s.create_details = false;
             dropped
         })
         .unwrap_or(false);

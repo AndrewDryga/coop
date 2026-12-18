@@ -443,7 +443,7 @@ pub struct DraftCard {
     pub priority: &'static str,
 }
 
-/// A task filed with "Create and investigate". It waits in the backlog, where no loop takes
+/// A task filed for an agent to describe. It waits in the backlog, where no loop takes
 /// it, while an agent reads the code and describes it. It is known by its folder there: its id
 /// on the board changes when another queue holds the same one.
 #[derive(Clone, PartialEq)]
@@ -780,6 +780,8 @@ pub struct Shell {
     /// The new task's priority: "" for normal, or "high" or "low" as coop's header spells them.
     pub create_priority: &'static str,
     pub create_backlog: bool,
+    /// The New task form's Details fold is open. It stays as the person left it, form to form.
+    pub create_details: bool,
     /// The pictures open over the window, and which one shows.
     pub lightbox: Option<views::lightbox::Lightbox>,
     /// Which of the label field's offers Enter takes.
@@ -1441,7 +1443,7 @@ impl Shell {
         })
         .detach();
         let create_inputs: Vec<_> =
-            ["Task title", "The problem and why it matters", "What must be true when it is done", "How to tackle it"]
+            ["Task title", "What should change, and why", "What must be true when it is done", "How to tackle it"]
                 .into_iter()
                 .enumerate()
                 .map(|(i, hint)| {
@@ -1651,6 +1653,7 @@ impl Shell {
             create_files: Vec::new(),
             create_priority: "",
             create_backlog: false,
+            create_details: false,
             lightbox: None,
             label_pick: 0,
             label_write: None,

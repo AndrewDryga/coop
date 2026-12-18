@@ -3554,6 +3554,7 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
     let queue = project.and_then(|p| shell.draft_queue(p));
     let files: Vec<String> = shell.create_files.iter().map(|f| f.to_string_lossy().into_owned()).collect();
     let pictures: Vec<String> = files.iter().filter(|f| is_image(f)).cloned().collect();
+    let details = shell.create_details;
     let choice = |cx: &mut Context<Shell>, id: &'static str, label: &'static str, on: bool, set: fn(&mut Shell)| {
         segment(id, label, on).on_click(cx.listener(move |this, _, _, cx| {
             set(this);
@@ -3640,10 +3641,13 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
                     d.child(notice(Tone::Warn, "Choose a destination", "Select an available project and subproject to save this draft."))
                 })
                 .child(div().pb(px(10.)).border_b_1().border_color(crate::input::frame(&shell.create_inputs[0], theme::rule())).child(shell.create_inputs[0].clone()))
-                .child(form_part("question", "Context", shell.create_inputs[1].clone()))
-                .child(form_part("check-circle", "Acceptance", shell.create_inputs[2].clone()))
-                .child(form_part("bulb", "Approach", shell.create_inputs[3].clone()))
-                .child(form_part(
+                // One question first: what it says becomes the task's Context. The rest an agent
+                // can write; it waits under Details.
+                .child(form_part("question", "What do you want?", shell.create_inputs[1].clone()))
+                .child(placed(details_toggle(shell, cx), "create details"))
+                .when(details, |d| d.child(form_part("check-circle", "Acceptance", shell.create_inputs[2].clone())))
+                .when(details, |d| d.child(form_part("bulb", "Approach", shell.create_inputs[3].clone())))
+                .when(details, |d| d.child(form_part(
                     "check",
                     "Subtasks",
                     div()
@@ -3739,9 +3743,9 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
                                 )
                             })
                         }),
-                ))
-                .child(form_part("layers", "Labels", label_field(shell, w, &shell.create_labels, true, window, cx)))
-                .when(!shell.create_backlog, |d| {
+                )))
+                .when(details, |d| d.child(form_part("layers", "Labels", label_field(shell, w, &shell.create_labels, true, window, cx))))
+                .when(details && !shell.create_backlog, |d| {
                     d.child(div().flex().items_center().child(form_head("up", "Priority").flex_1()).child(priority))
                 })
                 .child(form_part(
@@ -3835,6 +3839,22 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
                 ))
                 .scrolled(&shell.scroll("create-body")),
         )
+        // What the main button does now, over it, so its words and width stay while the person types.
+        .when(!shell.discard_asking, |d| {
+            d.child(
+                div()
+                    .flex_none()
+                    .px(px(theme::SPACE_20))
+                    .pt(px(theme::SPACE_12))
+                    .border_t_1()
+                    .border_color(theme::rule())
+                    .flex()
+                    .justify_end()
+                    .text_size(px(theme::TEXT_SM))
+                    .text_color(theme::muted())
+                    .child(create_does(shell, cx)),
+            )
+        })
         .child(
             div()
                 .flex_none()
@@ -3843,8 +3863,8 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
                 .flex()
                 .items_center()
                 .gap(px(8.))
-                .border_t_1()
-                .border_color(theme::rule())
+                .when(shell.discard_asking, |d| d.border_t_1().border_color(theme::rule()))
+                .when(!shell.discard_asking, |d| d.pt(px(theme::SPACE_8)))
                 .map(|d| if shell.discard_asking { discard_question(shell, d, cx) } else {
                     d.child(
                         button("create-discard", "Discard draft", false)
@@ -3854,6 +3874,33 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
                     .child(create_button(shell, queue.is_some(), titled, cx))
                 }),
         )
+}
+
+/// The New task form's Details fold: Acceptance, Approach, subtasks, labels and priority, which
+/// an agent writes when they are left empty. Closed, it counts the ones already written.
+fn details_toggle(shell: &Shell, cx: &mut Context<Shell>) -> gpui::Stateful<Div> {
+    let open = shell.create_details;
+    let written = (2..4).filter(|&i| !shell.create_inputs[i].read(cx).content.trim().is_empty()).count()
+        + usize::from(!shell.create_subtasks.is_empty())
+        + usize::from(!shell.create_labels.is_empty())
+        + usize::from(!shell.create_backlog && !shell.create_priority.is_empty());
+    action("create-details")
+        .flex()
+        .items_center()
+        .gap(px(theme::SPACE_6))
+        .rounded(px(theme::RADIUS_6))
+        .text_size(px(theme::TEXT_SM))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(theme::body())
+        .hover(|s| s.text_color(theme::text()))
+        .tooltip(tip(if open { "Hides Acceptance, Approach, subtasks, labels and priority." } else { "Shows Acceptance, Approach, subtasks, labels and priority." }))
+        .child(icon(if open { "chevron-down" } else { "right" }, theme::ICON_SM, theme::muted()))
+        .child("Details")
+        .when(!open && written > 0, |d| d.child(div().font_weight(FontWeight::NORMAL).text_color(theme::muted()).child(format!("{written} written"))))
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.create_details = !this.create_details;
+            cx.notify();
+        }))
 }
 
 /// The form's footer once Discard draft was pressed on a draft with content: the question in
@@ -3878,16 +3925,23 @@ fn discard_question(shell: &Shell, footer: Div, cx: &mut Context<Shell>) -> Div 
         .child(danger_button("create-discard-go", "Discard").on_click(cx.listener(|this, _, _, cx| this.discard_create(cx))))
 }
 
-/// The form's button, in two parts as Run in a fork is: what it does now, and a menu with the
-/// other way to file the task. Until Context, Acceptance and Approach are all written it
-/// files the task and has an agent describe it; with them written it files the task as it is.
+/// The form's button, in two parts as Run in a fork is: Create task (Save idea for the
+/// backlog), and a menu with the other way to file the task. Its words stay while the person
+/// types; the line over it says what it does now. Until Acceptance and Approach and the
+/// question are all written it files the task and has an agent describe it; with them written
+/// it files the task as it is.
 fn create_button(shell: &Shell, placed: bool, titled: bool, cx: &mut Context<Shell>) -> Div {
     let investigate = shell.investigates_by_default(cx);
-    let (main, other) = match (shell.create_backlog, investigate) {
-        (false, true) => ("Create and investigate", "Create task"),
-        (false, false) => ("Create task", "Create and investigate"),
-        (true, true) => ("Save and investigate", "Save idea"),
-        (true, false) => ("Save idea", "Save and investigate"),
+    // coop takes the three parts of a description together or none of them: with some written,
+    // only an agent can finish it.
+    let written = (1..4).filter(|&i| !shell.create_inputs[i].read(cx).content.trim().is_empty()).count();
+    let partial = written > 0 && written < 3;
+    let main = if shell.create_backlog { "Save idea" } else { "Create task" };
+    let (other, other_does) = match (shell.create_backlog, investigate) {
+        (false, true) => ("Create as written", "Goes to Todo now, without an agent's details."),
+        (true, true) => ("Save as written", "Goes to the backlog now, without an agent's details."),
+        (false, false) => ("Create and let an agent describe it", "An agent reads the code and completes the details first."),
+        (true, false) => ("Save and let an agent describe it", "An agent reads the code and completes the details first."),
     };
     let file = |this: &mut Shell, investigate: bool, cx: &mut Context<Shell>| {
         this.run_menu = None;
@@ -3902,31 +3956,32 @@ fn create_button(shell: &Shell, placed: bool, titled: bool, cx: &mut Context<She
     };
     let open = shell.run_menu == Some("create") && why_not.is_none();
     if let Some(why) = why_not {
-        return split_button(idle_button("create-go", main, why), ButtonSize::REGULAR.arrow_idle("create-more", why));
+        return split_button(crate::controls::placed(idle_button("create-go", main, why), "create go"), ButtonSize::REGULAR.arrow_idle("create-more", why));
     }
     split_button(
-        button("create-go", main, true)
-            .when(investigate, |d| {
-                d.tooltip(tip(if shell.create_backlog {
-                    "Saves the idea and starts an agent that reads the code and describes it."
-                } else {
-                    "Starts an agent that reads the code and describes the task. The task waits in the backlog and moves to Todo once it is described."
-                }))
-            })
-            .on_click(cx.listener(move |this, _, _, cx| file(this, investigate, cx))),
+        crate::controls::placed(button("create-go", main, true).on_click(cx.listener(move |this, _, _, cx| file(this, investigate, cx))), "create go"),
         ButtonSize::REGULAR.arrow("create-more", true, open).on_click(cx.listener(|this, _, _, cx| this.toggle_run_menu("create", "", cx))),
     )
         .when(open, |d| {
             d.child(
                 gpui::deferred(
-                    menu_left("menu-create", theme::MENU_PICKER, cx).child(
-                        menu_row("create-other", None, other.into(), None, false)
-                            .on_click(cx.listener(move |this, _, _, cx| file(this, !investigate, cx))),
+                    menu_left("menu-create", theme::MENU_LIST, cx).child(
+                        menu_choice("create-other", other, other_does, partial.then(|| "Coop files Acceptance, Approach and what you want together. Write all three under Details, or let an agent write them.".into()))
+                            .when(!partial, |d| d.on_click(cx.listener(move |this, _, _, cx| file(this, !investigate, cx)))),
                     ),
                 )
                 .with_priority(2),
             )
         })
+}
+
+/// What the form's main button does now, in the line over it.
+fn create_does(shell: &Shell, cx: &gpui::App) -> &'static str {
+    match (shell.investigates_by_default(cx), shell.create_backlog) {
+        (true, _) => "An agent reads the code and writes the details first.",
+        (false, false) => "Goes to Todo as written.",
+        (false, true) => "Goes to the backlog as written.",
+    }
 }
 
 // Keep small pairs instant. Larger galleries share Screens' bounded thumbnail cache
