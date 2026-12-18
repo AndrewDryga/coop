@@ -106,8 +106,9 @@ fn kind_words(kind: NeedKind, n: usize) -> &'static str {
     }
 }
 
-/// A group's title: how many of what, and the task or project they are from.
-fn group_title(w: &World, group: &Group) -> String {
+/// A group's title: how many of what, and the task or project they are from. The project is left
+/// out when it is the one chosen, as Review and the Tasks cards leave it out; a worktree keeps its name.
+fn group_title(w: &World, scope: &Scope, group: &Group) -> String {
     let first = group.items[0].1;
     let kind = first.kind;
     // Each kind with its own count, in the order the kinds first appear: a mixed group of one
@@ -125,7 +126,10 @@ fn group_title(w: &World, group: &Group) -> String {
     });
     match task {
         Some(title) => format!("{words} from {title}"),
-        None => format!("{words} in {}", first.project),
+        None => match super::review::shown_label(w, scope, first.project.clone()) {
+            Some(project) => format!("{words} in {project}"),
+            None => words,
+        },
     }
 }
 
@@ -162,7 +166,7 @@ pub fn rows(shell: &Shell, w: &World, needs: &[&Need], limit: usize, cx: &mut Co
             // The group's row is a need row: the kind's icon, what it holds, the oldest time, and
             // the first need's button.
             let head = Need {
-                title: group_title(w, &group),
+                title: group_title(w, &shell.scope, &group),
                 detail: if explain { affected_text.clone() } else { group.family.to_string() },
                 since: group.items.iter().filter_map(|(_, x)| x.since).min(),
                 ..first.clone()
@@ -391,7 +395,7 @@ mod tests {
         assert!(all[1].since < all[2].since);
         let grouped = groups(&w, &all);
         assert_eq!(grouped.len(), 3, "the two questions of one task are one row");
-        assert_eq!(group_title(&w, &grouped[1]), "2 questions from Pick the date library");
+        assert_eq!(group_title(&w, &scope, &grouped[1]), "2 questions from Pick the date library");
     }
 
     #[test]
@@ -412,11 +416,40 @@ mod tests {
         let title = |items: &[&Need]| {
             let grouped = groups(&w, items);
             assert_eq!(grouped.len(), 1, "one family in one project is one row");
-            group_title(&w, &grouped[0])
+            group_title(&w, &Scope::default(), &grouped[0])
         };
         assert_eq!(title(&[&approval, &blocked]), "1 approval and 1 blocked host in orbit-web");
         assert_eq!(title(&[&approval, &blocked, &approval]), "2 approvals and 1 blocked host in orbit-web");
         assert_eq!(title(&[&blocked, &approval, &approval]), "1 blocked host and 2 approvals in orbit-web");
         assert_eq!(title(&[&approval, &approval]), "2 approvals in orbit-web");
+    }
+
+    #[test]
+    fn a_groups_title_leaves_out_the_chosen_project() {
+        let project = |name: &str, path: &str, of: &str| Project { name: name.into(), path: path.into(), worktree_of: of.into(), ..Default::default() };
+        let w = World {
+            projects: vec![project("orbit-web", "/src/orbit-web", ""), project("orbit-web-rollout", "/src/orbit-web-rollout", "/src/orbit-web")],
+            ..Default::default()
+        };
+        let need = |project: &str| Need {
+            kind: NeedKind::Approval,
+            title: String::new(),
+            project: project.into(),
+            detail: String::new(),
+            since: None,
+            action: "Review",
+            argv: Vec::new(),
+            task: None,
+            fork: None,
+        };
+        let (main, worktree) = (need("orbit-web"), need("orbit-web-rollout"));
+        let title = |n: &Need, scope: &Scope| group_title(&w, scope, &groups(&w, &[n, n])[0]);
+        let chosen = Scope { project: Some("orbit-web".into()), also: vec!["orbit-web-rollout".into()], ..Default::default() };
+        // All projects: the name says where.
+        assert_eq!(title(&main, &Scope::default()), "2 approvals in orbit-web");
+        // The chosen project: the scope already says it.
+        assert_eq!(title(&main, &chosen), "2 approvals");
+        // Its worktree keeps its name, which tells it apart.
+        assert_eq!(title(&worktree, &chosen), "2 approvals in orbit-web-rollout");
     }
 }
