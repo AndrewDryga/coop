@@ -427,7 +427,7 @@ pub fn legend(t: &Throughput) -> Div {
                 .items_center()
                 .gap(px(6.))
                 .child(div().size(px(6.)).rounded(px(3.)).bg(theme::danger()))
-                .child(div().text_size(px(12.5)).text_color(theme::body()).child("blocked try")),
+                .child(div().text_size(px(12.5)).text_color(theme::body()).child("Blocked try")),
         )
         .child(item("down", theme::cyan(), format!("{} received", fmt_rate(rx as f64))))
         .child(item("up", theme::amber(), format!("{} sent", fmt_rate(tx as f64))))

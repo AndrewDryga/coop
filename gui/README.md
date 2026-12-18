@@ -557,7 +557,8 @@ may reach.
   A project service coop offers a rule for without a port gets a **Port** field and **Add this
   rule**, which adds that service's rule on the typed port to the project file and reads the
   review again. Approve runs `coop approve --digest <digest> --yes` with the digest of
-  the review shown, so a project changed since then is refused and the panel shows coop's reason.
+  the review shown, so a project changed since then is refused: the panel's header says **Not approved**
+  and a notice gives coop's reason.
   While coop reads the review the panel already has its final layout, with its controls disabled;
   while it saves, Approve shows **Approving…**. The result stays in the panel until you close it.
   Decline saves nothing. For `box.ssh` hosts, Approve first reads the servers' host keys with
@@ -571,6 +572,7 @@ may reach.
 - With a box whose agent is known, only that agent's provider hosts are listed; a box that names
   no agent lists every agent's. With no box running, the frame says **No agent is running** and
   the map lists only the project's own rules.
+- A host name too long for its row loses its start, so the domain stays readable; hover shows it whole.
 - The map draws up to 18 hosts. Hosts that wait for approval and blocked hosts are drawn before
   the others, and **and N more** under the map opens a list of the hosts it left out.
 - Press a blocked host on the map, or a Blocked row in Connections, to open why it was blocked and
@@ -1308,7 +1310,7 @@ while its preview is prepared.
 edits; on simulated data they are two sample files.
 `problem` in `COOP_GUI_TASKS` stages a status read that timed out, as an Overview notice, and
 `problem=<text>` one with that text. `fresh` leaves one project as first setup leaves it: no
-runs, forks, needs, commits or sessions on the network map, and only the setup task; `fresh=open` also opens that task, as
+runs, forks, needs, commits, network sessions or recorded runs, and only the setup task; `fresh=open` also opens that task, as
 setup does. `no-needs` leaves nothing waiting for the person, for the empty Needs you page.
 `diagnostics` opens Diagnostics, and `diagnostics=events` fills it first with simulated events
 (repeated readings, failures, warnings, startup steps), held in memory only; a `click=` on a row

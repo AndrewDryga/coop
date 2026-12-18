@@ -158,10 +158,16 @@ fn reached(w: &World, scope: &Scope, sources: &[usize]) -> Vec<Reached> {
 }
 
 /// The blocked panel's count: one project's attempts at `host` among the runs the page shows,
-/// counted as the map's row and the strip count them, however many runs the project has.
+/// counted as the map's row and the strip count them, however many runs the project has. A panel
+/// opened from Needs you or Blocked activity while the page shows another run of the project has
+/// no row there: it counts the project's attempts in every run, as the need it came from does.
 pub(crate) fn blocked_attempts(w: &World, scope: &Scope, project: &str, host: &str) -> usize {
     let sources = w.sources_in(scope);
-    Refusals::attempts_at(sources.iter().filter_map(|&i| w.net.sources.get(i)).filter(|s| s.project == project), host)
+    let of_project = |s: &&NetSource| s.project == project;
+    match Refusals::attempts_at(sources.iter().filter_map(|&i| w.net.sources.get(i)).filter(of_project), host) {
+        0 => Refusals::attempts_at(w.net.sources.iter().filter(|s| !s.aside).filter(of_project), host),
+        n => n,
+    }
 }
 
 /// The map's Blocked group: each host and the attempts its row shows.
@@ -430,7 +436,8 @@ fn diagram(shell: &Shell, w: &World, sources: &[usize], hosts: &[Reached], cx: &
                         .text_size(px(12.))
                         .text_color(if r.unused { theme::body() } else { theme::text() })
                         .id(("network-host", i))
-                        .clipped(endpoint(&d.host, d.port)),
+                        // A long name loses its start, not the domain that says whose host it is.
+                        .clipped_path(endpoint(&d.host, d.port)),
                 )
                 .child(figure(chart, right.when(!r.unused, |d| d.min_w(px(64.)))));
         // A blocked host opens why it was blocked and its rule; a waiting one, its approval; an
@@ -939,7 +946,7 @@ fn runs(shell: &mut Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                 .scrolled(&scroll),
         )
         .when(list.is_empty(), |d| d
-            .child(empty_state("network", "No runs recorded here", "A run with filtered networking is listed here.")))
+            .child(empty_state("network", "No runs recorded here", "")))
 }
 
 /// A run panel beside a maximized console still indexes the latest log.
@@ -1563,8 +1570,12 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
             .or_else(|| project.unapproved_words().map(|(headline, _)| headline))
             .unwrap_or_else(|| "Network settings".into())
     };
+    // The person's no to the review itself, not a later question about host keys.
+    let declined = review.answered.first().is_some_and(|(_, yes)| !yes);
     let (label, color) = match review.done {
         Some(true) => ("Approved", theme::success()),
+        Some(false) if declined => ("Declined", theme::muted()),
+        Some(false) => ("Not approved", theme::danger()),
         _ if preview.is_some() => ("Preview", theme::cyan()),
         _ if review.settled || review.working.is_some() => ("Project", theme::muted()),
         _ if !review.loaded && pending.is_some_and(|p| p.refused) => ("Cannot start", theme::danger()),
@@ -1714,9 +1725,8 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
                     .overflow_y_scroll()
                     .flex()
                     .flex_col()
-                    .gap(px(12.))
-                    .children(
-                        review
+                    .child({
+                        let lines: Vec<&str> = review
                             .after
                             .iter()
                             .chain(
@@ -1726,8 +1736,14 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
                                     .filter(|_| review.answered.is_empty() && review.after.is_empty())
                                     .flat_map(|p| p.rows.iter().map(|r| &r.text)),
                             )
-                            .map(|l| said(l.trim_start_matches('✗').trim().to_string(), theme::body())),
-                    ),
+                            .map(|l| l.trim_start_matches('✗').trim())
+                            .collect();
+                        if declined {
+                            notice(Tone::Info, "Nothing was approved", "")
+                        } else {
+                            notice(Tone::Fail, "Coop saved nothing", lines.join("\n"))
+                        }
+                    }),
             )
             .child(
                 div()
@@ -2647,6 +2663,13 @@ mod tests {
         // One run picked on the page: all three count that run alone.
         let one = Scope { run: Some("r2".into()), ..scope };
         assert_eq!((blocked_rows(&w, &one)[0].1, blocked_attempts(&w, &one, "api", "pypi.org")), (4, 4));
+        // Opened from Needs you while the page shows a run that never tried the host: no row there,
+        // so the panel counts the project's every run, never 0 and never another project's.
+        let mut w = w;
+        w.net.sources[1].refusals = Refusals::default();
+        assert!(blocked_rows(&w, &one).is_empty());
+        assert_eq!(blocked_attempts(&w, &one, "api", "pypi.org"), 3);
+        assert_eq!(blocked_attempts(&w, &one, "api", "example.org"), 0);
     }
 
     /// A refusal whose destination coop could not read is an attempt, but no host: the map's

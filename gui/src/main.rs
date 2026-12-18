@@ -1746,14 +1746,12 @@ fn main() {
                                     w.needs.clear();
                                     w.shipped.clear();
                                     w.unlanded.clear();
-                                    // No run, so no session on the network map either. The records stay, set
-                                    // aside and quiet, because the simulation's wiring indexes them.
+                                    // No run, so no session on the network map and no recorded run either. The
+                                    // sessions stay, set aside and quiet, because the simulation's wiring indexes them.
                                     for s in &mut w.net.sources {
                                         (s.aside, s.live) = (true, false);
                                     }
-                                    let live: Vec<String> = w.net.runs.live().map(|r| r.id.clone()).collect();
-                                    let runs = Arc::make_mut(&mut w.net.runs);
-                                    live.iter().for_each(|id| runs.end(id));
+                                    w.net.runs = Default::default();
                                     for e in Arc::make_mut(&mut w.net.log).iter_mut().chain(w.net.blocks.iter_mut()) {
                                         e.aside = true;
                                     }
