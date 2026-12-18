@@ -300,7 +300,7 @@ impl Setup {
     }
 
     /// A setup that has read the plan and nothing else yet.
-    fn new(plan: Plan, choices: Choices, opened: u64) -> Setup {
+    pub(crate) fn new(plan: Plan, choices: Choices, opened: u64) -> Setup {
         Setup {
             dir: plan.root.clone(),
             name: folder_name(&plan.root),
@@ -566,7 +566,7 @@ impl Setup {
             None => {
                 let mut lines: Vec<_> = check.tools.iter().filter(|t| t.state != "found").map(setup::tool_line).collect();
                 if lines.is_empty() {
-                    lines.push(format!("Check again to verify {} in the rebuilt box.", fix.tools.join(", ")));
+                    lines.push(format!("Check again to verify {} in the rebuilt sandbox.", fix.tools.join(", ")));
                 }
                 fix.fail("A tool is still missing after the rebuild", lines.join("\n"));
             }

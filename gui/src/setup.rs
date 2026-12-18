@@ -567,9 +567,9 @@ pub fn tool_line(t: &Tool) -> String {
     match t.state.as_str() {
         "found" => format!("{}: {}", t.name, if t.output.is_empty() { "found" } else { &t.output }),
         "missing" if t.option == "--pin-tools" => {
-            format!("{}: missing. Fix missing tools adds {} to .tool-versions and rebuilds the box.", t.name, list(&t.pins))
+            format!("{}: missing. Fix missing tools adds {} to .tool-versions and rebuilds the sandbox.", t.name, list(&t.pins))
         }
-        "missing" if !t.dockerfile.is_empty() => format!("{}: missing. Add it to {}, then build the box again.", t.name, t.dockerfile),
+        "missing" if !t.dockerfile.is_empty() => format!("{}: missing. Add it to {}, then build the sandbox again.", t.name, t.dockerfile),
         "missing" if t.reason.contains("COOP_IMAGE") => {
             format!("{}: missing. {} Update the custom image or select one that has this tool.", t.name, t.reason)
         }

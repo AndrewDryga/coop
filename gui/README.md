@@ -130,15 +130,21 @@ A Mac where coop knows no project opens on a welcome page with two buttons: **Op
 data in the same window, and **Leave the demo** at the bottom of the sidebar returns.
 
 Opening a folder Coop has not set up shows the setup page. A folder that is already set up joins
-the project list at once. The main button follows the first unfinished step.
+the project list at once. The page has five lines at every stage, and a line's title never
+changes: its mark (done, to do, running, problem) and its sentence say where it stands. More
+than one thing on a line, such as setup files that are not committed under Project files, sits
+under its first sentence with its own buttons, and the mark is the most urgent one's. The main
+button follows the first unfinished step and has the same label as that line's button; while no
+runtime is found it is **Choose a runtime**, which moves to the line's Get buttons and picks none.
+The page keeps one width at every stage, so nothing moves when the files open.
 
 | Line | Ready when | The button |
 | --- | --- | --- |
 | Git repository | Git is installed and the folder is a repository | Installs Apple's developer tools, or creates the repository together with the files |
-| Container runtime | Apple Container with Coop's network filters or a Docker daemon answers | Starts Apple Container or opens the installed Docker app |
+| Container runtime | Apple Container with Coop's network filters or a Docker daemon answers | Starts Apple Container or the installed Docker app, or offers each runtime's download page |
 | AI account | One agent is signed in | Runs `coop login <agent>` in the panel at the bottom |
 | Project files | `coop init --plan` has nothing left to write | Shows the proposed files, then writes and commits the reviewed changes |
-| Sandbox | The images agents run in are built | Prepares the images and checks the tools in the box |
+| Sandbox | The images agents run in are built and the project's tools were found in them | Builds the base image, then the project's image, then checks the tools: one phase after another on the line, with one progress bar |
 
 On Apple silicon with macOS 26 or later, install Apple Container 1.7.1 or a newer
 1.x release. You can use the desktop app without Docker or Compose. Choose
@@ -193,7 +199,7 @@ placeholder such as `<version>`) is never run; the line says in words what to ch
 that is missing, too old or not running offers its download page or its start, and a check of
 the Mac that failed offers **Check again**.
 
-Each long build on the page (the sandbox image, the project sandbox, the rebuild of a tool fix)
+Each long build on the Sandbox line (the base image, the project's image, the rebuild of a tool fix)
 shows its step, how long it has run, and a bar across its line, with **Show the build** and
 **Stop the build**. Stop asks once and stops on a second press within 6 seconds. It ends the
 command this page started, and what that command started, and its tab keeps the output. The line
