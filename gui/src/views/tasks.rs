@@ -1196,12 +1196,17 @@ fn followup_card(key: (usize, usize, usize), f: &FollowUp, uid: usize, cx: &mut 
         .flex()
         .flex_col()
         .gap(px(theme::SPACE_8))
-        .child(notice(
-            Tone::Warn,
-            format!("Coop cannot reopen \u{201c}{}\u{201d}", short(&f.title, 80)),
-            "More than one commit carries its Coop-Task trailer, so a loop could not finish it again. \
-             A follow-up task can carry your feedback.",
-        ))
+        .child(
+            div()
+                .id(("followup-why", uid))
+                .tooltip(tip("More than one commit carries its Coop-Task trailer, and a loop finishes a task in one commit."))
+                .child(notice(
+                    Tone::Warn,
+                    format!("Coop cannot reopen \u{201c}{}\u{201d}", short(&f.title, 80)),
+                    "This task was finished in more than one step, so it cannot be reopened. \
+                     A follow-up task can carry your feedback.",
+                )),
+        )
         .child(div().flex().gap(px(theme::SPACE_8)).child(create).when(!creating, |d| {
             d.child(
                 button(("followup-cancel", uid), "Cancel", false)

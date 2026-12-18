@@ -10162,7 +10162,7 @@ impl Shell {
                             // send as a new task.
                             Ok(out) if reopened.is_some() && out.status.code() == Some(REOPEN_SEVERAL_COMMITS) => {
                                 this.review_as_new = true;
-                                let why = "Coop cannot reopen this task: more than one commit closed it. Send the comments as a new task.";
+                                let why = "This task was finished in more than one step, so it cannot be reopened. A follow-up task can carry your feedback.";
                                 this.warn(why, cx);
                             }
                             Ok(out) => {
