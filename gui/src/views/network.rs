@@ -170,6 +170,48 @@ fn drawn(hosts: &[Reached]) -> (Vec<&Reached>, Vec<&Reached>) {
     (drawn.into_iter().map(|(r, _)| r).collect(), hidden.into_iter().map(|(r, _)| r).collect())
 }
 
+/// What pressing a host's row on the map opens.
+enum HostOpens {
+    /// The blocked panel, for the project and fork whose box was refused.
+    Blocked(String, Option<String>),
+    /// The approval of the selected project's waiting request.
+    Approval(String),
+}
+
+/// The project and fork of the box a run belongs to: a fork's box asks from the fork's checkout.
+fn checkout_of_run(w: &World, run: &str) -> Option<(String, Option<String>)> {
+    let source = w.net.sources.iter().find(|s| s.run == run)?;
+    let fork = w
+        .runs
+        .iter()
+        .find(|r| r.id == run && r.kind == RunKind::Fork)
+        .map(|r| r.name.strip_prefix("fork ").unwrap_or(&r.name).to_string())
+        .filter(|name| w.project(&source.project).is_some_and(|p| p.forks.iter().any(|f| f.name == *name)));
+    Some((source.project.clone(), fork))
+}
+
+fn host_opens(shell: &Shell, w: &World, r: &Reached) -> Option<HostOpens> {
+    if r.pending {
+        return shell.scope.project.clone().map(HostOpens::Approval);
+    }
+    if r.dest.verdict != Verdict::Blocked {
+        return None;
+    }
+    let &(_, link) = r.from.first()?;
+    let run = &w.net.sources.get(w.net.links.get(link)?.src)?.run;
+    checkout_of_run(w, run).map(|(project, fork)| HostOpens::Blocked(project, fork))
+}
+
+/// An allowed host's tooltip: the rule that lets boxes reach it.
+fn allowed_by(w: &World, d: &Dest) -> String {
+    let line = crate::approve::destination_line(&d.host, &[d.port], &d.proto);
+    match w.provider_rules.iter().find(|p| p.matches(&d.host, d.port)) {
+        Some(_) => format!("Allowed for the agent's model provider: {line}"),
+        None if d.group == "Project rules" => format!("Allowed by a project rule: {line}"),
+        None => format!("Allowed: {line}"),
+    }
+}
+
 fn endpoint(host: &str, port: u16) -> String {
     match port {
         443 | 0 => host.to_string(),
@@ -325,13 +367,9 @@ fn diagram(shell: &Shell, w: &World, sources: &[usize], hosts: &[Reached], cx: &
             Verdict::Unknown => div().text_size(px(12.)).text_color(theme::muted()).child("Not attributed"),
             _ => num(format!("{} conn", r.conns)).text_size(px(12.)).text_color(theme::muted()),
         };
-        dest_nodes.push(
-            div()
-                .absolute()
-                .right(px(FRAME_X))
-                .top(px(y))
-                .w(px(DEST_W))
-                .h(px(DEST_H))
+        let card = div()
+                .id(("net-dest", i))
+                .size_full()
                 .px(px(10.))
                 .flex()
                 .items_center()
@@ -379,8 +417,25 @@ fn diagram(shell: &Shell, w: &World, sources: &[usize], hosts: &[Reached], cx: &
                         .id(("network-host", i))
                         .clipped(endpoint(&d.host, d.port)),
                 )
-                .child(right),
-        );
+                .child(right);
+        // A blocked host opens why it was blocked and its rule; a waiting one, its approval; an
+        // allowed one says which rule allows it.
+        let card = match host_opens(shell, w, r) {
+            Some(HostOpens::Blocked(project, fork)) => {
+                let host = d.host.clone();
+                interactive(card)
+                    .hover(|st| st.bg(theme::white(0.09)))
+                    .tooltip(tip("Show why it was blocked and the rule that allows it"))
+                    .on_click(cx.listener(move |this, _, _, cx| this.open_blocked(&project, &host, fork.as_deref(), cx)))
+            }
+            Some(HostOpens::Approval(project)) => interactive(card)
+                .hover(|st| st.bg(theme::white(0.09)))
+                .tooltip(tip("Review the request that adds this rule"))
+                .on_click(cx.listener(move |this, _, _, cx| this.open_approval(&project, cx))),
+            None if d.verdict == Verdict::Allowed => card.tooltip(tip(allowed_by(w, d))),
+            None => card,
+        };
+        dest_nodes.push(div().absolute().right(px(FRAME_X)).top(px(y)).w(px(DEST_W)).h(px(DEST_H)).child(card));
         for &(pos, index) in &r.from {
             let link = &w.net.links[index];
             let source = &w.net.sources[link.src];
@@ -635,8 +690,17 @@ fn log(shell: &Shell, w: &World, height: f32, cx: &mut Context<Shell>) -> Div {
             Verdict::Blocked => ("Blocked", theme::danger()),
             Verdict::Unknown => ("Seen", theme::muted()),
         };
+        // A blocked connection opens why it was blocked, for the checkout whose box asked.
+        let opens = (e.verdict == Verdict::Blocked).then(|| checkout_of_run(w, &e.run)).flatten();
         div()
             .id(("network-event", i))
+            .when_some(opens, |d, (project, fork)| {
+                let host = e.host.clone();
+                interactive(d)
+                    .hover(|s| s.bg(theme::white(0.04)))
+                    .tooltip(tip("Show why it was blocked and the rule that allows it"))
+                    .on_click(cx.listener(move |this, _, _, cx| this.open_blocked(&project, &host, fork.as_deref(), cx)))
+            })
             .h(px(ROW))
             .flex_none()
             .px(px(16.))
@@ -693,6 +757,7 @@ fn log(shell: &Shell, w: &World, height: f32, cx: &mut Context<Shell>) -> Div {
                     .when(!e.note.is_empty(), |d| d.child(dot_sep()).child(div().min_w_0().clipped(e.note.clone()))),
             )
     });
+    let rows: Vec<_> = rows.collect();
     panel()
         .w(px(400.))
         .flex_none()
@@ -1390,12 +1455,11 @@ pub fn panel_fits(window: &Window) -> bool {
 
 /// Whether the Network page has one of its side panels open, without building it.
 pub fn has_side_panel(shell: &Shell, w: &World) -> bool {
+    // Beside Blocked activity, only the blocked panel its Create rule… opens.
     if shell.activity.open {
-        return false;
+        return shell.blocked.is_some();
     }
-    approval_open(shell, w)
-        || shell.blocked.as_ref().is_some_and(|(project, _)| shell.scope.project.as_ref() == Some(project))
-        || shell.record.is_some()
+    approval_open(shell, w) || shell.blocked.is_some() || shell.record.is_some()
 }
 
 /// Why the panel's settings cannot be changed now, shown on hover, or None while they can.
@@ -1767,9 +1831,6 @@ fn requested_by(w: &World, project: &str, host: &str) -> Option<String> {
 
 pub fn blocked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<Div> {
     let (project, host) = shell.blocked.clone()?;
-    if shell.scope.project.as_ref() != Some(&project) {
-        return None;
-    }
     let info = shell.blocked_info.as_ref().filter(|(p, h, _)| *p == project && *h == host).map(|(_, _, i)| i.clone());
     let fork = shell.blocked_fork.clone();
     // Read from the world this page already holds: asking the shell would lock it again.

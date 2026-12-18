@@ -2030,6 +2030,23 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         shell.close_blocked(cx);
         shell.close_approval(cx);
     });
+    // Create rule… on Blocked activity opens the panel beside the list: the page, its filter and
+    // the sidebar's All projects stay, and closing the panel shows the list again.
+    let kept = window
+        .update(cx, |shell, _, cx| {
+            shell.scope = Default::default();
+            shell.open_activity(true, false, cx);
+            shell.open_blocked("orbit-web", "registry.yarnpkg.com", None, cx);
+            let beside = shell.showing_activity() && shell.scope.project.is_none() && shell.blocked.is_some();
+            shell.close_blocked(cx);
+            (beside, shell.showing_activity())
+        })
+        .ok();
+    check("Create rule… opens the blocked panel beside Blocked activity and keeps it", kept == Some((true, true)));
+    let _ = window.update(cx, |shell, _, cx| {
+        shell.clear_network_panel();
+        cx.notify();
+    });
 
     // Sign in on a Needs-you row and on a signed-out account's card opens the app's own
     // sign-in tab, never a terminal outside the app.

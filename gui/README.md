@@ -471,6 +471,10 @@ may reach.
   agent's are, because any of them may run next.
 - The map draws up to 18 hosts. Hosts that wait for approval and blocked hosts are drawn before
   the others, and **and N more** under the map opens a list of the hosts it left out.
+- Press a blocked host on the map, or a Blocked row in Connections, to open why it was blocked and
+  its rule; press a host marked Needs approval to open the approval. Hover an allowed host to see
+  the rule that allows it. **Create rule…** on Blocked activity opens the same panel beside the
+  list, which keeps its filter and the sidebar's selection.
 
 On the throughput chart, each blocked attempt is a dotted red line at the moment it happened.
 Point at one to see the host, the box that asked and the reason. Attempts a few pixels apart

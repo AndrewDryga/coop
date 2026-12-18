@@ -13656,6 +13656,11 @@ impl Render for Shell {
                     .children(views::network::blocked_panel(self, w, cx).map(|panel| framed("blocked-panel").child(panel)))
                     .children(views::network::record_panel(self, w, cx).map(|panel| framed("record-panel").child(panel)))
             })
+            // Create rule… on Blocked activity opens the blocked panel beside the list.
+            .when(self.showing_activity() && !onboarding, |d| {
+                let framed = side_panel("blocked-panel").when_some(trap_focus(Trap::Panel).filter(|_| self.net_modal.get()), |d, focus| d.track_focus(&focus));
+                d.children(views::network::blocked_panel(self, w, cx).map(|panel| framed.child(panel)))
+            })
             .when(self.page == Page::Boxes && !onboarding, |d| {
                 let framed = |id: &'static str| side_panel(id).when_some(trap_focus(Trap::Panel).filter(|_| self.net_modal.get()), |d, focus| d.track_focus(&focus));
                 d.children(views::network::services_panel(self, cx).map(|panel| framed("services-panel").child(panel)))

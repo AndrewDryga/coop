@@ -594,14 +594,14 @@ fn table_row(i: usize, results: &Results, hosts: bool, cx: &mut Context<Shell>) 
         item.child(
             div()
                 .flex_1()
-                .min_w_0()
+                .min_w(px(180.))
                 .flex()
                 .flex_col()
                 .gap(px(2.))
                 .child(label(e.host.clone()).font_family(MONO).text_size(px(12.5)))
                 .child(caption(reason)),
         )
-        .child(div().w(px(220.)).flex_none().min_w_0().child(tried_by(&h.projects, &agents, h.setup > 0)))
+        .child(div().w(px(220.)).flex_shrink(1.).min_w(px(120.)).child(tried_by(&h.projects, &agents, h.setup > 0)))
         .child(
             div()
                 .w(px(150.))
@@ -625,9 +625,9 @@ fn table_row(i: usize, results: &Results, hosts: bool, cx: &mut Context<Shell>) 
         let projects = if run.setup { Vec::new() } else { vec![run.home.clone()] };
         let agents: Vec<&String> = if run.agent.is_empty() { Vec::new() } else { vec![&run.agent] };
         item.child(when(e.at))
-            .child(div().flex_1().min_w_0().flex().flex_col().gap(px(2.)).child(label(e.host.clone()).font_family(MONO).text_size(px(12.5))).child(caption(port)))
-            .child(div().w(px(220.)).flex_none().min_w_0().child(tried_by(&projects, &agents, run.setup)))
-            .child(div().w(px(240.)).flex_none().min_w_0().child(div().text_color(theme::body()).clipped(row.reason.clone())))
+            .child(div().flex_1().min_w(px(180.)).flex().flex_col().gap(px(2.)).child(label(e.host.clone()).font_family(MONO).text_size(px(12.5))).child(caption(port)))
+            .child(div().w(px(220.)).flex_shrink(1.).min_w(px(120.)).child(tried_by(&projects, &agents, run.setup)))
+            .child(div().w(px(240.)).flex_shrink(1.).min_w(px(120.)).child(div().text_color(theme::body()).clipped(row.reason.clone())))
     }
 }
 
@@ -841,8 +841,8 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
         .flex_none()
         .map(|d| {
             if view.hosts {
-                d.child(div().flex_1().min_w_0().child(head("Destination")))
-                    .child(div().w(px(220.)).flex_none().child(head("Tried by")))
+                d.child(div().flex_1().min_w(px(180.)).child(head("Destination")))
+                    .child(div().w(px(220.)).flex_shrink(1.).min_w(px(120.)).child(head("Tried by")))
                     .child(div().w(px(150.)).flex_none().flex().justify_end().child(head("Attempts")))
                     .child(div().w(px(92.)).flex_none().child(head("Last seen")))
                     .child(div().w(px(14.)).flex_none())
@@ -864,9 +864,9 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                             cx.notify()
                         })),
                 )
-                .child(div().flex_1().min_w_0().child(head("Destination")))
-                .child(div().w(px(220.)).flex_none().child(head("Tried by")))
-                .child(div().w(px(240.)).flex_none().child(head("Reason")))
+                .child(div().flex_1().min_w(px(180.)).child(head("Destination")))
+                .child(div().w(px(220.)).flex_shrink(1.).min_w(px(120.)).child(head("Tried by")))
+                .child(div().w(px(240.)).flex_shrink(1.).min_w(px(120.)).child(head("Reason")))
             }
         });
     let filtered = !a.filters.is_empty() || !a.query(cx).trim().is_empty();
@@ -914,6 +914,8 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
         .px(px(28.))
         .pb(px(20.))
         .gap(px(14.))
+        // Create rule…'s blocked panel sits beside the list, which keeps its place and filter.
+        .when(shell.blocked.is_some(), |d| d.mr(px(PANEL_WIDTH)))
         .child(toolbar)
         .when(error && total > 0, |d| {
             d.child(notice(Tone::Warn, "Could not refresh network history", "This shows what was read before."))

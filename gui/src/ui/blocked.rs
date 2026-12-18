@@ -69,15 +69,28 @@ impl Shell {
         self.inspect_blocked(&target.project, host, target.fork.as_deref(), Some(target.clone()), cx);
     }
 
+    /// Beside Blocked activity the panel opens over the list, which keeps its filter. Elsewhere it
+    /// opens beside the Network map, which changes the sidebar selection only when another
+    /// project was selected: All projects stays as it was.
     fn inspect_blocked(&mut self, project: &str, host: &str, fork: Option<&str>, target: Option<RuleTarget>, cx: &mut Context<Self>) {
-        self.activity.open = false;
+        if self.showing_activity() {
+            if self.record.take().is_some() {
+                live::pin_record(None);
+            }
+            self.approval = None;
+            self.approval_fork = None;
+            self.approve = None;
+        } else if self.scope.project.as_ref().is_some_and(|p| p != project) {
+            self.set_scope(Some(project.to_string()), None, cx);
+        } else {
+            self.clear_network_panel();
+        }
         self.run_menu = None;
         self.blocked_revision += 1;
         let revision = self.blocked_revision;
         self.blocked_saving = false;
         self.blocked_file = false;
         self.page = Page::Network;
-        self.set_scope(Some(project.to_string()), None, cx);
         let key = (project.to_string(), host.to_string());
         self.blocked = Some(key.clone());
         self.blocked_fork = fork.map(String::from);
