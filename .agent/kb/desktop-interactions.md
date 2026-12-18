@@ -42,6 +42,18 @@ finish the ones others wait on, and the self-test reaches a check later under lo
 reads the world it changed holds the simulation still with `hold` (the `Shared::active` flag, which
 the simulation reads under the world's lock before each step) and builds the data it needs itself.
 
+GPUI 0.3 keeps an input kind per window (`Window::dispatch_event`, window.rs near line 6613): a
+`KeyDown` sets it to keyboard, only `MouseMove` and `MouseDown` set it back to mouse, and every
+other event keeps the one before. `Hitbox::is_hovered` returns false while it is keyboard, and both
+`drag_over` styles and `on_drop` listeners ask it. A file from Finder arrives as
+`PlatformInput::FileDrop`, which GPUI turns into a held-button `MouseMove` (`Entered`, `Pending`) or a
+`MouseUp` (`Submit`) only after it chose the input kind from the `FileDrop` itself. So after a key
+press a held file lit nothing and its drop was lost. `pointer_watch` in `ui.rs` sees that held-button
+move in the capture phase while a drag is active and the kind is keyboard, and dispatches the same
+move again as `PlatformInput::MouseMove` with `window.defer`, which ends the keyboard kind before the next system event. A
+`Submit` with no `Entered` or `Pending` before it after a key press would still be lost; macOS sends
+`Entered` first. No agent can make a real Finder drag: the self-test sends the same events.
+
 The shared page header aligns the bottom edges of its text boxes. GPUI's
 macOS line layout uses the magnitude of the font descent, while the raw
 font metric is negative. `header_text` uses the same magnitude to match the
@@ -1179,3 +1191,4 @@ missing service rules.
 - 2026-12-14 — a screenshot drawn again under its name: `forget_redrawn` and the change-time-keyed thumbnails.
 - 2026-12-14 — thumbnails: one queue and worker in list order, asked for by drawn lists; only inside project and fork folders; picker draws like Screens.
 - 2026-12-18 — self-test-only places behind `controls::probe` and `--selftest`; PLACES drops places not drawn in the last frame.
+- 2026-12-18 — a file dragged in after a key press: GPUI's input kind ignores `FileDrop`; `pointer_watch` sends a pointer move.

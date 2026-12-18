@@ -1564,11 +1564,11 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     let drop_at = |cx: &mut gpui::AsyncApp, y: f32| {
         let position = point(px(1190.), px(y));
         let paths = gpui::ExternalPaths(vec![std::env::current_exe().unwrap_or_default()].into());
-        // GPUI counts no file event as pointer input, so after the keys above the panel would not
-        // be under the pointer: the pointer moves there first. Then the file is held over the
-        // panel for a frame, as a hand holds it, and let go.
-        let moved = MouseMoveEvent { position, pressed_button: None, modifiers: Modifiers::default() };
-        send(cx, vec![PlatformInput::MouseMove(moved), PlatformInput::FileDrop(gpui::FileDropEvent::Entered { position, paths })]);
+        // A key is pressed first, as when the person types the message, and the file comes in
+        // with no pointer move between: GPUI counts a file event as no pointer input, so the
+        // window must count it as one. The file is held over the panel for a frame and let go.
+        key(cx, "f19");
+        send(cx, vec![PlatformInput::FileDrop(gpui::FileDropEvent::Entered { position, paths })]);
         send(cx, vec![PlatformInput::FileDrop(gpui::FileDropEvent::Submit { position })]);
     };
     let foot = window.update(cx, |shell, _, _| shell.composer_top.get()).unwrap_or(f32::MAX);

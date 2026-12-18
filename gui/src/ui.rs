@@ -14253,7 +14253,8 @@ pub(crate) fn header_text<T: Styled>(label: T, family: &'static str, size: f32, 
 }
 
 /// Sees every click, scroll and pointer move inside the window, in front or behind, before any
-/// element takes it: each is input that tells the person is here.
+/// element takes it: each is input that tells the person is here. A file dragged in after a key
+/// press is counted as pointer input here too.
 fn pointer_watch(me: gpui::WeakEntity<Shell>) -> impl IntoElement {
     gpui::canvas(
         |_, _, _| {},
@@ -14270,6 +14271,22 @@ fn pointer_watch(me: gpui::WeakEntity<Shell>) -> impl IntoElement {
             let seen = std::rc::Rc::new(seen);
             let s = seen.clone();
             window.on_mouse_event(move |_: &gpui::MouseMoveEvent, phase, _, cx| s(phase, cx));
+            // GPUI hands a file from Finder in as a pointer move with the button held, but keeps
+            // the input kind of the event before it, and after a key press it counts nothing as
+            // under the pointer: the area under the file neither lights nor takes the drop. The
+            // same move sent again as pointer input, once this event is done, ends that.
+            window.on_mouse_event(|event: &gpui::MouseMoveEvent, phase, window, cx| {
+                if phase == gpui::DispatchPhase::Capture
+                    && event.pressed_button == Some(gpui::MouseButton::Left)
+                    && cx.has_active_drag()
+                    && window.last_input_was_keyboard()
+                {
+                    let moved = gpui::MouseMoveEvent { position: event.position, pressed_button: event.pressed_button, modifiers: event.modifiers };
+                    window.defer(cx, move |window, cx| {
+                        window.dispatch_event(gpui::PlatformInput::MouseMove(moved), cx);
+                    });
+                }
+            });
             let s = seen.clone();
             window.on_mouse_event(move |_: &gpui::MouseDownEvent, phase, _, cx| s(phase, cx));
             window.on_mouse_event(move |_: &gpui::ScrollEvent, phase, _, cx| seen(phase, cx));
