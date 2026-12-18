@@ -10402,6 +10402,11 @@ impl Shell {
             || self.op.as_ref().is_some_and(|op| op.state.lock().map(|s| s.exit.is_none()).unwrap_or(false))
     }
 
+    /// The last command ended and the window has said how it went and moved on.
+    pub fn op_settled(&self) -> bool {
+        self.op_settled
+    }
+
     pub fn running_on(&self, kind: OpKind, project: &str) -> bool {
         self.op.as_ref().is_some_and(|op| op.kind == kind && op.covers(project) && op.state.lock().is_ok_and(|s| s.exit.is_none()))
     }

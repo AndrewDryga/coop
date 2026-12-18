@@ -2238,14 +2238,17 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
 
     // Land a fork: run its checks, merge it with the two-press confirm, then
     // sign what another project's loop left unsigned.
+    // Until the command ends and the window has settled it: said how it went, and after a
+    // merge moved on to the branch. A check reads both.
     let wait_op = async |cx: &mut gpui::AsyncApp| {
-        for _ in 0..120 {
-            cx.background_executor().timer(Duration::from_millis(150)).await;
-            if !window.update(cx, |shell, _, _| shell.op_running()).unwrap_or(false) {
+        let until = std::time::Instant::now() + Duration::from_secs(18);
+        while !window.update(cx, |shell, _, _| !shell.op_running() && shell.op_settled()).unwrap_or(false) {
+            if std::time::Instant::now() > until {
+                println!("     not settled after 18 s: the running command");
                 break;
             }
+            cx.background_executor().timer(Duration::from_millis(50)).await;
         }
-        cx.background_executor().timer(Duration::from_millis(400)).await;
         window.update(cx, |shell, _, _| shell.op.as_ref().and_then(|op| op.state.lock().ok().and_then(|s| s.exit))).ok().flatten()
     };
     // The simulation moves on with the clock while the window runs: its loops take queued tasks,
@@ -3585,7 +3588,15 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         shell.timeline_anchor.replace(Some((k, at)));
         (at, y)
     })).ok().flatten();
-    cx.background_executor().timer(Duration::from_millis(400)).await;
+    let drawn_open = |cx: &mut gpui::AsyncApp| {
+        let key = open.as_ref().map(|(p, id)| format!("{p}\t{id}"));
+        window.update(cx, |shell, _, _| {
+            let anchor = shell.timeline_anchor.take();
+            shell.timeline_anchor.replace(anchor.clone());
+            key.is_some() && anchor.map(|a| a.0) == key
+        }).unwrap_or(false)
+    };
+    draw_until(any, cx, "the timeline draws the open task's row", drawn_open).await;
     send(cx, vec![]);
     // Scrolled down to the task, as a person looking at it is.
     let _ = window.update(cx, |shell, _, cx| {
@@ -3605,7 +3616,8 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
             shell.timeline_pan = back;
             cx.notify();
         });
-        cx.background_executor().timer(Duration::from_millis(400)).await;
+        // A pan is not animated: the first frame at the new pan moves the rows.
+        draw_until(any, cx, "the timeline draws the open task's row at the new pan", drawn_open).await;
         send(cx, vec![]);
         row_now = row_at(cx);
         if row_now.map(|a| a.0) != row_was.map(|b| b.0) {
@@ -4583,7 +4595,10 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
                 cx,
             )
         });
-        cx.background_executor().timer(std::time::Duration::from_millis(400)).await;
+        draw_until(any, cx, "the answer field draws the reply", |cx| {
+            window.update(cx, |shell, _, cx| !shell.answer_input.read(cx).text().is_empty()).unwrap_or(false)
+        })
+        .await;
         let held = window.update(cx, |shell, _, cx| shell.answer_input.read(cx).text()).unwrap_or_default();
         check("a reply of several lines becomes the answer without stopping the window", !held.is_empty());
     }
