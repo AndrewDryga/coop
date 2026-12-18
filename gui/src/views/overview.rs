@@ -650,51 +650,59 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
             .hover(|s| s.border_color(theme::white(0.20)))
             .on_click(cx.listener(move |this, _, _, cx| this.go(page, cx)))
     };
-    let tiles = div()
-        .flex()
-        .flex_none()
-        .gap(px(theme::SPACE_16))
-        .child(tile(
-            "tile-running",
-            Page::Boxes,
-            stat_tile(
-                "bot",
-                "Agents running",
-                runs.len().to_string(),
-                running_caption,
-                charts::sparkline(cpu, theme::working()).size_full(),
-            ),
-            cx,
-        ))
-        .child(tile("tile-needs", Page::Needs, stat_tile("inbox", "Needs you", need_rows.to_string(), needs_caption, need_marks), cx))
-        .child(tile(
-            "tile-shipped",
-            Page::Review,
-            stat_tile(
-                "commit",
-                "Shipped today",
-                today.to_string(),
-                format!("{total} in the last {} days", shipped.len()),
-                charts::bars(shipped, theme::white(0.16), theme::success()).size_full(),
-            ),
-            cx,
-        ))
-        .child(tile(
-            "tile-network",
-            Page::Network,
-            stat_tile(
-                "network",
-                "Network",
-                fmt_rate((rx + tx) as f64),
-                // With no box behind the filter nothing was allowed or blocked: the rate above says 0 too.
-                match sources.is_empty() {
-                    true => "0 allowed · 0 blocked".into(),
-                    false => format!("{} allowed · {} blocked", counts.allowed, counts.attempts),
-                },
-                charts::sparkline(rx_tail, theme::cyan()).size_full(),
-            ),
-            cx,
-        ));
+    let running_tile = tile(
+        "tile-running",
+        Page::Boxes,
+        stat_tile(
+            "bot",
+            "Agents running",
+            runs.len().to_string(),
+            running_caption,
+            charts::sparkline(cpu, theme::working()).size_full(),
+        ),
+        cx,
+    );
+    let needs_tile = tile("tile-needs", Page::Needs, stat_tile("inbox", "Needs you", need_rows.to_string(), needs_caption, need_marks), cx);
+    let shipped_tile = tile(
+        "tile-shipped",
+        Page::Review,
+        stat_tile(
+            "commit",
+            "Shipped today",
+            today.to_string(),
+            format!("{total} in the last {} days", shipped.len()),
+            charts::bars(shipped, theme::white(0.16), theme::success()).size_full(),
+        ),
+        cx,
+    );
+    let network_tile = tile(
+        "tile-network",
+        Page::Network,
+        stat_tile(
+            "network",
+            "Network",
+            fmt_rate((rx + tx) as f64),
+            // With no box behind the filter nothing was allowed or blocked: the rate above says 0 too.
+            match sources.is_empty() {
+                true => "0 allowed · 0 blocked".into(),
+                false => format!("{} allowed · {} blocked", counts.allowed, counts.attempts),
+            },
+            charts::sparkline(rx_tail, theme::cyan()).size_full(),
+        ),
+        cx,
+    );
+    // Beside a side panel at the smallest window the page is too narrow for two columns: the
+    // tiles stand two by two and the panels one under another, so no card cuts its text.
+    let side = if shell.start_review_here() && super::network::services_panel_open(shell) { crate::controls::PANEL_WIDTH } else { 0. };
+    let stacked = f32::from(window.viewport_size().width) - RAIL - 2. * theme::SPACE_28 - side < TWO_COLUMNS;
+    let row = || div().flex().flex_none().items_stretch().gap(px(theme::SPACE_16));
+    let pair = |left: Stateful<Div>, right: Stateful<Div>| row().child(left).child(right);
+    let tiles = if stacked {
+        div().flex().flex_col().flex_none().gap(px(theme::SPACE_16)).child(pair(running_tile, needs_tile)).child(pair(shipped_tile, network_tile))
+    } else {
+        row().child(running_tile).child(needs_tile).child(shipped_tile).child(network_tile)
+    };
+    let panels = |left: Div, right: Div| if stacked { div().flex().flex_col().flex_none().gap(px(theme::SPACE_16)) } else { row() }.child(left).child(right);
 
     let needs_panel = panel()
         .flex_1()
@@ -826,7 +834,7 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
         .min_h_0()
         .overflow_y_scroll()
         // Start preview's review stands beside the page.
-        .when(shell.start_review_here() && super::network::services_panel_open(shell), |d| d.mr(px(crate::controls::PANEL_WIDTH)))
+        .mr(px(side))
         .px(px(theme::SPACE_28))
         .pb(px(theme::SPACE_28))
         .flex()
@@ -842,10 +850,13 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
         // What happened while the window was not in use comes first among the panels.
         .children(shell.away.and_then(|since| away_panel(w, scope, since, cx)))
         .children(scope.project.is_none().then(|| super::preview::running_list(shell, w, cx)).flatten())
-        .child(div().flex().flex_none().items_stretch().gap(px(theme::SPACE_16)).child(needs_panel).child(running))
-        .child(div().flex().flex_none().items_stretch().gap(px(theme::SPACE_16)).child(network).child(limits))
+        .child(panels(needs_panel, running))
+        .child(panels(network, limits))
         .scrolled(&shell.scroll("overview"))
 }
+
+/// The narrowest page that still holds two panels side by side with their rows whole.
+const TWO_COLUMNS: f32 = 720.;
 
 /// A panel's link: "All 9", or the page's name when there is nothing to count.
 fn all_of(n: usize, page: &str) -> String {

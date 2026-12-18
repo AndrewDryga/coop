@@ -1109,7 +1109,8 @@ does not name it back is not read, nor is one whose object or ref store links el
   still needed by another running Coop box or an approved consumer's Compose stack.
   A `coop up` launched from your own terminal keeps its usual lifetime.
 - **Overview** with one project chosen offers the same start as **Start preview** in its title row,
-  and Boxes and Overview read one state. While it starts the button is busy; then **Open preview**
+  and Boxes and Overview read one state. With the review beside it at a small window, Overview's
+  tiles stand two by two and its panels one under another. While it starts the button is busy; then **Open preview**
   opens the address the container runtime reports for the dev server's box (its arrow lists every
   address when there are several) and **Stop preview** stops it on a second press within six
   seconds: a preview this window started stops as closing its console tab does, one started

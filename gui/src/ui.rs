@@ -16533,8 +16533,11 @@ pub fn need_row_in(
                 .child(div().text_size(px(theme::TEXT_LG)).font_weight(FontWeight::MEDIUM).text_color(theme::text()).clipped(title))
                 .child(match diffstat(&n.detail) {
                     // A fork's row: its change as colored counts and a five-square bar, then the rest.
+                    // In a narrow row the line ends before the time's cell; the project keeps its name.
                     Some((added, removed, rest)) => div()
                         .flex()
+                        .min_w_0()
+                        .overflow_hidden()
                         .items_center()
                         .gap(px(theme::SPACE_6))
                         .text_size(px(theme::TEXT_BASE))
@@ -16557,7 +16560,18 @@ pub fn need_row_in(
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(theme::danger()),
                         )
-                        .child(diff_squares(added, removed))
+                        // The squares show whole or not at all: short of room they wrap onto a hidden second line,
+                        // past an empty first item, as five cut squares would misstate the change.
+                        .child(
+                            div()
+                                .min_w_0()
+                                .h(px(7.))
+                                .flex()
+                                .flex_wrap()
+                                .overflow_hidden()
+                                .child(div().h(px(7.)))
+                                .child(diff_squares(added, removed)),
+                        )
                         .when(!rest.is_empty(), |d| d.child(dot_sep()).child(div().min_w_0().clipped(rest)))
                         .into_any_element(),
                     // A decision's reason may take two lines: it is what makes the question readable.
@@ -16576,6 +16590,8 @@ pub fn need_row_in(
                     }
                     None => div()
                         .flex()
+                        .min_w_0()
+                        .overflow_hidden()
                         .items_center()
                         .gap(px(theme::SPACE_6))
                         .text_size(px(theme::TEXT_BASE))
