@@ -695,6 +695,11 @@ pub struct Shell {
     pub away: Option<std::time::SystemTime>,
     /// A task the app filed and opens once it is read: its project, its title, and when it was filed.
     pub open_filed: Option<(String, String, std::time::Instant)>,
+    /// What a person typed in New project, for New task once setup lists the project: the project,
+    /// the text, and when setup finished.
+    pub open_idea: Option<(String, String, std::time::Instant)>,
+    /// The New project form, open in the page's place.
+    pub new_project: Option<crate::onboard::NewProject>,
     pub task_group: TaskGroup,
     /// What each project's loops did, stage by stage, for the timeline: read from the stage
     /// records coop keeps, in the background, while the timeline is on screen.
@@ -1623,6 +1628,8 @@ impl Shell {
             open_needs: HashSet::new(),
             away: None,
             open_filed: None,
+            open_idea: None,
+            new_project: None,
             task_group: TaskGroup::State,
             histories: HashMap::new(),
             history_at: -1e9,
@@ -2141,7 +2148,7 @@ impl Shell {
         self.stash_checkout_notes(cx);
         self.dismiss_transient_controls();
         // Going anywhere leaves a project's setup. Opening the folder again resumes it.
-        self.setup = None;
+        (self.setup, self.new_project) = (None, None);
         if page != Page::Review {
             self.just_merged = None;
         }
@@ -2360,7 +2367,7 @@ impl Shell {
     pub fn set_scope(&mut self, project: Option<String>, run: Option<String>, cx: &mut Context<Self>) {
         self.stash_checkout_notes(cx);
         self.dismiss_transient_controls();
-        self.setup = None;
+        (self.setup, self.new_project) = (None, None);
         self.stash_drafts(cx);
         let per_agent = matches!(self.page, Page::Overview | Page::Network | Page::Boxes);
         if self.page == Page::Accounts || (run.is_some() && !per_agent) {
@@ -13054,8 +13061,9 @@ impl Shell {
         // While another project is set up, its row is the selected one: no page and no other
         // project is where the person is.
         let setting_up = self.setup.as_ref().map(|s| (s.dir.as_str(), s.name.as_str()));
+        let elsewhere = setting_up.is_some() || self.new_project.is_some();
         let nav = Page::ALL.into_iter().map(|page| {
-            let on = self.page == page && setting_up.is_none();
+            let on = self.page == page && !elsewhere;
             // A row ends in a number, and in a bar split by kind where the split says something:
             // the queue, and how much the accounts have left. Only work in progress pulses.
             let mut figure = String::new();
@@ -13167,7 +13175,7 @@ impl Shell {
                 .when(!on, |d| d.hover(|s| s.bg(theme::white(0.035))))
         };
         let mut tree: Vec<gpui::AnyElement> = Vec::new();
-        let all = self.scope.is_all() && setting_up.is_none();
+        let all = self.scope.is_all() && !elsewhere;
         tree.push(
             interactive(row(all).id("scope-all"))
                 .h(px(30.))
@@ -13199,7 +13207,7 @@ impl Shell {
             let shown = main.and_then(|m| p.name.strip_prefix(&format!("{}-", w.projects[m].name))).unwrap_or(&p.name).to_string();
             let on = match setting_up {
                 Some((dir, _)) => p.path == dir,
-                None => self.scope.project.as_deref() == Some(p.name.as_str()) && self.scope.run.is_none(),
+                None => !elsewhere && self.scope.project.as_deref() == Some(p.name.as_str()) && self.scope.run.is_none(),
             };
             let running = w.runs_for(&p.name);
             let needs = w.needs_for(&p.name);
@@ -13404,10 +13412,32 @@ impl Shell {
                     .child("Projects")
                     .child(div().flex_1())
                     .child(
-                        small_icon_button("project-add")
-                            .tooltip(tip("Adds a project folder. You can also drop one here."))
-                            .on_click(cx.listener(|this, _, _, cx| this.choose_project(cx)))
-                            .child(icon("plus", 13., theme::muted())),
+                        div().relative().child(
+                            small_icon_button("project-add")
+                                .tooltip(tip("Adds a project: opens a folder, or starts a new one. You can also drop a folder here."))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.run_menu = if this.run_menu == Some("project-add") { None } else { Some("project-add") };
+                                    cx.notify();
+                                }))
+                                .child(icon("plus", 13., theme::muted())),
+                        )
+                        .when(self.run_menu == Some("project-add"), |d| {
+                            d.child(gpui::deferred(
+                                views::tasks::menu_card("menu-project-add", 200., cx)
+                                    .top(relative(1.))
+                                    .right_0()
+                                    .mt(px(theme::SPACE_4))
+                                    .child(menu_row("project-add-open", Some(icon("folder", theme::ICON_SM, theme::muted()).into_any_element()), "Open a folder…".into(), None, false).on_click(
+                                        cx.listener(|this, _, _, cx| {
+                                            this.run_menu = None;
+                                            this.choose_project(cx);
+                                        }),
+                                    ))
+                                    .child(menu_row("project-add-new", Some(icon("plus", theme::ICON_SM, theme::muted()).into_any_element()), "New project…".into(), None, false).on_click(
+                                        cx.listener(|this, _, _, cx| this.new_project_open(cx)),
+                                    )),
+                            ))
+                        }),
                     ),
             )
             .child(
@@ -13684,6 +13714,7 @@ impl Render for Shell {
         self.watch_approval(cx);
         self.watch_services(cx);
         self.open_filed_task(cx);
+        self.open_idea_draft(window, cx);
         self.want_history(cx);
         let t = now();
         self.frame_dt = ((t - self.last_frame) as f32).clamp(0.0, 0.1);
@@ -13730,7 +13761,7 @@ impl Render for Shell {
         // The welcome and a project's setup take the page's place, with no title bar of the
         // usual kind; on a first launch there is no rail either.
         let bare = self.bare(w);
-        let onboarding = (bare || self.setup.is_some()) && !self.diagnostics.open;
+        let onboarding = (bare || self.setup.is_some() || self.new_project.is_some()) && !self.diagnostics.open;
         let full = self.dock_full && (self.console.is_some() || self.agent_open.is_some());
         let show_network = self.page == Page::Network && !onboarding && !self.activity.open;
         if show_network && (!full || self.record.is_some()) {

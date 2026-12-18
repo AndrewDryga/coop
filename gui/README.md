@@ -177,9 +177,19 @@ Without paths, the window follows the projects known to Coop and the folders you
 
 ## First launch and a new project
 
-A Mac where coop knows no project opens on a welcome page with two buttons: **Open a project**
-(cmd-o, or drop a folder on the window) and **Try a demo project**. The demo opens the simulated
+A Mac where coop knows no project opens on a welcome page with three buttons: **Open a project**
+(cmd-o, or drop a folder on the window), **New project** and **Try a demo project**. The demo opens the simulated
 data in the same window, and **Leave the demo** at the bottom of the sidebar returns.
+
+**New project**, also in the menu of the sidebar's **+** beside **Open a folder…**, asks for a
+name, the folder it goes in (only through the system's folder picker) and, optionally, what you
+want to build. The full path shows before anything is made. A name is one folder's name: an empty
+one, or one with `/`, `\`, `:`, `..`, a leading `-` or a line break, leaves **Create** disabled
+with the reason on hover. A folder of that name that holds files is never written into: the page
+offers **Open it instead**; an empty one is used as it is. Create makes the folder and opens its
+setup with the Git repository chosen, so setup creates it with the files. Text in the last box
+opens New task with it, as the task's context, once setup finishes and lists the project, in place
+of the setup task, which is still filed. In the demo nothing is made: Create says what it would do.
 
 Opening a folder Coop has not set up shows the setup page. A folder that is already set up joins
 the project list at once. The first project's setup has the window to itself; while another
@@ -1165,7 +1175,9 @@ open -n target/co-op.app --args --notify-test
 
 `COOP_GUI_SETUP=welcome`, `first`, `stopped`, `building`, `connect`, `review`, `prepare`, `ready` or `add`
 shows that stage of a first launch for `--demo --shot`, from a plan saved from a real project in
-`fixtures/setup-plan.json`. `apple-update` (Apple Container too old), `check-failed` (coop could
+`fixtures/setup-plan.json`. `new-project`, `new-project-ready`, `new-project-exists` and
+`new-project-failed` show the New project form empty, filled in, on a folder that holds files, and
+after the folder could not be made; nothing on the Mac is looked at. `apple-update` (Apple Container too old), `check-failed` (coop could
 not check the Mac) and `tools-other` (missing tools the page does not add by itself, with their
 buttons) show those problem lines. `--setup-test <folder>` sets a real folder up the way the page does
 and checks coop then has nothing left to write. Give it a scratch folder and throwaway

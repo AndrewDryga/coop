@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use gpui::{point, px, ClipboardItem, Context, Window};
+use gpui::{point, px, AppContext, ClipboardItem, Context, Window};
 
 use crate::live;
 use crate::model::{self, World};
@@ -33,6 +33,8 @@ pub struct Setup {
     pub unfolded: std::collections::BTreeSet<setup::Purpose>,
     /// When the setup prompt was copied: its link says Copied for a moment.
     pub prompt_copied: Option<std::time::Instant>,
+    /// What the person wants to build, typed in New project: New task opens with it after setup.
+    pub idea: Option<String>,
     pub applying: bool,
     /// Why the last attempt to write the files did not finish.
     /// What went wrong with the last write: a title and a sentence.
@@ -336,6 +338,7 @@ impl Setup {
             open_file: None,
             unfolded: Default::default(),
             prompt_copied: None,
+            idea: None,
             applying: false,
             apply_error: None,
             check_error: None,
@@ -940,6 +943,27 @@ impl Shell {
         match stage {
             "welcome" => {
                 self.setup = None;
+                cx.notify();
+                return;
+            }
+            // The New project form: empty, filled in, on a folder that holds files, or after the
+            // folder could not be made. Nothing on this Mac is looked at or made.
+            "new-project" | "new-project-ready" | "new-project-exists" | "new-project-failed" => {
+                self.setup = None;
+                self.new_project_open(cx);
+                if stage != "new-project"
+                    && let Some(form) = self.new_project.as_mut()
+                {
+                    form.parent = Some("/Users/you/Projects".into());
+                    form.staged = Some(if stage == "new-project-exists" { Found::Holds } else { Found::Free });
+                    if stage == "new-project-failed" {
+                        let denied = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+                        form.error = Some(not_made("/Users/you/Projects/recipe-box", &denied));
+                    }
+                    let (name, idea) = (form.name.clone(), form.idea.clone());
+                    name.update(cx, |i, cx| i.set_text("recipe-box", cx));
+                    idea.update(cx, |i, cx| i.set_text("A small web app where my family saves recipes and plans the week's meals.", cx));
+                }
                 cx.notify();
                 return;
             }
@@ -2067,10 +2091,20 @@ impl Shell {
         self.live.poke.store(true, Ordering::Relaxed);
         self.set_scope(Some(s.name.clone()), None, cx);
         self.go(Page::Tasks, cx);
+        // What the person typed in New project becomes the first task's draft, in place of the
+        // setup task's panel. The setup task is still filed, and stays on the board.
+        let idea = s.idea.clone().filter(|idea| !idea.trim().is_empty());
+        if let Some(idea) = &idea
+            && self.mode != Mode::Demo
+        {
+            self.open_idea = Some((s.name.clone(), idea.clone(), std::time::Instant::now()));
+        }
         // Only a first setup gets a verification task. The user chooses when to run it.
         if s.files_task() {
             if self.mode == Mode::Demo {
                 self.say("Simulated: filed the setup task", cx);
+            } else if idea.is_some() {
+                self.run_quiet(s.dir.clone(), model::setup_task(), "Filed the setup task. It is in Todo.".into(), cx);
             } else {
                 // It opens once the queue holds it, with Run as its main action.
                 let (name, title) = (s.name.clone(), model::setup_task()[3].clone());
@@ -2174,6 +2208,228 @@ pub fn tilde(path: &std::path::Path) -> String {
 
 pub fn folder_name(path: &str) -> String {
     std::path::Path::new(path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.to_string())
+}
+
+/// The New project form: a folder to make inside one the person chose in the system's folder
+/// picker, and what they want to build there.
+pub struct NewProject {
+    pub name: gpui::Entity<crate::input::TextInput>,
+    pub idea: gpui::Entity<crate::input::TextInput>,
+    /// The folder the project goes in, as the folder picker gave it. Nothing is made before one
+    /// is chosen.
+    pub parent: Option<String>,
+    /// Why the last Create did not make the folder.
+    pub error: Option<String>,
+    /// What the screenshot stages show for the folder, in place of looking on this Mac.
+    pub staged: Option<Found>,
+    _watch: Vec<gpui::Subscription>,
+}
+
+/// What is at the path a new project's folder would take.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Found {
+    /// Nothing: the folder is made.
+    Free,
+    /// An empty folder: it is used as it is.
+    Empty,
+    /// A folder with files in it: never written into, offered to open instead.
+    Holds,
+    /// A file, a link or something else that is not a plain folder.
+    Other,
+}
+
+impl Found {
+    /// What is at `path` now. A link is never followed: it counts as something else.
+    pub fn at(path: &std::path::Path) -> Found {
+        match std::fs::symlink_metadata(path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Found::Free,
+            Ok(m) if m.is_dir() => match std::fs::read_dir(path).map(|mut d| d.next().is_none()) {
+                Ok(true) => Found::Empty,
+                _ => Found::Holds,
+            },
+            _ => Found::Other,
+        }
+    }
+
+    /// Why Create cannot use the path, or `None` when it can.
+    pub fn refusal(self) -> Option<&'static str> {
+        match self {
+            Found::Free | Found::Empty => None,
+            Found::Holds => Some("A folder with this name is there and holds files. Open it instead, or choose another name."),
+            Found::Other => Some("Something that is not a folder has this name there. Choose another name."),
+        }
+    }
+}
+
+/// The folder a new project takes: `name` inside `parent`. A name is one folder's name, never a
+/// path, and never read as an option by a program it is given to. Err says why it cannot be used.
+pub fn new_folder(parent: Option<&str>, name: &str) -> Result<std::path::PathBuf, &'static str> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("Type the project's name.");
+    }
+    if name.contains(['/', '\\', ':']) {
+        return Err("A name cannot hold / or \\ or :. It is one folder's name.");
+    }
+    if name == "." || name.contains("..") {
+        return Err("A name cannot be . or hold two dots in a row.");
+    }
+    if name.starts_with('-') {
+        return Err("A name cannot start with -.");
+    }
+    if name.chars().any(char::is_control) {
+        return Err("A name cannot hold a line break or a tab.");
+    }
+    if name.len() > 255 {
+        return Err("The name is longer than a folder name can be.");
+    }
+    let Some(parent) = parent.filter(|p| !p.is_empty()) else { return Err("Choose where the project goes.") };
+    Ok(std::path::Path::new(parent).join(name))
+}
+
+/// Why a new project's folder was not made, in plain words, with the path it was made at.
+pub fn not_made(path: &str, err: &std::io::Error) -> String {
+    use std::io::ErrorKind;
+    let why = match err.kind() {
+        ErrorKind::PermissionDenied => "This Mac does not let Coop write in the folder you chose.".to_string(),
+        ErrorKind::AlreadyExists => "Something with this name appeared there meanwhile. Choose another name.".to_string(),
+        ErrorKind::NotFound => "The folder you chose is not there any more. Choose it again.".to_string(),
+        ErrorKind::ReadOnlyFilesystem => "The disk of the folder you chose is read-only.".to_string(),
+        ErrorKind::StorageFull => "The disk is full.".to_string(),
+        _ => format!("The system said: {err}."),
+    };
+    format!("{why} {path}")
+}
+
+impl NewProject {
+    /// The form's folder and what is there, or why Create cannot run.
+    pub fn target(&self, cx: &gpui::App) -> Result<(std::path::PathBuf, Found), &'static str> {
+        let path = new_folder(self.parent.as_deref(), &self.name.read(cx).text())?;
+        let found = self.staged.unwrap_or_else(|| Found::at(&path));
+        Ok((path, found))
+    }
+}
+
+impl Shell {
+    /// Opens the New project form, from the welcome page or the sidebar's add menu.
+    pub fn new_project_open(&mut self, cx: &mut Context<Self>) {
+        self.run_menu = None;
+        if let Some(open) = &self.setup {
+            return self.say(format!("Finish setting up {} first.", open.name), cx);
+        }
+        let name = cx.new(|cx| crate::input::TextInput::new("Name, such as my-app", cx).bare());
+        let idea = cx.new(|cx| crate::input::TextInput::new("Optional. It becomes the project's first task.", cx).area().tall().bare());
+        let watch = vec![cx.observe(&name, |_, _, cx| cx.notify()), cx.observe(&idea, |_, _, cx| cx.notify())];
+        self.new_project = Some(NewProject { name, idea, parent: None, error: None, staged: None, _watch: watch });
+        cx.notify();
+    }
+
+    pub fn new_project_close(&mut self, cx: &mut Context<Self>) {
+        if self.new_project.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// Asks the system's folder picker where the project goes. Only a folder chosen there is used.
+    pub fn new_project_choose(&mut self, cx: &mut Context<Self>) {
+        let asked = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Choose".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = asked.await {
+                let _ = this.update(cx, |this, cx| {
+                    let Some(form) = this.new_project.as_mut() else { return };
+                    if let Some(dir) = paths.into_iter().next().filter(|p| p.is_dir()) {
+                        (form.parent, form.error) = (Some(dir.to_string_lossy().into_owned()), None);
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// Makes the project's folder, then opens its setup with the repository to create. An empty
+    /// folder of that name is used; one that holds files is never written into.
+    pub fn new_project_create(&mut self, cx: &mut Context<Self>) {
+        let Some(form) = self.new_project.as_ref() else { return };
+        let Ok((path, found)) = form.target(cx) else { return };
+        if found.refusal().is_some() {
+            return;
+        }
+        let shown = path.to_string_lossy().into_owned();
+        if self.mode == Mode::Demo {
+            return self.say(format!("Simulated: on this Mac Coop creates {shown}, makes it a Git repository and opens its setup."), cx);
+        }
+        let idea = form.idea.read(cx).text().trim().to_string();
+        if found == Found::Free
+            && let Err(err) = std::fs::create_dir(&path)
+        {
+            if let Some(form) = self.new_project.as_mut() {
+                form.error = Some(not_made(&shown, &err));
+            }
+            return cx.notify();
+        }
+        self.new_project = None;
+        self.open_new_folder(shown, (!idea.is_empty()).then_some(idea), cx);
+    }
+
+    /// The folder the form names holds files: it is opened as a project folder is, untouched.
+    pub fn new_project_open_existing(&mut self, cx: &mut Context<Self>) {
+        let Some(Ok((path, Found::Holds))) = self.new_project.as_ref().map(|f| f.target(cx)) else { return };
+        if self.mode == Mode::Demo {
+            return self.say(format!("Simulated: on this Mac Coop opens {}.", path.display()), cx);
+        }
+        self.new_project = None;
+        self.open_folders(vec![path.to_string_lossy().into_owned()], cx);
+    }
+
+    /// Opens the setup of a folder New project made: its repository is created with the files,
+    /// with no second question, and the idea waits for the end of setup.
+    fn open_new_folder(&mut self, dir: String, idea: Option<String>, cx: &mut Context<Self>) {
+        let choices = Choices { git_init: true, ..Choices::default() };
+        self.opening = Some(folder_name(&dir));
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let (asked, chosen) = (dir.clone(), choices.clone());
+            let plan = cx.background_executor().spawn(async move { setup::plan(&asked, &chosen) }).await;
+            let _ = this.update(cx, |this, cx| {
+                this.opening = None;
+                match plan {
+                    Ok(plan) => {
+                        this.open_setup(plan, choices, cx);
+                        if let Some(s) = this.setup.as_mut().filter(|s| s.dir == dir) {
+                            s.idea = idea;
+                        }
+                    }
+                    Err(why) => this.warn(format!("{}: {why}", folder_name(&dir)), cx),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// After a New project's setup, New task opens with what the person typed, once the project
+    /// is listed. A project not listed in a minute is not waited for.
+    pub fn open_idea_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((project, idea, at)) = self.open_idea.clone() else { return };
+        if at.elapsed() > Duration::from_secs(60) || self.creating {
+            self.open_idea = None;
+            return;
+        }
+        let listed = self.shared().world.lock().unwrap_or_else(|e| e.into_inner()).project(&project).is_some();
+        if !listed {
+            return;
+        }
+        self.open_idea = None;
+        self.start_task(window, cx);
+        self.choose_destination(&project, None, None, cx);
+        self.create_inputs[1].update(cx, |i, cx| i.set_text(&idea, cx));
+    }
 }
 
 /// Where an opened folder goes.
@@ -2523,6 +2779,43 @@ mod tests {
 
     fn stage(s: &Setup) -> Option<FixStage> {
         s.fix.as_ref().map(|f| f.stage)
+    }
+
+    #[test]
+    fn a_new_project_name_is_one_folder_inside_the_chosen_one() {
+        let at = |name: &str| new_folder(Some("/Users/me/Projects"), name);
+        assert_eq!(at(" recipe-box ").unwrap(), std::path::Path::new("/Users/me/Projects/recipe-box"));
+        assert_eq!(at("My App").unwrap(), std::path::Path::new("/Users/me/Projects/My App"));
+        for bad in ["", "  ", "a/b", "/etc", "..", "a..b", ".", "-rf", "--help", "a\\b", "a:b", "line\nbreak", "tab\there"] {
+            assert!(at(bad).is_err(), "{bad:?} is refused");
+        }
+        assert_eq!(at(&"x".repeat(256)), Err("The name is longer than a folder name can be."));
+        assert_eq!(new_folder(None, "recipe-box"), Err("Choose where the project goes."), "never a place the person did not choose");
+        assert_eq!(new_folder(Some(""), "recipe-box"), Err("Choose where the project goes."));
+    }
+
+    #[test]
+    fn a_new_project_folder_is_made_only_where_nothing_with_files_is() {
+        let scratch = std::path::Path::new("/tmp").join(format!("coop-gui-new-project-{}", std::process::id()));
+        std::fs::create_dir_all(&scratch).unwrap();
+        let free = scratch.join("free");
+        assert_eq!(Found::at(&free), Found::Free);
+        std::fs::create_dir(scratch.join("empty")).unwrap();
+        assert_eq!(Found::at(&scratch.join("empty")), Found::Empty);
+        std::fs::create_dir(scratch.join("full")).unwrap();
+        std::fs::write(scratch.join("full/readme"), "x").unwrap();
+        assert_eq!(Found::at(&scratch.join("full")), Found::Holds);
+        std::fs::write(scratch.join("file"), "x").unwrap();
+        assert_eq!(Found::at(&scratch.join("file")), Found::Other);
+        std::os::unix::fs::symlink(scratch.join("empty"), scratch.join("link")).unwrap();
+        assert_eq!(Found::at(&scratch.join("link")), Found::Other, "a link is never followed");
+        assert!(Found::Free.refusal().is_none() && Found::Empty.refusal().is_none());
+        assert!(Found::Holds.refusal().is_some() && Found::Other.refusal().is_some());
+        let made = std::fs::create_dir(scratch.join("full")).unwrap_err();
+        assert!(not_made("/p/full", &made).starts_with("Something with this name appeared there"));
+        let denied = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+        assert_eq!(not_made("/p/x", &denied), "This Mac does not let Coop write in the folder you chose. /p/x");
+        std::fs::remove_dir_all(&scratch).unwrap();
     }
 
     #[test]

@@ -9,9 +9,10 @@ use crate::theme::{self, DISPLAY, MONO, alpha};
 use crate::ui::*;
 
 pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
-    match &shell.setup {
-        Some(s) => page(shell, s, w, cx),
-        None => welcome(shell, w, cx),
+    match (&shell.setup, &shell.new_project) {
+        (Some(s), _) => page(shell, s, w, cx),
+        (None, Some(form)) => new_project(shell, form, cx),
+        (None, None) => welcome(shell, w, cx),
     }
 }
 
@@ -52,7 +53,7 @@ fn welcome(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                 .text_size(px(14.))
                 .line_height(px(21.))
                 .text_color(theme::body())
-                .child("Open a project folder to begin. You see every file Coop adds before it is written."),
+                .child("Open a project folder, or start a new one. You see every file Coop adds before it is written."),
         )
         .child(
             div()
@@ -65,6 +66,11 @@ fn welcome(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                         .gap(px(10.))
                         .child(div().text_size(px(12.)).font_weight(FontWeight::MEDIUM).text_color(alpha(theme::on_accent(), 0.7)).child("⌘O"))
                         .on_click(cx.listener(|this, _, _, cx| this.choose_project(cx))),
+                )
+                .child(
+                    HERO.button("welcome-new", "New project", false)
+                        .tooltip(tip("Makes a new folder for a project, in a place you choose, and sets it up."))
+                        .on_click(cx.listener(|this, _, _, cx| this.new_project_open(cx))),
                 )
                 .child(
                     HERO.button("welcome-demo", "Try a demo project", false)
@@ -1664,6 +1670,163 @@ fn page(shell: &Shell, s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
             .justify_center()
             .child(footer(s, w, cx).w_full().max_w(px(PAGE_WIDTH))),
     )
+}
+
+/// The New project form: a name, the folder it goes in, chosen in the system's folder picker,
+/// and what the person wants to build. The full path shows before anything is made.
+fn new_project(shell: &Shell, form: &crate::onboard::NewProject, cx: &mut Context<Shell>) -> Div {
+    use crate::onboard::Found;
+    let target = form.target(cx);
+    let label = |text: &'static str| {
+        div().w(px(200.)).flex_none().pt(px(theme::SPACE_4)).text_size(px(theme::TEXT_BASE)).font_weight(FontWeight::MEDIUM).text_color(theme::body()).child(text)
+    };
+    let row = |name: &'static str, field: AnyElement| div().flex().items_start().gap(px(theme::SPACE_12)).child(label(name)).child(div().flex_1().min_w_0().child(field));
+    let place = div()
+        .flex()
+        .items_center()
+        .gap(px(theme::SPACE_8))
+        .child(match &form.parent {
+            Some(parent) => div().flex_1().min_w_0().font_family(MONO).text_size(px(theme::TEXT_SM)).text_color(theme::text()).clipped(parent.clone()),
+            None => div().flex_1().min_w_0().text_size(px(theme::TEXT_BASE)).text_color(theme::muted()).child("Not chosen yet"),
+        })
+        .child(
+            button("new-project-choose", "Choose…", false)
+                .tooltip(tip("Opens the folder picker. The project's folder is made inside the folder you choose."))
+                .on_click(cx.listener(|this, _, _, cx| this.new_project_choose(cx))),
+        );
+    let idea = div()
+        .min_h(px(84.))
+        .px(px(theme::SPACE_8))
+        .py(px(theme::SPACE_6))
+        .rounded(px(theme::RADIUS_8))
+        .bg(theme::white(0.04))
+        .border_1()
+        .border_color(crate::input::frame(&form.idea, theme::white(0.08)))
+        .child(form.idea.clone());
+    // The whole path, before anything is made, and what is there now.
+    let creates = match &target {
+        Ok((path, found)) if found.refusal().is_none() => {
+            let says = if *found == Found::Empty { "Uses the empty folder" } else { "Creates" };
+            Some(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(theme::SPACE_6))
+                    .text_size(px(theme::TEXT_BASE))
+                    .text_color(theme::body())
+                    .child(div().flex_none().child(says))
+                    .child(div().min_w_0().font_family(MONO).text_size(px(theme::TEXT_SM)).text_color(theme::text()).clipped(path.to_string_lossy().into_owned())),
+            )
+        }
+        _ => None,
+    };
+    let found = target.as_ref().ok().map(|(_, found)| *found);
+    let exists = (found == Some(Found::Holds)).then(|| {
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(theme::SPACE_8))
+            .child(notice(Tone::Warn, "This folder is there already", "It holds files, so Coop does not write into it. Open it as a project, or choose another name."))
+            .child(
+                div().flex().child(
+                    button("new-project-open-existing", "Open it instead", false)
+                        .on_click(cx.listener(|this, _, _, cx| this.new_project_open_existing(cx))),
+                ),
+            )
+    });
+    let other = (found == Some(Found::Other)).then(|| notice(Tone::Warn, "Something else has this name", "It is not a folder. Choose another name."));
+    let failed = form.error.clone().map(|why| notice(Tone::Fail, "Coop could not create the folder", why));
+    let why = match (&target, found.and_then(Found::refusal)) {
+        (Err(why), _) => Some(*why),
+        (Ok(_), Some(why)) => Some(why),
+        _ => None,
+    };
+    let create = match why {
+        Some(why) => HERO.idle("new-project-create", "Create", why).into_any_element(),
+        None => HERO
+            .button("new-project-create", "Create", true)
+            .tooltip(tip("Makes the folder, then opens its setup. Coop makes it a Git repository with the setup files."))
+            .on_click(cx.listener(|this, _, _, cx| this.new_project_create(cx)))
+            .into_any_element(),
+    };
+    let body = div()
+        .w_full()
+        .max_w(px(720.))
+        .flex()
+        .flex_col()
+        .gap(px(16.))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .child(icon_button("new-project-back", "left", "Back. Nothing is made.").on_click(cx.listener(|this, _, _, cx| this.new_project_close(cx))))
+                .child(
+                    div()
+                        .font_family(DISPLAY)
+                        .text_size(px(theme::TEXT_TITLE))
+                        .line_height(px(28.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme::text())
+                        .child("New project"),
+                ),
+        )
+        .child(
+            panel()
+                .px(px(theme::SPACE_20))
+                .py(px(theme::SPACE_16))
+                .flex()
+                .flex_col()
+                .gap(px(theme::SPACE_16))
+                .child(row("Name", crate::controls::text_field(&form.name).into_any_element()))
+                .child(row("Where", place.into_any_element()))
+                .child(row("What do you want to build?", idea.into_any_element()))
+                .children(creates),
+        )
+        .children(exists)
+        .children(other)
+        .children(failed);
+    div()
+        .flex_1()
+        .min_h_0()
+        .flex()
+        .flex_col()
+        .child(
+            div()
+                .id("new-project-page")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .pt(px(56.))
+                .pb(px(20.))
+                .px(px(28.))
+                .flex()
+                .flex_col()
+                .items_center()
+                .child(body)
+                .scrolled(&shell.scroll("new-project-page")),
+        )
+        .child(
+            div()
+                .flex_none()
+                .px(px(28.))
+                .py(px(14.))
+                .border_t_1()
+                .border_color(theme::rule())
+                .flex()
+                .justify_center()
+                .child(
+                    div()
+                        .w_full()
+                        .max_w(px(720.))
+                        .flex()
+                        .items_center()
+                        .justify_end()
+                        .gap(px(10.))
+                        .child(HERO.button("new-project-cancel", "Cancel", false).on_click(cx.listener(|this, _, _, cx| this.new_project_close(cx))))
+                        .child(create),
+                ),
+        )
 }
 
 #[cfg(test)]

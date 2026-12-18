@@ -5058,6 +5058,37 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         "the folder being set up is the selected sidebar row, no page is, and the row goes with the setup",
         row.as_deref() == Some("acme-api") && page_lit == Some(false) && gone && page_back == Some(true),
     );
+    // New project: Create waits for a name and a place the person chose, refuses a path for a
+    // name, offers to open a folder that holds files, makes nothing in the demo, and leaving the
+    // page closes the form.
+    stage(cx, "new-project");
+    send(cx, vec![]);
+    snap(cx, "new-project");
+    let empty = window.update(cx, |s, _, cx| s.new_project.as_ref().map(|f| f.target(cx).err())).ok().flatten().flatten();
+    let pathlike = window
+        .update(cx, |s, _, cx| {
+            let form = s.new_project.as_ref()?;
+            form.name.clone().update(cx, |i, cx| i.set_text("../elsewhere", cx));
+            form.target(cx).err()
+        })
+        .ok()
+        .flatten();
+    stage(cx, "new-project-exists");
+    let exists = window.update(cx, |s, _, cx| s.new_project.as_ref().and_then(|f| f.target(cx).ok()).map(|(_, found)| found)).ok().flatten();
+    stage(cx, "new-project-ready");
+    let _ = window.update(cx, |s, _, cx| s.new_project_create(cx));
+    let kept = window.update(cx, |s, _, _| s.new_project.is_some() && s.setup.is_none()).unwrap_or(false);
+    let _ = window.update(cx, |s, _, cx| s.go(Page::Overview, cx));
+    let left = window.update(cx, |s, _, _| s.new_project.is_none()).unwrap_or(false);
+    check(
+        "New project needs a name and a chosen place, refuses a path, offers an existing folder, makes nothing in the demo",
+        empty == Some("Type the project's name.")
+            && pathlike.is_some()
+            && exists == Some(onboard::Found::Holds)
+            && !std::path::Path::new("/Users/you/Projects/recipe-box").exists()
+            && kept
+            && left,
+    );
     // A stopped runtime is one line with a way to start it, beside whatever else was not read.
     let _ = window.update(cx, |s, _, cx| {
         {
