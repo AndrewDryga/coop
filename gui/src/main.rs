@@ -1903,6 +1903,14 @@ fn main() {
                                 doc["needs_terminal"] = "The path \"/work/caf\\xe9\" is not valid UTF-8, so JSON cannot carry it exactly.".into();
                                 shell.approve = Some(approve::Session::simulated(project, Some(doc)));
                             }
+                            // "stuck=<title part>": that task is held by a session that has ended.
+                            ("stuck", title) => shell.shared().update(|w| {
+                                if let Some(t) = w.projects.iter_mut().flat_map(|p| p.tasks.iter_mut()).find(|t| t.title.contains(title)) {
+                                    t.worker = None;
+                                    let since = Some(std::time::SystemTime::now() - std::time::Duration::from_secs(40 * 60));
+                                    t.more.standing = Some(model::Standing { section: "stopped".into(), reason: "claim_ended".into(), since, ..Default::default() });
+                                }
+                            }),
                             ("new", _) => shell.start_task(window, cx),
                             // "opening=<title>": the panel of a task just made, before it is listed.
                             ("opening", title) => {

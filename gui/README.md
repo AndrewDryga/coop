@@ -1134,7 +1134,8 @@ finishes that fork's merge and opens the branch with the note that offers the pu
 In `COOP_GUI_TASKS`, `queue=|<text>|<text>` sends each text in the open task while its agent
 works (after `thread=working`; an empty one sends what is typed), `queue-stop` presses Stop and
 `queue-edit=<n>` opens a queued message for editing. `thread=failed` (a sign-in) and `thread=crashed`
-show a stopped agent. `said-files=<folder>` puts messages that
+show a stopped agent. `stuck=<title part>` gives that task a claim whose session has ended, with its
+**Free this task** button. `said-files=<folder>` puts messages that
 name files in that folder in the project conversation, with one file missing; `hover=` and
 `click=` then rest on or press a tag.
 The pointer and key steps in `COOP_GUI_TASKS` run in their order, in window points:

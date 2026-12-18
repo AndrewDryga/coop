@@ -12154,7 +12154,7 @@ impl Shell {
             return self.say("Simulated: released the task to Todo.", cx);
         }
         let Some(dir) = self.project_path(project) else { return };
-        self.run_quiet(dir, task_command("release", id), "Released. It is in Todo now.".into(), cx);
+        self.run_quiet(dir, task_command("release", id), "Freed. It is in Todo now.".into(), cx);
     }
 
     /// Starts an agent on one task, in the background. Here, the project's loop works that task

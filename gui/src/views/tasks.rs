@@ -4360,31 +4360,16 @@ fn detail_extras(shell: &Shell, w: &World, p: &Project, t: &Task, cx: &mut Conte
         .flex_col()
         .gap(px(10.))
         .when_some(stuck, |d, why| {
-            d.child(
-                div()
-                    .p(px(10.))
-                    .flex()
-                    .gap(px(9.))
-                    .rounded(px(8.))
-                    .bg(alpha(theme::amber(), 0.08))
-                    .border_1()
-                    .border_color(alpha(theme::amber(), 0.35))
-                    .child(div().mt(px(1.)).child(icon("alert", 14., theme::amber())))
-                    .child(div().flex_1().min_w_0().text_size(px(12.5)).line_height(relative(1.5)).text_color(theme::body()).child(
-                        match t.more.standing.as_ref().map(|s| s.failure.as_str()).filter(|f| !f.is_empty()) {
-                            Some(failure) => format!("{why}. {failure}"),
-                            None => format!("{why}."),
-                        },
-                    ))
-                    .when(t.more.standing.as_ref().is_some_and(|s| s.dead_claim()), |d| {
-                        let (name, id) = (p.name.clone(), t.id.clone());
-                        d.child(
-                            button("release-claim", "Release", false)
-                                .flex_none()
-                                .on_click(cx.listener(move |this, _, _, cx| this.release(&name, &id, cx))),
-                        )
-                    }),
-            )
+            let failure = t.more.standing.as_ref().map(|s| s.failure.clone()).unwrap_or_default();
+            d.child(notice(Tone::Warn, why, failure).items_center().when(t.more.standing.as_ref().is_some_and(|s| s.dead_claim()), |d| {
+                let (name, id) = (p.name.clone(), t.id.clone());
+                d.child(
+                    button("release-claim", "Free this task", false)
+                        .flex_none()
+                        .tooltip(tip("The agent that held it stopped. Frees it so another agent can take it."))
+                        .on_click(cx.listener(move |this, _, _, cx| this.release(&name, &id, cx))),
+                )
+            }))
         })
         .children(t.more.needs_host.as_ref().map(|_| host_steps(shell, p, t, cx)))
         .when_some(run, |d, r| {
@@ -6470,27 +6455,7 @@ fn talk_rows(
 }
 
 fn startup_link(id: &'static str, key: usize, label: &'static str) -> gpui::Stateful<Div> {
-    action((id, key))
-        .relative()
-        .flex_none()
-        .text_size(px(12.))
-        .line_height(px(17.))
-        .text_color(theme::body())
-        .hover(|s| s.text_color(theme::text()))
-        .child(label)
-        .child(
-            gpui::canvas(
-                |_, _, _| (),
-                |bounds, _, window, _| {
-                    for x in (0..f32::from(bounds.size.width) as usize).step_by(3) {
-                        let point = gpui::point(bounds.left() + px(x as f32), bounds.bottom() - px(1.));
-                        window.paint_quad(gpui::fill(gpui::Bounds { origin: point, size: gpui::size(px(1.), px(1.)) }, theme::muted()));
-                    }
-                },
-            )
-            .absolute()
-            .inset_0(),
-        )
+    ButtonSize::SMALL.button((id, key), label, false).flex_none()
 }
 
 pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread>, blocked: bool, cx: &mut Context<Shell>) -> Div {
@@ -6502,13 +6467,9 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
     let busy = thread.busy();
     let as_answer = |ix: usize, text: &str, cx: &mut Context<Shell>| {
         let text = text.to_string();
-        action(("use-answer", ix))
+        ButtonSize::SMALL.button(("use-answer", ix), "Use as answer", false)
             .mt(px(6.))
-            .text_size(px(12.))
-            .text_color(theme::muted())
-            .hover(|s| s.text_color(theme::amber()))
             .on_click(cx.listener(move |this, _, window, cx| this.use_as_answer(&text, window, cx)))
-            .child("Use as answer")
     };
     let key = thread.key();
     let talk = talk_rows(shell, thread, rev, &items, busy);
@@ -6809,17 +6770,11 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
                 }
                 card.into_any_element()
             }
-            Item::Note(text) => div()
-                .flex()
-                .items_start()
-                .gap(px(7.))
-                .px(px(10.))
-                .py(px(7.))
-                .rounded(px(8.))
-                .bg(alpha(theme::amber(), 0.07))
-                .child(div().pt(px(2.)).child(icon("alert", 13., theme::amber())))
-                .child(div().min_w_0().text_size(px(12.5)).line_height(px(18.)).text_color(theme::body()).child(text.clone()))
-                .into_any_element(),
+            Item::Note(text) => {
+                // coop's note names what changed after a colon: the files go under the title.
+                let (title, detail) = text.split_once(": ").unwrap_or((text.as_str(), ""));
+                notice(Tone::Warn, title.to_string(), detail.to_string()).into_any_element()
+            }
         };
         // Each row notes its height as drawn, for the frames that leave it out.
         let heights = shell.talk_heights.clone();
