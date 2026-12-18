@@ -5037,6 +5037,10 @@ fn run_bar(shell: &Shell, w: &World, p: &Project, t: &Task, cx: &mut Context<She
         let (name_b, id_b) = (p.name.clone(), t.id.clone());
         let (name_c, id_c, title_c) = (p.name.clone(), t.id.clone(), t.title.clone());
         let (blocked, done) = (t.state == TaskState::Blocked, t.state == TaskState::Done);
+        // A done task's newest commit, which the undo card on Review starts from.
+        let undo = done.then(|| w.shipped.iter().filter(|c| c.project == p.name && c.task == t.id).max_by_key(|c| c.at)).flatten();
+        let undo = undo.map(|c| (p.name.clone(), c.sha.clone()));
+        let has_undo = undo.is_some();
         return Some(
             div()
                 .relative()
@@ -5071,7 +5075,15 @@ fn run_bar(shell: &Shell, w: &World, p: &Project, t: &Task, cx: &mut Context<She
                                         },
                                     )))
                                 })
-                                .when(!done, |d| d.child(div().my(px(4.)).h(px(1.)).flex_none().bg(theme::rule())))
+                                .when_some(undo, |d, (project, sha)| {
+                                    d.child(menu_row("more-undo", None, "Undo this change…".into(), None, false).on_click(cx.listener(
+                                        move |this, _, _, cx| {
+                                            this.run_menu = None;
+                                            this.ask_undo(&project, &sha, cx)
+                                        },
+                                    )))
+                                })
+                                .when(!done || has_undo, |d| d.child(div().my(px(4.)).h(px(1.)).flex_none().bg(theme::rule())))
                                 .child(
                                     menu_row(
                                         "more-delete",
@@ -5997,6 +6009,7 @@ fn rich_view(
                             .unwrap_or_else(|| "Review the approval request".to_string()),
                         ("review", _) => format!("Open the review of {about_s}"),
                         ("screens", _) => format!("Show the screenshots of {about_s}"),
+                        ("undo", _) => format!("Undo commit {about_s}…"),
                         ("push", _) => {
                             of.map(|p| format!("Sign and push {p}'s commits…")).unwrap_or_else(|| "Sign and push the commits…".to_string())
                         }
@@ -6023,7 +6036,7 @@ fn rich_view(
                     // An answer is read whole before it is pressed, on a row of its own; the others are one line.
                     let wraps = matches!(kind.as_str(), "answer" | "decide" | "group" | "reopen" | "rework");
                     // One that only opens a page is outlined quietly: amber is for what acts at once.
-                    let opens = matches!(kind.as_str(), "review" | "merge" | "approve" | "push" | "screens");
+                    let opens = matches!(kind.as_str(), "review" | "merge" | "approve" | "push" | "screens" | "undo");
                     let held = followup.is_some_and(|f| !matches!(f.state, FollowUpState::Made(_)));
                     let refused = held.then(|| "Coop cannot reopen this task. Create the follow-up task below, or cancel it.".to_string());
                     let missing = look.why_not.clone().or(refused).filter(|_| !taken && !closed);
@@ -6039,6 +6052,7 @@ fn rich_view(
                         "push" => "up",
                         "review" => "diff",
                         "screens" => "image",
+                        "undo" => "undo",
                         _ => "right",
                     };
                     let (dir, kind, about) = (dir.to_string(), kind.clone(), about.clone());

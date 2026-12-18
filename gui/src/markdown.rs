@@ -516,7 +516,7 @@ fn parse_blocks(text: &str, base: Option<&Path>) -> Vec<Block> {
                     // What an offer is about is one argument of a command: never an option.
                     .filter(|(_, about)| !about.trim().trim_matches('`').starts_with('-'))
                     .filter(|(kind, about)| match *kind {
-                        "run" | "task" | "answer" | "review" | "merge" | "stop" | "stop-box" | "promote" => !about.trim().is_empty(),
+                        "run" | "task" | "answer" | "review" | "merge" | "stop" | "stop-box" | "promote" | "undo" => !about.trim().is_empty(),
                         // The tasks whose screenshots to show, in the order to show them.
                         "screens" => !about.trim().is_empty(),
                         // A named task's answer: the task, then the answer.
@@ -1289,6 +1289,11 @@ pub fn selftest() -> Vec<String> {
     expect(
         "an offer to move a backlog task to todo names its task",
         matches!(&m[..], [Block::Actions(a)] if a.len() == 1 && a[0] == ("promote".to_string(), "2026-01-05-a".to_string())),
+    );
+    let undo = parse("```actions\nundo atlas-api/bd23b4e\nundo\n```", None);
+    expect(
+        "an offer to undo a landed change names its commit",
+        matches!(&undo[..], [Block::Actions(a)] if a.len() == 1 && a[0] == ("undo".to_string(), "atlas-api/bd23b4e".to_string())),
     );
     expect(
         "a fork name keeps a word with a dash after four letters",

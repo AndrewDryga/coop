@@ -2408,6 +2408,44 @@ pub fn checks_task() -> Vec<String> {
     .to_vec()
 }
 
+/// A task that reverses a change that already landed, as the arguments of `coop tasks add`.
+/// `commits` are every commit of the change as (id, subject), newest first; `closed` is the task
+/// they closed, if any. The task stands on its own: the agent that takes it has not seen this window,
+/// and it must add a commit, never rewrite the ones that landed.
+pub fn undo_task(subject: &str, commits: &[(String, String)], closed: &str) -> Vec<String> {
+    let listed: Vec<String> = commits.iter().map(|(sha, s)| format!("{} {}", sha.chars().take(12).collect::<String>(), short(s, 100))).collect();
+    let (n, noun) = (commits.len(), if commits.len() == 1 { "commit" } else { "commits" });
+    let mut about = format!("A person asked to undo a change that already landed: \"{}\". It is {n} {noun}, newest first: {}.", short(subject, 120), listed.join("; "));
+    if !closed.is_empty() {
+        about.push_str(&format!(" The change closed task {closed}. Its folder among the finished tasks holds the original instructions and the notes of the agent that did the work."));
+    }
+    let shas: Vec<String> = commits.iter().map(|(sha, _)| sha.chars().take(12).collect()).collect();
+    [
+        "coop".to_string(),
+        "tasks".into(),
+        "add".into(),
+        format!("Undo: {}", short(subject, 80)),
+        "--context".into(),
+        about,
+        "--context".into(),
+        "The person reviews and merges this work like any other. Nothing changes on their branch until they merge.".into(),
+        "--acceptance".into(),
+        format!("New commits on top of the current branch reverse exactly what the {noun} above changed, and the project's checks pass."),
+        "--acceptance".into(),
+        "Not done: rewriting history (a reset, a rebase that drops the commits, or a force push), reverting any other commit, or leaving later work that relied on the change broken without saying so in this task's log.".into(),
+        "--approach".into(),
+        format!(
+            "Run git revert --no-commit for {} (newest first), resolve any conflict with later work so that later work keeps working, run the checks, and commit once with a message that names the reverted commits.",
+            shas.join(", then ")
+        ),
+        "--subtask".into(),
+        format!("Revert the {noun} and resolve conflicts with later work"),
+        "--subtask".into(),
+        "Run the project's checks and commit the reversal".into(),
+    ]
+    .to_vec()
+}
+
 /// Review comments on a commit that is already on the branch, as the
 /// arguments of `coop tasks add`. The task has to stand on its own: the agent
 /// that takes it has not seen this window.
@@ -5075,6 +5113,24 @@ mod op_tests {
         assert!(values("--context").iter().any(|c| c.contains(".agent/project.yaml")));
         assert!(values("--acceptance").iter().any(|a| a.starts_with("Not done:")));
         assert_eq!(values("--subtask").len(), 2);
+    }
+
+    #[test]
+    fn the_undo_task_names_every_commit_and_forbids_rewriting_history() {
+        let commits = [("a1b2c3d4e5f6a7b8".to_string(), "Add the page".to_string()), ("0f0f0f0f0f0f".to_string(), "Test the page".to_string())];
+        let argv = undo_task("Add the page", &commits, "2026-12-01-add-page");
+        assert_eq!(argv[..4], ["coop", "tasks", "add", "Undo: Add the page"]);
+        let values = |flag: &str| argv.windows(2).filter(|w| w[0] == flag).map(|w| w[1].clone()).collect::<Vec<_>>();
+        let context = values("--context").join(" ");
+        assert!(context.contains("a1b2c3d4e5f6 Add the page") && context.contains("0f0f0f0f0f0f Test the page"));
+        assert!(context.contains("2026-12-01-add-page"));
+        assert!(values("--approach")[0].contains("a1b2c3d4e5f6, then 0f0f0f0f0f0f"));
+        assert!(values("--acceptance").iter().any(|a| a.starts_with("Not done:") && a.contains("force push")));
+        // One commit and no task: the words follow, and nothing names a task.
+        let one = undo_task("Fix it", &commits[..1], "");
+        assert!(one.iter().any(|a| a.contains("It is 1 commit,")) && !one.iter().any(|a| a.contains("closed task")));
+        // Every value is one argument; none can be read as an option.
+        assert!(argv[3..].iter().step_by(2).skip(1).all(|v| !v.starts_with('-')));
     }
 
     #[test]

@@ -599,6 +599,13 @@ The Review page follows work from a fork to the remote:
    `Merge pull request #N from …`, links pull request N when the project's origin is on GitHub.
    A commit a repository and one of its worktrees share is listed under the repository, and a
    commit only a worktree has carries the repository's name.
+   **Undo this change…** in an opened commit's header, also in a done task's **Actions** menu, opens
+   a card that says what undoing does. **Prepare the undo** adds a task named "Undo: <subject>" that
+   names every commit of the change (all the commits of the task it closed) and starts it in a fork,
+   as **Run in a fork** does. The agent adds commits that reverse the change; you review and merge them
+   like any other work, and nothing changes until you merge. The window never reverts the change
+   itself. For the newest commit that is not pushed, the card offers **Uncommit** instead.
+   The Super Agent can offer the same: its `undo <commit id>` offer opens that card.
 
 ### GitHub Actions in Review
 

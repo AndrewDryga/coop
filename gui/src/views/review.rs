@@ -4,6 +4,7 @@
 
 pub(crate) mod actions;
 mod uncommit;
+mod undo;
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -4723,8 +4724,10 @@ fn commit_detail(shell: &Shell, w: &World, project: &str, sha: &str, cx: &mut Co
                         .items_start()
                         .gap(px(12.))
                         .child(title.flex_1().min_w_0())
-                        .children(w.project(project).and_then(|p| uncommit::header_button(shell, p, sha, cx))),
+                        .children(w.project(project).and_then(|p| uncommit::header_button(shell, p, sha, cx)))
+                        .children(undo::header_button(w, project, sha, cx)),
                 )
+                .children(undo::card(shell, w, project, sha, cx))
                 .children(message)
                 .child(div().flex().flex_wrap().items_center().gap_x(px(16.)).gap_y(px(4.)).child(identity).child(details)),
         )

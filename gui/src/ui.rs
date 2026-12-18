@@ -1056,6 +1056,8 @@ pub struct Shell {
     pub wrap_diff: bool,
     /// How far each file of a diff is scrolled sideways while long lines stay on one row.
     pub diff_sideways: views::review::Sideways,
+    /// The commit whose "Undo this change" card is open, as (project, commit).
+    pub undo_ask: Option<(String, String)>,
     /// Forks whose agent was asked for changes, as (project, fork).
     pub asked: HashMap<(String, String), Asked>,
     /// What the open fork looked like when its review was read.
@@ -1555,6 +1557,7 @@ impl Shell {
             wide_diff: false,
             wrap_diff: false,
             diff_sideways: Default::default(),
+            undo_ask: None,
             review_sent: HashMap::new(),
             review_rounds: HashMap::new(),
             round: None,
@@ -2048,6 +2051,7 @@ impl Shell {
         self.confirm_merge = false;
         self.confirm_discard = false;
         self.confirm_push = None;
+        self.undo_ask = None;
         self.run_menu = None;
         self.auto_review_open = false;
         self.selecting = None;
@@ -7382,6 +7386,8 @@ impl Shell {
                 )
             }
             "task" => (about.to_string(), None),
+            // A landed commit, by its id: the button opens its undo card, which says what it covers.
+            "undo" => (wide(name.chars().take(8).collect()), None),
             // A name that is no project is shown as written, so the button says what was asked.
             "queue" | "stop-queue" | "approve" | "push" if !name.is_empty() => {
                 return OfferLook {
@@ -7643,6 +7649,12 @@ impl Shell {
                         self.offers_taken.remove(&key);
                     }
                 }
+            }
+            // It only opens the commit and its undo card, so it can be pressed again.
+            "undo" => {
+                self.offers_taken.remove(&key);
+                let (project, sha) = self.offer_about(&project, about);
+                self.ask_undo(&project, &sha, cx);
             }
             // It only opens a view, so it can be pressed again.
             "screens" => {
