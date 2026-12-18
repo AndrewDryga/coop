@@ -571,7 +571,10 @@ may reach.
   rule**, which adds that service's rule on the typed port to the project file and reads the
   review again. Approve runs `coop approve --digest <digest> --yes` with the digest of
   the review shown, so a project changed since then is refused: the panel's header says **Not approved**
-  and a notice gives coop's reason.
+  and a notice gives coop's reason. The panel keeps the mode and rules of the last review it read,
+  with nothing to approve or change: only **Review again**, which reads a new review and digest, and
+  Close lead on. When coop printed no review at all, the body says **Could not read the review**.
+  `approval-refused=<project>` and `approval-unread=<project>` in `COOP_GUI_TASKS` stage the two.
   While coop reads the review the panel already has its final layout, with its controls disabled;
   while it saves, Approve shows **Approving…**. The result stays in the panel until you close it.
   Decline saves nothing. For `box.ssh` hosts, Approve first reads the servers' host keys with

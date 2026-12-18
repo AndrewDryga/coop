@@ -3398,6 +3398,6 @@ fn only_ledgers_simulated_review_lists_its_secret_and_ssh_host() {
     assert!(ledger.iter().any(|t| t == "Secrets") && ledger.iter().any(|t| t == "SSH"), "{ledger:?}");
     // orbit-web's request waits too, for network access alone.
     let other = parts("orbit-web");
-    assert!(other.iter().any(|t| t == "Network rules" || t == "Network access"), "{other:?}");
+    assert!(other.iter().any(|t| t == "Network rules" || t == crate::approve::MODE_TITLE), "{other:?}");
     assert!(!other.iter().any(|t| t == "Secrets" || t == "SSH"), "{other:?}");
 }

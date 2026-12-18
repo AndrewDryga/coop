@@ -1247,7 +1247,7 @@ fn network_settings(mode: &str, services: bool, locked: Option<&'static str>, cx
         .flex_col()
         .text_size(px(theme::TEXT_MD))
         .text_color(theme::text())
-        .child(div().flex().items_center().justify_between().child("Internet access").child(modes))
+        .child(div().flex().items_center().justify_between().child(crate::approve::MODE_TITLE).child(modes))
         .child(
             div()
                 .mt(px(theme::SPACE_8))
@@ -1517,6 +1517,10 @@ fn settings_lock(review: &crate::approve::Review) -> Option<&'static str> {
     if review.needs_terminal.is_some() {
         return Some("Only coop approve in the console can answer this review, so the panel cannot save a change");
     }
+    // Refused: what is shown is the last review read, which nothing here may save or approve.
+    if review.done == Some(false) {
+        return Some("Coop saved nothing. Review again to change the settings");
+    }
     match (review.answered.is_empty(), review.question.is_some()) {
         (true, _) => None,
         (false, true) => Some("Answer the question below first"),
@@ -1595,6 +1599,7 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
         })
         .children(preview.filter(|s| s.changed()).map(settings_preview))
         .children(review.parts.iter().filter(|p| !p.rows.is_empty()).map(review_part))
+        .when(review.unread, |d| d.child(empty_state("network", "Could not read the review", "").py(px(theme::SPACE_32))))
         .when(!review.port_services.is_empty() && review.done.is_none(), |d| d.child(service_ports(shell, &review.port_services, cx)))
         .scrolled(&shell.scroll("approval-body"));
 

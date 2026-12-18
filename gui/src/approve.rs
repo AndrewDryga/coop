@@ -104,6 +104,8 @@ pub struct Review {
     pub settings: Option<Settings>,
     pub settled: bool,
     pub loaded: bool,
+    /// coop refused or failed before it printed any review: there is nothing to show.
+    pub unread: bool,
     pub service_rules: bool,
     pub parts: Vec<Part>,
     /// Questions already answered, with the answer.
@@ -217,9 +219,10 @@ impl Session {
         session
     }
 
-    /// The same, after coop refused the review with `why`, for the shot hooks.
-    pub fn simulated_refused(project: &str, why: &str) -> Arc<Session> {
-        let session = Session::simulated(project, None);
+    /// The same, after coop refused the review `doc` (None: before printing one) with `why`, for
+    /// the shot hooks.
+    pub fn simulated_refused(project: &str, doc: Option<Value>, why: &str) -> Arc<Session> {
+        let session = Session::simulated(project, doc);
         {
             let mut state = session.lock();
             state.failed = Some(why.to_string());
@@ -409,12 +412,21 @@ impl Session {
             review.working = Some(working);
             return review;
         }
-        if review.settings.as_ref().is_some_and(Settings::changed) {
-            return review;
-        }
         if let Some(why) = &state.failed {
             review.done = Some(false);
             review.after = vec![why.clone()];
+            // A changed preview would offer Save and approve: never after a refusal.
+            review.settings = review.settings.filter(|s| !s.changed());
+            // The last review read stays on screen, as after a decline. Nothing in it can be
+            // answered: `answer` and the settings refuse a failed session, so only Review again,
+            // which reads a new review and digest, leads on.
+            match &state.doc {
+                Some(doc) => review.parts = parts(doc, review.settings.as_ref()),
+                None => review.unread = review.settings.is_none(),
+            }
+            return review;
+        }
+        if review.settings.as_ref().is_some_and(Settings::changed) {
             return review;
         }
         let Some(doc) = &state.doc else { return review };
@@ -481,6 +493,9 @@ impl Session {
         review
     }
 }
+
+/// The network mode's name, the same in the settings row before the answer and in the review after it.
+pub const MODE_TITLE: &str = "Internet access";
 
 /// Where coop writes the rules it adds, relative to the project.
 pub const PROJECT_FILE: &str = ".agent/project.yaml";
@@ -786,7 +801,7 @@ fn parts(doc: &Value, settings: Option<&Settings>) -> Vec<Part> {
         } else if !settings.is_some_and(|s| s.approval_mode() == mode(after)) {
             rows.push(Row { mark: ' ', depth: 0, text: said(&mode(after)) });
         }
-        parts.push(Part { title: "Network access".into(), legend: String::new(), rows });
+        parts.push(Part { title: MODE_TITLE.into(), legend: String::new(), rows });
 
         let (was, now) = (list(before, "rules"), list(after, "rules"));
         let mut rows: Vec<Row> = now.iter().flat_map(|r| rule_rows(r, if was.contains(r) { ' ' } else { '+' })).collect();
@@ -1141,6 +1156,62 @@ esac
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         panic!("the panel never got there");
+    }
+
+    #[test]
+    fn a_refused_session_keeps_its_review_on_screen_but_never_approves_it() {
+        let (dir, program) = fake_coop("refused-kept");
+        let access = json!({"version": 2, "project": "/p", "pending": true, "digest": "d1",
+            "approve": {"mode": "filtered", "rules": [{"to": {"domain": "github.com"}, "protocol": "tls", "ports": [443]}]}});
+        std::fs::write(dir.join("access.json"), access.to_string()).unwrap();
+        // Every call is logged: only the two reads may ever run.
+        let script = r#"#!/bin/sh
+d=$(dirname "$0")
+echo "$*" >> "$d/calls"
+case "$*" in
+  "approve --json") cat "$d/access.json" ;;
+  "net settings --json") echo '{"mode":"filtered","services":true,"from_mode":"filtered","from_services":true}' ;;
+  "net settings --json open on") echo '{"mode":"open","services":true,"from_mode":"filtered","from_services":true,"digest":"edit","approval_digest":"d1"}' ;;
+  *) exit 2 ;;
+esac
+"#;
+        std::fs::write(&program, script).unwrap();
+        let session = Session::start_with("p", dir.to_str().unwrap(), program);
+        wait_for(&session, |r| r.question.is_some());
+        {
+            // coop refused: the read review stays, with a preview that could approve its digest.
+            let mut state = session.lock();
+            state.failed = Some("✗ The review changed after it was shown, so nothing was approved.".into());
+            state.settings = Some(serde_json::from_value(json!({"mode": "open", "services": true, "from_mode": "filtered",
+                "from_services": true, "digest": "edit", "approval_digest": "d1"})).unwrap());
+        }
+        let refused = session.review();
+        assert_eq!((refused.done, refused.question.as_deref(), refused.unread), (Some(false), None, false));
+        assert!(refused.settings_preview().is_none(), "a kept preview would offer Save and approve");
+        let rules = refused.parts.iter().find(|p| p.title == "Network rules").unwrap();
+        assert_eq!(rules.rows.iter().map(|r| r.text.as_str()).collect::<Vec<_>>(), ["github.com (secure web)"]);
+        session.answer(true);
+        session.answer(false);
+        session.save_settings("edit", Some("d1"));
+        session.save_settings("edit", None);
+        session.lock().settings = None;
+        session.preview_settings("open".into(), true);
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let calls = std::fs::read_to_string(dir.join("calls")).unwrap();
+        let mut calls: Vec<&str> = calls.lines().collect();
+        calls.sort_unstable();
+        assert_eq!(calls, ["approve --json", "net settings --json"]);
+        assert_eq!(session.review().done, Some(false));
+        std::fs::remove_dir_all(dir).unwrap();
+
+        // The simulated refusal settles nothing either, and with no review read the panel has nothing to show.
+        let doc = access.clone();
+        let session = Session::simulated_refused("p", Some(doc), "refused");
+        session.answer(true);
+        let review = session.review();
+        assert_eq!((review.done, review.after.as_slice(), review.unread), (Some(false), ["refused".to_string()].as_slice(), false));
+        assert!(review.parts.iter().any(|p| p.title == MODE_TITLE && !p.rows.is_empty()));
+        assert!(Session::simulated_refused("p", None, "refused").review().unread);
     }
 
     #[test]

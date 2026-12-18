@@ -1980,10 +1980,16 @@ fn main() {
                                 let doc = shell.approve.as_ref().and_then(|s| s.doc());
                                 shell.approve = Some(approve::Session::simulated_saving(project, doc));
                             }
-                            // The panel after coop refused the review.
+                            // The panel after coop refused the review it shows.
                             ("approval-refused", project) => {
                                 shell.open_approval(project, cx);
-                                shell.approve = Some(approve::Session::simulated_refused(project, "✗ The review changed after it was shown, so nothing was approved."));
+                                let doc = shell.approve.as_ref().and_then(|s| s.doc());
+                                shell.approve = Some(approve::Session::simulated_refused(project, doc, "✗ The review changed after it was shown, so nothing was approved."));
+                            }
+                            // The panel when coop failed before it printed any review.
+                            ("approval-unread", project) => {
+                                shell.open_approval(project, cx);
+                                shell.approve = Some(approve::Session::simulated_refused(project, None, "coop approve --json failed."));
                             }
                             // A wide address range planted in the file, besides its other new rules.
                             ("approval-range", project) => {

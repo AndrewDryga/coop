@@ -90,7 +90,7 @@ impl Session {
 
     pub fn preview_settings(self: &Arc<Self>, mode: String, services: bool) {
         let mut state = self.lock();
-        if state.said_yes || state.done.is_some() || state.saving || state.editing.is_some() {
+        if state.said_yes || state.done.is_some() || state.saving || state.editing.is_some() || state.failed.is_some() {
             return;
         }
         let Some(mut preview) = state.settings.clone() else { return };
@@ -134,7 +134,7 @@ impl Session {
 
     pub fn save_settings(self: &Arc<Self>, shown: &str, approve: Option<&str>) {
         let mut state = self.lock();
-        if state.said_yes || state.done.is_some() || state.saving || state.editing.is_some() {
+        if state.said_yes || state.done.is_some() || state.saving || state.editing.is_some() || state.failed.is_some() {
             return;
         }
         let Some(plan) = state.settings.clone().filter(|p| p.changed() && p.digest == shown) else { return };
