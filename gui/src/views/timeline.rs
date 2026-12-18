@@ -288,7 +288,7 @@ impl Render for DragRowView {
             .border_color(alpha(theme::cyan(), 0.6))
             .shadow(theme::shadow_float())
             .font_family(theme::SANS)
-            .text_size(px(12.5))
+            .text_size(px(theme::TEXT_BASE))
             .text_color(theme::text())
             .child(div().clipped(self.0.clone()))
     }
@@ -657,19 +657,19 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
     }
     let per_day = finished.len() as f64 / (now - start).max(1.0 / 24.0);
     let figure = |value: String, label: &'static str, says: &'static str, tint: gpui::Hsla| {
-        div().id(label).flex().items_baseline().gap(px(6.)).tooltip(tip(says)).child(num(value).text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(tint)).child(div().text_size(px(12.)).text_color(theme::muted()).child(label))
+        div().id(label).flex().items_baseline().gap(px(theme::SPACE_6)).tooltip(tip(says)).child(num(value).text_size(px(theme::TEXT_MD)).font_weight(FontWeight::SEMIBOLD).text_color(tint)).child(div().text_size(px(theme::TEXT_SM)).text_color(theme::muted()).child(label))
     };
     // The figures wrap onto a second line in a narrow window, never cut in a word.
     let figures = div()
         .flex_none()
         .min_h(px(34.))
-        .py(px(6.))
-        .px(px(4.))
+        .py(px(theme::SPACE_6))
+        .px(px(theme::SPACE_4))
         .flex()
         .flex_wrap()
         .items_center()
         .gap_x(px(22.))
-        .gap_y(px(4.))
+        .gap_y(px(theme::SPACE_4))
         .child(figure(if per_day >= 10.0 { format!("{per_day:.0}") } else { format!("{per_day:.1}") }, "finished a day", "Tasks closed by a commit in the time the chart shows, per day.", theme::text()))
         .when_some(took.get(took.len() / 2).copied(), |d, days| d.child(figure(fmt_dur((days * 86_400.0) as u64), "start to done", "The typical time from an agent's first stage on a task to its last, for the tasks finished in view.", theme::text())))
         .when(open_time > 0.0, |d| d.child(figure(format!("{:.0}%", waited / open_time * 100.0), "waiting for you", "Of the time the open tasks in view have existed, the share spent waiting for your answer.", if waited / open_time > 0.25 { theme::attention() } else { theme::text() })))
@@ -807,7 +807,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                             .absolute()
                             .top(px(7.))
                             .left(px(x(*at)))
-                            .pl(px(6.))
+                            .pl(px(theme::SPACE_6))
                             .text_size(px(theme::TEXT_XS))
                             .text_color(if *major { theme::muted() } else { theme::faint() })
                             .whitespace_nowrap()
@@ -824,7 +824,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                         .w(px(badge_width))
                         .justify_center()
                         .h(px(18.))
-                        .px(px(6.))
+                        .px(px(theme::SPACE_6))
                         .flex()
                         .items_center()
                         .gap(px(3.))
@@ -921,18 +921,18 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
             .flex_none()
             .flex()
             .items_center()
-            .gap(px(8.))
-            .px(px(4.))
-            .child(div().size(px(7.)).rounded(px(4.)).bg(theme::muted()))
+            .gap(px(theme::SPACE_8))
+            .px(px(theme::SPACE_4))
+            .child(div().size(px(7.)).rounded(px(theme::RADIUS_4)).bg(theme::muted()))
             .child(div().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(p.name.clone()))
-            .child(div().text_size(px(12.)).text_color(theme::muted()).child(format!("{open} open")))
-            .when(live > 0, |d| d.child(div().text_size(px(12.)).text_color(theme::working()).child(format!("{live} running"))))
+            .child(div().text_size(px(theme::TEXT_SM)).text_color(theme::muted()).child(format!("{open} open")))
+            .when(live > 0, |d| d.child(div().text_size(px(theme::TEXT_SM)).text_color(theme::working()).child(format!("{live} running"))))
             // While a queued task is dragged: the forks it can be dropped on, and a new one.
             .when(cx.has_active_drag(), |d| {
                 let chip = |id: (&'static str, usize), label: String| {
-                    div().id(id).ml(px(6.)).h(px(22.)).px(px(9.)).flex().flex_none().items_center().gap(px(5.)).rounded(px(6.)).border_1().border_dashed().border_color(alpha(theme::cyan(), 0.5)).text_size(px(12.)).text_color(theme::body()).drag_over::<DragRow>(|s, _, _, _| s.bg(alpha(theme::cyan(), 0.18)).text_color(theme::text())).child(icon("branch", 12., theme::cyan())).child(label)
+                    div().id(id).ml(px(theme::SPACE_6)).h(px(22.)).px(px(9.)).flex().flex_none().items_center().gap(px(5.)).rounded(px(theme::RADIUS_6)).border_1().border_dashed().border_color(alpha(theme::cyan(), 0.5)).text_size(px(theme::TEXT_SM)).text_color(theme::body()).drag_over::<DragRow>(|s, _, _, _| s.bg(alpha(theme::cyan(), 0.18)).text_color(theme::text())).child(icon("branch", 12., theme::cyan())).child(label)
                 };
-                d.child(div().ml(px(10.)).text_size(px(12.)).text_color(theme::muted()).child("Drop on"))
+                d.child(div().ml(px(10.)).text_size(px(theme::TEXT_SM)).text_color(theme::muted()).child("Drop on"))
                     .children(p.forks.iter().enumerate().map(|(k, f)| {
                         let (name, running) = (f.name.clone(), f.running);
                         chip(("fork-drop", i * 64 + k), f.name.clone()).on_drop(cx.listener(move |this, d: &DragRow, _, cx| this.drop_on_fork(d, &name, running, cx)))
@@ -951,11 +951,11 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                         .top(px(9.))
                         .left(px(*at))
                         .h(px(18.))
-                        .px(px(6.))
+                        .px(px(theme::SPACE_6))
                         .flex()
                         .items_center()
-                        .gap(px(4.))
-                        .rounded_r(px(4.))
+                        .gap(px(theme::SPACE_4))
+                        .rounded_r(px(theme::RADIUS_4))
                         .border_1()
                         .border_color(release)
                         .bg(theme::bg())
@@ -996,11 +996,11 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                         .gap(px(7.))
                         .child(agent_icon(&r.agent, r.kind, 13., theme::text()))
                         .child(
-                            div().min_w_0().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).clipped(name),
+                            div().min_w_0().text_size(px(theme::TEXT_BASE)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).clipped(name),
                         )
-                        .child(num(count.to_string()).text_size(px(11.5)).text_color(theme::muted()))
+                        .child(num(count.to_string()).text_size(px(theme::TEXT_XS)).text_color(theme::muted()))
                         .child(div().flex_1())
-                        .when_some(r.started, |d, at| d.child(num(fmt_dur(elapsed(at))).text_size(px(11.5)).text_color(theme::working()))),
+                        .when_some(r.started, |d, at| d.child(num(fmt_dur(elapsed(at))).text_size(px(theme::TEXT_XS)).text_color(theme::working()))),
                 )
                 .child(
                     div().relative().flex_1().h_full().overflow_hidden().child(
@@ -1028,7 +1028,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
             .pb(px(7.))
             .pl(px(19.))
             .gap(px(7.))
-            .text_size(px(11.5))
+            .text_size(px(theme::TEXT_XS))
             .child(div().font_weight(FontWeight::SEMIBOLD).text_color(theme::muted()).child(name))
             .child(num(count.to_string()).text_color(theme::faint())),
         Line::More(p, more) => {
@@ -1040,7 +1040,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                 .items_center()
                 .pl(px(19.))
                 .rounded(px(7.))
-                .text_size(px(12.5))
+                .text_size(px(theme::TEXT_BASE))
                 .text_color(theme::muted())
                 .hover(|s| s.bg(theme::white(0.04)).text_color(theme::text()))
                 .child(format!("+{} more finished in this window", fmt_count(more as u64)))
@@ -1073,7 +1073,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                 .or_else(|| recorded_work(stages?).map(|time| format!("{time} work")));
             // What the bar says about itself, to its right.
             let says: Div = {
-                let line = div().flex().min_w_0().items_center().gap(px(5.)).text_size(px(11.5)).whitespace_nowrap();
+                let line = div().flex().min_w_0().items_center().gap(px(5.)).text_size(px(theme::TEXT_XS)).whitespace_nowrap();
                 match it.kind {
                     _ if t.more.needs_host.is_some() => line
                         .text_color(theme::attention())
@@ -1197,7 +1197,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                         .pr(px(14.))
                         .flex()
                         .items_center()
-                        .gap(px(8.))
+                        .gap(px(theme::SPACE_8))
                         // A queued task is picked up by its title: onto another to move it in the
                         // queue, or onto a fork in the project's first row.
                         .when(matches!(it.kind, Kind::Plan { .. }), |d| {
@@ -1209,7 +1209,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .text_size(px(13.))
+                                .text_size(px(theme::TEXT_MD))
                                 .text_color(if done { theme::muted() } else { theme::text() })
                                 .clipped(t.title.clone()),
                         )
@@ -1277,7 +1277,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                                     .h(px(14.))
                                     .left(px(from))
                                     .w(px((to - from).max(2.)))
-                                    .rounded(px(2.))
+                                    .rounded(px(theme::RADIUS_2))
                                     .bg(alpha(state_color(state), if state == TaskState::Todo { 0.25 } else { 0.68 }))
                                     .tooltip(lines_tip(lines, shell.span_card.clone()))
                             },
@@ -1297,7 +1297,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                                     .h(px(14.))
                                     .left(px(a))
                                     .w(px((b - a).max(4.)))
-                                    .rounded(px(4.))
+                                    .rounded(px(theme::RADIUS_4))
                                     .bg(alpha(theme::attention(), 0.55))
                                     .tooltip(lines_tip(
                                         std::iter::once(says).chain(span_says.iter().skip(2).cloned()).collect(),
@@ -1331,7 +1331,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                                     shell.span_card.clone(),
                                 ))
                                 // A review that sent the work back ends in a mark of its own.
-                                .when(s.sent_back, |d| d.child(div().absolute().top(px(-3.)).right(px(-4.)).size(px(8.)).rounded(px(2.)).bg(theme::warning()).border_1().border_color(theme::rail())))
+                                .when(s.sent_back, |d| d.child(div().absolute().top(px(-3.)).right(px(-4.)).size(px(8.)).rounded(px(theme::RADIUS_2)).bg(theme::warning()).border_1().border_color(theme::rail())))
                         }))
                         // Each commit of the task: a filled mark when it reached main, and a ring when it was
                         // written, drawn when it is apart from the filled mark or off main. The line between
@@ -1381,7 +1381,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                             }
                         }))
                         .when(done && w.task_commit(&p.name, &t.id).is_none(), |d| {
-                            d.child(div().absolute().top(px(14.5)).left(px(right - 4.)).size(px(7.)).rounded(px(4.)).bg(theme::success()))
+                            d.child(div().absolute().top(px(14.5)).left(px(right - 4.)).size(px(7.)).rounded(px(theme::RADIUS_4)).bg(theme::success()))
                         })
                         .when_some(live, |d, (from, to)| {
                             d.child(div().absolute().top(px(11.)).h(px(14.)).left(px(from)).w(px((to - from).max(8.))).rounded(px(5.)).bg(
@@ -1445,7 +1445,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                             .min_h_full()
                             .flex()
                             .flex_col()
-                            .pb(px(24.))
+                            .pb(px(theme::SPACE_24))
                             .on_scroll(cx.listener(|this, ev: &ScrollEvent, _, cx| this.timeline_wheel(ev, cx)))
                             .child(under)
                             .child(gap(first))
@@ -1596,21 +1596,21 @@ pub fn can_zoom(shell: &Shell) -> (bool, bool) {
 /// slot, the line from a task to the one it waits for, and the line for now.
 fn legend() -> Div {
     let item = |sample: Div, label: &'static str| {
-        div().flex().flex_none().items_center().gap(px(6.)).child(sample).child(label)
+        div().flex().flex_none().items_center().gap(px(theme::SPACE_6)).child(sample).child(label)
     };
     div()
         .flex_none()
-        .px(px(4.))
-        .pb(px(4.))
+        .px(px(theme::SPACE_4))
+        .pb(px(theme::SPACE_4))
         .flex()
         .flex_wrap()
         .items_center()
-        .gap_x(px(16.))
-        .gap_y(px(4.))
-        .text_size(px(11.5))
+        .gap_x(px(theme::SPACE_16))
+        .gap_y(px(theme::SPACE_4))
+        .text_size(px(theme::TEXT_XS))
         .text_color(theme::muted())
         .child(item(
-            div().w(px(16.)).h(px(10.)).rounded(px(2.)).border_1().border_dashed().border_color(alpha(theme::cyan(), 0.5)).bg(alpha(theme::cyan(), 0.10)),
+            div().w(px(16.)).h(px(10.)).rounded(px(theme::RADIUS_2)).border_1().border_dashed().border_color(alpha(theme::cyan(), 0.5)).bg(alpha(theme::cyan(), 0.10)),
             "Planned slot, in queue order",
         ))
         .child(item(
