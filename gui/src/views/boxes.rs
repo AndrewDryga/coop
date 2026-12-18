@@ -146,9 +146,9 @@ fn box_mark(key: &str, state: ServiceState) -> gpui::Stateful<Div> {
     let dot = || div().size(px(theme::SPACE_6)).flex_none().rounded_full();
     let (mark, word) = match state {
         Running => (dot().bg(theme::success()).into_any_element(), "Running"),
-        Healthy | Reachable => (icon("check-circle", theme::ICON_XS, theme::success()).into_any_element(), "Ready"),
+        Healthy | Reachable => (icon(Glyph::Passed, theme::ICON_XS, theme::success()).into_any_element(), "Ready"),
         Starting => (charts::pulse(theme::working(), 0.0).size(px(theme::ICON_XS)).into_any_element(), "Starting"),
-        Unhealthy | Unreachable => (icon("x-circle", theme::ICON_XS, theme::danger()).into_any_element(), "Unhealthy"),
+        Unhealthy | Unreachable => (icon(Glyph::Failed, theme::ICON_XS, theme::danger()).into_any_element(), "Unhealthy"),
         Stopped => (dot().border_1().border_color(theme::muted()).into_any_element(), "Stopped"),
         Unknown => (dot().border_1().border_color(theme::muted()).into_any_element(), "Unknown"),
     };
@@ -297,7 +297,7 @@ fn row(cols: Columns, shell: &Shell, w: &World, b: &BoxStat, place: Place, cx: &
                 .when(place == Place::SubPart, |d| d.pl(px(2. * (theme::ICON_SM + theme::SPACE_8))))
                 .when_some(
                     Some(place).and_then(|p| if let Place::Total(open) | Place::SubTotal(open) = p { Some(open) } else { None }),
-                    |d, open| d.child(icon(if open { "chevron-down" } else { "right" }, theme::ICON_SM, theme::muted())),
+                    |d, open| d.child(icon(if open { Glyph::OpensBelow } else { Glyph::Right }, theme::ICON_SM, theme::muted())),
                 )
                 .child(mark)
                 .when(!b.agent.is_empty() && !part, |d| d.child(agent_icon(&b.agent, RunKind::Run, theme::ICON_SM, theme::text())))
@@ -493,7 +493,7 @@ fn row(cols: Columns, shell: &Shell, w: &World, b: &BoxStat, place: Place, cx: &
                     IconSize::SMALL
                         .button_if(
                             "box-stop",
-                            if armed { "x" } else { "power" },
+                            if armed { Glyph::Close } else { Glyph::Stop },
                             "Stop or kill this box",
                             able,
                             "co:op does not list this box, so it cannot be stopped from here.",
@@ -676,7 +676,7 @@ fn log_panel(shell: &Shell, tail: &LogTail, cx: &mut Context<Shell>) -> Div {
                         .child(div().text_size(px(theme::TEXT_SM)).font_weight(FontWeight::SEMIBOLD).text_color(theme::working()).child("Following"))
                         .into_any_element()
                 })
-                .child(icon_button("close-log", "x", "Closes the log").on_click(cx.listener(|this, _, _, cx| {
+                .child(icon_button("close-log", Glyph::Close, "Closes the log").on_click(cx.listener(|this, _, _, cx| {
                     this.close_log();
                     cx.notify();
                 }))),
@@ -753,7 +753,7 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
     };
     let [containers, cpu_tile, memory, traffic] = [
         stat_tile(
-            "boxes",
+            Glyph::Boxes,
             "Containers",
             boxes.len().to_string(),
             format!(
@@ -765,7 +765,7 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
         )
         .into_any_element(),
         stat_tile(
-            "gauge",
+            Glyph::Usage,
             "CPU",
             total(format!("{cpu:.0}%")),
             split(&|b| b.cpu as f64, &|v| format!("{v:.0}%")),
@@ -774,10 +774,10 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
         .id("boxes-cpu")
         .tooltip(tip("100% is one core"))
         .into_any_element(),
-        stat_tile("chip", "Memory", total(fmt_bytes(mem as f64)), split(&|b| b.mem as f64, &|v| fmt_bytes(v)), div())
+        stat_tile(Glyph::Memory, "Memory", total(fmt_bytes(mem as f64)), split(&|b| b.mem as f64, &|v| fmt_bytes(v)), div())
             .into_any_element(),
         stat_tile(
-            "network",
+            Glyph::Network,
             "Container traffic",
             total(fmt_rate((rx + tx) as f64)),
             if incomplete && !w.boxes_loaded {
@@ -1004,7 +1004,7 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
                         .text_color(theme::muted()),
                 )
                 .child(div().flex_1())
-                .child(icon(if open { "chevron-down" } else { "right" }, theme::ICON_MD, theme::muted()))
+                .child(icon(if open { Glyph::OpensBelow } else { Glyph::Right }, theme::ICON_MD, theme::muted()))
                 .into_any_element(),
         );
         if open {
@@ -1042,7 +1042,7 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
                 .overflow_x_scroll()
                 .child(panel().min_w(px(MIN_TABLE)).flex().flex_col().child(header).children(rows).when(
                     boxes.is_empty() && groups.is_empty(),
-                    |d| d.child(empty_state("boxes", "No box is running", "A box starts when an agent or a loop runs.")),
+                    |d| d.child(empty_state(Glyph::Boxes, "No box is running", "A box starts when an agent or a loop runs.")),
                 ))
                 .scrolled_sideways(&columns)
         })

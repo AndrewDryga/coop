@@ -1073,7 +1073,7 @@ fn file_list(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div {
                                         small_icon_button(("checkout-more", i))
                                             .opacity(0.)
                                             .group_hover("checkout-row", |s| s.opacity(1.))
-                                            .child(icon("more", theme::ICON_SM, theme::body()))
+                                            .child(icon(Glyph::More, theme::ICON_SM, theme::body()))
                                             .tooltip(tip("Opens the menu to stage or discard this file"))
                                             .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| {
                                                 this.checkout_menu(&more, i, ev.position(), cx)
@@ -1143,7 +1143,7 @@ pub fn render(shell: &Shell, r: &Review, w: &World, cx: &mut Context<Shell>) -> 
                         shell.loading_state("Reading changes…")
                     } else {
                         let seconds = r.return_in.filter(|_| r.can_return(cx) && shell.run_menu.is_none());
-                        empty_state("file", "No uncommitted changes", "").pb(px(theme::SPACE_8)).when(
+                        empty_state(Glyph::File, "No uncommitted changes", "").pb(px(theme::SPACE_8)).when(
                             r.fork.is_none() && !shell.checkout_writing,
                             |d| {
                                 d.child(

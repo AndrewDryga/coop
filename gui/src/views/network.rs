@@ -12,8 +12,8 @@ use crate::ui::*;
 
 /// Destination groups in the order the diagram lists them, each with its
 /// icon. A group is the reason the policy allows a host, or that it does not.
-const GROUPS: [(&str, &str); 5] =
-    [("Model provider", "bot"), ("Project rules", "shield"), ("Other", "network"), ("Not attributed", "network"), ("Blocked", "ban")];
+const GROUPS: [(&str, Glyph); 5] =
+    [("Model provider", Glyph::Agent), ("Project rules", Glyph::Rules), ("Other", Glyph::Network), ("Not attributed", Glyph::Network), ("Blocked", Glyph::Blocked)];
 const MAX_DESTS: usize = 18;
 
 /// The column of a status (a dot and a word such as Allowed, Blocked or Ended), so the words line up.
@@ -412,7 +412,7 @@ fn diagram(shell: &Shell, w: &World, sources: &[usize], hosts: &[Reached], cx: &
         let d = &r.dest;
         if d.group != group {
             group = d.group;
-            let glyph = GROUPS.iter().find(|g| g.0 == group).map(|g| g.1).unwrap_or("network");
+            let glyph = GROUPS.iter().find(|g| g.0 == group).map(|g| g.1).unwrap_or(Glyph::Network);
             dest_nodes.push(
                 div()
                     .absolute()
@@ -592,7 +592,7 @@ fn diagram(shell: &Shell, w: &World, sources: &[usize], hosts: &[Reached], cx: &
                     .hover(|s| s.text_color(theme::text()))
                     .font_features(theme::tnum())
                     .child(format!("and {} more", hidden.len()))
-                    .child(icon("chevron-down", theme::ICON_SM, theme::muted()))
+                    .child(icon(Glyph::OpensBelow, theme::ICON_SM, theme::muted()))
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_run_menu("net-hosts", "", cx)))
                     .when(open, |d| {
                         d.child(gpui::deferred(
@@ -680,7 +680,7 @@ fn diagram(shell: &Shell, w: &World, sources: &[usize], hosts: &[Reached], cx: &
         .when(sources.is_empty(), |d| {
             let status = div().flex().items_center().gap(px(theme::SPACE_6)).text_color(theme::body()).font_weight(FontWeight::MEDIUM);
             let status = match w.unread_in(&shell.scope) {
-                Some(r) if r.failed => status.child(icon("alert", theme::ICON_SM, theme::warning())).child("Details unavailable"),
+                Some(r) if r.failed => status.child(icon(Glyph::Warning, theme::ICON_SM, theme::warning())).child("Details unavailable"),
                 // Two cards where the sessions will be, while their details are read.
                 Some(_) => {
                     return d.children((0..2).map(|i| {
@@ -713,7 +713,7 @@ fn diagram(shell: &Shell, w: &World, sources: &[usize], hosts: &[Reached], cx: &
                             .h(px(frame_h))
                             .flex()
                             .items_center()
-                            .child(empty_state("network", "No agent is running", "").py(px(theme::SPACE_16))),
+                            .child(empty_state(Glyph::Network, "No agent is running", "").py(px(theme::SPACE_16))),
                     );
                 }
             };
@@ -778,9 +778,9 @@ impl PageRange {
         div().flex().items_center().gap(px(theme::SPACE_4)).when(total > 0, |d| d.child(num(count).text_size(px(theme::TEXT_SM)).text_color(theme::muted()))).when(
             self.limit > 0.,
             |d| {
-                d.child(arrow(back, "left", newer, self.newer, self.top > 0., newest)).child(arrow(
+                d.child(arrow(back, Glyph::Left, newer, self.newer, self.top > 0., newest)).child(arrow(
                     forward,
-                    "right",
+                    Glyph::Right,
                     older,
                     self.older,
                     self.top < self.limit,
@@ -905,9 +905,9 @@ fn log(shell: &Shell, w: &World, height: f32, cx: &mut Context<Shell>) -> Div {
                 .children(rows)
                 .child(gap(total - end))
                 .when(total == 0, |d| match w.unread_in(&shell.scope) {
-                    Some(r) if r.failed => d.child(empty_state("network", "Connections unavailable", "")),
+                    Some(r) if r.failed => d.child(empty_state(Glyph::Network, "Connections unavailable", "")),
                     Some(_) => d.child(scramble_rows(3, 50, ROW)),
-                    None => d.child(empty_state("network", "No connections recorded", "")),
+                    None => d.child(empty_state(Glyph::Network, "No connections recorded", "")),
                 })
                 .scrolled(&scroll),
         )
@@ -1025,7 +1025,7 @@ fn runs(shell: &mut Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                 .scrolled(&scroll),
         )
         .when(list.is_empty(), |d| d
-            .child(empty_state("network", "No runs recorded here", "")))
+            .child(empty_state(Glyph::Network, "No runs recorded here", "")))
 }
 
 /// A run panel beside a maximized console still indexes the latest log.
@@ -1057,12 +1057,12 @@ pub fn render(shell: &mut Shell, w: &World, window: &mut Window, cx: &mut Contex
         .flex()
         .flex_none()
         .gap(px(theme::SPACE_16))
-        .child(stat_tile("bot", "Running agents", recorded(live as u64, true, counts.missing), shown, div()))
-        .child(stat_tile("network", "Connections allowed", counts.allowed, "by the network rules".into(), div()))
+        .child(stat_tile(Glyph::Agent, "Running agents", recorded(live as u64, true, counts.missing), shown, div()))
+        .child(stat_tile(Glyph::Network, "Connections allowed", counts.allowed, "by the network rules".into(), div()))
         .child(inspect(
             ActivityLink::Attempts,
             stat_tile(
-                "ban",
+                Glyph::Blocked,
                 "Blocked tries",
                 counts.attempts,
                 if counts.has_blocks { "refused by the network rules" } else { "none refused" }.into(),
@@ -1070,7 +1070,7 @@ pub fn render(shell: &mut Shell, w: &World, window: &mut Window, cx: &mut Contex
             ),
             cx,
         ))
-        .child(inspect(ActivityLink::Hosts, stat_tile("ban", "Blocked sites", counts.hosts, "named sites refused".into(), div()), cx));
+        .child(inspect(ActivityLink::Hosts, stat_tile(Glyph::Blocked, "Blocked sites", counts.hosts, "named sites refused".into(), div()), cx));
 
     let (map, map_h) = diagram(shell, w, &sources, &hosts, cx);
     let policy = shell.scope.project.as_ref().and_then(|name| w.project(name)).and_then(|p| p.policy.as_ref());
@@ -1237,7 +1237,7 @@ pub fn header_action(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
     Some(
         wrap.child(
             trigger
-                .child(icon("chevron-down", theme::ICON_SM, theme::attention()))
+                .child(icon(Glyph::OpensBelow, theme::ICON_SM, theme::attention()))
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_run_menu(MENU, "", cx))),
         )
         .when(shell.run_menu == Some(MENU), |d| {
@@ -1313,9 +1313,9 @@ fn network_settings(mode: &str, services: bool, locked: Option<&'static str>, cx
     }));
     let mode = mode.to_string();
     let (symbol, hint) = match mode.as_str() {
-        "open" => ("alert", "Allows every site, including private networks."),
-        "offline" => ("ban", "Blocks all connections, including the agent's provider."),
-        _ => ("shield", "Only the agent's provider and approved sites."),
+        "open" => (Glyph::Warning, "Allows every site, including private networks."),
+        "offline" => (Glyph::Blocked, "Blocks all connections, including the agent's provider."),
+        _ => (Glyph::Rules, "Only the agent's provider and approved sites."),
     };
     div()
         .mt(px(theme::SPACE_16))
@@ -1378,7 +1378,7 @@ fn settings_preview(settings: &crate::approve::Settings) -> Div {
                 .gap(px(theme::SPACE_6))
                 .mb(px(theme::SPACE_4))
                 .text_color(theme::muted())
-                .child(icon("file", theme::ICON_SM, theme::muted()))
+                .child(icon(Glyph::File, theme::ICON_SM, theme::muted()))
                 .child(crate::approve::PROJECT_FILE),
         )
         .children(settings.changes().map(|(field, before, after)| {
@@ -1389,7 +1389,7 @@ fn settings_preview(settings: &crate::approve::Settings) -> Div {
                 .child(field)
                 .child(div().flex_1())
                 .child(div().text_color(theme::muted()).child(before.to_owned()))
-                .child(icon("arrow", theme::ICON_SM, theme::muted()))
+                .child(icon(Glyph::GoTo, theme::ICON_SM, theme::muted()))
                 .child(div().min_w(px(62.)).text_color(theme::text()).child(after.to_owned()))
         }))
         .when(removed.len() > 0, |d| {
@@ -1675,7 +1675,7 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
         })
         .children(preview.filter(|s| s.changed()).map(settings_preview))
         .children(review.parts.iter().filter(|p| !p.rows.is_empty()).map(review_part))
-        .when(review.unread, |d| d.child(empty_state("network", "Could not read the review", "").py(px(theme::SPACE_32))))
+        .when(review.unread, |d| d.child(empty_state(Glyph::Network, "Could not read the review", "").py(px(theme::SPACE_32))))
         .when(!review.port_services.is_empty() && review.done.is_none(), |d| d.child(service_ports(shell, &review.port_services, cx)))
         .scrolled(&shell.scroll("approval-body"));
 
@@ -1685,7 +1685,7 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
     // What this panel already saved, when that left another review to answer: a ⚠ is what the save
     // left out, such as an SSH host with no key.
     let foot = foot.children(review.earlier.iter().map(|line| {
-        let (mark, color) = if line.starts_with('⚠') { ("alert", theme::warning()) } else { ("check", theme::success()) };
+        let (mark, color) = if line.starts_with('⚠') { (Glyph::Warning, theme::warning()) } else { (Glyph::Ticked, theme::success()) };
         div()
             .flex()
             .items_center()
@@ -1784,7 +1784,7 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
             )
         }
         (_, None, Some(true)) => {
-            foot.child(div().flex().items_center().gap(px(theme::SPACE_8)).child(icon("check", theme::ICON_MD, theme::success())).child(said(
+            foot.child(div().flex().items_center().gap(px(theme::SPACE_8)).child(icon(Glyph::Ticked, theme::ICON_MD, theme::success())).child(said(
                 review.after.last().map(|l| l.trim_start_matches('✓').trim().to_string()).unwrap_or_else(|| "Approved".into()),
                 theme::success(),
             )))
@@ -1853,7 +1853,7 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
     };
 
     let worktree = main_of(w, &name).map(|m| div().min_w_0().text_size(px(theme::TEXT_BASE)).text_color(theme::muted()).clipped(format!("worktree of {}", m.name)));
-    let close = icon_button("close-approval", "x", "Closes the panel. The request keeps waiting.").on_click(cx.listener(|this, _, _, cx| this.close_approval(cx)));
+    let close = icon_button("close-approval", Glyph::Close, "Closes the panel. The request keeps waiting.").on_click(cx.listener(|this, _, _, cx| this.close_approval(cx)));
     Some(review_frame((label, color), name, worktree, close, headline, body, (!quiet).then_some(foot)))
 }
 
@@ -1982,7 +1982,7 @@ pub fn services_panel(shell: &Shell, cx: &mut Context<Shell>) -> Option<Div> {
                 .child(ButtonSize::LARGE.busy("services-yes", "Starting…")),
         ),
     };
-    let close = icon_button("close-services", "x", "Closes the panel. The services stay stopped.").on_click(cx.listener(|this, _, _, cx| this.close_services(cx)));
+    let close = icon_button("close-services", Glyph::Close, "Closes the panel. The services stay stopped.").on_click(cx.listener(|this, _, _, cx| this.close_services(cx)));
     // A fork's preview runs from the fork's folder, so the headline names the fork.
     let headline = match (&session.fork, session.serve().is_some()) {
         (Some(fork), _) => format!("Start fork {fork}'s dev server"),
@@ -2042,7 +2042,7 @@ pub fn blocked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
             body = body.child(div().mt(px(theme::SPACE_16)).flex().flex_col().child(notice(Tone::Warn, "This record belongs to another site", "Reopen this request.")));
         }
         Some(b) if b.unrecorded => {
-            body = body.child(empty_state("network", crate::ui::blocked::NOTHING_RECORDED, ""))
+            body = body.child(empty_state(Glyph::Network, crate::ui::blocked::NOTHING_RECORDED, ""))
         }
         Some(b) if !b.failed.is_empty() => {
             body = body.child(div().mt(px(theme::SPACE_16)).flex().flex_col().child(notice(Tone::Fail, "co:op could not read the record", b.failed.clone())))
@@ -2202,7 +2202,7 @@ pub fn blocked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
                             .text_size(px(theme::TEXT_BASE))
                             .text_color(theme::muted())
                             .hover(|s| s.text_color(theme::body()))
-                            .child(icon(if open { "chevron-down" } else { "right" }, theme::ICON_SM, theme::muted()))
+                            .child(icon(if open { Glyph::OpensBelow } else { Glyph::Right }, theme::ICON_SM, theme::muted()))
                             .child(if open { "Hide file change" } else { "Show file change" })
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.blocked_file = !this.blocked_file;
@@ -2292,7 +2292,7 @@ pub fn blocked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
                 Some(("Blocked", theme::danger())),
                 Some(div().child(project.clone())),
                 div().font_family(MONO).child(host),
-                icon_button("close-blocked", "x", "Closes the panel").on_click(cx.listener(|this, _, _, cx| this.close_blocked(cx))),
+                icon_button("close-blocked", Glyph::Close, "Closes the panel").on_click(cx.listener(|this, _, _, cx| this.close_blocked(cx))),
             ))
             .child(body.scrolled(&shell.scroll("blocked-body")))
             .when(info.as_ref().is_some_and(|b| b.fix.is_some()), |d| d.child(foot)),
@@ -2339,7 +2339,7 @@ pub fn record_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option
     let bytes: u64 = hosts.iter().map(|r| r.bytes).sum();
     let live = run.is_some_and(|r| r.live);
     // The page's stat tile, with the figure still read drawn as a placeholder of its size.
-    let tile = |glyph: &str, label: &str, value: String, color: gpui::Hsla, seed: usize| {
+    let tile = |glyph: Glyph, label: &str, value: String, color: gpui::Hsla, seed: usize| {
         let value = if failed {
             crate::ui::figure("—")
         } else if loaded {
@@ -2403,7 +2403,7 @@ pub fn record_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option
         Some(if live { ("Live", theme::working()) } else { ("Ended", theme::muted()) }),
         run.map(|r| div().child(ago_after("record-started", "started", r.started))),
         div().flex().items_center().gap(px(theme::SPACE_8)).child(div().min_w_0().clipped(project.clone())).child(short_id(&id, 8).font_weight(FontWeight::NORMAL).text_color(theme::muted())),
-        icon_button("record-close", "x", "Closes the network record").on_click(cx.listener(|this, _, _, cx| this.close_record(cx))),
+        icon_button("record-close", Glyph::Close, "Closes the network record").on_click(cx.listener(|this, _, _, cx| this.close_record(cx))),
     );
     let drawer = div().size_full().flex().flex_col().bg(theme::rail()).border_l_1().border_color(theme::rule()).occlude().child(head.mb(px(theme::SPACE_16)));
     if let Some((signed, refused)) = run.and_then(|r| r.ssh_only) {
@@ -2415,8 +2415,8 @@ pub fn record_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option
                         div()
                             .flex()
                             .gap(px(theme::SPACE_12))
-                            .child(tile("key", "SSH sign-ins", fmt_count(signed), theme::text(), 1))
-                            .child(tile("ban", "SSH refused", fmt_count(refused), theme::text(), 2)),
+                            .child(tile(Glyph::SignIn, "SSH sign-ins", fmt_count(signed), theme::text(), 1))
+                            .child(tile(Glyph::Blocked, "SSH refused", fmt_count(refused), theme::text(), 2)),
                     )
                     .child(div().mt(px(theme::SPACE_12)).text_color(theme::muted()).child("Only the SSH log is available for this run.")),
             ),
@@ -2430,11 +2430,11 @@ pub fn record_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option
                     .mx(px(theme::SPACE_20))
                     .flex()
                     .gap(px(theme::SPACE_12))
-                    .child(tile("network", "Connections", if w.demo { fmt_count(allowed) } else { totals.connections_label() }, theme::text(), 1))
+                    .child(tile(Glyph::Network, "Connections", if w.demo { fmt_count(allowed) } else { totals.connections_label() }, theme::text(), 1))
                     .child(inspect(
                         ActivityLink::Record,
                         tile(
-                            "ban",
+                            Glyph::Blocked,
                             "Blocked",
                             recorded(blocked as u64, !sources.is_empty(), totals.incomplete),
                             if blocked > 0 { theme::danger() } else { theme::text() },
@@ -2442,7 +2442,7 @@ pub fn record_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option
                         ),
                         cx,
                     ))
-                    .child(tile("network", "Data", if w.demo { fmt_bytes(bytes as f64) } else { totals.bytes_label() }, theme::text(), 3)),
+                    .child(tile(Glyph::Network, "Data", if w.demo { fmt_bytes(bytes as f64) } else { totals.bytes_label() }, theme::text(), 3)),
             )
             .child(
                 div()
@@ -2452,13 +2452,13 @@ pub fn record_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option
                     .overflow_y_scroll()
                     .px(px(theme::SPACE_20))
                     .pb(px(theme::SPACE_20))
-                    .when(failed, |d| d.child(empty_state("x-circle", "Could not read this network record", "co:op is trying again.")))
+                    .when(failed, |d| d.child(empty_state(Glyph::Failed, "Could not read this network record", "co:op is trying again.")))
                     .when(!failed, |d| {
                         d.child(section("Sites", hosts.len()))
                             .child(if !loaded {
                                 waiting(4, 10)
                             } else if hosts.is_empty() {
-                                panel().bg(theme::bg()).child(empty_state("network", "No sites recorded", ""))
+                                panel().bg(theme::bg()).child(empty_state(Glyph::Network, "No sites recorded", ""))
                             } else {
                                 panel()
                                     .bg(theme::bg())
@@ -2472,7 +2472,7 @@ pub fn record_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option
                             .child(if !loaded {
                                 waiting(6, 30)
                             } else if events.is_empty() {
-                                panel().bg(theme::bg()).child(empty_state("network", "No connections recorded", ""))
+                                panel().bg(theme::bg()).child(empty_state(Glyph::Network, "No connections recorded", ""))
                             } else {
                                 // The next page arrives with the world's next build.
                                 let more = (shell.mode == Mode::Live && events.len() < total).then(|| {

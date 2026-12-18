@@ -136,7 +136,7 @@ fn task_facts(text: &str) -> Option<Div> {
                 .flex()
                 .items_center()
                 .gap(px(theme::SPACE_6))
-                .child(icon("clock", theme::ICON_SM, theme::muted()))
+                .child(icon(Glyph::Waits, theme::ICON_SM, theme::muted()))
                 .child(format!("Waits until {}", fmt_when(at))),
         );
         any = true;
@@ -689,7 +689,7 @@ fn sections(
                         .child(section_title(ix, title, None, ix == 0, right))
                         .child(div().px(px(theme::SPACE_20)).pb(px(bottom)).child(body))
                 }))
-                .when(n == 0, |d| d.child(empty_state("file", "No task description here", "")))
+                .when(n == 0, |d| d.child(empty_state(Glyph::File, "No task description here", "")))
                 .scrolled(&scroll),
         )
         // A scroll set while drawing (following the conversation) lands after this was worked
@@ -722,7 +722,7 @@ fn sections(
             let at_end = used <= -f32::from(handle.max_offset().y) + 40.0;
             let line = top + n as f32 * SECTION_H + 12.0;
             let before = said_at.iter().any(|t| *t < line - 2.0);
-            let step = |id: &'static str, glyph: &'static str, says: &'static str, goes: bool, cx: &mut Context<Shell>| {
+            let step = |id: &'static str, glyph: Glyph, says: &'static str, goes: bool, cx: &mut Context<Shell>| {
                 let why = match id {
                     "talk-start" => "Already at the start of the conversation",
                     "talk-prev" => "No earlier message of yours or open question",
@@ -745,10 +745,10 @@ fn sections(
             // that has nowhere to go is dim.
             let mut steps: Vec<gpui::Stateful<Div>> = Vec::new();
             if inside && !said_at.is_empty() {
-                steps.push(step("talk-start", "chevrons-up", "The start of the conversation", before, cx));
-                steps.push(step("talk-prev", "up", "Your previous message, or an open question", before, cx));
-                steps.push(step("talk-next", "down", "Your next message, or an open question", !at_end, cx));
-                steps.push(step("talk-end", "chevrons-down", "The newest message", !at_end, cx));
+                steps.push(step("talk-start", Glyph::First, "The start of the conversation", before, cx));
+                steps.push(step("talk-prev", Glyph::Up, "Your previous message, or an open question", before, cx));
+                steps.push(step("talk-next", Glyph::Down, "Your next message, or an open question", !at_end, cx));
+                steps.push(step("talk-end", Glyph::Last, "The newest message", !at_end, cx));
             }
             (!steps.is_empty())
                 .then(|| div().absolute().bottom(px(12.)).right(px(18.)).child(scroll_steps("talk-steps", false).children(steps)))
@@ -834,7 +834,7 @@ fn option_row(ix: usize, option: &str, recommended: bool, on: bool) -> gpui::Sta
             d.child(chip_sized(PillSize::Small, theme::cyan()).mt(px(theme::SPACE_1)).child("Recommended"))
         })
         // Chosen is said by a mark as well as by the row's look.
-        .when(on, |d| d.child(div().mt(px(theme::SPACE_2)).flex_none().child(icon("check", theme::ICON_MD, theme::text()))))
+        .when(on, |d| d.child(div().mt(px(theme::SPACE_2)).flex_none().child(icon(Glyph::Ticked, theme::ICON_MD, theme::text()))))
 }
 
 fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Window, cx: &mut Context<Shell>) -> Div {
@@ -914,7 +914,7 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                 )),
                 Some(div().child(project.name.clone())),
                 t.title.clone(),
-                crate::controls::probe(icon_button("close-task", "x", "Closes this panel"), || "close task").on_click(cx.listener(|this, _, _, cx| this.close_task(cx))),
+                crate::controls::probe(icon_button("close-task", Glyph::Close, "Closes this panel"), || "close task").on_click(cx.listener(|this, _, _, cx| this.close_task(cx))),
             )
             // The facts under the title end the head: with none, it ends as the opening panel's does.
             .pb(px(theme::SPACE_4))
@@ -962,7 +962,7 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                                             .when(!q.answered && !on, |d| {
                                                 d.hover(|s| s.bg(theme::wash_hover())).tooltip(tip("Puts this question in the answer field")).on_click(cx.listener(move |this, _, window, cx| this.pick_question(number, window, cx)))
                                             })
-                                            .child(div().mt(px(theme::SPACE_2)).flex_none().child(if q.answered { icon("check", theme::ICON_SM, theme::success()) } else { icon("question", theme::ICON_SM, if on { theme::attention() } else { theme::muted() }) }))
+                                            .child(div().mt(px(theme::SPACE_2)).flex_none().child(if q.answered { icon(Glyph::Ticked, theme::ICON_SM, theme::success()) } else { icon(Glyph::Asks, theme::ICON_SM, if on { theme::attention() } else { theme::muted() }) }))
                                             .child(
                                                 div()
                                                     .flex_1()
@@ -996,7 +996,7 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                                             .text_size(px(theme::TEXT_SM))
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(theme::attention())
-                                            .child(icon("question", theme::ICON_SM, theme::attention()))
+                                            .child(icon(Glyph::Asks, theme::ICON_SM, theme::attention()))
                                             .child(match (asking, decision) {
                                                 (Some(q), Some(d)) => format!("Question {} of {}", q.number, d.total),
                                                 (_, d) => d.map(OpenDecision::label).unwrap_or_else(|| "Needs your answer".into()),
@@ -1081,7 +1081,7 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                             .hover(|s| s.text_color(theme::body()))
                             .on_click(cx.listener(move |this, _, _, cx| this.copy(&id, cx)))
                             .child(div().min_w_0().font_family(MONO).text_size(px(theme::TEXT_SM)).clipped(t.id.clone()))
-                            .child(icon("copy", theme::ICON_SM, theme::muted())),
+                            .child(icon(Glyph::Copy, theme::ICON_SM, theme::muted())),
                     )
                     .child(label_field(shell, w, &t.more.labels, false, window, cx).mt(px(theme::SPACE_12)))
                     .children(task_facts(&docs.task).map(|f| f.mt(px(theme::SPACE_12))))
@@ -1317,7 +1317,7 @@ fn screens_chip(key: &str, total: usize, new: usize) -> gpui::Stateful<Div> {
     chip_sized(PillSize::Small, theme::cyan())
         .id(SharedString::from(format!("screens-{key}")))
         .gap(px(theme::SPACE_4))
-        .child(icon("image", theme::ICON_XS, theme::cyan()))
+        .child(icon(Glyph::Picture, theme::ICON_XS, theme::cyan()))
         .child(format!("{new} new"))
         .tooltip(tip(format!("{new} of {total} screenshots not opened yet")))
 }
@@ -1400,7 +1400,7 @@ fn screens_feed(
     let unknown = (!unknown.is_empty()).then(|| format!("No task here has the id {}", unknown.join(", ")));
     if list.is_empty() {
         let hint = unknown.unwrap_or_else(|| empty.1.to_string());
-        return page_state(empty_state("image", empty.0, &hint)).into_any_element();
+        return page_state(empty_state(Glyph::Picture, empty.0, &hint)).into_any_element();
     }
     let total = list.len();
     let shown = shell.rows_shown("screens-feed", 8, total);
@@ -1504,7 +1504,7 @@ fn screens_feed(
                             .text_size(px(theme::TEXT_SM))
                             .text_color(if new > 0 { theme::cyan() } else { theme::muted() })
                             .when(!shots.is_empty(), |d| {
-                                d.child(if new > 0 { icon("image", theme::ICON_SM, theme::cyan()) } else { icon("check", theme::ICON_SM, opened_color()) })
+                                d.child(if new > 0 { icon(Glyph::Picture, theme::ICON_SM, theme::cyan()) } else { icon(Glyph::Ticked, theme::ICON_SM, opened_color()) })
                             })
                             .child(seen_line),
                     )
@@ -1700,8 +1700,8 @@ fn draft_card(d: &DraftCard, labeled: bool, cx: &mut Context<Shell>) -> gpui::St
                 .items_start()
                 .gap(px(theme::SPACE_6))
                 .pr(px(theme::SPACE_16))
-                .when(d.priority == "high", |d| d.child(div().mt(px((19. - theme::ICON_SM) / 2.)).flex_none().child(icon("flame", theme::ICON_SM, theme::text()))))
-                .when(d.priority == "low", |d| d.child(div().mt(px((19. - theme::ICON_SM) / 2.)).flex_none().child(icon("down", theme::ICON_SM, theme::muted()))))
+                .when(d.priority == "high", |d| d.child(div().mt(px((19. - theme::ICON_SM) / 2.)).flex_none().child(icon(Glyph::HighPriority, theme::ICON_SM, theme::text()))))
+                .when(d.priority == "low", |d| d.child(div().mt(px((19. - theme::ICON_SM) / 2.)).flex_none().child(icon(Glyph::Down, theme::ICON_SM, theme::muted()))))
                 .child(
                     div()
                         .flex_1()
@@ -1741,7 +1741,7 @@ fn draft_card(d: &DraftCard, labeled: bool, cx: &mut Context<Shell>) -> gpui::St
                     c.child(div().flex_none().max_w(px(110.)).text_color(theme::body()).clipped(name))
                 })
                 .when(d.files > 0, |c| {
-                    c.child(div().flex().items_center().gap(px(theme::SPACE_4)).child(icon("paperclip", theme::ICON_SM, theme::muted())).child(d.files.to_string()))
+                    c.child(div().flex().items_center().gap(px(theme::SPACE_4)).child(icon(Glyph::Attachment, theme::ICON_SM, theme::muted())).child(d.files.to_string()))
                 })
                 .child(div().flex_1())
                 .child(div().flex_none().child("Draft")),
@@ -1756,7 +1756,7 @@ fn draft_card(d: &DraftCard, labeled: bool, cx: &mut Context<Shell>) -> gpui::St
                     cx.stop_propagation();
                     this.ask_discard_draft(at, cx)
                 }))
-                .child(icon("trash", theme::ICON_XS, theme::muted())),
+                .child(icon(Glyph::Discard, theme::ICON_XS, theme::muted())),
         )
 }
 
@@ -1823,7 +1823,7 @@ fn card_meta(
                     .flex_none()
                     .flex()
                     .items_center()
-                    .child(icon("comment", theme::ICON_SM, theme::muted()))
+                    .child(icon(Glyph::Comment, theme::ICON_SM, theme::muted()))
                     .tooltip(tip("This task has a conversation")),
             )
         })
@@ -1851,7 +1851,7 @@ fn card_meta(
                             })),
                             None => d,
                         })
-                        .child(icon("commit", theme::ICON_SM, theme::muted()))
+                        .child(icon(Glyph::Commit, theme::ICON_SM, theme::muted()))
                         .child(mono(c.sha.chars().take(7).collect::<String>()).flex_none().text_size(px(theme::TEXT_XS)).text_color(theme::body()))
                         .child(card_delta("+", c.added, theme::success()))
                         .child(card_delta("−", c.removed, theme::danger())),
@@ -1952,8 +1952,8 @@ fn card(
                         .flex()
                         .items_start()
                         .gap(px(theme::SPACE_6))
-                        .when(t.more.priority == "high", |d| d.child(div().mt(px((19. - theme::ICON_SM) / 2.)).flex_none().child(icon("flame", theme::ICON_SM, theme::text()))))
-                        .when(t.more.priority == "low", |d| d.child(div().mt(px((19. - theme::ICON_SM) / 2.)).flex_none().child(icon("down", theme::ICON_SM, theme::muted()))))
+                        .when(t.more.priority == "high", |d| d.child(div().mt(px((19. - theme::ICON_SM) / 2.)).flex_none().child(icon(Glyph::HighPriority, theme::ICON_SM, theme::text()))))
+                        .when(t.more.priority == "low", |d| d.child(div().mt(px((19. - theme::ICON_SM) / 2.)).flex_none().child(icon(Glyph::Down, theme::ICON_SM, theme::muted()))))
                         .child(
                             div()
                                 .flex_1()
@@ -1986,7 +1986,7 @@ fn card(
                                 .gap(px(theme::SPACE_6))
                                 .min_w_0()
                                 .text_color(theme::muted())
-                                .child(icon("clock", theme::ICON_SM, theme::muted()))
+                                .child(icon(Glyph::Waits, theme::ICON_SM, theme::muted()))
                                 .child(div().min_w_0().clipped(what)),
                         ),
                     )
@@ -2016,7 +2016,7 @@ fn card(
         )
         // What it needs from the owner: the card's bottom edge, as the working state below is.
         .when(open && (t.needs_answer || stuck.is_some()), |d| {
-            let line = |name: &'static str, text: String| {
+            let line = |name: Glyph, text: String| {
                 div()
                     .flex()
                     .items_start()
@@ -2040,15 +2040,15 @@ fn card(
                     .text_size(px(theme::TEXT_SM))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(theme::attention())
-                    .when(t.needs_answer, |d| d.child(line("question", "Needs your answer".into())))
-                    .when_some(stuck.clone(), |d, why| d.child(line("alert", why))),
+                    .when(t.needs_answer, |d| d.child(line(Glyph::Asks, "Needs your answer".into())))
+                    .when_some(stuck.clone(), |d, why| d.child(line(Glyph::Warning, why))),
             )
         })
         // An agent is to describe it, and has not started or has stopped short of that.
         .when_some(investigating.filter(|mark| *mark != Investigating::Runs && !talk.as_ref().is_some_and(|th| th.unread())), |d, mark| {
             let (color, text, glyph) = match mark {
-                Investigating::Waits => (theme::muted(), "Waiting to investigate", "clock"),
-                _ => (theme::attention(), "Waiting for you", "comment"),
+                Investigating::Waits => (theme::muted(), "Waiting to investigate", Glyph::Waits),
+                _ => (theme::attention(), "Waiting for you", Glyph::Comment),
             };
             d.child(
                 div()
@@ -2091,7 +2091,7 @@ fn card(
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(if unread { theme::attention() } else { theme::text() })
                         .child(if agent.is_empty() || unread {
-                            icon("comment", theme::ICON_SM, color)
+                            icon(Glyph::Comment, theme::ICON_SM, color)
                         } else {
                             agent_icon(&agent, RunKind::Editor, theme::ICON_SM, theme::text())
                         })
@@ -2462,7 +2462,7 @@ fn no_match(shell: &Shell, cx: &mut Context<Shell>) -> Div {
         (false, false) => "Clear search",
         _ => "Clear labels",
     };
-    empty_state("search", &title, "").child(div().mt(px(theme::SPACE_12)).child(crate::controls::probe(button("tasks-clear-filters", clear, false), || "tasks clear filters").on_click(
+    empty_state(Glyph::Search, &title, "").child(div().mt(px(theme::SPACE_12)).child(crate::controls::probe(button("tasks-clear-filters", clear, false), || "tasks clear filters").on_click(
         cx.listener(|this, _, _, cx| {
             this.task_search.update(cx, |i, cx| i.set_text("", cx));
             this.task_labels.clear();
@@ -2536,13 +2536,13 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
             return page_state(shell.loading_state("Reading projects…")).into_any_element();
         }
         let add = button("tasks-add-project", "Add a project", true).on_click(cx.listener(|this, _, _, cx| this.choose_project(cx)));
-        let none = empty_state("folder", "No project yet",
+        let none = empty_state(Glyph::Folder, "No project yet",
             "A project is a folder with a Git repository. Its tasks show here once you add it.");
         return page_state(none.child(div().mt(px(theme::SPACE_12)).child(add))).into_any_element();
     }
     if projects.iter().all(|p| !p.loaded) {
         if w.projects_interrupted || projects.iter().any(|p| p.task_warning.is_some()) {
-            return page_state(empty_state("x-circle", "Tasks unavailable",
+            return page_state(empty_state(Glyph::Failed, "Tasks unavailable",
                 "co:op could not read them and is trying again.")).into_any_element();
         }
         return page_state(shell.loading_state("Reading tasks…")).into_any_element();
@@ -2666,7 +2666,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                     })),
             )
         } else {
-            chip.child(icon("chevron-down", theme::ICON_XS, theme::muted()))
+            chip.child(icon(Glyph::OpensBelow, theme::ICON_XS, theme::muted()))
         };
         let slot = div().relative().flex_none().child(chip).when(open, |d| {
             d.child(gpui::deferred(release_menu(release, choices, cx)).with_priority(2))
@@ -2844,11 +2844,11 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                                     .items_center()
                                     .gap(px(theme::SPACE_2))
                                     .child(
-                                        icon_button_if("timeline-zoom-out", "minus", "Zooms out  ⌘ scroll or pinch", less, "Zoomed out as far as the chart goes")
+                                        icon_button_if("timeline-zoom-out", Glyph::Less, "Zooms out  ⌘ scroll or pinch", less, "Zoomed out as far as the chart goes")
                                             .when(less, |d| d.on_click(cx.listener(|this, _, _, cx| this.timeline_zoom(1.0 / 1.5, cx)))),
                                     )
                                     .child(
-                                        icon_button_if("timeline-zoom-in", "plus", "Zooms in  ⌘ scroll or pinch", more, "Zoomed in as far as the chart goes")
+                                        icon_button_if("timeline-zoom-in", Glyph::Add, "Zooms in  ⌘ scroll or pinch", more, "Zoomed in as far as the chart goes")
                                             .when(more, |d| d.on_click(cx.listener(|this, _, _, cx| this.timeline_zoom(1.5, cx)))),
                                     )
                                     .child(
@@ -2879,7 +2879,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                                     .relative()
                                     .flex_none()
                                     .child(
-                                        icon_button("search-open", "search", "Opens the task search  ⌘F")
+                                        icon_button("search-open", Glyph::Search, "Opens the task search  ⌘F")
                                             .when(search_typed, |b| b.bg(alpha(theme::cyan(), 0.14)))
                                             .on_click(cx.listener(move |_, _, window, cx| {
                                                 window.focus(&field.read(cx).focus_handle(cx), cx);
@@ -3062,7 +3062,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
     // Where the window's edge cuts a column: a rule, and an arrow to the columns past it.
     let (offset, max) = (-f32::from(board_scroll.offset().x), f32::from(board_scroll.max_offset().x));
     let step = column_w + 14.;
-    let edge = |id: &'static str, glyph: &'static str, says: &'static str, right: bool, cx: &mut Context<Shell>| {
+    let edge = |id: &'static str, glyph: Glyph, says: &'static str, right: bool, cx: &mut Context<Shell>| {
         let handle = board_scroll.clone();
         div()
             .absolute()
@@ -3200,7 +3200,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
         .flex()
         .child(div().flex_1().min_w_0().h_full().flex().flex_col().px(px(theme::SPACE_28)).child(toolbar).child(
             if let Some(empty) = release_gone {
-                page_state(empty_state("tasks", &empty, "")).into_any_element()
+                page_state(empty_state(Glyph::Tasks, &empty, "")).into_any_element()
             } else if unmatched {
                 page_state(no_match(shell, cx)).into_any_element()
             } else if shell.task_group == TaskGroup::Timeline {
@@ -3228,8 +3228,8 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                             .children(board)
                             .scrolled_sideways(&shell.scroll("board")),
                     )
-                    .when(cut_left, |d| d.child(edge("board-back", "left", "Shows the previous columns", false, cx)))
-                    .when(cut_right, |d| d.child(edge("board-more", "right", "Show the next columns", true, cx)))
+                    .when(cut_left, |d| d.child(edge("board-back", Glyph::Left, "Shows the previous columns", false, cx)))
+                    .when(cut_right, |d| d.child(edge("board-more", Glyph::Right, "Show the next columns", true, cx)))
                     .into_any_element()
             },
         ))
@@ -3292,7 +3292,7 @@ fn opening_panel(shell: &Shell, project: &str, title: &str, backlog: bool, cx: &
                 Some(if backlog { ("Backlog", theme::cyan()) } else { ("Todo", theme::body()) }),
                 Some(div().child(project.to_string())),
                 title.to_string(),
-                icon_button("close-task", "x", "Closes this panel").on_click(cx.listener(move |this, _, _, cx| close(this, cx))),
+                icon_button("close-task", Glyph::Close, "Closes this panel").on_click(cx.listener(move |this, _, _, cx| close(this, cx))),
             )
             .pb(px(theme::SPACE_4))
             .child(div().mt(px(theme::SPACE_12))),
@@ -3371,7 +3371,7 @@ fn label_field(shell: &Shell, w: &World, labels: &[String], boxed: bool, window:
                             }),
                         )
                         .when(new, |d| {
-                            d.child(icon("plus", theme::ICON_XS, theme::cyan())).child(div().flex_none().text_color(theme::muted()).child("Create"))
+                            d.child(icon(Glyph::Add, theme::ICON_XS, theme::cyan())).child(div().flex_none().text_color(theme::muted()).child("Create"))
                         })
                         .child(div().text_color(theme::text()).child(offer.clone()))
                 })),
@@ -3415,7 +3415,7 @@ fn label_field(shell: &Shell, w: &World, labels: &[String], boxed: bool, window:
                     cx.notify();
                 }))
                 .when(focused, |d| d.on_mouse_down_out(cx.listener(|this, _, _, cx| this.leave_label(cx))))
-                .child(icon("plus", theme::ICON_XS, theme::muted()))
+                .child(icon(Glyph::Add, theme::ICON_XS, theme::muted()))
                 .child(shell.label_input.clone())
                 .children(list),
         )
@@ -3494,8 +3494,8 @@ fn queue_run(shell: &Shell, w: &World, project: &str) -> QueueRun {
 /// tooltip says the rest.
 fn queue_button(shell: &Shell, w: &World, project: &str, todo: bool, roomy: bool, cx: &mut Context<Shell>) -> Div {
     let stop_label = if roomy { "Stop after this task" } else { "Stop" };
-    let start = || ButtonSize::SMALL.icon(icon("play", theme::ICON_SM, theme::body()));
-    let stop = || ButtonSize::SMALL.icon(icon("pause", theme::ICON_SM, theme::working()));
+    let start = || ButtonSize::SMALL.icon(icon(Glyph::Start, theme::ICON_SM, theme::body()));
+    let stop = || ButtonSize::SMALL.icon(icon(Glyph::Pause, theme::ICON_SM, theme::working()));
     let name = project.to_string();
     let it = match queue_run(shell, w, project) {
         QueueRun::Stoppable => stop()
@@ -3550,7 +3550,7 @@ fn queue_menu(shell: &Shell, w: &World, names: &[&str], cx: &mut Context<Shell>)
         .flex_none()
         .child(probe(
             ButtonSize::SMALL
-                .icon(icon("play", theme::ICON_SM, theme::body()))
+                .icon(icon(Glyph::Start, theme::ICON_SM, theme::body()))
                 .chevron()
                 .button("queue-choose", "Start", false)
                 .tooltip(tip("Agents work the Todo tasks of the project you choose, one after another."))
@@ -3591,7 +3591,7 @@ fn project_picker(shell: &Shell, projects: &[&Project], chosen: &str, cx: &mut C
                 .border_color(theme::border_field())
                 .bg(theme::inset())
                 .child(div().min_w_0().clipped(if chosen.is_empty() { "Choose a project" } else { chosen }.to_string()))
-                .child(icon("chevron-down", theme::ICON_SM, theme::muted()))
+                .child(icon(Glyph::OpensBelow, theme::ICON_SM, theme::muted()))
                 .on_click(cx.listener(|this, _, window, cx| this.toggle_filter_menu("create-project", window, cx))),
         )
         .when(open, |d| d.child(gpui::deferred(menu).with_priority(2)))
@@ -3663,7 +3663,7 @@ fn queue_picker(shell: &Shell, p: &Project, chosen: Option<&str>, cx: &mut Conte
                 .bg(theme::inset())
                 .when_some(chosen.filter(|_| !open), |d, path| d.tooltip(tip(path.to_owned())))
                 .child(div().min_w_0().clipped(chosen.map_or_else(|| format!("Choose a {}", queue_heading(p).to_lowercase()), |path| queue_label(p, path))))
-                .child(icon("chevron-down", theme::ICON_SM, theme::muted()))
+                .child(icon(Glyph::OpensBelow, theme::ICON_SM, theme::muted()))
                 .on_click(cx.listener(|this, _, window, cx| this.toggle_filter_menu("create-queue", window, cx))),
         )
         .when(open, |d| d.child(gpui::deferred(menu).with_priority(2)))
@@ -3708,7 +3708,7 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
             // Where the new task goes stands where an open task's state does.
             Some(kind),
             "New task",
-            icon_button("create-close", "x", "Closes the form. The draft stays on the board.").on_click(cx.listener(|this, _, _, cx| this.hide_create(cx))),
+            icon_button("create-close", Glyph::Close, "Closes the form. The draft stays on the board.").on_click(cx.listener(|this, _, _, cx| this.hide_create(cx))),
         ))
         .child(
             div()
@@ -3833,7 +3833,7 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
                                     .child(if typing {
                                         div().size(px(14.)).flex_none().rounded(px(theme::RADIUS_4)).border_1().border_color(theme::border_input())
                                     } else {
-                                        div().flex_none().child(icon("plus", theme::ICON_SM, theme::muted()))
+                                        div().flex_none().child(icon(Glyph::Add, theme::ICON_SM, theme::muted()))
                                     })
                                     .child(div().flex_1().min_w_0().child(shell.subtask_input.clone()))
                                     .when(typing, |d| {
@@ -3855,7 +3855,7 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
                                         // The last row of the box: its focus ring follows the box's corners.
                                         .rounded_b(px(theme::RADIUS_INNER))
                                         .cursor_text()
-                                        .child(div().flex_none().child(icon("plus", theme::ICON_SM, theme::muted())))
+                                        .child(div().flex_none().child(icon(Glyph::Add, theme::ICON_SM, theme::muted())))
                                         .child(div().text_size(px(theme::TEXT_MD)).text_color(theme::muted()).child("Add a subtask"))
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.add_subtask(cx);
@@ -3897,7 +3897,7 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
                                                 this.create_files.retain(|f| f.to_string_lossy() != drop);
                                                 cx.notify();
                                             }))
-                                            .child(icon("x", theme::ICON_XS, theme::text())),
+                                            .child(icon(Glyph::Close, theme::ICON_XS, theme::text())),
                                     )
                             })))
                         })
@@ -3914,7 +3914,7 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
                                 .bg(theme::inset())
                                 .border_1()
                                 .border_color(theme::ring())
-                                .child(icon("file", theme::ICON_SM, theme::muted()))
+                                .child(icon(Glyph::File, theme::ICON_SM, theme::muted()))
                                 .child(
                                     div()
                                         .flex_1()
@@ -3950,7 +3950,7 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
                                     s.bg(alpha(theme::cyan(), 0.08)).border_color(alpha(theme::cyan(), 0.7))
                                 })
                                 .on_click(cx.listener(|this, _, _, cx| this.choose_files(cx)))
-                                .when(files.is_empty(), |d| d.child(icon("image", theme::ICON_LG, theme::muted())))
+                                .when(files.is_empty(), |d| d.child(icon(Glyph::Picture, theme::ICON_LG, theme::muted())))
                                 .child(div().text_size(px(theme::TEXT_BASE)).text_color(theme::body()).child(if files.is_empty() {
                                     "Drop screenshots or files here, or choose them"
                                 } else {
@@ -4017,7 +4017,7 @@ fn details_toggle(shell: &Shell, cx: &mut Context<Shell>) -> gpui::Stateful<Div>
         .text_color(theme::body())
         .hover(|s| s.text_color(theme::text()))
         .tooltip(tip(if open { "Hides Acceptance, Approach, subtasks, labels and priority." } else { "Shows Acceptance, Approach, subtasks, labels and priority." }))
-        .child(icon(if open { "chevron-down" } else { "right" }, theme::ICON_SM, theme::muted()))
+        .child(icon(if open { Glyph::OpensBelow } else { Glyph::Right }, theme::ICON_SM, theme::muted()))
         .child("Details")
         .when(!open && written > 0, |d| d.child(div().font_weight(FontWeight::NORMAL).text_color(theme::muted()).child(format!("{written} written"))))
         .on_click(cx.listener(|this, _, _, cx| {
@@ -4205,7 +4205,7 @@ pub fn artifacts(shell: &Shell, files: &[Artifact], cx: &mut Context<Shell>) -> 
                                             .items_center()
                                             .justify_center()
                                             .gap(px(theme::SPACE_8))
-                                            .child(icon("file", theme::ICON_LG, theme::muted()))
+                                            .child(icon(Glyph::File, theme::ICON_LG, theme::muted()))
                                             .when(!kind.is_empty(), |d| {
                                                 d.child(
                                                     div()
@@ -4239,7 +4239,7 @@ pub fn artifacts(shell: &Shell, files: &[Artifact], cx: &mut Context<Shell>) -> 
                                             cx.stop_propagation();
                                             this.reveal(&show, cx);
                                         }))
-                                        .child(icon("external", theme::ICON_SM, theme::body())),
+                                        .child(icon(Glyph::OpenOutside, theme::ICON_SM, theme::body())),
                                 ),
                         )
                         .child(
@@ -4279,7 +4279,7 @@ pub(super) fn screenshot_tile(id: String, source: Option<std::path::PathBuf>, he
 
 /// What a screenshot tile shows in place of its picture.
 fn tile_mark() -> Div {
-    div().size_full().flex().items_center().justify_center().child(icon("image", theme::ICON_MD, theme::muted()))
+    div().size_full().flex().items_center().justify_center().child(icon(Glyph::Picture, theme::ICON_MD, theme::muted()))
 }
 
 fn shot_caption(text: String) -> Div {
@@ -4395,7 +4395,7 @@ pub fn screenshots(
                         .items_center()
                         .justify_center()
                         .bg(opened_color())
-                        .child(icon("check", theme::ICON_SM, theme::on_accent())),
+                        .child(icon(Glyph::Ticked, theme::ICON_SM, theme::on_accent())),
                 )
             })
     };
@@ -4543,7 +4543,7 @@ fn detail_extras(shell: &Shell, w: &World, p: &Project, t: &Task, cx: &mut Conte
                     .gap(px(theme::SPACE_8))
                     .text_size(px(theme::TEXT_BASE))
                     .on_click(cx.listener(move |this, _, _, cx| this.open_task(&name, &on, cx)))
-                    .child(icon("clock", theme::ICON_SM, theme::cyan()))
+                    .child(icon(Glyph::Waits, theme::ICON_SM, theme::cyan()))
                     .child(div().flex_none().text_color(theme::muted()).child("Waits for"))
                     .child(div().min_w_0().text_color(theme::cyan()).clipped(title)),
             )
@@ -4556,7 +4556,7 @@ fn detail_extras(shell: &Shell, w: &World, p: &Project, t: &Task, cx: &mut Conte
                     .gap(px(theme::SPACE_8))
                     .text_size(px(theme::TEXT_BASE))
                     .text_color(theme::muted())
-                    .child(icon("gauge", theme::ICON_SM, theme::muted()))
+                    .child(icon(Glyph::Usage, theme::ICON_SM, theme::muted()))
                     .child(if t.state == TaskState::Done { "Cost" } else { "Cost so far" })
                     .child(div().flex_1())
                     .when_some(t.more.tokens, |d, n| d.child(num(format!("{} tok", fmt_tokens(n)))))
@@ -4584,7 +4584,7 @@ pub const CHANGES_SHOWN: usize = 4;
 /// chevron, since the row opens it on the Review page.
 fn change_row(
     id: SharedString,
-    glyph: &'static str,
+    glyph: Glyph,
     color: gpui::Hsla,
     title: String,
     facts: Div,
@@ -4621,7 +4621,7 @@ fn change_row(
                 .child(facts.flex().items_center().gap(px(theme::SPACE_6)).min_w_0().text_size(px(theme::TEXT_XS)).text_color(theme::muted())),
         )
         .when(added + removed > 0, |d| d.child(super::review::counts(added, removed)))
-        .child(icon("right", theme::ICON_SM, theme::muted()))
+        .child(icon(Glyph::Right, theme::ICON_SM, theme::muted()))
 }
 
 /// What the task changed in the code: the fork that holds its work, and each commit that carries
@@ -4653,7 +4653,7 @@ fn delivery(shell: &Shell, w: &World, p: &Project, t: &Task, cx: &mut Context<Sh
             .when(!f.agent.is_empty(), |d| d.child(dot_sep()).child(div().clipped(f.agent.clone())))
             .when_some(f.updated_at, |d, at| d.child(dot_sep()).child(ago("change-fork-updated", at).flex_none()));
         rows.push(
-            change_row("change-fork".into(), "git-fork", color, format!("Fork {}", f.name), facts, f.added, f.removed)
+            change_row("change-fork".into(), Glyph::Fork, color, format!("Fork {}", f.name), facts, f.added, f.removed)
                 .on_click(cx.listener(move |this, _, _, cx| this.open_fork(&project, &name, cx))),
         );
     }
@@ -4668,7 +4668,7 @@ fn delivery(shell: &Shell, w: &World, p: &Project, t: &Task, cx: &mut Context<Sh
         rows.push(
             change_row(
                 SharedString::from(format!("change-commit-{i}")),
-                "commit",
+                Glyph::Commit,
                 theme::muted(),
                 c.subject.clone(),
                 facts,
@@ -4961,7 +4961,7 @@ pub fn agent_row(
 
 /// The button in `agent_row` that stops an idle agent; the caller says what stops and how.
 pub fn agent_stop(id: &'static str, says: &'static str) -> gpui::Stateful<Div> {
-    IconSize::SMALL.button(id, "power", says)
+    IconSize::SMALL.button(id, Glyph::Stop, says)
 }
 
 /// What a row of agent pickers is for, in front of it: without it the row reads as loose settings.
@@ -5010,7 +5010,7 @@ pub fn run_pickers(shell: &Shell, w: &World, at: u8, dir: String, cx: &mut Conte
         w.providers.iter().filter(|pr| pr.name.to_lowercase() == target).flat_map(|pr| pr.accounts.iter()).collect();
     let empty = ModelList::default();
     let models = shell.models.get(&target).unwrap_or(&empty);
-    let chevron = || icon("chevron-down", theme::ICON_SM, theme::muted());
+    let chevron = || icon(Glyph::OpensBelow, theme::ICON_SM, theme::muted());
     // Automatic review and the drawer both use the project's live ACP session.
     let speed = !preset && matches!(at, 1 | 4) && matches!(target.as_str(), "codex" | "claude");
     let changed = run_account.is_some() || run_effort.is_some() || (speed && run_speed != Speed::Standard);
@@ -5020,7 +5020,7 @@ pub fn run_pickers(shell: &Shell, w: &World, at: u8, dir: String, cx: &mut Conte
         .flex_none()
         .child(
             picker("pick-agent", on("agent"))
-                .child(if preset { icon("layers", theme::ICON_SM, theme::text()) } else { agent_icon(&target, RunKind::Run, theme::ICON_SM, theme::text()) })
+                .child(if preset { icon(Glyph::AllProjects, theme::ICON_SM, theme::text()) } else { agent_icon(&target, RunKind::Run, theme::ICON_SM, theme::text()) })
                 .child(target.clone())
                 .child(chevron())
                 .on_click({
@@ -5037,7 +5037,7 @@ pub fn run_pickers(shell: &Shell, w: &World, at: u8, dir: String, cx: &mut Conte
                             d.child(
                                 menu_row(
                                     "agent-sign-in",
-                                    Some(icon("key", theme::ICON_SM, theme::attention()).into_any_element()),
+                                    Some(icon(Glyph::SignIn, theme::ICON_SM, theme::attention()).into_any_element()),
                                     "Sign in to an account".into(),
                                     None,
                                     false,
@@ -5079,7 +5079,7 @@ pub fn run_pickers(shell: &Shell, w: &World, at: u8, dir: String, cx: &mut Conte
                                     let usable = missing.is_empty();
                                     let row = menu_row(
                                         ("preset", i),
-                                        Some(icon("layers", theme::ICON_SM, if usable { theme::text() } else { theme::muted() }).into_any_element()),
+                                        Some(icon(Glyph::AllProjects, theme::ICON_SM, if usable { theme::text() } else { theme::muted() }).into_any_element()),
                                         name.clone(),
                                         None,
                                         *name == target,
@@ -5144,7 +5144,7 @@ pub fn run_pickers(shell: &Shell, w: &World, at: u8, dir: String, cx: &mut Conte
         .child(
             picker("pick-options", on("options"))
                 .px(px(theme::SPACE_6))
-                .child(icon("sliders", theme::ICON_SM, if changed { theme::cyan() } else { theme::body() }))
+                .child(icon(Glyph::Options, theme::ICON_SM, if changed { theme::cyan() } else { theme::body() }))
                 .when(!on("options"), |d| d.tooltip(tip(if speed { "Account, speed and effort" } else { "Account and effort" })))
                 .on_click({
                     let dir = dir.clone();
@@ -5313,7 +5313,7 @@ fn picked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                     .key_context("Unpick")
                     .tooltip(tip("Takes the task out of the selection"))
                     .on_click(cx.listener(move |this, _, _, cx| this.pick_task(&project, &id, cx)))
-                    .child(icon("x", theme::ICON_SM, theme::muted())),
+                    .child(icon(Glyph::Close, theme::ICON_SM, theme::muted())),
             )
     });
     div()
@@ -5330,7 +5330,7 @@ fn picked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                 None,
                 None,
                 format!("{} tasks", tasks.len()),
-                icon_button("clear-picked", "x", "Clears the selection").on_click(cx.listener(|this, _, _, cx| this.clear_picked(cx))),
+                icon_button("clear-picked", Glyph::Close, "Clears the selection").on_click(cx.listener(|this, _, _, cx| this.clear_picked(cx))),
             )
             .when(total > 0, |d| {
                 d.child(
@@ -5448,7 +5448,7 @@ fn run_bar(shell: &Shell, w: &World, p: &Project, t: &Task, cx: &mut Context<She
                 .child(
                     button("task-more", "Actions", false)
                         .gap(px(theme::SPACE_6))
-                        .child(icon("chevron-down", theme::ICON_SM, theme::body()))
+                        .child(icon(Glyph::OpensBelow, theme::ICON_SM, theme::body()))
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_run_menu("task-more", "", cx))),
                 )
                 .when(open, |d| {
@@ -5754,7 +5754,7 @@ pub fn queued(shell: &Shell, to: crate::queue::To, cx: &mut Context<Shell>) -> O
         let text = div().flex_1().min_w_0().text_size(px(theme::TEXT_MD)).line_height(px(theme::LINE_MD)).text_color(theme::body());
         if open {
             return row
-                .child(div().mt(px(theme::SPACE_4)).flex_none().child(icon("pencil", theme::ICON_SM, theme::body())))
+                .child(div().mt(px(theme::SPACE_4)).flex_none().child(icon(Glyph::Edit, theme::ICON_SM, theme::body())))
                 .child(text.child("Editing queued message"))
                 .child(
                     action(("queued-cancel", key))
@@ -5768,7 +5768,7 @@ pub fn queued(shell: &Shell, to: crate::queue::To, cx: &mut Context<Shell>) -> O
         }
         if chosen {
             return row
-                .child(div().mt(px(theme::SPACE_4)).flex_none().child(icon("up", theme::ICON_SM, theme::cyan())))
+                .child(div().mt(px(theme::SPACE_4)).flex_none().child(icon(Glyph::Send, theme::ICON_SM, theme::cyan())))
                 .child({
                     let (shown, _) = queued_tags(&message.text);
                     text.clamped_styled(3, gpui::StyledText::new(shown.clone()), shown.into())
@@ -5778,19 +5778,19 @@ pub fn queued(shell: &Shell, to: crate::queue::To, cx: &mut Context<Shell>) -> O
         let send = match why_not {
             Some(why) => disabled(remove_button(("queued-now", key), theme::HEIGHT_INLINE), why)
                 .cursor_default()
-                .child(icon("up", theme::ICON_XS, theme::text_disabled())),
+                .child(icon(Glyph::Send, theme::ICON_XS, theme::text_disabled())),
             None => small(("queued-now", key))
                 .tooltip(tip(now_tip))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     this.send_now(now.clone(), vec![id], cx)
                 }))
-                .child(icon("up", theme::ICON_XS, theme::muted())),
+                .child(icon(Glyph::Send, theme::ICON_XS, theme::muted())),
         };
         row.cursor_text()
             .hover(|s| s.bg(theme::wash_hover()))
             .on_click(cx.listener(move |this, _, window, cx| this.edit_queued(press.clone(), id, window, cx)))
-            .child(div().mt(px(theme::SPACE_4)).flex_none().child(icon("clock", theme::ICON_SM, theme::muted())))
+            .child(div().mt(px(theme::SPACE_4)).flex_none().child(icon(Glyph::Waits, theme::ICON_SM, theme::muted())))
             .child({
                 let (shown, tags) = queued_tags(&message.text);
                 let chip = gpui::HighlightStyle { color: Some(theme::text()), background_color: Some(theme::white(0.10)), ..Default::default() }; // wash: a file tag drawn as a highlight inside text, as in input.rs
@@ -5805,7 +5805,7 @@ pub fn queued(shell: &Shell, to: crate::queue::To, cx: &mut Context<Shell>) -> O
                         cx.stop_propagation();
                         this.edit_queued(edit.clone(), id, window, cx)
                     }))
-                    .child(icon("pencil", theme::ICON_XS, theme::muted())),
+                    .child(icon(Glyph::Edit, theme::ICON_XS, theme::muted())),
             )
             .child(
                 small(("queued-drop", key))
@@ -5814,7 +5814,7 @@ pub fn queued(shell: &Shell, to: crate::queue::To, cx: &mut Context<Shell>) -> O
                         cx.stop_propagation();
                         this.remove_queued(&drop, id, cx)
                     }))
-                    .child(icon("x", theme::ICON_XS, theme::muted())),
+                    .child(icon(Glyph::Close, theme::ICON_XS, theme::muted())),
             )
     });
     let paused = line.paused.clone().map(|why| {
@@ -5858,11 +5858,11 @@ pub fn message_box(
     stop: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> Div {
     let (id, glyph, hint) = if editing {
-        ("message-save", "check", "Saves the changes to the queued message  ⏎")
+        ("message-save", Glyph::Ticked, "Saves the changes to the queued message  ⏎")
     } else if busy {
-        ("message-queue", "clock", "Queue, sent after this answer  ⏎")
+        ("message-queue", Glyph::Waits, "Queue, sent after this answer  ⏎")
     } else {
-        ("message-send", "up", "Send  ⏎")
+        ("message-send", Glyph::Send, "Send  ⏎")
     };
     let submit = if ready {
         compose_action(id, true)
@@ -5893,7 +5893,7 @@ fn compose_action(id: &'static str, enabled: bool) -> gpui::Stateful<Div> {
 
 /// A message card's button that cannot be pressed now: the shared disabled look, framed as
 /// `idle_button` is, so it never reads as a resting button.
-fn compose_idle(id: &'static str, glyph: &str, why: &'static str) -> gpui::Stateful<Div> {
+fn compose_idle(id: &'static str, glyph: Glyph, why: &'static str) -> gpui::Stateful<Div> {
     disabled(compose_action(id, false).border_1().border_color(theme::ring()), why).child(icon(glyph, theme::ICON_MD, theme::text_disabled()))
 }
 
@@ -5924,11 +5924,11 @@ pub fn note_box(
         compose_action("note-add", true)
             .bg(theme::amber())
             .hover(|s| s.bg(theme::amber_hover()))
-            .child(icon("plus", theme::ICON_MD, theme::on_accent()))
+            .child(icon(Glyph::Add, theme::ICON_MD, theme::on_accent()))
             .tooltip(tip(does))
             .on_click(add)
     } else {
-        compose_idle("note-add", "plus", why)
+        compose_idle("note-add", Glyph::Add, why)
     };
     compose_card(input, None, act, 4.)
 }
@@ -6101,7 +6101,7 @@ fn code_copy(
 ) -> gpui::Stateful<Div> {
     let copied = shell.code_copied == Some(block);
     small_icon_button(id)
-        .child(icon(if copied { "check" } else { "copy" }, theme::ICON_SM, if copied { theme::success() } else { theme::muted() }))
+        .child(icon(if copied { Glyph::Ticked } else { Glyph::Copy }, theme::ICON_SM, if copied { theme::success() } else { theme::muted() }))
         .tooltip(tip("Copies the text"))
         .on_click(cx.listener(move |this, _, _, cx| {
             cx.write_to_clipboard(gpui::ClipboardItem::new_string(body.clone()));
@@ -6277,7 +6277,7 @@ fn rich_view(
                                         .clipped(path_line(file)),
                                 )
                                 .child(div().flex_1())
-                                .child(icon(if row.is_some() { "diff" } else { "arrow" }, theme::ICON_SM, theme::muted()))
+                                .child(icon(if row.is_some() { Glyph::Diff } else { Glyph::GoTo }, theme::ICON_SM, theme::muted()))
                                 .on_click(cx.listener(move |this, _, _, cx| this.open_place(&at, &place, row, cx))),
                         )
                         .when(!code.is_empty(), |d| {
@@ -6324,7 +6324,7 @@ fn rich_view(
                                 .gap(px(theme::SPACE_8))
                                 .border_t_1()
                                 .border_color(theme::rule())
-                                .child(div().mt(px(theme::SPACE_4)).child(icon("bot", theme::ICON_SM, theme::cyan())))
+                                .child(div().mt(px(theme::SPACE_4)).child(icon(Glyph::Agent, theme::ICON_SM, theme::cyan())))
                                 .child(div().flex_1().min_w_0().text_color(theme::text()).child(l.text.clone()))
                                 .when(draft.is_none() && !replying, |d| {
                                     let place = l.place.clone();
@@ -6558,20 +6558,20 @@ fn rich_view(
                     let missing = look.why_not.clone().or(refused).filter(|_| !taken && !closed);
                     let live = !taken && !closed && missing.is_none();
                     let glyph = match kind.as_str() {
-                        "reopen" if look.followup => "plus",
-                        "run" | "queue" | "group" => "play",
-                        "reopen" | "rework" => "retry",
-                        "answer" | "decide" => "question",
-                        "stop" | "stop-queue" | "stop-box" => "power",
-                        "task" => "plus",
-                        "merge" => "merge",
-                        "approve" => "lock",
-                        "push" => "arrow-up-from-line",
-                        "review" => "diff",
-                        "screens" => "image",
-                        "preview" => "eye",
-                        "undo" => "undo",
-                        _ => "right",
+                        "reopen" if look.followup => Glyph::Add,
+                        "run" | "queue" | "group" => Glyph::Start,
+                        "reopen" | "rework" => Glyph::Retry,
+                        "answer" | "decide" => Glyph::Asks,
+                        "stop" | "stop-queue" | "stop-box" => Glyph::Stop,
+                        "task" => Glyph::Add,
+                        "merge" => Glyph::Merged,
+                        "approve" => Glyph::ApprovalWaits,
+                        "push" => Glyph::Push,
+                        "review" => Glyph::Diff,
+                        "screens" => Glyph::Picture,
+                        "preview" => Glyph::Look,
+                        "undo" => Glyph::Undo,
+                        _ => Glyph::Right,
                     };
                     let (dir, kind, about) = (dir.to_string(), kind.clone(), about.clone());
                     let button = action_if(("offer", uid + k), live)
@@ -6587,7 +6587,7 @@ fn rich_view(
                         .text_size(px(theme::TEXT_BASE))
                         .font_weight(FontWeight::MEDIUM)
                         .when(taken, |d| {
-                            d.border_color(theme::ring()).text_color(theme::muted()).child(icon("check", theme::ICON_XS, theme::success()))
+                            d.border_color(theme::ring()).text_color(theme::muted()).child(icon(Glyph::Ticked, theme::ICON_XS, theme::success()))
                         })
                         .when(closed, |d| d.border_color(theme::ring()).text_color(theme::faint()))
                         .when_some(missing, |d, why| {
@@ -6635,7 +6635,7 @@ fn rich_view(
                                 .text_color(theme::body())
                                 .border_color(if stops { alpha(theme::danger(), 0.45) } else { alpha(theme::success(), 0.35) })
                                 .child(if stops {
-                                    icon("power", theme::ICON_SM, theme::danger()).into_any_element()
+                                    icon(Glyph::Stop, theme::ICON_SM, theme::danger()).into_any_element()
                                 } else {
                                     div()
                                         .size(px(7.))
@@ -6695,9 +6695,9 @@ fn rich_view(
                     let ask_key = (key.0, key.1, *qpart);
                     let answer = answered.and_then(|all| all.iter().find(|a| a.question == **question));
                     let sign = match (live.is_some(), answer.is_some()) {
-                        (true, _) => icon("question", theme::ICON_SM, theme::attention()),
-                        (_, true) => icon("check", theme::ICON_SM, theme::success()),
-                        _ => icon("question", theme::ICON_SM, theme::muted()),
+                        (true, _) => icon(Glyph::Asks, theme::ICON_SM, theme::attention()),
+                        (_, true) => icon(Glyph::Ticked, theme::ICON_SM, theme::success()),
+                        _ => icon(Glyph::Asks, theme::ICON_SM, theme::muted()),
                     };
                     let title = div().flex().items_start().gap(px(theme::SPACE_8)).child(div().pt(px(theme::SPACE_4)).child(sign)).child(
                         div().flex_1().min_w_0().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child((*question).clone()),
@@ -7175,7 +7175,7 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
                             .text_color(theme::muted())
                             .hover(|s| s.text_color(theme::body()))
                             .child(label)
-                            .child(icon(if opened { "chevron-down" } else { "right" }, theme::ICON_XS, theme::muted()))
+                            .child(icon(if opened { Glyph::OpensBelow } else { Glyph::Right }, theme::ICON_XS, theme::muted()))
                             .on_click(cx.listener(move |this, _, _, cx| this.toggle_steps(run_key, cx))),
                     );
                 }
@@ -7190,7 +7190,7 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
                                 .flex()
                                 .items_start()
                                 .gap(px(theme::SPACE_6))
-                                .child(div().pt(px(theme::SPACE_4)).child(icon("check", theme::ICON_XS, theme::faint())))
+                                .child(div().pt(px(theme::SPACE_4)).child(icon(Glyph::Ticked, theme::ICON_XS, theme::faint())))
                                 // In full, a long step shows all of its text.
                                 .child(
                                     div()
@@ -7203,7 +7203,7 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
                                 .when(more, |d| {
                                     d.hover(|s| s.text_color(theme::body()))
                                         .child(div().pt(px(theme::SPACE_4)).flex_none().child(icon(
-                                            if shown { "chevron-down" } else { "right" },
+                                            if shown { Glyph::OpensBelow } else { Glyph::Right },
                                             theme::ICON_XS,
                                             theme::faint(),
                                         )))
@@ -7486,10 +7486,10 @@ fn activity(w: &World, p: &Project, t: &Task, log: &[String], talking: bool, cx:
         At(std::time::SystemTime),
         Never,
     }
-    let mut rows: Vec<(&'static str, gpui::Hsla, String, When, Option<Opens>)> = Vec::new();
+    let mut rows: Vec<(Glyph, gpui::Hsla, String, When, Option<Opens>)> = Vec::new();
     if !t.date().is_empty() {
         rows.push((
-            "plus",
+            Glyph::Add,
             theme::muted(),
             if t.more.backlog { "Saved as an idea".into() } else { "Filed".into() },
             When::Day(fmt_day(t.date())),
@@ -7501,22 +7501,22 @@ fn activity(w: &World, p: &Project, t: &Task, log: &[String], talking: bool, cx:
     if earlier > 0 {
         let entries = if earlier == 1 { "entry" } else { "entries" };
         let text = format!("{} earlier {entries} in log.md", fmt_count(earlier as u64));
-        rows.push(("file", theme::muted(), text, When::Never, Some(Opens::Log)));
+        rows.push((Glyph::File, theme::muted(), text, When::Never, Some(Opens::Log)));
     }
     for line in newest {
-        rows.push(("dot", theme::body(), clean(line), When::Never, None));
+        rows.push((Glyph::Note, theme::body(), clean(line), When::Never, None));
     }
     if let Some(c) = proof(w, &p.name, t) {
-        rows.push(("commit", theme::muted(), format!("Committed {}", c.subject), When::At(c.at), Some(Opens::Commit(c.sha.clone()))));
+        rows.push((Glyph::Commit, theme::muted(), format!("Committed {}", c.subject), When::At(c.at), Some(Opens::Commit(c.sha.clone()))));
     }
     let run = t.run(&p.name, &w.runs);
     let now = match t.state {
         _ if t.more.backlog => None,
-        TaskState::Blocked if t.needs_answer => Some(("question", theme::attention(), "Waiting for your answer".to_string())),
-        TaskState::Blocked => Some(("ban", theme::attention(), "Blocked".to_string())),
+        TaskState::Blocked if t.needs_answer => Some((Glyph::Asks, theme::attention(), "Waiting for your answer".to_string())),
+        TaskState::Blocked => Some((Glyph::Blocked, theme::attention(), "Blocked".to_string())),
         TaskState::InProgress => Some(match run {
             Some(r) => (
-                "bot",
+                Glyph::Agent,
                 theme::working(),
                 format!(
                     "{} is working on it{}",
@@ -7524,10 +7524,10 @@ fn activity(w: &World, p: &Project, t: &Task, log: &[String], talking: bool, cx:
                     if r.step.is_empty() { String::new() } else { format!(" · {}", step_word(&r.step)) }
                 ),
             ),
-            None if talking => ("bot", theme::working(), "The conversation's agent is working on it".to_string()),
-            None => ("ring", theme::glyph_idle(), "In progress, with no agent on it now".to_string()),
+            None if talking => (Glyph::Agent, theme::working(), "The conversation's agent is working on it".to_string()),
+            None => (Glyph::Idle, theme::glyph_idle(), "In progress, with no agent on it now".to_string()),
         }),
-        TaskState::Done => Some(("box-check", theme::success(), "Done".to_string())),
+        TaskState::Done => Some((Glyph::TaskDone, theme::success(), "Done".to_string())),
         TaskState::Todo => None,
     };
     if let Some((glyph, color, text)) = now {
@@ -7560,7 +7560,7 @@ fn activity(w: &World, p: &Project, t: &Task, log: &[String], talking: bool, cx:
                     .min_w_0()
                     .pb(px(theme::SPACE_8))
                     .line_height(px(theme::LINE_LG)) // shares the line box of the step's 20-point glyph cell
-                    .text_color(if glyph == "dot" { theme::body() } else { theme::text() })
+                    .text_color(if glyph == Glyph::Note { theme::body() } else { theme::text() })
                     .child(text),
             )
             .map(|d| {

@@ -870,11 +870,11 @@ impl Shell {
 }
 
 impl PrState {
-    fn look(self) -> (&'static str, &'static str, gpui::Hsla) {
+    fn look(self) -> (&'static str, Glyph, gpui::Hsla) {
         match self {
-            Self::Open => ("Open", "pull-request", theme::success()),
-            Self::Closed => ("Closed", "pull-request-closed", theme::danger()),
-            Self::Merged => ("Merged", "merge", theme::success()),
+            Self::Open => ("Open", Glyph::PullRequest, theme::success()),
+            Self::Closed => ("Closed", Glyph::PullRequestClosed, theme::danger()),
+            Self::Merged => ("Merged", Glyph::Merged, theme::success()),
         }
     }
 
@@ -912,7 +912,7 @@ fn linked_title(title: &str, number: u64, url: String, size: f32, cx: &Context<S
 pub(super) fn visit(url: String, primary: bool, cx: &Context<Shell>) -> gpui::Stateful<Div> {
     button("visit-pr", "Open on GitHub", primary)
         .gap(px(theme::SPACE_6))
-        .child(icon("external", theme::ICON_SM, if primary { theme::on_accent() } else { theme::muted() }))
+        .child(icon(Glyph::OpenOutside, theme::ICON_SM, if primary { theme::on_accent() } else { theme::muted() }))
         .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)))
 }
 
@@ -940,7 +940,7 @@ pub(super) fn destination(shell: &Shell, project: &Project, link: &Link, pr: Opt
     let checks = pr.and_then(|pr| shell.actions.pr(pr, &project.name, &project.path));
     let (glyph, hint) = match pr {
         Some(pr) => (pr.state.glyph(theme::ICON_MD), format!("Pull request #{} · {}", link.number(), pr.state.look().0)),
-        None => (icon("pull-request", theme::ICON_MD, theme::muted()), format!("Pull request #{}", link.number())),
+        None => (icon(Glyph::PullRequest, theme::ICON_MD, theme::muted()), format!("Pull request #{}", link.number())),
     };
     let title = linked_title(pr.map_or("", |pr| &pr.title), link.number(), link.url(), theme::TEXT_LG, cx).text_color(theme::body());
     let identity = super::review::destination_title(shell, glyph, hint, title, checks, cx)
@@ -969,7 +969,7 @@ fn preview_heading(shell: &Shell, draft: &Draft, existing: Option<&ExistingPr>, 
         pr.state.glyph(theme::ICON_LG)
     } else {
         title = title.child(name.child("New pull request"));
-        icon("pull-request", theme::ICON_LG, theme::body())
+        icon(Glyph::PullRequest, theme::ICON_LG, theme::body())
     };
     let route = div()
         .id("pr-branches")
@@ -979,7 +979,7 @@ fn preview_heading(shell: &Shell, draft: &Draft, existing: Option<&ExistingPr>, 
         .gap(px(theme::SPACE_6))
         .tooltip(tip(branch_details(&draft.repository, &draft.source.base, &draft.branch)))
         .child(branch_target(&draft.repository, &draft.source.base, cx).flex_none().max_w(gpui::relative(0.62)))
-        .child(icon("arrow-left", theme::ICON_SM, theme::muted()))
+        .child(icon(Glyph::Back, theme::ICON_SM, theme::muted()))
         .child(
             header_text(div(), theme::MONO, theme::TEXT_SM, FontWeight::NORMAL, cx).min_w_0().text_color(theme::muted()).clipped(draft.branch.clone()),
         );
@@ -989,7 +989,7 @@ fn preview_heading(shell: &Shell, draft: &Draft, existing: Option<&ExistingPr>, 
 pub fn render(shell: &Shell, w: &World, form: &Form, source: &Source, held: Option<String>, cx: &mut Context<Shell>) -> Div {
     // One close at the top right in every state: it cancels a preview being prepared, and hides
     // the panel while a publish goes on.
-    let close = icon_button("close-pr", "x", "Close").on_click(cx.listener(|this, _, _, cx| {
+    let close = icon_button("close-pr", Glyph::Close, "Close").on_click(cx.listener(|this, _, _, cx| {
         this.close_pr_preview();
         cx.notify();
     }));
@@ -1005,7 +1005,7 @@ pub fn render(shell: &Shell, w: &World, form: &Form, source: &Source, held: Opti
     };
     let Some(draft) = &form.draft else {
         let heading = super::review::review_heading(
-            icon("pull-request", theme::ICON_LG, theme::body()),
+            icon(Glyph::PullRequest, theme::ICON_LG, theme::body()),
             header_text(div(), DISPLAY, theme::TEXT_XL, FontWeight::SEMIBOLD, cx).child("Pull request"),
             None,
         );
@@ -1271,7 +1271,7 @@ fn compose(
                 .text_size(px(theme::TEXT_MD))
                 .text_color(theme::body())
                 .child(
-                    div().flex().items_center().gap(px(theme::SPACE_8)).child(icon("box-check", theme::ICON_MD, theme::success())).child(
+                    div().flex().items_center().gap(px(theme::SPACE_8)).child(icon(Glyph::TaskDone, theme::ICON_MD, theme::success())).child(
                         div().flex_1().min_w_0().font_weight(FontWeight::MEDIUM).text_color(theme::text()).child(task.title.clone()),
                     ),
                 )
@@ -1280,7 +1280,7 @@ fn compose(
                         .flex()
                         .gap(px(theme::SPACE_8))
                         .pl(px(theme::ICON_MD + theme::SPACE_8))
-                        .child(icon("check", theme::ICON_SM, theme::muted()).mt(px(theme::SPACE_2)))
+                        .child(icon(Glyph::Ticked, theme::ICON_SM, theme::muted()).mt(px(theme::SPACE_2)))
                         .child(div().flex_1().min_w_0().child(line.clone()))
                 }));
         if form.images {
@@ -1311,7 +1311,7 @@ fn compose(
                     .gap(px(theme::SPACE_6))
                     .text_color(theme::muted())
                     .text_size(px(theme::TEXT_XS))
-                    .child(icon("commit", theme::ICON_SM, theme::muted()))
+                    .child(icon(Glyph::Commit, theme::ICON_SM, theme::muted()))
                     .children(draft.commits_for(task).iter().map(|sha| {
                         div()
                             .id(gpui::SharedString::from(format!("pr-commit-{i}-{sha}")))

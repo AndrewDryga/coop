@@ -50,12 +50,12 @@ fn limit_row(l: &Limit) -> Div {
                                 .gap(px(theme::SPACE_4))
                                 .text_color(color)
                                 // Used up is a failure; nearly used, a warning.
-                                .child(icon(if used.is_some_and(|u| u >= 99.5) { "x-circle" } else { "alert" }, theme::ICON_SM, color))
+                                .child(icon(if used.is_some_and(|u| u >= 99.5) { Glyph::Failed } else { Glyph::Warning }, theme::ICON_SM, color))
                                 .child(word),
                         )
                     })
                     .when_some(pace.filter(|_| word.is_empty()), |d, pace| {
-                        d.child(div().flex().flex_none().items_center().gap(px(theme::SPACE_4)).child(icon("gauge", theme::ICON_SM, theme::danger())).child(pace))
+                        d.child(div().flex().flex_none().items_center().gap(px(theme::SPACE_4)).child(icon(Glyph::Usage, theme::ICON_SM, theme::danger())).child(pace))
                     }),
             )
         })
@@ -272,7 +272,7 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
         .flex_none()
         .gap(px(theme::SPACE_16))
         .child(stat_tile(
-            "accounts",
+            Glyph::Accounts,
             "Accounts",
             accounts.to_string(),
             match need_login {
@@ -283,14 +283,14 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
             marks,
         ))
         .child(stat_tile(
-            "gauge",
+            Glyph::Usage,
             "Usage",
             quota.average_used().map(|u| format!("{u:.0}% used")).unwrap_or_else(|| "–".into()),
             if quota.unknown > 0 { format!("{} with known limits", quota.known) } else { String::new() },
             columns,
         ))
         .child(stat_tile(
-            "bolt",
+            Glyph::Bolt,
             "30-day value at API prices",
             estimate.unwrap_or_else(|| "–".into()),
             covered_why(&all, &w.estimate_why),
@@ -404,7 +404,7 @@ pub fn sign_in_offer(cx: &mut Context<Shell>) -> Div {
             .button(("sign-in", i), crate::setup::agent_name(agent), false)
             .on_click(cx.listener(move |this, _, _, cx| this.sign_in(agent, cx)))
     });
-    empty_state("key", "No account is signed in", "Agents run on a subscription you already have. co:op keeps the sign-in on this Mac.")
+    empty_state(Glyph::SignIn, "No account is signed in", "Agents run on a subscription you already have. co:op keeps the sign-in on this Mac.")
         .child(div().mt(px(theme::SPACE_12)).flex().flex_wrap().justify_center().gap(px(theme::SPACE_8)).children(buttons))
 }
 

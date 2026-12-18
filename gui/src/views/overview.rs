@@ -28,10 +28,10 @@ fn step_of(step: &str) -> (usize, gpui::Hsla, &'static str) {
 pub fn facts(ix: usize, r: &Run) -> Div {
     let (at, color, meaning) = step_of(&r.step);
     let kind_icon = match r.kind {
-        RunKind::Loop => "loop",
-        RunKind::Fork => "git-fork",
-        RunKind::Editor => "editor",
-        RunKind::Run | RunKind::Task => "boxes",
+        RunKind::Loop => Glyph::Loop,
+        RunKind::Fork => Glyph::Fork,
+        RunKind::Editor => Glyph::Editor,
+        RunKind::Run | RunKind::Task => Glyph::Boxes,
     };
     let about_step = match (at, r.kind) {
         (0, RunKind::Editor) => format!("Editor session, {}", r.step),
@@ -427,8 +427,8 @@ pub fn legend(t: &Throughput) -> Div {
         .min_w_0()
         .overflow_hidden()
         .child(item(div().flex_none().size(px(theme::SPACE_6)).rounded_full().bg(theme::danger()).into_any_element(), "Blocked try".into()))
-        .child(item(icon("arrow-down-to-line", theme::ICON_SM, theme::cyan()).into_any_element(), format!("{} received", fmt_rate(rx as f64))))
-        .child(item(icon("arrow-up-from-line", theme::ICON_SM, theme::amber()).into_any_element(), format!("{} sent", fmt_rate(tx as f64))))
+        .child(item(icon(Glyph::Fetch, theme::ICON_SM, theme::cyan()).into_any_element(), format!("{} received", fmt_rate(rx as f64))))
+        .child(item(icon(Glyph::Push, theme::ICON_SM, theme::amber()).into_any_element(), format!("{} sent", fmt_rate(tx as f64))))
 }
 
 /// How often, at most, a live window writes the time of the last input to its file.
@@ -560,7 +560,7 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
         "tile-running",
         Page::Boxes,
         stat_tile(
-            "bot",
+            Glyph::Agent,
             "Agents running",
             runs.len().to_string(),
             running_caption,
@@ -568,12 +568,12 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
         ),
         cx,
     );
-    let needs_tile = tile("tile-needs", Page::Needs, stat_tile("inbox", "Needs you", need_rows.to_string(), needs_caption, need_marks), cx);
+    let needs_tile = tile("tile-needs", Page::Needs, stat_tile(Glyph::NeedsYou, "Needs you", need_rows.to_string(), needs_caption, need_marks), cx);
     let shipped_tile = tile(
         "tile-shipped",
         Page::Review,
         stat_tile(
-            "commit",
+            Glyph::Commit,
             "Tasks done today",
             today.to_string(),
             format!("{total} in the last {}", count(shipped.len(), "day")),
@@ -585,7 +585,7 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
         "tile-network",
         Page::Network,
         stat_tile(
-            "network",
+            Glyph::Network,
             "Network",
             fmt_rate((rx + tx) as f64),
             // With no box behind the filter nothing was allowed or blocked: the rate above says 0 too.
@@ -634,7 +634,7 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
         .child(panel_head("Running", page_link("all-running", all_of(runs.len(), "Boxes"), Page::Boxes, cx)))
         .children(if runs.is_empty() {
             vec![
-                empty_state("play", "Nothing is running", "Start a task and an agent works on it in a box.")
+                empty_state(Glyph::Start, "Nothing is running", "Start a task and an agent works on it in a box.")
                     .child(
                         div().mt(px(theme::SPACE_12)).child(
                             button("running-new-task", "New task", true)
@@ -662,7 +662,7 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
         ))
         .child(figure_line(
             ("net-line", 0),
-            "lock",
+            Glyph::ApprovalWaits,
             "Waiting for approval",
             asks.to_string(),
             if asks > 0 { theme::warning() } else { theme::muted() },
@@ -671,7 +671,7 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
         ))
         .child(figure_line(
             ("net-line", 1),
-            "ban",
+            Glyph::Blocked,
             "Blocked",
             blocked_sites,
             if counts.has_blocks { theme::danger() } else { theme::muted() },
@@ -746,7 +746,7 @@ fn all_of(n: usize, page: &str) -> String {
 /// One figure of a panel: what it counts, and how many. The row opens the page that lists them.
 fn figure_line(
     id: (&'static str, usize),
-    glyph: &'static str,
+    glyph: Glyph,
     label: impl Into<SharedString>,
     value: String,
     color: gpui::Hsla,

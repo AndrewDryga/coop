@@ -320,18 +320,8 @@ macro_rules! icon {
     };
 }
 
-/// What a status icon means, one meaning each, wherever it shows a state:
-/// - `alert`: a warning, something to look at that has not failed
-/// - `x-circle`: failed
-/// - `ban`: blocked, by a network rule or as a blocked task
-/// - `clock`: waiting or queued
-/// - `ring`: not started yet
-/// - the pulse (`charts::pulse` in `working()`): running
-/// - `check-circle`: passed or healthy
-/// - `box-check`: a done task
-/// - `merge`: merged
-/// - `arrow-up-from-line`: to push; `arrow-down-to-line`: to fetch
-/// - `git-fork`: a fork; `branch`: a branch or worktree
+/// The Lucide pictures by file name. `glyph::Glyph` says what each one means; a view names a
+/// Glyph, never a file.
 fn icon_svg(name: &str) -> Option<&'static str> {
     // Lucide (lucide.dev, ISC licence): one consistent set, drawn on a 24-unit grid.
     Some(match name {
@@ -390,7 +380,6 @@ fn icon_svg(name: &str) -> Option<&'static str> {
         "minus" => icon!(r#"<path d="M5 12h14"/>"#),
         "wrap" => icon!(r#"<path d="M3 6h18"/> <path d="M3 12h15a3 3 0 1 1 0 6h-4"/> <path d="m16 16-2 2 2 2"/> <path d="M3 18h7"/>"#),
         "sidebar" => icon!(r#"<rect width="18" height="18" x="3" y="3" rx="2"/> <path d="M9 3v18"/>"#),
-        "columns" => icon!(r#"<rect width="18" height="18" x="3" y="3" rx="2"/> <path d="M12 3v18"/>"#),
         "x" => icon!(r#"<path d="M18 6 6 18"/> <path d="m6 6 12 12"/>"#),
         "trash" => icon!(
             r#"<path d="M10 11v6"/> <path d="M14 11v6"/> <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/> <path d="M3 6h18"/> <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>"#
@@ -412,13 +401,9 @@ fn icon_svg(name: &str) -> Option<&'static str> {
         "up" => icon!(r#"<path d="m5 12 7-7 7 7"/> <path d="M12 19V5"/>"#),
         "arrow-up-from-line" => icon!(r#"<path d="m18 9-6-6-6 6"/> <path d="M12 3v14"/> <path d="M5 21h14"/>"#),
         "arrow-down-to-line" => icon!(r#"<path d="M12 17V3"/> <path d="m6 11 6 6 6-6"/> <path d="M19 21H5"/>"#),
-        "bulb" => icon!(
-            r#"<path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/> <path d="M9 18h6"/> <path d="M10 22h4"/>"#
-        ),
         "search" => icon!(r#"<circle cx="11" cy="11" r="8"/> <path d="m21 21-4.3-4.3"/>"#),
         "left" => icon!(r#"<path d="m15 18-6-6 6-6"/>"#),
         "chevron-down" => icon!(r#"<path d="m6 9 6 6 6-6"/>"#),
-        "chevron-up" => icon!(r#"<path d="m18 15-6-6-6 6"/>"#),
         "chevrons-up" => icon!(r#"<path d="m17 11-5-5-5 5"/> <path d="m17 18-5-5-5 5"/>"#),
         "chevrons-down" => icon!(r#"<path d="m7 6 5 5 5-5"/> <path d="m7 13 5 5 5-5"/>"#),
         "sliders" => icon!(
@@ -462,7 +447,6 @@ fn icon_svg(name: &str) -> Option<&'static str> {
         "check-circle" => icon!(r#"<circle cx="12" cy="12" r="10"/> <path d="m9 12 2 2 4-4"/>"#),
         "info" => icon!(r#"<circle cx="12" cy="12" r="10"/> <path d="M12 16v-4"/> <path d="M12 8h.01"/>"#),
         "x-circle" => icon!(r#"<circle cx="12" cy="12" r="10"/> <path d="m15 9-6 6"/> <path d="m9 9 6 6"/>"#),
-        "box" => icon!(r#"<rect width="18" height="18" x="3" y="3" rx="2"/>"#),
         "box-check" => icon!(r#"<rect width="18" height="18" x="3" y="3" rx="2"/> <path d="m9 12 2 2 4-4"/>"#),
         "bot" => icon!(
             r#"<path d="M12 8V4H8"/> <rect width="16" height="12" x="4" y="8" rx="2"/> <path d="M2 14h2"/> <path d="M20 14h2"/> <path d="M15 13v2"/> <path d="M9 13v2"/>"#
@@ -471,9 +455,6 @@ fn icon_svg(name: &str) -> Option<&'static str> {
         "shield" => icon!(
             r#"<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/> <path d="m9 12 2 2 4-4"/>"#
         ),
-        "wand" => icon!(
-            r#"<path d="m3 18 15-15a2.12 2.12 0 0 1 3 3L6 21a2.12 2.12 0 0 1-3-3ZM14 7l3 3M6 2v6M3 5h6M18 15v6M15 18h6M3 11h1M12 21v-1"/>"#
-        ),
         "sparkles" => icon!(
             r#"<path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/> <path d="M20 3v4"/> <path d="M22 5h-4"/> <path d="M4 17v2"/> <path d="M5 18H3"/>"#
         ),
@@ -481,6 +462,11 @@ fn icon_svg(name: &str) -> Option<&'static str> {
         "pause" => icon!(r#"<path d="M8 5v14M16 5v14"/>"#),
         "dot" => icon!(r#"<circle cx="12" cy="12" r="2.4"/>"#),
         "more" => icon!(r#"<circle cx="5" cy="12" r="1"/> <circle cx="12" cy="12" r="1"/> <circle cx="19" cy="12" r="1"/>"#),
+        "send-horizontal" => icon!(
+            r#"<path d="M3.714 3.048a.498.498 0 0 0-.683.627l2.843 7.627a2 2 0 0 1 0 1.396l-2.842 7.627a.498.498 0 0 0 .682.627l18-8.5a.5.5 0 0 0 0-.904z"/> <path d="M6 12h16"/>"#
+        ),
+        "arrow-up-narrow-wide" => icon!(r#"<path d="m3 8 4-4 4 4"/> <path d="M7 4v16"/> <path d="M11 12h4"/> <path d="M11 16h7"/> <path d="M11 20h10"/>"#),
+        "arrow-down-wide-narrow" => icon!(r#"<path d="m3 16 4 4 4-4"/> <path d="M7 20V4"/> <path d="M11 4h10"/> <path d="M11 8h7"/> <path d="M11 12h4"/>"#),
         _ => return None,
     })
 }
@@ -518,7 +504,7 @@ pub fn fonts() -> Vec<Cow<'static, [u8]>> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     const TEXT: &[f32] = &[TEXT_XS, TEXT_SM, TEXT_BASE, TEXT_MD, TEXT_LG, TEXT_XL, TEXT_TITLE, TEXT_FIGURE];
@@ -607,7 +593,7 @@ mod tests {
         Some((&source[from..to.min(source.len())], start + 1))
     }
 
-    fn sources(dir: &std::path::Path, root: &std::path::Path, out: &mut Vec<(String, String)>) {
+    pub(crate) fn sources(dir: &std::path::Path, root: &std::path::Path, out: &mut Vec<(String, String)>) {
         for entry in std::fs::read_dir(dir).unwrap().flatten() {
             let path = entry.path();
             if path.is_dir() {

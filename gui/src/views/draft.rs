@@ -137,7 +137,7 @@ impl Purpose {
             };
             let why = held.unwrap_or("Choose a signed-in provider first.");
             let target = chosen.target.filter(|_| held.is_none());
-            icon_button_if("generate-draft", "sparkles", hint, target.is_some(), why).when_some(target, |d, target| {
+            icon_button_if("generate-draft", Glyph::Ai, hint, target.is_some(), why).when_some(target, |d, target| {
                 d.on_click(cx.listener(move |this, _, _, cx| match self {
                     Self::Commit => this.draft_checkout_message(target.clone(), cx),
                     Self::Summary => this.draft_pr_summary(target.clone(), cx),
@@ -183,9 +183,9 @@ fn model_picker(purpose: Purpose, shell: &Shell, w: &World, chosen: &Choice, cx:
                 .child(if theme::mark(provider).is_some() {
                     agent_icon(provider, RunKind::Run, theme::ICON_MD, theme::body())
                 } else {
-                    icon("bot", theme::ICON_MD, theme::muted())
+                    icon(Glyph::Agent, theme::ICON_MD, theme::muted())
                 })
-                .child(icon("chevron-down", theme::ICON_SM, theme::muted()))
+                .child(icon(Glyph::OpensBelow, theme::ICON_SM, theme::muted()))
                 .when(!open, |d| d.tooltip(tip(hint)))
                 .on_click(cx.listener(move |this, _, window, cx| this.toggle_filter_menu(menu, window, cx))),
         )

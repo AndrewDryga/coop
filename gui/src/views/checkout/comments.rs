@@ -353,7 +353,7 @@ fn card(r: &Review, ix: usize, note: &Note, cx: &mut Context<Shell>) -> Div {
     let parts = vec![status("Not sent yet", theme::attention()).into_any_element(), review::comment_fact(location.to_owned()).into_any_element()];
     review::comment_band(
         review::comment_card(theme::alpha(theme::attention(), if current { 0.8 } else { 0.4 }))
-            .child(review::comment_header("comment", theme::attention(), parts, actions))
+            .child(review::comment_header(Glyph::Comment, theme::attention(), parts, actions))
             .child(
                 action_if(("checkout-comment", ix), available)
                     .child(review::comment_text(note.text.clone(), false))
@@ -376,7 +376,7 @@ fn editor(r: &Review, q: &Quote, cx: &mut Context<Shell>) -> Div {
                 .flex()
                 .items_center()
                 .gap(px(theme::SPACE_8))
-                .child(icon("comment", theme::ICON_SM, theme::attention()))
+                .child(icon(Glyph::Comment, theme::ICON_SM, theme::attention()))
                 .child(review::comment_fact(crate::model::path_line(&q.location)))
                 .when(earlier, |d| d.child(div().text_size(px(theme::TEXT_XS)).text_color(theme::attention()).child("Earlier diff"))),
         )
@@ -503,7 +503,7 @@ pub(super) fn toolbar(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div
         .text_color(theme::muted());
     if files {
         for (back, icon, label, last) in
-            [(true, "left", "Shows the previous file", "This is the first file"), (false, "right", "Shows the next file  ⇧⌘U", "This is the last file")]
+            [(true, Glyph::Left, "Shows the previous file", "This is the first file"), (false, Glyph::Right, "Shows the next file  ⇧⌘U", "This is the last file")]
         {
             let enabled = !c.composing() && r.feed.adjacent_file(back).is_some();
             let why = if c.composing() { FINISH_COMMENT } else { last };
@@ -528,11 +528,11 @@ pub(super) fn toolbar(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div
                 .px(px(theme::SPACE_4))
                 .text_color(theme::attention())
                 .font_features(theme::tnum())
-                .child(icon("comment", theme::ICON_SM, theme::attention()))
+                .child(icon(Glyph::Comment, theme::ICON_SM, theme::attention()))
                 // Keep both arrows in place when the first jump reveals the position.
                 .child(div().min_w(px(14. + 16. * order.len().to_string().len() as f32)).child(counter)),
         );
-        for (back, icon, label) in [(true, "up", "Previous comment"), (false, "down", "Next comment")] {
+        for (back, icon, label) in [(true, Glyph::Up, "Previous comment"), (false, Glyph::Down, "Next comment")] {
             let ix = adjacent(&order, at, back).filter(|_| !c.composing());
             bar = bar.child(
                 icon_button_if(("comment-jump", back as usize), icon, label, ix.is_some(), FINISH_COMMENT)

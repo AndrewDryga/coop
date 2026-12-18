@@ -20,6 +20,7 @@ use crate::views::tasks::MenuGap as _;
 use crate::acp::Speed;
 use crate::charts;
 pub use crate::controls::*;
+pub use crate::glyph::Glyph;
 use crate::demo;
 use crate::live;
 use crate::model::*;
@@ -52,20 +53,20 @@ impl Page {
         }
     }
 
-    fn icon(self) -> &'static str {
+    fn icon(self) -> Glyph {
         match self {
-            Page::Overview => "overview",
-            Page::Needs => "inbox",
-            Page::Tasks => "tasks",
-            Page::Review => "diff",
-            Page::Network => "network",
-            Page::Boxes => "boxes",
-            Page::Accounts => "accounts",
+            Page::Overview => Glyph::Overview,
+            Page::Needs => Glyph::NeedsYou,
+            Page::Tasks => Glyph::Tasks,
+            Page::Review => Glyph::Diff,
+            Page::Network => Glyph::Network,
+            Page::Boxes => Glyph::Boxes,
+            Page::Accounts => Glyph::Accounts,
         }
     }
 
     pub fn parse(s: &str) -> Option<Page> {
-        Page::ALL.into_iter().find(|p| p.title().to_lowercase().replace(' ', "-") == s || p.icon() == s)
+        Page::ALL.into_iter().find(|p| p.title().to_lowercase().replace(' ', "-") == s || p.icon().file() == s)
     }
 }
 
@@ -4065,8 +4066,8 @@ impl Shell {
             .text_color(theme::muted())
             .when(!menu, |d| d.tooltip(tip("Shows the background work that runs now and what ended in the last hour.")))
             .map(|d| match (running.len(), unseen) {
-                (0, 0) => d.child(icon("terminal", theme::ICON_SM, theme::muted())).child("Recent work"),
-                (0, _) => d.child(icon("x-circle", theme::ICON_SM, theme::danger())),
+                (0, 0) => d.child(icon(Glyph::Console, theme::ICON_SM, theme::muted())).child("Recent work"),
+                (0, _) => d.child(icon(Glyph::Failed, theme::ICON_SM, theme::danger())),
                 (n, _) => d.child(self.spinner(theme::ICON_SM)).text_color(theme::body()).child(format!("{n} running")),
             })
             .when(unseen > 0, |d| {
@@ -4084,8 +4085,8 @@ impl Shell {
             let took = row.ended.unwrap_or_else(std::time::SystemTime::now).duration_since(row.started).unwrap_or_default().as_secs();
             let (mark, word, tint) = match row.exit {
                 None => (self.spinner(theme::ICON_SM).into_any_element(), "Running", theme::muted()),
-                Some(0) => (icon("check-circle", theme::ICON_SM, theme::success()).into_any_element(), "Finished", theme::success()),
-                Some(_) => (icon("x-circle", theme::ICON_SM, theme::danger()).into_any_element(), "Failed", theme::danger()),
+                Some(0) => (icon(Glyph::Passed, theme::ICON_SM, theme::success()).into_any_element(), "Finished", theme::success()),
+                Some(_) => (icon(Glyph::Failed, theme::ICON_SM, theme::danger()).into_any_element(), "Failed", theme::danger()),
             };
             let work = row.work.clone();
             let base = menu_row(("strip-work-row", i), Some(mark), what(row, &project), project, false);
@@ -4151,7 +4152,7 @@ impl Shell {
         tops.borrow_mut().clear();
         let at_end = used <= -max + 40.0;
         let before = said_at.iter().any(|t| *t < top + 10.0);
-        let step = |id: &'static str, to: &'static str, glyph: &'static str, says: &'static str, goes: bool, cx: &mut Context<Self>| {
+        let step = |id: &'static str, to: &'static str, glyph: Glyph, says: &'static str, goes: bool, cx: &mut Context<Self>| {
             let why = match to {
                 "start" => "Already at the start of the conversation",
                 "prev" => "No earlier message of yours or open question",
@@ -4172,7 +4173,7 @@ impl Shell {
                     .child(step(
                         if fork { "fork-step-start" } else { "agent-step-start" },
                         "start",
-                        "chevrons-up",
+                        Glyph::First,
                         "The start of the conversation",
                         before || used < -1.0,
                         cx,
@@ -4180,7 +4181,7 @@ impl Shell {
                     .child(step(
                         if fork { "fork-step-prev" } else { "agent-step-prev" },
                         "prev",
-                        "up",
+                        Glyph::Up,
                         "Your previous message, or an open question",
                         before,
                         cx,
@@ -4188,7 +4189,7 @@ impl Shell {
                     .child(step(
                         if fork { "fork-step-next" } else { "agent-step-next" },
                         "next",
-                        "down",
+                        Glyph::Down,
                         "Your next message, or an open question",
                         !at_end,
                         cx,
@@ -4196,7 +4197,7 @@ impl Shell {
                     .child(step(
                         if fork { "fork-step-end" } else { "agent-step-end" },
                         "end",
-                        "chevrons-down",
+                        Glyph::Last,
                         "The newest message",
                         !at_end,
                         cx,
@@ -4288,7 +4289,7 @@ impl Shell {
                     }))
                 })
                 .child(mark)
-                .child(icon("sparkles", theme::ICON_SM, theme::muted()))
+                .child(icon(Glyph::Ai, theme::ICON_SM, theme::muted()))
                 .child(
                     div()
                         .min_w_0()
@@ -4315,7 +4316,7 @@ impl Shell {
                             .children(self.project_threads.iter().filter(|(p, _)| *p != project).find_map(|(_, t)| {
                                 Some(TabState::of_thread(t)).filter(|s| *s != TabState::Idle).map(|s| tab_mark(s, 0.3))
                             }))
-                            .child(icon("chevron-down", theme::ICON_XS, theme::muted()))
+                            .child(icon(Glyph::OpensBelow, theme::ICON_XS, theme::muted()))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 cx.stop_propagation();
                                 this.toggle_run_menu("strip-project", "", cx)
@@ -4448,7 +4449,7 @@ impl Shell {
                         _ => "This task's agent waits for your next message. Opens the task at its conversation.",
                     }))
                     .child(tab_mark(state, i as f32 * 0.29))
-                    .child(icon(if matches!(tab, StripTab::Fork(_)) { "git-fork" } else { "tasks" }, theme::ICON_SM, theme::muted()))
+                    .child(icon(if matches!(tab, StripTab::Fork(_)) { Glyph::Fork } else { Glyph::Tasks }, theme::ICON_SM, theme::muted()))
                     .child(div().min_w_0().text_size(px(theme::TEXT_SM)).font_weight(FontWeight::MEDIUM).text_color(if open || unread { theme::text() } else { theme::muted() }).clipped_as(label.clone(), format!("{label} · {}", match state {
                         TabState::Running => "working",
                         TabState::Unread => "replied",
@@ -4520,7 +4521,7 @@ impl Shell {
                     .hover(|s| s.bg(theme::wash_hover()))
                     .tooltip(tip(if open { format!("{says}. Collapses its output.") } else { format!("{says}. Shows its output.") }))
                     .child(tab_mark(state, i as f32 * 0.37))
-                    .child(icon("terminal", theme::ICON_SM, theme::muted()))
+                    .child(icon(Glyph::Console, theme::ICON_SM, theme::muted()))
                     .child(
                         div()
                             .min_w_0()
@@ -4888,7 +4889,7 @@ impl Shell {
                         .gap(px(theme::SPACE_12))
                         .border_b_1()
                         .border_color(theme::rule())
-                        .child(icon("terminal", theme::ICON_MD, theme::muted()))
+                        .child(icon(Glyph::Console, theme::ICON_MD, theme::muted()))
                         .child(
                             div()
                                 .flex_1()
@@ -4926,7 +4927,7 @@ impl Shell {
                         })
                         .child(self.dock_toggle(cx))
                         .child(
-                            icon_button("collapse-console", "chevron-down", "Collapses the console. Its tab stays below.")
+                            icon_button("collapse-console", Glyph::OpensBelow, "Collapses the console. Its tab stays below.")
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.console = None;
                                     cx.notify();
@@ -4945,7 +4946,7 @@ impl Shell {
                             .gap(px(theme::SPACE_8))
                             .border_t_1()
                             .border_color(theme::rule())
-                            .child(icon("right", theme::ICON_SM, theme::muted()))
+                            .child(icon(Glyph::Right, theme::ICON_SM, theme::muted()))
                             .child(div().flex_1().min_w_0().font_family(MONO).text_size(px(theme::TEXT_BASE)).child(self.console_input.clone())),
                     )
                 }),
@@ -5550,7 +5551,7 @@ impl Shell {
     pub fn main_log_button(&self, place: &str, b: &BoxStat, cx: &Context<Self>) -> Stateful<Div> {
         let (container, project, cli) = (b.container.clone(), b.group.clone(), b.runtime_cli.clone());
         let open = self.shows_log_of(&container);
-        let glyph = icon("terminal", theme::ICON_SM, if open { theme::cyan() } else { theme::muted() });
+        let glyph = icon(Glyph::Console, theme::ICON_SM, if open { theme::cyan() } else { theme::muted() });
         small_icon_button(SharedString::from(format!("{place}-log-{container}")))
             .tooltip(tip(format!("Shows the main container's log for {project}")))
             .child(if open { glyph } else { quiet_glyph(glyph, RAIL_ROW) })
@@ -7562,7 +7563,7 @@ impl Shell {
     /// The button that makes the bottom drawer cover the middle of the window, and back.
     fn dock_toggle(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let full = self.dock_full;
-        icon_button("dock-full", if full { "minimize" } else { "maximize" }, if full { "Returns to the drawer's size" } else { "Covers the page" })
+        icon_button("dock-full", if full { Glyph::Minimize } else { Glyph::Maximize }, if full { "Returns to the drawer's size" } else { "Covers the page" })
             .on_click(cx.listener(|this, _, _, cx| {
                 this.dock_full = !this.dock_full;
                 cx.notify();
@@ -7644,7 +7645,7 @@ impl Shell {
                         .flex()
                         .items_center()
                         .gap(px(theme::SPACE_12))
-                        .child(icon("sparkles", theme::ICON_MD, theme::muted()))
+                        .child(icon(Glyph::Ai, theme::ICON_MD, theme::muted()))
                         .child(
                             div()
                                 .text_size(px(theme::TEXT_LG))
@@ -7656,7 +7657,7 @@ impl Shell {
                         .children(self.startup_line(thread.key(), &timing))
                         .child(self.dock_toggle(cx))
                         .child(
-                            icon_button("agent-fold", "chevron-down", "Collapses the drawer. Its tab stays below.")
+                            icon_button("agent-fold", Glyph::OpensBelow, "Collapses the drawer. Its tab stays below.")
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.switch_agent(None, cx);
                                     cx.notify();
@@ -7910,7 +7911,7 @@ impl Shell {
                     }))
                     .font_features(tnum())
                     .child(format!("+{} more", needs.len() - DRAWER_NEEDS))
-                    .child(icon("arrow", theme::ICON_SM, theme::cyan())),
+                    .child(icon(Glyph::GoTo, theme::ICON_SM, theme::cyan())),
             );
         }
         // Questions that fit what is there now. A press writes one into the message box.
@@ -7937,7 +7938,7 @@ impl Shell {
                     .gap(px(theme::SPACE_8))
                     .rounded(px(theme::RADIUS_6))
                     .hover(|s| s.bg(theme::wash_hover()))
-                    .child(div().pt(px(theme::SPACE_2)).child(icon("sparkles", theme::ICON_SM, theme::muted())))
+                    .child(div().pt(px(theme::SPACE_2)).child(icon(Glyph::Ai, theme::ICON_SM, theme::muted())))
                     .child(div().flex_1().min_w_0().text_size(px(theme::TEXT_MD)).line_height(px(theme::LINE_BASE)).text_color(theme::body()).child(ask)) // tighter: a suggestion wraps in the narrow side panel
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.agent_input.update(cx, |i, cx| i.set_text(ask, cx));
@@ -11847,7 +11848,7 @@ impl Shell {
                 .needs
                 .iter()
                 .map(|n| {
-                    (format!("{}|{}|{}", need_look(n.kind).0, n.project, n.title), n.title.clone(), format!("{} · {}", n.project, n.detail))
+                    (format!("{:?}|{}|{}", need_look(n.kind).0, n.project, n.title), n.title.clone(), format!("{} · {}", n.project, n.detail))
                 })
                 .collect()
         };
@@ -14609,7 +14610,7 @@ impl Shell {
         let all_row = crate::controls::probe(interactive(row(all).id("scope-all")), || "rail all projects")
             .h(px(30.))
             .on_click(cx.listener(|this, _, _, cx| this.set_scope(None, None, cx)))
-            .child(rail_glyph(icon("layers", theme::ICON_LG, if all { theme::text() } else { theme::muted() })))
+            .child(rail_glyph(icon(Glyph::AllProjects, theme::ICON_LG, if all { theme::text() } else { theme::muted() })))
             .child(div().flex_1().min_w_0().text_color(if all { theme::text() } else { theme::body() }).clipped("All projects"))
             .when(!w.runs.is_empty(), |d| {
                 d.child(num(format!("{} running", w.runs.len())).text_size(px(theme::TEXT_SM)).text_color(theme::muted()))
@@ -14708,7 +14709,7 @@ impl Shell {
                                 cx.stop_propagation();
                                 this.remove_project(&gone, cx)
                             }))
-                            .child(icon("x", theme::ICON_XS, theme::muted())),
+                            .child(icon(Glyph::Close, theme::ICON_XS, theme::muted())),
                     ))
                     .into_any_element(),
             );
@@ -14723,7 +14724,7 @@ impl Shell {
                 let on = self.scope.run.as_deref() == Some(r.id.as_str());
                 let (project, run) = (p.name.clone(), r.id.clone());
                 let talk = self.run_talk(w, &p.name, &r.name).map(|task| (p.name.clone(), task)).map(|(project, task)| {
-                    IconSize::SMALL.quiet(SharedString::from(format!("agent-talk-{i}-{k}")), "comment", "Opens the conversation.", RAIL_ROW)
+                    IconSize::SMALL.quiet(SharedString::from(format!("agent-talk-{i}-{k}")), Glyph::Comment, "Opens the conversation.", RAIL_ROW)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
                             this.open_talk(&project, &task, cx)
@@ -14738,7 +14739,7 @@ impl Shell {
                         let (project, fork) =
                             (p.name.clone(), (r.kind == RunKind::Fork).then(|| r.name.trim_start_matches("fork ").to_string()));
                         Some(
-                            IconSize::SMALL.quiet(SharedString::from(format!("agent-output-{i}-{k}")), "terminal", "Shows its output.", RAIL_ROW)
+                            IconSize::SMALL.quiet(SharedString::from(format!("agent-output-{i}-{k}")), Glyph::Console, "Shows its output.", RAIL_ROW)
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     cx.stop_propagation();
                                     this.show_run_output(&project, fork.as_deref(), cx)
@@ -14849,7 +14850,7 @@ impl Shell {
                                     this.run_menu = if this.run_menu == Some("project-add") { None } else { Some("project-add") };
                                     cx.notify();
                                 }))
-                                .child(icon("plus", theme::ICON_SM, theme::muted())),
+                                .child(icon(Glyph::Add, theme::ICON_SM, theme::muted())),
                         )
                         .when(self.run_menu == Some("project-add"), |d| {
                             d.child(gpui::deferred(
@@ -14857,16 +14858,16 @@ impl Shell {
                                     .top(relative(1.))
                                     .right_0()
                                     .below_gap(theme::SPACE_4)
-                                    .child(menu_row("project-add-open", Some(icon("folder", theme::ICON_SM, theme::muted()).into_any_element()), "Open a folder…".into(), None, false).on_click(
+                                    .child(menu_row("project-add-open", Some(icon(Glyph::Folder, theme::ICON_SM, theme::muted()).into_any_element()), "Open a folder…".into(), None, false).on_click(
                                         cx.listener(|this, _, _, cx| {
                                             this.run_menu = None;
                                             this.choose_project(cx);
                                         }),
                                     ))
-                                    .child(menu_row("project-add-new", Some(icon("plus", theme::ICON_SM, theme::muted()).into_any_element()), "New project…".into(), None, false).on_click(
+                                    .child(menu_row("project-add-new", Some(icon(Glyph::Add, theme::ICON_SM, theme::muted()).into_any_element()), "New project…".into(), None, false).on_click(
                                         cx.listener(|this, _, _, cx| this.new_project_open(cx)),
                                     ))
-                                    .child(menu_row("project-add-clone", Some(icon("arrow-down-to-line", theme::ICON_SM, theme::muted()).into_any_element()), "Clone from a URL…".into(), None, false).on_click(
+                                    .child(menu_row("project-add-clone", Some(icon(Glyph::Fetch, theme::ICON_SM, theme::muted()).into_any_element()), "Clone from a URL…".into(), None, false).on_click(
                                         cx.listener(|this, _, _, cx| this.clone_open(cx)),
                                     )),
                             ))
@@ -14928,7 +14929,7 @@ impl Shell {
                                         .text_align(gpui::TextAlign::Center)
                                         .hover(|s| s.bg(theme::wash_hover()).border_color(theme::border_hover()))
                                         .on_click(cx.listener(|this, _, _, cx| this.choose_project(cx)))
-                                        .child(icon("folder", theme::ICON_LG, theme::muted()))
+                                        .child(icon(Glyph::Folder, theme::ICON_LG, theme::muted()))
                                         .child(div().text_size(px(theme::TEXT_BASE)).font_weight(FontWeight::MEDIUM).text_color(theme::text())
                                             .child("Add a project"))
                                         .child(div().text_size(px(theme::TEXT_XS)).text_color(theme::muted()).child("Choose a folder, or drop one here")),
@@ -14943,7 +14944,7 @@ impl Shell {
                 d.child(
                     // As wide as its label, at the rail's left edge: the column would stretch it.
                     crate::controls::probe(
-                        ButtonSize::SMALL.icon(icon("left", theme::ICON_SM, theme::text())).button("leave-demo", "Leave the demo", false),
+                        ButtonSize::SMALL.icon(icon(Glyph::Left, theme::ICON_SM, theme::text())).button("leave-demo", "Leave the demo", false),
                         || "leave demo",
                     )
                     .self_start()
@@ -15003,7 +15004,7 @@ impl Shell {
                     .child(
                         icon_button_if(
                             "nav-back",
-                            "left",
+                            Glyph::Left,
                             "Goes back  ⌘[",
                             self.diagnostics.open
                                 || self.standalone_checkout().is_some()
@@ -15015,7 +15016,7 @@ impl Shell {
                         .on_click(cx.listener(|this, _, _, cx| this.go_back(cx))),
                     )
                     .child(
-                        icon_button_if("nav-forward", "right", "Goes forward  ⌘]", !self.forward.is_empty(), "No page to go forward to")
+                        icon_button_if("nav-forward", Glyph::Right, "Goes forward  ⌘]", !self.forward.is_empty(), "No page to go forward to")
                             .on_click(cx.listener(|this, _, _, cx| this.go_forward(cx))),
                     )
                     .child(
@@ -15045,7 +15046,7 @@ impl Shell {
                                             }
                                         })),
                                 )
-                                .child(icon("right", theme::ICON_MD, theme::muted()).self_center())
+                                .child(icon(Glyph::Right, theme::ICON_MD, theme::muted()).self_center())
                             })
                             .child(
                                 div()
@@ -15067,7 +15068,7 @@ impl Shell {
                     // follows the title, which so starts where it does on every page.
                     .when(self.page == Page::Review && self.standalone_checkout().is_none(), |d| {
                         d.child(
-                            icon_button("nav-list", "sidebar", if self.wide_diff { "Shows the list  ⌘\\" } else { "Hides the list  ⌘\\" })
+                            icon_button("nav-list", Glyph::Sidebar, if self.wide_diff { "Shows the list  ⌘\\" } else { "Hides the list  ⌘\\" })
                                 // The arrows' narrow glyphs leave 11.5 points clear in their boxes and
                                 // this one's wide glyph 7.5: 4 more here gives the same clear space on
                                 // each side of the title.
@@ -15506,9 +15507,9 @@ impl Render for Shell {
                             .gap(px(theme::SPACE_8))
                             .when(toast.failed, |d| d.border_color(alpha(theme::danger(), 0.45)))
                             .child(div().flex_none().child(if toast.failed {
-                                icon("x-circle", theme::ICON_MD, theme::danger())
+                                icon(Glyph::Failed, theme::ICON_MD, theme::danger())
                             } else {
-                                icon("check", theme::ICON_MD, theme::success())
+                                icon(Glyph::Ticked, theme::ICON_MD, theme::success())
                             }))
                             .child(
                                 div()
@@ -15575,7 +15576,7 @@ impl Render for Shell {
                                 d.child(
                                     small_icon_button("toast-copy")
                                         .child(icon(
-                                            if copied { "check" } else { "copy" },
+                                            if copied { Glyph::Ticked } else { Glyph::Copy },
                                             theme::ICON_SM,
                                             if copied { theme::success() } else { theme::muted() },
                                         ))
@@ -15591,7 +15592,7 @@ impl Render for Shell {
                             .when(stays || toast.failed, |d| {
                                 d.child(
                                     small_icon_button("toast-close")
-                                        .child(icon("x", theme::ICON_SM, theme::muted()))
+                                        .child(icon(Glyph::Close, theme::ICON_SM, theme::muted()))
                                         .tooltip(tip("Closes this message"))
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.toast = None;
@@ -16160,8 +16161,8 @@ fn read_docs(path: &str) -> TaskDocs {
 
 // ---- shared pieces ----
 
-pub fn icon(name: &str, size: f32, color: Hsla) -> Svg {
-    svg().path(SharedString::from(format!("icons/{name}.svg"))).size(px(size)).flex_none().text_color(color)
+pub fn icon(glyph: Glyph, size: f32, color: Hsla) -> Svg {
+    svg().path(glyph.path()).size(px(size)).flex_none().text_color(color)
 }
 
 /// The mark of the company behind an agent. When the agent is not known, the
@@ -16171,10 +16172,10 @@ pub fn agent_icon(agent: &str, kind: RunKind, size: f32, color: Hsla) -> Svg {
         Some(path) => svg().path(path).size(px(size)).flex_none().text_color(color),
         None => icon(
             match kind {
-                RunKind::Loop => "loop",
-                RunKind::Fork => "git-fork",
-                RunKind::Editor => "editor",
-                RunKind::Run | RunKind::Task => "boxes",
+                RunKind::Loop => Glyph::Loop,
+                RunKind::Fork => Glyph::Fork,
+                RunKind::Editor => Glyph::Editor,
+                RunKind::Run | RunKind::Task => Glyph::Boxes,
             },
             size,
             color,
@@ -16242,11 +16243,11 @@ pub enum Tone {
 
 impl Tone {
     /// The glyph and color of a tone, in a notice and wherever a line takes a notice's tone.
-    pub fn look(self) -> (&'static str, Hsla) {
+    pub fn look(self) -> (Glyph, Hsla) {
         match self {
-            Tone::Warn => ("alert", theme::warning()),
-            Tone::Fail => ("x-circle", theme::danger()),
-            Tone::Info => ("info", theme::cyan()),
+            Tone::Warn => (Glyph::Warning, theme::warning()),
+            Tone::Fail => (Glyph::Failed, theme::danger()),
+            Tone::Info => (Glyph::Info, theme::cyan()),
         }
     }
 }
@@ -16649,7 +16650,7 @@ impl TabState {
 fn tab_mark(state: TabState, phase: f32) -> Div {
     let mark = match state {
         TabState::Running => crate::charts::pulse(theme::working(), phase).size(px(theme::ICON_XS)).into_any_element(),
-        TabState::Failed => icon("x-circle", theme::ICON_XS, theme::danger()).into_any_element(),
+        TabState::Failed => icon(Glyph::Failed, theme::ICON_XS, theme::danger()).into_any_element(),
         TabState::Unread => div().size(px(7.)).rounded_full().bg(theme::cyan()).into_any_element(),
         TabState::Idle => div().size(px(6.)).rounded_full().bg(theme::glyph_idle()).into_any_element(),
     };
@@ -16693,7 +16694,7 @@ pub fn page_link(id: impl Into<ElementId>, label: impl Into<SharedString>, page:
     link(id)
         .on_click(cx.listener(move |this, _, _, cx| this.go(page, cx)))
         .child(label.into())
-        .child(icon("arrow", theme::ICON_SM, theme::cyan()))
+        .child(icon(Glyph::GoTo, theme::ICON_SM, theme::cyan()))
 }
 
 /// A section's heading inside a page or a panel: 12 semibold muted, with its count beside it.
@@ -17125,12 +17126,12 @@ pub fn more_mark(n: usize) -> Div {
 }
 
 /// A figure with its label above, its trend beside it and one line of context below.
-pub fn stat_tile(glyph: &str, label: &str, value: String, caption: String, chart: impl IntoElement) -> Div {
+pub fn stat_tile(glyph: Glyph, label: &str, value: String, caption: String, chart: impl IntoElement) -> Div {
     stat_tile_of(glyph, label, figure(value), caption, chart)
 }
 
 /// The same tile around a figure the caller draws, such as one still loading.
-pub fn stat_tile_of(glyph: &str, label: &str, value: Div, caption: String, chart: impl IntoElement) -> Div {
+pub fn stat_tile_of(glyph: Glyph, label: &str, value: Div, caption: String, chart: impl IntoElement) -> Div {
     panel()
         .flex_1()
         .min_w_0()
@@ -17213,7 +17214,7 @@ impl Shell {
     pub fn spinner(&self, size: f32) -> Svg {
         use gpui::{TimedTransformation, Transformation};
 
-        icon("spinner", size, theme::working()).when(!charts::still(), |ring| {
+        icon(Glyph::Loading, size, theme::working()).when(!charts::still(), |ring| {
             ring.with_timed_transformation(
                 TimedTransformation::rotation(Duration::from_millis(1100), Transformation::default()).with_max_fps(60.),
             )
@@ -17242,12 +17243,16 @@ pub fn page_state(state: Div) -> Div {
 }
 
 pub fn empty(title: &str, hint: &str) -> Div {
-    empty_state("", title, hint)
+    empty_with(None, title, hint)
 }
 
 /// What a page or a list shows when it has nothing: a picture of what would be there, what is
 /// true now, and what fills it. A caller adds the button that fills it as a child.
-pub fn empty_state(picture: &str, title: &str, hint: &str) -> Div {
+pub fn empty_state(picture: Glyph, title: &str, hint: &str) -> Div {
+    empty_with(Some(picture), title, hint)
+}
+
+fn empty_with(picture: Option<Glyph>, title: &str, hint: &str) -> Div {
     div()
         .w_full()
         .py(px(theme::SPACE_32))
@@ -17257,7 +17262,7 @@ pub fn empty_state(picture: &str, title: &str, hint: &str) -> Div {
         .items_center()
         .gap(px(theme::SPACE_4))
         .text_align(gpui::TextAlign::Center)
-        .when(!picture.is_empty(), |d| {
+        .when_some(picture, |d, picture| {
             d.child(
                 div()
                     .size(px(38.))
@@ -17290,19 +17295,19 @@ pub const STORAGE_SETTINGS: &str = "x-apple.systempreferences:com.apple.settings
 
 /// A need's icon, one per kind, and its color: each waits for the person, and a blocked host
 /// is red as on the Network page.
-pub fn need_look(kind: NeedKind) -> (&'static str, Hsla) {
+pub fn need_look(kind: NeedKind) -> (Glyph, Hsla) {
     match kind {
-        NeedKind::Decision => ("question", theme::attention()),
-        NeedKind::Host => ("terminal", theme::attention()),
-        NeedKind::Review => ("git-fork", theme::attention()),
-        NeedKind::SignIn => ("key", theme::attention()),
-        NeedKind::Blocked => ("ban", theme::attention()),
-        NeedKind::Build => ("boxes", theme::attention()),
-        NeedKind::Approval => ("lock", theme::attention()),
-        NeedKind::Unsigned => ("commit", theme::attention()),
-        NeedKind::Files => ("file", theme::attention()),
-        NeedKind::Reply => ("comment", theme::attention()),
-        NeedKind::Disk => ("gauge", theme::attention()),
+        NeedKind::Decision => (Glyph::Asks, theme::attention()),
+        NeedKind::Host => (Glyph::Console, theme::attention()),
+        NeedKind::Review => (Glyph::Fork, theme::attention()),
+        NeedKind::SignIn => (Glyph::SignIn, theme::attention()),
+        NeedKind::Blocked => (Glyph::Blocked, theme::attention()),
+        NeedKind::Build => (Glyph::Boxes, theme::attention()),
+        NeedKind::Approval => (Glyph::ApprovalWaits, theme::attention()),
+        NeedKind::Unsigned => (Glyph::Commit, theme::attention()),
+        NeedKind::Files => (Glyph::File, theme::attention()),
+        NeedKind::Reply => (Glyph::Comment, theme::attention()),
+        NeedKind::Disk => (Glyph::Usage, theme::attention()),
     }
 }
 
@@ -17499,7 +17504,7 @@ pub fn need_row_in(
         this.needs_seen.extend(read1.iter().cloned());
         a1(this, cx)
     });
-    let chevron = head.as_ref().map(|(_, open, _)| if *open { "chevron-down" } else { "right" });
+    let chevron = head.as_ref().map(|(_, open, _)| if *open { Glyph::OpensBelow } else { Glyph::Right });
     let row_act = cx.listener(move |this, _: &gpui::ClickEvent, _, cx| match &head {
         Some((key, ..)) => {
             this.needs_seen.extend(read2.iter().cloned());
@@ -18103,7 +18108,7 @@ impl Scroll {
         let y = self.handle.offset().y;
         let (at_top, at_end) = (y > px(-1.), y < -max + px(1.));
         let fresh = self.paused_count(total).unwrap_or(0);
-        let step = |id: &'static str, glyph: &'static str, says: &'static str, goes: bool, to: i8, cx: &mut Context<Shell>| {
+        let step = |id: &'static str, glyph: Glyph, says: &'static str, goes: bool, to: i8, cx: &mut Context<Shell>| {
             let at = self.clone();
             let why = if to < 0 { "Already at the first line" } else { "Already at the newest line" };
             crate::controls::probe(icon_button_if((id, key), glyph, says, goes, why), || format!("{id} {key}")).rounded_full().relative().when(goes, |d| {
@@ -18135,10 +18140,10 @@ impl Scroll {
         Some(
             div().absolute().bottom(px(12.)).right(px(22.)).child(
                 scroll_steps(("log-steps", key), fresh > 0)
-                    .child(step("log-start", "chevrons-up", "The first line", !at_top, -2, cx))
-                    .child(step("log-prev", "up", "A page up", !at_top, -1, cx))
-                    .child(step("log-next", "down", "A page down", !at_end, 1, cx))
-                    .child(step("log-end", "chevrons-down", newest, !at_end || fresh > 0, 2, cx).when(fresh > 0, |d| {
+                    .child(step("log-start", Glyph::First, "The first line", !at_top, -2, cx))
+                    .child(step("log-prev", Glyph::Up, "A page up", !at_top, -1, cx))
+                    .child(step("log-next", Glyph::Down, "A page down", !at_end, 1, cx))
+                    .child(step("log-end", Glyph::Last, newest, !at_end || fresh > 0, 2, cx).when(fresh > 0, |d| {
                         d.child(div().absolute().top(px(3.)).right(px(3.)).size(px(6.)).rounded_full().bg(theme::working()))
                     })),
             ),
@@ -18555,7 +18560,7 @@ mod need_look_tests {
     fn every_need_kind_has_its_own_icon_and_one_color() {
         use NeedKind::*;
         let kinds = [Decision, Host, Review, SignIn, Blocked, Build, Approval, Unsigned, Files, Reply, Disk];
-        let mut glyphs: Vec<&str> = kinds.iter().map(|k| super::need_look(*k).0).collect();
+        let mut glyphs: Vec<&str> = kinds.iter().map(|k| super::need_look(*k).0.file()).collect();
         glyphs.sort();
         glyphs.dedup();
         assert_eq!(glyphs.len(), kinds.len(), "two kinds share an icon");

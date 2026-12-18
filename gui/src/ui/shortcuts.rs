@@ -303,7 +303,7 @@ impl Shell {
                     .items_center()
                     .justify_between()
                     .child(div().font_family(theme::DISPLAY).text_size(px(theme::TEXT_XL)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child("Keyboard shortcuts"))
-                    .child(icon_button("shortcuts-close", "x", "Closes the shortcut guide").on_click(cx.listener(|this, _, _, cx| this.dismiss(cx)))),
+                    .child(icon_button("shortcuts-close", Glyph::Close, "Closes the shortcut guide").on_click(cx.listener(|this, _, _, cx| this.dismiss(cx)))),
             )
             .child(div().flex().gap(px(32.)).child(column(left)).child(column(right)))
     }

@@ -13,6 +13,7 @@ mod demo;
 mod diagnostics;
 mod files;
 mod git;
+mod glyph;
 mod history;
 mod housekeeping;
 mod input;

@@ -638,7 +638,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
         lines.extend(body);
     }
     if lines.is_empty() {
-        return page_state(empty_state("tasks", "Nothing in this time range", "No task ran or is planned in the time shown."));
+        return page_state(empty_state(Glyph::Tasks, "Nothing in this time range", "No task ran or is planned in the time shown."));
     }
 
     // The numbers for what the chart shows, from its left edge to now.
@@ -930,9 +930,9 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme::bg())
                         .occlude()
-                        .when(off_left, |d| d.child(icon("arrow-left", theme::ICON_XS, theme::bg())))
+                        .when(off_left, |d| d.child(icon(Glyph::Back, theme::ICON_XS, theme::bg())))
                         .child("Now")
-                        .when(off_right, |d| d.child(icon("arrow", theme::ICON_XS, theme::bg())))
+                        .when(off_right, |d| d.child(icon(Glyph::GoTo, theme::ICON_XS, theme::bg())))
                         .on_click(cx.listener(|this, _, _, cx| {
                             (this.timeline_scale, this.timeline_pan) = (1.0, 0.0);
                             cx.notify();
@@ -1026,7 +1026,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
             // While a queued task is dragged: the forks it can be dropped on, and a new one.
             .when(cx.has_active_drag(), |d| {
                 let chip = |id: (&'static str, usize), label: String| {
-                    div().id(id).ml(px(theme::SPACE_6)).h(px(22.)).px(px(theme::SPACE_8)).flex().flex_none().items_center().gap(px(theme::SPACE_6)).rounded(px(theme::RADIUS_6)).border_1().border_dashed().border_color(alpha(theme::cyan(), 0.5)).text_size(px(theme::TEXT_SM)).text_color(theme::body()).drag_over::<DragRow>(|s, _, _, _| s.bg(alpha(theme::cyan(), 0.18)).text_color(theme::text())).child(icon("git-fork", theme::ICON_SM, theme::cyan())).child(label)
+                    div().id(id).ml(px(theme::SPACE_6)).h(px(22.)).px(px(theme::SPACE_8)).flex().flex_none().items_center().gap(px(theme::SPACE_6)).rounded(px(theme::RADIUS_6)).border_1().border_dashed().border_color(alpha(theme::cyan(), 0.5)).text_size(px(theme::TEXT_SM)).text_color(theme::body()).drag_over::<DragRow>(|s, _, _, _| s.bg(alpha(theme::cyan(), 0.18)).text_color(theme::text())).child(icon(Glyph::Fork, theme::ICON_SM, theme::cyan())).child(label)
                 };
                 d.child(div().ml(px(theme::SPACE_8)).text_size(px(theme::TEXT_SM)).text_color(theme::muted()).child("Drop on"))
                     .children(p.forks.iter().enumerate().map(|(k, f)| {
@@ -1170,30 +1170,30 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                 match it.kind {
                     _ if t.more.needs_host.is_some() => line
                         .text_color(theme::attention())
-                        .child(icon("terminal", theme::ICON_SM, theme::attention()))
+                        .child(icon(Glyph::Console, theme::ICON_SM, theme::attention()))
                         .child(div().min_w_0().clipped("Needs to run outside a box")),
                     Kind::Plan { held: true, .. } => line
                         .text_color(theme::muted())
-                        .child(icon("clock", theme::ICON_SM, theme::muted()))
+                        .child(icon(Glyph::Waits, theme::ICON_SM, theme::muted()))
                         .child(div().min_w_0().max_w(px(220.)).clipped(super::tasks::waits_line(p, t).unwrap_or_else(|| "Waits for another task".into()))),
                     Kind::Plan { order, led, .. } => {
                         let days = (now - it.filed).floor() as i64;
                         line.text_color(theme::muted()).map(|d| match super::tasks::waits_line(p, t) {
-                            Some(what) => d.child(icon("clock", theme::ICON_SM, theme::muted())).child(div().min_w_0().max_w(px(220.)).clipped(what)),
+                            Some(what) => d.child(icon(Glyph::Waits, theme::ICON_SM, theme::muted())).child(div().min_w_0().max_w(px(220.)).clipped(what)),
                             None if led && order == 0 => d.text_color(theme::body()).child("Next"),
                             None => d.child(if days < 1 { "Queued today".to_string() } else { format!("Queued {days}d") }),
                         })
                     }
                     Kind::Blocked => line
                         .text_color(theme::attention())
-                        .child(icon(if t.needs_answer { "question" } else { "ban" }, theme::ICON_SM, theme::attention()))
+                        .child(icon(if t.needs_answer { Glyph::Asks } else { Glyph::Blocked }, theme::ICON_SM, theme::attention()))
                         .child(if t.needs_answer { "Needs your answer" } else { "Blocked" }),
                     Kind::Done => {
                         let c = proof(w, &p.name, t);
                         line.text_color(theme::muted())
                             .when_some(progress, |d, time| d.child(num(time)))
                             .when_some(c, |d, c| {
-                                d.child(icon("commit", theme::ICON_SM, theme::muted()))
+                                d.child(icon(Glyph::Commit, theme::ICON_SM, theme::muted()))
                                     .child(big_num("lines-added", "+", c.added.into()).text_color(theme::success()))
                                     .child(big_num("lines-removed", "−", c.removed.into()).text_color(theme::danger()))
                             })
@@ -1202,7 +1202,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                     }
                     Kind::Open => match stuck.clone() {
                         Some(why) => {
-                            line.text_color(theme::attention()).child(icon("alert", theme::ICON_SM, theme::attention())).child(div().min_w_0().clipped(why))
+                            line.text_color(theme::attention()).child(icon(Glyph::Warning, theme::ICON_SM, theme::attention())).child(div().min_w_0().clipped(why))
                         }
                         None if working => {
                             let agent = run
@@ -1703,7 +1703,7 @@ fn legend() -> Div {
             "Planned slot, in queue order",
         ))
         .child(item(
-            div().flex().items_center().child(div().w(px(12.)).h(px(1.5)).bg(alpha(theme::cyan(), 0.7))).child(icon("arrow", theme::ICON_XS, alpha(theme::cyan(), 0.7))),
+            div().flex().items_center().child(div().w(px(12.)).h(px(1.5)).bg(alpha(theme::cyan(), 0.7))).child(icon(Glyph::GoTo, theme::ICON_XS, alpha(theme::cyan(), 0.7))),
             "Waits for another task",
         ))
         .child(item(div().w(px(1.5)).h(px(12.)).bg(alpha(theme::cyan(), 0.55)), "Now"))

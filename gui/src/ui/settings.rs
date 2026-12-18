@@ -349,7 +349,7 @@ impl Shell {
                 .text_color(theme::muted())
                 .font_weight(FontWeight::MEDIUM)
                 .hover(|d| d.bg(theme::wash_hover()).text_color(theme::body()))
-                .child(super::rail_glyph(icon("arrow", theme::ICON_LG, theme::cyan())))
+                .child(super::rail_glyph(icon(Glyph::GoTo, theme::ICON_LG, theme::cyan())))
                 .child(div().flex_1().min_w_0().clipped(if s.ready { "Install update" } else { "Update available" }))
                 .child(
                     div()
@@ -386,7 +386,7 @@ impl Shell {
                     } else {
                         heading("Settings").font_family(theme::DISPLAY).text_size(px(theme::TEXT_XL)).into_any_element()
                     })
-                    .child(icon_button("settings-close", "x", "Closes this panel").on_click(cx.listener(|this, _, _, cx| this.dismiss(cx)))),
+                    .child(icon_button("settings-close", Glyph::Close, "Closes this panel").on_click(cx.listener(|this, _, _, cx| this.dismiss(cx)))),
             );
         if about {
             card = card.child(

@@ -421,7 +421,7 @@ pub fn compare(a: &str, b: &str) -> Result<Marks, String> {
 
 /// An icon button as a part of a `segmented` group: the group draws the corners, and the part
 /// fills the height inside its border.
-fn icon_part(id: &'static str, glyph: &str, label: &'static str) -> gpui::Stateful<Div> {
+fn icon_part(id: &'static str, glyph: Glyph, label: &'static str) -> gpui::Stateful<Div> {
     icon_button(id, glyph, label).rounded_none().h_full()
 }
 
@@ -611,7 +611,7 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
     // In a comparison each picture says which one it is and can be swapped for the next.
     let label = |i: usize, path: &String, cx: &mut Context<Shell>| {
         let side = shot_label(path);
-        let step = |id: (&'static str, usize), glyph: &'static str, by: isize, cx: &mut Context<Shell>| {
+        let step = |id: (&'static str, usize), glyph: Glyph, by: isize, cx: &mut Context<Shell>| {
             action(id)
                 .size(px(24.))
                 .flex()
@@ -660,9 +660,9 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                     .clipped_as(name_of(path), path.clone()),
             )
             .when(many, |d| {
-                d.child(div().flex().flex_none().child(step(("pane-prev", i), "left", -1, cx)).child(step(
+                d.child(div().flex().flex_none().child(step(("pane-prev", i), Glyph::Left, -1, cx)).child(step(
                     ("pane-next", i),
-                    "right",
+                    Glyph::Right,
                     1,
                     cx,
                 )))
@@ -804,8 +804,8 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                                 spread_radius: px(0.),
                                 inset: false,
                             }])
-                            .child(icon("left", theme::ICON_SM, theme::bg()))
-                            .child(icon("right", theme::ICON_SM, theme::bg())),
+                            .child(icon(Glyph::Left, theme::ICON_SM, theme::bg()))
+                            .child(icon(Glyph::Right, theme::ICON_SM, theme::bg())),
                     )
                     .child(label(0, &left, cx).left(px(10.)))
                     .child(label(1, newer, cx).right(px(10.))),
@@ -964,7 +964,7 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                     })
                     .child(div().flex_1())
                     .child(segmented([
-                        icon_part("zoom-out", "minus", "Zoom out  ⌘−")
+                        icon_part("zoom-out", Glyph::Less, "Zoom out  ⌘−")
                             .on_click(cx.listener(|this, _, _, cx| this.lightbox_zoom(1.0 / 1.4, cx))),
                         segment("zoom-fit", format!("{percent}%"), false)
                             .min_w(px(56.))
@@ -972,7 +972,7 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                             .font_features(theme::tnum())
                             .tooltip(tip("Fits the picture to the window  ⌘0"))
                             .on_click(cx.listener(|this, _, _, cx| this.lightbox_fit(cx))),
-                        icon_part("zoom-in", "plus", "Zoom in  ⌘+")
+                        icon_part("zoom-in", Glyph::Add, "Zoom in  ⌘+")
                             .on_click(cx.listener(|this, _, _, cx| this.lightbox_zoom(1.4, cx))),
                         segment("zoom-actual", "1:1", percent == 100)
                             .tooltip(tip("One picture pixel per screen pixel"))
@@ -1001,7 +1001,7 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                     })
                     .when_some(marks.as_ref().filter(|m| !m.regions.is_empty()), |d, m| {
                         d.child(segmented([
-                            icon_part("change-prev", "up", "Previous change  ⌘↑")
+                            icon_part("change-prev", Glyph::Up, "Previous change  ⌘↑")
                                 .on_click(cx.listener(|this, _, window, cx| this.lightbox_change(-1, window, cx))),
                             div()
                                 .id("change-count")
@@ -1017,7 +1017,7 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                                     Some(at) => format!("{} / {}", at + 1, m.regions.len()),
                                     None => m.regions.len().to_string(),
                                 }),
-                            icon_part("change-next", "down", "Next change  ⌘↓")
+                            icon_part("change-next", Glyph::Down, "Next change  ⌘↓")
                                 .on_click(cx.listener(|this, _, window, cx| this.lightbox_change(1, window, cx))),
                         ]))
                     })
@@ -1037,7 +1037,7 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                         )
                     })
                     .child(
-                        icon_button("lightbox-close", "x", "Closes the viewer  Esc").on_click(cx.listener(|this, _, _, cx| this.press_lightbox_close(cx))),
+                        icon_button("lightbox-close", Glyph::Close, "Closes the viewer  Esc").on_click(cx.listener(|this, _, _, cx| this.press_lightbox_close(cx))),
                     ),
             )
             .children(stages)
@@ -1097,7 +1097,7 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                                 .border_color(theme::border_float())
                                 .text_size(px(theme::TEXT_BASE))
                                 .text_color(theme::body())
-                                .child(icon("comment", theme::ICON_SM, theme::muted()))
+                                .child(icon(Glyph::Comment, theme::ICON_SM, theme::muted()))
                                 .child(format!("{count} in {place}")),
                         )
                     }),
@@ -1164,7 +1164,7 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                                                 .map(|d| match shown {
                                                     Some(file) => d.child(gpui::img(file).size_full().object_fit(gpui::ObjectFit::Cover)),
                                                     None => {
-                                                        d.flex().items_center().justify_center().child(icon("image", theme::ICON_MD, theme::muted()))
+                                                        d.flex().items_center().justify_center().child(icon(Glyph::Picture, theme::ICON_MD, theme::muted()))
                                                     }
                                                 }),
                                         )
@@ -1208,7 +1208,7 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                 )
             })
             .when(many && !comparing && !picking, |d| {
-                let arrow = |id: &'static str, glyph: &'static str, by: isize, cx: &mut Context<Shell>| {
+                let arrow = |id: &'static str, glyph: Glyph, by: isize, cx: &mut Context<Shell>| {
                     action(id)
                         .absolute()
                         .top(px(BAR + ph / 2.0 - 20.0))
@@ -1225,8 +1225,8 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                         .child(icon(glyph, theme::ICON_LG, theme::text()))
                         .on_click(cx.listener(move |this, _, _, cx| this.lightbox_step(false, by, cx)))
                 };
-                d.child(arrow("lightbox-prev", "left", -1, cx).left(px(EDGE + 12.)))
-                    .child(arrow("lightbox-next", "right", 1, cx).right(px(EDGE + 12.)))
+                d.child(arrow("lightbox-prev", Glyph::Left, -1, cx).left(px(EDGE + 12.)))
+                    .child(arrow("lightbox-next", Glyph::Right, 1, cx).right(px(EDGE + 12.)))
             }),
     )
 }

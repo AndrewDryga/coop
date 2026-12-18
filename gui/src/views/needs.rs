@@ -194,7 +194,7 @@ pub fn rows(shell: &Shell, w: &World, needs: &[&Need], limit: usize, cx: &mut Co
                     .items_center()
                     .gap(px(theme::SPACE_8))
                     .hover(|s| s.bg(theme::wash_hover()))
-                    .child(icon(if expanded { "chevron-down" } else { "right" }, theme::ICON_SM, theme::muted()))
+                    .child(icon(if expanded { Glyph::OpensBelow } else { Glyph::Right }, theme::ICON_SM, theme::muted()))
                     .child(div().min_w_0().text_size(px(theme::TEXT_BASE)).font_weight(FontWeight::MEDIUM).text_color(theme::body()).clipped(affected_text))
                     .when(!summary.is_empty() && !expanded, |d| {
                         d.child(div().flex_1().min_w_0().text_size(px(theme::TEXT_SM)).text_color(theme::muted()).clipped(summary))
@@ -280,7 +280,7 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
         }));
     let needs: Vec<&Need> = all.iter().copied().filter(|n| only.is_none_or(|kind| n.kind == kind)).collect();
     let list = panel().flex().flex_col().children(if needs.is_empty() {
-        vec![empty_state("inbox", "Nothing waits for you", "").into_any_element()]
+        vec![empty_state(Glyph::NeedsYou, "Nothing waits for you", "").into_any_element()]
     } else {
         rows(shell, w, &needs, usize::MAX, cx)
     });

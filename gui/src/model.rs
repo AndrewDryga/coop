@@ -1,6 +1,7 @@
 //! What the window shows. Both sources (the real `coop` on this machine and the
 //! simulated one) fill the same `World`, so every view is written once.
 
+use crate::glyph::Glyph;
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -4152,11 +4153,11 @@ pub enum RoleMode {
 }
 
 impl RoleMode {
-    pub fn icon(self) -> &'static str {
+    pub fn icon(self) -> Glyph {
         match self {
-            RoleMode::Consult => "eye",
-            RoleMode::Delegate => "pencil",
-            RoleMode::Native => "layers",
+            RoleMode::Consult => Glyph::Look,
+            RoleMode::Delegate => Glyph::Edit,
+            RoleMode::Native => Glyph::AllProjects,
         }
     }
 

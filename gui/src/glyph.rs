@@ -1,0 +1,181 @@
+//! What an icon means. A view names the meaning; only this file knows which Lucide picture
+//! draws it, so one picture cannot stand for two meanings. The pictures live in
+//! `theme::icon_svg`; the rule card `.agent/kb/rules/gui-one-icon-one-meaning.md` lists them.
+
+macro_rules! glyphs {
+    ($($variant:ident => $file:literal, $doc:literal;)*) => {
+        #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+        pub enum Glyph {
+            $(#[doc = $doc] $variant,)*
+        }
+
+        impl Glyph {
+            #[cfg(test)]
+            pub const ALL: &[Glyph] = &[$(Glyph::$variant,)*];
+
+            /// The Lucide name `theme::icon_svg` answers to.
+            pub fn file(self) -> &'static str {
+                match self {
+                    $(Glyph::$variant => $file,)*
+                }
+            }
+        }
+    };
+}
+
+glyphs! {
+    // States
+    Passed => "check-circle", "Passed or healthy: checks, a step, a box ready, signed in.";
+    Failed => "x-circle", "Failed.";
+    Warning => "alert", "A warning: something to look at that has not failed.";
+    Info => "info", "Information: a notice, an info event.";
+    Blocked => "ban", "Blocked: a task, or a host by a network rule.";
+    ApprovalWaits => "lock", "An approval waits.";
+    Waits => "clock", "Queued, or waits for a time or another task.";
+    Idle => "ring", "Not started, idle, skipped or cancelled.";
+    Asks => "question", "A question waits for an answer.";
+    TaskDone => "box-check", "A done task.";
+    Ticked => "check", "A ticked item, a chosen row, copied.";
+    Merged => "merge", "Merged, or to merge.";
+    Loading => "spinner", "Loading.";
+    // Things
+    Overview => "overview", "The Overview page.";
+    NeedsYou => "inbox", "Needs you: what waits for a person.";
+    Tasks => "tasks", "Tasks, and a task a commit closed.";
+    Diff => "diff", "Changes to review.";
+    Network => "network", "The network.";
+    Boxes => "boxes", "Boxes, and services in them.";
+    Accounts => "accounts", "Accounts.";
+    AllProjects => "layers", "All projects.";
+    PullRequest => "pull-request", "An open pull request.";
+    PullRequestClosed => "pull-request-closed", "A closed pull request.";
+    Branch => "branch", "A branch or worktree.";
+    Fork => "git-fork", "A fork.";
+    Commit => "commit", "A commit.";
+    SignIn => "key", "A sign-in.";
+    Usage => "gauge", "How much of a limit or a disk is used.";
+    HighPriority => "flame", "High priority.";
+    Comment => "comment", "A comment or a conversation.";
+    Console => "terminal", "The console, a command.";
+    Loop => "loop", "A loop run.";
+    Editor => "editor", "An editor session.";
+    Agent => "bot", "An agent.";
+    Rules => "shield", "Rules that protect: the network rules, a box's limits.";
+    Memory => "chip", "Memory.";
+    Bolt => "bolt", "A startup step, and the value at API prices.";
+    Attachment => "paperclip", "An attachment.";
+    Picture => "image", "A picture or screenshot.";
+    File => "file", "A file.";
+    Folder => "folder", "A folder.";
+    Ai => "sparkles", "AI writes or suggests.";
+    Note => "dot", "A plain line in a list of events.";
+    // Actions
+    Push => "arrow-up-from-line", "Push, to push, traffic sent.";
+    Fetch => "arrow-down-to-line", "Fetch, clone, traffic received.";
+    Send => "send-horizontal", "Send a message.";
+    Undo => "undo", "Undo.";
+    Retry => "retry", "Try again, rework.";
+    Add => "plus", "Add, zoom in.";
+    Less => "minus", "Zoom out.";
+    Discard => "trash", "Discard: destroys work.";
+    Close => "x", "Close, remove from a list, clear.";
+    Stop => "power", "Stop.";
+    Start => "play", "Start.";
+    Pause => "pause", "Pause.";
+    Copy => "copy", "Copy.";
+    Edit => "pencil", "Edit.";
+    Search => "search", "Search.";
+    Look => "eye", "Look at: a preview, a review, a consulting role.";
+    OpenOutside => "external", "Opens outside the app.";
+    GoTo => "arrow", "Goes to a page or a place.";
+    Back => "arrow-left", "Back.";
+    More => "more", "More actions.";
+    Options => "sliders", "How a list is shown: what it holds and in what order.";
+    Wrap => "wrap", "Wraps long lines.";
+    Sidebar => "sidebar", "Shows or hides a side list.";
+    Maximize => "maximize", "Covers the page.";
+    Minimize => "minimize", "Returns to the drawer's size.";
+    // Directions
+    OpensBelow => "chevron-down", "Opens below: a menu, an open fold.";
+    Left => "left", "Previous across.";
+    Right => "right", "Next across, a closed fold.";
+    Up => "up", "Previous down a list.";
+    Down => "down", "Next down a list.";
+    First => "chevrons-up", "The first line or message.";
+    Last => "chevrons-down", "The last line or message.";
+    SortAscending => "arrow-up-narrow-wide", "Sorted ascending: oldest first.";
+    SortDescending => "arrow-down-wide-narrow", "Sorted descending: newest first.";
+}
+
+impl Glyph {
+    /// The asset path `theme::Assets` serves.
+    pub fn path(self) -> gpui::SharedString {
+        format!("icons/{}.svg", self.file()).into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Glyph;
+
+    /// The names `theme::icon_svg` answers to, read from its match arms.
+    fn drawn() -> Vec<String> {
+        let source = include_str!("theme.rs");
+        let body = &source[source.find("fn icon_svg(").unwrap()..];
+        let body = &body[..body.find("\n}\n").unwrap()];
+        body.lines()
+            .filter_map(|l| l.trim_start().strip_prefix('"'))
+            .filter_map(|l| l.split_once("\" =>").map(|(name, _)| name.to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn each_meaning_has_its_own_picture() {
+        let mut seen = std::collections::HashMap::new();
+        for glyph in Glyph::ALL {
+            if let Some(other) = seen.insert(glyph.file(), glyph) {
+                panic!("{other:?} and {glyph:?} both draw {}", glyph.file());
+            }
+        }
+    }
+
+    #[test]
+    fn every_meaning_draws_and_every_drawing_has_a_meaning() {
+        let drawn = drawn();
+        assert!(drawn.len() > 50, "read too few pictures from icon_svg: {}", drawn.len());
+        for glyph in Glyph::ALL {
+            assert!(drawn.iter().any(|d| d == glyph.file()), "{glyph:?}: icon_svg has no {}", glyph.file());
+        }
+        for name in &drawn {
+            assert!(Glyph::ALL.iter().any(|g| g.file() == name), "icon_svg draws {name}, which no Glyph means");
+        }
+    }
+
+    /// Each line of `source` that builds an icon path itself instead of through `Glyph`.
+    fn own_paths(source: &str) -> Vec<String> {
+        source
+            .lines()
+            .enumerate()
+            .filter(|(_, line)| line.contains("\"icons/"))
+            .map(|(n, line)| format!("{}: {}", n + 1, line.trim()))
+            .collect()
+    }
+
+    #[test]
+    fn views_name_a_meaning_not_a_file() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = Vec::new();
+        crate::theme::tests::sources(&root, &root, &mut files);
+        let wrong: Vec<String> = files
+            .iter()
+            .filter(|(name, _)| name != "glyph.rs" && name != "theme.rs")
+            .flat_map(|(name, source)| own_paths(source).into_iter().map(move |w| format!("{name}:{w}")))
+            .collect();
+        assert!(wrong.is_empty(), "draw an icon with ui::icon and a Glyph:\n{}", wrong.join("\n"));
+    }
+
+    #[test]
+    fn own_icon_paths_are_found() {
+        assert_eq!(own_paths("svg().path(\"icons/x.svg\")\nicon(Glyph::Close, 13., c)"), ["1: svg().path(\"icons/x.svg\")"]);
+    }
+}

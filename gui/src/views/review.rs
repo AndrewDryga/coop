@@ -264,7 +264,7 @@ fn merged_note(shell: &Shell, project: &Project, b: &Branch, push: bool, held: O
         .bg(theme::raised())
         .border_1()
         .border_color(theme::rule())
-        .child(icon("merge", theme::ICON_MD, theme::success()))
+        .child(icon(Glyph::Merged, theme::ICON_MD, theme::success()))
         .child(div().flex_1().min_w_0().text_size(px(theme::TEXT_BASE)).text_color(theme::text()).child(merged_line(&b.name, push)))
         .when(push, |d| {
             d.child(
@@ -320,7 +320,7 @@ pub(super) fn review_button(open: bool, count: usize) -> Stateful<Div> {
         .gap(px(theme::SPACE_6))
         .when(open, |d| d.bg(theme::wash_control_hover()))
         .when(count > 0, |d| d.child(count_badge(count, false)))
-        .child(icon("chevron-down", theme::ICON_SM, theme::muted()))
+        .child(icon(Glyph::OpensBelow, theme::ICON_SM, theme::muted()))
 }
 
 /// The width of "N / N viewed" at its widest, in 12-point tabular figures.
@@ -340,7 +340,7 @@ const AUTO_REVIEW_W: f32 = 124.;
 pub(super) fn fold_all_button(folded: bool, enabled: bool, why: &'static str) -> Stateful<Div> {
     icon_button_if(
         "diff-fold-all",
-        if folded { "chevrons-down" } else { "chevrons-up" },
+        if folded { Glyph::Last } else { Glyph::First },
         if folded { "Expand all files" } else { "Collapse all files" },
         enabled,
         why,
@@ -348,7 +348,7 @@ pub(super) fn fold_all_button(folded: bool, enabled: bool, why: &'static str) ->
 }
 
 pub(super) fn wrap_button(shell: &Shell, cx: &mut Context<Shell>) -> Stateful<Div> {
-    icon_button("diff-wrap", "wrap", if shell.wrap_diff { "Shows long lines on one row" } else { "Wraps long lines" })
+    icon_button("diff-wrap", Glyph::Wrap, if shell.wrap_diff { "Shows long lines on one row" } else { "Wraps long lines" })
         .when(shell.wrap_diff, |d| d.bg(theme::wash_selected()))
         .on_click(cx.listener(|this, _, _, cx| {
             this.wrap_diff = !this.wrap_diff;
@@ -389,7 +389,7 @@ fn file_row(
                 .id(("file-fold", ix))
                 .flex_none()
                 .tooltip(tip(format!("{} {shown}", if folded { "Expand" } else { "Collapse" })))
-                .child(icon(if folded { "right" } else { "chevron-down" }, theme::ICON_SM, theme::muted())),
+                .child(icon(if folded { Glyph::Right } else { Glyph::OpensBelow }, theme::ICON_SM, theme::muted())),
         )
         // A renamed file: its old path, muted, then an arrow to the new one.
         .when_some(row.detail.as_deref().map(path_line), |d, from| {
@@ -427,7 +427,7 @@ fn file_row(
                         cx.stop_propagation();
                         this.open_in_editor(&project, &path, line, cx)
                     }))
-                    .child(icon("external", theme::ICON_SM, theme::muted())),
+                    .child(icon(Glyph::OpenOutside, theme::ICON_SM, theme::muted())),
             )
         })
         .child(div().flex_1())
@@ -489,7 +489,7 @@ pub(super) fn code_text(text: &str) -> (gpui::StyledText, SharedString, bool) {
 
 /// The shared attention mark on a file whose lines hold a hidden or reordering character.
 pub(super) fn hidden_mark(id: impl Into<gpui::ElementId>) -> Stateful<Div> {
-    div().id(id).flex_none().flex().items_center().tooltip(tip(HIDDEN_FILE)).child(icon("alert", theme::ICON_XS, theme::warning()))
+    div().id(id).flex_none().flex().items_center().tooltip(tip(HIDDEN_FILE)).child(icon(Glyph::Warning, theme::ICON_XS, theme::warning()))
 }
 
 /// The frame of a diff row that is not code: full width, one line high, or taller when it wraps.
@@ -785,7 +785,7 @@ pub(super) fn diff_row(
                                 .rounded(px(theme::RADIUS_4))
                                 .bg(theme::amber())
                                 .when(!cursor, |d| d.invisible().group_hover("line", |s| s.visible()))
-                                .child(icon("plus", theme::ICON_SM, theme::on_accent())),
+                                .child(icon(Glyph::Add, theme::ICON_SM, theme::on_accent())),
                         )
                 })
                 .child(line_no(row.old))
@@ -935,7 +935,7 @@ pub(super) fn comment_card(border: Hsla) -> Div {
 }
 
 /// A comment card's header: its glyph, what it is, and its actions at the right.
-pub(super) fn comment_header(glyph: &'static str, tint: Hsla, parts: Vec<AnyElement>, actions: Div) -> Div {
+pub(super) fn comment_header(glyph: Glyph, tint: Hsla, parts: Vec<AnyElement>, actions: Div) -> Div {
     div().flex().items_center().gap(px(theme::SPACE_8)).flex_wrap().child(icon(glyph, theme::ICON_SM, tint)).children(parts).child(div().flex_1()).child(actions)
 }
 
@@ -1086,11 +1086,11 @@ fn note_row(shell: &Shell, ix: usize, c: &Comment, cx: &mut Context<Shell>) -> A
     };
     let closed = state == ThreadState::Resolved;
     let glyph = if c.suggested {
-        "sparkles"
+        Glyph::Ai
     } else if c.noted {
-        "bot"
+        Glyph::Agent
     } else {
-        "comment"
+        Glyph::Comment
     };
     let mut parts = Vec::new();
     if c.id > 0 {
@@ -1661,7 +1661,7 @@ fn auto_review(shell: &Shell, w: &World, landing: &Landing, project: &str, cx: &
             .cursor_pointer()
             .focus_visible(|s| s.shadow(crate::controls::focus_ring()))
             .hover(|s| s.bg(theme::wash_control_hover()))
-            .child(icon("chevron-down", theme::ICON_SM, theme::muted()))
+            .child(icon(Glyph::OpensBelow, theme::ICON_SM, theme::muted()))
             .when(!open, |d| d.tooltip(tip("The Super Agent is reviewing this. Its findings will appear as comments on the lines. Opens the card that stops it.")))
             .on_click(cx.listener(toggle_auto_review))
             .into_any_element()
@@ -1810,9 +1810,9 @@ fn review_bar(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                 .hover(|s| s.text_color(theme::text()))
                 .tooltip(tip(to))
                 .on_click(cx.listener(move |this, _, _, cx| this.open_task(&project, &id, cx)))
-                .child(icon("check", theme::ICON_SM, theme::success()))
+                .child(icon(Glyph::Ticked, theme::ICON_SM, theme::success()))
                 .child("Sent as a task")
-                .child(icon("arrow", theme::ICON_SM, theme::muted()))
+                .child(icon(Glyph::GoTo, theme::ICON_SM, theme::muted()))
                 .into_any_element()
         }
         _ => div()
@@ -1822,7 +1822,7 @@ fn review_bar(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
             .gap(px(theme::SPACE_6))
             .text_size(px(theme::TEXT_SM))
             .text_color(theme::body())
-            .child(icon("check", theme::ICON_SM, theme::success()))
+            .child(icon(Glyph::Ticked, theme::ICON_SM, theme::success()))
             .child("Sent to the fork's agent")
             .into_any_element(),
     });
@@ -1845,7 +1845,7 @@ fn review_bar(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
             let open: Vec<usize> = shell.open_comments().iter().filter(|c| c.open()).filter_map(|c| c.row).collect();
             (!open.is_empty()).then(|| {
                 ButtonSize::REGULAR
-                    .icon(icon("comment", theme::ICON_SM, theme::attention()))
+                    .icon(icon(Glyph::Comment, theme::ICON_SM, theme::attention()))
                     .attention("threads-open", format!("{} open", open.len()))
                     .font_features(theme::tnum())
                     .tooltip(tip("Comments that still wait for the agent or for you. Goes to the next one."))
@@ -1897,7 +1897,7 @@ fn review_bar(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                         .text_color(theme::muted())
                         .clipped(format!("{viewed} / {} viewed", files.len())),
                 )
-                .child(icon("chevron-down", theme::ICON_SM, theme::muted()))
+                .child(icon(Glyph::OpensBelow, theme::ICON_SM, theme::muted()))
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.toggle_run_menu("files", "", cx);
                     if this.run_menu == Some("files") {
@@ -1911,7 +1911,7 @@ fn review_bar(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
             .when(open, |d| d.child(gpui::deferred(file_menu(shell, &files, cx)).with_priority(2)))
             // Previous and next file to read; both stay, disabled with the reason, when there is none.
             .children(steps.into_iter().zip([true, false]).map(|(step, back)| {
-                let (id, glyph) = if back { ("previous-file", "left") } else { ("next-file", "right") };
+                let (id, glyph) = if back { ("previous-file", Glyph::Left) } else { ("next-file", Glyph::Right) };
                 let label = match step {
                     Some((label, _)) if back => label.to_string(),
                     Some((label, _)) => format!("{label}  ⇧⌘U"),
@@ -2195,11 +2195,11 @@ fn tasks_block(project: &Project, f: &Fork, cx: &mut Context<Shell>) -> Option<D
             _ => theme::cyan(),
         };
         let mark = match word {
-            "Reviewed" | "Done" => icon("box-check", theme::ICON_MD, color).into_any_element(),
-            "Blocked" => icon("ban", theme::ICON_MD, color).into_any_element(),
-            "In review" => icon("eye", theme::ICON_MD, color).into_any_element(),
+            "Reviewed" | "Done" => icon(Glyph::TaskDone, theme::ICON_MD, color).into_any_element(),
+            "Blocked" => icon(Glyph::Blocked, theme::ICON_MD, color).into_any_element(),
+            "In review" => icon(Glyph::Look, theme::ICON_MD, color).into_any_element(),
             "In progress" if f.running => charts::pulse(color, i as f32 * 0.4).size(px(theme::ICON_MD)).into_any_element(),
-            _ => icon("ring", theme::ICON_MD, color).into_any_element(),
+            _ => icon(Glyph::Idle, theme::ICON_MD, color).into_any_element(),
         };
         let (name, id) = (project.name.clone(), t.id.clone());
         let head = action_if(("fork-task", i), known)
@@ -2248,11 +2248,11 @@ fn tasks_block(project: &Project, f: &Fork, cx: &mut Context<Shell>) -> Option<D
 
 fn step_mark(state: StepState, phase: f32) -> AnyElement {
     match state {
-        StepState::NotRun => icon("ring", theme::ICON_MD, theme::glyph_idle()).into_any_element(),
+        StepState::NotRun => icon(Glyph::Idle, theme::ICON_MD, theme::glyph_idle()).into_any_element(),
         StepState::Running => charts::pulse(theme::working(), phase).size(px(theme::ICON_MD)).into_any_element(),
-        StepState::Passed => icon("check-circle", theme::ICON_MD, theme::success()).into_any_element(),
-        StepState::Failed => icon("x-circle", theme::ICON_MD, theme::danger()).into_any_element(),
-        StepState::Attention => icon("alert", theme::ICON_MD, theme::warning()).into_any_element(),
+        StepState::Passed => icon(Glyph::Passed, theme::ICON_MD, theme::success()).into_any_element(),
+        StepState::Failed => icon(Glyph::Failed, theme::ICON_MD, theme::danger()).into_any_element(),
+        StepState::Attention => icon(Glyph::Warning, theme::ICON_MD, theme::warning()).into_any_element(),
     }
 }
 
@@ -2547,7 +2547,7 @@ fn checks_tab(
                 .items_center()
                 .gap(px(theme::SPACE_8))
                 .text_size(px(theme::TEXT_BASE))
-                .child(icon("check-circle", theme::ICON_SM, theme::success()))
+                .child(icon(Glyph::Passed, theme::ICON_SM, theme::success()))
                 .child("The project folder has no unsaved edits.");
         }
         let (title, detail) = refusal_words(&project.name, files, looping);
@@ -2696,7 +2696,7 @@ fn checks_tab(
             )
             // A step's own button sits before the arrow that opens its output.
             .children(action.map(|a| a.flex_none()))
-            .when(has_output, |d| d.child(icon("arrow", theme::ICON_SM, if on { theme::text() } else { theme::glyph_idle() })))
+            .when(has_output, |d| d.child(icon(Glyph::GoTo, theme::ICON_SM, if on { theme::text() } else { theme::glyph_idle() })))
     };
     // Why the checks cannot run now, when they cannot. The button says it under the pointer.
     let held: Option<String> = if op_running {
@@ -2788,7 +2788,7 @@ fn checks_tab(
             .flex()
             .items_center()
             .gap(px(theme::SPACE_8))
-            .child(icon(if l.passed { "check-circle" } else { "x-circle" }, theme::ICON_SM, if l.passed { theme::success() } else { theme::danger() }))
+            .child(icon(if l.passed { Glyph::Passed } else { Glyph::Failed }, theme::ICON_SM, if l.passed { theme::success() } else { theme::danger() }))
             .child(div().flex_none().text_color(theme::body()).child(format!(
                 "The checks {} in a {}",
                 if l.passed { "passed" } else { "failed" },
@@ -2933,7 +2933,7 @@ fn checks_tab(
 /// What happened to a fork: what this window did to it, newest first, and
 /// under that the fork's own loop output.
 fn fork_activity(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut Context<Shell>) -> Div {
-    type Activity = (SystemTime, Option<&'static str>, Hsla, String, String, Option<Tab>);
+    type Activity = (SystemTime, Option<Glyph>, Hsla, String, String, Option<Tab>);
     let mut events: Vec<Activity> = Vec::new();
     if let Some(op) = shell.check_run(&project.name, &f.name) {
         let mut state = op.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -2941,8 +2941,8 @@ fn fork_activity(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut
         let what = if op.kind == OpKind::Merge { "The merge" } else { "The checks" };
         let (glyph, color, word) = match state.exit {
             None => (None, theme::working(), "are running"),
-            Some(0) => (Some("check-circle"), theme::success(), "passed"),
-            Some(_) => (Some("x-circle"), theme::danger(), "failed"),
+            Some(0) => (Some(Glyph::Passed), theme::success(), "passed"),
+            Some(_) => (Some(Glyph::Failed), theme::danger(), "failed"),
         };
         let word = if op.kind == OpKind::Merge { word.replace("are running", "is running") } else { word.to_string() };
         let ran: Vec<&str> = read.checks.iter().map(|c| if c.name.is_empty() { c.command.as_str() } else { c.name.as_str() }).collect();
@@ -3017,7 +3017,7 @@ fn fork_activity(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut
                 .when(alive, |d| {
                     d.child(
                         IconSize::SMALL
-                            .button("fork-agent-rest", "power", "Stops this agent. Your next message starts it again.")
+                            .button("fork-agent-rest", Glyph::Stop, "Stops this agent. Your next message starts it again.")
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 if let Some(t) = &rest {
                                     t.close();
@@ -3041,7 +3041,7 @@ fn fork_activity(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut
                     .gap(px(theme::SPACE_6))
                     .text_size(px(theme::TEXT_SM))
                     .text_color(theme::muted())
-                    .child(icon("comment", theme::ICON_SM, theme::muted()))
+                    .child(icon(Glyph::Comment, theme::ICON_SM, theme::muted()))
                     .child(if pending == 1 {
                         "1 comment goes with this message".to_string()
                     } else {
@@ -3104,7 +3104,7 @@ fn fork_activity(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut
                             d.child(
                                 ButtonSize::SMALL
                                     .ghost(("event-open", i), label, false)
-                                    .child(icon("arrow", theme::ICON_SM, theme::muted()))
+                                    .child(icon(Glyph::GoTo, theme::ICON_SM, theme::muted()))
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         match (tab, first) {
                                             (Tab::Activity, Some(row)) => show_row(this, row),
@@ -3149,7 +3149,7 @@ fn fork_output(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
                     .gap(px(theme::SPACE_12))
                     .border_b_1()
                     .border_color(theme::rule())
-                    .child(icon("terminal", theme::ICON_SM, theme::muted()))
+                    .child(icon(Glyph::Console, theme::ICON_SM, theme::muted()))
                     .child(
                         div()
                             .flex_none()
@@ -3278,7 +3278,7 @@ pub(super) fn branch_label(branch: &str, cx: &gpui::App) -> Div {
         .min_w_0()
         .items_center()
         .gap(px(theme::SPACE_6))
-        .child(icon("branch", theme::ICON_SM, theme::muted()))
+        .child(icon(Glyph::Branch, theme::ICON_SM, theme::muted()))
         .child(header_text(div(), MONO, theme::TEXT_SM, FontWeight::NORMAL, cx).min_w_0().clipped(branch.to_owned()))
 }
 
@@ -3368,7 +3368,7 @@ fn review_route(name: impl IntoElement, detail: Div, destination: (Div, Div)) ->
         .items_center()
         .gap(px(theme::SPACE_16))
         .child(pair(name.into_any_element(), detail).max_w(relative(0.46)))
-        .child(icon("arrow", theme::ICON_MD, theme::muted()))
+        .child(icon(Glyph::GoTo, theme::ICON_MD, theme::muted()))
         .child(pair(destination.0.into_any_element(), destination.1).flex_1())
 }
 
@@ -3392,7 +3392,7 @@ fn delete_locally(held: Option<&'static str>, cx: &Context<Shell>) -> Stateful<D
 
 fn github_row(pr: &Incoming, cx: &Context<Shell>) -> Stateful<Div> {
     let url = pr.link.url();
-    menu_row("open-merged-pr", None, "Open on GitHub".into(), None, false).child(icon("external", theme::ICON_SM, theme::muted())).on_click(
+    menu_row("open-merged-pr", None, "Open on GitHub".into(), None, false).child(icon(Glyph::OpenOutside, theme::ICON_SM, theme::muted())).on_click(
         cx.listener(move |this, _, _, cx| {
             this.run_menu = None;
             cx.open_url(&url);
@@ -3534,7 +3534,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
             d.child(div().id("pr-unchecked").child(status("Not checked", theme::warning())).tooltip(tip("Could not check the pull request for updates.")))
                 .child(
                     ButtonSize::REGULAR
-                        .icon(icon("retry", theme::ICON_SM, theme::body()))
+                        .icon(icon(Glyph::Retry, theme::ICON_SM, theme::body()))
                         .button("pr-retry", "Check again", false)
                         .tooltip(tip("Checks the pull request for updates again."))
                         .on_click(cx.listener(|this, _, _, cx| this.refresh_linked_pr(std::time::Duration::ZERO, cx))),
@@ -3777,7 +3777,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                     .gap(px(theme::SPACE_8))
                     .child(name)
                     .when(f.isolated, |d| d.child(tag("isolated").self_center()))
-                    .child(icon("arrow", theme::ICON_MD, theme::muted()).self_center())
+                    .child(icon(Glyph::GoTo, theme::ICON_MD, theme::muted()).self_center())
                     .child(branch_label(&into, cx).text_color(theme::body()))
             };
             review_heading(agent_icon(&agent_of(&f.agent), RunKind::Fork, theme::ICON_LG, theme::text()), title, beside)
@@ -3839,7 +3839,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                                         .text_size(px(theme::TEXT_BASE))
                                         .font_weight(FontWeight::MEDIUM)
                                         .text_color(theme::warning())
-                                        .child(icon("alert", theme::ICON_SM, theme::warning()))
+                                        .child(icon(Glyph::Warning, theme::ICON_SM, theme::warning()))
                                         .child("Your review has not been answered yet."),
                                 )
                             })
@@ -4309,7 +4309,7 @@ fn fork_commits(shell: &Shell, project: &Project, fork: &Fork, r: &ForkReview, c
                 .gap(px(theme::SPACE_4))
                 .text_color(theme::muted())
                 .hover(|s| s.text_color(theme::text()))
-                .child(icon("left", theme::ICON_SM, theme::muted()))
+                .child(icon(Glyph::Left, theme::ICON_SM, theme::muted()))
                 .child("Commits")
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.fork_commit = None;
@@ -4495,7 +4495,7 @@ fn worktree_title(shell: &Shell, p: &Project, repo: &str, b: &Branch, pr: Option
         .clipped_as(branch.to_owned(), b.upstream.clone());
     let checks = p.worktree_tip().and_then(|sha| shell.actions.commit(p, sha));
     // Pushed shows the branch itself; commits to push show the push mark in the state color.
-    let symbol = if b.ahead.is_empty() { icon("branch", theme::ICON_MD, theme::muted()) } else { icon("arrow-up-from-line", theme::ICON_MD, color) };
+    let symbol = if b.ahead.is_empty() { icon(Glyph::Branch, theme::ICON_MD, theme::muted()) } else { icon(Glyph::Push, theme::ICON_MD, color) };
     let hint = format!("{state} · {}", b.upstream);
     let destination = destination_title(shell, symbol, hint, title, checks, cx);
     let local = if b.name == branch { "" } else { b.name.as_str() };
@@ -4707,12 +4707,12 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
     let (beside, underneath) = if worktree && width < min_width { (None, Some(actions)) } else { (Some(actions), None) };
     let heading = if worktree {
         let title = worktree_title(shell, project, &repo_name(w, &project.name), b, pr, cx);
-        review_heading(icon("branch", theme::ICON_LG, theme::text()), title, beside)
+        review_heading(icon(Glyph::Branch, theme::ICON_LG, theme::text()), title, beside)
     } else {
         // The same word as the branch's row in the list; a push failure comes with its log.
         let indicator = inline.or_else(|| (!b.ahead.is_empty()).then(|| branch_word(shell, &project.name, b)));
         review_heading(
-            icon("arrow-up-from-line", theme::ICON_LG, theme::text()),
+            icon(Glyph::Push, theme::ICON_LG, theme::text()),
             div()
                 .flex_1()
                 .min_w_0()
@@ -4806,7 +4806,7 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
                 question,
                 div()
                             .child(said)
-                            .children(facts.into_iter().map(|(fine, text)| div().flex().items_center().gap(px(theme::SPACE_8)).text_size(px(theme::TEXT_BASE)).child(icon(if fine { "check-circle" } else { "alert" }, theme::ICON_SM, if fine { theme::success() } else { theme::warning() })).child(div().min_w_0().text_color(if fine { theme::body() } else { theme::text() }).child(text)))),
+                            .children(facts.into_iter().map(|(fine, text)| div().flex().items_center().gap(px(theme::SPACE_8)).text_size(px(theme::TEXT_BASE)).child(icon(if fine { Glyph::Passed } else { Glyph::Warning }, theme::ICON_SM, if fine { theme::success() } else { theme::warning() })).child(div().min_w_0().text_color(if fine { theme::body() } else { theme::text() }).child(text)))),
                 button("worktree-cancel", "Cancel", false).track_focus(&shell.confirm_focus).on_click(cx.listener(|this, _, _, cx| {
                     this.confirm_discard = false;
                     cx.notify();
@@ -4821,13 +4821,13 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
         shell.loading_state("Comparing branches…")
     } else if listed.is_empty() {
         let (icon, title, hint) = if worktree && project.worktree.as_ref().is_none_or(|w| w.unknown) {
-            ("branch", "No comparison available", "")
+            (Glyph::Branch, "No comparison available", "")
         } else if worktree {
-            ("merge", "No commits to merge", "")
+            (Glyph::Merged, "No commits to merge", "")
         } else if b.upstream.is_empty() {
-            ("branch", "Not published yet", "")
+            (Glyph::Branch, "Not published yet", "")
         } else {
-            ("arrow-up-from-line", "Nothing to push", "")
+            (Glyph::Push, "Nothing to push", "")
         };
         div().flex_1().min_h_0().flex().items_center().child(empty_state(icon, title, hint))
     } else {
@@ -4886,7 +4886,7 @@ fn commit_placeholder() -> Stateful<Div> {
         .flex()
         .items_center()
         .gap(px(theme::SPACE_12))
-        .child(list_box(30.).child(icon("commit", theme::ICON_SM, theme::muted())))
+        .child(list_box(30.).child(icon(Glyph::Commit, theme::ICON_SM, theme::muted())))
         .child(
             div()
                 .flex_1()
@@ -4950,9 +4950,9 @@ pub(super) fn commit_line(id: impl Into<SharedString>, f: CommitFacts, density: 
             .flex_none()
             .tooltip(tip(format!("Closed task: {title}")))
             // The task it closed, as a thing: a green mark here would read as the checks mark at the end.
-            .child(icon("tasks", theme::ICON_SM, theme::muted()))
+            .child(icon(Glyph::Tasks, theme::ICON_SM, theme::muted()))
             .into_any_element(),
-        None => icon("commit", theme::ICON_SM, theme::muted()).into_any_element(),
+        None => icon(Glyph::Commit, theme::ICON_SM, theme::muted()).into_any_element(),
     };
     let slot = match density {
         Density::List => list_box(30.).child(glyph),
@@ -5138,7 +5138,7 @@ fn commit_detail(shell: &Shell, w: &World, project: &str, sha: &str, cx: &mut Co
                     .hover(|s| s.text_color(theme::text()))
                     .tooltip(tip(task.clone()))
                     .on_click(cx.listener(move |this, _, _, cx| this.open_task(&project, &task, cx)))
-                    .child(icon("tasks", theme::ICON_SM, theme::muted()))
+                    .child(icon(Glyph::Tasks, theme::ICON_SM, theme::muted()))
                     .child("Task"),
             )
         });
@@ -5174,7 +5174,7 @@ fn commit_detail(shell: &Shell, w: &World, project: &str, sha: &str, cx: &mut Co
                             .max_w_full()
                             .tooltip(tip(goes))
                             .on_click(cx.listener(move |this, _, _, cx| this.open_branch(&to, cx)))
-                            .child(icon("left", theme::ICON_SM, theme::muted()))
+                            .child(icon(Glyph::Left, theme::ICON_SM, theme::muted()))
                             .child(project_branch(&from, branch, cx)),
                     )
                 })
@@ -5187,7 +5187,7 @@ fn commit_detail(shell: &Shell, w: &World, project: &str, sha: &str, cx: &mut Co
                         .chain(undo::header_button(w, project, sha, cx))
                         .collect();
                     let actions = (!main.is_empty()).then(|| div().flex().flex_none().items_center().gap(px(theme::SPACE_8)).children(main));
-                    review_heading(icon("commit", theme::ICON_LG, theme::text()), title.min_w_0(), actions)
+                    review_heading(icon(Glyph::Commit, theme::ICON_LG, theme::text()), title.min_w_0(), actions)
                 })
                 .child(div().flex().flex_wrap().items_center().gap_x(px(theme::SPACE_16)).gap_y(px(theme::SPACE_4)).child(identity).child(details))
                 .children(undo::card(shell, w, project, sha, cx))
@@ -5647,7 +5647,7 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
                         .justify_center()
                         .rounded(px(theme::RADIUS_8))
                         .bg(theme::fill_control())
-                        .child(icon("branch", theme::ICON_MD, theme::text())),
+                        .child(icon(Glyph::Branch, theme::ICON_MD, theme::text())),
                 )
                 .child(branch_info(w, p, b, worktree_standing(p, b, pr)))
                 .when_some(count, |d, tree| d.child(branch_count(tree.missing.len(), "unmerged")))
@@ -5748,7 +5748,7 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
                 .group(uncommit::BRANCH_ROW)
                 .on_click(cx.listener(move |this, _, _, cx| this.open_branch(&project, cx)))
                 // The same glyph as the branch's header; folding is its own button at the end.
-                .child(list_box(30.).child(icon("arrow-up-from-line", theme::ICON_MD, theme::text())))
+                .child(list_box(30.).child(icon(Glyph::Push, theme::ICON_MD, theme::text())))
                 .child(branch_info(
                     w,
                     p,
@@ -5764,7 +5764,7 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
                                 cx.stop_propagation();
                                 this.show_branch_rows(&fold, if folded { None } else { Some(0) }, cx);
                             }))
-                            .child(icon(if folded { "right" } else { "chevron-down" }, theme::ICON_SM, theme::muted())),
+                            .child(icon(if folded { Glyph::Right } else { Glyph::OpensBelow }, theme::ICON_SM, theme::muted())),
                         || format!("review fold {}", p.name),
                     ))
                 })
@@ -5987,7 +5987,7 @@ fn no_match(shell: &Shell, typed: &str, w: &World, older: &[&str], cx: &mut Cont
             cx.notify();
         }))
     });
-    empty_state("search", &format!("No fork, branch or commit matches \"{typed}\""), "").child(
+    empty_state(Glyph::Search, &format!("No fork, branch or commit matches \"{typed}\""), "").child(
         div().mt(px(theme::SPACE_12)).flex().gap(px(theme::SPACE_8)).child(clear).children(search_older),
     )
 }
@@ -6005,7 +6005,7 @@ fn outside_search(typed: &str) -> Div {
         .border_color(theme::rule())
         .text_size(px(theme::TEXT_SM))
         .text_color(theme::muted())
-        .child(icon("search", theme::ICON_SM, theme::muted()))
+        .child(icon(Glyph::Search, theme::ICON_SM, theme::muted()))
         .child(div().min_w_0().child(format!("Not in the list: it does not match the search \"{typed}\"")))
 }
 

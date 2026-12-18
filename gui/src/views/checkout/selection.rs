@@ -285,10 +285,10 @@ pub(super) fn hunk(
     let jump = |back: bool, cx: &mut Context<Shell>| {
         let to = r.feed.neighbor(i, n, back);
         let from = preview.clone();
-        let name = if back { "up" } else { "down" };
+        let (name, glyph) = if back { ("up", Glyph::Up) } else { ("down", Glyph::Down) };
         let (label, why) = if back { ("Previous hunk", "This is the first hunk") } else { ("Next hunk", "This is the last hunk") };
         // Inline: the toolbar is one diff row high.
-        IconSize::INLINE.button_if(name, name, label, to.is_some(), why).when_some(to, |d, to| {
+        IconSize::INLINE.button_if(name, glyph, label, to.is_some(), why).when_some(to, |d, to| {
             d.on_click(cx.listener(move |this, _, _, cx| {
                 if let Some(r) = this.checkout.as_mut().filter(|r| r.feed.valid(i, &from)) {
                     r.feed.jump(to);
@@ -300,7 +300,7 @@ pub(super) fn hunk(
     let select = tool(if staged { "unstage-hunk" } else { "select-hunk" }, enabled)
         .w(px(68.))
         .gap(px(theme::SPACE_4))
-        .when(staged, |d| d.text_color(theme::cyan()).child(icon("check", theme::ICON_XS, theme::cyan())))
+        .when(staged, |d| d.text_color(theme::cyan()).child(icon(Glyph::Ticked, theme::ICON_XS, theme::cyan())))
         .child(if staged { "Staged" } else { "Stage" })
         .map(|d| {
             if enabled {

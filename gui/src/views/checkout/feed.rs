@@ -645,7 +645,7 @@ fn heading(shell: &Shell, p: usize, cx: &mut Context<Shell>) -> AnyElement {
                 cx.notify();
             }
         }))
-        .child(icon(if expanded { "chevron-down" } else { "right" }, theme::ICON_SM, theme::muted()))
+        .child(icon(if expanded { Glyph::OpensBelow } else { Glyph::Right }, theme::ICON_SM, theme::muted()))
         .child(div().min_w_0().flex_1().font_family(MONO).text_size(px(theme::TEXT_BASE)).clipped_path(crate::model::path_line(file.shown())))
         .when(r.feed.hidden(i), |d| d.child(review::hidden_mark(("checkout-hidden", i))))
         .when_some(stats.filter(|s| *s != (0, 0)), |d, (a, b)| d.child(review::counts(a, b)))
@@ -733,7 +733,7 @@ pub(super) fn pane(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div {
         if !r.discarding.is_empty() {
             return pane;
         }
-        return pane.flex().items_center().justify_center().child(empty_state("search", "No matching files", ""));
+        return pane.flex().items_center().justify_center().child(empty_state(Glyph::Search, "No matching files", ""));
     }
     let state = r.feed.state.clone();
     let wheel = r.feed.jump.clone();

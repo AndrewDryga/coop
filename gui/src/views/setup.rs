@@ -107,10 +107,10 @@ enum Mark {
 
 fn mark(m: Mark) -> AnyElement {
     match m {
-        Mark::Done => icon("check-circle", theme::ICON_LG, theme::success()).into_any_element(),
-        Mark::Todo => icon("ring", theme::ICON_LG, theme::glyph_idle()).into_any_element(),
-        Mark::Problem => icon("alert", theme::ICON_LG, theme::warning()).into_any_element(),
-        Mark::Failed => icon("x-circle", theme::ICON_LG, theme::danger()).into_any_element(),
+        Mark::Done => icon(Glyph::Passed, theme::ICON_LG, theme::success()).into_any_element(),
+        Mark::Todo => icon(Glyph::Idle, theme::ICON_LG, theme::glyph_idle()).into_any_element(),
+        Mark::Problem => icon(Glyph::Warning, theme::ICON_LG, theme::warning()).into_any_element(),
+        Mark::Failed => icon(Glyph::Failed, theme::ICON_LG, theme::danger()).into_any_element(),
         Mark::Busy => crate::charts::pulse(theme::working(), 0.0).size(px(theme::ICON_LG)).into_any_element(),
     }
 }
@@ -474,7 +474,7 @@ fn account_row(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Part {
             if done {
                 let why = format!("{name} is signed in.");
                 return ButtonSize::REGULAR
-                    .icon(icon("check-circle", theme::ICON_SM, theme::success()))
+                    .icon(icon(Glyph::Passed, theme::ICON_SM, theme::success()))
                     .idle(id, name, why)
                     .into_any_element();
             }
@@ -1377,7 +1377,7 @@ fn change_viewer(
                 .text_size(px(theme::TEXT_SM))
                 .tooltip(tip(if unfold { "Collapse these files" } else { "Expand these files" }))
                 .on_click(cx.listener(move |this, _, _, cx| fold(this, purpose, cx)))
-                .child(icon(if unfold { "chevron-down" } else { "right" }, theme::ICON_XS, theme::muted()))
+                .child(icon(if unfold { Glyph::OpensBelow } else { Glyph::Right }, theme::ICON_XS, theme::muted()))
                 .child(div().flex_1().min_w_0().font_weight(FontWeight::MEDIUM).text_color(theme::text()).clipped(purpose.title(agents)))
                 .child(div().flex_none().text_color(theme::muted()).child(setup::count(files.len(), "file")))
                 .into_any_element(),
@@ -1656,7 +1656,7 @@ fn footer(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
                 let copied = s.prompt_copied.is_some_and(|at| at.elapsed() < crate::onboard::PROMPT_COPIED);
                 link("setup-prompt")
                     .tooltip(tip("For a project with an unusual build: copies a prompt for a coding agent you already use. The agent works out the setup and shows it to you in the same preview."))
-                    .child(icon(if copied { "check" } else { "copy" }, theme::ICON_SM, theme::cyan()))
+                    .child(icon(if copied { Glyph::Ticked } else { Glyph::Copy }, theme::ICON_SM, theme::cyan()))
                     .child(if copied { "Copied" } else { "Copy a setup prompt for your agent" })
                     .on_click(cx.listener(|this, _, _, cx| this.copy_setup_prompt(cx)))
             },
@@ -1732,7 +1732,7 @@ fn page(shell: &Shell, s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
                 .child(
                     icon_button(
                         "setup-back",
-                        "left",
+                        Glyph::Left,
                         if s.base.is_some() || s.prepare.is_some() {
                             "Back. Nothing more is written. The build keeps running in the bottom bar's background work."
                         } else {
@@ -1974,7 +1974,7 @@ fn new_project(shell: &Shell, form: &crate::onboard::NewProject, cx: &mut Contex
                 .items_center()
                 .gap(px(theme::SPACE_8))
                 .child(
-                    crate::controls::icon_button_if("new-project-back", "left", "Back. Nothing is made.", !busy, STOP_FIRST)
+                    crate::controls::icon_button_if("new-project-back", Glyph::Left, "Back. Nothing is made.", !busy, STOP_FIRST)
                         .on_click(cx.listener(move |this, _, _, cx| if !busy { this.new_project_close(cx) })),
                 )
                 .child(

@@ -541,14 +541,14 @@ impl Actions {
     }
 }
 
-fn look(outcome: Outcome) -> (&'static str, gpui::Hsla) {
+fn look(outcome: Outcome) -> (Glyph, gpui::Hsla) {
     match outcome {
-        Outcome::Passed => ("check-circle", theme::success()),
-        Outcome::Failed => ("x-circle", theme::danger()),
-        Outcome::Attention => ("alert", theme::warning()),
-        Outcome::Queued => ("clock", theme::muted()),
-        Outcome::Running => ("clock", theme::working()),
-        Outcome::Cancelled | Outcome::Skipped => ("ring", theme::glyph_idle()),
+        Outcome::Passed => (Glyph::Passed, theme::success()),
+        Outcome::Failed => (Glyph::Failed, theme::danger()),
+        Outcome::Attention => (Glyph::Warning, theme::warning()),
+        Outcome::Queued => (Glyph::Waits, theme::muted()),
+        Outcome::Running => (Glyph::Waits, theme::working()),
+        Outcome::Cancelled | Outcome::Skipped => (Glyph::Idle, theme::glyph_idle()),
     }
 }
 
@@ -610,7 +610,7 @@ pub(crate) fn panel(shell: &Shell, cx: &mut Context<Shell>) -> Option<gpui::AnyE
     let summary = &panel.checks;
     let target = summary.pr.map_or_else(|| summary.sha.chars().take(8).collect::<String>(), |n| format!("PR #{n}"));
     let ready = panel.loading.is_none();
-    let ask = ButtonSize::SMALL.icon(icon("sparkles", theme::ICON_SM, theme::text()));
+    let ask = ButtonSize::SMALL.icon(icon(Glyph::Ai, theme::ICON_SM, theme::text()));
     let ask = if ready {
         ask.button("ask-about-checks", "Ask Super Agent", false)
             .tooltip(tip("Sends these checks to the project Super Agent"))
@@ -729,7 +729,7 @@ fn job_row(check: &actions::Check, repo: &str, cx: &Context<Shell>) -> Stateful<
         )
         .child(
             ButtonSize::SMALL
-                .icon(icon("external", theme::ICON_SM, theme::body()))
+                .icon(icon(Glyph::OpenOutside, theme::ICON_SM, theme::body()))
                 .button(gpui::SharedString::from(format!("github-job-show-{key}")), "Show the run", false)
                 .tooltip(tip("Opens this job's run on GitHub"))
                 .on_click(cx.listener(move |this, _, _, cx| {

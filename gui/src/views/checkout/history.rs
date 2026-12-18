@@ -105,7 +105,7 @@ pub(super) fn link(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Option
             .font_weight(FontWeight::MEDIUM)
             .when(!r.snapshot.files.is_empty(), |d| d.border_t_1().border_color(theme::rule()))
             .hover(|s| s.text_color(theme::text()).bg(theme::wash_hover()))
-            .child(icon("undo", theme::ICON_SM, color))
+            .child(icon(Glyph::Undo, theme::ICON_SM, color))
             .child(super::DISCARDED)
             .tooltip(tip(super::RECOVERY_HINT))
             .on_click(cx.listener(|shell, _, _, cx| {
@@ -136,7 +136,7 @@ pub(super) fn pane(shell: &Shell, r: &Review, history: &History, cx: &mut Contex
         .when(!waiting, |d| d.child(count_num(count.to_string())))
         .child(div().flex_1())
         .child(div().text_color(theme::muted()).text_size(px(theme::TEXT_SM)).font_weight(FontWeight::NORMAL).child("Kept for 7 days"))
-        .child(icon_button("close-discards", "x", "Closes discarded changes").on_click(cx.listener(|shell, _, _, cx| {
+        .child(icon_button("close-discards", Glyph::Close, "Closes discarded changes").on_click(cx.listener(|shell, _, _, cx| {
             shell.close_discard_history(cx);
         })));
     let pane = div().flex_1().min_w_0().flex().flex_col().child(header);
@@ -144,7 +144,7 @@ pub(super) fn pane(shell: &Shell, r: &Review, history: &History, cx: &mut Contex
         return pane.child(if waiting {
             shell.loading_state("Reading discards…")
         } else {
-            empty_state("undo", "No recent discards", "")
+            empty_state(Glyph::Undo, "No recent discards", "")
         });
     }
     let list_state = &history.list;
@@ -341,7 +341,7 @@ fn row(shell: &Shell, mut i: usize, cx: &mut Context<Shell>) -> AnyElement {
                 .items_center()
                 .gap(px(theme::SPACE_8))
                 .hover(|s| s.bg(theme::wash_hover()))
-                .child(icon(if expanded { "chevron-down" } else { "right" }, theme::ICON_SM, theme::muted()))
+                .child(icon(if expanded { Glyph::OpensBelow } else { Glyph::Right }, theme::ICON_SM, theme::muted()))
                 .child(
                     div()
                         .min_w_0()
@@ -365,7 +365,7 @@ fn row(shell: &Shell, mut i: usize, cx: &mut Context<Shell>) -> AnyElement {
     if let Some(text) = reason {
         if let Target::Saved(u) = target {
             row = row.child(
-                icon_button(("show-discard", i), "folder", "Show backup in Finder")
+                icon_button(("show-discard", i), Glyph::Folder, "Show backup in Finder")
                     .on_click(cx.listener(move |_, _, _, cx| cx.reveal_path(u.backup()))),
             );
         }
@@ -400,7 +400,7 @@ fn detail(open: &Expanded, i: usize, cx: &mut Context<Shell>) -> AnyElement {
             .flex()
             .items_center()
             .gap(px(theme::SPACE_8))
-            .child(icon(if selected { "chevron-down" } else { "right" }, theme::ICON_SM, theme::muted()))
+            .child(icon(if selected { Glyph::OpensBelow } else { Glyph::Right }, theme::ICON_SM, theme::muted()))
             .child(div().flex_1().min_w_0().text_size(px(theme::TEXT_SM)).font_family(MONO).clipped(open.paths[file].clone()))
             .hover(|s| s.bg(theme::wash_hover()))
             .on_click(cx.listener(move |shell, _, _, cx| shell.inspect_discard(file, cx)))

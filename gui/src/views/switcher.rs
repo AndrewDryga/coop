@@ -9,7 +9,7 @@ use gpui::{AnyElement, Context, Focusable, FontWeight, IntoElement, Window, div,
 use crate::controls::{menu_row, search_field};
 use crate::model::*;
 use crate::theme;
-use crate::ui::{Console, RAIL, Shell, agent_icon, icon};
+use crate::ui::{Console, Glyph, RAIL, Shell, agent_icon, icon};
 
 type Matches = (Vec<usize>, usize);
 
@@ -248,10 +248,10 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
         .children(shown.iter().enumerate().map(|(n, &i)| {
             let e = &index.entries[i];
             let mark = match &e.pick {
-                Pick::Project(_) => icon("folder", theme::ICON_SM, theme::muted()),
+                Pick::Project(_) => icon(Glyph::Folder, theme::ICON_SM, theme::muted()),
                 Pick::Fork { .. } => agent_icon(&e.agent, RunKind::Fork, theme::ICON_SM, theme::muted()),
-                Pick::Task { .. } => icon(if e.note.starts_with("Done") { "box-check" } else { "tasks" }, theme::ICON_SM, theme::muted()),
-                Pick::Console(_) => icon("terminal", theme::ICON_SM, theme::muted()),
+                Pick::Task { .. } => icon(if e.note.starts_with("Done") { Glyph::TaskDone } else { Glyph::Tasks }, theme::ICON_SM, theme::muted()),
+                Pick::Console(_) => icon(Glyph::Console, theme::ICON_SM, theme::muted()),
             };
             let pick = e.pick.clone();
             menu_row(("switch", n), Some(mark.into_any_element()), e.name.clone(), Some(e.note.clone()), false)

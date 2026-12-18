@@ -2,7 +2,7 @@
 name: gui-one-icon-one-meaning
 description: in the desktop app one icon has one meaning and one meaning has one icon; the table of fixed meanings and their glyphs
 scope: architecture
-sources: [gui/src/theme.rs, gui/src/ui.rs, gui/src/controls.rs, gui/src/views/review.rs, gui/src/views/tasks.rs, gui/src/views/overview.rs, gui/src/views/network.rs, gui/src/views/needs.rs, gui/src/views/boxes.rs, gui/src/views/setup.rs, gui/src/views/timeline.rs, gui/src/views/activity.rs, gui/src/diagnostics/view.rs]
+sources: [gui/src/glyph.rs, gui/src/theme.rs, gui/src/ui.rs, gui/src/controls.rs, gui/src/views/review.rs, gui/src/views/tasks.rs, gui/src/views/overview.rs, gui/src/views/network.rs, gui/src/views/needs.rs, gui/src/views/boxes.rs, gui/src/views/setup.rs, gui/src/views/timeline.rs, gui/src/views/activity.rs, gui/src/diagnostics/view.rs]
 check: make desktop-test
 updated: 2026-12-18
 ---
@@ -12,7 +12,8 @@ updated: 2026-12-18
 An icon in the desktop app (`gui/`) is read like a word. When one glyph means two things, or two
 glyphs mean one thing, the person has to stop and work out which. Take the glyph for a meaning
 from this table. A meaning that is not here gets a glyph no other meaning uses, from the same
-Lucide set in `theme::icon_svg`, and a row here in the same commit.
+Lucide set: a `Glyph` variant in `gui/src/glyph.rs`, its picture in `theme::icon_svg`, and a row
+here in the same commit.
 
 | meaning | glyph |
 |---|---|
@@ -38,6 +39,8 @@ Lucide set in `theme::icon_svg`, and a row here in the same commit.
 | stop | `power` |
 | opens below (a menu, an open fold) | `chevron-down`; a closed fold is `right` |
 | previous and next | `left`/`right` across, `up`/`down` down a list |
+| send a message | `send-horizontal` |
+| sort order | `arrow-up-narrow-wide` ascending (oldest first), `arrow-down-wide-narrow` descending (newest first) |
 | AI writes or suggests | `sparkles` |
 
 Signed and not signed are words with a status dot, not a glyph. A need row draws the thing that
@@ -48,12 +51,14 @@ green icons means task closed in one place and commit signed in other? can you m
 icons are unique per case not reused? iconography should be top tier, like typography (fix it too
 if needed)!"
 
-**How to apply:** in a diff, every new `icon("…", …)` names a glyph from the table for its
-meaning; a glyph used for a second meaning, or a second glyph for a listed meaning, is a
+**How to apply:** in a diff, every new `icon(Glyph::…, …)` names the meaning from the table; a glyph used for a second meaning, or a second glyph for a listed meaning, is a
 violation. Two glyphs that read alike at 13 points (a green ticked box and a green check in a
 circle) count as one glyph: do not put them on the same row. `make desktop-test` runs
 `every_need_kind_has_its_own_icon_and_one_color`, which fails when two need kinds share a glyph.
-The rest is caught by review until the `Glyph` enum of phase 2 names each meaning in one place.
+`glyph::tests` fail when two variants draw one picture, when a variant has no picture or a
+picture no variant, and when a file builds an `icons/` path itself; `ui::icon` takes only a
+`Glyph`, so a file name does not compile at a call site. Review still checks that a view picks the
+variant for its meaning.
 
 ## Changelog
 - 2026-12-18 — written from the owner's note (task 2026-12-18-give-every-icon-one-meaning-across-the-app-and-c,
@@ -78,3 +83,13 @@ The rest is caught by review until the `Glyph` enum of phase 2 names each meanin
   marks and pulses now take `ICON_*` sizes. Swept the tree for the listed meanings after the
   change: no second glyph found. Kept on purpose: Diagnostics' `terminal` on command events (a
   click opens the console tab, the same meaning as the console). The `Glyph` enum is still pending.
+- 2026-12-18 — phase 2b, second part (same task): `gui/src/glyph.rs` names every picture by its
+  meaning (the `Glyph` enum, one variant per Lucide file) with its tests; `ui::icon` and every
+  helper that takes a glyph (`IconSize::button/quiet`, `icon_button`, `stat_tile`, `empty_state`,
+  `comment_header`, `need_look`, `Tone::look`, `Page::icon`, `RoleMode::icon`, the `look`s of
+  pull requests, actions and diagnostics) take a `Glyph`. New pictures: `send-horizontal` for the
+  composer's send, Send now and "Sending next" (they drew `up`, which means previous); the two
+  sort arrows for Activity's Time column and the Diagnostics columns (they drew `up`/`down`).
+  Unused pictures `bulb`, `box`, `chevron-up`, `wand` and `columns` are gone. Swept after the change:
+  `bolt` still means both a startup step (Diagnostics) and the 30-day value at API prices
+  (Accounts), and a low-priority task draws `down`; both are left for the lead to decide.

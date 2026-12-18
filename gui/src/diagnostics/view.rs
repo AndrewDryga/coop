@@ -47,11 +47,11 @@ impl Entry {
         format!("{} {}", iso_day(local_day(at)), clock(at))
     }
 
-    fn look(&self) -> (&'static str, gpui::Hsla) {
+    fn look(&self) -> (Glyph, gpui::Hsla) {
         match self.outcome() {
-            Outcome::Failed => ("x-circle", theme::danger()),
-            Outcome::Warning => ("alert", theme::warning()),
-            Outcome::Done => ("check-circle", theme::success()),
+            Outcome::Failed => (Glyph::Failed, theme::danger()),
+            Outcome::Warning => (Glyph::Warning, theme::warning()),
+            Outcome::Done => (Glyph::Passed, theme::success()),
             Outcome::Info => crate::ui::Tone::Info.look(),
         }
     }
@@ -241,7 +241,7 @@ fn titles(order: Order, cx: &mut Context<Shell>) -> Div {
             (false, Order::Recent) => (Order::Oldest, "Oldest first"),
             (false, _) => (Order::Recent, "Newest first"),
         };
-        let up = matches!(order, Order::Oldest | Order::Shortest);
+        let ascending = matches!(order, Order::Oldest | Order::Shortest);
         action(label)
             .w(px(width))
             .flex_none()
@@ -252,7 +252,7 @@ fn titles(order: Order, cx: &mut Context<Shell>) -> Div {
             .gap(px(theme::SPACE_6))
             .hover(|s| s.text_color(theme::text()))
             .tooltip(tip(hint))
-            .when(active, |d| d.child(icon(if up { "up" } else { "down" }, theme::ICON_SM, theme::muted())))
+            .when(active, |d| d.child(icon(if ascending { Glyph::SortAscending } else { Glyph::SortDescending }, theme::ICON_SM, theme::muted())))
             .child(label)
             .on_click(cx.listener(move |shell, _, _, cx| {
                 shell.diagnostics.order = next;
@@ -283,11 +283,11 @@ fn event_row(row: &Row, events: &VecDeque<Entry>, peak: f64, shell: &Shell, cx: 
     let order = shell.diagnostics.order;
     let (symbol, tint) = event.look();
     let glyph = match event.step.as_str() {
-        "Memory pressure" => "chip",
-        "Box build" | "Service startup" | "Stop services" => "boxes",
-        "Agent startup" | "Agent response" | "Agent switch" | "ACP connection" => "bot",
-        _ if event.is_phase() => "bolt",
-        _ => "terminal",
+        "Memory pressure" => Glyph::Memory,
+        "Box build" | "Service startup" | "Stop services" => Glyph::Boxes,
+        "Agent startup" | "Agent response" | "Agent switch" | "ACP connection" => Glyph::Agent,
+        _ if event.is_phase() => Glyph::Bolt,
+        _ => Glyph::Console,
     };
     let at = event.time();
     let timestamp = event.timestamp();
@@ -319,7 +319,7 @@ fn event_row(row: &Row, events: &VecDeque<Entry>, peak: f64, shell: &Shell, cx: 
                     d.child(
                         ButtonSize::SMALL
                             .ghost(("readings", id), num(format!("×{}", row.repeats)), open)
-                            .child(icon(if open { "chevron-down" } else { "right" }, theme::ICON_SM, theme::muted()))
+                            .child(icon(if open { Glyph::OpensBelow } else { Glyph::Right }, theme::ICON_SM, theme::muted()))
                             .tooltip(tip(if open { "Collapse readings" } else { "Show each reading" }))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();
@@ -367,7 +367,7 @@ fn event_row(row: &Row, events: &VecDeque<Entry>, peak: f64, shell: &Shell, cx: 
         )
         .child(
             IconSize::SMALL
-                .quiet(("copy-event", id), "copy", "Copy event", "diagnostic-row")
+                .quiet(("copy-event", id), Glyph::Copy, "Copy event", "diagnostic-row")
                 .on_click(cx.listener(move |shell, _, _, cx| {
                     cx.stop_propagation();
                     cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()));
@@ -438,7 +438,7 @@ fn kept(shell: &Shell, event: &Entry) -> Option<Kept> {
 
 fn recovery(shell: &Shell, cx: &mut Context<Shell>) -> Option<gpui::Stateful<Div>> {
     let mut actions = Vec::new();
-    let item = |text: String| line().h(px(44.)).child(icon("alert", theme::ICON_MD, theme::warning())).child(column().clipped(text));
+    let item = |text: String| line().h(px(44.)).child(icon(Glyph::Warning, theme::ICON_MD, theme::warning())).child(column().clipped(text));
     for (index, (to, queue)) in shell.queues.lines().enumerate() {
         use crate::queue::To;
         if queue.paused.is_none() || queue.items.is_empty() {
@@ -509,15 +509,15 @@ pub fn render(shell: &mut Shell, cx: &mut Context<Shell>) -> Div {
     let total = items.len();
     if total == 0 {
         let (glyph, title, hint) = if events.is_empty() {
-            ("terminal", "No events recorded", "Recent events on this Mac appear here.")
+            (Glyph::Console, "No events recorded", "Recent events on this Mac appear here.")
         } else if !view.query.is_empty() {
-            ("search", "No matching events", "Try another event, project or result.")
+            (Glyph::Search, "No matching events", "Try another event, project or result.")
         } else {
             match view.filter {
-                Filter::Failures => ("check-circle", "No recent failures", ""),
-                Filter::Warnings => ("check-circle", "No recent warnings", ""),
-                Filter::Steps => ("bolt", "No startup steps recorded", ""),
-                Filter::Activity => ("terminal", "No recent activity", ""),
+                Filter::Failures => (Glyph::Passed, "No recent failures", ""),
+                Filter::Warnings => (Glyph::Passed, "No recent warnings", ""),
+                Filter::Steps => (Glyph::Bolt, "No startup steps recorded", ""),
+                Filter::Activity => (Glyph::Console, "No recent activity", ""),
             }
         };
         return page.child(div().flex_1().flex().items_center().child(empty_state(glyph, title, hint)));

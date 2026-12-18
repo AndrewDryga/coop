@@ -3,6 +3,7 @@
 use gpui::{Div, ElementId, FontWeight, SharedString, Stateful, div, prelude::*, px};
 
 use crate::theme::{self, alpha};
+use crate::glyph::Glyph;
 use crate::ui::{icon, num, tip};
 
 /// Keep the full value with any label that can lose text. GPUI's layout contains
@@ -359,14 +360,14 @@ pub fn small_icon_button(id: impl Into<ElementId>) -> Stateful<Div> {
 /// A tab's ×. `armed` after a first press that a second must confirm: the mark turns red.
 pub fn tab_close(id: impl Into<ElementId>, armed: bool) -> Stateful<Div> {
     // Armed, the next press stops the agent: the mark turns from close to stop.
-    let (glyph, mark) = if armed { ("power", theme::danger()) } else { ("x", theme::muted()) };
+    let (glyph, mark) = if armed { (Glyph::Stop, theme::danger()) } else { (Glyph::Close, theme::muted()) };
     interactive(remove_button(id, theme::HEIGHT_INLINE)).when(armed, |d| d.bg(theme::tint_bg(theme::danger()))).child(icon(glyph, theme::ICON_XS, mark))
 }
 
 /// The one × that takes an item off a list (a label, a release, a subtask, a file): a 16-point
 /// mark in a 24-point target, a Tab stop.
 pub fn remove_x(id: impl Into<ElementId>) -> Stateful<Div> {
-    interactive(remove_button(id, 16.)).child(icon("x", theme::ICON_XS, theme::muted()))
+    interactive(remove_button(id, 16.)).child(icon(Glyph::Close, theme::ICON_XS, theme::muted()))
 }
 
 /// A small remove mark (a chip's ×, a row's ×) for the caller's glyph: `mark` points to see, in a
@@ -421,7 +422,7 @@ impl IconSize {
         base.size(px(self.size)).flex_none().flex().items_center().justify_center().rounded(px(self.radius))
     }
 
-    pub fn button(self, id: impl Into<ElementId>, glyph: &str, label: impl Into<SharedString>) -> Stateful<Div> {
+    pub fn button(self, id: impl Into<ElementId>, glyph: Glyph, label: impl Into<SharedString>) -> Stateful<Div> {
         self.button_if(id, glyph, label, true, "")
     }
 
@@ -429,7 +430,7 @@ impl IconSize {
     pub fn button_if(
         self,
         id: impl Into<ElementId>,
-        glyph: &str,
+        glyph: Glyph,
         label: impl Into<SharedString>,
         enabled: bool,
         why: impl Into<SharedString>,
@@ -444,7 +445,7 @@ impl IconSize {
 
     /// A row's quiet button: its glyph is muted until the pointer is on the row named `group`
     /// (and so on the button too), then it takes the text color. Always drawn, never faded.
-    pub fn quiet(self, id: impl Into<ElementId>, glyph: &str, label: impl Into<SharedString>, group: &'static str) -> Stateful<Div> {
+    pub fn quiet(self, id: impl Into<ElementId>, glyph: Glyph, label: impl Into<SharedString>, group: &'static str) -> Stateful<Div> {
         self.frame(action(id))
             .hover(|s| s.bg(theme::wash_control_hover()))
             .tooltip(tip(label))
@@ -457,13 +458,13 @@ pub fn quiet_glyph(glyph: gpui::Svg, group: &'static str) -> gpui::Svg {
     glyph.group_hover(group, |s| s.text_color(theme::text()))
 }
 
-pub fn icon_button(id: impl Into<ElementId>, glyph: &str, label: impl Into<SharedString>) -> Stateful<Div> {
+pub fn icon_button(id: impl Into<ElementId>, glyph: Glyph, label: impl Into<SharedString>) -> Stateful<Div> {
     IconSize::REGULAR.button(id, glyph, label)
 }
 
 pub fn icon_button_if(
     id: impl Into<ElementId>,
-    glyph: &str,
+    glyph: Glyph,
     label: impl Into<SharedString>,
     enabled: bool,
     why: impl Into<SharedString>,
@@ -606,9 +607,9 @@ pub fn tab_if(
         .map(|d| match mark {
             Mark::None => d,
             Mark::Busy(_) => d.child(crate::charts::pulse(theme::working(), 0.0).size(px(theme::ICON_XS))),
-            Mark::Passed(_) => d.child(icon("check-circle", theme::ICON_XS, theme::success())),
-            Mark::Warn(_) => d.child(icon("alert", theme::ICON_XS, theme::warning())),
-            Mark::Failed(_) => d.child(icon("x-circle", theme::ICON_XS, theme::danger())),
+            Mark::Passed(_) => d.child(icon(Glyph::Passed, theme::ICON_XS, theme::success())),
+            Mark::Warn(_) => d.child(icon(Glyph::Warning, theme::ICON_XS, theme::warning())),
+            Mark::Failed(_) => d.child(icon(Glyph::Failed, theme::ICON_XS, theme::danger())),
         })
         .when_some(says.filter(|_| enabled), |d, says| d.tooltip(tip(says)))
 }
@@ -626,13 +627,13 @@ pub fn search_field(clear: &'static str, field: &gpui::Entity<crate::input::Text
         .bg(theme::wash_hover())
         .border_1()
         .map(|d| crate::input::framed(d, field, theme::ring()))
-        .child(icon("search", theme::ICON_SM, theme::muted()))
+        .child(icon(Glyph::Search, theme::ICON_SM, theme::muted()))
         .child(div().flex_1().min_w_0().child(field.clone()))
         .when(!field.read(cx).content.is_empty(), |d| {
             d.child(
                 remove_button(clear, 16.)
                     .tooltip(tip("Clears the search"))
-                    .child(icon("x", theme::ICON_XS, theme::muted()))
+                    .child(icon(Glyph::Close, theme::ICON_XS, theme::muted()))
                     .on_click(cx.listener(move |_, _, _, cx| {
                         cx.stop_propagation();
                         input.update(cx, |i, cx| i.set_text("", cx));
@@ -883,20 +884,20 @@ impl ButtonSize {
             base.bg(if open { theme::amber_hover() } else { theme::amber() })
                 .hover(|s| s.bg(theme::amber_hover()))
                 .active(|s| s.bg(theme::amber_pressed()))
-                .child(icon("chevron-down", theme::ICON_SM, theme::on_accent()))
+                .child(icon(Glyph::OpensBelow, theme::ICON_SM, theme::on_accent()))
         } else {
             base.bg(if open { theme::wash_control_hover() } else { theme::fill_control() })
                 .border_1()
                 .border_color(theme::border_control())
                 .hover(|s| s.bg(theme::wash_control_hover()))
-                .child(icon("chevron-down", theme::ICON_SM, theme::text()))
+                .child(icon(Glyph::OpensBelow, theme::ICON_SM, theme::text()))
         }
     }
 
     /// A split button's arrow when its menu has nothing to offer now.
     pub fn arrow_idle(self, id: impl Into<ElementId>, why: impl Into<SharedString>) -> Stateful<Div> {
         disabled(self.arrow_frame(div().id(id)).border_1().border_color(theme::ring()), why)
-            .child(icon("chevron-down", theme::ICON_SM, theme::text_disabled()))
+            .child(icon(Glyph::OpensBelow, theme::ICON_SM, theme::text_disabled()))
     }
 }
 
@@ -928,7 +929,7 @@ impl Face {
                 None => lead,
             }))
             .child(label)
-            .when(self.chevron, |d| d.child(icon("chevron-down", theme::ICON_SM, chevron)))
+            .when(self.chevron, |d| d.child(icon(Glyph::OpensBelow, theme::ICON_SM, chevron)))
     }
 
     pub fn button(self, id: impl Into<ElementId>, label: impl Into<SharedString>, primary: bool) -> Stateful<Div> {
@@ -1125,7 +1126,7 @@ pub fn check_mark(state: CheckState, enabled: bool) -> Div {
             (_, true) => theme::cyan(),
         })
         .when(enabled && state != CheckState::Off, |d| d.bg(theme::cyan()))
-        .when(state == CheckState::On, |d| d.child(icon("check", 12., ink))) // scale: the check fills its 16-point box
+        .when(state == CheckState::On, |d| d.child(icon(Glyph::Ticked, 12., ink))) // scale: the check fills its 16-point box
         .when(state == CheckState::Partial, |d| d.child(div().w(px(theme::SPACE_8)).h(px(theme::SPACE_2)).rounded(px(theme::RADIUS_2)).bg(ink)))
 }
 
@@ -1139,7 +1140,7 @@ pub fn done_mark(done: bool) -> Div {
         .items_center()
         .justify_center()
         .rounded_full()
-        .when(done, |d| d.bg(theme::tint_chip(theme::success())).child(icon("check", theme::ICON_XS, theme::success())))
+        .when(done, |d| d.bg(theme::tint_chip(theme::success())).child(icon(Glyph::Ticked, theme::ICON_XS, theme::success())))
         .when(!done, |d| d.border_1().border_color(theme::border_input()))
 }
 
@@ -1257,7 +1258,7 @@ pub fn menu_row(
             d.child(div().min_w_0().max_w(gpui::relative(0.46)).text_size(px(theme::TEXT_SM)).text_color(theme::muted()).clipped(note))
         })
         .child(div().flex_1())
-        .when(on, |d| d.child(icon("check", theme::ICON_SM, theme::cyan())))
+        .when(on, |d| d.child(icon(Glyph::Ticked, theme::ICON_SM, theme::cyan())))
 }
 
 #[cfg(all(test, feature = "shots"))]
@@ -1537,7 +1538,7 @@ mod tests {
                         .child(size.ghost_idle("f", "Show more", "Waits").debug_selector(tag("ghost_idle")))
                         .child(size.arrow("g", true, false).debug_selector(tag("arrow")))
                         .child(size.arrow_idle("h", "Waits").debug_selector(tag("arrow_idle")))
-                        .child(size.icon(icon("x", theme::ICON_SM, theme::text())).chevron().button("i", "Pick", false).debug_selector(tag("dressed")))
+                        .child(size.icon(icon(Glyph::Close, theme::ICON_SM, theme::text())).chevron().button("i", "Pick", false).debug_selector(tag("dressed")))
                 }))
             }
         }
@@ -1622,9 +1623,9 @@ mod tests {
                         div()
                             .flex()
                             .items_start()
-                            .child(size.button("a", "x", "Close").debug_selector(tag("button")))
-                            .child(size.button_if("b", "x", "Close", false, "Waits").debug_selector(tag("button_if")))
-                            .child(size.quiet("c", "x", "Close", "row").debug_selector(tag("quiet")))
+                            .child(size.button("a", Glyph::Close, "Close").debug_selector(tag("button")))
+                            .child(size.button_if("b", Glyph::Close, "Close", false, "Waits").debug_selector(tag("button_if")))
+                            .child(size.quiet("c", Glyph::Close, "Close", "row").debug_selector(tag("quiet")))
                     }))
                     .child(div().p(px(theme::SPACE_8)).child(remove_button("r", 16.).debug_selector(|| "remove".into())))
             }
@@ -1653,7 +1654,7 @@ mod tests {
                     .flex()
                     .flex_col()
                     .items_start()
-                    .child(icon_button_if("next", "right", "Shows the next file", on, "This is the last file"))
+                    .child(icon_button_if("next", Glyph::Right, "Shows the next file", on, "This is the last file"))
                     .child(checkbox_if("pick", "Download updates", false, on, "Needs Check for updates"))
                     .child(segmented([segment_if("fast", "Fast", false, on, "Unavailable for this model")]).mt(px(theme::SPACE_8)))
             }

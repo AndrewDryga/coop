@@ -665,7 +665,7 @@ fn table_row(i: usize, results: &Results, hosts: bool, cx: &mut Context<Shell>) 
                     None => "—".into_any_element(),
                 }),
         )
-        .child(div().w(px(14.)).flex_none().child(icon("right", theme::ICON_SM, theme::muted())))
+        .child(div().w(px(14.)).flex_none().child(icon(Glyph::Right, theme::ICON_SM, theme::muted())))
     } else {
         let projects = if run.setup { Vec::new() } else { vec![run.home.clone()] };
         let agents: Vec<&String> = if run.agent.is_empty() { Vec::new() } else { vec![&run.agent] };
@@ -748,7 +748,7 @@ fn rule_action(shell: &Shell, rows: &Results, w: &World, cx: &mut Context<Shell>
         _ => wrap
             .child(
                 button
-                    .child(icon("chevron-down", theme::ICON_SM, theme::muted()))
+                    .child(icon(Glyph::OpensBelow, theme::ICON_SM, theme::muted()))
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_run_menu(MENU, "", cx))),
             )
             .when(shell.run_menu == Some(MENU), |d| {
@@ -787,7 +787,7 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
             .hover(|s| s.bg(alpha(theme::cyan(), 0.16)))
             .max_w(px(260.))
             .child(div().min_w_0().clipped_as(text, full))
-            .child(icon("x", theme::ICON_XS, theme::cyan()))
+            .child(icon(Glyph::Close, theme::ICON_XS, theme::cyan()))
     };
     // Opened from one run: that run is a filter like the others, and removing it shows all history.
     let pinned = shell.record.as_ref().filter(|_| !view.history).map(|(_, id)| {
@@ -887,7 +887,7 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                         .hover(|s| s.text_color(theme::text()))
                         .tooltip(tip(if a.oldest { "Oldest first. Switches to newest first." } else { "Newest first. Switches to oldest first." }))
                         .child(head("Time"))
-                        .child(icon(if a.oldest { "up" } else { "down" }, theme::ICON_SM, theme::muted()))
+                        .child(icon(if a.oldest { Glyph::SortAscending } else { Glyph::SortDescending }, theme::ICON_SM, theme::muted()))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.activity.oldest = !this.activity.oldest;
                             this.activity.top();
@@ -915,7 +915,7 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
         } else {
             "Nothing blocked"
         };
-        empty_state(if error { "x-circle" } else if filtered { "search" } else { "ban" }, headline, "").into_any_element()
+        empty_state(if error { Glyph::Failed } else if filtered { Glyph::Search } else { Glyph::Blocked }, headline, "").into_any_element()
     } else {
         let items = rows.clone();
         let list = uniform_list(
