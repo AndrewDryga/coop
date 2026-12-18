@@ -4356,6 +4356,19 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         "the sandbox build shows the step it reached, and a sign-in waits for it",
         building.2 == Some(onboard::Step::Connect) && built == Some(Some((8, 21))) && waits == Some(true),
     );
+    // Stop on the sandbox image's line: the first press asks, the second stops the build.
+    let stop_pressed = window
+        .update(cx, |s, _, cx| {
+            s.setup_stop_build(true, cx);
+            let asked = s.setup.as_ref().is_some_and(|x| x.base.is_some()) && s.delete_waits(&Shell::setup_stop_key(true));
+            s.setup_stop_build(true, cx);
+            s.setup.as_ref().map(|x| (asked, x.base.is_none() && x.base_failed && x.base_stopped))
+        })
+        .ok()
+        .flatten();
+    send(cx, vec![]);
+    snap(cx, "setup-build-stopped");
+    check("Stop on a setup build asks once, then stops it and its line says so", stop_pressed == Some((true, true)));
     let connect = stage(cx, "connect");
     let free = window.update(cx, |s, _, _| s.setup.as_ref().map(|s| s.sign_in_waits())).ok().flatten();
     check("a sign-in does not wait once no sandbox build runs", free == Some(false));

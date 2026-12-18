@@ -215,6 +215,15 @@ pub enum BoxStop {
 }
 
 impl Console {
+    /// Ends the command this console runs, with what it started. A console that only shows a
+    /// Sign or a Push, or one whose command ended, has nothing to stop.
+    pub fn stop(&self) {
+        if self.pid > 0 && self.text.lock().unwrap_or_else(|e| e.into_inner()).exit.is_none() {
+            // SAFETY: the command leads a session of its own, so its negated id names its group.
+            unsafe { libc::kill(-self.pid, libc::SIGTERM) };
+        }
+    }
+
     fn waiting_for_output(&self, w: &World, text: &live::ConsoleText) -> bool {
         if self.follows || self.pid <= 0 || text.exit.is_some() || !text.last_output.is_some_and(|t| t.elapsed().as_secs() >= 90) {
             return false;
@@ -3477,11 +3486,7 @@ impl Shell {
 
     /// Takes a console off the tabs. One still running is stopped, with what it started.
     pub fn remove_console(&mut self, console: &Arc<Console>) {
-        // A console that only shows a Sign or a Push has no command of its own to stop.
-        if console.pid > 0 && console.text.lock().unwrap_or_else(|e| e.into_inner()).exit.is_none() {
-            // SAFETY: the command leads a session of its own, so its negated id names its group.
-            unsafe { libc::kill(-console.pid, libc::SIGTERM) };
-        }
+        console.stop();
         self.consoles.retain(|c| !Arc::ptr_eq(c, console));
         if self.console.as_ref().is_some_and(|c| Arc::ptr_eq(c, console)) {
             self.console = None;

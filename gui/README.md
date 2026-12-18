@@ -184,6 +184,13 @@ placeholder such as `<version>`) is never run; the line says in words what to ch
 that is missing, too old or not running offers its download page or its start, and a check of
 the Mac that failed offers **Check again**.
 
+Each long build on the page (the sandbox image, the project sandbox, the rebuild of a tool fix)
+shows its step, how long it has run, and a bar across its line, with **Show the build** and
+**Stop the build**. Stop asks once and stops on a second press within 6 seconds. It ends the
+command this page started, and what that command started, and its tab keeps the output. The line
+then says the build was stopped and offers **Start again** (a tool fix offers **Try again**).
+Back leaves a running build running in its tab, and its tooltip says so.
+
 When you open a project after first setup, look in **Tasks** for **Verify this project
 in the Coop box**. Run it when ready. Its [coop-setup skill](../.agent/skills/coop-setup/SKILL.md)
 guides the agent through the project's own checks and a smoke test for each component.

@@ -115,10 +115,32 @@ fn progress_bar(step: Option<(u32, u32)>) -> AnyElement {
         .mt(px(7.))
         .h(px(4.))
         .w_full()
-        .max_w(px(420.))
         .rounded(px(2.))
         .bg(theme::white(0.08))
         .child(div().h_full().w(gpui::relative(done)).rounded(px(2.)).bg(theme::cyan()))
+        .into_any_element()
+}
+
+/// How long a build has run, after its step: " · 42 s", " · 3 min". Empty before it started.
+fn ran(at: Option<std::time::Instant>) -> String {
+    match at.map(|at| at.elapsed().as_secs()) {
+        None => String::new(),
+        Some(s) if s < 60 => format!(" · {s} s"),
+        Some(s) => format!(" · {} min", s / 60),
+    }
+}
+
+/// Stop on a long build's line. Stopping interrupts running work, so the first press arms it
+/// and a second within 6 s stops it. `n` keeps the ids of the lines apart.
+fn stop_build(n: usize, image: bool, shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
+    let armed = shell.delete_waits(&Shell::setup_stop_key(image));
+    button(("setup-stop-build", n), if armed { "Press again to stop" } else { "Stop the build" }, false)
+        .tooltip(tip(if armed {
+            "Ends the build now. Steps it finished are kept for the next build."
+        } else {
+            "Ends the build. The first press asks, a second one stops it."
+        }))
+        .on_click(cx.listener(move |this, _, _, cx| this.setup_stop_build(image, cx)))
         .into_any_element()
 }
 
@@ -841,15 +863,20 @@ fn fix_rows(shell: &Shell, s: &Setup, fix: &ToolFix, check: Option<&setup::ToolC
         FixStage::Building => {
             let step = s.prepare_progress();
             let waits = "A sandbox build that started earlier is running. When it ends, Coop builds again with the changed files.";
+            let took = ran(s.prepare_at);
             let detail = match step {
                 _ if fix.waits => waits.to_string(),
-                Some((n, of)) => format!("Step {n} of {of}. Then Coop checks the tools in the box."),
-                None => "Starting. Then Coop checks the tools in the box.".to_string(),
+                Some((n, of)) => format!("Step {n} of {of}{took}. Then Coop checks the tools in the box."),
+                None => format!("Starting{took}. Then Coop checks the tools in the box."),
             };
             let show = button("setup-show-prepare", "Show the build", false)
                 .on_click(cx.listener(|this, _, _, cx| this.setup_show_prepare(cx)))
                 .into_any_element();
-            row_with(Mark::Busy, format!("Adding {names} to the agents' box"), detail, Some(progress_bar(step)), vec![show])
+            let mut actions = vec![show];
+            if s.prepare.is_some() {
+                actions.push(stop_build(2, false, shell, cx));
+            }
+            row_with(Mark::Busy, format!("Adding {names} to the agents' box"), detail, Some(progress_bar(step)), actions)
         }
         FixStage::Checking => {
             row(Mark::Busy, format!("Adding {names} to the agents' box"), "The sandbox is rebuilt. Checking the tools in it…", Vec::new())
@@ -906,21 +933,42 @@ fn fix_rows(shell: &Shell, s: &Setup, fix: &ToolFix, check: Option<&setup::ToolC
 
 /// Coop's own box image, which this page builds by itself on a Mac that has none. A sign-in runs
 /// in it, so its line is above the sign-in's. `None` when the Mac had the image already.
-fn image_row(s: &Setup, cx: &mut Context<Shell>) -> Option<Div> {
+fn image_row(shell: &Shell, s: &Setup, cx: &mut Context<Shell>) -> Option<Div> {
     if !s.base_started {
         return None;
     }
     // Between the image's build and the network's, nothing runs for a moment: still building.
     if s.base.is_some() || (!s.base_failed && !s.base_network) {
         let step = s.base_progress();
+        let took = ran(s.base_at);
         let detail = match step {
-            Some((n, of)) => format!("Step {n} of {of}. The first build downloads several gigabytes and can take 15 minutes or more."),
-            None if s.base_network => "Checking that the network filter works on this Mac.".to_string(),
-            None => "Starting. The first build downloads several gigabytes and can take 15 minutes or more.".to_string(),
+            Some((n, of)) => {
+                format!("Step {n} of {of}{took}. The first build downloads several gigabytes and can take 15 minutes or more.")
+            }
+            None if s.base_network => format!("Checking that the network filter works on this Mac{took}."),
+            None => format!("Starting{took}. The first build downloads several gigabytes and can take 15 minutes or more."),
         };
         let show = button("setup-show-build", "Show the build", false).on_click(cx.listener(|this, _, _, cx| this.setup_show_build(cx)));
-        let bar = Some(progress_bar(step));
-        return Some(row_with(Mark::Busy, "Building the sandbox image", detail, bar, vec![show.into_any_element()]));
+        let mut actions = vec![show.into_any_element()];
+        if s.base.is_some() {
+            actions.push(stop_build(0, true, shell, cx));
+        }
+        return Some(row_with(Mark::Busy, "Building the sandbox image", detail, Some(progress_bar(step)), actions));
+    }
+    if s.base_failed && s.base_stopped {
+        return Some(row(
+            Mark::Todo,
+            "The sandbox image build was stopped",
+            "You stopped it. Start it again when you are ready. A sign-in or the first task builds it too.",
+            vec![
+                button("setup-show-build", "Show the output", false)
+                    .on_click(cx.listener(|this, _, _, cx| this.setup_show_build(cx)))
+                    .into_any_element(),
+                button("setup-build-again", "Start again", false)
+                    .on_click(cx.listener(|this, _, _, cx| this.setup_build_again(cx)))
+                    .into_any_element(),
+            ],
+        ));
     }
     if s.base_failed {
         return Some(row(
@@ -940,7 +988,7 @@ fn image_row(s: &Setup, cx: &mut Context<Shell>) -> Option<Div> {
     Some(row(Mark::Done, "Sandbox image", "Built. Sign-ins and agents run in it.", Vec::new()))
 }
 
-fn sandbox_row(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
+fn sandbox_row(shell: &Shell, s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
     // A built image still starts no box of a service whose files are not on this Mac.
     let missing = w.projects.iter().find(|p| p.path == s.dir).and_then(|p| p.policy.as_ref()).map(|pol| pol.missing_files.as_slice());
     if let Some(missing) = missing.filter(|m| !m.is_empty() && s.sandbox_ready()) {
@@ -973,15 +1021,25 @@ fn sandbox_row(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
     if s.prepare.is_some() {
         let show = button("setup-show-prepare", "Show the build", false)
             .on_click(cx.listener(|this, _, _, cx| this.setup_show_prepare(cx)));
-        return row(
-            Mark::Busy,
-            "Preparing the project sandbox",
-            "Coop builds the images agents run in and checks their network rules. The first time downloads several gigabytes.",
-            vec![show.into_any_element()],
-        );
+        let step = s.prepare_progress();
+        let took = ran(s.prepare_at);
+        let says = "Coop builds the images agents run in and checks their network rules. The first time downloads several gigabytes.";
+        let detail = match step {
+            Some((n, of)) => format!("Step {n} of {of}{took}. {says}"),
+            None => format!("Starting{took}. {says}"),
+        };
+        let actions = vec![show.into_any_element(), stop_build(1, false, shell, cx)];
+        return row_with(Mark::Busy, "Preparing the project sandbox", detail, Some(progress_bar(step)), actions);
     }
-    let title = if s.prepare_failed { "The sandbox was not prepared" } else { "Project sandbox" };
-    let detail = if s.prepare_failed {
+    let stopped = s.prepare_failed && s.prepare_stopped;
+    let title = match () {
+        _ if stopped => "The sandbox build was stopped",
+        _ if s.prepare_failed => "The sandbox was not prepared",
+        _ => "Project sandbox",
+    };
+    let detail = if stopped {
+        "You stopped it. Start it again when you are ready."
+    } else if s.prepare_failed {
         "Review the current build inputs before trying again."
     } else if s.base.is_some() {
         "Wait for the sandbox image above to finish building."
@@ -990,7 +1048,12 @@ fn sandbox_row(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
     } else {
         "Coop builds the images agents run in. The first time downloads several gigabytes and can take 15 minutes or more."
     };
-    let label = if s.needs_build_approval() { "Approve and build" } else if s.prepare_failed { "Try again" } else { "Prepare now" };
+    let label = match () {
+        _ if s.needs_build_approval() => "Approve and build",
+        _ if stopped => "Start again",
+        _ if s.prepare_failed => "Try again",
+        _ => "Prepare now",
+    };
     // The build needs the runtime and the project's files. It does not need an account.
     let why = match s.step(w) {
         _ if in_fork(s) => Some(IN_FORK),
@@ -1003,7 +1066,7 @@ fn sandbox_row(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
         None => button("setup-prepare", label, false).on_click(cx.listener(|this, _, _, cx| this.setup_prepare(cx))).into_any_element(),
         Some(why) => idle_button("setup-prepare", label, why).into_any_element(),
     };
-    row(if s.prepare_failed { Mark::Problem } else { Mark::Todo }, title, detail, vec![press])
+    row(if s.prepare_failed && !stopped { Mark::Problem } else { Mark::Todo }, title, detail, vec![press])
 }
 
 /// The files setup writes: what to choose, the list, and the open file's content.
@@ -1376,7 +1439,15 @@ fn page(shell: &Shell, s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
                 .items_center()
                 .gap(px(10.))
                 .child(
-                    icon_button("setup-back", "left", "Back. Nothing more is written.")
+                    icon_button(
+                        "setup-back",
+                        "left",
+                        if s.base.is_some() || s.prepare.is_some() {
+                            "Back. Nothing more is written. The build keeps running in its tab below."
+                        } else {
+                            "Back. Nothing more is written."
+                        },
+                    )
                         .on_click(cx.listener(|this, _, _, cx| this.setup_close(cx))),
                 )
                 .child(
@@ -1413,7 +1484,7 @@ fn page(shell: &Shell, s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
                 .child(git_row(s, cx))
                 .child(divider())
                 .child(runtime_row(s, w, cx))
-                .children(image_row(s, cx).map(|r| div().flex().flex_col().child(divider()).child(r)))
+                .children(image_row(shell, s, cx).map(|r| div().flex().flex_col().child(divider()).child(r)))
                 .child(divider())
                 .child(account_row(s, w, cx))
                 .child(divider())
@@ -1423,7 +1494,7 @@ fn page(shell: &Shell, s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
                 .children(commit_row(s, cx).map(|r| div().flex().flex_col().child(divider()).child(r)))
                 .children(fork_box_row(shell, s, w, cx).map(|r| div().flex().flex_col().child(divider()).child(r)))
                 .child(divider())
-                .child(sandbox_row(s, w, cx))
+                .child(sandbox_row(shell, s, w, cx))
                 .children(tool_check_row(shell, s, w, cx).map(|r| div().flex().flex_col().child(divider()).child(r))),
         )
         .children(s.apply_error.clone().map(|(title, why)| notice(Tone::Fail, title, why)));

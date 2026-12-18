@@ -63,11 +63,19 @@ pub struct Setup {
     /// The preparation the last check asked for. When it changes, the page may start it again.
     prepare_seen: Vec<String>,
     pub prepare_failed: bool,
+    /// The person stopped the preparation (or the rebuild of a tool fix): its line says so.
+    pub prepare_stopped: bool,
+    /// When `prepare` started, for the time its line shows.
+    pub prepare_at: Option<std::time::Instant>,
     /// The page started the preparation by itself once: after that it is the person's to start.
     pub prepare_started: bool,
     /// The build of the box image every agent starts from, which the page starts by itself.
     pub base: Option<Arc<Console>>,
     pub base_failed: bool,
+    /// The person stopped that build: its line says so.
+    pub base_stopped: bool,
+    /// When `base` started, for the time its line shows.
+    pub base_at: Option<std::time::Instant>,
     /// The page started that build once: after that it is the person's to start again.
     pub base_started: bool,
     /// What `base` runs now or ran last: the box image's build, then the images and checks a
@@ -219,6 +227,9 @@ impl ToolFix {
     }
 }
 
+/// Why a fix stopped at a build the person stopped.
+const BUILD_STOPPED: &str = "You stopped the build. Some files were already changed. Try again builds it again.";
+
 /// Why a fix stopped at a build that failed.
 const BUILD_FAILED: &str = "The files were changed. The build's output says why it stopped. Try again builds it again.";
 
@@ -315,9 +326,13 @@ impl Setup {
             confirming: false,
             prepare_seen: Vec::new(),
             prepare_failed: false,
+            prepare_stopped: false,
+            prepare_at: None,
             prepare_started: false,
             base: None,
             base_failed: false,
+            base_stopped: false,
+            base_at: None,
             base_started: false,
             base_network: false,
             base_step: Default::default(),
@@ -555,6 +570,25 @@ impl Setup {
     }
 
     /// The step the project sandbox's build reached and how many it has, once Docker named one.
+    /// Takes the build of the box image (`image`) or of the project's sandbox off the page as
+    /// stopped by the person, and gives back its console, whose command the caller ends. A tool
+    /// fix whose rebuild it was stops with it, offering to build again.
+    pub fn stop_build(&mut self, image: bool) -> Option<Arc<Console>> {
+        if image {
+            let console = self.base.take()?;
+            (self.base_failed, self.base_stopped, self.base_at) = (true, true, None);
+            return Some(console);
+        }
+        let console = self.prepare.take()?;
+        (self.prepare_failed, self.prepare_stopped, self.prepare_at) = (true, true, None);
+        if let Some(fix) = self.fix.as_mut().filter(|f| f.stage == FixStage::Building) {
+            fix.waits = false;
+            fix.fail("The rebuild was stopped", BUILD_STOPPED);
+            fix.retry_build = true;
+        }
+        Some(console)
+    }
+
     pub fn prepare_progress(&self) -> Option<(u32, u32)> {
         let console = self.prepare.as_ref()?;
         let text = console.text.lock().unwrap_or_else(|e| e.into_inner());
@@ -991,6 +1025,12 @@ impl Shell {
                 ];
                 s.fix = Some(fix_staged(pinned, stage));
                 s.prepare_cmd = ["coop", "build", "--egress", "filtered"].map(String::from).to_vec();
+                // The rebuild runs: its step and how long it has run show on the line.
+                if stage == "tools-fix-building" {
+                    let lines = ["#4 [stage-1  2/9] COPY .tool-versions /home/coop/.tool-versions", "#7 [stage-1  5/9] RUN coop-asdf-install"];
+                    s.prepare = Some(Console::canned("Prepare the sandbox", &lines));
+                    s.prepare_at = std::time::Instant::now().checked_sub(Duration::from_secs(75));
+                }
             }
             if stage == "tool-versions-preview" {
                 s.tool_versions_preview = s.plan.as_ref().and_then(|p| p.uncommitted_tool_versions.clone());
@@ -1009,6 +1049,7 @@ impl Shell {
                 let lines = ["#5 [stage-1  1/21] FROM docker.io/library/node:26-trixie-slim", "#9 [stage-1  8/21] RUN apt-get install"];
                 s.base = Some(Console::canned("Build the sandbox", &lines));
                 s.base_started = true;
+                s.base_at = std::time::Instant::now().checked_sub(Duration::from_secs(190));
             }
         }
     }
@@ -1844,6 +1885,7 @@ impl Shell {
             s.base_started = true;
             s.base_network = network;
             s.base_failed = started.is_none();
+            (s.base_stopped, s.base_at) = (false, started.is_some().then(std::time::Instant::now));
             s.base_step.set(Default::default());
             s.base = started;
         }
@@ -1889,10 +1931,31 @@ impl Shell {
         if let Some(s) = self.setup.as_mut() {
             s.prepare_started = true;
             s.prepare_failed = started.is_none();
+            (s.prepare_stopped, s.prepare_at) = (false, started.is_some().then(std::time::Instant::now));
             s.prepare = started;
             s.prepare_cmd = argv;
         }
         cx.notify();
+    }
+
+    /// The name the Stop of a setup build is armed under.
+    pub fn setup_stop_key(image: bool) -> String {
+        format!("setup-stop:{}", if image { "image" } else { "sandbox" })
+    }
+
+    /// Stops the long build of a setup line: the box image's (`image`) or the project sandbox's,
+    /// which a tool fix's rebuild also runs. It ends the command this page started, and what
+    /// that command started, never another process. Its tab stays with what it printed.
+    pub fn setup_stop_build(&mut self, image: bool, cx: &mut Context<Self>) {
+        let key = Self::setup_stop_key(image);
+        if !self.delete_waits(&key) {
+            self.delete_armed = Some((key, std::time::Instant::now()));
+            return cx.notify();
+        }
+        self.delete_armed = None;
+        let Some(console) = self.setup.as_mut().and_then(|s| s.stop_build(image)) else { return };
+        console.stop();
+        self.say(if image { "Stopped the sandbox image build" } else { "Stopped the sandbox build" }, cx);
     }
 
     /// Opens the output of the project's sandbox build.
@@ -2282,6 +2345,28 @@ mod tests {
         // Nothing was accepted: nothing to take back.
         let mut s = previewed("<!-- coop -->\n");
         assert!(s.keep_accepted(&Plan::default()) && s.instructions_note.is_none());
+    }
+
+    /// Stop takes the build off its line as stopped, and gives back the console whose command
+    /// ends; a tool fix whose rebuild it was offers to build again. Nothing runs: nothing stops.
+    #[test]
+    fn a_stopped_build_says_so_and_can_start_again() {
+        let mut s = Setup::new(Plan::default(), Choices::default(), 1);
+        assert!(s.stop_build(true).is_none() && s.stop_build(false).is_none());
+        assert!(!s.base_stopped && !s.prepare_stopped && !s.base_failed && !s.prepare_failed);
+        s.base = Some(Console::canned("Build the sandbox", &[]));
+        s.base_at = Some(std::time::Instant::now());
+        assert!(s.stop_build(true).is_some());
+        assert!(s.base.is_none() && s.base_failed && s.base_stopped && s.base_at.is_none());
+        let mut fix = ToolFix::new(vec!["Cargo".into()], Choices::default(), 0);
+        (fix.stage, fix.waits) = (FixStage::Building, true);
+        s.fix = Some(fix);
+        s.prepare = Some(Console::canned("Prepare the sandbox", &[]));
+        assert!(s.stop_build(false).is_some());
+        assert!(s.prepare.is_none() && s.prepare_failed && s.prepare_stopped && !s.sandbox_ready());
+        let fix = s.fix.as_ref().unwrap();
+        assert!(fix.stage == FixStage::Failed && fix.retry_build && !fix.waits);
+        assert_eq!(fix.note.as_ref().map(|(title, _)| *title), Some("The rebuild was stopped"));
     }
 
     #[test]
