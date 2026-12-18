@@ -710,6 +710,8 @@ pub struct Shell {
     /// For a picture: a dragged stack of cards, drawn over the Tasks page.
     pub stack_preview: Option<gpui::AnyView>,
     pub open_when_listed: Option<(String, String, f64)>,
+    /// That task was still not listed after `OPEN_LISTED_WAIT`: its panel says so in place of loading.
+    pub opening_late: bool,
     /// That task's title and whether it went to the backlog, for the panel shown until it opens.
     pub opening_title: String,
     pub create_backlog_last: bool,
@@ -1814,6 +1816,7 @@ impl Shell {
             window_at: Cell::new((0., 0., 0., 0.)),
             stack_preview: None,
             open_when_listed: None,
+            opening_late: false,
             opening_title: String::new(),
             create_backlog_last: false,
             answer_key: String::new(),
@@ -3120,7 +3123,8 @@ impl Shell {
         self.say("Copied debug info", cx);
     }
 
-    /// Opens the task `create_task` asked for once the world lists it.
+    /// Opens the task `create_task` asked for once the world lists it. Past `OPEN_LISTED_WAIT` its
+    /// panel says the task is filed but not listed, and the task still opens if it comes.
     fn open_listed(&mut self, cx: &mut Context<Self>) {
         let Some((project, path, asked)) = self.open_when_listed.clone() else { return };
         let listed = {
@@ -3132,8 +3136,11 @@ impl Shell {
         if let Some(id) = listed {
             self.open_when_listed = None;
             self.open_task(&project, &id, cx);
-        } else if now() - asked > 20.0 {
-            self.open_when_listed = None;
+        } else if now() - asked > OPEN_LISTED_WAIT && !self.opening_late {
+            // The task was filed; only the board has not read it. The panel says so and keeps
+            // waiting, so the task still opens if it is listed later.
+            self.opening_late = true;
+            cx.notify();
         }
     }
 
@@ -12222,6 +12229,7 @@ impl Shell {
                             this.cancel_task(cx);
                             if follow {
                                 this.open_when_listed = path.map(|path| (project.clone(), path, now()));
+                                this.opening_late = false;
                                 // It is usually on the board already: open it in this same step.
                                 this.open_listed(cx);
                             }
@@ -15297,6 +15305,9 @@ fn link_tags(text: &mut String, dir: &str, files: &[(String, String)], check: bo
     }
     Ok(())
 }
+
+/// How long the panel of a task just made waits for the task to be listed before it says so.
+pub const OPEN_LISTED_WAIT: f64 = 20.0;
 
 /// How long a first press arms an action that needs a second one.
 pub const ARMED_FOR: Duration = Duration::from_secs(6);

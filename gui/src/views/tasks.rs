@@ -3144,14 +3144,18 @@ pub fn open_detail(shell: &Shell, w: &World, window: &mut Window, cx: &mut Conte
         (Some((p, t)), _) => Some(detail(shell, w, p, t, window, cx)),
         // Between the form closing and the new task opening: the panel stays, with the task's
         // head, so the board beside it does not widen and narrow again.
-        (None, Some((project, _, _))) => Some(opening_panel(project, &shell.opening_title, shell.create_backlog_last, cx)),
+        (None, Some((project, _, _))) => Some(opening_panel(shell, project, &shell.opening_title, shell.create_backlog_last, cx)),
         (None, None) => None,
     }
 }
 
 /// The panel of a task that was just made and is not listed yet: its state, project and title,
 /// as the task's own panel will show them a moment later.
-fn opening_panel(project: &str, title: &str, backlog: bool, cx: &mut Context<Shell>) -> Div {
+fn opening_panel(shell: &Shell, project: &str, title: &str, backlog: bool, cx: &mut Context<Shell>) -> Div {
+    let close = |this: &mut Shell, cx: &mut Context<Shell>| {
+        this.open_when_listed = None;
+        this.close_task(cx)
+    };
     div()
         .w(px(PANEL_WIDTH))
         .flex_none()
@@ -3166,14 +3170,24 @@ fn opening_panel(project: &str, title: &str, backlog: bool, cx: &mut Context<She
                 Some(if backlog { ("Backlog", theme::cyan()) } else { ("Todo", theme::body()) }),
                 Some(div().child(project.to_string())),
                 title.to_string(),
-                icon_button("close-task", "x", "Closes the task").on_click(cx.listener(|this, _, _, cx| {
-                    this.open_when_listed = None;
-                    this.close_task(cx)
-                })),
+                icon_button("close-task", "x", "Closes the task").on_click(cx.listener(move |this, _, _, cx| close(this, cx))),
             )
             .pb(px(theme::SPACE_4))
             .child(div().mt(px(theme::SPACE_12))),
         )
+        .child(if shell.opening_late {
+            // The task was filed; only the board has not listed it, so this is not a failure.
+            div().p(px(theme::SPACE_20)).child(
+                notice(Tone::Info, "Filed, not listed yet", "Coop saved the task, but the board does not show it yet.").items_center().child(
+                    button("opening-board", "Show the board", false)
+                        .flex_none()
+                        .tooltip(tip("Closes this panel. The task opens on the board once it is listed."))
+                        .on_click(cx.listener(move |this, _, _, cx| close(this, cx))),
+                ),
+            )
+        } else {
+            shell.loading_state("Opening the task…")
+        })
 }
 
 /// A task's labels as chips, and after the last one a small place to type the next, which grows

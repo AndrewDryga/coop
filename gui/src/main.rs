@@ -2152,10 +2152,13 @@ fn main() {
                                 }
                             }),
                             ("new", _) => shell.start_task(window, cx),
-                            // "opening=<title>": the panel of a task just made, before it is listed.
-                            ("opening", title) => {
-                                shell.open_when_listed = Some(("atlas-api".into(), "not-listed-yet".into(), 0.0));
-                                shell.opening_title = title.to_string();
+                            // "opening=<title>": the panel of a task just made, before it is listed;
+                            // "opening-late=<title>": that panel after the wait ran out.
+                            (stage @ ("opening" | "opening-late"), title) => {
+                                let late = stage == "opening-late";
+                                let asked = if late { 0.0 } else { model::now() };
+                                shell.open_when_listed = Some(("atlas-api".into(), "not-listed-yet".into(), asked));
+                                (shell.opening_title, shell.opening_late) = (title.to_string(), late);
                             }
                             ("open", title) => shell.open_task_titled(title, cx),
                             // A blocked task's one text box switched to writing to its agent.

@@ -476,6 +476,9 @@ written. The button's menu holds the other way, with a line on what it does. `co
 takes the three together or not at all, so with part of them written the menu's as-written
 choice is disabled and says why: the task is filed by its title, and the agent gets what you
 wrote with its first message.
+After the press the panel shows the new task's head and **Opening the task…** until coop lists
+it, then opens it. If it is not listed after 20 seconds, the panel says it was filed but is not
+listed yet, with **Show the board**; it still opens if it is listed later.
 
 | Page | Reads |
 | --- | --- |
@@ -1342,7 +1345,8 @@ answer without them.
 In `COOP_GUI_TASKS`, `queue=|<text>|<text>` sends each text in the open task while its agent
 works (after `thread=working`; an empty one sends what is typed), `queue-stop` presses Stop and
 `queue-edit=<n>` opens a queued message for editing. `thread=failed` (a sign-in) and `thread=crashed`
-show a stopped agent. `stuck=<title part>` gives that task a claim whose session has ended, with its
+show a stopped agent. `opening=<title>` shows the panel of a task just filed while it waits to be listed, and
+`opening-late=<title>` that panel after the wait ran out. `stuck=<title part>` gives that task a claim whose session has ended, with its
 **Free this task** button. `said-files=<folder>` puts messages that
 name files in that folder in the project conversation, with one file missing; `hover=` and
 `click=` then rest on or press a tag. `dock=<pt>` sets the drawer height a person dragged earlier,

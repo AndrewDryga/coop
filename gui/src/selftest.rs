@@ -4720,6 +4720,43 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         "a long menu scrolls its rows under a filter field that stays in view",
         filter.is_some() && after == filter && scrolled > 100.,
     );
+    // A task just filed that is not listed after the wait: its panel stays and says so, with a
+    // button to the board. One that is listed opens.
+    let any: gpui::AnyWindowHandle = window.into();
+    let _ = window.update(cx, |s, _, cx| {
+        s.close_task(cx);
+        s.go(Page::Tasks, cx);
+        s.open_when_listed = Some(("atlas-api".into(), "not-listed-yet".into(), model::now() - ui::OPEN_LISTED_WAIT - 1.));
+        s.opening_late = false;
+    });
+    let late = draw_until(any, cx, "the opening panel says the task is not listed", |cx| {
+        window.update(cx, |s, _, _| s.opening_late && s.open_when_listed.is_some()).unwrap_or(false)
+    })
+    .await;
+    let listed = window
+        .update(cx, |s, _, _| {
+            let w = s.shared().world.lock().unwrap();
+            w.project("atlas-api").and_then(|p| p.tasks.first()).map(|t| (t.path.clone(), t.id.clone()))
+        })
+        .ok()
+        .flatten();
+    let opened = match listed {
+        Some((path, id)) => {
+            let _ = window.update(cx, |s, _, _| {
+                s.open_when_listed = Some(("atlas-api".into(), format!("{path}/task.md"), model::now()));
+                s.opening_late = false;
+            });
+            draw_until(any, cx, "a listed task opens", |cx| {
+                window
+                    .update(cx, |s, _, _| s.open_when_listed.is_none() && s.task.as_ref().is_some_and(|(_, open)| *open == id))
+                    .unwrap_or(false)
+            })
+            .await
+        }
+        None => false,
+    };
+    let _ = window.update(cx, |s, _, cx| s.close_task(cx));
+    check("a filed task not listed after the wait keeps its panel with a notice; a listed one opens", late && opened);
     // The form's main button follows what is written: it investigates until all three are.
     let follows = window
         .update(cx, |s, window, cx| {
