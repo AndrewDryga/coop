@@ -1348,6 +1348,15 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         shell.close_approval(cx);
         shell.scope = Default::default();
     });
+    // Beside a session's panel the button stays, and the settings open in that panel's place.
+    let _ = window.update(cx, |shell, _, cx| shell.open_record("atlas-api", "c2d8", cx));
+    let beside = press_drawn(cx, "network access").await && press_drawn(cx, "pending project orbit-web").await;
+    let replaced = window.update(cx, |shell, _, _| shell.record.is_none() && shell.approval.as_deref() == Some("orbit-web")).unwrap_or(false);
+    check("the Network settings button stays beside a session's panel and opens in its place", beside && replaced);
+    let _ = window.update(cx, |shell, _, cx| {
+        shell.close_approval(cx);
+        shell.scope = Default::default();
+    });
     // A project whose services have no rules is a row too, first as atlas-api is listed first, and
     // its Review opens coop's offer to add them.
     let _ = window.update(cx, |shell, _, cx| {

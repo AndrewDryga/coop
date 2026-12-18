@@ -1292,7 +1292,7 @@ pub fn header_action(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
 
 /// Settings are available even when the project has no pending request, and an approval's
 /// result stays in the panel until the person closes it.
-fn approval_open(shell: &Shell, w: &World) -> bool {
+pub fn approval_open(shell: &Shell, w: &World) -> bool {
     shell.approval.as_ref().is_some_and(|name| shell.scope.project.as_ref() == Some(name) && w.project(name).is_some())
 }
 

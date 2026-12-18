@@ -14257,7 +14257,9 @@ impl Shell {
             .when(self.page == Page::Boxes && !self.diagnostics.open && side == 0., |d| {
                 d.child(crate::controls::probe(button("boxes-diagnostics", "Diagnostics", false), || "boxes diagnostics").on_click(cx.listener(|this, _, _, cx| this.show_diagnostics(cx))))
             })
-            .when(self.page == Page::Network && !self.activity.open && !self.diagnostics.open && side == 0., |d| {
+            // Beside a session's or a host's panel it stays, and pressing it shows the settings in that
+            // panel's place; only the settings panel itself hides it.
+            .when(self.page == Page::Network && !self.activity.open && !self.diagnostics.open && !views::network::approval_open(self, w), |d| {
                 d.children(views::network::header_action(self, w, cx))
             })
             // One project's preview, on its Overview.

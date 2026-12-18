@@ -544,6 +544,8 @@ is available. The ≥ sign marks a lower bound.
 
 Select a project and open **Network settings** at the top right of Network.
 When a checkout needs approval, the button shows the pending count.
+The button stays beside a session's or a site's panel and opens the settings in its place;
+it hides only while the settings themselves are open.
 Choose the checkout to review its settings. Choose **Filtered**, **Open** or **Offline**.
 Turn off **Let agents use this project's databases and services** if the box doesn't need the project's Compose
 services. Offline boxes can't reach services or the agent's provider.
