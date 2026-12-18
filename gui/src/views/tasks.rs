@@ -3534,7 +3534,7 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
                         .rounded(px(8.))
                         .bg(theme::inset())
                         .border_1()
-                        .border_color(crate::input::frame(if shell.subtask_editing.is_some() { &shell.subtask_edit } else { &shell.subtask_input }, theme::white(0.14)))
+                        .map(|d| crate::input::framed(d, if shell.subtask_editing.is_some() { &shell.subtask_edit } else { &shell.subtask_input }, theme::white(0.14)))
                         .children(shell.create_subtasks.iter().enumerate().map(|(i, sub)| {
                             let editing = shell.subtask_editing == Some(i);
                             // A press, or Return on the row, rewrites the subtask where it stands.
@@ -5380,7 +5380,7 @@ pub(super) fn compose_card(input: gpui::Entity<crate::input::TextInput>, tools: 
         .rounded(px(12.))
         .bg(theme::inset())
         .border_1()
-        .border_color(crate::input::frame(&input, theme::white(0.12)))
+        .map(|d| crate::input::framed(d, &input, theme::white(0.12)))
         .cursor(gpui::CursorStyle::IBeam)
         .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
             window.focus(&focus.read(cx).focus_handle(cx), cx);

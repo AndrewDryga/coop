@@ -129,6 +129,61 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
             let _ = image.save(format!("{dir}/{name}.png"));
         }
     };
+    // The focus ring on the button whose box is given in window points: a press that lets go
+    // away from it gives it the focus without acting, and a key makes that a keyboard focus.
+    // Returns the best contrast between a pixel the ring changed and the fill it covers, or 0
+    // when fewer than 100 changed pixels stand apart from it by 3:1.
+    let ring_contrast = |cx: &mut gpui::AsyncApp, x: f32, y: f32, w: f32, h: f32| -> f32 {
+        let (away, modifiers) = (point(px(900.), px(20.)), Modifiers::default());
+        let shot = |cx: &mut gpui::AsyncApp| {
+            cx.update_window(any, |_, window, cx| {
+                window.draw(cx).clear(cx);
+                capture(window)
+            })
+            .ok()
+            .and_then(Result::ok)
+        };
+        send(cx, vec![PlatformInput::MouseMove(MouseMoveEvent { position: away, pressed_button: None, modifiers })]);
+        let Some(before) = shot(cx) else { return 0. };
+        let at = point(px(x + w / 2.), px(y + h / 2.));
+        let button = MouseButton::Left;
+        send(
+            cx,
+            vec![
+                PlatformInput::MouseMove(MouseMoveEvent { position: at, pressed_button: None, modifiers }),
+                PlatformInput::MouseDown(MouseDownEvent { button, position: at, modifiers, click_count: 1, first_mouse: false }),
+                PlatformInput::MouseMove(MouseMoveEvent { position: away, pressed_button: Some(button), modifiers }),
+                PlatformInput::MouseUp(MouseUpEvent { button, position: away, modifiers, click_count: 1 }),
+            ],
+        );
+        key(cx, "shift");
+        let Some(after) = shot(cx) else { return 0. };
+        let luminance = |p: &image::Rgba<u8>| {
+            let lin = |c: u8| {
+                let c = c as f32 / 255.;
+                if c <= 0.03928 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+            };
+            0.2126 * lin(p[0]) + 0.7152 * lin(p[1]) + 0.0722 * lin(p[2])
+        };
+        let scale = after.width() as f32 / 1440.;
+        let (mut best, mut ring) = (0f32, 0);
+        for py in (y * scale) as u32..((y + h) * scale) as u32 {
+            for px in (x * scale) as u32..((x + w) * scale) as u32 {
+                let (old, new) = (before.get_pixel(px, py), after.get_pixel(px, py));
+                if old == new {
+                    continue;
+                }
+                let (a, b) = (luminance(old), luminance(new));
+                let contrast = (a.max(b) + 0.05) / (a.min(b) + 0.05);
+                // Edge pixels blend; the ring needs many that stand apart, not one.
+                if contrast >= 3. {
+                    ring += 1;
+                }
+                best = best.max(contrast);
+            }
+        }
+        if ring < 100 { 0. } else { best }
+    };
     let mut failed = 0;
     let mut check = |name: &str, ok: bool| {
         println!("{}  {name}", if ok { "ok  " } else { "FAIL" });
@@ -1556,6 +1611,8 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     click(cx, 1390.0, 90.0);
     check("Merge asks before it merges", window.update(cx, |shell, _, _| shell.confirm_merge && !shell.op_running()).unwrap_or(false));
     snap(cx, "merge-confirm");
+    let contrast = ring_contrast(cx, 1228., 176., 180., 28.);
+    check(&format!("the focus ring on an amber button stands apart from its fill ({contrast:.1}:1)"), contrast >= 3.);
     click(cx, 1316.0, 198.0);
     let merged = wait_op(cx).await == Some(0);
     let after = window
@@ -1608,6 +1665,8 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     click(cx, 1320., 166.);
     send(cx, Vec::new());
     snap(cx, "discard-confirm");
+    let contrast = ring_contrast(cx, 1288., 176., 118., 28.);
+    check(&format!("the focus ring on a danger button stands apart from its fill ({contrast:.1}:1)"), contrast >= 3.);
     check("Discard asks before it deletes the fork", has_fork(cx) && window.update(cx, |s, _, _| s.confirm_discard).unwrap_or(false));
     let _ = window.update(cx, |shell, _, cx| shell.open_fork("dispatch", "leases", cx));
     check("opening a fork again drops the question", window.update(cx, |shell, _, _| !shell.confirm_discard).unwrap_or(false));

@@ -79,10 +79,18 @@ pub fn remover(id: impl Into<ElementId>) -> Stateful<Div> {
 
 pub fn interactive(base: Stateful<Div>) -> Stateful<Div> {
     // A focus border would move the content and replace the selected tab's underline.
-    base.tab_index(0)
-        .cursor_pointer()
-        .focus_visible(|s| s.opacity(1.).shadow(vec![gpui::BoxShadow::new(px(0.), px(0.), theme::cyan()).spread_radius(px(1.)).inset()]))
-        .active(|s| s.opacity(0.78))
+    base.tab_index(0).cursor_pointer().focus_visible(|s| s.opacity(1.).shadow(focus_ring())).active(|s| s.opacity(0.78))
+}
+
+/// The keyboard focus mark of every control and field: a 2px cyan ring at the inside edge and
+/// a 1px `bg` line inside it. Cyan alone vanishes on amber and danger fills; the dark line
+/// keeps it apart from them and cannot be seen on a neutral one. Inset, so nothing moves.
+pub fn focus_ring() -> Vec<gpui::BoxShadow> {
+    // Painted in order: the dark line first, the ring over its outer part.
+    vec![
+        gpui::BoxShadow::new(px(0.), px(0.), theme::bg()).spread_radius(px(3.)).inset(),
+        gpui::BoxShadow::new(px(0.), px(0.), theme::cyan()).spread_radius(px(2.)).inset(),
+    ]
 }
 
 pub fn small_icon_button(id: impl Into<ElementId>) -> Stateful<Div> {
@@ -174,7 +182,7 @@ pub fn search_field(clear: &'static str, field: &gpui::Entity<crate::input::Text
         .rounded(px(8.))
         .bg(theme::white(0.04))
         .border_1()
-        .border_color(crate::input::frame(field, theme::white(0.08)))
+        .map(|d| crate::input::framed(d, field, theme::white(0.08)))
         .child(icon("search", 13., theme::muted()))
         .child(div().flex_1().min_w_0().child(field.clone()))
         .when(!field.read(cx).content.is_empty(), |d| {

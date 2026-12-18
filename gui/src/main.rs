@@ -1802,6 +1802,19 @@ fn main() {
                     });
                     continue;
                 }
+                // "key=<name>" presses one key and lets it go, as a hand does: "tab", "shift-tab",
+                // "escape", "enter", "up", "down". Tab lights the focus ring for a picture.
+                if mode == Mode::Demo && kind == "key" {
+                    let Some(name) = ["tab", "shift-tab", "escape", "enter", "up", "down"].into_iter().find(|k| *k == at) else { continue };
+                    let Ok(keystroke) = gpui::Keystroke::parse(name) else { continue };
+                    let _ = cx.update_window(any, |_, window, cx| {
+                        window.dispatch_event(gpui::PlatformInput::KeyDown(gpui::KeyDownEvent { keystroke: keystroke.clone(), is_held: false, prefer_character_input: false }), cx);
+                        window.dispatch_event(gpui::PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke }), cx);
+                        window.draw(cx).clear(cx);
+                    });
+                    cx.background_executor().timer(Duration::from_millis(100)).await;
+                    continue;
+                }
                 let mut modifiers = gpui::Modifiers::default();
                 let button = match kind {
                     "click" => gpui::MouseButton::Left,

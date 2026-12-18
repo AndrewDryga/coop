@@ -181,9 +181,16 @@ pub fn lit(field: &gpui::Entity<TextInput>) -> bool {
     LIT.get() == Some(field.entity_id())
 }
 
-/// The frame colour of a field: brighter while it has the keyboard.
+/// The frame colour of a field: cyan while it has the keyboard.
 pub fn frame(field: &gpui::Entity<TextInput>, rest: gpui::Hsla) -> gpui::Hsla {
-    if lit(field) { crate::theme::alpha(crate::theme::cyan(), 0.7) } else { rest }
+    if lit(field) { crate::theme::cyan() } else { rest }
+}
+
+/// A bordered box around a field: its frame colour, and the shared focus ring while the field
+/// has the keyboard.
+pub fn framed<E: gpui::Styled>(frame_box: E, field: &gpui::Entity<TextInput>, rest: gpui::Hsla) -> E {
+    let frame_box = frame_box.border_color(frame(field, rest));
+    if lit(field) { frame_box.shadow(crate::controls::focus_ring()) } else { frame_box }
 }
 
 impl TextInput {
@@ -1778,22 +1785,16 @@ impl Render for TextInput {
                 }
             }))
             .when(!self.bare && !self.area && !self.title, |d| {
-                d.h(px(36.)).px(px(12.)).rounded(px(8.)).bg(crate::theme::inset()).border_1().border_color(if focused {
-                    crate::theme::alpha(crate::theme::cyan(), 0.7)
-                } else {
-                    crate::theme::white(0.14)
-                })
+                let d = d.h(px(36.)).px(px(12.)).rounded(px(8.)).bg(crate::theme::inset()).border_1();
+                if focused { d.border_color(crate::theme::cyan()).shadow(crate::controls::focus_ring()) } else { d.border_color(crate::theme::white(0.14)) }
             })
             .when(self.tall, |d| d.min_h(px(84.)))
             .when(self.reader, |d| d.items_start())
             .when(self.reader && !self.prose, |d| d.font_family(crate::theme::MONO))
             .when(self.area && !self.reader && self.bare, |d| d.items_start())
             .when(self.area && !self.reader && !self.bare, |d| {
-                d.items_start().px(px(12.)).py(px(9.)).rounded(px(8.)).bg(crate::theme::inset()).border_1().border_color(if focused {
-                    crate::theme::alpha(crate::theme::cyan(), 0.7)
-                } else {
-                    crate::theme::white(0.14)
-                })
+                let d = d.items_start().px(px(12.)).py(px(9.)).rounded(px(8.)).bg(crate::theme::inset()).border_1();
+                if focused { d.border_color(crate::theme::cyan()).shadow(crate::controls::focus_ring()) } else { d.border_color(crate::theme::white(0.14)) }
             })
             .when(self.bare && !self.fit && !self.area, |d| d.h(px(20.)).flex_1().min_w_0())
             .when(self.fit, |d| d.h(px(20.)).min_w_0().max_w_full())
