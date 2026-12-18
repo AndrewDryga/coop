@@ -136,6 +136,16 @@ pub fn wash_pressed() -> Hsla {
 pub fn border_control() -> Hsla {
     white(0.10)
 }
+/// The edge of a card, tile or drop zone under the pointer: the chosen card's edge, so the
+/// pointer previews the press.
+pub fn border_hover() -> Hsla {
+    white(0.22)
+}
+/// The dashed edge of what is only outlined: a draft, a drop zone, an empty column, a host
+/// nothing has used yet.
+pub fn border_outline() -> Hsla {
+    white(0.16)
+}
 /// Menus, tooltips and the segmented frame: anything that floats or groups.
 pub fn border_float() -> Hsla {
     white(0.14)
@@ -144,7 +154,8 @@ pub fn border_float() -> Hsla {
 pub fn border_input() -> Hsla {
     white(0.25)
 }
-/// The resting edge of a text field, and of a form's picker drawn as one. Cyan takes its place
+/// The resting edge of a text field on the `inset()` fill, and of a form's picker drawn as one (a
+/// field on the `wash_hover()` fill rests on `ring()`, as `search_field`). Cyan takes its place
 /// while the field has the keyboard.
 pub fn border_field() -> Hsla {
     white(0.14)
@@ -158,6 +169,11 @@ pub fn faint() -> Hsla {
 /// The words of a control that cannot be pressed now.
 pub fn text_disabled() -> Hsla {
     white(0.36)
+}
+/// The mark of a step not reached yet, an item not ticked, or something at rest: an open ring,
+/// an empty box, an idle glyph. Decoration, not read as text.
+pub fn glyph_idle() -> Hsla {
+    white(0.32)
 }
 /// Stands in for what is still loading, and the dot between facts.
 pub fn placeholder() -> Hsla {

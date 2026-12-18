@@ -50,7 +50,7 @@ pub fn facts(ix: usize, r: &Run) -> Div {
                 // Three pips: working, checking, reviewing. The lit ones are done or under way.
                 .when(at > 0, |d| {
                     d.child(div().flex().items_center().gap(px(theme::SPACE_2)).children(
-                        (1..=3).map(|i| div().w(px(4.)).h(px(4.)).rounded(px(1.)).bg(if i <= at { color } else { theme::white(0.18) })), // scale: 2 would make a 4-point square a dot
+                        (1..=3).map(|i| div().w(px(4.)).h(px(4.)).rounded(px(1.)).bg(if i <= at { color } else { theme::white(0.18) })), // scale: 2 would make a 4-point square a dot // wash: an unlit step pip
                     ))
                 })
                 .when(!r.step.is_empty(), |d| {
@@ -80,7 +80,7 @@ pub fn facts(ix: usize, r: &Run) -> Div {
                             p.mode.means(),
                             p.target
                         )))
-                        .child(icon(p.mode.icon(), theme::ICON_SM, if p.busy { theme::cyan() } else { theme::white(0.32) }))
+                        .child(icon(p.mode.icon(), theme::ICON_SM, if p.busy { theme::cyan() } else { theme::glyph_idle() }))
                         .when(p.busy, |d| {
                             d.child(
                                 div().min_w_0().font_weight(FontWeight::MEDIUM).text_color(theme::cyan()).clipped(p.role.clone()),
@@ -181,7 +181,7 @@ pub fn run_row(ix: usize, r: &Run, trouble: Option<String>, (doing, action): (St
                 .items_center()
                 .justify_center()
                 .rounded(px(theme::RADIUS_8))
-                .bg(theme::white(0.06))
+                .bg(theme::fill_control())
                 .child(agent_icon(&r.agent, r.kind, 16., theme::text()))
                 .child(
                     div()
@@ -643,7 +643,7 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
     let fresh = runs.is_empty() && needs.is_empty() && total == 0;
     let tile = |id: &'static str, page: Page, tile: Div, cx: &mut Context<Shell>| {
         crate::controls::probe(interactive(tile.id(id)), || id)
-            .hover(|s| s.border_color(theme::white(0.20)))
+            .hover(|s| s.border_color(theme::border_hover()))
             .on_click(cx.listener(move |this, _, _, cx| this.go(page, cx)))
     };
     let running_tile = tile(
@@ -667,7 +667,7 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
             "Shipped today",
             today.to_string(),
             format!("{total} in the last {}", count(shipped.len(), "day")),
-            charts::bars(shipped, theme::white(0.16), theme::success()).size_full(),
+            charts::bars(shipped, theme::white(0.16), theme::success()).size_full(), // wash: a chart's bars for past days
         ),
         cx,
     );
@@ -876,7 +876,7 @@ fn figure_line(
         .flex()
         .items_center()
         .gap(px(theme::SPACE_8))
-        .hover(|s| s.bg(theme::white(0.03)))
+        .hover(|s| s.bg(theme::wash_hover()))
         .border_t_1()
         .border_color(theme::rule())
         .on_click(cx.listener(move |this, _, _, cx| this.go(page, cx)))
@@ -924,7 +924,7 @@ fn limit_line(ix: usize, provider: &str, a: &Account, loaded: bool, cx: &mut Con
         .flex()
         .items_center()
         .gap(px(theme::SPACE_8))
-        .hover(|s| s.bg(theme::white(0.03)))
+        .hover(|s| s.bg(theme::wash_hover()))
         .when(ix > 0, |d| d.border_t_1().border_color(theme::rule()))
         .on_click(cx.listener(|this, _, _, cx| this.go(Page::Accounts, cx)))
         .tooltip(tip(hint))
