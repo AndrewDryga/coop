@@ -414,6 +414,9 @@ A search or labels that match no task show one empty state with the typed text a
 that clears the search and the labels. An empty Todo column has a **New task** button.
 A column's count is the number of cards it shows: a Todo task that waits until a later time keeps
 its card, with that time on it, and is counted there.
+A card says how long ago its task last changed ("now", "5m ago", "3h ago", "2d ago", and the day
+from 30 days on); on hover it shows that time in full and the day the task was filed. A task with no
+time from co:op shows the day it was filed. Every relative time in the app is written this way.
 
 **Start** in the Todo column's header has agents work a project's Todo tasks one after another.
 Under All projects it opens a menu of the projects with Todo tasks; one whose agents already work

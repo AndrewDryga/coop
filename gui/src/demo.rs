@@ -2922,6 +2922,17 @@ fn enrich(projects: &mut [Project]) {
                     t.more.tokens = Some((spent * 150_000.0) as u64);
                     t.more.changed = Some(ago(40 + (h % 200) as u64));
                 }
+                // Minutes, hours and days, so a card shows each way a time is written, and never
+                // before the day the task was filed.
+                TaskState::Todo => {
+                    let filed = day_of(t.date()).map_or(u64::MAX, |day| (local_day(SystemTime::now()) - day).max(0) as u64 * 86_400);
+                    t.more.changed = Some(ago(match h % 3 {
+                        0 => 60 * (2 + (h % 50) as u64),
+                        1 => 3600 * (1 + (h % 20) as u64),
+                        _ => 86_400 * (2 + (h % 20) as u64),
+                    }
+                    .min(filed)))
+                }
                 _ => t.more.changed = Some(ago(3600 * (1 + (h % 30) as u64))),
             }
             // The start of a title names the task waited for; the card names it in full, as a live card does.
@@ -2942,8 +2953,11 @@ fn enrich(projects: &mut [Project]) {
         }
         if let Some((_, ideas)) = IDEAS.iter().find(|(name, _)| *name == p.name) {
             for (i, title) in ideas.iter().enumerate() {
-                let mut idea = task(&day_ago(11 + i * 6), title, TaskState::Todo, 0, 0);
+                // The second idea of a project was saved past a month ago, so its card shows a day.
+                let days = if i == 1 { 45 } else { 11 + i * 6 };
+                let mut idea = task(&day_ago(days), title, TaskState::Todo, 0, 0);
                 idea.more.backlog = true;
+                idea.more.changed = Some(ago(days as u64 * 86_400 - 3 * 3600));
                 idea.more.labels = vec![LABELS[(i * 2 + p.name.len()) % LABELS.len()].to_string()];
                 idea.docs = Some(TaskDocs {
                     task: format!(

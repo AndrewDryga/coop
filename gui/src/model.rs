@@ -310,6 +310,15 @@ impl Task {
     pub fn date(&self) -> &str {
         task_target(&self.id).1.get(..10).filter(|s| s.as_bytes()[4] == b'-' && s.as_bytes()[7] == b'-' && s.is_ascii()).unwrap_or("")
     }
+
+    /// A card's time, as seen at `now`: how long ago the task last changed, or the day it was
+    /// filed when coop gave no time.
+    pub fn when_from(&self, now: SystemTime) -> String {
+        match self.more.changed {
+            Some(at) => fmt_ago_from(at, now),
+            None => fmt_day(self.date()),
+        }
+    }
 }
 
 #[derive(Clone, Default)]
@@ -3735,13 +3744,30 @@ fn durations_leave_out_a_zero_second_part() {
 fn relative_times_use_one_short_form() {
     let ago = |secs| fmt_ago(SystemTime::now() - Duration::from_secs(secs));
     assert_eq!(ago(0), "now");
-    assert_eq!(ago(40), "40s ago");
-    assert_eq!(ago(59), "59s ago");
+    // Under a minute is now: no seconds that change on every draw, and never "0m ago".
+    assert_eq!(ago(40), "now");
+    assert_eq!(ago(59), "now");
+    assert_eq!(ago(60), "1m ago");
     assert_eq!(ago(300), "5m ago");
+    assert_eq!(ago(3599), "59m ago");
+    assert_eq!(ago(3600), "1h ago");
     assert_eq!(ago(3 * 3600), "3h ago");
+    assert_eq!(ago(86_399), "23h ago");
     assert_eq!(ago(2 * 86_400), "2d ago");
+    assert_eq!(ago(30 * 86_400 - 1), "29d ago");
     // A time a little ahead of this clock reads as now, never as a negative age.
     assert_eq!(fmt_ago(SystemTime::now() + Duration::from_secs(90)), "now");
+}
+
+#[test]
+fn relative_times_past_thirty_days_are_a_day() {
+    // Noon on 2026-12-18 and on 2026-12-31 UTC, so no time zone moves the day.
+    let dec18 = UNIX_EPOCH + Duration::from_secs(1_797_595_200);
+    let dec31 = dec18 + Duration::from_secs(13 * 86_400);
+    let month_ago = dec18 - Duration::from_secs(30 * 86_400);
+    assert_eq!(fmt_ago_from(month_ago, dec18), "Nov 18");
+    // Another year is written out.
+    assert_eq!(fmt_ago_from(dec18 - Duration::from_secs(400 * 86_400), dec31), "Nov 13, 2025");
 }
 
 #[test]
@@ -3818,7 +3844,8 @@ pub fn fmt_big(n: u64) -> String {
     }
 }
 
-/// "now", "40s ago", "5m ago", "3h ago", "2d ago".
+/// "now", "5m ago", "3h ago", "2d ago", and from 30 days the day: "Nov 2", or "Nov 2, 2025" in
+/// another year, which says more than "412d ago". Every relative time in the app is this one.
 pub fn fmt_ago(at: SystemTime) -> String {
     fmt_ago_from(at, SystemTime::now())
 }
@@ -3826,18 +3853,21 @@ pub fn fmt_ago(at: SystemTime) -> String {
 /// `fmt_ago` as seen at `now`, so a test can age a stored time.
 pub fn fmt_ago_from(at: SystemTime, now: SystemTime) -> String {
     let secs = now.duration_since(at).map(|d| d.as_secs()).unwrap_or(0);
-    if secs < 5 {
-        "now".into()
-    } else if secs < 60 {
-        format!("{secs}s ago")
-    } else if secs < 3600 {
-        format!("{}m ago", (secs + 30) / 60)
-    } else if secs < 86400 {
-        format!("{}h ago", secs / 3600)
-    } else {
-        format!("{}d ago", secs / 86400)
+    match secs {
+        // Seconds would change on every draw and say nothing a person acts on.
+        ..60 => "now".into(),
+        ..3600 => format!("{}m ago", secs / 60),
+        ..86_400 => format!("{}h ago", secs / 3600),
+        ..AGO_DAYS => format!("{}d ago", secs / 86_400),
+        _ => {
+            let (y, m, d) = civil_from_days(local_day(at));
+            day_text(y, m, d, civil_from_days(local_day(now)).0)
+        }
     }
 }
+
+/// From this age on, a relative time is written as its day.
+const AGO_DAYS: u64 = 30 * 86_400;
 
 pub fn elapsed(at: SystemTime) -> u64 {
     SystemTime::now().duration_since(at).map(|d| d.as_secs()).unwrap_or(0)
@@ -3933,7 +3963,11 @@ pub fn day_label(day: i64) -> String {
 pub fn fmt_day(ymd: &str) -> String {
     let part = |a: usize, b: usize| ymd.get(a..b).and_then(|v| v.parse::<i64>().ok());
     let (Some(y), Some(m), Some(d)) = (part(0, 4), part(5, 7), part(8, 10)) else { return ymd.to_string() };
-    let (this_year, _, _) = civil_from_days(local_day(SystemTime::now()));
+    day_text(y, m, d, civil_from_days(local_day(SystemTime::now())).0)
+}
+
+/// "Dec 9", with the year when it is not `this_year`.
+fn day_text(y: i64, m: i64, d: i64, this_year: i64) -> String {
     let month = MONTHS[(m - 1).clamp(0, 11) as usize];
     if y == this_year { format!("{month} {d}") } else { format!("{month} {d}, {y}") }
 }
@@ -6601,6 +6635,18 @@ mod world_index_tests {
             subtasks: Vec::new(),
             more: TaskMore::default(),
         }
+    }
+
+    #[test]
+    fn a_cards_time_is_its_last_change_or_the_day_filed() {
+        let now = UNIX_EPOCH + Duration::from_secs(1_797_595_200);
+        let mut t = task("2026-12-17-ship-it".into(), String::new());
+        // No time from coop: the day in its id, as before.
+        assert_eq!(t.when_from(now), fmt_day("2026-12-17"));
+        t.more.changed = Some(now - Duration::from_secs(3 * 3600));
+        assert_eq!(t.when_from(now), "3h ago");
+        t.more.changed = Some(now - Duration::from_secs(20));
+        assert_eq!(t.when_from(now), "now");
     }
 
     fn commit(project: &str, task: &str, n: usize) -> Shipped {

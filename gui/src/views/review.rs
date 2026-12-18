@@ -4892,7 +4892,7 @@ fn commit_placeholder() -> Stateful<Div> {
 
 /// The time of a commit as every commit row writes it, with the exact time on hover.
 fn commit_time(id: impl Into<gpui::ElementId>, at: SystemTime) -> AnyElement {
-    num(commit_age(at)).id(id).flex_none().tooltip(tip(weekday_time(at))).into_any_element()
+    ago(id, at).flex_none().into_any_element()
 }
 
 /// The leading box of a row in the Review list, which holds the row's identity glyph.
@@ -5282,11 +5282,6 @@ fn shown_label(w: &World, scope: &Scope, label: String) -> Option<String> {
         Some(s) if label == s || label == repo_name(w, s) => None,
         _ => Some(label),
     }
-}
-
-/// How long ago, while that reads at a glance, else the day: "586d ago" says less than "Apr 1, 2025".
-fn commit_age(at: SystemTime) -> String {
-    if elapsed(at) < 30 * 86_400 { fmt_ago(at) } else { fmt_day(&iso_day(local_day(at))) }
 }
 
 /// The width of the list on the left, with its right border.

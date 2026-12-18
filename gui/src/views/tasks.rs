@@ -1468,7 +1468,7 @@ fn screens_feed(
                                     .when(!one || picked, |d| {
                                         d.child(div().text_color(theme::body()).child(p.name.clone())).child(dot_sep())
                                     })
-                                    .child(fmt_day(t.date())),
+                                    .child(task_when(SharedString::from(format!("screens-when-{i}")), t)),
                             )
                             .on_click(cx.listener(move |this, _, _, cx| this.open_task(&open.0, &open.1, cx))),
                     )
@@ -1752,6 +1752,20 @@ fn card_lines(lines: u32) -> String {
     }
 }
 
+/// A task's time on its card or row: how long ago it last changed, with that time and the day it
+/// was filed on hover. A task coop gave no time shows the day it was filed. The shell draws at
+/// least every few seconds, which keeps the text current.
+fn task_when(id: SharedString, t: &Task) -> gpui::Stateful<Div> {
+    let text = num(t.when_from(std::time::SystemTime::now())).id(id);
+    match t.more.changed {
+        Some(at) => {
+            let filed = (!t.date().is_empty()).then(|| format!("\nFiled {}", fmt_day(t.date()))).unwrap_or_default();
+            text.tooltip(tip(format!("Changed {}{filed}", weekday_time(at))))
+        }
+        None => text,
+    }
+}
+
 /// The meta lines under a card's title, laid out the same way in every column: the project on
 /// the left and the day on the right; under them, only when there is one, the cost on the left
 /// and the commit that closed the task on the right.
@@ -1783,7 +1797,7 @@ fn card_meta(
                     .tooltip(tip("This task has a conversation")),
             )
         })
-        .child(num(fmt_day(t.date())).flex_none());
+        .child(task_when(SharedString::from(format!("when-{key}")), t).flex_none());
     let second = (t.more.cost.is_some() || shipped.is_some()).then(|| {
         row()
             .when_some(t.more.cost, |d, cost| d.child(num(format!("${cost:.2}")).flex_none().text_color(theme::body())))
