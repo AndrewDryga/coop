@@ -2138,8 +2138,14 @@ impl Shell {
 
     /// Tab and Shift-Tab. While a menu, the automatic review's card or a covering side panel is
     /// open, focus moves through what is inside it, so the keyboard reaches every row and button
-    /// there. A menu or card with nothing to stop on closes and Tab moves on.
+    /// there. A menu or card with nothing to stop on closes and Tab moves on. A list scrolls to
+    /// show the control focus lands on.
     pub fn tab(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.move_focus(forward, window, cx);
+        crate::controls::reveal_focused(window, cx);
+    }
+
+    fn move_focus(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
         let step = |window: &mut Window, cx: &mut Context<Self>| if forward { window.focus_next(cx) } else { window.focus_prev(cx) };
         let trap = if self.run_menu.is_some() {
             Some(Trap::Menu)
@@ -17314,8 +17320,18 @@ pub trait Scrolled {
 impl Scrolled for Stateful<Div> {
     fn scrolled(self, at: &Scroll) -> Self {
         let (read, write, rest, wheel) = (at.handle.clone(), at.handle.clone(), at.rest.clone(), at.clone());
-        let drag = at.clone();
-        self.track_scroll(&at.handle).on_scroll(move |event, window, _| wheel.wheel(event, window.line_height())).child(scrollbar(
+        let (drag, reveal) = (at.clone(), at.clone());
+        self.track_scroll(&at.handle)
+            .on_scroll(move |event, window, _| wheel.wheel(event, window.line_height()))
+            .on_action(move |_: &crate::controls::Reveal, window, cx| {
+                if let Some(to) = crate::controls::revealing(&reveal.handle) {
+                    reveal.handle.set_offset(to);
+                    reveal.log_scrolled(-to.y);
+                    window.refresh();
+                }
+                cx.propagate();
+            })
+            .child(scrollbar(
             move || {
                 // By now the frame has pulled the area back inside its ends.
                 rest.set(read.offset());

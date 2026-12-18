@@ -5840,7 +5840,7 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
                 .map(|summary| actions::badge(shell, ("shipped-actions", i), summary, true, cx).into_any_element()),
         };
         list.push(
-            item(SharedString::from(format!("commit-{i}")), on)
+            crate::controls::probe(item(SharedString::from(format!("commit-{i}")), on), || format!("landing commit {i}"))
                 .on_click(cx.listener(move |this, _, _, cx| this.open_commit(&project, &sha, cx)))
                 .child(commit_line(format!("commit-{i}"), facts, Density::List, on))
                 .into_any_element(),

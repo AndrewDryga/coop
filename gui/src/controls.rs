@@ -84,9 +84,72 @@ pub fn remover(id: impl Into<ElementId>) -> Stateful<Div> {
 }
 
 pub fn interactive(base: Stateful<Div>) -> Stateful<Div> {
+    // Where the control was drawn last, for `Reveal`: GPUI keeps the control's focus handle to
+    // itself, so the control answers for itself when it is the one focused.
+    let note = std::rc::Rc::new(std::cell::Cell::new(None::<gpui::Bounds<gpui::Pixels>>));
+    let noted = note.clone();
     // A focus border would move the content and replace the selected tab's underline. Pressed is a
     // stronger wash, never an opacity: the amber and danger buttons set their own darker fill.
-    base.tab_index(0).cursor_pointer().focus_visible(|s| s.shadow(focus_ring())).active(|s| s.bg(theme::wash_pressed()))
+    base.tab_index(0)
+        .cursor_pointer()
+        .focus_visible(|s| s.shadow(focus_ring()))
+        .active(|s| s.bg(theme::wash_pressed()))
+        .on_action(move |_: &Reveal, _, cx| {
+            REVEALING.set(noted.get());
+            cx.propagate();
+        })
+        .child(gpui::canvas(move |bounds, _, _| note.set(Some(bounds)), |_, _, _, _| {}).absolute().inset_0())
+}
+
+gpui::actions!(coop_gui, [Reveal]);
+
+thread_local! {
+    /// Where the control the keyboard just moved to is drawn, while `Reveal` goes from it out
+    /// through the scrolling areas around it. Each area moves it by as far as it scrolled.
+    static REVEALING: std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>> = const { std::cell::Cell::new(None) };
+}
+
+/// After Tab or Shift-Tab moved the focus: each scrolling area around the focused control scrolls
+/// just far enough to show it whole, once. Nothing repeats it, so the wheel can move the area away
+/// again, and a click, which never calls it, never scrolls.
+pub fn reveal_focused(window: &mut gpui::Window, cx: &mut gpui::App) {
+    REVEALING.set(None);
+    window.dispatch_action(Box::new(Reveal), cx);
+}
+
+/// For a scrolling area that `Reveal` passes through: the offset that shows the focused control,
+/// or None when it shows already or no control is being revealed.
+pub fn revealing(handle: &gpui::ScrollHandle) -> Option<gpui::Point<gpui::Pixels>> {
+    let item = REVEALING.get()?;
+    let (from, max) = (handle.offset(), handle.max_offset());
+    let to = reveal_offset(item, handle.bounds(), from, max);
+    // The area around this one shows the control where this one moved it.
+    REVEALING.set(Some(gpui::Bounds { origin: item.origin + (to - from), size: item.size }));
+    (to != from).then_some(to)
+}
+
+/// The offset of an area showing `view` at `offset`, with `max` to go each way, that moves least
+/// to show `item` (drawn at `offset`) whole; its start when the item is larger than the view.
+pub fn reveal_offset(
+    item: gpui::Bounds<gpui::Pixels>,
+    view: gpui::Bounds<gpui::Pixels>,
+    offset: gpui::Point<gpui::Pixels>,
+    max: gpui::Point<gpui::Pixels>,
+) -> gpui::Point<gpui::Pixels> {
+    let axis = |start: f32, end: f32, view_start: f32, view_end: f32, at: f32, max: f32| {
+        let shift = if start < view_start || end - start > view_end - view_start {
+            view_start - start
+        } else if end > view_end {
+            view_end - end
+        } else {
+            0.
+        };
+        (at + shift).clamp(-max.max(0.), 0.)
+    };
+    gpui::point(
+        px(axis(item.left().into(), item.right().into(), view.left().into(), view.right().into(), offset.x.into(), max.x.into())),
+        px(axis(item.top().into(), item.bottom().into(), view.top().into(), view.bottom().into(), offset.y.into(), max.y.into())),
+    )
 }
 
 /// The keyboard focus mark of every control and field: a 2px cyan ring at the inside edge and
@@ -1183,6 +1246,75 @@ mod tests {
         draw(cx);
         draw(cx);
         assert_eq!(PLACES.with_borrow(|m| m.keys().cloned().collect::<Vec<_>>()), vec![SharedString::from("kept")]);
+    }
+
+    #[test]
+    fn a_revealed_row_moves_the_area_least_and_never_past_its_ends() {
+        let b = |x: f32, y: f32, w: f32, h: f32| gpui::Bounds { origin: point(px(x), px(y)), size: gpui::size(px(w), px(h)) };
+        let (view, max) = (b(0., 100., 200., 100.), point(px(0.), px(500.)));
+        let at = |item, offset: f32| reveal_offset(item, view, point(px(0.), px(offset)), max).y;
+        // Below the view: its bottom meets the view's bottom. Above: its top meets the top.
+        assert_eq!(at(b(0., 250., 200., 20.), 0.), px(-70.));
+        assert_eq!(at(b(0., 80., 200., 20.), -100.), px(-80.));
+        // Shown whole already: nothing moves, so a row the wheel left in view stays put.
+        assert_eq!(at(b(0., 120., 200., 20.), -40.), px(-40.));
+        // Taller than the view: its top shows. Never past either end.
+        assert_eq!(at(b(0., 300., 200., 150.), 0.), px(-200.));
+        assert_eq!(at(b(0., 900., 200., 20.), 0.), px(-500.));
+        assert_eq!(at(b(0., 20., 200., 20.), -50.), px(0.));
+    }
+
+    #[test]
+    #[cfg(debug_assertions)]
+    fn tab_scrolls_a_row_into_view_once_and_a_click_never_does() {
+        use crate::ui::Scrolled as _;
+        struct List(crate::ui::Scroll);
+        impl Render for List {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div().size_full().child(
+                    div()
+                        .id("list")
+                        .h(px(100.))
+                        .overflow_y_scroll()
+                        .flex()
+                        .flex_col()
+                        .children((0..20usize).map(|i| action(("row", i)).flex_none().h(px(20.)).debug_selector(move || format!("row {i}"))))
+                        .scrolled(&self.0),
+                )
+            }
+        }
+        let mut app = gpui::TestAppContext::single();
+        let scroll = crate::ui::Scroll::default();
+        let (_view, cx) = app.add_window_view(|_, _| List(scroll.clone()));
+        let draw = |cx: &mut gpui::VisualTestContext| cx.update(|window, cx| window.draw(cx).clear(cx));
+        draw(cx);
+        // A click on a row cut by the view's bottom focuses it and leaves the list where it is.
+        let cut = cx.debug_bounds("row 5").unwrap();
+        assert!(cut.bottom() > scroll.handle.bounds().bottom(), "row 5 is cut by the view");
+        cx.simulate_click(cut.center(), Default::default());
+        draw(cx);
+        assert_eq!(scroll.handle.offset().y, px(0.), "a click does not scroll");
+        // Shift-Tab from no focus lands on the last row, far below: the list shows it whole.
+        cx.update(|window, cx| {
+            window.blur(cx);
+            window.focus_prev(cx);
+            reveal_focused(window, cx);
+        });
+        cx.run_until_parked();
+        draw(cx);
+        let view = scroll.handle.bounds();
+        let last = cx.debug_bounds("row 19").unwrap();
+        assert!(last.top() >= view.top() && last.bottom() <= view.bottom(), "{last:?} in {view:?}");
+        // The wheel moves away again: the focused row does not pull the list back on later frames.
+        scroll.handle.set_offset(point(px(0.), px(0.)));
+        draw(cx);
+        draw(cx);
+        assert_eq!(scroll.handle.offset().y, px(0.), "focus alone never scrolls again");
+        // The next Tab that lands on it shows it again.
+        cx.update(|window, cx| reveal_focused(window, cx));
+        cx.run_until_parked();
+        draw(cx);
+        assert_eq!(scroll.handle.offset().y, px(-300.), "the focused last row is revealed again on the next Tab");
     }
 
     #[test]

@@ -78,7 +78,7 @@ and skips the real project, account, network and container readers.
 | cmd-shift-u | Go to the next unviewed file, then the next outstanding inline comment |
 | cmd-\\ | Hide or show the Review list |
 | Up and Down, Return | In a diff: move between lines, comment on the line |
-| Tab and Shift-Tab | Move focus forward and backward. A button that cannot be pressed takes focus too and shows why under it, or above it at the window's bottom edge |
+| Tab and Shift-Tab | Move focus forward and backward. A button that cannot be pressed takes focus too and shows why under it, or above it at the window's bottom edge. A list scrolls once to show the row focus lands on; a click does not scroll it |
 | Return or Space | Activate a focused button |
 | Up and Down | In an open menu, move to the row above or below. Otherwise choose the row above or below in the Review list, the Tasks board or Needs you, or in the sidebar after a click in it; a click in the page or a side panel gives them back. The chosen row scrolls into view. A Review row or a task opens as it is chosen |
 | Return | On Needs you, with no button or field focused: open the need chosen with Up and Down |

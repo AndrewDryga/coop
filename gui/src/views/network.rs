@@ -975,7 +975,7 @@ fn runs(shell: &mut Shell, w: &World, cx: &mut Context<Shell>) -> Div {
         let r = &w.net.runs.rows[list[i]];
         let on = shell.record.as_ref().is_some_and(|open| open.1 == r.id);
         let (project, id) = (r.project.clone(), r.id.clone());
-        action(("net-run", i))
+        crate::controls::probe(action(("net-run", i)), || format!("net run {i}"))
             .h(px(ROW))
             .flex_none()
             .px(px(theme::SPACE_16))

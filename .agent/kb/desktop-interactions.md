@@ -69,6 +69,12 @@ uses `dispatch_keystroke` to enter characters, then checks the resulting text.
 `tab_index(0)` that `interactive` set: a plain `cx.focus_handle()` drops the button from Tab's
 order. A kept handle on a button (`confirm_opener`) is made with `.tab_stop(true)`.
 
+GPUI does not scroll a focused element into view, and the focus handle `tab_index` makes is
+private to the Div. `Shell::tab` dispatches `controls::Reveal` once to the focused element:
+`interactive` answers with the bounds its own canvas noted, and each `scrolled` area on the way
+out moves just enough to show them. A bubbling action stops at its first listener unless the
+listener calls `cx.propagate()`. Areas outside `scrolled` (`uniform_list`, `list`) do not take part.
+
 GPUI places a tooltip one point from the pointer and can flip it vertically.
 `pointer_gap` reserves space on both sides of the card so a tooltip leaves
 the action beneath it visible. The inset focus ring in `interactive` preserves
@@ -1020,6 +1026,7 @@ Use the new document for the heading even if the previous status still mentions
 missing service rules.
 
 ## Changelog
+- 2026-12-18 — Tab scrolls the focused row into view through `Reveal`, once per move.
 - 2026-12-18 — A tracked focus handle replaces the element's tab stop; `confirm_opener` handles are tab stops.
 - 2026-12-18 — `menu_card` also moves up past the bottom edge; owners set the gap with `MenuGap`.
 - 2026-12-18 — Self-test presses by measured place (`placed`/`take_place`); timeline commit-mark hovers hold the simulation.

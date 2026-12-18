@@ -2288,6 +2288,57 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     key(cx, "tab");
     let back = window.update(cx, |s, window, _| s.confirm_opener[0].is_focused(window)).unwrap_or(false);
     check("Tab reaches the fork's Merge button, from the stop before it too", reached && left && back);
+    // Shift-Tab onto a row below a list's fold scrolls the list once to show the row whole, and
+    // the wheel then moves the list away again. On Review the stop before Start preview is the
+    // list pane's last row; on Network, Shift-Tab from no focus reaches the last of Past runs,
+    // below the page's fold. (A click never scrolls: `controls` tests that.)
+    {
+        let inside = |row: Option<gpui::Bounds<gpui::Pixels>>, view: gpui::Bounds<gpui::Pixels>| {
+            row.is_some_and(|r| r.top() >= view.top() && r.bottom() <= view.bottom())
+        };
+        let last = |prefix: &str| {
+            crate::controls::take_places(prefix).into_iter().max_by_key(|(i, _)| i.parse::<usize>().unwrap_or(0)).map(|(_, b)| b)
+        };
+        let landing = window.update(cx, |s, _, _| s.scroll("landing").handle).unwrap_or_default();
+        key(cx, "shift-tab");
+        key(cx, "shift-tab");
+        send(cx, Vec::new());
+        let revealed = landing.offset().y;
+        let shown = revealed < px(0.) && inside(last("landing commit "), landing.bounds());
+        let wheel = PlatformInput::Scroll(gpui::ScrollEvent {
+            position: landing.bounds().center(),
+            delta: gpui::ScrollDelta::Pixels(point(px(0.), px(200.))),
+            modifiers: Modifiers::default(),
+            touch_phase: gpui::TouchPhase::Moved,
+            source: Default::default(),
+        });
+        send(cx, vec![wheel]);
+        send(cx, Vec::new());
+        send(cx, Vec::new());
+        let away = landing.offset().y > revealed;
+        check("Shift-Tab onto Review's last list row scrolls it into view, and the wheel moves away again", shown && away);
+        landing.set_offset(point(px(0.), px(0.)));
+        let was = window.update(cx, |shell, _, cx| (std::mem::take(&mut shell.scope), shell.go(Page::Network, cx)).0).unwrap_or_default();
+        send(cx, Vec::new());
+        send(cx, Vec::new());
+        let page = window.update(cx, |s, _, _| s.scroll("network").handle).unwrap_or_default();
+        let _ = cx.update_window(any, |_, window, cx| window.blur(cx));
+        for _ in 0..3 {
+            key(cx, "shift-tab");
+        }
+        send(cx, Vec::new());
+        check(
+            "Shift-Tab onto Network's last past run scrolls the page to show it",
+            page.offset().y < px(0.) && inside(last("net run "), page.bounds()),
+        );
+        page.set_offset(point(px(0.), px(0.)));
+        let _ = window.update(cx, |shell, _, cx| {
+            shell.scope = was;
+            shell.go(Page::Review, cx);
+        });
+        send(cx, Vec::new());
+        check("Tab goes back to the fork's Merge button", tab_onto(cx, "tab", 0));
+    }
     press_drawn(cx, "fork primary").await;
     check("Merge asks before it merges", window.update(cx, |shell, _, _| shell.confirm_merge && !shell.op_running()).unwrap_or(false));
     send(cx, Vec::new());
