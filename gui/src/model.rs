@@ -2163,16 +2163,10 @@ fn header_path(rest: &str) -> String {
 /// characters, the tag characters and the rest of plane 14's first block), so it can be checked
 /// against that file, plus three that the property leaves out: U+2028 and U+2029 (line and
 /// paragraph separators) and U+FFF9 to U+FFFB (interlinear annotation anchors, which also draw as
-/// nothing). The one list every drawn name, answer and diff line is checked against.
-///
-/// `before` is the character drawn as it is just before `c` in a diff line, and `None` at the
-/// start of a line, after a character that was marked, and always for a file name or an answer.
-/// In a diff line U+200D (zero width joiner) and U+FE0F (emoji presentation) after a character
-/// that is not ASCII are legitimate and draw as they are, so an emoji sequence or a word of a
-/// script that joins its letters stays whole; between ASCII letters, or twice in a row, they
-/// count. A name or an answer counts every listed character.
-pub fn hidden_char(c: char, before: Option<char>) -> bool {
-    let listed = matches!(
+/// nothing). The one list every drawn name, answer and diff line is checked against; a name or an
+/// answer counts every listed character, and a diff line spares only emoji (`marked_in_line`).
+pub fn hidden_char(c: char) -> bool {
+    matches!(
         c,
         '\u{ad}'
             | '\u{34f}'
@@ -2193,16 +2187,55 @@ pub fn hidden_char(c: char, before: Option<char>) -> bool {
             | '\u{1bca0}'..='\u{1bca3}'
             | '\u{1d173}'..='\u{1d17a}'
             | '\u{e0000}'..='\u{e0fff}'
-    );
-    listed && !(matches!(c, '\u{200d}' | '\u{fe0f}') && before.is_some_and(|b| !b.is_ascii() && b != c))
+    )
 }
 
-/// Whether a diff line draws `c`, at byte `at` of `line`, as a mark: a `hidden_char`, or a control
-/// character, which draws as nothing too (ESC, backspace, form feed, DEL, the C1 controls, a CR
-/// inside the line), so "admin" and "admin\u{1}" would read the same. A tab is never marked, and
-/// neither is a CR that ends the line: that is a Windows line ending.
+/// A character an emoji sequence is built from: symbols and pictographs, including the skin tone
+/// modifiers and the regional indicators of a flag.
+fn pictograph(c: char) -> bool {
+    matches!(
+        c as u32,
+        0xa9 | 0xae
+            | 0x203c
+            | 0x2049
+            | 0x2122
+            | 0x2139
+            | 0x2190..=0x21ff
+            | 0x2300..=0x23ff
+            | 0x2460..=0x24ff
+            | 0x25a0..=0x25ff
+            | 0x2600..=0x27bf
+            | 0x2900..=0x297f
+            | 0x2b00..=0x2bff
+            | 0x3030
+            | 0x303d
+            | 0x3297
+            | 0x3299
+            | 0x1f000..=0x1faff
+    )
+}
+
+/// Whether a diff line draws `c`, at byte `at` of `line`, as a mark. `before` is the character
+/// drawn as it is just before it: `None` at the start of the line or after a marked character.
+///
+/// Marked: every `hidden_char`, and every control character, which draws as nothing too (ESC,
+/// backspace, form feed, DEL, the C1 controls, a CR inside the line), so "admin" and "admin\u{1}"
+/// would read the same. A tab is never marked, and neither is a CR that ends the line: that is a
+/// Windows line ending.
+///
+/// Emoji alone keep their joiner and selector: U+FE0F right after a pictograph drawn as it is, or
+/// after an ASCII digit, `#` or `*` that U+20E3 follows (a keycap); U+200D between a pictograph (or
+/// a U+FE0F left as it is) and a pictograph. After a letter of any script, punctuation or a
+/// combining mark, either one is invisible and makes two different words read the same, so it is
+/// marked. The known cost: a joiner a script uses inside a word, such as after a virama in
+/// Devanagari or between Arabic letters, shows as a token, as U+200C always does.
 fn marked_in_line(line: &str, at: usize, c: char, before: Option<char>) -> bool {
-    hidden_char(c, before) || (c.is_control() && c != '\t' && !(c == '\r' && at + 1 == line.len()))
+    let next = || line[at + c.len_utf8()..].chars().next();
+    match c {
+        '\u{fe0f}' => !before.is_some_and(|b| pictograph(b) || (matches!(b, '0'..='9' | '#' | '*') && next() == Some('\u{20e3}'))),
+        '\u{200d}' => !(before.is_some_and(|b| pictograph(b) || b == '\u{fe0f}') && next().is_some_and(pictograph)),
+        _ => hidden_char(c) || (c.is_control() && c != '\t' && !(c == '\r' && at + 1 == line.len())),
+    }
 }
 
 /// Whether a diff line holds a character `marked_in_line` marks. One pass, no allocation.
@@ -2254,7 +2287,7 @@ pub fn path_line(path: &str) -> String {
         .map(|c| match c {
             '\u{0}'..='\u{1f}' => char::from_u32(0x2400 + c as u32).unwrap_or('\u{fffd}'),
             '\u{7f}' => '\u{2421}',
-            c if hidden_char(c, None) || c.is_control() => '\u{fffd}',
+            c if hidden_char(c) || c.is_control() => '\u{fffd}',
             c => c,
         })
         .collect()
@@ -2884,7 +2917,7 @@ const ANSWER_CHARS: usize = 400;
 /// One line of the agent's answer as plain text: no escape codes, control characters, or the
 /// invisible marks that reorder or hide text.
 fn answer_line(raw: &str) -> String {
-    plain_line(raw).chars().filter(|&c| !hidden_char(c, None)).collect()
+    plain_line(raw).chars().filter(|&c| !hidden_char(c)).collect()
 }
 
 /// Reads the agent's answer to `users_question` from its messages since it was asked, oldest
@@ -5793,7 +5826,7 @@ mod op_tests {
             '\u{e0fff}',
         ];
         for c in listed {
-            assert!(hidden_char(c, None) && hidden_char(c, Some('a')), "{:04X}", c as u32);
+            assert!(hidden_char(c), "{:04X}", c as u32);
             let (shown, marks) = marked_line(&format!("a{c}b")).unwrap();
             assert_eq!(shown, format!("a<U+{:04X}>b", c as u32));
             assert_eq!(&shown[marks[0].clone()], format!("<U+{:04X}>", c as u32));
@@ -5803,7 +5836,7 @@ mod op_tests {
             assert_eq!(answer_line(&format!("ok{c}")), "ok");
         }
         for c in ['a', ' ', '\t', 'é', '每', '\u{1f680}', '\u{2010}', '\u{fe10}', '\u{2070}', '\u{fffc}', '\u{1bc9f}', '\u{e1000}', '\u{ac}', '\u{ae}'] {
-            assert!(!hidden_char(c, None), "{:04X}", c as u32);
+            assert!(!hidden_char(c), "{:04X}", c as u32);
         }
         // A line with none is not copied and not marked.
         let plain = "let s = \"café 每分钟\";\tdone \u{1f680}";
@@ -5825,9 +5858,39 @@ mod op_tests {
         // An emoji sequence stays whole in a diff line: its joiners and presentation selector follow emoji.
         let family = "// \u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467} \u{2764}\u{fe0f} \u{2764}\u{fe0f}\u{200d}\u{1f525}";
         assert!(marked_line(family).is_none() && !has_hidden(family));
+        for emoji in [
+            "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}",
+            "\u{2764}\u{fe0f}",
+            "\u{2764}\u{fe0f}\u{200d}\u{1f525}",
+            "\u{26a0}\u{fe0f}",
+            "\u{2139}\u{fe0f}",
+            "1\u{fe0f}\u{20e3}",
+            "\u{1f44d}\u{1f3fd}",
+            "\u{1f9d1}\u{1f3fd}\u{200d}\u{1f4bb}",
+            "\u{1f642}\u{200d}\u{2194}\u{fe0f}",
+        ] {
+            assert!(marked_line(emoji).is_none() && !has_hidden(emoji), "{emoji:?}");
+            assert!(matches!(shown_line(emoji), std::borrow::Cow::Borrowed(_)));
+        }
+        // Anywhere else a joiner or a selector makes two words read the same: after a letter of any
+        // script, punctuation, a combining mark, with no pictograph after, at the end of a line, or a
+        // digit with no keycap. A script's own joiner, as in Devanagari, is the known cost.
+        for (line, shown) in [
+            ("é\u{200d}b", "é<U+200D>b"),
+            ("é\u{fe0f}", "é<U+FE0F>"),
+            ("\u{201d}\u{200d}", "\u{201d}<U+200D>"),
+            ("a\u{301}\u{200d}", "a\u{301}<U+200D>"),
+            ("\u{1f468}\u{200d}x", "\u{1f468}<U+200D>x"),
+            ("\u{1f468}\u{200d}", "\u{1f468}<U+200D>"),
+            ("1\u{fe0f}x", "1<U+FE0F>x"),
+            ("\u{915}\u{94d}\u{200d}\u{937}", "\u{915}\u{94d}<U+200D>\u{937}"),
+        ] {
+            assert_eq!(marked_line(line).map(|m| m.0).as_deref(), Some(shown), "{line:?}");
+            assert!(has_hidden(line), "{line:?}");
+        }
         // Between ASCII letters, twice in a row, or at the start, a joiner counts.
         assert_eq!(marked_line("a\u{200d}b").unwrap().0, "a<U+200D>b");
-        assert_eq!(marked_line("\u{1f468}\u{200d}\u{200d}").unwrap().0, "\u{1f468}\u{200d}<U+200D>");
+        assert_eq!(marked_line("\u{1f468}\u{200d}\u{200d}").unwrap().0, "\u{1f468}<U+200D><U+200D>");
         assert_eq!(marked_line("\u{200d}x").unwrap().0, "<U+200D>x");
         // A joiner after a marked character counts too.
         assert_eq!(marked_line("\u{202e}\u{200d}").unwrap().0, "<U+202E><U+200D>");
@@ -5836,7 +5899,7 @@ mod op_tests {
         let (shown, marks) = marked_line(trojan).unwrap();
         assert_eq!(shown, "role == \"admin<U+202E> <U+2066>// owner only<U+2069><U+2066>\" && role<U+200B> != \"\"");
         assert_eq!(marks.len(), 5);
-        assert!(!shown.chars().any(|c| hidden_char(c, None)));
+        assert!(!shown.chars().any(hidden_char));
         assert_eq!(shown_line(trojan), shown);
     }
 
