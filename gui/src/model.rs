@@ -713,6 +713,20 @@ impl Op {
         self.project == project || self.projects.iter().any(|p| p == project)
     }
 
+    /// Where a running push of one or more branches is: the project it works on now, and whether
+    /// that one is still being signed. Each branch's part starts with the line "<project> · <branch>".
+    pub fn push_at(&self) -> Option<(String, bool)> {
+        let state = self.state.lock().ok().filter(|s| s.exit.is_none())?;
+        if self.kind != OpKind::Push {
+            return None;
+        }
+        let (from, project) = state.lines.iter().enumerate().rev().find_map(|(i, line)| {
+            self.projects.iter().find(|p| line.strip_prefix(p.as_str()).is_some_and(|rest| rest.starts_with(" · "))).map(|p| (i, p.clone()))
+        })?;
+        let step = |word: &str| state.lines[from..].iter().any(|l| l.trim_start().starts_with(word));
+        Some((project, step("Signing") && !step("Pushing")))
+    }
+
     pub fn say(&self, line: impl Into<String>) {
         if let Ok(mut state) = self.state.lock() {
             state.say(line.into(), now());
@@ -4904,6 +4918,33 @@ fn worktrees_share_shipping_totals_but_abbreviations_are_project_local() {
 #[cfg(test)]
 mod op_tests {
     use super::*;
+
+    #[test]
+    fn a_running_push_names_the_branch_it_works_on_and_its_step() {
+        let op = Op {
+            kind: OpKind::Push,
+            project: "atlas-api".into(),
+            target: String::new(),
+            projects: vec!["atlas-api".into(), "ledger".into()],
+            started: SystemTime::UNIX_EPOCH,
+            basis: String::new(),
+            size: (0, 0),
+            state: Mutex::new(OpState::default()),
+        };
+        assert_eq!(op.push_at(), None, "nothing said yet");
+        op.say("atlas-api · main");
+        op.say("  Signing commits…");
+        assert_eq!(op.push_at(), Some(("atlas-api".into(), true)));
+        op.say("  Pushing 2 commits to origin/main");
+        assert_eq!(op.push_at(), Some(("atlas-api".into(), false)));
+        // A project name inside a later line does not move the push on; its own heading does.
+        op.say("  ledger · main is next");
+        assert_eq!(op.push_at(), Some(("atlas-api".into(), false)));
+        op.say("ledger · main");
+        assert_eq!(op.push_at(), Some(("ledger".into(), false)));
+        op.end(1);
+        assert_eq!(op.push_at(), None, "an ended push works on nothing");
+    }
 
     #[test]
     fn a_hunk_header_reads_as_the_lines_it_covers() {

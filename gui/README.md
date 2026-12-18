@@ -508,7 +508,11 @@ The Review page follows work from a fork to the remote:
    Signing includes unpushed merges and keeps their parents in order. Commits that
    descend from an unsigned commit also get new IDs and signatures. The button beside the
    "Not pushed" heading signs as needed and pushes each listed branch in turn.
-   It stops at the first failure.
+   It stops at the first failure. A branch reads **N to push** (or **N unsigned**)
+   in the list and its header alike. While a push runs, the branch it works on reads
+   **Signing…** or **Pushing…** with a cyan pulse and the others it will reach read
+   **Waiting to push**; the push buttons take the same word. Every fork state has one
+   word and one color from one table: **Running** and **Merging** pulse cyan like a push.
 5. **Shipped.** Select a project to see the destination branch in the heading, such as
    **Shipped to main**, when the commits share a known upstream. Overview counts distinct
    commits carrying a `Coop-Task` trailer for today and the preceding 13 local dates.

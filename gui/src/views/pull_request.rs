@@ -747,7 +747,7 @@ impl PrState {
     pub(super) fn badge(self, number: Option<u64>) -> Div {
         let (label, _, color) = self.look();
         match number {
-            Some(n) => status(format!("PR #{n} {}", label.to_lowercase()), color),
+            Some(n) => status(format!("PR #{n} · {label}"), color),
             None => status(label, color).font_weight(FontWeight::MEDIUM).text_color(theme::body()),
         }
     }
@@ -939,7 +939,7 @@ pub fn render(shell: &Shell, w: &World, form: &Form, source: &Source, held: Opti
                 } else if form.existing.is_some() {
                     "Updating…"
                 } else {
-                    "Publishing"
+                    "Publishing…"
                 },
             )
         } else if let Some(pr) = shell.watched_pr(source).filter(|_| source.tracked.is_some()) {
@@ -1008,7 +1008,7 @@ fn commit_rows<'a>(rows: impl Iterator<Item = (&'a str, &'a str, bool)>) -> Div 
             .when(i > 0, |row| row.border_t_1().border_color(theme::rule()))
             .child(short_id(id, 8).text_color(theme::muted()))
             .child(div().min_w_0().flex_1().clipped(subject.to_string()))
-            .when(outgoing, |row| row.child(status("To push", theme::cyan())))
+            .when(outgoing, |row| row.child(status("To push", theme::warning())))
     }))
 }
 

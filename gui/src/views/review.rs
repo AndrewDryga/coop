@@ -160,34 +160,85 @@ pub fn advance(shell: &mut Shell, cx: &mut Context<Shell>) {
     }
 }
 
-fn standing_color(standing: &str) -> Hsla {
-    match standing {
-        "Ready to merge" => theme::success(),
-        "To review" | "Changes requested" => theme::amber(),
-        "Failed" | "Checks failed" => theme::danger(),
-        "Changed after review" | "Merge conflict" | "Cleanup needed" | "Waiting for services" => theme::warning(),
-        "Running" => theme::cyan(),
-        _ => theme::muted(),
+/// Every fork standing the Review page shows (`Fork::standing`, `standing_of`): its tone, whether it
+/// is work in progress, which pulses, and where a fork with it sorts in the list: what waits for the
+/// person's decision first, then what is still at work, then the rest. `None` for a standing this
+/// table does not know yet.
+fn standing_look(standing: &str) -> Option<(Hsla, bool, u8)> {
+    let working = theme::cyan();
+    Some(match standing {
+        "Ready to merge" => (theme::success(), false, 0),
+        "Changes requested" | "To review" => (theme::amber(), false, 1),
+        "Checks failed" => (theme::danger(), false, 2),
+        "Merge conflict" => (theme::warning(), false, 3),
+        "Changed after review" => (theme::warning(), false, 4),
+        "Failed" => (theme::danger(), false, 5),
+        "Cleanup needed" => (theme::warning(), false, 6),
+        "Running" => (working, true, 7),
+        "Waiting for services" => (theme::warning(), false, 7),
+        "Waiting" => (theme::muted(), false, 7),
+        "Merging" => (working, true, 8),
+        "Reserved for a session" | "In use elsewhere" | "Partly removed" | "Older fork format" | "Status unknown" | "No changes" => {
+            (theme::muted(), false, 8)
+        }
+        _ => return None,
+    })
+}
+
+fn standing_rank(standing: &str) -> Option<u8> {
+    standing_look(standing).map(|look| look.2)
+}
+
+/// A status word as this page draws it: a dot and the word in its tone, or for work in progress a
+/// pulse in the working color. `phase` keeps neighbouring pulses out of step.
+pub(super) fn busy_or(word: impl Into<SharedString>, tone: Hsla, busy: bool, phase: f32) -> Div {
+    if !busy {
+        return status(word, tone);
+    }
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(6.))
+        .child(charts::pulse(tone, phase).size(px(12.)))
+        .child(div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(tone).child(word.into()))
+}
+
+/// A fork's standing as this page draws it, from the one table.
+fn standing_status(standing: &'static str, phase: f32) -> Div {
+    let (tone, busy, _) = standing_look(standing).unwrap_or((theme::muted(), false, 0));
+    busy_or(standing, tone, busy, phase)
+}
+
+/// What a branch that waits to be pushed reads, in the list and in its header alike: the push at
+/// work on it or waiting for it, why its last push stopped, the commits to sign, or the commits
+/// to push.
+fn branch_word(shell: &Shell, project: &str, b: &Branch) -> Div {
+    if let Some(at) = shell.op.as_ref().filter(|op| shell.running_on(OpKind::Push, project) && op.covers(project)).map(|op| op.push_at()) {
+        return match at {
+            Some((now, signing)) if now == project => busy_or(if signing { "Signing…" } else { "Pushing…" }, theme::cyan(), true, 0.),
+            _ => status("Waiting to push", theme::muted()),
+        };
+    }
+    if let Some(reason) = push_error(shell, project, b) {
+        return status(reason, theme::danger());
+    }
+    match b.unsigned() {
+        0 => status(to_push(b.ahead.len()), theme::warning()),
+        n => status(format!("{n} unsigned"), theme::warning()),
     }
 }
 
-/// Where a fork sorts in the Review list, by the standing its row shows (`standing_of`): what
-/// waits for the person's decision first, then what is still at work, then the rest. `None` for
-/// a standing this table does not know yet.
-fn standing_rank(standing: &str) -> Option<u8> {
-    Some(match standing {
-        "Ready to merge" => 0,
-        "Changes requested" | "To review" => 1,
-        "Checks failed" => 2,
-        "Merge conflict" => 3,
-        "Changed after review" => 4,
-        "Failed" => 5,
-        "Cleanup needed" => 6,
-        "Running" | "Waiting" | "Waiting for services" => 7,
-        "Merging" | "Reserved for a session" | "In use elsewhere" | "Partly removed" | "Older fork format" | "Status unknown"
-        | "No changes" => 8,
-        _ => return None,
-    })
+fn to_push(n: usize) -> String {
+    format!("{n} to push")
+}
+
+/// The busy label of a push button, from the one push that runs: what it does at this moment.
+fn push_busy(shell: &Shell) -> &'static str {
+    match shell.op.as_ref().and_then(|op| op.push_at()) {
+        Some((_, true)) => "Signing…",
+        _ => "Pushing…",
+    }
 }
 
 pub(super) fn file_heading(id: impl Into<gpui::ElementId>, folded: bool) -> Stateful<Div> {
@@ -2385,7 +2436,7 @@ fn checks_tab(
             StepState::Running => "Running",
             StepState::Passed => "Passed",
             StepState::Failed => "Failed",
-            StepState::Attention => "Look",
+            StepState::Attention => "Needs a look",
         };
         well()
             .mt(px(12.))
@@ -2697,10 +2748,7 @@ fn fork_output(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
                     )
                     .child(div().flex_1())
                     .when(f.detached, |d| {
-                        d.child(div().flex().items_center().gap(px(7.)).child(charts::pulse(theme::success(), 0.0).size(px(12.))).child(
-                            div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::success()).child(f.standing()),
-                        ),
-                    )
+                        d.child(standing_status(f.standing(), 0.))
                 }),
         )
         .child(if !loaded {
@@ -3642,7 +3690,7 @@ fn worktree_push(b: &Branch) -> (String, Hsla) {
     } else if b.ahead.is_empty() {
         ("Pushed".into(), theme::success())
     } else {
-        (format!("{} to push", b.ahead.len()), theme::warning())
+        (to_push(b.ahead.len()), theme::warning())
     }
 }
 
@@ -4017,9 +4065,9 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
     };
     let actions = div().flex().flex_none().items_center().gap(px(8.)).children(checkout_action(shell, &project.name, None, cx)).child({
         let face = if shell.running_on(OpKind::Sign, &project.name) {
-            busy_button("branch-sign", "Signing")
+            busy_button("branch-sign", "Signing…")
         } else if shell.running_on(OpKind::Push, &project.name) {
-            busy_button("branch-push", if unsigned > 0 { "Signing and pushing" } else { "Pushing" })
+            busy_button("branch-push", push_busy(shell))
         } else if cleanup.is_some() {
             delete_locally(remove_hold, cx)
         } else if let Some(pr) = linked {
@@ -4030,7 +4078,7 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
                     this.refresh_linked_pr(std::time::Duration::ZERO, cx);
                 }))
             } else if watch.checking() {
-                busy_button("checking-pr", "Checking for PR")
+                busy_button("checking-pr", "Checking for PR…")
             } else {
                 pull_request::publish_button(source, "Create pull request…", cx)
             }
@@ -4130,14 +4178,8 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
         let title = worktree_title(shell, project, &repo_name(w, &project.name), b, pr, cx);
         review_heading(icon("branch", 18., theme::text()), title, beside)
     } else {
-        let indicator = inline.or_else(|| {
-            if unsigned > 0 {
-                Some(status(format!("{unsigned} unsigned"), theme::warning()))
-            } else {
-                let ready = if b.signs() { "Signed, ready to push" } else { "Ready to push" };
-                (!b.ahead.is_empty()).then(|| status(ready, theme::success()))
-            }
-        });
+        // The same word as the branch's row in the list; a push failure comes with its log.
+        let indicator = inline.or_else(|| (!b.ahead.is_empty()).then(|| branch_word(shell, &project.name, b)));
         review_heading(
             icon("up", 18., theme::text()),
             div()
@@ -4863,20 +4905,7 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
                                 .flex()
                                 .items_center()
                                 .gap(px(8.))
-                                .child(if standing == "Running" {
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap(px(6.))
-                                        .child(charts::pulse(theme::success(), i as f32 * 0.3).size(px(12.)))
-                                        .child(
-                                            div()
-                                                .text_size(px(12.))
-                                                .font_weight(FontWeight::SEMIBOLD)
-                                                .text_color(theme::body())
-                                                .child(standing),
-                                        )
-                                } else if let Some(pr) = published.filter(|_| standing == "Ready to merge") {
+                                .child(if let Some(pr) = published.filter(|_| standing == "Ready to merge") {
                                     match pr.state {
                                         PrState::Open if pr.diverged => status("Branches differ", theme::amber()),
                                         PrState::Open if pr.count > 0 => status("PR updated", theme::amber()),
@@ -4887,7 +4916,7 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
                                 {
                                     status(format!("PR #{}", link.number()), theme::muted())
                                 } else {
-                                    status(standing, standing_color(standing))
+                                    standing_status(standing, i as f32 * 0.3)
                                 })
                                 .when_some(published.and_then(|pr| shell.actions.pr(pr, &p.name, &p.path)), |d, summary| {
                                     d.child(actions::badge(shell, ("fork-actions", i), summary, true, cx))
@@ -4959,10 +4988,8 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
             section("Not pushed", shown_of(shown, unpushed_all.iter().map(|(_, b)| b.ahead.len()).sum()))
                 .child(div().flex_1())
                 .when(!pushable.is_empty(), |d| {
-                    let signing: usize =
-                        unpushed_all.iter().filter(|(p, _)| shell.running_on(OpKind::Push, &p.name)).map(|(_, b)| b.unsigned()).sum();
                     d.child(if pushable.iter().any(|p| shell.running_on(OpKind::Push, p)) {
-                        ButtonSize::SMALL.busy("push-all", if signing > 0 { "Signing and pushing" } else { "Pushing" })
+                        ButtonSize::SMALL.busy("push-all", push_busy(shell))
                     } else if pushable.iter().any(|p| shell.pulling.contains(p)) {
                         ButtonSize::SMALL.idle("push-all", label, "Fetch and rebase is running. Wait for it to finish.")
                     } else if shell.op_running() {
@@ -4984,7 +5011,6 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
     for (i, (p, b, found)) in branches.iter().enumerate() {
         let on = shell.landing == Some(Landing::Branch { project: p.name.clone() });
         let project = p.name.clone();
-        let unsigned = b.unsigned();
         // The commit that is open is listed even past the first few.
         let open_at = match &shell.landing {
             Some(Landing::Commit { project, sha }) if *project == p.name => b.ahead.iter().position(|c| c.sha == *sha),
@@ -5022,15 +5048,8 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
                     w,
                     p,
                     b,
-                    if let Some(reason) = push_error(shell, &p.name, b) {
-                        status(reason, theme::danger())
-                    } else if unsigned > 0 {
-                        status(format!("{unsigned} unsigned"), theme::warning())
-                    } else {
-                        status("Ready to push", theme::success())
-                    },
+                    branch_word(shell, &p.name, b),
                 ))
-                .child(branch_count(b.ahead.len(), "ahead"))
                 .into_any_element(),
         );
         // Under a search, every commit it found and nothing else.
@@ -5105,7 +5124,7 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
     if !commits.is_empty() {
         // The same Small button as "Sign and push all" above, with the same busy and waiting forms.
         let sync = if shell.pulling.iter().any(|n| shell.scope.has_project(n)) {
-            ButtonSize::SMALL.busy("shipped-sync", "Fetching and rebasing")
+            ButtonSize::SMALL.busy("shipped-sync", "Fetching and rebasing…")
         } else if shell.op.as_ref().is_some_and(|op| matches!(op.kind, OpKind::Push | OpKind::Sign)) && shell.op_running() {
             ButtonSize::SMALL.idle("shipped-sync", "Fetch and rebase", "A push is running. Wait for it to finish.")
         } else {
@@ -5332,6 +5351,12 @@ mod shipped_tests {
         assert_eq!(standing_rank("Changes requested"), standing_rank("To review"));
         assert_eq!(standing_rank("Waiting for services"), standing_rank("Running"));
         assert_eq!(standing_rank("Something new"), None);
+        // Work in progress pulses in one working color; nothing else does.
+        for standing in &all {
+            let (tone, busy, _) = standing_look(standing).unwrap();
+            assert_eq!(busy, matches!(*standing, "Running" | "Merging"), "{standing}");
+            assert_eq!(tone == theme::cyan(), busy, "{standing}");
+        }
     }
 
     #[test]
