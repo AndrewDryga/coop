@@ -619,7 +619,12 @@ fn offline_loop(live: Arc<Live>) {
 /// The free bytes on the fullest of the disks that hold `paths`, from the file system itself. A
 /// path that cannot be read is left out; with none read, None.
 pub fn free_disk<P: AsRef<Path>>(paths: &[P]) -> Option<u64> {
-    paths.iter().filter_map(|p| rustix::fs::statvfs(p.as_ref()).ok()).map(|v| v.f_bavail.saturating_mul(v.f_frsize)).min()
+    fullest(paths.iter().map(|p| rustix::fs::statvfs(p.as_ref()).ok().map(|v| v.f_bavail.saturating_mul(v.f_frsize))))
+}
+
+/// The least of the free figures read, leaving out the disks that were not read.
+fn fullest(free: impl Iterator<Item = Option<u64>>) -> Option<u64> {
+    free.flatten().min()
 }
 
 /// Watches the free space of the disks that hold the projects and the container runtime's data,
@@ -7966,8 +7971,11 @@ mod tests {
         // The file system answers for a real folder; a missing one is left out, not read as full.
         let dir = std::env::temp_dir();
         assert!(free_disk(&[&dir]).is_some());
-        assert_eq!(free_disk(&[dir.clone(), "/missing/coop-gui-disk".into()]), free_disk(&[&dir]));
         assert_eq!(free_disk::<&str>(&["/missing/coop-gui-disk"]), None);
+        // The fullest disk read counts. Fixed figures: the real disk changes between two reads.
+        assert_eq!(fullest([Some(9), None, Some(5)].into_iter()), Some(5));
+        assert_eq!(fullest([None, Some(0)].into_iter()), Some(0));
+        assert_eq!(fullest([None, None].into_iter()), None);
 
         let disk = |w: &World| w.needs.iter().filter(|n| n.kind == NeedKind::Disk).map(|n| n.title.clone()).collect::<Vec<_>>();
         let mut parts = Parts { free_disk: Some(LOW_DISK_BYTES - 1), ..Default::default() };
