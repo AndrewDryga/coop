@@ -404,7 +404,7 @@ fn detail(open: &Expanded, i: usize, cx: &mut Context<Shell>) -> AnyElement {
         }
         Some(Ok(diff)) if diff.rows.is_empty() => "No text changes",
         Some(Ok(diff)) => {
-            let line = review::CheckoutLine { staged: false, can_comment: false, tools: None };
+            let line = review::CheckoutLine { staged: false, can_comment: false };
             return review::diff_row(i - lines.start, &diff.rows, false, false, true, None, Some(line), None);
         }
     };

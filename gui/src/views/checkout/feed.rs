@@ -687,25 +687,26 @@ fn line(
     if n >= preview.diff.rows.len() {
         return div().h(px(ROW)).px(px(theme::SPACE_12)).text_color(theme::muted()).child("No text changes").into_any_element();
     }
-    let (anchor, staged) = preview.line_state(n, r.checked.get(&i));
-    let controls = anchor.and_then(|k| selection::hunk(shell, i, preview, k, staged, cx));
+    let staged = preview.line_state(n, r.checked.get(&i)).1;
     let can_comment = r.fork.is_none() && !r.loading && !shell.checkout_writing && !preview.failed;
-    let line = review::CheckoutLine { staged, can_comment, tools: controls };
+    let line = review::CheckoutLine { staged, can_comment };
     let marked = r.comments.marked(i, &r.snapshot.files[i].path, preview, n);
     let path = &r.snapshot.files[i].path;
     let rows = &preview.diff.rows;
     let shift = shell.diff_sideways.shift("checkout", path, rows, 0..rows.len(), n, window);
     let content = review::diff_row(n, rows, marked, false, shell.wrap_diff, None, Some(line), Some(shift));
     // The hunk's header rows were taken out of the rows, which selection and comments count by;
-    // the header is drawn above the hunk's first row instead.
-    let content = match preview.hunks.iter().find(|h| h.start == n) {
-        Some(h) => div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .child(review::hunk_row(review::row_frame(("checkout-hunk", n), shell.wrap_diff), &h.range, shell.wrap_diff))
-            .child(content)
-            .into_any_element(),
+    // the header is drawn above the hunk's first row instead. Its Stage, Discard and arrows sit on
+    // the header's right, where they cover no code.
+    let content = match preview.hunks.iter().position(|h| h.start == n) {
+        Some(k) => {
+            let h = &preview.hunks[k];
+            let staged = preview.line_state(h.row, r.checked.get(&i)).1;
+            let tools = selection::hunk(shell, i, preview, k, staged, cx);
+            let header = review::hunk_row(review::row_frame(("checkout-hunk", n), shell.wrap_diff), &h.range, shell.wrap_diff)
+                .children(tools.map(|tools| crate::controls::placed(div().ml_auto().flex_none(), format!("checkout hunk {i}:{k}")).child(tools)));
+            div().w_full().flex().flex_col().child(header).child(content).into_any_element()
+        }
         None => content,
     };
     comments::line(r, i, n, preview, can_comment, content, cx)

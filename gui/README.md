@@ -853,7 +853,7 @@ opens the same menu from the keyboard. Discard asks you to confirm the files in 
 
 Only checked files and hunks go into a commit. Use **Stage file** or its
 checkbox to stage the entire file. In a modified text file, click
-**Stage** on the first changed line of a hunk to include that block in the
+**Stage** on a hunk's header row, the "Line N" row above its code, to include that block in the
 Coop commit. A cyan gutter and line numbers mark the selected edits. Red
 and green still distinguish removals and additions. Click **Staged** to
 leave the hunk out again. Hover to see the Git range. Changing this selection

@@ -2311,6 +2311,22 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         "a whole file is discarded from the keyboard: More, the file menu, Discard and its confirm",
         listed && menu && gone && !paths(cx).contains(&"src/quota.rs".to_string()),
     );
+    // A hunk's Stage sits on its header row, clear of the code: one press stages it, a second
+    // press on the same spot leaves it out again.
+    let picked = |cx: &mut gpui::AsyncApp| window.update(cx, |s, _, _| s.checkout.as_ref().map(|r| r.picked())).ok().flatten();
+    let mut presses = Vec::new();
+    for _ in 0..2 {
+        let _ = crate::controls::take_place("checkout hunk 0:0");
+        send(cx, vec![]);
+        match crate::controls::take_place("checkout hunk 0:0") {
+            // Stage is the bar's first button, 68 points wide after the bar's 2-point padding.
+            Some(bar) => click(cx, f32::from(bar.left()) + 36., f32::from(bar.center().y)),
+            None => println!("      the first hunk's bar was not drawn"),
+        }
+        send(cx, vec![]);
+        presses.push(picked(cx));
+    }
+    check("a hunk's Stage on its header row stages the hunk, and a second press leaves it out", presses == [Some(1), Some(0)]);
     // Tab stops on a button that cannot be pressed, and the window shows its reason under it.
     let _ = window.update(cx, |shell, window, cx| {
         if let Some(r) = &shell.checkout {

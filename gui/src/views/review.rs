@@ -430,7 +430,6 @@ pub(super) const FILE_GAP: f32 = 14.0;
 pub(super) struct CheckoutLine {
     pub staged: bool,
     pub can_comment: bool,
-    pub tools: Option<AnyElement>,
 }
 
 /// A hunk header as a row on every diff surface: the lines it covers and the function Git names,
@@ -754,9 +753,6 @@ pub(super) fn diff_row(
                     Some(shift) => shifted_code(shift, row.text.clone(), color),
                     None => div().flex_1().min_w_0().text_color(color).clipped_when(!wrap, row.text.clone()),
                 })
-                // Keep the floating controls inside the tint. The label gets
-                // the remaining width, so clipped code still has its tooltip.
-                .children(checkout.and_then(|line| line.tools))
                 .into_any_element()
         }
     }

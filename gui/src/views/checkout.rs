@@ -126,6 +126,11 @@ impl Review {
     }
 
     /// For a picture: a commit message is being written.
+    /// How many files have a part picked for the commit.
+    pub fn picked(&self) -> usize {
+        self.checked.len()
+    }
+
     pub fn show_drafting(&mut self) {
         self.drafting = Some(Arc::new(()));
     }
