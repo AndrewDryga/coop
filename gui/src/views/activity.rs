@@ -490,12 +490,12 @@ fn distribution(d: &Distribution, filters: &[Filter], cx: &mut Context<Shell>) -
             .flex_none()
             .flex()
             .flex_col()
-            .gap(px(6.))
-            .child(div().text_color(theme::muted()).text_size(px(11.5)).child(num(per_bar(peak, step))))
+            .gap(px(theme::SPACE_6))
+            .child(div().text_color(theme::muted()).text_size(px(theme::TEXT_XS)).child(num(per_bar(peak, step))))
             .child(
                 div()
                     .flex()
-                    .gap(px(3.))
+                    .gap(px(theme::SPACE_2))
                     .h(px(64.))
                     .items_end()
                     .relative()
@@ -527,7 +527,7 @@ fn distribution(d: &Distribution, filters: &[Filter], cx: &mut Context<Shell>) -
                             .child(
                                 div()
                                     .h(px(height))
-                                    .rounded_t(px(2.))
+                                    .rounded_t(px(theme::RADIUS_2))
                                     .bg(match selected {
                                         Some(range) if range == (start, end) => theme::danger(),
                                         Some(_) => alpha(theme::danger(), 0.35),
@@ -543,7 +543,7 @@ fn distribution(d: &Distribution, filters: &[Filter], cx: &mut Context<Shell>) -
                     .relative()
                     .h(px(16.))
                     .text_color(theme::muted())
-                    .text_size(px(11.5))
+                    .text_size(px(theme::TEXT_XS))
                     .children(day_marks(&day_of).into_iter().filter(|&(ix, _)| (ix as f32) < bars * 0.92).map(|(ix, day)| {
                         num(day_label(day)).absolute().top_0().left(relative(ix as f32 / bars))
                     }))
@@ -552,7 +552,7 @@ fn distribution(d: &Distribution, filters: &[Filter], cx: &mut Context<Shell>) -
                     .flex()
                     .justify_between()
                     .text_color(theme::muted())
-                    .text_size(px(11.5))
+                    .text_size(px(theme::TEXT_XS))
                     .children(marks.into_iter().map(|ix| num(name(ix))))
             }),
     )
@@ -565,17 +565,17 @@ fn when(at: Option<SystemTime>) -> Div {
         .flex_none()
         .flex()
         .flex_col()
-        .gap(px(2.))
-        .child(num(time).font_family(MONO).text_size(px(12.)).text_color(theme::text()))
-        .child(div().text_size(px(12.)).text_color(theme::muted()).child(day))
+        .gap(px(theme::SPACE_2))
+        .child(num(time).font_family(MONO).text_size(px(theme::TEXT_SM)).text_color(theme::text()))
+        .child(div().text_size(px(theme::TEXT_SM)).text_color(theme::muted()).child(day))
 }
 
 fn column() -> Div {
-    div().flex_1().min_w_0().flex().flex_col().gap(px(2.))
+    div().flex_1().min_w_0().flex().flex_col().gap(px(theme::SPACE_2))
 }
 
 fn line() -> Div {
-    div().flex().items_center().gap(px(16.)).px(px(18.)).w_full()
+    div().flex().items_center().gap(px(theme::SPACE_16)).px(px(theme::SPACE_16)).w_full()
 }
 
 #[track_caller]
@@ -585,7 +585,7 @@ fn label(text: String) -> Div {
 
 #[track_caller]
 fn caption(text: String) -> Div {
-    div().text_size(px(12.)).text_color(theme::muted()).clipped(text)
+    div().text_size(px(theme::TEXT_SM)).text_color(theme::muted()).clipped(text)
 }
 
 /// Who tried: the projects by name, with the agents' icons; or coop's own check.
@@ -607,7 +607,7 @@ fn tried_by(projects: &[String], agents: &[&String], setup: bool) -> Div {
             div()
                 .flex()
                 .items_center()
-                .gap(px(6.))
+                .gap(px(theme::SPACE_6))
                 .children(agents.iter().take(3).map(|a| agent_icon(a, RunKind::Run, 12., theme::muted())))
                 .child(caption(agent)),
         )
@@ -649,8 +649,8 @@ fn table_row(i: usize, results: &Results, hosts: bool, cx: &mut Context<Shell>) 
                 .min_w(px(180.))
                 .flex()
                 .flex_col()
-                .gap(px(2.))
-                .child(label(e.host.clone()).font_family(MONO).text_size(px(12.5)))
+                .gap(px(theme::SPACE_2))
+                .child(label(e.host.clone()).font_family(MONO).text_size(px(theme::TEXT_BASE)))
                 .child(caption(reason)),
         )
         .child(div().w(px(220.)).flex_shrink(1.).min_w(px(120.)).child(tried_by(&h.projects, &agents, h.setup > 0)))
@@ -660,7 +660,7 @@ fn table_row(i: usize, results: &Results, hosts: bool, cx: &mut Context<Shell>) 
                 .flex_none()
                 .flex()
                 .items_center()
-                .gap(px(10.))
+                .gap(px(theme::SPACE_8))
                 .child(div().flex_1().child(meter(share, alpha(theme::danger(), 0.75))))
                 .child(num(fmt_count(h.count as u64)).w(px(52.)).flex().justify_end().text_color(theme::text())),
         )
@@ -668,19 +668,19 @@ fn table_row(i: usize, results: &Results, hosts: bool, cx: &mut Context<Shell>) 
             div()
                 .w(px(92.))
                 .flex_none()
-                .text_size(px(12.5))
+                .text_size(px(theme::TEXT_BASE))
                 .text_color(theme::body())
                 .child(match e.at {
                     Some(at) => ago(("host-seen", i), at).into_any_element(),
                     None => "—".into_any_element(),
                 }),
         )
-        .child(div().w(px(14.)).flex_none().child(icon("right", 13., theme::muted())))
+        .child(div().w(px(14.)).flex_none().child(icon("right", theme::ICON_SM, theme::muted())))
     } else {
         let projects = if run.setup { Vec::new() } else { vec![run.home.clone()] };
         let agents: Vec<&String> = if run.agent.is_empty() { Vec::new() } else { vec![&run.agent] };
         item.child(when(e.at))
-            .child(div().flex_1().min_w(px(180.)).flex().flex_col().gap(px(2.)).child(label(e.host.clone()).font_family(MONO).text_size(px(12.5))).child(caption(port)))
+            .child(div().flex_1().min_w(px(180.)).flex().flex_col().gap(px(theme::SPACE_2)).child(label(e.host.clone()).font_family(MONO).text_size(px(theme::TEXT_BASE))).child(caption(port)))
             .child(div().w(px(220.)).flex_shrink(1.).min_w(px(120.)).child(tried_by(&projects, &agents, run.setup)))
             .child(div().w(px(240.)).flex_shrink(1.).min_w(px(120.)).child(div().text_color(theme::body()).clipped(row.reason.clone())))
     }
@@ -744,7 +744,7 @@ fn rule_action(shell: &Shell, rows: &Results, w: &World, cx: &mut Context<Shell>
     let host = &rows.hosts[0];
     let name = rows.attempts[host.latest].event.host.clone();
     let mut targets = host.targets(rows, w);
-    let wrap = div().relative().flex_none().flex().items_center().gap(px(12.));
+    let wrap = div().relative().flex_none().flex().items_center().gap(px(theme::SPACE_12));
     // The handle keeps where the button was drawn, so the window self-test presses it by name.
     let button = button("activity-rule", "Create rule…", false).track_scroll(&shell.scroll("activity-rule").handle);
     match targets.len() {
@@ -758,7 +758,7 @@ fn rule_action(shell: &Shell, rows: &Results, w: &World, cx: &mut Context<Shell>
         _ => wrap
             .child(
                 button
-                    .child(icon("chevron-down", 13., theme::muted()))
+                    .child(icon("chevron-down", theme::ICON_SM, theme::muted()))
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_run_menu(MENU, "", cx))),
             )
             .when(shell.run_menu == Some(MENU), |d| {
@@ -784,20 +784,20 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
         let full = run.map_or_else(|| text.clone(), |id| format!("Run {id}"));
         action(id)
             .tooltip(tip(hint))
-            .h(px(28.))
-            .px(px(10.))
+            .h(px(theme::HEIGHT_REGULAR))
+            .px(px(theme::SPACE_12))
             .flex()
             .flex_none()
             .items_center()
-            .gap(px(6.))
+            .gap(px(theme::SPACE_6))
             .min_w_0()
-            .rounded(px(8.))
+            .rounded(px(theme::RADIUS_8))
             .bg(alpha(theme::cyan(), 0.09))
             .text_color(theme::cyan())
             .hover(|s| s.bg(alpha(theme::cyan(), 0.16)))
             .max_w(px(260.))
             .child(div().min_w_0().clipped_as(text, full))
-            .child(icon("x", 12., theme::cyan()))
+            .child(icon("x", theme::ICON_XS, theme::cyan()))
     };
     // Opened from one run: that run is a filter like the others, and removing it shows all history.
     let pinned = shell.record.as_ref().filter(|_| !view.history).map(|(_, id)| {
@@ -817,7 +817,7 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
         .flex_none()
         .flex()
         .items_center()
-        .gap(px(8.))
+        .gap(px(theme::SPACE_8))
         .children(pinned)
         .children(a.filters.iter().enumerate().map(|(i, f)| {
             let text = match f {
@@ -873,11 +873,11 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                     .id("activity-partial")
                     .flex()
                     .items_center()
-                    .gap(px(6.))
-                    .text_size(px(12.))
+                    .gap(px(theme::SPACE_6))
+                    .text_size(px(theme::TEXT_SM))
                     .text_color(theme::muted())
                     .tooltip(tip("Some runs kept only part of their network record, so a few attempts may be missing from these counts."))
-                    .child(icon("question", 13., theme::muted()))
+                    .child(icon("question", theme::ICON_SM, theme::muted()))
                     .child("Some records are incomplete"),
             )
         });
@@ -890,7 +890,7 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                 .tooltip(tip("Finds attempts by host, project, agent or reason")),
         );
     let total = if view.hosts { hosts } else { count };
-    let head = |text: &'static str| div().text_size(px(12.)).font_weight(FontWeight::MEDIUM).text_color(theme::muted()).child(text);
+    let head = |text: &'static str| div().text_size(px(theme::TEXT_SM)).font_weight(FontWeight::MEDIUM).text_color(theme::muted()).child(text);
     let titles = line()
         .h(px(36.))
         .flex_none()
@@ -908,11 +908,11 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                         .flex_none()
                         .flex()
                         .items_center()
-                        .gap(px(6.))
+                        .gap(px(theme::SPACE_6))
                         .hover(|s| s.text_color(theme::text()))
                         .tooltip(tip(if a.oldest { "Oldest first. Click for newest first." } else { "Newest first. Click for oldest first." }))
                         .child(head("Time"))
-                        .child(icon(if a.oldest { "up" } else { "down" }, 12., theme::muted()))
+                        .child(icon(if a.oldest { "up" } else { "down" }, theme::ICON_SM, theme::muted()))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.activity.oldest = !this.activity.oldest;
                             this.activity.top();
@@ -966,9 +966,9 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
         .min_h_0()
         .flex()
         .flex_col()
-        .px(px(28.))
-        .pb(px(20.))
-        .gap(px(14.))
+        .px(px(theme::SPACE_28))
+        .pb(px(theme::SPACE_20))
+        .gap(px(theme::SPACE_16))
         // Create rule…'s blocked panel sits beside the list, which keeps its place and filter.
         .when(shell.blocked.is_some(), |d| d.mr(px(PANEL_WIDTH)))
         // One layout with Diagnostics: the tab bar with the search at its right, then the filters,
