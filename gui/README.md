@@ -732,6 +732,7 @@ existing branch and leaves uncommitted edits on your machine.
 
 For a Coop fork, choose **Create pull request…** from the menu beside
 the main action. In either preview, check the destination and edit the title.
+It starts as the first task's title, with "and N more" when the fork has more tasks.
 Write a summary or click the wand to draft one from task titles, completed
 steps and commit subjects. The picker beside the wand starts with your
 commit message model. Choosing a different model here saves it for PR

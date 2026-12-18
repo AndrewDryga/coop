@@ -120,6 +120,22 @@ pub struct Published {
     pub tracking_failed: bool,
 }
 
+impl Review {
+    /// The title a new pull request starts with, until the person types their own: the one task's
+    /// title, the first task's with how many more follow, or with no task the first commit's subject.
+    fn default_title(&self) -> String {
+        const MAX: usize = 120;
+        match &self.tasks[..] {
+            [] => self.commits.first().map_or_else(String::new, |c| short(&c.subject, MAX)),
+            [task] => short(&task.title, MAX),
+            [first, rest @ ..] => {
+                let more = format!(" and {} more", rest.len());
+                format!("{}{more}", short(&first.title, MAX - more.chars().count()))
+            }
+        }
+    }
+}
+
 fn read_review(source: &Source) -> Result<Review> {
     let args = ["coop", "fork", "review", &source.fork, "--json", "--stat"].map(String::from);
     let output = crate::ui::run_coop(&args, &source.dir)?;
@@ -241,11 +257,6 @@ impl Draft {
         for (i, commit) in commits.iter().enumerate().filter(|_| !tasks.is_empty()) {
             task_commits.entry(tasks[i % tasks.len()].task_id.clone()).or_default().push(commit.id.clone());
         }
-        let title = match &tasks[..] {
-            [task] => short(&task.title, 120),
-            [] => commits.first().map_or_else(String::new, |c| short(&c.subject, 120)),
-            _ => short(&source.fork.replace(['-', '_'], " "), 120),
-        };
         let branch = format!("{}{}", source.branch_prefix(), source.head.get(..12).unwrap_or(&source.head));
         let existing = existing.map(|(number, title, state)| ExistingPr { number, title: title.to_owned(), state, body: String::new() });
         // As a first preview decides it; a stage of a reload after a partial reopen sets it again.
@@ -255,6 +266,7 @@ impl Draft {
         let mut gallery = Gallery::default();
         gallery.tasks = tasks.iter().map(|_| Vec::new()).collect();
         let review = Review { fork: source.fork.clone(), into: source.base.clone(), isolated: source.isolated, commits, tasks };
+        let title = review.default_title();
         Self {
             source,
             repository: repository.to_owned(),
@@ -285,11 +297,7 @@ impl Draft {
             (parent(&view, &source.base)?, branch, review.context("Missing fork review.")?)
         };
         ensure!(source.base != branch, "Choose a different target branch.");
-        let title = match &review.tasks[..] {
-            [task] => short(&task.title, 120),
-            [] => short(&review.commits[0].subject, 120),
-            _ => short(&source.fork.replace(['-', '_'], " "), 120),
-        };
+        let title = review.default_title();
         let mut draft = Self {
             source,
             repository,

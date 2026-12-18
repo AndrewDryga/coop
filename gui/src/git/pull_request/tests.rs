@@ -111,7 +111,7 @@ fn a_demo_draft_is_built_in_memory_and_names_no_folder() {
     let draft = Draft::demo(source.clone(), "acme/atlas-api", &commits, &tasks, None, 0);
     assert_eq!(draft.branch, "coop/quota-aaaaaaaaaaaa");
     assert!(draft.edit_body && draft.existing.is_none() && draft.outgoing.is_empty());
-    assert_eq!(draft.title, "quota");
+    assert_eq!(draft.title, "Return 429 over quota and 1 more");
     // Commits belong to the tasks in turn, and each task has its (empty) list of pictures.
     assert_eq!(draft.commits_for(&draft.tasks()[0]), [commits[0].0.clone(), commits[2].0.clone()]);
     assert_eq!(draft.gallery.tasks.len(), 2);
@@ -137,6 +137,30 @@ fn summary_without_task_records_keeps_the_commit_list() {
         format!("Sign in with email.\n\n{START}\n## Changes\n\n- Fix login\n{END}")
     );
     assert_eq!(draft.body("", false).unwrap(), format!("{START}\n## Changes\n\n- Fix login\n{END}"));
+}
+
+#[test]
+fn a_new_draft_is_titled_after_its_first_task_and_counts_the_rest() {
+    let s = Scratch::new("pr-default-title");
+    let (mut source, doc) = fixture(&s);
+    source.done = 0;
+    let titled = |count: usize| {
+        let mut doc = doc.clone();
+        doc["tasks"] = json!((0..count)
+            .map(|i| json!({"task_id":format!("t{i}"),"title":format!("Task number {i}"),"dir":s.dir.join(format!("t{i}"))}))
+            .collect::<Vec<_>>());
+        let review = validate_review(&source, &serde_json::to_vec(&doc).unwrap()).unwrap();
+        Draft::from_review(source.clone(), review, s.dir.join("fake-gh")).unwrap().title
+    };
+    assert_eq!(titled(1), "Task number 0");
+    assert_eq!(titled(2), "Task number 0 and 1 more");
+    assert_eq!(titled(5), "Task number 0 and 4 more");
+    // A long first title is shortened, never its count, and the whole stays within 120 characters.
+    let mut long = doc.clone();
+    long["tasks"][0]["title"] = json!("word ".repeat(40));
+    let review = validate_review(&source, &serde_json::to_vec(&long).unwrap()).unwrap();
+    let title = Draft::from_review(source.clone(), review, s.dir.join("fake-gh")).unwrap().title;
+    assert!(title.ends_with("… and 1 more") && title.chars().count() <= 120, "{title}");
 }
 
 #[test]

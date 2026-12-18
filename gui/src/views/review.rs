@@ -3448,7 +3448,10 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
     // checks and Restart loop wait in the menu.
     let fix_face = fix.is_some() && !pulling && incoming.is_none() && cleanup.is_none() && recovery.is_none();
     let checkout = checkout_action(shell, &project.name, Some(&f.name), cx);
-    let below = destination.is_some() && width < if checkout.is_some() { 990. } else { 780. };
+    // With a pull request, the route (agent, arrow, title) needs about 560 points and the actions up
+    // to 440 more (a checkout button 160 more), so a narrower pane gives the actions their own row
+    // and the title keeps its width.
+    let below = destination.is_some() && width < if checkout.is_some() { 1160. } else { 1000. };
     let actions = div()
         .flex()
         .flex_none()
