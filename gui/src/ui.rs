@@ -16302,7 +16302,7 @@ pub fn need_row_in(
         }
         None => a2(this, cx),
     });
-    crate::controls::action(("need", ix))
+    crate::controls::placed(crate::controls::action(("need", ix)), format!("need {}", n.title))
         .flex_none()
         .min_h(px(if wide { 64. } else { 62. }))
         .px(px(theme::SPACE_16))
@@ -16407,7 +16407,7 @@ pub fn need_row_in(
                     .items_center()
                     .justify_end()
                     .gap(px(theme::SPACE_6))
-                    .child(button(("need-act", ix), label, lead).tooltip(tip(does)).on_click(act))
+                    .child(crate::controls::placed(button(("need-act", ix), label, lead), format!("need act {}", n.title)).tooltip(tip(does)).on_click(act))
                     // Inside the button's cell, so a group's row keeps the time column of the others.
                     .when_some(chevron, |d, glyph| d.child(icon(glyph, theme::ICON_SM, theme::muted()))),
             )

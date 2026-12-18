@@ -1973,9 +1973,9 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     );
     let _ = window.update(cx, |shell, _, cx| shell.close_consoles(cx));
 
-    click(cx, 783., 166.);
-    click(cx, 880., 219.);
-    cx.background_executor().timer(Duration::from_millis(180)).await;
+    press_drawn(cx, "tab Commits").await;
+    press_drawn(cx, "commit row 0").await;
+    draw_until(any, cx, "the fork commit", |cx| window.update(cx, |s, _, _| s.fork_commit.is_some()).unwrap_or(false)).await;
     let selected = window.update(cx, |s, _, cx| {
         let selected = s.tab == ui::Tab::Commits && s.fork_commit.is_some();
         if selected {
@@ -2008,15 +2008,15 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     let second = scroll_diff(cx, 256., -48.);
     snap(cx, "pinned");
     check("wheel over a pinned file header keeps scrolling the code", first > 0 && second > first);
-    click(cx, 1368., 256.);
-    send(cx, vec![]);
+    let first_file = window.update(cx, |s, _, _| s.open_files().first().map(|f| f.row)).ok().flatten().unwrap_or_default();
+    press_drawn(cx, &format!("viewed {first_file}")).await;
     check(
         "Viewed on a pinned header folds only that file without opening a comment underneath",
         window
             .update(cx, |s, _, _| s.composing.is_none() && s.open_files().first().is_some_and(|f| s.is_viewed(f) && s.is_folded(f)))
             .unwrap_or(false),
     );
-    click(cx, 1368., 256.);
+    press_drawn(cx, &format!("viewed {first_file}")).await;
     scroll_diff(cx, 420., 600.);
     key(cx, "cmd-\\");
     key(cx, "cmd-shift-u");
@@ -2104,7 +2104,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     });
     send(cx, Vec::new());
     snap(cx, "checks-due");
-    click(cx, 1360., 90.);
+    press_drawn(cx, "fork primary").await;
     check(
         "Run checks starts the fork's checks and opens the Checks tab",
         window
@@ -2147,7 +2147,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
             .unwrap_or((0, 0))
     };
     let before_merge = ahead(cx, "atlas-api").0;
-    click(cx, 1390.0, 90.0);
+    press_drawn(cx, "fork primary").await;
     check("Merge asks before it merges", window.update(cx, |shell, _, _| shell.confirm_merge && !shell.op_running()).unwrap_or(false));
     send(cx, Vec::new());
     check("the merge question focuses its Merge button", window.update(cx, |s, window, _| s.confirm_focus.is_focused(window)).unwrap_or(false));
@@ -2157,11 +2157,11 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         "Escape closes the merge question and focus goes back to the button that opened it",
         window.update(cx, |s, window, _| !s.confirm_merge && s.confirm_opener[0].is_focused(window)).unwrap_or(false),
     );
-    click(cx, 1390.0, 90.0);
+    press_drawn(cx, "fork primary").await;
     snap(cx, "merge-confirm");
     let contrast = ring_contrast(cx, 1228., 176., 180., 28.);
     check(&format!("the focus ring on an amber button stands apart from its fill ({contrast:.1}:1)"), contrast >= 3.);
-    click(cx, 1316.0, 198.0);
+    press_drawn(cx, "merge go").await;
     let merged = wait_op(cx).await == Some(0);
     let after = window
         .update(cx, |shell, _, _| {
@@ -2207,7 +2207,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         shell.open_fork("dispatch", "leases", cx);
     });
     send(cx, Vec::new());
-    click(cx, 1408., 90.);
+    press_drawn(cx, "merge-more arrow").await;
     check("the fork menu opens beside Run checks", window.update(cx, |s, _, _| s.run_menu == Some("merge-more")).unwrap_or(false));
     // The menu lists every fork action, whether it can run now or not; Discard follows the divider.
     let rows = ["fork menu checks", "fork menu editor", "fork menu discard"];
@@ -2381,7 +2381,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         send(cx, Vec::new());
     }
     let unsigned_before = ahead(cx, "dispatch").1;
-    click(cx, 1369.0, 93.0);
+    press_drawn(cx, "branch sign").await;
     let quiet =
         |cx: &mut gpui::AsyncApp| window.update(cx, |shell, _, _| shell.consoles.iter().all(|c| c.title != "coop sign")).unwrap_or(false);
     let quiet_start = quiet(cx);
@@ -2553,13 +2553,13 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     let before = cx.update(|cx| cx.read_from_clipboard());
     let row = window
         .update(cx, |shell, _, _| {
-            shell.shared().world.lock().ok().and_then(|w| w.needs.iter().position(|n| n.kind == model::NeedKind::Blocked))
+            shell.shared().world.lock().ok().and_then(|w| w.needs.iter().find(|n| n.kind == model::NeedKind::Blocked).map(|n| n.title.clone()))
         })
         .ok()
         .flatten()
-        .unwrap_or(0);
+        .unwrap_or_default();
     snap(cx, "needs");
-    click(cx, 790.0, 292.0 + 62.0 * row as f32);
+    press_drawn(cx, &format!("need {row}")).await;
     let opened = window
         .update(cx, |shell, _, _| {
             let said = shell.blocked_info.as_ref().is_some_and(|(_, _, b)| b.fix.is_some() && !b.how.is_empty());
@@ -2681,8 +2681,14 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         shell.scroll("needs").handle.set_offset(point(px(0.), px(0.)));
     });
     send(cx, Vec::new());
-    // The second row: "codex@personal is signed out", below the blocked host.
-    click(cx, 1360.0, 209.0);
+    let signed_out = window
+        .update(cx, |shell, _, _| {
+            shell.shared().world.lock().ok().and_then(|w| w.needs.iter().find(|n| n.title.contains("codex@personal")).map(|n| n.title.clone()))
+        })
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+    press_drawn(cx, &format!("need act {signed_out}")).await;
     snap(cx, "needs-sign-in");
     check("Sign in on a Needs-you row opens the app's sign-in tab", sign_in_tab(cx));
     let _ = window.update(cx, |shell, _, cx| {
@@ -2772,7 +2778,15 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         shell.open_commit("ledger", &sha, cx);
     });
     send(cx, Vec::new());
-    click(cx, 910.0, 278.0);
+    // The key of the open diff's code line `nth` among those that hold `has`, where a click comments.
+    let code_line = |cx: &mut gpui::AsyncApp, has: &str, nth: usize| {
+        let rows = window.update(cx, |s, _, _| s.open_rows()).ok().flatten().unwrap_or_default();
+        let code = |r: &model::DiffRow| !matches!(r.kind, model::RowKind::File | model::RowKind::Hunk | model::RowKind::Note) && r.text.contains(has);
+        let ix = rows.iter().enumerate().filter(|(_, r)| code(r)).nth(nth);
+        format!("diff line {}", ix.map_or(0, |(ix, _)| ix))
+    };
+    let line = code_line(cx, "", 1);
+    press_drawn(cx, &line).await;
     check("a click on a line of a diff opens the comment field under it", comments(cx).0);
     let _ = window.update(cx, |shell, _, cx| shell.comment_input.update(cx, |input, cx| input.set_text("Cover the empty case too", cx)));
     send(cx, Vec::new());
@@ -2846,7 +2860,8 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     }).ok().flatten();
     send(cx, Vec::new());
     if let Some((_, task)) = closed {
-        click(cx, 910.0, 278.0);
+        let line = code_line(cx, "", 1);
+        press_drawn(cx, &line).await;
         let _ = window.update(cx, |shell, _, cx| shell.comment_input.update(cx, |input, cx| input.set_text("Name the constant", cx)));
         send(cx, Vec::new());
         send(cx, vec![enter()]);
@@ -2929,7 +2944,8 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         cx.notify();
     });
     send(cx, Vec::new());
-    click(cx, 910.0, 348.0);
+    let line = code_line(cx, "maxAttempts", 0);
+    press_drawn(cx, &line).await;
     let _ = window.update(cx, |shell, _, cx| {
         shell.comment_input.update(cx, |input, cx| input.set_text("Stop after five attempts, not maxAttempts", cx))
     });
@@ -5203,19 +5219,12 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     send(cx, vec![]);
     snap(cx, "blocked-activity");
     let setup = |cx: &mut gpui::AsyncApp| window.update(cx, |s, _, _| s.activity.setup).unwrap_or(false);
-    // The chip is pressed where it was drawn last.
-    let chip = |cx: &mut gpui::AsyncApp| {
-        if let Some(at) = crate::controls::take_place("activity-setup").map(|b| b.center()) {
-            click(cx, f32::from(at.x), f32::from(at.y));
-        }
-        send(cx, vec![]);
-    };
     let hidden = !setup(cx);
-    chip(cx);
+    press_drawn(cx, "activity-setup").await;
     let shown = setup(cx);
-    chip(cx);
+    press_drawn(cx, "activity-setup").await;
     check("coop's setup checks are hidden until their chip is pressed", hidden && shown && !setup(cx));
-    click(cx, 585., 334.);
+    press_drawn(cx, "activity row 0").await;
     send(cx, vec![]);
     check(
         "a blocked destination shows its attempts first",
@@ -5536,7 +5545,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         .ok()
         .flatten();
     // "Hide the files", on the Project files line.
-    click(cx, 1167., 368.);
+    press_drawn(cx, "setup review").await;
     send(cx, vec![]);
     let hidden = window.update(cx, |s, _, _| s.setup.as_ref().map(|s| s.reviewing)).ok().flatten();
     if !(review.2 == Some(onboard::Step::Write) && shown == Some((true, true)) && hidden == Some(false)) {

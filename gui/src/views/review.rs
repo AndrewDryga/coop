@@ -349,7 +349,7 @@ pub(super) fn wrap_button(shell: &Shell, cx: &mut Context<Shell>) -> Stateful<Di
 
 pub(super) fn viewed_button(ix: usize, viewed: bool) -> Stateful<Div> {
     let mark = check_mark(if viewed { CheckState::On } else { CheckState::Off }, true);
-    header_toggle(("viewed", ix), mark, "Viewed", viewed, true, "").ml(px(theme::SPACE_6))
+    crate::controls::placed(header_toggle(("viewed", ix), mark, "Viewed", viewed, true, ""), format!("viewed {ix}")).ml(px(theme::SPACE_6))
 }
 
 /// The header of one file of a diff: fold it, open it in the editor, mark
@@ -635,7 +635,7 @@ pub(super) fn diff_row(
                 RowKind::Del => (alpha(theme::danger(), if staged { 0.20 } else { 0.10 }), "−", theme::text()),
                 _ => (gpui::transparent_black(), "", theme::body()),
             };
-            base.id(("line", ix))
+            crate::controls::placed(base.id(("line", ix)), format!("diff line {ix}"))
                 .group("line")
                 .relative()
                 .when_some(shift.as_ref().map(|f| (f.store.clone(), f.key.clone(), f.wide)), |d, (store, key, wide)| {
@@ -1945,7 +1945,7 @@ fn console<'a>(
 
 fn tabs(shell: &Shell, compact: bool, items: Vec<(Tab, &'static str, Option<usize>, Mark)>, cx: &mut Context<Shell>) -> Div {
     tab_bar().px(px(20.)).mb(px(12.)).children(items.into_iter().enumerate().map(|(i, (tab_of, label, count, mark))| {
-        tab(("tab", i), label, count.filter(|n| *n > 0).map(|n| n.to_string()), mark, shell.tab == tab_of)
+        crate::controls::placed(tab(("tab", i), label, count.filter(|n| *n > 0).map(|n| n.to_string()), mark, shell.tab == tab_of), format!("tab {label}"))
             .when(compact, |d| d.px(px(6.)).gap(px(4.)).text_size(px(12.)))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.selecting = None;
@@ -3078,8 +3078,7 @@ fn split_action(
     cx: &mut Context<Shell>,
 ) -> Div {
     let open = choices.is_some();
-    let arrow = ButtonSize::REGULAR
-        .arrow(menu, primary, open)
+    let arrow = crate::controls::placed(ButtonSize::REGULAR.arrow(menu, primary, open), format!("{menu} arrow"))
         .when(!open, |d| d.tooltip(tip(hint)))
         .on_click(cx.listener(move |this, _, _, cx| this.toggle_run_menu(menu, "", cx)));
     split_button(face, arrow)
@@ -3598,7 +3597,8 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
             } else {
                 (checks_button("merge-checks", true, cx), true)
             };
-            split_action(face.track_focus(&shell.confirm_opener[0]), "merge-more", choices, primary, "More fork actions", cx)
+            let face = crate::controls::placed(face.track_focus(&shell.confirm_opener[0]), "fork primary");
+            split_action(face, "merge-more", choices, primary, "More fork actions", cx)
         });
 
     // The size of the change, from the diff once it is read.
@@ -3715,12 +3715,15 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                     this.confirm_merge = false;
                     cx.notify();
                 })),
-                if previewing {
-                    idle_button("merge-go", "Merge and delete the fork", "Stop the fork's preview first")
-                } else {
-                    // A merge loses nothing, so Return confirms it; the red cards focus Cancel.
-                    button("merge-go", "Merge and delete the fork", true).track_focus(&shell.confirm_focus).on_click(cx.listener(|this, _, _, cx| this.start_op(OpKind::Merge, cx)))
-                },
+                crate::controls::placed(
+                    if previewing {
+                        idle_button("merge-go", "Merge and delete the fork", "Stop the fork's preview first")
+                    } else {
+                        // A merge loses nothing, so Return confirms it; the red cards focus Cancel.
+                        button("merge-go", "Merge and delete the fork", true).track_focus(&shell.confirm_focus).on_click(cx.listener(|this, _, _, cx| this.start_op(OpKind::Merge, cx)))
+                    },
+                    "merge go",
+                ),
             ))
         })
         .when(shell.confirm_discard && review.is_some() && !busy, |d| {
@@ -4276,7 +4279,7 @@ fn commit_row(
         project: None,
         actions: summary.map(|s| actions::badge(shell, ("row-actions", i), s, true, cx).into_any_element()),
     };
-    action(("ahead", i))
+    crate::controls::placed(action(("ahead", i)), format!("commit row {i}"))
         .group("commit-row")
         .flex_none()
         .h(px(44.))
@@ -4430,7 +4433,7 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
         } else if let Some(why) = held {
             idle_button("branch-idle", if unsigned > 0 { "Sign" } else { "Push" }, why)
         } else if unsigned > 0 {
-            button("branch-sign", "Sign", !offers_push)
+            crate::controls::placed(button("branch-sign", "Sign", !offers_push), "branch sign")
                 .tooltip(tip("Signs unsigned commits and their descendants with your key. Their IDs change. Nothing is pushed."))
                 .on_click(cx.listener(|this, _, _, cx| this.start_op(OpKind::Sign, cx)))
         } else {

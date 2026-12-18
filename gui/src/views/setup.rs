@@ -514,7 +514,7 @@ fn files_row(s: &Setup, cx: &mut Context<Shell>) -> Part {
     }
     let (new, changed) = (plan.files().filter(|c| !c.changes).count(), plan.files().filter(|c| c.changes).count());
     let look = || {
-        button("setup-review", if s.reviewing { "Hide the files" } else { "Look at the files" }, false)
+        crate::controls::placed(button("setup-review", if s.reviewing { "Hide the files" } else { "Look at the files" }, false), "setup review")
             .on_click(cx.listener(|this, _, _, cx| this.setup_review(cx)))
             .into_any_element()
     };
