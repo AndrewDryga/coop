@@ -2403,6 +2403,18 @@ pub fn serve_review_json(project: &str) -> serde_json::Value {
     doc
 }
 
+/// The same dev server's review when two approved `uses:` dependencies are not running: the start
+/// starts them first, which `start_uses` names.
+pub fn serve_uses_review_json(project: &str) -> serde_json::Value {
+    let mut doc = serve_review_json(project);
+    doc.as_object_mut().map(|d| d.remove("restart_uses"));
+    doc["start_uses"] = serde_json::json!([
+        {"name": "auth", "path": "/Users/riley/code/auth", "ports": [22683, 28087]},
+        {"name": "billing", "path": "/Users/riley/code/payments/services/billing-service-checkout", "ports": [31544]}
+    ]);
+    doc
+}
+
 /// The end of a simulated container's log.
 pub fn log_lines(container: &str, role: &str) -> Vec<String> {
     let t = |i: usize| format!("{} 14:{:02}:{:02}", day_ago(0), 30 + i / 6, (i * 10) % 60);

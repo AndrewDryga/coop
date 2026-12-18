@@ -1084,7 +1084,11 @@ does not name it back is not read, nor is one whose object or ref store links el
   images it would use and asks **Approve** or **Decline**. A dev server's review also shows its
   command exactly as coop wrote it, whether it runs again on changes, the project's network mode
   and whether coop starts the services. When a `uses:` dependency has run since before its approval
-  changed, the panel names it and asks whether to restart it. The Boxes table stays left of the panel at any window size and scrolls sideways
+  changed, the panel names it and asks whether to restart it. Under **Also starts** it lists each
+  approved `uses:` dependency the start starts first (coop's `start_uses`): its name, its folder
+  (in full on hover) and its ports, as plain text; nothing is asked about them and the start's
+  arguments stay the same. While coop downloads a service image to read the review, the panel
+  opens and says `Downloading <image> to read what it needs…` from coop's stderr line. The Boxes table stays left of the panel at any window size and scrolls sideways
   when its columns do not fit; the summary tiles stand two by two. The approved start runs as
   `coop up [--serve] --digest <digest> --yes`, with `--allow-secret-files` and `--restart-uses`
   only for a yes to those questions, in the bottom terminal, which shows its output and asks
@@ -1365,6 +1369,8 @@ Overview shows **While you were away**.
 so the next `hover=`, `click=`, `wheel=` or `key=` step brings up **While you were away**.
 `disk=<GB>` gives this Mac that much free disk space, 4 GB when no number follows, so the
 low-disk warning shows.
+`serve-uses=<project>` opens a dev server's review that also starts two `uses:` dependencies, and
+`serve-downloading=<project>` one still being read while coop downloads a service image.
 `preview=<project>[:<fork>]` presses Start preview on the page shown, its review beside it (`preview=ledger` and `preview=orbit-web:calendar` wait for network access, so they show Review access);
 `preview-starting=…` stages an approved start before its box serves, `preview-running=…` gives the
 preview's box two addresses, and `preview-failed=…` a start that failed. The simulated atlas-api has a dev server.

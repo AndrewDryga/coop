@@ -2066,6 +2066,18 @@ fn main() {
                                     shell.answer_services(true, cx);
                                 }
                             }
+                            // "serve-uses=<project>": a dev server's review that also starts two approved
+                            // uses: dependencies first; "serve-downloading" while coop reads a review
+                            // that downloads a service image.
+                            (hook @ ("serve-uses" | "serve-downloading"), project) => {
+                                shell.set_scope(Some(project.to_string()), None, cx);
+                                shell.page = ui::Page::Boxes;
+                                shell.start_review = Some(if hook == "serve-uses" {
+                                    start::Session::simulated(project, demo::serve_uses_review_json(project), Some(false))
+                                } else {
+                                    start::Session::simulated_reading(project, "Downloading postgres:18 for service postgres…", Some(false))
+                                });
+                            }
                             // "preview=<project>[:<fork>]": Start preview pressed on the page shown, its
                             // review beside it; "preview-starting" approved, before its box serves;
                             // "preview-running" with its box serving two addresses; "preview-failed"

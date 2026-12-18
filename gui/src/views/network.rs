@@ -1782,9 +1782,43 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
 }
 
 /// Whether Start services has a review to show beside the Boxes page: once coop has said what the
-/// start needs. While it reads, the group's row says so; a start that asks nothing never opens it.
+/// start needs, or that reading it downloads a service image, which can take minutes. While it
+/// reads, the group's row says so; a start that asks nothing and downloads nothing never opens it.
 pub fn services_panel_open(shell: &Shell) -> bool {
-    shell.start_review.as_ref().is_some_and(|s| s.review().working != Some(crate::start::READING))
+    shell.start_review.as_ref().is_some_and(|s| s.review().working != Some(crate::start::READING) || s.downloading().is_some())
+}
+
+/// The approved `uses:` dependencies a start starts first: each one's name, its folder (in full on
+/// hover) and its ports. Every value is coop's output, drawn as plain text; nothing here is asked.
+fn also_starts(uses: &[crate::start::StartUse]) -> Option<Div> {
+    if uses.is_empty() {
+        return None;
+    }
+    let row = |u: &crate::start::StartUse| {
+        let folder = crate::onboard::tilde(std::path::Path::new(&u.path));
+        let ports = match u.ports.as_slice() {
+            [] => String::new(),
+            [one] => format!("port {one}"),
+            many => format!("ports {}", many.iter().map(u64::to_string).collect::<Vec<_>>().join(", ")),
+        };
+        div()
+            .min_h(px(theme::HEIGHT_REGULAR))
+            .py(px(theme::SPACE_4))
+            // In line with the text of `review_row`, past its 10-point mark column.
+            .pl(px(8. + 10. + theme::SPACE_8))
+            .pr(px(theme::SPACE_8))
+            .flex()
+            .items_center()
+            .gap(px(theme::SPACE_8))
+            .font_family(MONO)
+            .text_size(px(theme::TEXT_MD))
+            .child(div().flex_none().max_w(px(140.)).text_color(theme::text()).clipped(u.name.clone()))
+            .child(div().flex_1().min_w_0().text_color(theme::muted()).clipped_as(folder, u.path.clone()))
+            .when(!ports.is_empty(), |d| d.child(div().flex_none().text_color(theme::muted()).child(ports)))
+    };
+    let title = div().text_size(px(theme::TEXT_SM)).font_weight(FontWeight::SEMIBOLD).text_color(theme::muted()).child("Also starts");
+    let rows = panel().mt(px(theme::SPACE_8)).p(px(theme::SPACE_6)).bg(theme::bg()).flex().flex_col().gap(px(theme::SPACE_2)).children(uses.iter().map(row));
+    Some(div().mt(px(18.)).child(title).child(rows))
 }
 
 /// `coop up`'s review beside the Boxes page, opened by Start services. Its yes starts the services
@@ -1797,11 +1831,13 @@ pub fn services_panel(shell: &Shell, cx: &mut Context<Shell>) -> Option<Div> {
     let name = session.project.clone();
     let review = session.review();
     let access = session.waits_for_access();
+    let downloading = session.downloading();
     let (label, color) = match review.done {
         _ if access => ("Needs approval", theme::attention()),
         Some(true) => ("Started", theme::success()),
         Some(false) => ("Not started", theme::danger()),
         None if review.question.is_some() || review.needs_terminal.is_some() => ("Needs approval", theme::attention()),
+        None if downloading.is_some() => ("Reading", theme::cyan()),
         None => ("Starting", theme::cyan()),
     };
     let body = div()
@@ -1812,6 +1848,7 @@ pub fn services_panel(shell: &Shell, cx: &mut Context<Shell>) -> Option<Div> {
         .px(px(theme::SPACE_20))
         .pb(px(theme::SPACE_20))
         .children(review.parts.iter().filter(|p| !p.rows.is_empty()).map(review_part))
+        .children(also_starts(&session.start_uses()))
         .scrolled(&shell.scroll("services-body"));
     let said = |text: String, color: gpui::Hsla| div().text_size(px(theme::TEXT_MD)).line_height(px(19.)).text_color(color).child(text);
     let buttons = || div().flex().items_center().gap(px(theme::SPACE_8)).child(div().flex_1());
@@ -1863,6 +1900,12 @@ pub fn services_panel(shell: &Shell, cx: &mut Context<Shell>) -> Option<Div> {
                 ),
             )
         }
+        // coop downloads a service image to read the review: which one, in place of a bare spinner.
+        _ if let Some(downloading) = downloading => foot.child(said(downloading, theme::muted())).child(
+            buttons()
+                .child(ButtonSize::LARGE.idle("services-no", "Decline", "coop is still reading what the services need"))
+                .child(ButtonSize::LARGE.busy("services-yes", "Reading…")),
+        ),
         // The yes is on its way to the console.
         _ => foot.child(
             buttons()

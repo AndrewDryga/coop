@@ -37,6 +37,8 @@ struct State {
     doc: Option<Value>,
     /// Why it printed no review.
     failed: Option<Vec<String>>,
+    /// The service image coop said it downloads while the review is read, as plain text.
+    downloading: Option<String>,
     /// The answer to each question asked, in order.
     answers: Vec<bool>,
     /// `coop up --digest <digest> --yes` is running.
@@ -71,6 +73,13 @@ pub const ACCESS_TITLE: &str = "Network access is not approved";
 pub const ACCESS_DETAIL: &str = "The dev server's box starts only after its network access is approved. Review the access, then start again.";
 pub const READING: &str = "Reading what the services need…";
 const STARTING: &str = "Starting services…";
+/// How coop begins the stderr line it prints while a review downloads a service's image:
+/// `Downloading <image> for service <name>…` (reviewServiceImages, internal/box/serviceimages.go).
+/// Any other stderr line is not the panel's.
+pub const DOWNLOAD_PREFIX: &str = "Downloading ";
+const DOWNLOAD_SERVICE: &str = " for service ";
+/// How much of a value from coop's output a row of the panel keeps.
+const VALUE_CHARS: usize = 200;
 /// The title of the start's output in the panel.
 pub const OUTPUT: &str = "coop up";
 /// How many of the start's last output lines the panel keeps.
@@ -127,7 +136,7 @@ impl Session {
             let mut review = shared.base();
             review.push("--json".into());
             let review: Vec<&str> = review.iter().map(String::as_str).collect();
-            let read = match shared.coop(&review) {
+            let read = match shared.coop_reading(&review) {
                 Ok((true, stdout, _)) => {
                     serde_json::from_str::<Value>(&stdout).map_err(|_| vec!["coop up --json printed no review.".into()])
                 }
@@ -197,6 +206,12 @@ impl Session {
         });
         session.start_when_answered();
         session
+    }
+
+    /// A simulated review still being read, after coop printed `stderr` to say what it downloads.
+    pub fn simulated_reading(project: &str, stderr: &str, serve: Option<bool>) -> Arc<Session> {
+        let state = State { downloading: downloading_image(stderr), ..Default::default() };
+        Arc::new(Session { state: Mutex::new(state), ..Session::new(project, "", PathBuf::new(), true, serve) })
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
@@ -339,6 +354,20 @@ impl Session {
         self.lock().done
     }
 
+    /// While the review is read: "Downloading <image> to read what it needs…" once coop said it
+    /// downloads a service's image, built from that image's name only.
+    pub fn downloading(&self) -> Option<String> {
+        let state = self.lock();
+        let image = state.downloading.as_ref().filter(|_| state.doc.is_none() && state.failed.is_none())?;
+        Some(format!("Downloading {image} to read what it needs…"))
+    }
+
+    /// The approved `uses:` dependencies this start starts first. Shown only: nothing is asked about
+    /// them and the start's arguments do not change.
+    pub fn start_uses(&self) -> Vec<StartUse> {
+        self.lock().doc.as_ref().map(start_uses).unwrap_or_default()
+    }
+
     /// The approved start's `coop` arguments, once, for the console to run. A closed panel has none.
     pub fn take_start(&self) -> Option<Vec<String>> {
         if self.cancelled.load(Ordering::Relaxed) {
@@ -393,9 +422,31 @@ impl Session {
         command
     }
 
-    fn coop(&self, args: &[&str]) -> std::io::Result<(bool, String, String)> {
-        let out = self.command(args).output()?;
-        Ok((out.status.success(), String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned()))
+    /// `coop` with its stderr read as it comes, for the one line that says a review downloads a
+    /// service's image. Nothing else it prints reaches the panel while it reads.
+    fn coop_reading(&self, args: &[&str]) -> std::io::Result<(bool, String, String)> {
+        let mut child = self.command(args).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+        let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
+        let (stdout, stderr) = std::thread::scope(|s| {
+            let out = s.spawn(move || {
+                let mut all = Vec::new();
+                if let Some(mut pipe) = stdout {
+                    let _ = pipe.read_to_end(&mut all);
+                }
+                String::from_utf8_lossy(&all).into_owned()
+            });
+            let mut all = String::new();
+            for line in stderr.into_iter().flat_map(|pipe| BufReader::new(pipe).split(b'\n').map_while(Result::ok)) {
+                let line = String::from_utf8_lossy(&line);
+                if let Some(image) = downloading_image(&line) {
+                    self.lock().downloading = Some(image);
+                }
+                all.push_str(&line);
+                all.push('\n');
+            }
+            (out.join().unwrap_or_default(), all)
+        });
+        Ok((child.wait()?.success(), stdout, stderr))
     }
 
     /// `coop` with each line it prints added to the session's output as it comes.
@@ -453,6 +504,7 @@ pub fn probe(dir: &str, answers: &str) -> i32 {
                 println!("  {}{}{}", row.mark, "  ".repeat(row.depth), row.text);
             }
         }
+        println!("also starts: {:?}", session.start_uses());
         println!("answered: {:?}", r.answered);
         println!("question: {:?}", r.question);
         println!("working: {:?}", r.working);
@@ -520,6 +572,45 @@ fn questions(doc: &Value) -> Vec<Ask> {
         asked.push(Ask::Restart);
     }
     asked
+}
+
+/// A `uses:` dependency a start starts first, from `start_uses`: its name and checkout as plain text
+/// (control characters and escape codes removed, clipped), and its host ports.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StartUse {
+    pub name: String,
+    pub path: String,
+    pub ports: Vec<u64>,
+}
+
+fn start_uses(doc: &Value) -> Vec<StartUse> {
+    list(doc, "start_uses")
+        .iter()
+        .map(|u| StartUse {
+            name: shown(&text(u, "name")),
+            path: shown(&text(u, "path")),
+            ports: list(u, "ports").iter().filter_map(Value::as_u64).collect(),
+        })
+        .filter(|u| !u.name.is_empty())
+        .collect()
+}
+
+/// A value from a command's output as the panel draws it: one plain line, clipped.
+fn shown(raw: &str) -> String {
+    let line = crate::model::plain_line(raw).trim().to_string();
+    match line.char_indices().nth(VALUE_CHARS) {
+        Some((at, _)) => format!("{}…", &line[..at]),
+        None => line,
+    }
+}
+
+/// The image in coop's `Downloading <image> for service <name>…` line, as plain text; None for any
+/// other line.
+fn downloading_image(line: &str) -> Option<String> {
+    let line = crate::model::plain_line(line);
+    let (image, _) = line.trim().strip_prefix(DOWNLOAD_PREFIX)?.split_once(DOWNLOAD_SERVICE)?;
+    let image = shown(image);
+    (!image.is_empty() && !image.contains(char::is_whitespace)).then_some(image)
 }
 
 /// The dependencies the review would restart, as coop names them: `uses.<name>`.
@@ -1033,6 +1124,77 @@ mod tests {
         doc.as_object_mut().unwrap().remove("restart_uses");
         assert_eq!(questions(&doc), [Ask::Files]);
         assert!(!start_args(vec!["up".into()], &doc, &[true, true]).contains(&"--restart-uses".to_string()));
+    }
+
+    /// coop's own review (internal/cli/up_review_json.go) with the dependency a start starts first.
+    const START_USES_REVIEW: &str = r#"{"version":1,"project":"/Users/me/code/web","compose":"","compose_sha256":"","uses_sha256":"6bcc50fd","ask_volumes":false,"start_uses":[{"name":"api","path":"/Users/me/code/api","ports":[22683,28087]}],"serve":{"command":"npm run dev -- --host 0.0.0.0 'a b'","watch":false,"egress":"offline","services":false},"digest":"513d95e3"}"#;
+
+    #[test]
+    fn the_dependencies_a_start_starts_are_listed_and_change_nothing_it_runs() {
+        let doc: Value = serde_json::from_str(START_USES_REVIEW).unwrap();
+        let session = Session::simulated("web", doc.clone(), Some(false));
+        assert_eq!(session.start_uses(), vec![StartUse { name: "api".into(), path: "/Users/me/code/api".into(), ports: vec![22683, 28087] }]);
+        // Nothing is asked about them, and the start is exactly the one without them.
+        assert!(questions(&doc).is_empty());
+        let mut without = doc.clone();
+        without.as_object_mut().unwrap().remove("start_uses");
+        assert_eq!(start_args(session.base(), &doc, &[]), start_args(session.base(), &without, &[]));
+        assert_eq!(session.take_start().unwrap(), strings(&["up", "--serve", "--digest", "513d95e3", "--yes"]));
+        assert!(Session::simulated("web", without, Some(false)).start_uses().is_empty());
+        // A name and a folder are drawn as plain text: no escape codes, no control characters, clipped.
+        let mut odd = doc;
+        odd["start_uses"] = json!([{"name": "a\u{1b}[31mpi\n", "path": format!("/x/{}", "d".repeat(400))}, {"name": "", "path": "/y"}]);
+        let uses = start_uses(&odd);
+        assert_eq!(uses.len(), 1, "a dependency with no name is not drawn");
+        assert_eq!((uses[0].name.as_str(), uses[0].ports.len()), ("api", 0));
+        assert!(uses[0].path.ends_with('…') && uses[0].path.chars().count() == VALUE_CHARS + 1);
+    }
+
+    #[test]
+    fn only_coop_s_download_line_names_an_image_while_the_review_is_read() {
+        assert_eq!(DOWNLOAD_PREFIX, "Downloading ");
+        assert_eq!(downloading_image("Downloading postgres:18 for service db…").as_deref(), Some("postgres:18"));
+        assert_eq!(downloading_image("\u{1b}[2mDownloading ghcr.io/a/b@sha256:aa for service x for service y…\u{1b}[0m").as_deref(), Some("ghcr.io/a/b@sha256:aa"));
+        for other in ["Pulling postgres:18", "downloading postgres:18 for service db…", "Downloading postgres:18", "  Downloading x y for service db…", "Downloading  for service db…"] {
+            assert_eq!(downloading_image(other), None, "{other}");
+        }
+        let session = Session::simulated_reading("web", "Downloading postgres:18 for service db…", None);
+        assert_eq!(session.downloading().as_deref(), Some("Downloading postgres:18 to read what it needs…"));
+        assert_eq!(session.review().working, Some(READING));
+        assert_eq!(Session::simulated_reading("web", "Step 3/9 RUN npm ci", None).downloading(), None);
+        // Once the review is printed the line is no longer what the panel waits for.
+        let read = Session::simulated("web", review_doc(), None);
+        read.lock().downloading = Some("postgres:18".into());
+        assert_eq!(read.downloading(), None);
+    }
+
+    /// A real child's stderr reaches the waiting panel while stdout stays the one review document.
+    #[test]
+    fn a_review_s_download_line_is_read_from_stderr_while_it_waits() {
+        let dir = scratch("download-line");
+        let script = dir.join("coop");
+        let gate = dir.join("go");
+        std::fs::write(
+            &script,
+            format!(
+                "#!/bin/sh\necho 'Downloading postgres:18 for service db…' >&2\nwhile [ ! -e '{}' ]; do sleep 0.05; done\necho '{}'\n",
+                gate.display(),
+                review_doc()
+            ),
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let session = Session::start_with("p", dir.to_str().unwrap(), script, true, None);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while session.downloading().is_none() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(session.downloading().as_deref(), Some("Downloading postgres:18 to read what it needs…"));
+        std::fs::write(&gate, "").unwrap();
+        let review = wait(&session, |r| r.question.is_some());
+        assert_eq!(review.question.as_deref(), Some(VOLUMES_QUESTION));
+        assert_eq!(session.downloading(), None);
     }
 
     #[test]
