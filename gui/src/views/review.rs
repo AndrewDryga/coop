@@ -5053,7 +5053,8 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
     let detail_width = width - list_width(window);
     let (mut commits, older) = shell.shipped_order.list(w, &shell.scope);
     // The search narrows every section by name, subject, project and sha.
-    let typed = shell.review_search.read(cx).content.trim().to_lowercase();
+    let raw = shell.review_search.read(cx).content.trim().to_string();
+    let typed = raw.to_lowercase();
     let q = typed.as_str();
 
     // Forks: what waits to merge first, then what is still being worked on.
@@ -5079,9 +5080,20 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
     // Older commits read for a search: until they arrive, an empty list is not "Nothing matches".
     let reading = !q.is_empty() && live::reading_history();
     let mut list: Vec<AnyElement> = Vec::new();
-    if forks.is_empty() && branches.is_empty() && entries.is_empty() && commits.is_empty() && !reading {
-        list.push(div().px(px(16.)).py(px(10.)).text_color(theme::muted()).child("Nothing matches").into_any_element());
+    let none = forks.is_empty() && branches.is_empty() && entries.is_empty() && commits.is_empty() && !reading;
+    if none {
+        list.push(no_match(shell, &raw, w, &older, cx).into_any_element());
     }
+    // An open fork, branch or commit the search leaves out of the list: the detail says so.
+    let hidden = !q.is_empty()
+        && match &shell.landing {
+            Some(Landing::Fork { project, name }) => !forks.iter().any(|(p, f)| &p.name == project && &f.name == name),
+            Some(Landing::Branch { project }) => {
+                !branches.iter().any(|(p, ..)| &p.name == project) && !entries.iter().any(|p| &p.name == project)
+            }
+            Some(Landing::Commit { project, sha }) => !commits.iter().any(|c| &c.project == project && &c.sha == sha),
+            None => false,
+        };
     if !forks.is_empty() {
         list.push(section("Forks", forks.len()).into_any_element());
     }
@@ -5398,7 +5410,7 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
     // Older commits being read, or more to come: one placeholder row either way.
     if reading {
         list.push(commit_placeholder().into_any_element());
-    } else if !q.is_empty() && shown >= commits.len() && !older.is_empty() {
+    } else if !none && !q.is_empty() && shown >= commits.len() && !older.is_empty() {
         let older: Vec<String> = older.iter().filter_map(|n| w.project(n)).map(|p| p.path.clone()).collect();
         list.push(
             ghost_button("commit-search-older", "Search older commits", false)
@@ -5447,8 +5459,47 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
                         .scrolled(&shell.scroll("landing")),
                 ),
         )
-        .child(div().flex_1().min_w_0().h_full().flex().flex_col().child(detail))
+        .child(div().flex_1().min_w_0().h_full().flex().flex_col().when(hidden, |d| d.child(outside_search(&raw))).child(detail))
         .into_any_element()
+}
+
+/// What the list shows when the search finds nothing: the typed text, a button that clears it
+/// and, when the history has older commits, one that reads them for the search.
+fn no_match(shell: &Shell, typed: &str, w: &World, older: &[&str], cx: &mut Context<Shell>) -> Div {
+    let field = shell.review_search.clone();
+    let clear = placed(button("review-clear-search", "Clear search", false), "review clear search").on_click(cx.listener(move |_, _, _, cx| {
+        field.update(cx, |i, cx| i.set_text("", cx));
+        cx.notify();
+    }));
+    let older: Vec<String> = older.iter().filter_map(|n| w.project(n)).map(|p| p.path.clone()).collect();
+    let search_older = (!typed.is_empty() && !older.is_empty()).then(|| {
+        button("commit-search-older", "Search older commits", false).on_click(cx.listener(move |_, _, _, cx| {
+            for path in &older {
+                live::more_history(path);
+            }
+            cx.notify();
+        }))
+    });
+    empty_state("search", &format!("No fork, branch or commit matches “{typed}”"), "").child(
+        div().mt(px(theme::SPACE_12)).flex().gap(px(theme::SPACE_8)).child(clear).children(search_older),
+    )
+}
+
+/// A line over the detail when the search leaves the open fork, branch or commit out of the list.
+fn outside_search(typed: &str) -> Div {
+    div()
+        .flex_none()
+        .px(px(theme::SPACE_16))
+        .py(px(theme::SPACE_6))
+        .flex()
+        .items_center()
+        .gap(px(theme::SPACE_6))
+        .border_b_1()
+        .border_color(theme::rule())
+        .text_size(px(theme::TEXT_SM))
+        .text_color(theme::muted())
+        .child(icon("search", theme::ICON_SM, theme::muted()))
+        .child(div().min_w_0().child(format!("Not in the list: it does not match the search “{typed}”")))
 }
 
 #[cfg(test)]

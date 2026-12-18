@@ -859,7 +859,10 @@ branch, a worktree by its name, branch or repository, an unpushed branch by its 
 and a commit by its subject, task, project, repository or the start of its sha. A branch found only
 by some of its commits lists just those, and Not pushed then counts them out of all its commits:
 **Push all** still pushes every branch. The search covers the commits read so far; **Search older
-commits** at the end of the list reads the next 60.
+commits** at the end of the list reads the next 60. A search that finds nothing shows "No fork,
+branch or commit matches" with the typed text, a **Clear search** button and, when older commits
+exist, **Search older commits**. When the search leaves the open fork, branch or commit out of the
+list, a line over the detail says so.
 
 A fork's meter counts reviewed tasks as done. Tasks currently under review and
 blocked tasks are included in the total. Discard returns assignments to Todo,

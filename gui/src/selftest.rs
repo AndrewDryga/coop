@@ -4445,6 +4445,14 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     send(cx, vec![]);
     let shown = window.update(cx, |s, _, _| !s.branch_rows.contains_key("atlas-api")).unwrap_or(false);
     check("an unpushed commit opens from under its branch row, and the row's arrow folds and shows them", opened && folded && shown);
+    // A search that finds nothing offers Clear search, which empties the field.
+    let _ = window.update(cx, |s, _, cx| s.review_search.update(cx, |i, cx| i.set_text("zzzzqq", cx)));
+    let _ = crate::controls::take_place("review clear search");
+    send(cx, vec![]);
+    press(cx, "review clear search");
+    send(cx, vec![]);
+    let cleared = window.update(cx, |s, _, cx| s.review_search.read(cx).content.is_empty()).unwrap_or(false);
+    check("Clear search under a Review search that matches nothing empties the search", cleared);
 
     // The diff by keyboard: the arrows move a line and Return opens a comment on it.
     let _ = window.update(cx, |s, window, cx| {
