@@ -65,6 +65,11 @@ func ReviewProjectNetworkForget(project string) (_ *ProjectNetworkForget, err er
 // Approval is what would be removed, nil when nothing is remembered here.
 func (f *ProjectNetworkForget) Approval() *networkstate.Approval { return f.record.Approval }
 
+// Inherited reports when forgetting opts just this worktree out of its main checkout's approval.
+func (f *ProjectNetworkForget) Inherited() bool {
+	return f.record.Approval != nil && f.record.Approval.ProjectID != f.record.ID
+}
+
 // Path is the canonical project path the approval was reviewed for.
 func (f *ProjectNetworkForget) Path() string { return f.record.Path }
 

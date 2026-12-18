@@ -82,28 +82,11 @@ func ProjectNetworkAccess(ctx context.Context, cfg *config.Config, repo string) 
 		return NetworkAccess{}, err
 	}
 	out.OptionalSecrets = input.Secrets.Optional()
-	store, err := networkstate.OpenExisting(root, nil)
-	if errors.Is(err, fs.ErrNotExist) {
-		out.Source, out.Add, out.RequestedMode = postureSource(input, nil), out.Requested, approvalMode(input, nil)
-		return out.withRefusal(p), nil
-	}
-	if err != nil {
-		return NetworkAccess{}, err
-	}
-	defer store.Close()
-	if out.Approval, err = store.Approval(canonical); err != nil {
-		return NetworkAccess{}, err
-	}
-	// The change is the one `coop approve` would show, so it starts where a review starts: for one
-	// upgrade, from an approval an older Coop filed, which out.Approval never lists as in effect.
-	prior, err := store.PriorApproval(canonical)
-	if err != nil {
-		return NetworkAccess{}, err
-	}
-	out.Source, out.RequestedMode = postureSource(input, out.Approval), approvalMode(input, prior)
-	out.Add, out.Remove = NetworkRuleDiff(approvedEnvelope(prior), out.Requested)
-	if prior != nil {
-		out.ApprovedSecrets, out.ApprovedOptional = prior.Secrets, prior.OptionalSecrets
+	out.Approval = preview.Approval
+	out.Source, out.RequestedMode = postureSource(input, out.Approval), approvalMode(input, out.Approval)
+	out.Add, out.Remove = NetworkRuleDiff(approvedEnvelope(out.Approval), out.Requested)
+	if out.Approval != nil {
+		out.ApprovedSecrets, out.ApprovedOptional = out.Approval.Secrets, out.Approval.OptionalSecrets
 	}
 	return out.withRefusal(p), nil
 }
@@ -241,10 +224,20 @@ func projectNetworkReviewFor(cfg *config.Config, repo string, proposed *project.
 		return projectNetworkReviewInputs{}, previewErr
 	}
 	pending := preview.Pending
+	// Adding the first service saves a local approval. Show the inherited
+	// rules for review before the service offer can make them permanent.
+	localReview := false
+	if before == nil && preview.Approval != nil && len(preview.Approval.Envelope) != 0 && len(preview.Approval.Services) == 0 {
+		services, err := ServicesRefusalUnder(cfg, repo, NetworkAccess{Mode: preview.Mode, Approval: preview.Approval})
+		if err != nil {
+			return projectNetworkReviewInputs{}, err
+		}
+		localReview = services != nil && len(services.Offer()) != 0
+	}
 	// An approved SSH key the agent no longer holds is a question too when one key can replace it.
 	plan := projectSSHPlan(p, before)
 	return projectNetworkReviewInputs{canonical: canonical, project: p, root: root, exposed: exposed, admission: input,
-		before: before, pending: pending, sshPlan: plan, needs: modeChanged || pending != nil || plan.Repicks()}, nil
+		before: before, pending: pending, sshPlan: plan, needs: modeChanged || pending != nil || localReview || plan.Repicks()}, nil
 }
 
 // PreviewProjectNetwork is the review ReviewProjectNetworkContext would show, read from the same

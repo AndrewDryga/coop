@@ -21,6 +21,8 @@ type ApprovalRecord struct {
 	ID   string
 	// old are the files an older coop filed for this project (old_records.go), which Forget removes.
 	old []string
+	// An inherited approval can only be withdrawn here. ID remains the worktree's.
+	inherited bool
 }
 
 // OldFiles are the records an older coop filed for this project that Forget also removes.
@@ -44,7 +46,7 @@ func (s *Store) ApprovalAt(project string) (ApprovalRecord, error) {
 	if err := s.intactAuthority(); err != nil {
 		return ApprovalRecord{}, err
 	}
-	canonical, err := canonicalPath(project)
+	canonical, err := projectRecordPath(project)
 	if err != nil {
 		return ApprovalRecord{}, err
 	}
@@ -61,6 +63,17 @@ func (s *Store) ApprovalAt(project string) (ApprovalRecord, error) {
 	// among the files Forget removes.
 	if record.Approval, err = s.approval(id); err != nil && !slices.Contains(record.old, approvalRecord(id)) {
 		return ApprovalRecord{}, err
+	}
+	if record.Approval == nil && len(record.old) == 0 {
+		if info, err := os.Stat(canonical); err == nil && info.IsDir() {
+			p, err := s.networkPolicy(canonical)
+			if err != nil {
+				return ApprovalRecord{}, err
+			}
+			if p.inherited {
+				record.Approval, record.inherited = p.approval, true
+			}
+		}
 	}
 	return record, nil
 }
@@ -92,6 +105,16 @@ func (s *Store) Forget(ctx context.Context, record ApprovalRecord) (bool, error)
 		}
 		if err != nil {
 			current = nil
+		}
+		if record.inherited {
+			if current != nil {
+				return errors.New("this worktree now has its own network approval — review it again")
+			}
+			if withdrawn, err := s.withdrawn(record.ID); err != nil || withdrawn {
+				return err
+			}
+			removed = true
+			return s.recordWithdrawal(record.ID)
 		}
 		// The barrier goes down FIRST. Removing the grant is what
 		// makes this project's mode fall back to coop's built-in default, so the

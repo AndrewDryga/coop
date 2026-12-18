@@ -44,7 +44,10 @@ type Admission struct {
 // apart — a pending request is exactly what it exists to show, so refusing to
 // describe the project would hide the one fact the operator came for.
 type AdmissionPreview struct {
-	Mode egress.Mode
+	// Approval is the same decision used for Mode and Pending. Reading the
+	// checkout's own record separately would miss an inherited policy.
+	Approval *Approval
+	Mode     egress.Mode
 	// Default is true when no input chose Mode — no flag, remembered approval,
 	// COOP_EGRESS, project mode or rule — so the built-in filtered default did.
 	// A launch tells the person so; it grants nothing.
@@ -300,29 +303,18 @@ func orphanedProjectMarker(project string) (bool, error) {
 // deriving any filtered dependency. Admit rereads approval and performs the
 // actual authorization once those dependencies exist.
 func (s *Store) admissionPreview(project string, input Admission) (AdmissionPreview, error) {
-	if err := s.authorityAvailable(); err != nil {
-		return AdmissionPreview{}, err
-	}
-	id, canonical, _, err := s.projectIdentity(project)
+	policy, err := s.admissionPolicy(project, input)
 	if err != nil {
 		return AdmissionPreview{}, err
 	}
-	approval, err := s.approval(id)
-	if err != nil {
-		return AdmissionPreview{}, err
-	}
-	withdrawn, err := s.withdrawn(id)
-	if err != nil {
-		return AdmissionPreview{}, err
-	}
-	preview, err := input.preview(approval, withdrawn)
+	preview, err := input.preview(policy.approval, policy.withdrawn)
 	if err != nil {
 		return AdmissionPreview{}, err
 	}
 	// A replaced project directory is exactly the pending review this view
 	// exists to report: describing it beats failing the read nobody can act on.
-	if drift := s.checkDirectory(approval, canonical); drift != nil {
-		preview.Pending = drift
+	if policy.drift != nil {
+		preview.Pending = policy.drift
 	}
 	return preview, nil
 }
@@ -339,7 +331,7 @@ func (a Admission) preview(approval *Approval, withdrawn bool) (AdmissionPreview
 	if pending == nil {
 		pending = withdrawalBarrier(withdrawn, mode)
 	}
-	return AdmissionPreview{Mode: mode, Default: a.defaulted(approval), Pending: pending}, nil
+	return AdmissionPreview{Approval: approval, Mode: mode, Default: a.defaulted(approval), Pending: pending}, nil
 }
 
 // Admit is the shared new-run authority boundary. A concurrent approval change
@@ -355,45 +347,34 @@ func (s *Store) Admit(project string, input Admission) (egress.Snapshot, error) 
 // authorized assembles Admit's input. Read one approval for both posture and envelope checks:
 // rereading between them could combine two different operator decisions.
 func (s *Store) authorized(project string, input Admission) (string, egress.Mode, []egress.Input, error) {
-	if err := s.authorityAvailable(); err != nil {
-		return "", "", nil, err
-	}
-	id, canonical, _, err := s.projectIdentity(project)
+	policy, err := s.admissionPolicy(project, input)
 	if err != nil {
 		return "", "", nil, err
 	}
-	approval, err := s.approval(id)
-	if err != nil {
-		return "", "", nil, err
+	if policy.drift != nil {
+		return "", "", nil, policy.drift
 	}
-	if err := s.checkDirectory(approval, canonical); err != nil {
-		return "", "", nil, err
-	}
-	mode, err := input.resolveMode(approval)
+	mode, err := input.resolveMode(policy.approval)
 	if err != nil {
 		return "", "", nil, err
 	}
 	// The withdrawal barrier is enforced HERE too, not only in the preview: a
 	// caller that admits without previewing must not be the one path that walks
 	// through a withdrawal back into the built-in default.
-	withdrawn, err := s.withdrawn(id)
-	if err != nil {
-		return "", "", nil, err
-	}
-	if barrier := withdrawalBarrier(withdrawn, mode); barrier != nil {
+	if barrier := withdrawalBarrier(policy.withdrawn, mode); barrier != nil {
 		return "", "", nil, barrier
 	}
 	if err := s.checkBundles(input.Bundles); err != nil {
 		return "", "", nil, err
 	}
-	if err := s.checkRequests(approval, input.Requests, input.Bundles); err != nil {
+	if err := s.checkRequests(policy.approval, input.Requests, input.Bundles); err != nil {
 		return "", "", nil, err
 	}
 	operator := append([]egress.Input{}, input.Operator...)
 	if mode == egress.Filtered {
 		operator = append(operator, input.Automatic...)
 	}
-	return id, mode, operator, nil
+	return policy.id, mode, operator, nil
 }
 
 // HostOffline reports a COOP_EGRESS=offline that decides this run: only a flag can outrank it.

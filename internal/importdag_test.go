@@ -68,7 +68,7 @@ var allowedEdges = map[string][]string{
 	"mcp":                   nil,
 	"networkgateway":        {"egress", "networkview", "randid", "safefile"},
 	"networkreport":         {"egress", "networkstate", "networkview", "ui"},
-	"networkstate":          {"egress", "fsidentity", "networkview", "processidentity", "project", "randid"},
+	"networkstate":          {"egress", "forkspace", "fsidentity", "networkview", "processidentity", "project", "randid"},
 	"networkview":           {"egress"},
 	"preset":                {"agent", "safefile", "shadowpath", "yamltext"},
 	"processidentity":       nil,

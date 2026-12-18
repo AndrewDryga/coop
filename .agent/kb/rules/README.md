@@ -151,6 +151,7 @@ updated: <YYYY-MM-DD>                # last edit
 
 **Security**
 - [forks-snapshot-parent-approvals](forks-snapshot-parent-approvals.md) — creation-only snapshots preserve approved inputs with fresh fork identities; later parent grants never carry over
+- [linked-worktree-network-approval](linked-worktree-network-approval.md) — reuse the main checkout’s network approval only for a verified Git worktree with the same policy
 - [case-exposure-has-persistent-approval](case-exposure-has-persistent-approval.md) — require explicit coop approve --case-exposure for mount-fallback file access without granting future paths or policy writes
 - [restricted-project-builds-are-explicit](restricted-project-builds-are-explicit.md) — only a person approves new project build files; restricted launches rebuild by themselves only the exact files already approved
 - [eval-oracles-outside-agent-authority](eval-oracles-outside-agent-authority.md) — hidden eval material stays outside mounts, Git history, images, caches and every candidate tool path

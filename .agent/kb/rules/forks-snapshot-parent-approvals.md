@@ -4,7 +4,7 @@ description: new forks snapshot existing host approvals with fresh identities an
 scope: security
 sources: [internal/cli/fork_isolated.go, internal/cli/fork_cmd.go, internal/box/fork_approvals.go, internal/box/caseapproval.go, internal/networkstate/fork_approvals.go, internal/box/project_build.go, internal/forkctl/rm.go, internal/forkctl/merge.go, internal/cli/fork_approval_snapshot_test.go, internal/box/fork_approvals_test.go, internal/networkstate/fork_approvals_test.go, internal/box/uses.go, internal/box/project_mcp.go]
 check: "go test ./internal/cli -run 'TestForkApprovalSnapshot|TestForkApprovalRecoveryFollowsTheRefusal|TestForkFreshTakesTheParentsApprovalsAgain|TestForkApprovalSnapshotCopiesUsesAndMCP'"
-updated: 2026-12-14
+updated: 2026-12-17
 ---
 
 # Snapshot approved inputs when creating a fork
@@ -15,6 +15,8 @@ unpublished checkout. Re-key host records to fresh fork identities, preserving t
 digests, secret paths, accepted exposure paths, image pins and volume bindings. Project files and
 copied public markers never grant authority. Preserve withdrawal barriers and refuse invalid parent
 identities. Reopening a fork never reads newer parent grants.
+
+Keep legacy linked forks separate from ordinary [[linked-worktree-network-approval]].
 
 **Why:** the owner decided, on 2026-11-05: "Forks should not wait for approval. When you create a
 fork we should take whatever is already approved on project we fork from." Four detached forks had
@@ -32,6 +34,7 @@ Removing a fork retires what it holds through its own markers before the checkou
 (`box.RetireForkApprovals`), keeping withdrawal barriers and the parent's grants.
 
 ## Changelog
+- 2026-12-17 — Checked independent clones, ordinary worktrees, managed forks, service startup and both withdrawal paths. Legacy linked forks keep their original boundary.
 - 2026-12-14 — the `uses:` and `mcp:` approvals (the uses state file) were not copied, so every
   fork box ran without the project's dependencies and MCP servers until `coop approve` in the fork.
   Creation now copies the record to the fork's path minus started producers; removal deletes it

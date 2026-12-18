@@ -403,7 +403,7 @@ func prepareFilteredExecution(ctx context.Context, cfg *config.Config, rt runtim
 		}
 		// The remembered approval, not the snapshot, carries what each service
 		// was approved to BE. A capture cannot answer that: it froze the rules.
-		approval, err := capture.Store.Approval(project)
+		approval, err := capture.Store.ServiceApproval(project, approvedServices)
 		if err != nil {
 			return f, err
 		}

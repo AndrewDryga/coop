@@ -111,3 +111,24 @@ func TestDestroyIgnoresALinkedWorktreePointerElsewhere(t *testing.T) {
 		})
 	}
 }
+
+func TestWorktreeParent(t *testing.T) {
+	repo := committedSetupRepo(t)
+	if parent := WorktreeParent(repo); parent != "" {
+		t.Fatalf("independent checkout inherited %q", parent)
+	}
+	if parent := WorktreeParent(linkedWorktreeFork(t, repo, "legacy")); parent != "" {
+		t.Fatalf("legacy fork inherited %q", parent)
+	}
+	tree := filepath.Join(t.TempDir(), "tree")
+	gitIn(t, repo, "worktree", "add", "-q", "--detach", tree)
+	if parent := WorktreeParent(tree); !sameFile(parent, repo) {
+		t.Fatalf("got %q, want %q", parent, repo)
+	}
+	if err := os.WriteFile(filepath.Join(repo, ".git", "commondir"), []byte("elsewhere"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if parent := WorktreeParent(tree); parent != "" {
+		t.Fatalf("redirected parent %q", parent)
+	}
+}

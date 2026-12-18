@@ -146,6 +146,7 @@
 <li class="reference-subsection"><a href="#approving-from-a-program">Approving from a program</a></li>
 <li class="reference-subsection"><a href="#pending-requests">Pending requests</a></li>
 <li class="reference-subsection"><a href="#access-for-one-run">Access for one run</a></li>
+<li class="reference-subsection"><a href="#linked-git-worktrees">Linked Git worktrees</a></li>
 <li class="reference-subsection"><a href="#the-approval-follows-the-directory">The approval follows the directory</a></li>
 <li class="reference-subsection"><a href="#forgetting-an-approval">Forgetting an approval</a></li>
 <li><a href="#when-a-run-is-interrupted">When a run is interrupted</a></li>
@@ -1635,6 +1636,15 @@ egress_rules:
 <p>Keep the file outside the project. co:op refuses a rules file inside a folder mounted into the
 agent&#39;s box, where the agent could write its own rules. co:op also refuses a file with other hard
 links or one that someone else can change.</p>
+<h3 id="linked-git-worktrees">Linked Git worktrees</h3>
+<p>A linked Git worktree can use the main checkout’s network approval when its mode, rules and
+Compose service definitions match the approved settings. co:op checks Git’s registration in
+both directions and verifies the main checkout’s approval each time a new run starts. An
+independent clone needs its own approval, even with the same remote and settings.</p>
+<p>If you change a rule, run <code>coop approve</code> in the worktree to review its new policy. Policies
+with API secrets or SSH keys always need a separate approval. A local approval takes precedence.
+Run <code>coop net forget</code> in a worktree to stop inheritance there. Withdrawing the main checkout’s
+approval stops new runs from using it in every worktree that relied on it.</p>
 <h3 id="the-approval-follows-the-directory">The approval follows the directory</h3>
 <p>An approval belongs to the project directory you approved, not to whatever is at its path. If you
 move an approved checkout away and put another checkout at the same path, co:op refuses the next

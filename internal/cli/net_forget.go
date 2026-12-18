@@ -102,6 +102,9 @@ func forgetProject(ctx context.Context, path string, confirm func(string) bool) 
 		return 1, netTerminalOnly("coop net forget")
 	}
 	err = confirmNetForget(ctx, review, os.Stderr, func() bool {
+		if review.Inherited() {
+			return confirm(fmt.Sprintf("Stop inheriting network approval in %s? The main checkout keeps its approval.", ui.SafeInline(review.Path())))
+		}
 		return confirm(netForgetPromptForPath(review.Path()))
 	})
 	declined := errors.Is(err, errNetDeclined)

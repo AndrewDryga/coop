@@ -13,6 +13,7 @@ import (
 	agents "github.com/AndrewDryga/coop/internal/agent"
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/egress"
+	"github.com/AndrewDryga/coop/internal/forkspace"
 	"github.com/AndrewDryga/coop/internal/networkstate"
 	"github.com/AndrewDryga/coop/internal/project"
 	"github.com/AndrewDryga/coop/internal/runtime"
@@ -560,7 +561,13 @@ func NetworkApprovalFiles(repo string) []string {
 	if err != nil {
 		return nil
 	}
-	return append(networkstate.ApprovalChangeFiles(root, canonical), filepath.Join(canonical, networkstate.ProjectApprovalMarker))
+	files := append(networkstate.ApprovalChangeFiles(root, canonical), filepath.Join(canonical, networkstate.ProjectApprovalMarker))
+	// Approval changes advance the host counter, but losing the registration
+	// or deleting the main checkout's marker does not.
+	if parent := forkspace.WorktreeParent(canonical); parent != "" {
+		files = append(files, filepath.Join(parent, networkstate.ProjectApprovalMarker))
+	}
+	return files
 }
 
 // ProjectBuildChangeFiles are the files whose modification time moves when the answer of

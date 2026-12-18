@@ -46,6 +46,7 @@ this one has it.
   fixture programs import internal packages to act as independent oracles ([[agents-are-one-file]]).
 
 ## Changelog
+- 2026-12-17 — Added `networkstate → forkspace` so admission uses the same bounded Git pointer reads and backlink proof as host Git operations.
 - 2026-12-17 — Recorded the existing scaffold → egress dependency. Project
   settings use the same rule types, coverage and normalization as admission.
   The CLI still owns the host review and approval.

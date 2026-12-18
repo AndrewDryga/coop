@@ -1334,6 +1334,18 @@ Keep the file outside the project. co:op refuses a rules file inside a folder mo
 agent's box, where the agent could write its own rules. co:op also refuses a file with other hard
 links or one that someone else can change.
 
+### Linked Git worktrees
+
+A linked Git worktree can use the main checkout’s network approval when its mode, rules and
+Compose service definitions match the approved settings. co:op checks Git’s registration in
+both directions and verifies the main checkout’s approval each time a new run starts. An
+independent clone needs its own approval, even with the same remote and settings.
+
+If you change a rule, run `coop approve` in the worktree to review its new policy. Policies
+with API secrets or SSH keys always need a separate approval. A local approval takes precedence.
+Run `coop net forget` in a worktree to stop inheritance there. Withdrawing the main checkout’s
+approval stops new runs from using it in every worktree that relied on it.
+
 ### The approval follows the directory
 
 An approval belongs to the project directory you approved, not to whatever is at its path. If you

@@ -366,7 +366,7 @@ func (s *Store) projectID(project string) (string, error) {
 // another at the same path would inherit its grants — so callers that authorize
 // a launch compare the recorded inode too.
 func (s *Store) projectIdentity(project string) (string, string, os.FileInfo, error) {
-	canonical, err := canonicalPath(project)
+	canonical, err := projectRecordPath(project)
 	if err != nil {
 		return "", "", nil, err
 	}
@@ -378,6 +378,16 @@ func (s *Store) projectIdentity(project string) (string, string, os.FileInfo, er
 		return "", "", nil, err
 	}
 	return s.projectKey(canonical), canonical, info, nil
+}
+
+// A case alias must neither bypass a local withdrawal nor create one under
+// a different ID. Keep canonicalPath's missing-checkout handling for Forget.
+func projectRecordPath(project string) (string, error) {
+	path, err := canonicalPath(project)
+	if err != nil {
+		return "", err
+	}
+	return fsidentity.StoredPath(path)
 }
 
 // projectKey is the one derivation of a project's record id, so the path that

@@ -2215,7 +2215,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 					return finish(-1, err)
 				}
 			}
-			approval, err := spec.CapturedEgress.Store.Approval(spec.CapturedEgress.Project)
+			approval, err := spec.CapturedEgress.Store.ServiceApproval(spec.CapturedEgress.Project, grants)
 			if err != nil {
 				return finish(-1, err)
 			}

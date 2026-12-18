@@ -499,7 +499,7 @@ func EditorBoxReadiness(ctx context.Context, cfg *config.Config, rt runtime.Runt
 	if len(grants) == 0 {
 		return nil // it starts no services, so nothing running keeps it out
 	}
-	approval, err := capture.Store.Approval(capture.Project)
+	approval, err := capture.Store.ServiceApproval(capture.Project, grants)
 	if err != nil {
 		return err
 	}
