@@ -2629,9 +2629,47 @@ pub fn users_question() -> String {
     format!(
         "In one to three plain sentences, for a reader who never reads code, say what a user of this \
          product will notice from this fork's work. Start that line with \"{FOR_USERS}\". If there is \
-         something to try, add a line that starts with \"{TRY_IT}\" and the steps. Answer here. Change \
-         no code."
+         something to try, add one line that starts with \"{TRY_IT}\" and the steps on that line. Answer \
+         here. Change no code."
     )
+}
+
+/// Where the agent's answer to `users_question` stands, read from what it said after it was asked.
+#[derive(Debug, PartialEq)]
+pub enum UsersAnswer {
+    Writing,
+    Given { for_users: Vec<String>, try_it: Vec<String> },
+    /// The agent stopped, and no message of its answer starts a line with `FOR_USERS`.
+    Missing,
+}
+
+/// The most of each kind of line the Summary shows from an answer, and the longest line.
+const ANSWER_LINES: usize = 4;
+const ANSWER_CHARS: usize = 400;
+
+/// One line of the agent's answer as plain text: no escape codes, control characters, or the
+/// invisible marks that reorder or hide text.
+fn answer_line(raw: &str) -> String {
+    let hidden = |c: &char| matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}');
+    plain_line(raw).chars().filter(|c| !hidden(c)).collect()
+}
+
+/// Reads the agent's answer to `users_question` from its messages since it was asked, oldest
+/// first. The newest message that holds the line wins: the agent may correct itself. At most
+/// `ANSWER_LINES` of each kind are kept, each on one line of at most `ANSWER_CHARS`.
+pub fn users_answer(said: &[&str], busy: bool) -> UsersAnswer {
+    if busy {
+        return UsersAnswer::Writing;
+    }
+    let kept = |lines: Vec<String>| lines.iter().take(ANSWER_LINES).map(|l| short(l, ANSWER_CHARS)).collect();
+    for text in said.iter().rev() {
+        let mut r = ForkReview { notes: text.lines().map(answer_line).collect(), ..Default::default() };
+        split_for_users(&mut r);
+        if !r.for_users.is_empty() {
+            return UsersAnswer::Given { for_users: kept(r.for_users), try_it: kept(r.try_it) };
+        }
+    }
+    UsersAnswer::Missing
 }
 
 /// What "Ask why" says in a fork's conversation about its loop that stopped: coop's reason and the end
@@ -5662,6 +5700,30 @@ mod preset_tests {
         assert_eq!(r.notes, ["Task b", "- Added a test.", "- What changes for your users:", "- Note: What changes for your users: none"]);
         let r = super::parse_review("Changes in fork b\n  Into: main\n\nAgent's notes\n  Task b:\n    - what changes for your users: Faster lists.\n");
         assert_eq!((r.for_users, r.try_it.len(), r.notes), (vec!["Faster lists.".to_string()], 0, vec!["Task b:".to_string()]));
+    }
+
+    /// The agent's answer to "Ask the agent to describe it" is read as plain text: escape codes,
+    /// control and hidden reordering characters go, a long line is cut, and the newest message
+    /// with the line wins. While it works the answer is being written; one without the line is missing.
+    #[test]
+    fn the_agents_answer_says_what_changes_for_users_in_plain_text() {
+        use super::UsersAnswer::*;
+        assert_eq!(super::users_answer(&["What changes for your users: Faster."], true), Writing);
+        assert_eq!(super::users_answer(&[], false), Missing);
+        assert_eq!(super::users_answer(&["I read the code.", "It exports CSV now. What changes for your users: none"], false), Missing);
+        let long = "x".repeat(1000);
+        let answer = format!(
+            "Sure.\n\n**What changes for your users:** \u{1b}[31mInvoices\u{1b}[0m export as \u{202e}CSV\u{7} [here](https://x.test).\n- How to try it: {long}"
+        );
+        let Given { for_users, try_it } = super::users_answer(&["What changes for your users: Old.", &answer, "Done."], false) else {
+            panic!("no answer read")
+        };
+        assert_eq!(for_users, ["Invoices export as CSV [here](https://x.test)."]);
+        assert_eq!(try_it.len(), 1);
+        assert_eq!(try_it[0].chars().count(), super::ANSWER_CHARS);
+        assert!(try_it[0].ends_with('…'));
+        let many = "What changes for your users: a\n".repeat(9);
+        assert!(matches!(super::users_answer(&[&many], false), Given { for_users, .. } if for_users.len() == super::ANSWER_LINES));
     }
 
     /// A rebased round is told apart from the notes written before it, from JSON and from text.

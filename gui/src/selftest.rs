@@ -4957,6 +4957,20 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         .update(cx, |s, _, _| s.tab == ui::Tab::Activity && s.fork_threads.contains_key(&("ledger".to_string(), "csv-export".to_string())))
         .unwrap_or(false);
     check("Ask the agent to describe it sends the question to the fork's conversation and opens it", asked);
+    // Its answer then leads the Summary in place of the notice, with no restart.
+    let _ = window.update(cx, |s, _, cx| {
+        s.tab = ui::Tab::Summary;
+        cx.notify();
+    });
+    let _ = crate::controls::take_place("ask for users");
+    send(cx, vec![]);
+    send(cx, vec![]);
+    let given = window
+        .update(cx, |s, _, _| {
+            matches!(s.users_answer("ledger", "csv-export"), Some(crate::model::UsersAnswer::Given { ref for_users, .. }) if !for_users.is_empty())
+        })
+        .unwrap_or(false);
+    check("the agent's answer shows on the fork's Summary in place of the Ask notice", given && crate::controls::take_place("ask for users").is_none());
     // The commit opened above stays open for the diff checks below.
     if let Ok(Some(ui::Landing::Commit { project, sha })) = landed {
         let _ = window.update(cx, |s, _, cx| s.open_commit(&project, &sha, cx));

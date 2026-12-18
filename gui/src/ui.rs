@@ -1150,6 +1150,9 @@ pub struct Shell {
     pub undo_ask: Option<(String, String)>,
     /// Forks whose agent was asked for changes, as (project, fork).
     pub asked: HashMap<(String, String), Asked>,
+    /// Forks whose agent was asked what changes for the person's users, as (project, fork): where
+    /// the question sits in the fork's conversation, so only what the agent says after it counts.
+    pub users_asked: HashMap<(String, String), usize>,
     /// What the open fork looked like when its review was read.
     review_sig: Option<ForkVersion>,
     review_request: u64,
@@ -1851,6 +1854,7 @@ impl Shell {
             diff_rows: ListState::new(0, ListAlignment::Top, px(600.)),
             diff_shape: Cell::new(0),
             asked: HashMap::new(),
+            users_asked: HashMap::new(),
             review_sig: None,
             review_request: 0,
             op: None,
@@ -6128,7 +6132,9 @@ impl Shell {
                     _ => format!("#{id} question: should this be an error, or fall back to the default?"),
                 })
                 .collect();
-            thread.push(crate::acp::Item::Agent(if lines.is_empty() {
+            thread.push(crate::acp::Item::Agent(if text == crate::model::users_question() {
+                crate::demo::USERS_ANSWER.to_string()
+            } else if lines.is_empty() {
                 "Simulated: the fork's agent would answer here.".to_string()
             } else {
                 format!("Simulated answer.\n\n```review\n{}\n```", lines.join("\n"))
@@ -6197,10 +6203,26 @@ impl Shell {
     /// the person's users, and the conversation opens to show the answer.
     pub fn ask_for_users(&mut self, project: &str, fork: &str, cx: &mut Context<Self>) {
         let shown = "What changes for your users, and how can I try it?".to_string();
-        if self.say_to_fork(project, fork, crate::model::users_question(), Some(shown), cx) {
+        if self.say_to_fork(project, fork, crate::model::users_question(), Some(shown.clone()), cx) {
             self.tab = Tab::Activity;
+            let key = (project.to_string(), fork.to_string());
+            let asked = self.fork_threads.get(&key).and_then(|t| t.items().iter().rposition(|i| *i == crate::acp::Item::You(shown.clone())));
+            if let Some(at) = asked {
+                self.users_asked.insert(key, at);
+            }
         }
         cx.notify();
+    }
+
+    /// The fork's agent's answer to "Ask the agent to describe it", while this window keeps it.
+    pub fn users_answer(&self, project: &str, fork: &str) -> Option<crate::model::UsersAnswer> {
+        let key = (project.to_string(), fork.to_string());
+        let at = *self.users_asked.get(&key)?;
+        let thread = self.fork_threads.get(&key)?;
+        let items = thread.items();
+        let said: Vec<&str> =
+            items.iter().skip(at + 1).filter_map(|i| if let crate::acp::Item::Agent(t) = i { Some(t.as_str()) } else { None }).collect();
+        Some(crate::model::users_answer(&said, thread.busy()))
     }
 
     pub fn stop_fork_thread(&mut self, cx: &mut Context<Self>) {

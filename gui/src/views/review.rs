@@ -1990,13 +1990,14 @@ fn loop_error_words(error: &str) -> String {
 }
 
 /// What the agent says a user of the product will notice, and how to try it, first on the Summary.
-/// Without it, a fork with commits offers to ask the agent. The text is the agent's: plain text only.
+/// Without it, a fork with commits offers to ask the agent, and shows its answer once it gives one;
+/// the task log's lines win. The text is the agent's: plain text only.
 fn for_users(shell: &Shell, project: &str, f: &Fork, r: &ForkReview, cx: &mut Context<Shell>) -> Option<Div> {
     let lines = |lines: &[String]| {
         div().flex().flex_col().gap(px(theme::SPACE_6)).children(lines.iter().map(|line| div().child(plain_line(line))))
     };
-    if !r.for_users.is_empty() {
-        let body = lines(&r.for_users).text_size(px(theme::TEXT_MD)).text_color(theme::text()).when(!r.try_it.is_empty(), |d| {
+    let said = |for_users: &[String], try_it: &[String]| {
+        let body = lines(for_users).text_size(px(theme::TEXT_MD)).text_color(theme::text()).when(!try_it.is_empty(), |d| {
             d.child(
                 div()
                     .mt(px(theme::SPACE_8))
@@ -2004,16 +2005,27 @@ fn for_users(shell: &Shell, project: &str, f: &Fork, r: &ForkReview, cx: &mut Co
                     .flex_col()
                     .gap(px(theme::SPACE_6))
                     .child(section_label("How to try it", None))
-                    .child(lines(&r.try_it).text_size(px(theme::TEXT_BASE)).text_color(theme::body())),
+                    .child(lines(try_it).text_size(px(theme::TEXT_BASE)).text_color(theme::body())),
             )
         });
-        return Some(block("What changes for your users", None, body));
+        block("What changes for your users", None, body)
+    };
+    if !r.for_users.is_empty() {
+        return Some(said(&r.for_users, &r.try_it));
     }
     if r.commits.is_empty() {
         return None;
     }
+    let answer = shell.users_answer(project, &f.name);
+    let title = match &answer {
+        Some(UsersAnswer::Given { for_users, try_it }) => return Some(said(for_users, try_it)),
+        Some(UsersAnswer::Writing) => "The agent is writing what changes for your users",
+        Some(UsersAnswer::Missing) => "The agent's answer did not say what changes for your users",
+        None => "The agent has not said what changes for your users",
+    };
     let (label, id) = ("Ask the agent to describe it", "ask-for-users");
     let ask = match agent_held(shell, f) {
+        _ if answer == Some(UsersAnswer::Writing) => ButtonSize::SMALL.idle(id, label, "The agent is writing its answer. Wait for it to finish."),
         Some(why) => ButtonSize::SMALL.idle(id, label, why),
         None => {
             let (project, name) = (project.to_owned(), f.name.clone());
@@ -2023,7 +2035,7 @@ fn for_users(shell: &Shell, project: &str, f: &Fork, r: &ForkReview, cx: &mut Co
                 .on_click(cx.listener(move |this, _, _, cx| this.ask_for_users(&project, &name, cx)))
         }
     };
-    Some(notice(Tone::Info, "The agent has not said what changes for your users", "").items_center().child(placed(ask.flex_none(), "ask for users")))
+    Some(notice(Tone::Info, title, "").items_center().child(placed(ask.flex_none(), "ask for users")))
 }
 
 /// What coop and the agent wrote about a fork, one line each; a line that starts with "- " is a

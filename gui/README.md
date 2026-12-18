@@ -608,7 +608,9 @@ The Review page follows work from a fork to the remote:
    artifacts and the Agent notes. Under any notice, the Summary starts with **What changes for your users**
    and **How to try it**: the lines the agent starts with those labels in its task log, as coop's loop
    asks. A fork without them offers **Ask the agent to describe it**, which asks in the fork's
-   conversation. Select **Commits** to see the fork’s history. Click a
+   conversation. While the agent writes, the notice says so and the button waits; its answer's two
+   lines then take the notice's place, as plain text, until the window closes (the task log's lines
+   win). An answer without them keeps the notice, which says so. Select **Commits** to see the fork’s history. Click a
    commit to inspect its own diff. Back returns to the list.
    - **Files changed**: the diff. A file's **Open** button opens it at its first changed line.
      Its header stays at the top while you scroll through the file. Use the
@@ -1306,6 +1308,9 @@ Uncommitted changes over the open fork; after `merge-dirty=<project>/<fork>` it 
 files that stopped the merge. `no-checks` stages a project that names no checks
 on the open fork's Checks tab, where **Ask the agent to set up checks** files a task for it. `merged=<project>/<fork>`
 finishes that fork's merge and opens the branch with the note that offers the push.
+`users=writing`, `users=answered` or `users=missing` asks the open fork's agent what changes for
+the person's users, and shows the Summary while it writes, after it gave the two lines, or after an
+answer without them.
 In `COOP_GUI_TASKS`, `queue=|<text>|<text>` sends each text in the open task while its agent
 works (after `thread=working`; an empty one sends what is typed), `queue-stop` presses Stop and
 `queue-edit=<n>` opens a queued message for editing. `thread=failed` (a sign-in) and `thread=crashed`

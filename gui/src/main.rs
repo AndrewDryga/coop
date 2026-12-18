@@ -1569,6 +1569,28 @@ fn main() {
                                 }
                                 shell.open_diagnostics(cx);
                             }
+                            // "users=writing|answered|missing": the open fork's agent was asked what changes
+                            // for the person's users, and writes, gave or did not give that line.
+                            ("users", stage) => {
+                                if let Some(ui::Landing::Fork { project, name }) = shell.landing.clone() {
+                                    use acp::{Item, State};
+                                    let mut items = vec![Item::You("What changes for your users, and how can I try it?".into())];
+                                    let state = match stage {
+                                        "writing" => State::Working,
+                                        "missing" => {
+                                            items.push(Item::Agent("The fork adds a CSV export and quotes fields that hold a comma.".into()));
+                                            State::Waiting
+                                        }
+                                        _ => {
+                                            items.push(Item::Agent(demo::USERS_ANSWER.into()));
+                                            State::Waiting
+                                        }
+                                    };
+                                    let key = (project, name);
+                                    shell.fork_threads.insert(key.clone(), acp::Thread::shown(items, state));
+                                    shell.users_asked.insert(key, 0);
+                                }
+                            }
                             // Every session on the Boxes page with its containers listed.
                             ("boxes-open", _) => {
                                 let all: Vec<String> = shell.shared().world.lock().map(|w| w.boxes.iter().map(|b| b.container.clone()).collect()).unwrap_or_default();

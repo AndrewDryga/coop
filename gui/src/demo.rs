@@ -2099,6 +2099,11 @@ fn fork_sha(name: &str, index: usize, reply: bool) -> String {
     format!("{id:08x}")
 }
 
+/// The simulated fork agent's answer to "Ask the agent to describe it", in the two labelled lines.
+pub const USERS_ANSWER: &str = "I read the fork's two commits.\n\n\
+    **What changes for your users:** Invoices can be saved as a CSV file that opens in a spreadsheet, and a customer name with a comma stays in one column.\n\
+    **How to try it:** Open an invoice list, press Export, pick CSV, and open the file in a spreadsheet.";
+
 pub fn review_text(w: &World, project: &str, name: &str) -> String {
     let Some(f) = w.project(project).and_then(|p| p.forks.iter().find(|f| f.name == name)) else { return String::new() };
     let diff_text = fork_diff(w, project, name);
