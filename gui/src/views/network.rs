@@ -1932,6 +1932,9 @@ pub fn blocked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
         Some(b) if !b.host.is_empty() && !b.host.eq_ignore_ascii_case(&host) => {
             body = body.child(div().mt(px(18.)).flex().flex_col().child(notice(Tone::Warn, "This record belongs to another host", "Reopen this request.")));
         }
+        Some(b) if b.unrecorded => {
+            body = body.child(empty_state("network", crate::ui::blocked::NOTHING_RECORDED, crate::ui::blocked::NOTHING_RECORDED_DETAIL))
+        }
         Some(b) if !b.failed.is_empty() => {
             body = body.child(div().mt(px(18.)).flex().flex_col().child(notice(Tone::Fail, "Coop could not read the record", b.failed.clone())))
         }

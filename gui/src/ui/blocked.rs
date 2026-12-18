@@ -12,9 +12,34 @@ fn output(dir: &str, args: &[String]) -> Result<String, String> {
         {
             return Err("This attempt is no longer in the run’s history.".into());
         }
-        return Err(command_failure(&out.stdout, &out.stderr).unwrap_or_else(|| "Could not read network settings.".into()));
+        return Err(failure_of(&out.stdout, &out.stderr));
     }
     String::from_utf8(out.stdout).map_err(|_| "Unreadable network response.".into())
+}
+
+/// The start of coop's headline when no filtered run was ever recorded on this Mac
+/// (`openNetRunEvidence` in internal/cli/net_cmd.go). coop gives that answer no field or exit code
+/// of its own (exit 1 and an error JSON with this headline only), so the headline is matched here.
+const NO_RECORD_HEADLINE: &str = "no filtered run has been recorded on this host yet";
+/// What the panel says then, in the app's words: coop's headline names a terminal command.
+pub const NOTHING_RECORDED: &str = "Nothing is recorded for this site yet";
+pub const NOTHING_RECORDED_DETAIL: &str = "A record appears here after an agent runs with filtered internet access.";
+
+/// Why a coop command failed: `NOTHING_RECORDED` when coop has no record at all, else coop's reason.
+fn failure_of(stdout: &[u8], stderr: &[u8]) -> String {
+    let headline = serde_json::from_slice::<serde_json::Value>(stdout).ok().and_then(|d| d["error"]["headline"].as_str().map(String::from));
+    if headline.is_some_and(|h| h.starts_with(NO_RECORD_HEADLINE)) {
+        return NOTHING_RECORDED.into();
+    }
+    command_failure(stdout, stderr).unwrap_or_else(|| "Could not read network settings.".into())
+}
+
+/// The panel's state for a read that failed: nothing recorded yet, or coop's reason.
+fn unread(failed: String) -> Blocked {
+    if failed == NOTHING_RECORDED {
+        return Blocked { unrecorded: true, ..Default::default() };
+    }
+    Blocked { failed, ..Default::default() }
 }
 
 /// The rule coop drafted for this blocked host, when it is one the app may ask coop to add: one of
@@ -82,9 +107,17 @@ fn diagnose(dir: &str, host: &str, target: Option<&RuleTarget>) -> Result<Blocke
 /// lists all of them.
 pub const DEMO_TRIED_SEVERAL: &str = "203.0.113.7";
 
+/// A simulated host asked about on a Mac where no filtered run was ever recorded: coop's answer
+/// is the real one (`coop net blocked docs.example.org --json`, 2026-12-18).
+pub const DEMO_NOT_RECORDED: &str = "docs.example.org";
+const DEMO_NOT_RECORDED_JSON: &str = r#"{"error":{"headline":"no filtered run has been recorded on this host yet — start one with 'coop shell --egress filtered'","exit_code":1}}"#;
+
 /// What the simulated data says about a blocked host: the TLS rule for a name, the TCP rule for a
 /// public address, and coop's reason for a private one, which gets no rule.
 fn demo_blocked(host: &str, port: Option<u16>) -> Blocked {
+    if host == DEMO_NOT_RECORDED {
+        return unread(failure_of(DEMO_NOT_RECORDED_JSON.as_bytes(), b""));
+    }
     let address = host.parse::<std::net::Ipv4Addr>().ok();
     let causes = vec![(0, "This run had no approved rule for this destination.".into())];
     if address.is_some_and(|a| a.is_private() || a.is_link_local() || a.is_loopback() || (a.octets()[0] == 100 && (64..128).contains(&a.octets()[1]))) {
@@ -174,7 +207,7 @@ impl Shell {
             let info = cx
                 .background_executor()
                 .spawn(
-                    async move { diagnose(&dir, &host, target.as_ref()).unwrap_or_else(|failed| Blocked { failed, ..Default::default() }) },
+                    async move { diagnose(&dir, &host, target.as_ref()).unwrap_or_else(unread) },
                 )
                 .await;
             let _ = this.update(cx, |this, cx| {
@@ -419,5 +452,30 @@ impl Shell {
         self.blocked = None;
         self.blocked_fork = None;
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `coop net blocked <host> --json` on a Mac with no filtered run recorded (check A7 of the
+    /// 2026-12-18 live run, exit 1): the panel says nothing is recorded, in the app's words, and
+    /// keeps no command. Any other failure still shows coop's reason.
+    #[test]
+    fn no_recorded_run_is_an_empty_record_not_a_failure() {
+        let said = r#"{"error":{"headline":"no filtered run has been recorded on this host yet — start one with 'coop shell --egress filtered'","exit_code":1}}"#.as_bytes();
+        let stderr = "✗ no filtered run has been recorded on this host yet — start one with 'coop shell --egress filtered'\n".as_bytes();
+        let info = unread(failure_of(said, stderr));
+        assert!(info.unrecorded);
+        assert!(info.failed.is_empty() && info.causes.is_empty() && info.fix.is_none());
+        assert!(!NOTHING_RECORDED_DETAIL.contains("coop") && !NOTHING_RECORDED.contains("coop"));
+        let other = br#"{"error":{"headline":"No run named \"r9\"","exit_code":1}}"#;
+        let info = unread(failure_of(other, b""));
+        assert!(!info.unrecorded);
+        assert_eq!(info.failed, "No run named \"r9\"");
+        // The headline alone in stderr, with no JSON, is not taken as the answer.
+        let info = unread(failure_of(b"", stderr));
+        assert!(!info.unrecorded && !info.failed.is_empty());
     }
 }

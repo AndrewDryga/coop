@@ -5008,6 +5008,8 @@ pub struct Blocked {
     pub no_fix: String,
     /// coop's reason when it could not answer. Nothing else is set then.
     pub failed: String,
+    /// coop has no filtered run recorded on this Mac at all, so there is nothing to read yet.
+    pub unrecorded: bool,
 }
 
 /// coop's preview of adding one rule to a checkout's project file (`coop net settings --json

@@ -1318,6 +1318,8 @@ while its preview is prepared.
 edits; on simulated data they are two sample files.
 `blocked=<project>:203.0.113.7` in `COOP_GUI_TASKS` opens the blocked panel for an address tried on
 several ports.
+`blocked=<project>:docs.example.org` opens it on a Mac where coop has no filtered run recorded:
+the empty state "Nothing is recorded for this site yet", from coop's real answer.
 `problem` in `COOP_GUI_TASKS` stages a status read that timed out, as an Overview notice, and
 `problem=<text>` one with that text. `fresh` leaves one project as first setup leaves it: no
 runs, forks, needs, commits, network sessions or recorded runs, and only the setup task; `fresh=open` also opens that task, as
