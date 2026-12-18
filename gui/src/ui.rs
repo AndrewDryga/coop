@@ -6887,8 +6887,19 @@ impl Shell {
                     )
                     .child(div().flex().items_center().gap(px(8.)).text_size(px(12.5)).child(views::overview::facts(50_000 + ix, run)))
                     .children(bar)
-                    .when(!run.last.is_empty(), |d| {
-                        d.child(div().font_family(MONO).text_size(px(11.5)).text_color(theme::muted()).clipped(run.last.clone()))
+                    .map(|d| {
+                        let (doing, action) = views::overview::run_doing(w, run);
+                        d.when(!doing.is_empty(), |d| {
+                            d.child(
+                                div()
+                                    .id(("agent-side-doing", ix))
+                                    .text_size(px(11.5))
+                                    .text_color(theme::muted())
+                                    .when(action.is_empty(), |d| d.font_family(MONO))
+                                    .when(!action.is_empty(), |d| d.tooltip(tip(action)))
+                                    .clipped(doing),
+                            )
+                        })
                     })
                     .child(
                         div()

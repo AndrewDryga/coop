@@ -38,8 +38,7 @@ pub fn facts(ix: usize, r: &Run) -> Div {
         _ => format!("{} · step {at} of 3, {}: {meaning}", r.kind.label(), r.step),
     };
     let busy = r.peers.iter().filter(|p| p.busy).count();
-    // The model and account, without the agent's name: the mark on the row says that.
-    let model = r.target.split_once(':').map(|x| x.1).unwrap_or(&r.target).to_string();
+    let (who, about) = run_who(r);
 
     joined()
         .child(
@@ -87,14 +86,55 @@ pub fn facts(ix: usize, r: &Run) -> Div {
                 }),
             ))
         })
-        .when(!model.is_empty(), |d| {
+        .when(!who.is_empty(), |d| {
             d.child(
                 section(("model", ix), false, None)
                     .min_w_0()
-                    .tooltip(tip(format!("{}  ·  agent:model/effort@account", r.target)))
-                    .child(div().min_w_0().font_family(MONO).text_size(px(11.5)).text_color(theme::body()).clipped(model)),
+                    .when(!about.is_empty(), |d| d.tooltip(tip(about)))
+                    .child(div().min_w_0().text_color(theme::body()).clipped(who)),
             )
         })
+}
+
+/// The task a run works on, when its project lists it.
+pub fn run_task<'a>(w: &'a World, r: &Run) -> Option<&'a Task> {
+    let p = w.project(&r.project)?;
+    p.tasks.iter().find(|t| if r.task.is_empty() { !r.title.is_empty() && t.title == r.title } else { t.id == r.task })
+}
+
+/// Who a run is, in plain words, and the rest for its tooltip: ("Claude · work", "Model
+/// fable-5.2, effort high"). The agent's mark beside it is drawn from coop's agent name, never
+/// from a name a person chose. The text is empty when the run names no agent and no account.
+pub fn run_who(r: &Run) -> (String, String) {
+    let target = Target::parse(&r.target);
+    let agent = if r.agent.is_empty() { target.agent.clone() } else { r.agent.clone() };
+    let name = if agent.is_empty() { String::new() } else { crate::setup::agent_name(&agent) };
+    let who = [name, target.account.clone()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
+    let about = match (target.model.is_empty(), target.effort.is_empty()) {
+        (false, false) => format!("Model {}, effort {}", target.model, effort_name(&target.effort)),
+        (false, true) => format!("Model {}", target.model),
+        (true, false) => format!("Effort {}", effort_name(&target.effort)),
+        (true, true) => String::new(),
+    };
+    (who, about)
+}
+
+/// What a run is doing, in plain words, and the file action behind it for the tooltip. With
+/// subtasks it is the one the agent is on and the count, "Write the failing test · 2 of 5";
+/// without, what it did last.
+pub fn run_doing(w: &World, r: &Run) -> (String, String) {
+    // coop lists a task's subtasks; a task read from its files has them in its task.md.
+    let subtasks = match run_task(w, r) {
+        Some(t) if !t.subtasks.is_empty() => t.subtasks.clone(),
+        Some(t) => t.docs.as_ref().map(|d| subtasks_of(&d.task)).unwrap_or_default(),
+        None => Vec::new(),
+    };
+    if subtasks.is_empty() {
+        return (r.last.clone(), String::new());
+    }
+    // The first one not ticked; when all are, the last.
+    let at = subtasks.iter().position(|s| !s.0).unwrap_or(subtasks.len() - 1);
+    (format!("{} · {} of {}", subtasks[at].1, at + 1, subtasks.len()), r.last.clone())
 }
 
 /// Why a run may need the person: it failed, it stopped, or its task has not
@@ -103,8 +143,7 @@ pub fn run_trouble(w: &World, r: &Run) -> Option<String> {
     if matches!(r.step.as_str(), "Failed" | "Merge conflict") {
         return Some(r.step.clone());
     }
-    let p = w.project(&r.project)?;
-    let t = p.tasks.iter().find(|t| if r.task.is_empty() { t.title == r.title } else { t.id == r.task })?;
+    let t = run_task(w, r)?;
     if t.state == TaskState::Blocked {
         return Some("Blocked".into());
     }
@@ -114,7 +153,7 @@ pub fn run_trouble(w: &World, r: &Run) -> Option<String> {
 
 /// One running agent: whose mark it carries, what it works on, what it did
 /// last, and how long and how much so far. A run in trouble says why.
-pub fn run_row(ix: usize, r: &Run, trouble: Option<String>) -> Div {
+pub fn run_row(ix: usize, r: &Run, trouble: Option<String>, (doing, action): (String, String)) -> Div {
     div()
         .flex_none()
         .min_h(px(76.))
@@ -190,11 +229,13 @@ pub fn run_row(ix: usize, r: &Run, trouble: Option<String>) -> Div {
                                 .id(("run-last", ix))
                                 .min_w_0()
                                 .flex_1()
-                                .font_family(MONO)
                                 .text_size(px(12.))
                                 .text_color(theme::muted())
-                                .when(!r.last.is_empty(), |d| d.clipped(r.last.clone()))
-                                .when(r.last.is_empty() && r.loading, |d| d.child(scramble(40, ix))),
+                                // A file action is code; the subtask the agent is on is plain words, with the action behind it.
+                                .when(action.is_empty(), |d| d.font_family(MONO))
+                                .when(!action.is_empty(), |d| d.tooltip(tip(action)))
+                                .when(!doing.is_empty(), |d| d.clipped(doing.clone()))
+                                .when(doing.is_empty() && r.loading, |d| d.child(scramble(40, ix))),
                         )
                         .when(r.loading && r.egress.is_empty() && r.tokens.is_none() && r.progress.is_none(), |d| {
                             d.child(scramble(6, ix + 40).text_size(px(12.)))
@@ -561,7 +602,7 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
                     .into_any_element(),
             ]
         } else {
-            runs.into_iter().take(5).enumerate().map(|(i, (r, trouble))| run_row(i, r, trouble).into_any_element()).collect()
+            runs.into_iter().take(5).enumerate().map(|(i, (r, trouble))| run_row(i, r, trouble, run_doing(w, r)).into_any_element()).collect()
         });
 
     // What may need the person first: approvals that hold work back, then the sites that were
@@ -829,6 +870,30 @@ mod tests {
         assert_eq!(run_trouble(&w, &run_on("", "Failed")).as_deref(), Some("Failed"));
         // A run whose task is not known is not called stalled.
         assert_eq!(run_trouble(&w, &run_on("gone", "work")), None);
+    }
+
+    #[test]
+    fn a_running_agent_is_named_in_words_with_its_step_and_the_file_behind_it() {
+        let mut r = run_on("t", "work");
+        r.target = "claude:fable-5.2/xhigh@work".into();
+        assert_eq!(run_who(&r), ("Claude · work".to_string(), "Model fable-5.2, effort extra high".to_string()));
+        // A fork's agent as coop prints it: the agent and the account, no model.
+        r.agent = String::new();
+        r.target = "codex@personal".into();
+        assert_eq!(run_who(&r), ("Codex · personal".to_string(), String::new()));
+        assert_eq!(Target::parse("fable-5.2/high@work"), Target { model: "fable-5.2".into(), effort: "high".into(), account: "work".into(), ..Default::default() });
+        r.target = String::new();
+        assert_eq!(run_who(&r).0, "");
+
+        let (mut tasks, _) = crate::live::tasks_from(&serde_json::json!({"tasks":[{"id":"t","state":"in_progress"},{"id":"bare","state":"in_progress"}]}));
+        tasks.iter_mut().find(|t| t.id == "t").unwrap().subtasks = vec![(true, "Write the failing test".into()), (false, "Make the change".into()), (false, "Cover the failure path".into())];
+        let mut w = World::default();
+        w.projects.push(Project { name: "app".into(), tasks: tasks.into(), ..Default::default() });
+        r.last = "Edit internal/deliver.go".into();
+        assert_eq!(run_doing(&w, &r), ("Make the change · 2 of 3".to_string(), "Edit internal/deliver.go".to_string()));
+        // With no subtasks the line is what the agent did last, with no tooltip.
+        r.task = "bare".into();
+        assert_eq!(run_doing(&w, &r), ("Edit internal/deliver.go".to_string(), String::new()));
     }
 
     #[test]

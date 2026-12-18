@@ -1117,9 +1117,12 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                                 .unwrap_or_default();
                             let stage = run.map(|r| r.step.clone()).filter(|s| !s.is_empty());
                             let since = run.and_then(|r| r.started).map(|at| fmt_dur(elapsed(at)));
+                            // "Claude · work", as every running line says it.
+                            let who = run.map(|r| super::overview::run_who(r).0).filter(|w| !w.is_empty());
+                            let who = who.unwrap_or_else(|| crate::setup::agent_name(&agent));
                             line.text_color(theme::success())
                                 .child(agent_icon(&agent, RunKind::Loop, 12., theme::text()))
-                                .child(div().text_color(theme::text()).child(agent))
+                                .child(div().text_color(theme::text()).child(who))
                                 .when_some(stage, |d, s| d.child(s))
                                 .when_some(since, |d, s| d.child(num(s)))
                         }

@@ -117,8 +117,12 @@ selection or drag past the edge to scroll. Scrolling away from the caret leaves 
 place until the next edit or movement.
 
 A running agent's facts are one pill with sections: the kind of run with its step (three pips
-for work, gate and review), the roles its preset gave it, and the model and account. Rest the
-pointer on a section to read what it means.
+for work, gate and review), the roles its preset gave it, and the agent and account in words,
+such as "Claude · work". Rest the pointer on a section to read what it means; the last one names
+the model and effort ("Model fable-5.2, effort high"). Under it, a task with subtasks shows the
+one the agent is on and the count ("Cover the failure path · 3 of 5"), with the file it last
+touched in the tooltip; other runs show what they did last. Overview, the timeline, the agent
+card and a task's running line all use this text.
 
 A role's name is whatever its preset calls it, so the name never picks an icon. The icon is the
 role's mode, which coop defines: an eye for `consult` (it reads and answers), a pencil for

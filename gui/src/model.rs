@@ -4049,6 +4049,40 @@ pub fn fmt_when(at: SystemTime) -> String {
     if day == local_day(SystemTime::now()) { format!("today {time}") } else { format!("{}, {time}", day_label(day)) }
 }
 
+/// An effort level as a person reads it: coop's "xhigh" is "extra high". The one place that
+/// names effort levels.
+pub fn effort_name(effort: &str) -> String {
+    match effort {
+        "xhigh" => "extra high".into(),
+        "max" => "maximum".into(),
+        other => other.to_string(),
+    }
+}
+
+/// The parts of a target as `coop` writes one, `agent:model/effort@account`, each empty when the
+/// target leaves it out. A target with no colon and no slash, as `claude@work`, names the agent.
+#[derive(Default, Debug, PartialEq)]
+pub struct Target {
+    pub agent: String,
+    pub model: String,
+    pub effort: String,
+    pub account: String,
+}
+
+impl Target {
+    pub fn parse(target: &str) -> Target {
+        let (rest, account) = target.rsplit_once('@').unwrap_or((target, ""));
+        let (agent, rest) = match rest.split_once(':') {
+            Some((agent, rest)) => (agent, rest),
+            None if !rest.contains('/') => (rest, ""),
+            None => ("", rest),
+        };
+        let (model, effort) = rest.split_once('/').unwrap_or((rest, ""));
+        let own = |s: &str| s.trim().to_string();
+        Target { agent: own(agent), model: own(model), effort: own(effort), account: own(account) }
+    }
+}
+
 /// How long an in-progress task may show no change before it reads as stuck.
 pub const STUCK_AFTER: u64 = 2 * 3600;
 

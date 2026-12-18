@@ -2172,8 +2172,11 @@ fn card(
                 .filter(|a| !a.is_empty())
                 .or_else(|| t.worker.as_ref().map(|who| who.split(" · ").next().unwrap_or("").to_string()))
                 .unwrap_or_default();
+            // "Claude · work", as every running line says it.
             let who = run
-                .map(|r| r.name.clone())
+                .map(|r| super::overview::run_who(r).0)
+                .filter(|who| !who.is_empty())
+                .or_else(|| run.map(|r| r.name.clone()))
                 .or_else(|| t.worker.as_ref().and_then(|who| who.split(" · ").nth(1).map(String::from)))
                 .unwrap_or_default();
             let stage = run.map(|r| r.step.clone()).unwrap_or_default();
@@ -4425,11 +4428,15 @@ fn detail_extras(shell: &Shell, w: &World, p: &Project, t: &Task, cx: &mut Conte
                     .text_size(px(12.5))
                     .child(charts::pulse(theme::success(), 0.2).size(px(14.)))
                     .child(agent_icon(&r.agent, r.kind, 14., theme::text()))
-                    .child(div().min_w_0().text_color(theme::body()).clipped(if r.target.is_empty() {
-                        r.name.clone()
-                    } else {
-                        r.target.clone()
-                    }))
+                    .child({
+                        let (who, about) = super::overview::run_who(r);
+                        div()
+                            .id("detail-run-who")
+                            .min_w_0()
+                            .text_color(theme::body())
+                            .when(!about.is_empty(), |d| d.tooltip(tip(about)))
+                            .clipped(if who.is_empty() { r.name.clone() } else { who })
+                    })
                     .when(!r.step.is_empty(), |d| d.child(tag(r.step.clone())))
                     .child(div().flex_1())
                     .when_some(r.started, |d, at| d.child(num(fmt_dur(elapsed(at))).text_color(theme::muted()))),
