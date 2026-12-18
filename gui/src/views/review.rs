@@ -428,6 +428,8 @@ fn file_row(
 /// The height of a file's header, and of the space above it.
 pub(super) const FILE_ROW: f32 = 36.0;
 pub(super) const FILE_GAP: f32 = 14.0;
+/// The widest a column of prose gets: the conversation's turns and a fork's Summary.
+const READING_W: f32 = 900.;
 
 pub(super) struct CheckoutLine {
     pub staged: bool,
@@ -2033,7 +2035,13 @@ fn for_users(shell: &Shell, project: &str, f: &Fork, r: &ForkReview, cx: &mut Co
                 .on_click(cx.listener(move |this, _, _, cx| this.ask_for_users(&project, &name, cx)))
         }
     };
-    Some(notice(Tone::Info, title, "").items_center().child(placed(ask.flex_none(), "ask for users")))
+    let writing = answer == Some(UsersAnswer::Writing);
+    Some(
+        notice(Tone::Info, title, "")
+            .items_center()
+            .when(writing, |d| d.child(shell.spinner(theme::ICON_SM)))
+            .child(placed(ask.flex_none(), "ask for users")),
+    )
 }
 
 /// What coop and the agent wrote about a fork, one line each; a line that starts with "- " is a
@@ -2913,7 +2921,7 @@ fn fork_activity(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut
                     .px(px(theme::SPACE_28))
                     .pt(px(theme::SPACE_6))
                     .pb(px(theme::SPACE_16))
-                    .child(div().w_full().max_w(px(900.)).mx_auto().child(super::tasks::said(shell, w, t, false, cx)))
+                    .child(div().w_full().max_w(px(READING_W)).mx_auto().child(super::tasks::said(shell, w, t, false, cx)))
                     .scrolled(&shell.scroll("fork-thread")),
             )
         }
@@ -3921,7 +3929,9 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                 .pb(px(theme::SPACE_24))
                 .flex()
                 .flex_col()
-                .gap(px(theme::SPACE_16))
+                // Capped at the conversation's reading width and left on the header's edge, so
+                // on a wide window a task's status stays near its title.
+                .child(div().flex_none().w_full().max_w(px(READING_W)).flex().flex_col().gap(px(theme::SPACE_16))
                 .when(!f.launch_wait.is_empty(), |d| d.child(notice(Tone::Warn, "Waiting for services", f.launch_wait.clone())))
                 .when(!f.error.is_empty(), |d| {
                     let reason = if f.state == "idle" { "The fork could not start" } else { "The fork's loop stopped" };
@@ -4029,7 +4039,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                         super::tasks::artifacts(shell, &shell.fork_files, cx).pt(px(0.)),
                     ))
                 })
-                .when(!r.notes.is_empty(), |d| d.child(block("Agent notes", None, agent_notes(&r.notes, false))))
+                .when(!r.notes.is_empty(), |d| d.child(block("Agent notes", None, agent_notes(&r.notes, false)))))
                 .scrolled(&shell.scroll("fork-summary")),
         ),
     };
