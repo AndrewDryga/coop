@@ -1571,6 +1571,30 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         shell.close_approval(cx);
         shell.scope = Default::default();
     });
+    // Only a review coop marks needs_terminal (a value JSON cannot carry) offers the console;
+    // an ordinary review never draws that button.
+    let mut console_offered = Vec::new();
+    for terminal in [false, true] {
+        let _ = window.update(cx, |shell, _, cx| {
+            shell.open_approval("orbit-web", cx);
+            if terminal {
+                let mut doc = shell.approve.as_ref().and_then(|s| s.doc()).unwrap_or_else(|| serde_json::json!({"pending": true}));
+                doc["needs_terminal"] = "The path \"/work/caf\\xe9\" is not valid UTF-8, so JSON cannot carry it exactly.".into();
+                shell.approve = Some(crate::approve::Session::simulated("orbit-web", Some(doc)));
+            }
+        });
+        cx.background_executor().timer(Duration::from_millis(200)).await;
+        let _ = crate::controls::take_place("approval console");
+        for _ in 0..3 {
+            let _ = cx.update_window(any, |_, window, cx| window.draw(cx).clear(cx));
+        }
+        console_offered.push(crate::controls::take_place("approval console").is_some());
+        let _ = window.update(cx, |shell, _, cx| {
+            shell.close_approval(cx);
+            shell.scope = Default::default();
+        });
+    }
+    check("only a review JSON cannot carry offers the console; any other is answered in the panel", console_offered == [false, true]);
     // Beside a session's panel the button stays, and the settings open in that panel's place.
     let _ = window.update(cx, |shell, _, cx| shell.open_record("atlas-api", "c2d8", cx));
     let beside = press_drawn(cx, "network access").await && press_drawn(cx, "pending project orbit-web").await;

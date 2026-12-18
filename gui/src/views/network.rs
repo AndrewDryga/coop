@@ -1756,7 +1756,7 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
             let project = name.clone();
             foot.child(notice(Tone::Warn, "Only the console can answer this review", why.clone())).child(
                 div().flex().items_center().gap(px(theme::SPACE_8)).child(div().flex_1()).child(
-                    ButtonSize::LARGE.button("approval-console", "Answer in the console", true)
+                    crate::controls::probe(ButtonSize::LARGE.button("approval-console", "Answer in the console", true), || "approval console")
                         .tooltip(tip("Runs coop approve in the console below, where it asks its questions."))
                         .on_click(cx.listener(move |this, _, _, cx| this.approve_in_console(&project, cx))),
                 ),

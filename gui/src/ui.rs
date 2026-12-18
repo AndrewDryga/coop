@@ -11988,9 +11988,10 @@ impl Shell {
         .detach();
     }
 
-    /// Runs `coop approve` in the console, for the one review only a terminal can answer
-    /// (`needs_terminal`): SSH host keys read after the yes, a new client key, a path JSON cannot
-    /// carry. Every other approval is answered in the panel.
+    /// Runs `coop approve` in the console, for the one review only a terminal can answer: coop sets
+    /// `needs_terminal` only for a value that is not valid UTF-8, which JSON cannot carry exactly
+    /// (net_approve_json.go, notUTF8). The panel's "Answer in the console" is its one caller. Every
+    /// other approval, SSH host keys after the yes included, is answered in the panel.
     pub fn approve_in_console(&mut self, project: &str, cx: &mut Context<Self>) {
         let Some(dir) = self.approval_dir(project) else { return };
         self.console(&format!("Network rules · {project}"), &dir, &words("coop approve"), false, cx);
