@@ -3761,8 +3761,8 @@ impl Shell {
 
     fn operation_label(op: &Op) -> String {
         match op.projects.len() {
-            0 | 1 => format!("{:?} · {}", op.kind, op.project),
-            n => format!("{:?} · {n} branches", op.kind),
+            0 | 1 => format!("{} · {}", op.kind.label(), op.project),
+            n => format!("{} · {n} branches", op.kind.label()),
         }
     }
 
@@ -10890,7 +10890,7 @@ impl Shell {
                             let world = self.live.world.lock().unwrap_or_else(|e| e.into_inner());
                             world.project(name).and_then(|p| p.branch.clone())
                         };
-                        let Some(b) = branch else { return self.say_failed(&format!("{kind:?}"), format!("Cannot read the branch for {name}."), &dir, "", cx) };
+                        let Some(b) = branch else { return self.say_failed(kind.label(), format!("Cannot read the branch for {name}."), &dir, "", cx) };
                         let run = |command| Step { push: Some((name.clone(), b.name.clone())), ..Step::run(&dir, words(command)) };
                         let commits = |n: usize| format!("{n} {}", if n == 1 { "commit" } else { "commits" });
                         steps.push(Step::say(format!("{name} · {}", b.name)));
@@ -10983,7 +10983,7 @@ impl Shell {
                 let source = crate::diagnostics::Source::Operation(Arc::downgrade(&op));
                 crate::diagnostics::record(
                     dir,
-                    &format!("{kind:?}"),
+                    kind.label(),
                     op.started.elapsed().unwrap_or_default().as_secs_f64(),
                     &result,
                     Some(source),

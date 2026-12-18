@@ -794,6 +794,18 @@ pub enum OpKind {
     Push,
 }
 
+impl OpKind {
+    /// The name Diagnostics and the operation's terminal tab show; never a Debug print.
+    pub fn label(self) -> &'static str {
+        match self {
+            OpKind::Checks => "Checks",
+            OpKind::Merge => "Merge",
+            OpKind::Sign => "Sign",
+            OpKind::Push => "Push",
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct PushFailure {
     pub project: String,
@@ -5790,6 +5802,12 @@ fn worktrees_share_shipping_totals_but_abbreviations_are_project_local() {
 #[cfg(test)]
 mod op_tests {
     use super::*;
+
+    #[test]
+    fn every_operation_kind_has_a_plain_label() {
+        let labels = [OpKind::Checks, OpKind::Merge, OpKind::Sign, OpKind::Push].map(OpKind::label);
+        assert_eq!(labels, ["Checks", "Merge", "Sign", "Push"]);
+    }
 
     #[test]
     fn a_running_push_names_the_branch_it_works_on_and_its_step() {
