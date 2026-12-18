@@ -991,7 +991,7 @@ pub fn render(shell: &Shell, w: &World, form: &Form, source: &Source, held: Opti
         this.close_pr_preview();
         cx.notify();
     }));
-    let with_close = |heading: Div| div().flex_none().flex().items_start().gap(px(theme::SPACE_12)).child(heading.flex_1().min_w_0()).child(placed(div().flex_none().mt(px(theme::SPACE_4)), "pr close").child(close));
+    let with_close = |heading: Div| div().flex_none().flex().items_start().gap(px(theme::SPACE_12)).child(heading.flex_1().min_w_0()).child(probe(div().flex_none().mt(px(theme::SPACE_4)), || "pr close").child(close));
     let pane = div().flex_1().min_w_0().min_h_0().flex().flex_col().px(px(theme::SPACE_20)).pb(px(theme::SPACE_16)).gap(px(theme::SPACE_16));
     let reload = |cx: &mut Context<Shell>| {
         let source = source.clone();

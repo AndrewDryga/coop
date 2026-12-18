@@ -704,7 +704,7 @@ fn line(
             let staged = preview.line_state(h.row, r.checked.get(&i)).1;
             let tools = selection::hunk(shell, i, preview, k, staged, cx);
             let header = review::hunk_row(review::row_frame(("checkout-hunk", n), shell.wrap_diff), &h.range, shell.wrap_diff)
-                .children(tools.map(|tools| crate::controls::placed(div().ml_auto().flex_none(), format!("checkout hunk {i}:{k}")).child(tools)));
+                .children(tools.map(|tools| crate::controls::probe(div().ml_auto().flex_none(), || format!("checkout hunk {i}:{k}")).child(tools)));
             div().w_full().flex().flex_col().child(header).child(content).into_any_element()
         }
         None => content,

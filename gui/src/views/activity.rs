@@ -622,7 +622,7 @@ fn table_row(i: usize, results: &Results, hosts: bool, cx: &mut Context<Shell>) 
     let filter = if hosts { Filter::Host(e.host.clone()) } else { Filter::Run(run.record.clone()) };
     // A row can change under a stationary pointer when filtering.
     let id = if hosts { format!("blocked-host-{}", e.host) } else { format!("blocked-attempt-{}-{i}-{:?}", run.record, e.at) };
-    let item = crate::controls::placed(interactive(line().id(gpui::SharedString::from(id))), format!("activity row {i}"))
+    let item = crate::controls::probe(interactive(line().id(gpui::SharedString::from(id))), || format!("activity row {i}"))
         .h(px(58.))
         .border_t_1()
         .border_color(theme::rule())
@@ -839,7 +839,7 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
         }))
         .when(a.setup || rows.hidden_setup > 0, |d| {
             // Placed, so the window self-test presses it where the layout put it.
-            d.child(crate::controls::placed(
+            d.child(crate::controls::probe(
                 toggle_chip("activity-setup", if a.setup { "Hide coop's network checks" } else { "Show coop's network checks" }, (!a.setup).then_some(rows.hidden_setup), a.setup, theme::cyan())
                     .tooltip(tip("Coop checks that filtered networking works, in coop net setup and before filtered boxes run, by trying addresses that must be blocked. Those tries are blocked on purpose, so they are hidden here. No agent made them."))
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -847,7 +847,7 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                         this.activity.top();
                         cx.notify();
                     })),
-                "activity-setup",
+                || "activity-setup",
             ))
         });
     let has_filters = pinned_shown || !a.filters.is_empty() || a.setup || rows.hidden_setup > 0;
@@ -884,7 +884,7 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
     let summary = summary
         .when(!view.hosts && hosts == 1 && a.filters.iter().any(|f| matches!(f, Filter::Host(_))), |d| d.child(rule_action(shell, &rows, w, cx)))
         .child(
-            crate::controls::placed(search_field("clear-activity", &a.search, cx), "activity search")
+            crate::controls::probe(search_field("clear-activity", &a.search, cx), || "activity search")
                 .w(px(SUB_PAGE_SEARCH))
                 .id("activity-search")
                 .tooltip(tip("Finds attempts by host, project, agent or reason")),

@@ -260,7 +260,7 @@ fn row(cols: Columns, shell: &Shell, w: &World, b: &BoxStat, place: Place, cx: &
     // the pending click with their container, distinguishing its total from its log.
     // The self-test presses a row where it was drawn, by the same name.
     let id = format!("box-{total}-{container}");
-    crate::controls::placed(action(SharedString::from(id.clone())), id)
+    crate::controls::probe(action(SharedString::from(id.clone())), || id)
         .h(px(if why.is_some() { 56. } else { 44. }))
         .flex_none()
         .px(px(ROW_PAD))
@@ -489,7 +489,7 @@ fn row(cols: Columns, shell: &Shell, w: &World, b: &BoxStat, place: Place, cx: &
                     None if ids.len() > 1 => format!("Asks each of its {} boxes to stop and waits up to 15 seconds for each.", ids.len()),
                     None => "Asks the box to stop and waits up to 15 seconds.".to_string(),
                 };
-                cell.child(crate::controls::placed(
+                cell.child(crate::controls::probe(
                     IconSize::SMALL
                         .button_if(
                             "box-stop",
@@ -505,7 +505,7 @@ fn row(cols: Columns, shell: &Shell, w: &World, b: &BoxStat, place: Place, cx: &
                                 this.arm_box(&key, cx);
                             }
                         })),
-                    format!("box-stop {}", b.container),
+                    || format!("box-stop {}", b.container),
                 ))
                 .when(armed, |d| {
                     d.child(
@@ -696,7 +696,7 @@ fn log_panel(shell: &Shell, tail: &LogTail, cx: &mut Context<Shell>) -> Div {
                 .font_family(MONO)
                 .text_size(px(theme::TEXT_SM))
                 .line_height(px(19.))
-                .when(!lines.is_empty(), |d| d.child(shell.output("container-log", lines.iter(), total, 0, cx)))
+                .when(!lines.is_empty(), |d| d.child(crate::controls::probe(shell.output("container-log", lines.iter(), total, 0, cx), || "container log text")))
                 .when(lines.is_empty(), |d| {
                     d.child(div().font_family(theme::SANS).text_color(theme::muted()).child("This container has printed nothing yet."))
                 })
@@ -898,11 +898,11 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
         }
         if let Some(dir) = stop.filter(|_| !related) {
             let place = format!("stop-services {name}");
-            header = header.child(crate::controls::placed(
+            header = header.child(crate::controls::probe(
                 ButtonSize::SMALL.button(SharedString::from(format!("down-{gi}")), "Stop services", false)
                     .tooltip(tip("Stops persistent services and any dev server another project started here. Keeps saved data."))
                     .on_click(cx.listener(move |this, _, _, cx| this.services(&name, &dir, ServiceAction::Stop, cx))),
-                place,
+                || place,
             ));
         }
         if !related || !single_consumer {

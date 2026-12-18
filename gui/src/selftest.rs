@@ -25,18 +25,23 @@ async fn draw_until(
     }
 }
 
-/// The middle of where a frame draws the element `placed` under `key`, drawing the window until
-/// one does, for at most ten seconds: a control whose data arrives a frame or more later is
-/// waited for, not missed. A place noted before the call does not count.
-async fn drawn_at(window: gpui::AnyWindowHandle, cx: &mut gpui::AsyncApp, key: &str) -> Option<gpui::Point<gpui::Pixels>> {
+/// Where a frame draws the element `placed` under `key`, drawing the window until one does, for
+/// at most ten seconds: a control whose data arrives a frame or more later is waited for, not
+/// missed. A place noted before the call does not count.
+async fn drawn_box(window: gpui::AnyWindowHandle, cx: &mut gpui::AsyncApp, key: &str) -> Option<gpui::Bounds<gpui::Pixels>> {
     let _ = crate::controls::take_place(key);
     let mut at = None;
     draw_until(window, cx, &format!("{key} is drawn"), |_| {
-        at = crate::controls::take_place(key).map(|b| b.center());
+        at = crate::controls::take_place(key);
         at.is_some()
     })
     .await;
     at
+}
+
+/// The middle of `drawn_box`.
+async fn drawn_at(window: gpui::AnyWindowHandle, cx: &mut gpui::AsyncApp, key: &str) -> Option<gpui::Point<gpui::Pixels>> {
+    drawn_box(window, cx, key).await.map(|b| b.center())
 }
 
 /// Points at something that moves while the window runs (a chart that scrolls with the clock, a
@@ -164,11 +169,13 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
             let _ = image.save(format!("{dir}/{name}.png"));
         }
     };
-    // The focus ring on the button whose box is given in window points: a press that lets go
-    // away from it gives it the focus without acting, and a key makes that a keyboard focus.
+    // The focus ring on the button drawn in `at`: a press that lets go away from it gives it the
+    // focus without acting, and a key makes that a keyboard focus.
     // Returns the best contrast between a pixel the ring changed and the fill it covers, or 0
     // when fewer than 100 changed pixels stand apart from it by 3:1.
-    let ring_contrast = |cx: &mut gpui::AsyncApp, x: f32, y: f32, w: f32, h: f32| -> f32 {
+    let ring_contrast = |cx: &mut gpui::AsyncApp, at: Option<gpui::Bounds<gpui::Pixels>>| -> f32 {
+        let Some(at) = at else { return 0. };
+        let (x, y, w, h) = (f32::from(at.left()), f32::from(at.top()), f32::from(at.size.width), f32::from(at.size.height));
         let (away, modifiers) = (point(px(900.), px(20.)), Modifiers::default());
         let shot = |cx: &mut gpui::AsyncApp| {
             cx.update_window(any, |_, window, cx| {
@@ -1739,17 +1746,22 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     }
     snap(cx, "boxes-log");
     check("a click on a container opens the end of its log", boxes(cx).3.is_some_and(|lines| lines > 0));
+    // The log's box, and its text where the box shows it.
+    let log_box = |cx: &mut gpui::AsyncApp| window.update(cx, |s, _, _| s.scroll("container-log").handle.bounds()).unwrap_or_default();
+    let log_box_now = log_box(cx);
     send(
         cx,
         vec![PlatformInput::Scroll(gpui::ScrollEvent {
-            position: point(px(620.), px(705.)),
+            position: log_box_now.center(),
             delta: gpui::ScrollDelta::Pixels(point(px(0.), px(200.))),
             modifiers: Modifiers::default(),
             touch_phase: gpui::TouchPhase::Moved,
             source: Default::default(),
         })],
     );
-    let position = point(px(360.), px(705.));
+    // Inside the first letters of the line in the middle of the text the box shows.
+    let shown = place(cx, "container log text").and_then(|text| Some(text.intersect(&log_box(cx))).filter(|b| b.size.height > px(0.)).map(|b| (text, b)));
+    let position = shown.map(|(text, b)| point(text.left() + px(8.), b.center().y)).unwrap_or_default();
     let modifiers = Modifiers::default();
     send(
         cx,
@@ -2041,11 +2053,26 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         cx.notify();
     });
     send(cx, vec![]);
-    let scroll_diff = |cx: &mut gpui::AsyncApp, y, delta| {
+    // Where the diff draws its code and its file headers now: the middle of its drawn lines, and
+    // the topmost header, which is the pinned one.
+    let drawn = |cx: &mut gpui::AsyncApp, prefix: &str| {
+        let _ = crate::controls::take_places(prefix);
+        send(cx, vec![]);
+        let mut drawn = crate::controls::take_places(prefix);
+        drawn.sort_by(|a, b| f32::from(a.1.top()).total_cmp(&f32::from(b.1.top())));
+        drawn
+    };
+    // The middle drawn line of the rows in `of`.
+    let code = |cx: &mut gpui::AsyncApp, of: std::ops::Range<usize>| {
+        let lines: Vec<_> = drawn(cx, "diff line ").into_iter().filter(|(ix, _)| ix.parse().is_ok_and(|ix| of.contains(&ix))).collect();
+        lines.get(lines.len() / 2).map(|(_, b)| b.center()).unwrap_or_default()
+    };
+    let header = |cx: &mut gpui::AsyncApp| drawn(cx, "viewed ").first().map(|(_, b)| b.center()).unwrap_or_default();
+    let scroll_diff = |cx: &mut gpui::AsyncApp, position, delta| {
         send(
             cx,
             vec![PlatformInput::Scroll(gpui::ScrollEvent {
-                position: point(px(900.), px(y)),
+                position,
                 delta: gpui::ScrollDelta::Pixels(point(px(0.), px(delta))),
                 modifiers: Modifiers::default(),
                 touch_phase: gpui::TouchPhase::Moved,
@@ -2055,8 +2082,10 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         send(cx, vec![]);
         window.update(cx, |s, _, _| s.diff_rows.logical_scroll_top().item_ix).unwrap_or_default()
     };
-    let first = scroll_diff(cx, 420., -150.);
-    let second = scroll_diff(cx, 256., -48.);
+    let spot = code(cx, 0..usize::MAX);
+    let first = scroll_diff(cx, spot, -150.);
+    let spot = header(cx);
+    let second = scroll_diff(cx, spot, -48.);
     snap(cx, "pinned");
     check("wheel over a pinned file header keeps scrolling the code", first > 0 && second > first);
     let first_file = window.update(cx, |s, _, _| s.open_files().first().map(|f| f.row)).ok().flatten().unwrap_or_default();
@@ -2068,7 +2097,8 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
             .unwrap_or(false),
     );
     press_drawn(cx, &format!("viewed {first_file}")).await;
-    scroll_diff(cx, 420., 600.);
+    let spot = code(cx, 0..usize::MAX);
+    scroll_diff(cx, spot, 600.);
     key(cx, "cmd-\\");
     key(cx, "cmd-shift-u");
     send(cx, vec![]);
@@ -2099,12 +2129,15 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     );
     // With wrap off, a sideways wheel over the first file's code moves only that file's code, and
     // an up-down one still moves the list.
-    scroll_diff(cx, 420., 4000.);
+    let spot = code(cx, 0..usize::MAX);
+    scroll_diff(cx, spot, 4000.);
+    let first_rows = window.update(cx, |s, _, _| s.open_files().first().map(|f| f.row..f.end)).ok().flatten().unwrap_or_default();
     let wheel_at = |cx: &mut gpui::AsyncApp, by: (f32, f32)| {
+        let position = code(cx, first_rows.clone());
         send(
             cx,
             vec![PlatformInput::Scroll(gpui::ScrollEvent {
-                position: point(px(900.), px(600.)),
+                position,
                 delta: gpui::ScrollDelta::Pixels(point(px(by.0), px(by.1))),
                 modifiers: Modifiers::default(),
                 touch_phase: gpui::TouchPhase::Moved,
@@ -2115,6 +2148,8 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         window.update(cx, |s, _, _| (s.diff_sideways.moved(), s.diff_rows.logical_scroll_top().item_ix)).unwrap_or_default()
     };
     let top = window.update(cx, |s, _, _| s.diff_rows.logical_scroll_top().item_ix).unwrap_or_default();
+    // A new gesture after the list's: the pointer stays where it was, so only a pause ends that one.
+    cx.background_executor().timer(Duration::from_millis(450)).await;
     let (moved, after_sideways) = wheel_at(cx, (-120., 0.));
     snap(cx, "diff-sideways");
     // A new gesture: the wheel rule ends the sideways one after a pause.
@@ -2210,7 +2245,8 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     );
     press_drawn(cx, "fork primary").await;
     snap(cx, "merge-confirm");
-    let contrast = ring_contrast(cx, 1228., 170., 180., 28.);
+    let merge_go = drawn_box(any, cx, "merge go").await;
+    let contrast = ring_contrast(cx, merge_go);
     check(&format!("the focus ring on an amber button stands apart from its fill ({contrast:.1}:1)"), contrast >= 3.);
     press_drawn(cx, "merge go").await;
     let merged = wait_op(cx).await == Some(0);
@@ -2278,7 +2314,8 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         "the discard question focuses Cancel, so Return keeps the fork",
         window.update(cx, |s, window, _| s.confirm_focus.is_focused(window)).unwrap_or(false),
     );
-    let contrast = ring_contrast(cx, 1288., 176., 118., 28.);
+    let discard_go = drawn_box(any, cx, "discard go").await;
+    let contrast = ring_contrast(cx, discard_go);
     check(&format!("the focus ring on a danger button stands apart from its fill ({contrast:.1}:1)"), contrast >= 3.);
     check("Discard asks before it deletes the fork", has_fork(cx) && window.update(cx, |s, _, _| s.confirm_discard).unwrap_or(false));
     let _ = window.update(cx, |shell, _, cx| shell.open_fork("dispatch", "leases", cx));
@@ -5802,10 +5839,10 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     check("the files setup writes open folded under what they are for, and show their content once pressed, before they are written", review.2 == Some(onboard::Step::Write) && shown == Some((true, true)) && hidden == Some(false));
     // Pressed, not staged: the page moves down to the files, which open below the bottom edge.
     let _ = window.update(cx, |s, _, cx| s.setup_review(cx));
-    // This window draws only when asked, and the page moves once the files are laid out.
-    send(cx, vec![]);
-    cx.background_executor().timer(Duration::from_millis(400)).await;
-    send(cx, vec![]);
+    // This window draws only when asked, and the page moves once the files are laid out: drawn
+    // until it has, as a busy machine runs the move later.
+    let page_y = |cx: &mut gpui::AsyncApp| window.update(cx, |s, _, _| f32::from(s.scroll("setup-page").handle.offset().y)).unwrap_or(0.);
+    draw_until(any, cx, "the setup page moves to the files", |cx| page_y(cx) < 0.).await;
     let moved = window.update(cx, |s, _, cx| {
         let handle = s.scroll("setup-page").handle;
         let at = (f32::from(handle.offset().y), f32::from(handle.max_offset().y), s.setup.as_ref().map(|s| s.reviewing));

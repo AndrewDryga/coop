@@ -903,7 +903,7 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                 )),
                 Some(div().child(project.name.clone())),
                 t.title.clone(),
-                crate::controls::placed(icon_button("close-task", "x", "Closes the task"), "close task").on_click(cx.listener(|this, _, _, cx| this.close_task(cx))),
+                crate::controls::probe(icon_button("close-task", "x", "Closes the task"), || "close task").on_click(cx.listener(|this, _, _, cx| this.close_task(cx))),
             )
             // The facts under the title end the head: with none, it ends as the opening panel's does.
             .pb(px(theme::SPACE_4))
@@ -1687,7 +1687,7 @@ fn draft_card(d: &DraftCard, labeled: bool, cx: &mut Context<Shell>) -> gpui::St
                 .child(div().flex_none().child("Draft")),
         )
         .child(
-            crate::controls::placed(small_icon_button(("draft-discard", at)), format!("draft discard {}", d.title))
+            crate::controls::probe(small_icon_button(("draft-discard", at)), || format!("draft discard {}", d.title))
                 .absolute()
                 .top(px(8.))
                 .right(px(8.))
@@ -1807,7 +1807,7 @@ fn card(
     let has_talk = talk.as_ref().is_some_and(|th| !th.is_empty() && th.state() == crate::acp::State::Off && !th.unread())
         || talk.is_none() && shell.is_some_and(|s| s.talks_let_go.contains(&(p.name.clone(), t.id.clone())));
     let accent = if stuck.is_some() || t.needs_answer { Some(theme::attention()) } else { None };
-    crate::controls::placed(action_if(SharedString::from(format!("task-{key}")), shell.is_some()), format!("task card {}", t.title))
+    crate::controls::probe(action_if(SharedString::from(format!("task-{key}")), shell.is_some()), || format!("task card {}", t.title))
         // An idea can be dragged to Todo, and a todo or blocked task to the backlog. A task an
         // agent is describing for the queue is dragged as the Todo card it looks like: dropped
         // on the backlog it stays there.
@@ -2374,7 +2374,7 @@ fn no_match(shell: &Shell, cx: &mut Context<Shell>) -> Div {
         (false, false) => "Clear search",
         _ => "Clear labels",
     };
-    empty_state("search", &title, "").child(div().mt(px(theme::SPACE_12)).child(crate::controls::placed(button("tasks-clear-filters", clear, false), "tasks clear filters").on_click(
+    empty_state("search", &title, "").child(div().mt(px(theme::SPACE_12)).child(crate::controls::probe(button("tasks-clear-filters", clear, false), || "tasks clear filters").on_click(
         cx.listener(|this, _, _, cx| {
             this.task_search.update(cx, |i, cx| i.set_text("", cx));
             this.task_labels.clear();
@@ -3400,7 +3400,7 @@ fn queue_button(shell: &Shell, w: &World, project: &str, todo: bool, roomy: bool
             .on_click(cx.listener(move |this, _, _, cx| this.run_queue(&name, cx))),
         _ => return div(),
     };
-    div().flex().flex_none().child(placed(it, "queue start"))
+    div().flex().flex_none().child(probe(it, || "queue start"))
 }
 
 /// The Todo column's Start under All projects: a menu of the projects with Todo tasks that can
@@ -3427,21 +3427,21 @@ fn queue_menu(shell: &Shell, w: &World, names: &[&str], cx: &mut Context<Shell>)
                     }))
             }
         };
-        placed(row, format!("queue start {name}"))
+        probe(row, || format!("queue start {name}"))
     }).collect::<Vec<_>>();
     let menu = menu_card("menu-queue-projects", 220., cx).top(relative(1.)).right_0().below_gap(theme::SPACE_6).child(menu_head("Start agents on")).children(rows);
     div()
         .relative()
         .flex()
         .flex_none()
-        .child(placed(
+        .child(probe(
             ButtonSize::SMALL
                 .icon(icon("play", theme::ICON_SM, theme::body()))
                 .chevron()
                 .button("queue-choose", "Start", false)
                 .tooltip(tip("Agents work the Todo tasks of the project you choose, one after another."))
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_run_menu("queue-projects", "", cx))),
-            "queue start",
+            || "queue start",
         ))
         .when(open, |d| d.child(gpui::deferred(menu).with_priority(2)))
 }
@@ -3641,7 +3641,7 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
                 // One question first: what it says becomes the task's Context. The rest an agent
                 // can write; it waits under Details.
                 .child(form_part("question", "What do you want?", shell.create_inputs[1].clone()))
-                .child(placed(details_toggle(shell, cx), "create details"))
+                .child(probe(details_toggle(shell, cx), || "create details"))
                 .when(details, |d| d.child(form_part("check-circle", "Acceptance", shell.create_inputs[2].clone())))
                 .when(details, |d| d.child(form_part("bulb", "Approach", shell.create_inputs[3].clone())))
                 .when(details, |d| d.child(form_part(
@@ -3969,10 +3969,10 @@ fn create_button(shell: &Shell, placed: bool, titled: bool, cx: &mut Context<She
     };
     let open = shell.run_menu == Some("create") && why_not.is_none();
     if let Some(why) = why_not {
-        return split_button(crate::controls::placed(idle_button("create-go", main, why), "create go"), ButtonSize::REGULAR.arrow_idle("create-more", why));
+        return split_button(crate::controls::probe(idle_button("create-go", main, why), || "create go"), ButtonSize::REGULAR.arrow_idle("create-more", why));
     }
     split_button(
-        crate::controls::placed(button("create-go", main, true).on_click(cx.listener(move |this, _, _, cx| file(this, investigate, cx))), "create go"),
+        crate::controls::probe(button("create-go", main, true).on_click(cx.listener(move |this, _, _, cx| file(this, investigate, cx))), || "create go"),
         ButtonSize::REGULAR.arrow("create-more", true, open).on_click(cx.listener(|this, _, _, cx| this.toggle_run_menu("create", "", cx))),
     )
         .when(open, |d| {
@@ -5247,14 +5247,14 @@ fn delete_card(shell: &Shell, cx: &mut Context<Shell>) -> Div {
         Tone::Fail,
         question,
         div().child(said),
-        crate::controls::placed(
+        crate::controls::probe(
             button("delete-cancel", "Cancel", false).track_focus(&shell.confirm_focus).on_click(cx.listener(|this, _, _, cx| {
                 this.confirm_delete.clear();
                 cx.notify();
             })),
-            "delete cancel",
+            || "delete cancel",
         ),
-        crate::controls::placed(danger_button("delete-go", act).on_click(cx.listener(|this, _, _, cx| this.delete_asked(cx))), "delete go"),
+        crate::controls::probe(danger_button("delete-go", act).on_click(cx.listener(|this, _, _, cx| this.delete_asked(cx))), || "delete go"),
     )
 }
 
@@ -5326,13 +5326,13 @@ fn run_bar(shell: &Shell, w: &World, p: &Project, t: &Task, cx: &mut Context<She
                                     )))
                                 })
                                 .when(!done || has_undo, |d| d.child(div().my(px(theme::SPACE_4)).h(px(1.)).flex_none().bg(theme::rule())))
-                                .child(crate::controls::placed(
+                                .child(crate::controls::probe(
                                     menu_row("more-delete", None, "Delete…".into(), None, false)
                                         .text_color(theme::danger())
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             this.ask_delete(vec![(name_c.clone(), id_c.clone(), title_c.clone())], cx)
                                         })),
-                                    "task menu delete",
+                                    || "task menu delete",
                                 )),
                         )
                         .with_priority(2),
@@ -5383,13 +5383,13 @@ fn run_bar(shell: &Shell, w: &World, p: &Project, t: &Task, cx: &mut Context<She
                                 )))
                             })
                             .child(div().my(px(theme::SPACE_4)).h(px(1.)).flex_none().bg(theme::rule()))
-                            .child(crate::controls::placed(
+                            .child(crate::controls::probe(
                                 menu_row("delete-task", None, "Delete…".into(), None, false)
                                     .text_color(theme::danger())
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.ask_delete(vec![(name_g.clone(), id_g.clone(), title_g.clone())], cx)
                                     })),
-                                "run menu delete",
+                                || "run menu delete",
                             )),
                     )
                     .with_priority(2),
@@ -5421,9 +5421,9 @@ fn picked_actions(shell: &Shell, tasks: &[(&Project, &Task)], why_not: Option<&'
             .gap(px(theme::SPACE_8))
             .child(button("picked-to-todo", "Move to Todo", false).on_click(cx.listener(|this, _, _, cx| this.move_picked(false, cx))))
             .when(parkable > 0, |d| {
-                d.child(crate::controls::placed(
+                d.child(crate::controls::probe(
                     button("picked-to-backlog", "Move to backlog", false).on_click(cx.listener(|this, _, _, cx| this.move_picked(true, cx))),
-                    "picked to backlog",
+                    || "picked to backlog",
                 ))
             });
     }
@@ -5476,11 +5476,11 @@ fn picked_actions(shell: &Shell, tasks: &[(&Project, &Task)], why_not: Option<&'
                         .when(deletable, |d| {
                             let asked: Vec<(String, String, String)> =
                                 tasks.iter().map(|(p, t)| (p.name.clone(), t.id.clone(), t.title.clone())).collect();
-                            d.child(div().my(px(theme::SPACE_4)).h(px(1.)).flex_none().bg(theme::rule())).child(crate::controls::placed(
+                            d.child(div().my(px(theme::SPACE_4)).h(px(1.)).flex_none().bg(theme::rule())).child(crate::controls::probe(
                                 menu_row("picked-delete", None, format!("Delete {} tasks…", tasks.len()), None, false)
                                     .text_color(theme::danger())
                                     .on_click(cx.listener(move |this, _, _, cx| this.ask_delete(asked.clone(), cx))),
-                                "picked menu delete",
+                                || "picked menu delete",
                             ))
                         }),
                 )

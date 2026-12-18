@@ -121,7 +121,7 @@ pub fn runtime_notice(issue: RuntimeIssue, cx: &mut Context<Shell>) -> Div {
 /// The next step for a runtime problem Settings cannot name more closely: what Coop found, on Boxes.
 fn diagnostics_button(cx: &mut Context<Shell>) -> Stateful<Div> {
     let button = button("runtime-diagnostics", "Show Diagnostics", false).on_click(cx.listener(|this, _, _, cx| this.open_diagnostics(cx)));
-    crate::controls::placed(button, "settings diagnostics")
+    crate::controls::probe(button, || "settings diagnostics")
 }
 
 /// What a setting that waits for a restart says, in one wording everywhere.
@@ -496,7 +496,7 @@ impl Shell {
             let minutes = segmented(TIMEOUTS.into_iter().enumerate().map(|(i, value)| {
                 let segment = segment(("idle-minutes", i), format!("{value} min"), prefs.idle_minutes == value)
                     .on_click(cx.listener(move |this, _, _, cx| this.set_preferences(Preferences { idle_minutes: value, ..prefs }, cx)));
-                crate::controls::placed(segment, format!("settings idle {value}"))
+                crate::controls::probe(segment, || format!("settings idle {value}"))
             }));
             let changed = prefs.runtime != Preferences::startup().runtime;
             let mut engines = group().child(heading("Preferred container runtime")).child(row().child(runtime));

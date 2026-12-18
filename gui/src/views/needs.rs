@@ -134,7 +134,7 @@ fn group_title(w: &World, group: &Group) -> String {
 
 /// The need Up or Down chose: lit, and brought into view as it is chosen.
 fn chosen_row(shell: &Shell, row: gpui::Stateful<gpui::Div>) -> gpui::Stateful<gpui::Div> {
-    crate::controls::placed(row.bg(theme::raised()).child(shell.reveal_stepped("needs")), "chosen need")
+    crate::controls::probe(row.bg(theme::raised()).child(shell.reveal_stepped("needs")), || "chosen need")
 }
 
 /// The rows of a sorted list of needs, each group as one row the person opens. `limit` is how many

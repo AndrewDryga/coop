@@ -349,7 +349,7 @@ pub(super) fn wrap_button(shell: &Shell, cx: &mut Context<Shell>) -> Stateful<Di
 
 pub(super) fn viewed_button(ix: usize, viewed: bool) -> Stateful<Div> {
     let mark = check_mark(if viewed { CheckState::On } else { CheckState::Off }, true);
-    crate::controls::placed(header_toggle(("viewed", ix), mark, "Viewed", viewed, true, ""), format!("viewed {ix}")).ml(px(theme::SPACE_6))
+    crate::controls::probe(header_toggle(("viewed", ix), mark, "Viewed", viewed, true, ""), || format!("viewed {ix}")).ml(px(theme::SPACE_6))
 }
 
 /// The header of one file of a diff: fold it, open it in the editor, mark
@@ -663,7 +663,7 @@ pub(super) fn diff_row(
                 RowKind::Del => (alpha(theme::danger(), if staged { 0.20 } else { 0.10 }), "−", theme::text()),
                 _ => (gpui::transparent_black(), "", theme::body()),
             };
-            crate::controls::placed(base.id(("line", ix)), format!("diff line {ix}"))
+            crate::controls::probe(base.id(("line", ix)), || format!("diff line {ix}"))
                 .group("line")
                 .relative()
                 .when_some(shift.as_ref().map(|f| (f.store.clone(), f.key.clone(), f.wide)), |d, (store, key, wide)| {
@@ -1660,7 +1660,7 @@ fn auto_review(shell: &Shell, w: &World, landing: &Landing, project: &str, cx: &
                 .items_center()
                 .gap(px(theme::SPACE_8))
                 .child(div().flex_1().min_w_0().text_size(px(theme::TEXT_BASE)).text_color(theme::body()).child("The Super Agent is reviewing this. Its findings will appear as comments on the lines."))
-                .child(crate::controls::placed(stop, "auto review stop"))
+                .child(crate::controls::probe(stop, || "auto review stop"))
         } else {
             let dir = w.project(project).map(|p| p.path.clone()).unwrap_or_default();
             div().flex().flex_col().gap(px(theme::SPACE_8)).child(shell.review_ask.clone()).child(
@@ -1868,7 +1868,7 @@ fn review_bar(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
         .when(!files.is_empty(), |d| {
             let folded = files.iter().all(|f| shell.is_folded(f));
             let fold = fold_all_button(folded, true, "").on_click(cx.listener(|this, _, _, cx| this.fold_all_files(cx)));
-            d.child(crate::controls::placed(fold, "diff fold all"))
+            d.child(crate::controls::probe(fold, || "diff fold all"))
         })
         // On a fork or a commit: the super agent reviews it first and leaves its findings on the lines.
         .children(match &shell.landing {
@@ -1971,7 +1971,7 @@ fn console<'a>(
 
 fn tabs(shell: &Shell, compact: bool, items: Vec<(Tab, &'static str, Option<usize>, Mark)>, cx: &mut Context<Shell>) -> Div {
     tab_bar().px(px(theme::SPACE_20)).mb(px(theme::SPACE_12)).children(items.into_iter().enumerate().map(|(i, (tab_of, label, count, mark))| {
-        crate::controls::placed(tab(("tab", i), label, count.filter(|n| *n > 0).map(|n| n.to_string()), mark, shell.tab == tab_of), format!("tab {label}"))
+        crate::controls::probe(tab(("tab", i), label, count.filter(|n| *n > 0).map(|n| n.to_string()), mark, shell.tab == tab_of), || format!("tab {label}"))
             .when(compact, |d| d.px(px(theme::SPACE_6)).gap(px(theme::SPACE_4)).text_size(px(theme::TEXT_SM)))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.selecting = None;
@@ -2041,7 +2041,7 @@ fn for_users(shell: &Shell, project: &str, f: &Fork, r: &ForkReview, cx: &mut Co
         notice(Tone::Info, title, "")
             .items_center()
             .when(writing, |d| d.child(shell.spinner(theme::ICON_SM)))
-            .child(placed(ask.flex_none(), "ask for users")),
+            .child(probe(ask.flex_none(), || "ask for users")),
     )
 }
 
@@ -3122,7 +3122,7 @@ fn split_action(
     cx: &mut Context<Shell>,
 ) -> Div {
     let open = choices.is_some();
-    let arrow = crate::controls::placed(ButtonSize::REGULAR.arrow(menu, primary, open), format!("{menu} arrow"))
+    let arrow = crate::controls::probe(ButtonSize::REGULAR.arrow(menu, primary, open), || format!("{menu} arrow"))
         .when(!open, |d| d.tooltip(tip(hint)))
         .on_click(cx.listener(move |this, _, _, cx| this.toggle_run_menu(menu, "", cx)));
     split_button(face, arrow)
@@ -3512,7 +3512,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                 let (editor_project, editor_name) = (project.name.clone(), f.name.clone());
                 super::tasks::menu_card("menu-merge", theme::MENU_PICKER, cx)
                     .when_some(cleanup, |d, pr| d.child(github_row(pr, cx)))
-                    .child(placed(
+                    .child(probe(
                         match checks_why {
                             Some(why) => disabled_menu_row("merge-checks", "Run checks", why),
                             None => menu_row("merge-checks", None, "Run checks".into(), None, false).on_click(cx.listener(|this, _, _, cx| {
@@ -3520,7 +3520,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                                 this.start_op(OpKind::Checks, cx)
                             })),
                         },
-                        "fork menu checks",
+                        || "fork menu checks",
                     ))
                     .child(match pr_why {
                         Some(why) => disabled_menu_row("fork-pr", pr_label, why),
@@ -3530,7 +3530,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                                 .on_click(cx.listener(move |this, _, _, cx| this.preview_pr(source.clone(), cx)))
                         }
                     })
-                    .child(placed(menu_row("fork-editor", None, "Open in editor".into(), None, false), "fork menu editor").on_click(cx.listener(move |this, _, _, cx| {
+                    .child(probe(menu_row("fork-editor", None, "Open in editor".into(), None, false), || "fork menu editor").on_click(cx.listener(move |this, _, _, cx| {
                         this.run_menu = None;
                         this.open_fork_in_editor(&editor_project, &editor_name, cx)
                     })))
@@ -3563,7 +3563,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                     })
                     .when(cleanup.is_none(), |d| {
                         d.child(div().my(px(theme::SPACE_4)).h(px(1.)).flex_none().bg(theme::rule()))
-                            .child(placed(removal_row("fork-discard", "Discard fork…", discard_hold, cx), "fork menu discard"))
+                            .child(probe(removal_row("fork-discard", "Discard fork…", discard_hold, cx), || "fork menu discard"))
                     })
             });
             // While a confirm card asks below, the header's button waits, so one button decides.
@@ -3647,7 +3647,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
             } else {
                 (checks_button("merge-checks", true, cx), true)
             };
-            let face = crate::controls::placed(face.track_focus(&shell.confirm_opener[0]), "fork primary");
+            let face = crate::controls::probe(face.track_focus(&shell.confirm_opener[0]), || "fork primary");
             split_action(face, "merge-more", choices, primary, "More fork actions", cx)
         });
 
@@ -3765,14 +3765,14 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                     this.confirm_merge = false;
                     cx.notify();
                 })),
-                crate::controls::placed(
+                crate::controls::probe(
                     if previewing {
                         idle_button("merge-go", "Merge and delete the fork", "Stop the fork's preview first")
                     } else {
                         // A merge loses nothing, so Return confirms it; the red cards focus Cancel.
                         button("merge-go", "Merge and delete the fork", true).track_focus(&shell.confirm_focus).on_click(cx.listener(|this, _, _, cx| this.start_op(OpKind::Merge, cx)))
                     },
-                    "merge go",
+                    || "merge go",
                 ),
             ))
         })
@@ -3830,7 +3830,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                     this.confirm_discard = false;
                     cx.notify();
                 })),
-                danger_button("discard-go", confirm).on_click(cx.listener(move |this, _, _, cx| this.discard_fork(&project_d, &name_d, cx))),
+                crate::controls::probe(danger_button("discard-go", confirm).on_click(cx.listener(move |this, _, _, cx| this.discard_fork(&project_d, &name_d, cx))), || "discard go"),
             ))
         });
 
@@ -4331,7 +4331,7 @@ fn commit_row(
         project: None,
         actions: summary.map(|s| actions::badge(shell, ("row-actions", i), s, true, cx).into_any_element()),
     };
-    crate::controls::placed(action(("ahead", i)), format!("commit row {i}"))
+    crate::controls::probe(action(("ahead", i)), || format!("commit row {i}"))
         .group("commit-row")
         .flex_none()
         .h(px(44.))
@@ -4485,7 +4485,7 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
         } else if let Some(why) = held {
             idle_button("branch-idle", if unsigned > 0 { "Sign" } else { "Push" }, why)
         } else if unsigned > 0 {
-            crate::controls::placed(button("branch-sign", "Sign", !offers_push), "branch sign")
+            crate::controls::probe(button("branch-sign", "Sign", !offers_push), || "branch sign")
                 .tooltip(tip("Signs unsigned commits and their descendants with your key. Their IDs change. Nothing is pushed."))
                 .on_click(cx.listener(|this, _, _, cx| this.start_op(OpKind::Sign, cx)))
         } else {
@@ -5602,7 +5602,7 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
                     branch_word(shell, &p.name, b),
                 ))
                 .when(!b.ahead.is_empty() && found.is_none(), |d| {
-                    d.child(crate::controls::placed(
+                    d.child(crate::controls::probe(
                         small_icon_button(("branch-fold", i))
                             .tooltip(tip(if folded { "Shows its commits" } else { "Hides its commits" }))
                             .on_click(cx.listener(move |this, _, _, cx| {
@@ -5610,7 +5610,7 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
                                 this.show_branch_rows(&fold, if folded { None } else { Some(0) }, cx);
                             }))
                             .child(icon(if folded { "right" } else { "chevron-down" }, theme::ICON_SM, theme::muted())),
-                        format!("review fold {}", p.name),
+                        || format!("review fold {}", p.name),
                     ))
                 })
                 .into_any_element(),
@@ -5621,7 +5621,6 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
             let c = &b.ahead[n];
             let lit = open_at == Some(n);
             let (project, sha) = (p.name.clone(), c.sha.clone());
-            let place = format!("review commit {} {n}", p.name);
             shell.step_row(ListStep::Landing(Landing::Commit { project: project.clone(), sha: sha.clone() }), "landing", list.len());
             list.push(
                 {
@@ -5655,7 +5654,7 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
                         .when(!lit, |d| d.hover(|s| s.bg(theme::white(0.035))))
                         .on_click(cx.listener(move |this, _, _, cx| this.open_commit(&project, &sha, cx)))
                         .child(commit_line(format!("branch-{i}-commit-{n}"), facts, Density::Nested, lit));
-                    crate::controls::placed(row, place).into_any_element()
+                    crate::controls::probe(row, || format!("review commit {} {n}", p.name)).into_any_element()
                 },
             );
         }
@@ -5820,7 +5819,7 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
 /// and, when the history has older commits, one that reads them for the search.
 fn no_match(shell: &Shell, typed: &str, w: &World, older: &[&str], cx: &mut Context<Shell>) -> Div {
     let field = shell.review_search.clone();
-    let clear = placed(button("review-clear-search", "Clear search", false), "review clear search").on_click(cx.listener(move |_, _, _, cx| {
+    let clear = probe(button("review-clear-search", "Clear search", false), || "review clear search").on_click(cx.listener(move |_, _, _, cx| {
         field.update(cx, |i, cx| i.set_text("", cx));
         cx.notify();
     }));

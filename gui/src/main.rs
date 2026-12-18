@@ -673,6 +673,8 @@ fn args() -> Args {
                 // The views of the scratch repositories it reads go in its own folder, removed at its end.
                 git::set_root(std::env::temp_dir().join(format!("coop-gui-brief-{}", std::process::id())).join("gitviews"));
                 a.selftest = true;
+                // The places only the self-test reads are noted from the first frame.
+                controls::set_probing(true);
                 a.mode = Mode::Demo;
                 a.size = (1440.0, 900.0);
             }

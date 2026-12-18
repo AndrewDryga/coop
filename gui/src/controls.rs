@@ -95,16 +95,37 @@ pub fn focus_ring() -> Vec<gpui::BoxShadow> {
 }
 
 thread_local! {
-    /// Where each element `placed` marks was drawn last, by its key.
-    static PLACES: std::cell::RefCell<std::collections::HashMap<SharedString, gpui::Bounds<gpui::Pixels>>> = Default::default();
+    /// Where each element `placed` marks was drawn, by its key, and the frame it was drawn in.
+    /// `next_frame` lets go of the places the last frame did not draw, so scrolling a long
+    /// list does not keep one for every row it ever drew.
+    static PLACES: std::cell::RefCell<std::collections::HashMap<SharedString, (gpui::Bounds<gpui::Pixels>, u64)>> = Default::default();
 }
 
-/// Notes where `base` is drawn under `key`, so the window self-test presses a control where
-/// the layout put it, not at a point that holds only while its text wraps the same way, and the
-/// window shows a disabled control's reason under it.
+/// Whether the window self-test runs. Only then does `probe` note a place.
+static PROBING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Set once by `--selftest`, before the window opens.
+pub fn set_probing(on: bool) {
+    PROBING.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// `placed` for a key only the window self-test reads. On any other run it returns `base` as it
+/// is and never builds the key: a row's key costs nothing on every frame.
+pub fn probe<E: ParentElement + Styled, K: Into<SharedString>>(base: E, key: impl FnOnce() -> K) -> E {
+    if !PROBING.load(std::sync::atomic::Ordering::Relaxed) {
+        return base;
+    }
+    placed(base, key())
+}
+
+/// Notes where `base` is drawn under `key`, so the window shows a disabled control's reason
+/// under it, and the window self-test presses a control where the layout put it.
 pub fn placed<E: ParentElement + Styled>(base: E, key: impl Into<SharedString>) -> E {
     let key = key.into();
-    let note = move |bounds, _: &mut gpui::Window, _: &mut gpui::App| PLACES.with_borrow_mut(|m| m.insert(key, bounds));
+    let note = move |bounds, _: &mut gpui::Window, _: &mut gpui::App| {
+        let frame = FRAME.with(|f| f.get());
+        PLACES.with_borrow_mut(|m| m.insert(key, (bounds, frame)))
+    };
     // Not `.relative()`: that would undo a caller's `.absolute()`, and Taffy places an absolute
     // child in its parent's box whatever the parent's position.
     base.child(gpui::canvas(note, |_, _, _, _| {}).absolute().inset_0())
@@ -126,7 +147,11 @@ thread_local! {
 
 /// Counts one frame of the window: called once at the top of each render.
 pub fn next_frame() {
-    FRAME.with(|f| f.set(f.get() + 1));
+    let frame = FRAME.with(|f| {
+        f.set(f.get() + 1);
+        f.get()
+    });
+    PLACES.with_borrow_mut(|m| m.retain(|_, (_, drawn)| *drawn + 1 >= frame));
 }
 
 /// The window's frame count: an element drawn again after a frame without it is new.
@@ -181,7 +206,16 @@ pub fn opening_frames() -> gpui::Canvas<()> {
 
 /// Where the element `placed` under `key` was drawn since the last call, if it was.
 pub fn take_place(key: &str) -> Option<gpui::Bounds<gpui::Pixels>> {
-    PLACES.with_borrow_mut(|m| m.remove(key))
+    PLACES.with_borrow_mut(|m| m.remove(key)).map(|(bounds, _)| bounds)
+}
+
+/// `take_place` for every key that starts with `prefix`, such as each drawn line of a list: the
+/// rest of each key and where it was drawn.
+pub fn take_places(prefix: &str) -> Vec<(String, gpui::Bounds<gpui::Pixels>)> {
+    PLACES.with_borrow_mut(|m| {
+        let keys: Vec<_> = m.keys().filter(|k| k.starts_with(prefix)).cloned().collect();
+        keys.into_iter().filter_map(|k| m.remove(&k).map(|(bounds, _)| (k[prefix.len()..].to_string(), bounds))).collect()
+    })
 }
 
 /// A Small (24) icon button's frame for a glyph the caller adds, at full strength: for a row's
@@ -344,7 +378,7 @@ pub fn focused_why(window: &gpui::Window) -> Option<(SharedString, gpui::Bounds<
     }
     let stack = window.context_stack();
     let context = stack.last().filter(|c| c.contains("Disabled"))?;
-    let at = PLACES.with_borrow(|m| m.get(context.get("place")?.as_ref()).copied())?;
+    let at = PLACES.with_borrow(|m| m.get(context.get("place")?.as_ref()).map(|(bounds, _)| *bounds))?;
     Some((context.get("why")?.clone(), at))
 }
 
@@ -1103,6 +1137,46 @@ mod tests {
         next_frame();
         let reopened = opening("test-menu", 0.05);
         assert!(reopened < 0.5, "{reopened}");
+    }
+
+    #[test]
+    fn only_the_self_test_notes_its_own_places_and_a_place_lasts_while_it_is_drawn() {
+        struct Rows(usize);
+        impl Render for Rows {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                next_frame();
+                div()
+                    .child(placed(div().size(px(10.)), "kept"))
+                    .children((0..self.0).map(|i| probe(div().size(px(10.)), move || format!("probe row {i}"))))
+            }
+        }
+        let mut app = gpui::TestAppContext::single();
+        let (view, cx) = app.add_window_view(|_, _| Rows(3));
+        let draw = |cx: &mut gpui::VisualTestContext| cx.update(|window, cx| window.draw(cx).clear(cx));
+        // A normal run: the self-test's keys are never built and nothing is noted for them.
+        let built = std::cell::Cell::new(false);
+        let _ = probe(div(), || {
+            built.set(true);
+            "unbuilt"
+        });
+        assert!(!built.get(), "a key is built only while the self-test runs");
+        draw(cx);
+        assert!(take_place("probe row 0").is_none());
+        assert!(take_place("kept").is_some(), "a place the window reads is noted on every run");
+        // Under the self-test each row is noted where it is drawn.
+        set_probing(true);
+        draw(cx);
+        set_probing(false);
+        let noted = PLACES.with_borrow(|m| (0..3).all(|i| m.contains_key(format!("probe row {i}").as_str())));
+        assert!(noted, "each row is noted where it is drawn");
+        // A place the last frame did not draw is let go: rows scrolled away do not pile up.
+        view.update(cx, |rows, cx| {
+            rows.0 = 0;
+            cx.notify();
+        });
+        draw(cx);
+        draw(cx);
+        assert_eq!(PLACES.with_borrow(|m| m.keys().cloned().collect::<Vec<_>>()), vec![SharedString::from("kept")]);
     }
 
     #[test]

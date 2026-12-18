@@ -30,8 +30,12 @@ only the rows near its view), so the pointer comes from blank space and then fol
 place each frame until its card shows. Going straight from an open card to another mark left the
 second card unopened under load. A simulated toast can cover fixed click points, so a check that
 clicks there clears it first. A control whose place depends on how text above it wraps is pressed
-where it was drawn: wrap it in `controls::placed(.., key)` and read `controls::take_place(key)`
-after a draw (the account card's Sign in). The timeline's commit-mark hovers hold the simulation:
+where it was drawn: wrap it in `controls::probe(.., || key)` and read `controls::take_place(key)`
+after a draw (the account card's Sign in). `probe` notes nothing and never builds the key unless
+`--selftest` set `controls::set_probing`; `placed` is for a place the app itself reads (a disabled
+control's reason). Places the last frame did not draw are dropped at `next_frame`, so a check reads
+a place within a frame of drawing it, and a wheel that must start a new gesture either moves the
+pointer more than 6 px or waits out `WHEEL_PAUSE`. The timeline's commit-mark hovers hold the simulation:
 a task it finishes moves rows after the list was scrolled to the target's row.
 The simulated world moves on with the clock (`demo::spawn`): its loops take queued tasks and
 finish the ones others wait on, and the self-test reaches a check later under load. A check that
@@ -1169,3 +1173,4 @@ missing service rules.
 - 2026-12-14 — messages linked again without parsing when names change; one-pass `LinkNames`.
 - 2026-12-14 — a screenshot drawn again under its name: `forget_redrawn` and the change-time-keyed thumbnails.
 - 2026-12-14 — thumbnails: one queue and worker in list order, asked for by drawn lists; only inside project and fork folders; picker draws like Screens.
+- 2026-12-18 — self-test-only places behind `controls::probe` and `--selftest`; PLACES drops places not drawn in the last frame.

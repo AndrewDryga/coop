@@ -359,7 +359,7 @@ fn inspect(link: ActivityLink, tile: Div, cx: &mut Context<Shell>) -> gpui::Stat
         ActivityLink::Record => "record-denials",
     };
     let opens = "Opens the blocked activity";
-    crate::controls::placed(linked_tile(id, tile, opens), id).on_click(cx.listener(move |this, _, _, cx| {
+    crate::controls::probe(linked_tile(id, tile, opens), || id).on_click(cx.listener(move |this, _, _, cx| {
         this.open_activity(matches!(link, ActivityLink::Hosts), matches!(link, ActivityLink::Record), cx)
     }))
 }
@@ -1218,7 +1218,7 @@ pub fn header_action(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
         n => format!("{n} pending approvals").into(),
     };
     let trigger = if pending > 0 { attention_button("network-settings", title) } else { button("network-settings", title, false) }.gap(px(theme::SPACE_6));
-    let trigger = crate::controls::placed(trigger, "network access");
+    let trigger = crate::controls::probe(trigger, || "network access");
     let wrap = div().relative().flex_none();
     if requests.len() <= 1 {
         let (p, fork) = requests.pop()?;
@@ -1255,7 +1255,7 @@ pub fn header_action(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
                 };
                 let detail =
                     ask.filter(|a| !a.reason.is_empty()).map_or_else(|| format!("{kind} settings"), |a| format!("{kind} · {}", a.reason));
-                crate::controls::placed(action(("pending-project", i)), format!("pending project {name}"))
+                crate::controls::probe(action(("pending-project", i)), || format!("pending project {name}"))
                     .h(px(52.))
                     .flex_none()
                     .flex()

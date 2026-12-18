@@ -13654,7 +13654,7 @@ impl Shell {
             }
             let warn = wants && (number > 0 || page == Page::Accounts);
             let total: u32 = parts.iter().map(|p| p.0).sum();
-            crate::controls::placed(action(page.title()), format!("rail {}", page.title()))
+            crate::controls::probe(action(page.title()), || format!("rail {}", page.title()))
                 .h(px(theme::HEIGHT_LARGE))
                 .px(px(11.)) // scale: 20 from the rail's edge: 8 around the rows, 11 in them and the chosen row's 1-point border
                 .flex()
@@ -13719,7 +13719,7 @@ impl Shell {
         let all = self.scope.is_all() && !elsewhere;
         self.step_row(ListStep::Scope(None, None), "projects", tree.len());
         tree.push(
-            crate::controls::placed(interactive(row(all).id("scope-all")), "rail all projects")
+            crate::controls::probe(interactive(row(all).id("scope-all")), || "rail all projects")
                 .h(px(30.))
                 .on_click(cx.listener(|this, _, _, cx| this.set_scope(None, None, cx)))
                 .child(rail_glyph(icon("layers", theme::ICON_LG, if all { theme::text() } else { theme::muted() })))
@@ -13757,7 +13757,7 @@ impl Shell {
             let (name, gone) = (p.name.clone(), p.name.clone());
             self.step_row(ListStep::Scope(Some(p.name.clone()), None), "projects", tree.len());
             tree.push(
-                crate::controls::placed(interactive(row(on).id(("project", i))), format!("rail project {}", p.name))
+                crate::controls::probe(interactive(row(on).id(("project", i))), || format!("rail project {}", p.name))
                     .group("project")
                     .h(px(30.))
                     .mt(px(theme::SPACE_2))
@@ -13864,7 +13864,7 @@ impl Shell {
                 let (before, last) = if own.is_some() { (talk, own) } else { (None, talk) };
                 self.step_row(ListStep::Scope(Some(p.name.clone()), Some(r.id.clone())), "projects", tree.len());
                 tree.push(
-                    crate::controls::placed(interactive(row(on).id(SharedString::from(format!("agent-{i}-{k}")))), format!("rail agent {}", r.id))
+                    crate::controls::probe(interactive(row(on).id(SharedString::from(format!("agent-{i}-{k}")))), || format!("rail agent {}", r.id))
                         .group(RAIL_ROW)
                         .h(px(26.))
                         .pl(px(38. + if main.is_some() { RAIL_INDENT } else { 0. }))
@@ -14137,7 +14137,7 @@ impl Shell {
                         div().flex().min_w_0().items_end().gap(px(theme::SPACE_4))
                             .when(detail.is_some() && !(self.diagnostics.open && self.bare(w)), |d| {
                                 d.child(
-                                    crate::controls::placed(action("page-root"), "page root")
+                                    crate::controls::probe(action("page-root"), || "page root")
                                         .self_center()
                                         // Center Inter's 17px capitals between the two chevrons.
                                         .relative()
@@ -14194,7 +14194,7 @@ impl Shell {
                 d.child(button("diagnostic-logs", "Show logs in Finder", false).on_click(cx.listener(|this, _, _, cx| this.show_logs(cx))))
             })
             .when(self.page == Page::Boxes && !self.diagnostics.open && side == 0., |d| {
-                d.child(crate::controls::placed(button("boxes-diagnostics", "Diagnostics", false), "boxes diagnostics").on_click(cx.listener(|this, _, _, cx| this.show_diagnostics(cx))))
+                d.child(crate::controls::probe(button("boxes-diagnostics", "Diagnostics", false), || "boxes diagnostics").on_click(cx.listener(|this, _, _, cx| this.show_diagnostics(cx))))
             })
             .when(self.page == Page::Network && !self.activity.open && !self.diagnostics.open && side == 0., |d| {
                 d.children(views::network::header_action(self, w, cx))
@@ -16539,7 +16539,7 @@ pub fn need_row_in(
         }
         None => a2(this, cx),
     });
-    crate::controls::placed(crate::controls::action(("need", ix)), format!("need {}", n.title))
+    crate::controls::probe(crate::controls::action(("need", ix)), || format!("need {}", n.title))
         .flex_none()
         .min_h(px(if wide { 64. } else { 62. }))
         .px(px(theme::SPACE_16))
@@ -16660,7 +16660,7 @@ pub fn need_row_in(
                     .items_center()
                     .justify_end()
                     .gap(px(theme::SPACE_6))
-                    .child(crate::controls::placed(button(("need-act", ix), label, lead), format!("need act {}", n.title)).tooltip(tip(does)).on_click(act))
+                    .child(crate::controls::probe(button(("need-act", ix), label, lead), || format!("need act {}", n.title)).tooltip(tip(does)).on_click(act))
                     // Inside the button's cell, so a group's row keeps the time column of the others.
                     .when_some(chevron, |d, glyph| d.child(icon(glyph, theme::ICON_SM, theme::muted()))),
             )
@@ -17069,7 +17069,7 @@ impl Scroll {
         let step = |id: &'static str, glyph: &'static str, says: &'static str, goes: bool, to: i8, cx: &mut Context<Shell>| {
             let at = self.clone();
             let why = if to < 0 { "Already at the first line" } else { "Already at the newest line" };
-            crate::controls::placed(icon_button_if((id, key), glyph, says, goes, why), format!("{id} {key}")).rounded_full().relative().when(goes, |d| {
+            crate::controls::probe(icon_button_if((id, key), glyph, says, goes, why), || format!("{id} {key}")).rounded_full().relative().when(goes, |d| {
                 d.on_click(cx.listener(move |_, _, _, cx| {
                     let max = at.handle.max_offset().y;
                     let page = at.handle.bounds().size.height * 0.9;

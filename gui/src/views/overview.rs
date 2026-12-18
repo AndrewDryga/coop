@@ -569,12 +569,12 @@ fn away_panel(w: &World, scope: &Scope, since: std::time::SystemTime, cx: &mut C
             d.child(num(format!("${c:.2} spent")).id("away-cost").text_size(px(theme::TEXT_BASE)).text_color(theme::text()).tooltip(tip("What the finished tasks cost, as coop reports it.")))
         })
         // The self-test presses the panel's controls where they were drawn, by these names.
-        .child(crate::controls::placed(
+        .child(crate::controls::probe(
             ButtonSize::SMALL.button("away-dismiss", "Dismiss", false).on_click(cx.listener(|this, _, _, cx| {
                 this.away = None;
                 cx.notify();
             })),
-            "away dismiss",
+            || "away dismiss",
         ));
     Some(
         panel()
@@ -583,7 +583,7 @@ fn away_panel(w: &World, scope: &Scope, since: std::time::SystemTime, cx: &mut C
             .flex_col()
             .child(panel_head("While you were away", head))
             .children(lines.into_iter().filter(|l| l.0 > 0).enumerate().map(|(i, (n, glyph, label, color, page))| {
-                crate::controls::placed(figure_line(("away-line", i), glyph, label, n.to_string(), color, page, cx), format!("away line {i}"))
+                crate::controls::probe(figure_line(("away-line", i), glyph, label, n.to_string(), color, page, cx), || format!("away line {i}"))
             })),
     )
 }
@@ -642,7 +642,7 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
 
     let fresh = runs.is_empty() && needs.is_empty() && total == 0;
     let tile = |id: &'static str, page: Page, tile: Div, cx: &mut Context<Shell>| {
-        crate::controls::placed(interactive(tile.id(id)), id)
+        crate::controls::probe(interactive(tile.id(id)), || id)
             .hover(|s| s.border_color(theme::white(0.20)))
             .on_click(cx.listener(move |this, _, _, cx| this.go(page, cx)))
     };
@@ -917,7 +917,7 @@ fn limit_line(ix: usize, provider: &str, a: &Account, loaded: bool, cx: &mut Con
     };
     // A signed-out account signs in from its row, as its card on Accounts does.
     let target = (!a.ok).then(|| a.command.as_deref().and_then(|c| login_target(&words(c))).unwrap_or_else(|| name.clone()));
-    crate::controls::placed(action(("limit", ix)), format!("limit line {ix}"))
+    crate::controls::probe(action(("limit", ix)), || format!("limit line {ix}"))
         .h(px(40.))
         .flex_none()
         .px(px(theme::SPACE_16))
@@ -933,7 +933,7 @@ fn limit_line(ix: usize, provider: &str, a: &Account, loaded: bool, cx: &mut Con
         .child(div().flex_1().min_w_0().text_size(px(theme::TEXT_SM)).text_color(theme::muted()).clipped(about))
         .when_some(target, |d, target| {
             let place = format!("overview sign-in {target}");
-            d.child(status(SIGNED_OUT, theme::attention())).child(crate::controls::placed(
+            d.child(status(SIGNED_OUT, theme::attention())).child(crate::controls::probe(
                 ButtonSize::SMALL
                     .button(("limit-sign-in", ix), "Sign in", false)
                     .tooltip(tip(format!("Opens the sign-in for {target} in the panel below.")))
@@ -942,7 +942,7 @@ fn limit_line(ix: usize, provider: &str, a: &Account, loaded: bool, cx: &mut Con
                         cx.stop_propagation();
                         this.sign_in(&target, cx);
                     })),
-                place,
+                || place,
             ))
         })
         .when_some(tight.filter(|_| a.ok), |d, l| {
