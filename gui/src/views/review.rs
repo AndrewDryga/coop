@@ -337,7 +337,7 @@ pub(super) fn fold_all_button(folded: bool, enabled: bool, why: &'static str) ->
 
 pub(super) fn wrap_button(shell: &Shell, cx: &mut Context<Shell>) -> Stateful<Div> {
     icon_button("diff-wrap", "wrap", if shell.wrap_diff { "Shows long lines on one row" } else { "Wraps long lines" })
-        .when(shell.wrap_diff, |d| d.bg(theme::white(0.10)))
+        .when(shell.wrap_diff, |d| d.bg(theme::wash_selected()))
         .on_click(cx.listener(|this, _, _, cx| {
             this.wrap_diff = !this.wrap_diff;
             if let Some(r) = &this.checkout {
@@ -407,7 +407,7 @@ fn file_row(
                     .items_center()
                     .justify_center()
                     .rounded(px(theme::RADIUS_6))
-                    .hover(|s| s.bg(theme::white(0.10)))
+                    .hover(|s| s.bg(theme::wash_control_hover()))
                     .tooltip(tip(format!("Opens {shown} at line {line} in {editor}")))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
@@ -871,7 +871,7 @@ const UNDER_CODE: f32 = 108.0;
 /// The band a comment or the comment field sits in, under the code: the same indent and width
 /// on every diff surface.
 pub(super) fn comment_band(inner: impl IntoElement) -> Div {
-    div().w_full().pl(px(UNDER_CODE)).pr(px(theme::SPACE_20)).py(px(theme::SPACE_8)).bg(theme::white(0.025)).child(inner)
+    div().w_full().pl(px(UNDER_CODE)).pr(px(theme::SPACE_20)).py(px(theme::SPACE_8)).bg(theme::white(0.025)).child(inner) // wash: the band under the code that holds a comment
 }
 
 /// One comment's card, its border in the color of its state. The header goes first.
@@ -2055,7 +2055,7 @@ fn agent_notes(lines: &[String], checks: bool) -> Div {
             Some(item) => div()
                 .flex()
                 .gap(px(theme::SPACE_8))
-                .child(div().mt(px(theme::SPACE_8)).size(px(theme::SPACE_4)).flex_none().rounded(px(theme::RADIUS_2)).bg(theme::white(0.35)))
+                .child(div().mt(px(theme::SPACE_8)).size(px(theme::SPACE_4)).flex_none().rounded(px(theme::RADIUS_2)).bg(theme::white(0.35))) // wash: a list bullet
                 .child(if checks {
                     div().flex_1().min_w_0().font_family(MONO).text_size(px(theme::TEXT_SM)).child(item.to_string())
                 } else {
@@ -2160,7 +2160,7 @@ fn tasks_block(project: &Project, f: &Fork, cx: &mut Context<Shell>) -> Option<D
             })
             .child(div().w(px(96.)).flex_none().flex().justify_end().child(status(word, color)))
             .when(known, |d| {
-                d.hover(|s| s.bg(theme::white(0.03)))
+                d.hover(|s| s.bg(theme::wash_hover()))
                     .tooltip(tip("Opens this task on the Tasks page"))
                     .on_click(cx.listener(move |this, _, _, cx| this.open_task(&name, &id, cx)))
             });
@@ -2176,7 +2176,7 @@ fn tasks_block(project: &Project, f: &Fork, cx: &mut Context<Shell>) -> Option<D
                             .child(div().mt(px(theme::SPACE_2)).flex_none().child(icon(
                                 if *done { "box-check" } else { "box" },
                                 theme::ICON_SM,
-                                if *done { theme::success() } else { theme::white(0.32) },
+                                if *done { theme::success() } else { theme::glyph_idle() },
                             )))
                             .child(
                                 div().flex_1().min_w_0().text_color(if *done { theme::muted() } else { theme::body() }).child(text.clone()),
@@ -2191,7 +2191,7 @@ fn tasks_block(project: &Project, f: &Fork, cx: &mut Context<Shell>) -> Option<D
 
 fn step_mark(state: StepState, phase: f32) -> AnyElement {
     match state {
-        StepState::NotRun => icon("ring", theme::ICON_MD, theme::white(0.28)).into_any_element(),
+        StepState::NotRun => icon("ring", theme::ICON_MD, theme::glyph_idle()).into_any_element(),
         StepState::Running => charts::pulse(theme::working(), phase).size(px(theme::ICON_MD)).into_any_element(),
         StepState::Passed => icon("check-circle", theme::ICON_MD, theme::success()).into_any_element(),
         StepState::Failed => icon("x-circle", theme::ICON_MD, theme::danger()).into_any_element(),
@@ -2591,9 +2591,9 @@ fn checks_tab(
             .items_center()
             .gap(px(theme::SPACE_12))
             .when(!first, |d| d.border_t_1().border_color(theme::rule()))
-            .when(on, |d| d.bg(theme::white(0.045)))
+            .when(on, |d| d.bg(theme::wash_selected()))
             .when(has_output, |d| {
-                d.when(!on, |d| d.hover(|s| s.bg(theme::white(0.035)))).on_click(cx.listener(move |this, _, _, cx| {
+                d.when(!on, |d| d.hover(|s| s.bg(theme::wash_hover()))).on_click(cx.listener(move |this, _, _, cx| {
                     this.step = Some(key.clone());
                     cx.notify();
                 }))
@@ -2618,7 +2618,7 @@ fn checks_tab(
                                         .min_w_0()
                                         .px(px(theme::SPACE_6))
                                         .rounded(px(theme::RADIUS_4))
-                                        .bg(theme::white(0.06))
+                                        .bg(theme::fill_control())
                                         .font_family(MONO)
                                         .text_size(px(theme::TEXT_XS))
                                         .text_color(theme::body())
@@ -2639,7 +2639,7 @@ fn checks_tab(
             )
             // A step's own button sits before the arrow that opens its output.
             .children(action.map(|a| a.flex_none()))
-            .when(has_output, |d| d.child(icon("arrow", theme::ICON_SM, if on { theme::text() } else { theme::white(0.25) })))
+            .when(has_output, |d| d.child(icon("arrow", theme::ICON_SM, if on { theme::text() } else { theme::glyph_idle() })))
     };
     // Why the checks cannot run now, when they cannot. The button says it under the pointer.
     let held: Option<String> = if op_running {
@@ -3248,7 +3248,7 @@ pub(super) fn review_heading(glyph: impl IntoElement, title: Div, actions: impl 
                         .items_center()
                         .justify_center()
                         .rounded(px(theme::RADIUS_8))
-                        .bg(theme::white(0.06))
+                        .bg(theme::fill_control())
                         .child(glyph),
                 )
                 .child(div().flex_1().min_w_0().min_h(px(HEADING_ROW)).flex().items_center().child(title)),
@@ -4362,7 +4362,7 @@ fn commit_row(
         .flex()
         .items_center()
         .when(i > 0, |d| d.border_t_1().border_color(theme::rule()))
-        .hover(|s| s.bg(theme::white(0.03)))
+        .hover(|s| s.bg(theme::wash_hover()))
         .child(commit_line(format!("ahead-{i}"), facts, Density::Detail, false))
 }
 
@@ -4852,7 +4852,7 @@ fn commit_time(id: impl Into<gpui::ElementId>, at: SystemTime) -> AnyElement {
 
 /// The leading box of a row in the Review list, which holds the row's identity glyph.
 fn list_box(size: f32) -> Div {
-    div().size(px(size)).flex().flex_none().items_center().justify_center().rounded(px(theme::RADIUS_8)).bg(theme::white(0.06))
+    div().size(px(size)).flex().flex_none().items_center().justify_center().rounded(px(theme::RADIUS_8)).bg(theme::fill_control())
 }
 
 /// One commit, drawn the same way everywhere: its glyph (the task it closed, else a commit), its
@@ -5109,7 +5109,7 @@ fn item(id: SharedString, on: bool) -> Stateful<Div> {
         .gap(px(theme::SPACE_12))
         .rounded(px(theme::RADIUS_10))
         .map(|d| selected_row(d, on))
-        .when(!on, |d| d.hover(|s| s.bg(theme::white(0.035))))
+        .when(!on, |d| d.hover(|s| s.bg(theme::wash_hover())))
 }
 
 /// A focused project may include worktrees tracking different destinations.
@@ -5449,7 +5449,7 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
                         .items_center()
                         .justify_center()
                         .rounded(px(theme::RADIUS_8))
-                        .bg(theme::white(0.06))
+                        .bg(theme::fill_control())
                         .child(agent_icon(&agent_of(&f.agent), RunKind::Fork, 15., theme::text())),
                 )
                 .child(
@@ -5547,7 +5547,7 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
                         .items_center()
                         .justify_center()
                         .rounded(px(theme::RADIUS_8))
-                        .bg(theme::white(0.06))
+                        .bg(theme::fill_control())
                         .child(icon("branch", theme::ICON_MD, theme::text())),
                 )
                 .child(branch_info(w, p, b, worktree_standing(p, b, pr)))
@@ -5705,7 +5705,7 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
                         .items_center()
                         .rounded(px(theme::RADIUS_8))
                         .map(|d| selected_row(d, lit))
-                        .when(!lit, |d| d.hover(|s| s.bg(theme::white(0.035))))
+                        .when(!lit, |d| d.hover(|s| s.bg(theme::wash_hover())))
                         .on_click(cx.listener(move |this, _, _, cx| this.open_commit(&project, &sha, cx)))
                         .child(commit_line(format!("branch-{i}-commit-{n}"), facts, Density::Nested, lit));
                     crate::controls::probe(row, || format!("review commit {} {n}", p.name)).into_any_element()
