@@ -1696,6 +1696,34 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         shell.close_approval(cx);
         shell.scope = Default::default();
     });
+    // An Approve in the panel takes the project's row out of Needs you, and the count drops. The
+    // check makes ledger's request wait again itself, so it holds wherever it runs.
+    let ledger_waits = |cx: &mut gpui::AsyncApp| {
+        window
+            .update(cx, |shell, _, _| {
+                let world = shell.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+                let all = model::Scope::default();
+                let needs = crate::views::needs::in_order(&world, &all);
+                let row = needs.iter().any(|n| n.kind == model::NeedKind::Approval && n.project == "ledger");
+                (row, crate::views::needs::row_count(&world, &needs))
+            })
+            .unwrap_or_default()
+    };
+    let _ = window.update(cx, |shell, _, _| shell.demo.update(|w| demo::unapproved(w, "ledger")));
+    let staged = ledger_waits(cx);
+    let _ = window.update(cx, |shell, _, cx| shell.open_approval("ledger", cx));
+    cx.background_executor().timer(Duration::from_millis(200)).await;
+    let _ = window.update(cx, |shell, _, cx| shell.answer_approval(true, cx));
+    cx.background_executor().timer(Duration::from_millis(300)).await;
+    let answered = ledger_waits(cx);
+    check(
+        "a simulated Approve takes the project's row out of Needs you and lowers the count",
+        staged.0 && !answered.0 && answered.1 < staged.1,
+    );
+    let _ = window.update(cx, |shell, _, cx| {
+        shell.close_approval(cx);
+        shell.scope = Default::default();
+    });
 
     // Services with no rules: coop's offer to add them is answered in the panel, not a terminal.
     let _ = window.update(cx, |shell, _, cx| {

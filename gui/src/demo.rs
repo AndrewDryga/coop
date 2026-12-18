@@ -3234,8 +3234,14 @@ pub fn planted_range(w: &mut World, project: &str) {
     pending.add.push(rule("93.184.216.34/32", vec![5432]));
 }
 
-/// The request is approved: what it asked for is now the project's access.
+/// The request is approved: what it asked for is now the project's access, and Needs you lists
+/// the project's request no more, as coop's next read after a real answer does.
 pub fn approve(w: &mut World, project: &str) {
+    grant(w, project);
+    approval_needs(w);
+}
+
+fn grant(w: &mut World, project: &str) {
     let Some(p) = w.projects.iter_mut().find(|p| p.name == project) else { return };
     let offer = p.policy.as_ref().is_some_and(|policy| policy.pending.is_none() && policy.services_need_rules);
     if !offer {
@@ -3384,6 +3390,10 @@ fn approval_needs_follow_each_projects_waiting_request() {
     let calm = w.projects.iter().find(|p| p.network_ask().is_none()).unwrap().name.clone();
     unapproved(&mut w, &calm);
     assert!(approvals(&w).contains(&calm));
+    assert_eq!(approvals(&w), waiting(&w));
+    // An Approve takes the row away with the request it answered.
+    approve(&mut w, "ledger");
+    assert!(!approvals(&w).contains(&"ledger".to_string()));
     assert_eq!(approvals(&w), waiting(&w));
 }
 

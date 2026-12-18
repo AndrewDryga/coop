@@ -810,6 +810,18 @@ impl OpKind {
             OpKind::History => "Full history",
         }
     }
+
+    /// The word that starts the operation's log file name under ~/.cache/coop-gui/run. Written out,
+    /// so renaming a variant never renames the files; the words are the ones the files had.
+    pub fn file_word(self) -> &'static str {
+        match self {
+            OpKind::Checks => "checks",
+            OpKind::Merge => "merge",
+            OpKind::Sign => "sign",
+            OpKind::Push => "push",
+            OpKind::History => "history",
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -5887,6 +5899,15 @@ mod op_tests {
     fn every_operation_kind_has_a_plain_label() {
         let labels = [OpKind::Checks, OpKind::Merge, OpKind::Sign, OpKind::Push].map(OpKind::label);
         assert_eq!(labels, ["Checks", "Merge", "Sign", "Push"]);
+    }
+
+    #[test]
+    fn every_operation_kind_names_its_log_file_with_a_fixed_word() {
+        let words = [OpKind::Checks, OpKind::Merge, OpKind::Sign, OpKind::Push, OpKind::History].map(OpKind::file_word);
+        assert_eq!(words, ["checks", "merge", "sign", "push", "history"]);
+        for word in words {
+            assert!(!word.is_empty() && word.chars().all(|c| c.is_ascii_lowercase() || c == '-'), "{word}");
+        }
     }
 
     #[test]

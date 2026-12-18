@@ -17754,7 +17754,7 @@ fn run_logged(op: &Op, step: &Step, nth: usize) -> i32 {
     use std::io::{Read, Seek, SeekFrom};
     let say = |line: String| op.say(line);
     let folder = std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".cache/coop-gui/run");
-    let path = folder.join(format!("{:?}-{}-{nth}.log", op.kind, unix(std::time::SystemTime::now())).to_lowercase());
+    let path = folder.join(format!("{}-{}-{nth}.log", op.kind.file_word(), unix(std::time::SystemTime::now())));
     // A command that prints JSON on stdout keeps it in a file of its own; the log is its stderr.
     let json_path = path.with_extension("json");
     let files = std::fs::create_dir_all(&folder).and_then(|_| std::fs::File::create(&path)).and_then(|log| {
