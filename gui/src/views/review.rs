@@ -2641,7 +2641,8 @@ fn checks_tab(
                         "
 ",
                     )))
-                }),
+                })
+                .scrolled(&shell.scroll("fork-check-steps")),
         )
         .child(output)
 }
