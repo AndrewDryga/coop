@@ -140,9 +140,14 @@ pub fn border_control() -> Hsla {
 pub fn border_float() -> Hsla {
     white(0.14)
 }
-/// The edge of a checkbox or a text field.
+/// The edge of a checkbox or a radio button.
 pub fn border_input() -> Hsla {
     white(0.25)
+}
+/// The resting edge of a text field, and of a form's picker drawn as one. Cyan takes its place
+/// while the field has the keyboard.
+pub fn border_field() -> Hsla {
+    white(0.14)
 }
 /// Secondary text and icons quieter than `muted()`: counts, timers, axis labels, line numbers.
 /// Still 4.5:1 on every surface up to `raised()`, so text in it can be read.

@@ -1754,7 +1754,7 @@ fn styled_runs(len: usize, base: &TextRun, spans: &[(std::ops::Range<usize>, u16
             _ => run.color = crate::theme::muted(),
         }
         if kind & md::CHIP != 0 {
-            run.background_color = Some(crate::theme::white(0.10));
+            run.background_color = Some(crate::theme::white(0.10)); // wash: a file tag drawn as a highlight inside text, stronger than a tag's fill since it has no padding
             // A tag whose file is gone keeps its muted, struck-through name.
             run.color = if kind & md::STRIKE != 0 { crate::theme::muted() } else { crate::theme::text() };
         }
@@ -1832,7 +1832,7 @@ impl Render for TextInput {
             }))
             .when(!self.bare && !self.area && !self.title, |d| {
                 let d = d.h(px(36.)).px(px(crate::theme::SPACE_12)).rounded(px(crate::theme::RADIUS_8)).bg(crate::theme::inset()).border_1();
-                if focused { d.border_color(crate::theme::cyan()).shadow(crate::controls::focus_ring()) } else { d.border_color(crate::theme::white(0.14)) }
+                if focused { d.border_color(crate::theme::cyan()).shadow(crate::controls::focus_ring()) } else { d.border_color(crate::theme::border_field()) }
             })
             .when(self.tall, |d| d.min_h(px(84.)))
             .when(self.reader, |d| d.items_start())
@@ -1840,7 +1840,7 @@ impl Render for TextInput {
             .when(self.area && !self.reader && self.bare, |d| d.items_start())
             .when(self.area && !self.reader && !self.bare, |d| {
                 let d = d.items_start().px(px(crate::theme::SPACE_12)).py(px(crate::theme::SPACE_8)).rounded(px(crate::theme::RADIUS_8)).bg(crate::theme::inset()).border_1();
-                if focused { d.border_color(crate::theme::cyan()).shadow(crate::controls::focus_ring()) } else { d.border_color(crate::theme::white(0.14)) }
+                if focused { d.border_color(crate::theme::cyan()).shadow(crate::controls::focus_ring()) } else { d.border_color(crate::theme::border_field()) }
             })
             .when(self.bare && !self.fit && !self.area, |d| d.h(px(crate::theme::HEIGHT_INLINE)).flex_1().min_w_0())
             .when(self.fit, |d| d.h(px(crate::theme::HEIGHT_INLINE)).min_w_0().max_w_full())
