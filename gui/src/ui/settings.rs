@@ -333,24 +333,24 @@ impl Shell {
         // A row like the pages above it, with its state in their figure column.
         Some(
             action("update-available")
-                .mx(px(10.))
-                .mt(px(2.))
-                .px(px(10.))
-                .h(px(32.))
-                .rounded(px(8.))
+                .mx(px(theme::SPACE_8))
+                .mt(px(theme::SPACE_2))
+                .px(px(theme::SPACE_12))
+                .h(px(theme::HEIGHT_LARGE))
+                .rounded(px(theme::RADIUS_8))
                 .flex()
                 .flex_none()
                 .items_center()
-                .gap(px(10.))
+                .gap(px(theme::SPACE_8))
                 .text_color(theme::muted())
                 .font_weight(FontWeight::MEDIUM)
                 .hover(|d| d.bg(theme::white(0.035)).text_color(theme::body()))
-                .child(icon("arrow", 16., theme::cyan()))
+                .child(super::rail_glyph(icon("arrow", theme::ICON_LG, theme::cyan())))
                 .child(div().flex_1().min_w_0().clipped(if s.ready { "Install update" } else { "Update available" }))
                 .child(
                     div()
                         .flex_none()
-                        .text_size(px(11.5))
+                        .text_size(px(theme::TEXT_XS))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme::cyan())
                         .child(if s.ready { "Ready" } else { "New" }),
@@ -366,20 +366,20 @@ impl Shell {
         }
         let prefs = self.preferences;
         let about = sheet == Sheet::About;
-        let heading = |s: &str| div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(s.to_string());
-        let hint = |s: &str| div().text_size(px(12.5)).text_color(theme::muted()).child(s.to_string());
-        let row = || div().flex().items_center().justify_between().gap(px(12.));
-        let group = || div().flex().flex_col().gap(px(9.)).border_t_1().border_color(theme::rule()).pt(px(16.));
+        let heading = |s: &str| div().text_size(px(theme::TEXT_LG)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(s.to_string());
+        let hint = |s: &str| div().text_size(px(theme::TEXT_BASE)).text_color(theme::muted()).child(s.to_string());
+        let row = || div().flex().items_center().justify_between().gap(px(theme::SPACE_12));
+        let group = || div().flex().flex_col().gap(px(theme::SPACE_8)).border_t_1().border_color(theme::rule()).pt(px(theme::SPACE_16));
         let mut card = super::sheet(if about { 400. } else { 500. })
             .flex()
             .flex_col()
-            .gap(px(18.))
+            .gap(px(theme::SPACE_16))
             .child(
                 row()
                     .child(if about {
-                        img("coop-lockup.svg").w(px(104.)).h(px(28.)).into_any_element()
+                        img("coop-lockup.svg").w(px(104.)).h(px(theme::HEIGHT_REGULAR)).into_any_element()
                     } else {
-                        heading("Settings").text_size(px(19.)).into_any_element()
+                        heading("Settings").text_size(px(theme::TEXT_XL)).into_any_element()
                     })
                     .child(icon_button("settings-close", "x", "Closes the sheet").on_click(cx.listener(|this, _, _, cx| this.dismiss(cx)))),
             );

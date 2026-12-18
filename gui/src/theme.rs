@@ -479,9 +479,6 @@ mod tests {
     /// other file under src/ is checked, new ones included.
     const NOT_YET: &[&str] = &[
         "diagnostics/view.rs",
-        "input.rs",
-        "ui.rs",
-        "ui/settings.rs",
         "views/accounts.rs",
         "views/activity.rs",
         "views/boxes.rs",
@@ -500,7 +497,6 @@ mod tests {
         "views/review.rs",
         "views/review/actions.rs",
         "views/setup.rs",
-        "views/switcher.rs",
         "views/tasks.rs",
     ];
 

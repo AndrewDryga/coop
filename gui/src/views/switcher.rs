@@ -232,12 +232,12 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
         kept.0.clone()
     };
     let line = |text: String| {
-        div().h(px(26.)).px(px(8.)).flex().flex_none().items_center().text_size(px(12.)).text_color(theme::muted()).child(text)
+        div().h(px(26.)).px(px(theme::SPACE_8)).flex().flex_none().items_center().text_size(px(theme::TEXT_SM)).text_color(theme::muted()).child(text)
     };
     let card = crate::views::tasks::menu_card("menu-switch", theme::MENU_WIDE, cx)
         .relative()
         .max_h(px(460.))
-        .child(search_field("menu-filter-clear", &shell.menu_filter, cx).mb(px(4.)))
+        .child(search_field("menu-filter-clear", &shell.menu_filter, cx).mb(px(theme::SPACE_4)))
         .when(shown.is_empty(), |d| d.child(line("Nothing matches".into())));
     // The rows scroll under the filter field, which stays in view.
     let list = div()
@@ -249,10 +249,10 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
         .children(shown.iter().enumerate().map(|(n, &i)| {
             let e = &index.entries[i];
             let mark = match &e.pick {
-                Pick::Project(_) => icon("folder", 14., theme::muted()),
-                Pick::Fork { .. } => agent_icon(&e.agent, RunKind::Fork, 14., theme::muted()),
-                Pick::Task { .. } => icon(if e.note.starts_with("Done") { "check-circle" } else { "tasks" }, 14., theme::muted()),
-                Pick::Console(_) => icon("terminal", 14., theme::muted()),
+                Pick::Project(_) => icon("folder", theme::ICON_SM, theme::muted()),
+                Pick::Fork { .. } => agent_icon(&e.agent, RunKind::Fork, theme::ICON_SM, theme::muted()),
+                Pick::Task { .. } => icon(if e.note.starts_with("Done") { "check-circle" } else { "tasks" }, theme::ICON_SM, theme::muted()),
+                Pick::Console(_) => icon("terminal", theme::ICON_SM, theme::muted()),
             };
             let pick = e.pick.clone();
             menu_row(("switch", n), Some(mark.into_any_element()), e.name.clone(), Some(e.note.clone()), false)

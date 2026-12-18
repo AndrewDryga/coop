@@ -3279,7 +3279,7 @@ impl Shell {
         };
         let open = self.run_menu == Some(menu);
         let fresh = thread.clone();
-        let label = |text: &'static str| div().text_size(px(11.5)).text_color(theme::muted()).child(text);
+        let label = |text: &'static str| div().text_size(px(theme::TEXT_XS)).text_color(theme::muted()).child(text);
         Some(
             div()
                 .relative()
@@ -3290,7 +3290,7 @@ impl Shell {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .rounded(px(6.))
+                        .rounded(px(theme::RADIUS_6))
                         .when(open, |d| d.bg(theme::white(0.08)))
                         // The keyboard opens it with a press; Tab then walks the card.
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -3309,13 +3309,13 @@ impl Shell {
                             .left_0()
                             .above_gap(4.)
                             .on_hover(cx.listener(move |this, inside: &bool, _, cx| this.context_hover(menu, true, *inside, cx)))
-                            .child(div().px(px(8.)).py(px(7.)).flex().flex_col().gap(px(3.)).child(label("Context")).child(
+                            .child(div().px(px(theme::SPACE_8)).py(px(theme::SPACE_8)).flex().flex_col().gap(px(theme::SPACE_2)).child(label("Context")).child(
                                 if known.is_some() {
                                     div()
                                         .flex()
                                         .items_center()
-                                        .gap(px(7.))
-                                        .text_size(px(13.))
+                                        .gap(px(theme::SPACE_6))
+                                        .text_size(px(theme::TEXT_MD))
                                         .child(
                                             num(format!("{}%", (frac * 100.0).round() as u32)).text_color(color_or(color, theme::text())),
                                         )
@@ -3324,22 +3324,22 @@ impl Shell {
                                         .child(div().text_color(theme::muted()).child("/"))
                                         .child(num(fmt_tokens(size)).text_color(theme::muted()))
                                 } else {
-                                    div().text_size(px(13.)).text_color(theme::body()).child("Shown once the agent has answered")
+                                    div().text_size(px(theme::TEXT_MD)).text_color(theme::body()).child("Shown once the agent has answered")
                                 },
                             ))
                             .when(cost > 0.0, |d| {
-                                d.child(div().mx(px(8.)).h(px(1.)).flex_none().bg(theme::rule())).child(
+                                d.child(div().mx(px(theme::SPACE_8)).h(px(1.)).flex_none().bg(theme::rule())).child(
                                     div()
-                                        .px(px(8.))
-                                        .py(px(7.))
+                                        .px(px(theme::SPACE_8))
+                                        .py(px(theme::SPACE_8))
                                         .flex()
                                         .flex_col()
-                                        .gap(px(3.))
+                                        .gap(px(theme::SPACE_2))
                                         .child(label("Cost"))
-                                        .child(num(format!("{cost:.2} {currency}")).text_size(px(13.)).text_color(theme::text())),
+                                        .child(num(format!("{cost:.2} {currency}")).text_size(px(theme::TEXT_MD)).text_color(theme::text())),
                                 )
                             })
-                            .child(div().my(px(4.)).h(px(1.)).flex_none().bg(theme::rule()))
+                            .child(div().my(px(theme::SPACE_4)).h(px(1.)).flex_none().bg(theme::rule()))
                             .child(
                                 menu_row("context-fresh", None, "Start fresh".into(), None, false)
                                     .tooltip(tip("Starts a new session. It is given the end of this conversation with your next message."))
@@ -3747,7 +3747,7 @@ impl Shell {
                     .id(if fork { "fork-steps" } else { "agent-steps" })
                     .flex()
                     .items_center()
-                    .gap(px(2.))
+                    .gap(px(theme::SPACE_2))
                     .child(step(
                         if fork { "fork-step-start" } else { "agent-step-start" },
                         "start",
@@ -3843,11 +3843,11 @@ impl Shell {
                 // As wide as what it says, like the tabs beside it.
                 .max_w(px(360.))
                 .flex_none()
-                .pl(px(14.))
-                .pr(px(if thread.is_some_and(|t| !t.busy() && !t.is_empty()) { 8. } else { 14. }))
+                .pl(px(theme::SPACE_12))
+                .pr(px(if thread.is_some_and(|t| !t.busy() && !t.is_empty()) { theme::SPACE_8 } else { theme::SPACE_12 }))
                 .flex()
                 .items_center()
-                .gap(px(8.))
+                .gap(px(theme::SPACE_8))
                 .relative()
                 .border_r_1()
                 .border_color(theme::rule())
@@ -3867,11 +3867,11 @@ impl Shell {
                     }))
                 })
                 .child(mark)
-                .child(icon("sparkles", 12., theme::muted()))
+                .child(icon("sparkles", theme::ICON_SM, theme::muted()))
                 .child(
                     div()
                         .min_w_0()
-                        .text_size(px(12.))
+                        .text_size(px(theme::TEXT_SM))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(if lit { theme::text() } else { theme::muted() })
                         .clipped(says),
@@ -3880,13 +3880,13 @@ impl Shell {
                 .when(scoped.is_none() && w.projects.iter().filter(|p| p.worktree_of.is_empty()).count() > 1, |d| {
                     d.child(
                         action("ask-line-project")
-                            .h(px(20.))
-                            .px(px(6.))
+                            .h(px(theme::HEIGHT_INLINE))
+                            .px(px(theme::SPACE_6))
                             .flex()
                             .flex_none()
                             .items_center()
-                            .gap(px(3.))
-                            .rounded(px(5.))
+                            .gap(px(theme::SPACE_4))
+                            .rounded(px(theme::RADIUS_6))
                             .bg(theme::white(if menu { 0.12 } else { 0.05 }))
                             .hover(|s| s.bg(theme::white(0.12)))
                             .when(!menu, |d| d.tooltip(tip("Another project's Super Agent")))
@@ -3894,7 +3894,7 @@ impl Shell {
                             .children(self.project_threads.iter().filter(|(p, _)| *p != project).find_map(|(_, t)| {
                                 Some(TabState::of_thread(t)).filter(|s| *s != TabState::Idle).map(|s| tab_mark(s, 0.3))
                             }))
-                            .child(icon("chevron-down", 11., theme::muted()))
+                            .child(icon("chevron-down", theme::ICON_XS, theme::muted()))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 cx.stop_propagation();
                                 this.toggle_run_menu("strip-project", "", cx)
@@ -4006,12 +4006,12 @@ impl Shell {
                     .h_full()
                     .max_w(px(260.))
                     .min_w(px(0.))
-                    .pl(px(14.))
-                    .pr(px(8.))
+                    .pl(px(theme::SPACE_12))
+                    .pr(px(theme::SPACE_8))
                     .flex()
                     .flex_shrink(1.)
                     .items_center()
-                    .gap(px(8.))
+                    .gap(px(theme::SPACE_8))
 
                     .relative()
                     .border_r_1()
@@ -4028,7 +4028,7 @@ impl Shell {
                     }))
                     .child(tab_mark(state, i as f32 * 0.29))
                     .child(icon(if matches!(tab, StripTab::Fork(_)) { "branch" } else { "tasks" }, 12., theme::muted()))
-                    .child(div().min_w_0().text_size(px(12.)).font_weight(FontWeight::MEDIUM).text_color(if open || unread { theme::text() } else { theme::muted() }).clipped_as(label.clone(), format!("{label} · {}", match state {
+                    .child(div().min_w_0().text_size(px(theme::TEXT_SM)).font_weight(FontWeight::MEDIUM).text_color(if open || unread { theme::text() } else { theme::muted() }).clipped_as(label.clone(), format!("{label} · {}", match state {
                         TabState::Running => "working",
                         TabState::Unread => "replied",
                         TabState::Failed => "stopped on an error",
@@ -4086,24 +4086,24 @@ impl Shell {
                     .h_full()
                     .max_w(px(300.))
                     .min_w(px(0.))
-                    .pl(px(14.))
+                    .pl(px(theme::SPACE_12))
                     // A close button at the end sits nearer the edge than text does.
-                    .pr(px(if exit.is_some() || console.follows { 8. } else { 14. }))
+                    .pr(px(if exit.is_some() || console.follows { theme::SPACE_8 } else { theme::SPACE_12 }))
                     .flex()
                     .flex_shrink(1.)
                     .items_center()
-                    .gap(px(8.))
+                    .gap(px(theme::SPACE_8))
                     .border_r_1()
                     .border_color(theme::rule())
                     .when(open, |d| d.bg(theme::white(0.06)))
                     .hover(|s| s.bg(theme::white(0.06)))
                     .tooltip(tip(if open { format!("{says}. Folds its output.") } else { format!("{says}. Shows its output.") }))
                     .child(tab_mark(state, i as f32 * 0.37))
-                    .child(icon("terminal", 12., theme::muted()))
+                    .child(icon("terminal", theme::ICON_SM, theme::muted()))
                     .child(
                         div()
                             .min_w_0()
-                            .text_size(px(12.))
+                            .text_size(px(theme::TEXT_SM))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(if open { theme::text() } else { theme::muted() })
                             // Cut short, its full name shows with its state.
@@ -4179,7 +4179,7 @@ impl Shell {
         let fold = (!folded.is_empty()).then(|| {
             action("strip-more")
                 .h_full()
-                .px(px(12.))
+                .px(px(theme::SPACE_12))
                 .flex()
                 .flex_none()
                 .items_center()
@@ -4188,9 +4188,9 @@ impl Shell {
                 .border_color(theme::rule())
                 .when(fold_menu, |d| d.bg(theme::white(0.06)))
                 .hover(|s| s.bg(theme::white(0.06)))
-                .text_size(px(12.))
+                .text_size(px(theme::TEXT_SM))
                 .text_color(theme::muted())
-                .gap(px(7.))
+                .gap(px(theme::SPACE_6))
                 .when(!fold_menu, |d| d.tooltip(tip(fold_tip(&folded.iter().map(|f| f.3).collect::<Vec<_>>()))))
                 .when_some(folded_mark, |d, state| d.text_color(theme::body()).child(tab_mark(state, 0.2)))
                 .child(format!("+{} more", folded.len()))
@@ -4234,17 +4234,17 @@ impl Shell {
             });
             action("strip-others")
                 .h_full()
-                .px(px(12.))
+                .px(px(theme::SPACE_12))
                 .flex()
                 .flex_none()
                 .items_center()
-                .gap(px(7.))
+                .gap(px(theme::SPACE_6))
                 .relative()
                 .border_l_1()
                 .border_color(theme::rule())
                 .when(menu, |d| d.bg(theme::white(0.06)))
                 .hover(|s| s.bg(theme::white(0.06)))
-                .text_size(px(12.))
+                .text_size(px(theme::TEXT_SM))
                 .text_color(theme::muted())
                 .when(!menu, |d| d.tooltip(tip("Tabs of the other projects. They keep running.")))
                 .when(at_work, |d| d.child(crate::charts::pulse(theme::working(), 0.2).size(px(10.)).flex_none()))
@@ -4382,10 +4382,10 @@ impl Shell {
         let stalled = console.waiting_for_output(w, &text);
         let state = match text.exit {
             None if stalled => {
-                div().text_color(theme::warning()).text_size(px(12.)).child(format!("No output for {quiet}s · check the last step"))
+                div().text_color(theme::warning()).text_size(px(theme::TEXT_SM)).child(format!("No output for {quiet}s · check the last step"))
             }
             None if console.stops.is_some() && !at_work => {
-                div().flex_none().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::muted()).child(
+                div().flex_none().text_size(px(theme::TEXT_SM)).font_weight(FontWeight::SEMIBOLD).text_color(theme::muted()).child(
                     if console.stops.as_ref().is_some_and(|s| s.get(1).map(String::as_str) == Some("fork")) {
                         "The fork has stopped"
                     } else {
@@ -4397,17 +4397,17 @@ impl Shell {
                 .flex()
                 .flex_none()
                 .items_center()
-                .gap(px(7.))
+                .gap(px(theme::SPACE_6))
                 .child(crate::charts::pulse(theme::working(), 0.0).size(px(12.)))
-                .child(div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::working()).child("Following")),
+                .child(div().text_size(px(theme::TEXT_SM)).font_weight(FontWeight::SEMIBOLD).text_color(theme::working()).child("Following")),
             None if console.follows => div().flex_none(),
             None => div()
                 .flex()
                 .flex_none()
                 .items_center()
-                .gap(px(7.))
+                .gap(px(theme::SPACE_6))
                 .child(crate::charts::pulse(theme::working(), 0.0).size(px(12.)))
-                .child(div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::working()).child("Running")),
+                .child(div().text_size(px(theme::TEXT_SM)).font_weight(FontWeight::SEMIBOLD).text_color(theme::working()).child("Running")),
             Some(0) => status(
                 match console.title.as_str() {
                     "coop up" => "Startup complete",
@@ -4423,8 +4423,8 @@ impl Shell {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
-            .px(px(28.))
-            .py(px(10.))
+            .px(px(theme::PAGE_GUTTER))
+            .py(px(theme::SPACE_12))
             .flex()
             .flex_col()
             .child(div().flex_none().w_full().child(self.console_text.clone()))
@@ -4452,7 +4452,7 @@ impl Shell {
                     div()
                         .flex_none()
                         .h(px(DRAWER_HEAD))
-                        .px(px(theme::SPACE_28))
+                        .px(px(theme::PAGE_GUTTER))
                         .flex()
                         .items_center()
                         .gap(px(theme::SPACE_12))
@@ -4464,7 +4464,7 @@ impl Shell {
                                 .flex_1()
                                 .min_w_0()
                                 .font_family(MONO)
-                                .text_size(px(12.5))
+                                .text_size(px(theme::TEXT_BASE))
                                 .text_color(theme::text())
                                 .clipped(console.title.clone()),
                         )
@@ -4509,14 +4509,14 @@ impl Shell {
                         div()
                             .flex_none()
                             .h(px(40.))
-                            .px(px(28.))
+                            .px(px(theme::PAGE_GUTTER))
                             .flex()
                             .items_center()
-                            .gap(px(8.))
+                            .gap(px(theme::SPACE_8))
                             .border_t_1()
                             .border_color(theme::rule())
-                            .child(icon("right", 13., theme::muted()))
-                            .child(div().flex_1().min_w_0().font_family(MONO).text_size(px(12.5)).child(self.console_input.clone())),
+                            .child(icon("right", theme::ICON_SM, theme::muted()))
+                            .child(div().flex_1().min_w_0().font_family(MONO).text_size(px(theme::TEXT_BASE)).child(self.console_input.clone())),
                     )
                 }),
         )
@@ -6880,12 +6880,12 @@ impl Shell {
                 action(("startup-details", key))
                     .flex()
                     .items_center()
-                    .gap(px(6.))
-                    .text_size(px(12.))
+                    .gap(px(theme::SPACE_6))
+                    .text_size(px(theme::TEXT_SM))
                     .text_color(theme::muted())
                     .hover(|s| s.text_color(theme::text()))
                     .child(format!("Startup · {total:.1}s"))
-                    .child(icon(if open { "chevron-up" } else { "chevron-down" }, 12., theme::muted()))
+                    .child(icon(if open { "chevron-up" } else { "chevron-down" }, theme::ICON_SM, theme::muted()))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
                         this.startup_details = (!open).then_some(key);
@@ -6900,14 +6900,14 @@ impl Shell {
 
     pub fn startup_rows(&self, key: usize, timing: &[(&'static str, f64)]) -> Option<gpui::Stateful<Div>> {
         (self.startup_details == Some(key) && !timing.is_empty()).then(|| {
-            div().id(("startup-timings", key)).max_h(px(124.)).overflow_y_scroll().px(px(28.)).pb(px(8.)).children(
+            div().id(("startup-timings", key)).max_h(px(124.)).overflow_y_scroll().px(px(theme::PAGE_GUTTER)).pb(px(theme::SPACE_8)).children(
                 timing.iter().copied().map(|(name, secs)| {
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(12.))
+                        .gap(px(theme::SPACE_12))
                         .text_color(theme::muted())
-                        .text_size(px(12.))
+                        .text_size(px(theme::TEXT_SM))
                         .child(div().w(px(210.)).clipped(name))
                         .child(div().font_family(MONO).child(format!("{secs:.2}s")))
                 }),
@@ -6971,14 +6971,14 @@ impl Shell {
                     div()
                         .h(px(DRAWER_HEAD))
                         .flex_none()
-                        .px(px(theme::SPACE_28))
+                        .px(px(theme::PAGE_GUTTER))
                         .flex()
                         .items_center()
                         .gap(px(theme::SPACE_12))
                         .child(icon("comment", theme::ICON_MD, theme::muted()))
                         .child(
                             div()
-                                .text_size(px(12.5))
+                                .text_size(px(theme::TEXT_BASE))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(theme::text())
                                 .child(format!("Super Agent · {project}")),
@@ -7020,8 +7020,8 @@ impl Shell {
                                             let at_end = f32::from(handle.offset().y) + dy <= -f32::from(handle.max_offset().y) + 24.0;
                                             this.agent_follow.set(dy <= 0.0 && at_end);
                                         }))
-                                        .px(px(28.))
-                                        .pb(px(8.))
+                                        .px(px(theme::PAGE_GUTTER))
+                                        .pb(px(theme::SPACE_8))
                                         .child(views::tasks::said(self, w, &thread, false, cx))
                                         .scrolled(&self.scroll("agent-thread")),
                                     )
@@ -7031,7 +7031,7 @@ impl Shell {
                                     })),
                                 )
                                 // The same row as over a task's message box.
-                                .child(div().flex_none().px(px(28.)).pt(px(6.)).child({
+                                .child(div().flex_none().px(px(theme::PAGE_GUTTER)).pt(px(theme::SPACE_6)).child({
                                     let meter = self.context_meter("context-agent", &thread, cx);
                                     let stop = waiting.then(|| {
                                         views::tasks::agent_stop("agent-rest", "Stops this agent. Your next message starts it again.").on_click(
@@ -7044,7 +7044,7 @@ impl Shell {
                                     let says = "The agent that answers in this conversation.";
                                     views::tasks::agent_row(self, w, 1, dir, says, meter, stop, cx).w_full().max_w(px(900.)).mx_auto()
                                 }))
-                                .child(div().flex_none().px(px(28.)).pb(px(12.)).pt(px(6.)).child(
+                                .child(div().flex_none().px(px(theme::PAGE_GUTTER)).pb(px(theme::SPACE_12)).pt(px(theme::SPACE_6)).child(
                                     div().w_full().max_w(px(900.)).mx_auto().children(views::tasks::queued(self, to, cx)).child({
                                         let stop = project.clone();
                                         views::tasks::message_box(
@@ -7069,10 +7069,10 @@ impl Shell {
     fn agent_side(&self, w: &World, project: &str, width: f32, cx: &mut Context<Self>) -> Div {
         let title = |text: &'static str| {
             div()
-                .px(px(16.))
-                .pt(px(14.))
-                .pb(px(6.))
-                .text_size(px(11.5))
+                .px(px(theme::SPACE_16))
+                .pt(px(theme::SPACE_12))
+                .pb(px(theme::SPACE_6))
+                .text_size(px(theme::TEXT_XS))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(theme::muted())
                 .child(text)
@@ -7087,7 +7087,7 @@ impl Shell {
             .border_color(theme::white(0.07))
             .flex()
             .flex_col()
-            .pb(px(14.));
+            .pb(px(theme::SPACE_12));
         let p = w.project(project);
         // What is at work: the loop and each fork's loop, with its task, step, model and progress.
         let looping = w.runs.iter().find(|r| r.project == project && r.kind == RunKind::Loop);
@@ -7109,7 +7109,7 @@ impl Shell {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(8.))
+                    .gap(px(theme::SPACE_8))
                     .child(
                         div()
                             .flex_1()
@@ -7118,18 +7118,18 @@ impl Shell {
                             .bg(theme::white(0.08))
                             .child(div().h_full().rounded_full().bg(theme::success()).w(relative(d as f32 / n as f32))),
                     )
-                    .child(num(format!("{d} of {n}")).flex_none().text_size(px(11.5)).text_color(theme::muted()))
+                    .child(num(format!("{d} of {n}")).flex_none().text_size(px(theme::TEXT_XS)).text_color(theme::muted()))
             });
             col = col.child(
                 div()
                     .id(SharedString::from(format!("agent-side-run-{project}-{}", run.id)))
-                    .mx(px(10.))
-                    .mb(px(6.))
-                    .p(px(10.))
+                    .mx(px(theme::SPACE_8))
+                    .mb(px(theme::SPACE_6))
+                    .p(px(theme::SPACE_8))
                     .flex()
                     .flex_col()
-                    .gap(px(6.))
-                    .rounded(px(8.))
+                    .gap(px(theme::SPACE_6))
+                    .rounded(px(theme::RADIUS_8))
                     .bg(theme::white(0.03))
                     .border_1()
                     .border_color(theme::white(0.07))
@@ -7137,22 +7137,22 @@ impl Shell {
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(8.))
+                            .gap(px(theme::SPACE_8))
                             .child(div().size(px(7.)).flex_none().rounded_full().bg(theme::success()))
                             .child(
                                 div()
                                     .flex_1()
                                     .min_w_0()
-                                    .text_size(px(13.))
+                                    .text_size(px(theme::TEXT_MD))
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(theme::text())
                                     .clipped(run.title.clone()),
                             )
                             .when_some(run.started, |d, at| {
-                                d.child(num(fmt_dur(elapsed(at))).flex_none().text_size(px(12.)).text_color(theme::muted()))
+                                d.child(num(fmt_dur(elapsed(at))).flex_none().text_size(px(theme::TEXT_SM)).text_color(theme::muted()))
                             }),
                     )
-                    .child(div().flex().items_center().gap(px(8.)).text_size(px(12.5)).child(views::overview::facts(50_000 + ix, run)))
+                    .child(div().flex().items_center().gap(px(theme::SPACE_8)).text_size(px(theme::TEXT_BASE)).child(views::overview::facts(50_000 + ix, run)))
                     .children(bar)
                     .map(|d| {
                         let (doing, action) = views::overview::run_doing(w, run);
@@ -7160,7 +7160,7 @@ impl Shell {
                             d.child(
                                 div()
                                     .id(("agent-side-doing", ix))
-                                    .text_size(px(11.5))
+                                    .text_size(px(theme::TEXT_XS))
                                     .text_color(theme::muted())
                                     .when(action.is_empty(), |d| d.font_family(MONO))
                                     .when(!action.is_empty(), |d| d.tooltip(tip(action)))
@@ -7172,7 +7172,7 @@ impl Shell {
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(6.))
+                            .gap(px(theme::SPACE_6))
                             .when_some(open, |d, id| {
                                 d.child(
                                     button(("agent-side-task", ix), "Task", false)
@@ -7202,15 +7202,15 @@ impl Shell {
         let name_q = project.to_string();
         col = col.child(title("Todo")).child(
             div()
-                .px(px(16.))
+                .px(px(theme::SPACE_16))
                 .flex()
                 .items_center()
-                .gap(px(10.))
+                .gap(px(theme::SPACE_8))
                 .child(
                     div()
                         .flex_1()
                         .min_w_0()
-                        .text_size(px(13.))
+                        .text_size(px(theme::TEXT_MD))
                         .text_color(theme::body())
                         .clipped(format!("{todo} todo · {doing} in progress · {blocked} blocked")),
                 )
@@ -7235,12 +7235,12 @@ impl Shell {
             let name = project.to_string();
             col = col.child(
                 action("agent-side-needs-more")
-                    .mx(px(16.))
-                    .py(px(6.))
+                    .mx(px(theme::SPACE_16))
+                    .py(px(theme::SPACE_6))
                     .flex()
                     .items_center()
-                    .gap(px(4.))
-                    .text_size(px(12.5))
+                    .gap(px(theme::SPACE_4))
+                    .text_size(px(theme::TEXT_BASE))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(theme::cyan())
                     .hover(|s| s.text_color(theme::text()))
@@ -7249,7 +7249,7 @@ impl Shell {
                         this.go(Page::Needs, cx);
                     }))
                     .child(format!("+{} more", needs.len() - DRAWER_NEEDS))
-                    .child(icon("arrow", 13., theme::cyan())),
+                    .child(icon("arrow", theme::ICON_SM, theme::cyan())),
             );
         }
         // Questions that fit what is there now. A press writes one into the message box.
@@ -7268,16 +7268,16 @@ impl Shell {
         for (ix, ask) in asks.into_iter().enumerate() {
             col = col.child(
                 action(("agent-side-ask", ix))
-                    .mx(px(10.))
-                    .px(px(6.))
-                    .py(px(5.))
+                    .mx(px(theme::SPACE_8))
+                    .px(px(theme::SPACE_8))
+                    .py(px(theme::SPACE_6))
                     .flex()
                     .items_start()
-                    .gap(px(8.))
-                    .rounded(px(6.))
+                    .gap(px(theme::SPACE_8))
+                    .rounded(px(theme::RADIUS_6))
                     .hover(|s| s.bg(theme::white(0.04)))
-                    .child(div().pt(px(3.)).child(icon("sparkles", 12., theme::muted())))
-                    .child(div().flex_1().min_w_0().text_size(px(13.)).line_height(px(18.)).text_color(theme::body()).child(ask))
+                    .child(div().pt(px(theme::SPACE_2)).child(icon("sparkles", theme::ICON_SM, theme::muted())))
+                    .child(div().flex_1().min_w_0().text_size(px(theme::TEXT_MD)).line_height(px(18.)).text_color(theme::body()).child(ask))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.agent_input.update(cx, |i, cx| i.set_text(ask, cx));
                         this.agent_focus.set(true);
@@ -7498,21 +7498,21 @@ impl Shell {
             .w(px(260.))
             .flex()
             .flex_col()
-            .gap(px(3.))
+            .gap(px(theme::SPACE_2))
             .when(framed, |d| {
                 d.child(
                     div()
-                        .mb(px(4.))
+                        .mb(px(theme::SPACE_4))
                         .h(px(140.))
-                        .rounded(px(5.))
+                        .rounded(px(theme::RADIUS_4))
                         .overflow_hidden()
                         .bg(theme::white(0.04))
                         .children(thumb.map(|t| gpui::img(t).size_full().object_fit(gpui::ObjectFit::Contain))),
                 )
             })
-            .child(div().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).text_color(theme::text()).clipped(name))
-            .child(div().text_size(px(12.)).text_color(if gone { theme::warning() } else { theme::body() }).child(kind))
-            .when(!folder.is_empty(), |d| d.child(div().font_family(MONO).text_size(px(11.)).text_color(theme::muted()).clipped(folder)));
+            .child(div().text_size(px(theme::TEXT_BASE)).font_weight(FontWeight::MEDIUM).text_color(theme::text()).clipped(name))
+            .child(div().text_size(px(theme::TEXT_SM)).text_color(if gone { theme::warning() } else { theme::body() }).child(kind))
+            .when(!folder.is_empty(), |d| d.child(div().font_family(MONO).text_size(px(theme::TEXT_XS)).text_color(theme::muted()).clipped(folder)));
         let (vw, vh) = (f32::from(window.viewport_size().width), f32::from(window.viewport_size().height));
         let x = f32::from(at.x).min(vw - 272.).max(8.);
         let room = if framed { 240. } else { 100. };
@@ -13475,31 +13475,31 @@ impl Shell {
             let warn = wants && (number > 0 || page == Page::Accounts);
             let total: u32 = parts.iter().map(|p| p.0).sum();
             action(page.title())
-                .h(px(32.))
-                .px(px(9.)) // scale: 10 from the edge with the chosen row's 1-point border
+                .h(px(theme::HEIGHT_LARGE))
+                .px(px(11.)) // scale: 20 from the rail's edge: 8 around the rows, 11 in them and the chosen row's 1-point border
                 .flex()
                 .items_center()
-                .gap(px(10.))
-                .rounded(px(8.))
+                .gap(px(theme::SPACE_8))
+                .rounded(px(theme::RADIUS_8))
                 .text_color(if on { theme::text() } else { theme::muted() })
                 .font_weight(FontWeight::MEDIUM)
                 .map(|d| selected_row(d, on))
                 .when(!on, |d| d.hover(|s| s.bg(theme::white(0.035)).text_color(theme::body())))
                 .on_click(cx.listener(move |this, _, _, cx| this.go(page, cx)))
-                .child(icon(page.icon(), 16., if on { theme::text() } else { theme::muted() }))
+                .child(rail_glyph(icon(page.icon(), theme::ICON_LG, if on { theme::text() } else { theme::muted() })))
                 .child(div().flex_1().child(page.title()))
                 .when(total > 0, |d| {
                     let gaps = parts.iter().filter(|p| p.0 > 0).count().saturating_sub(1) as f32;
                     let room = 34. - 2. * gaps;
                     // A figure in words, as Signed out, takes its room from the bar, not from the edge.
-                    d.child(div().w(px(34.)).min_w(px(12.)).h(px(4.)).flex_shrink(1.).flex().justify_end().gap(px(2.)).children(
+                    d.child(div().w(px(34.)).min_w(px(12.)).h(px(4.)).flex_shrink(1.).flex().justify_end().gap(px(theme::SPACE_2)).children(
                         parts.iter().enumerate().filter(|(_, p)| p.0 > 0).map(|(i, (n, color))| {
                             let width = room * *n as f32 / total as f32;
                             if page == Page::Tasks && i == 0 {
                                 // The mask has a fixed width. Reserve the minimum for each other segment.
                                 running_segment(width.round().clamp(3., room - 3. * gaps), *color, self.focused).into_any_element()
                             } else {
-                                div().h_full().w(px(width)).min_w(px(3.)).flex_shrink(1.).rounded(px(2.)).bg(*color).into_any_element()
+                                div().h_full().w(px(width)).min_w(px(3.)).flex_shrink(1.).rounded(px(theme::RADIUS_2)).bg(*color).into_any_element()
                             }
                         }),
                     ))
@@ -13511,7 +13511,7 @@ impl Shell {
                             .min_w(px(16.))
                             .whitespace_nowrap()
                             .text_align(gpui::TextAlign::Right)
-                            .text_size(px(11.5))
+                            .text_size(px(theme::TEXT_XS))
                             .font_features(tnum())
                             .font_weight(if warn { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
                             .text_color(if warn { theme::attention() } else { theme::muted() })
@@ -13527,11 +13527,11 @@ impl Shell {
         let row = |on: bool| {
             div()
                 .flex_none()
-                .px(px(9.)) // scale: 10 from the edge with the chosen row's 1-point border
+                .px(px(11.)) // scale: 20 from the rail's edge: 8 around the rows, 11 in them and the chosen row's 1-point border
                 .flex()
                 .items_center()
-                .gap(px(10.))
-                .rounded(px(8.))
+                .gap(px(theme::SPACE_8))
+                .rounded(px(theme::RADIUS_8))
                 .map(|d| selected_row(d, on))
                 .when(!on, |d| d.hover(|s| s.bg(theme::white(0.035))))
         };
@@ -13542,10 +13542,10 @@ impl Shell {
             interactive(row(all).id("scope-all"))
                 .h(px(30.))
                 .on_click(cx.listener(|this, _, _, cx| this.set_scope(None, None, cx)))
-                .child(icon("layers", 16., if all { theme::text() } else { theme::muted() }))
+                .child(rail_glyph(icon("layers", theme::ICON_LG, if all { theme::text() } else { theme::muted() })))
                 .child(div().flex_1().min_w_0().text_color(if all { theme::text() } else { theme::body() }).clipped("All projects"))
                 .when(!w.runs.is_empty(), |d| {
-                    d.child(num(format!("{} running", w.runs.len())).text_size(px(12.)).text_color(theme::muted()))
+                    d.child(num(format!("{} running", w.runs.len())).text_size(px(theme::TEXT_SM)).text_color(theme::muted()))
                 })
                 .child(rail_slot())
                 .into_any_element(),
@@ -13580,7 +13580,7 @@ impl Shell {
                 interactive(row(on).id(("project", i)))
                     .group("project")
                     .h(px(30.))
-                    .mt(px(2.))
+                    .mt(px(theme::SPACE_2))
                     .when(main.is_some(), |d| d.ml(px(RAIL_INDENT)))
                     // Dragged onto another row, it takes the place just above it.
                     .on_drag(DragProject { name: p.name.clone() }, |drag, _, _, cx| cx.new(|_| drag.clone()))
@@ -13590,10 +13590,10 @@ impl Shell {
                         move |this, d: &DragProject, _, cx| this.move_project(&d.name, Some(&target), cx)
                     }))
                     .on_click(cx.listener(move |this, _, _, cx| this.set_scope(Some(name.clone()), None, cx)))
-                    .child(div().size(px(16.)).flex_none().flex().items_center().justify_center().child(if running > 0 {
+                    .child(rail_glyph(if running > 0 {
                         charts::pulse(theme::working(), i as f32 * 0.23).size(px(14.)).into_any_element()
                     } else {
-                        div().size(px(6.)).rounded(px(3.)).bg(theme::white(0.22)).into_any_element()
+                        div().size(px(6.)).rounded_full().bg(theme::white(0.22)).into_any_element()
                     }))
                     .child(
                         div()
@@ -13607,7 +13607,7 @@ impl Shell {
                         d.child(
                             div()
                                 .flex_none()
-                                .text_size(px(12.))
+                                .text_size(px(theme::TEXT_SM))
                                 .font_features(tnum())
                                 .text_color(theme::attention())
                                 .font_weight(FontWeight::SEMIBOLD)
@@ -13618,7 +13618,7 @@ impl Shell {
                         d.child(
                             div()
                                 .flex_none()
-                                .text_size(px(12.))
+                                .text_size(px(theme::TEXT_SM))
                                 .font_features(tnum())
                                 .text_color(theme::muted())
                                 .child(format!("{open} open")),
@@ -13642,7 +13642,7 @@ impl Shell {
                                 cx.stop_propagation();
                                 this.remove_project(&gone, cx)
                             }))
-                            .child(icon("x", 12., theme::muted())),
+                            .child(icon("x", theme::ICON_XS, theme::muted())),
                     ))
                     .into_any_element(),
             );
@@ -13687,21 +13687,21 @@ impl Shell {
                     interactive(row(on).id(SharedString::from(format!("agent-{i}-{k}"))))
                         .group(RAIL_ROW)
                         .h(px(26.))
-                        .pl(px(36. + if main.is_some() { RAIL_INDENT } else { 0. }))
+                        .pl(px(38. + if main.is_some() { RAIL_INDENT } else { 0. }))
                         .on_click(cx.listener(move |this, _, _, cx| this.set_scope(Some(project.clone()), Some(run.clone()), cx)))
                         .child(agent_icon(&r.agent, r.kind, 13., if on { theme::text() } else { theme::body() }))
                         .child(
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .text_size(px(12.5))
+                                .text_size(px(theme::TEXT_BASE))
                                 .text_color(if on { theme::text() } else { theme::body() })
                                 .clipped(r.name.clone()),
                         )
                         // Straight to the conversation this window has with that agent.
                         .children(before)
                         .when(!r.step.is_empty(), |d| {
-                            d.child(div().flex_none().text_size(px(12.)).text_color(theme::muted()).child(step_word(&r.step)))
+                            d.child(div().flex_none().text_size(px(theme::TEXT_SM)).text_color(theme::muted()).child(step_word(&r.step)))
                         })
                         .child(rail_slot().children(last))
                         .into_any_element(),
@@ -13713,14 +13713,14 @@ impl Shell {
                 tree.push(
                     interactive(row(false).id(("agents-more", i)))
                         .h(px(26.))
-                        .pl(px(36. + if main.is_some() { RAIL_INDENT } else { 0. }))
+                        .pl(px(38. + if main.is_some() { RAIL_INDENT } else { 0. }))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             if !this.rail_open.remove(&project) {
                                 this.rail_open.insert(project.clone());
                             }
                             cx.notify();
                         }))
-                        .child(div().flex_1().min_w_0().text_size(px(12.5)).text_color(theme::muted()).clipped(if unfolded {
+                        .child(div().flex_1().min_w_0().text_size(px(theme::TEXT_BASE)).text_color(theme::muted()).clipped(if unfolded {
                             "Show fewer".to_string()
                         } else {
                             format!("+{folded} more")
@@ -13736,12 +13736,10 @@ impl Shell {
                 row(true)
                     .id("project-setup")
                     .h(px(30.))
-                    .mt(px(2.))
-                    .child(div().size(px(16.)).flex_none().flex().items_center().justify_center().child(
-                        div().size(px(6.)).rounded(px(3.)).bg(theme::cyan()),
-                    ))
+                    .mt(px(theme::SPACE_2))
+                    .child(rail_glyph(div().size(px(6.)).rounded_full().bg(theme::cyan())))
                     .child(div().flex_1().min_w_0().text_color(theme::text()).font_weight(FontWeight::MEDIUM).clipped(name.to_string()))
-                    .child(div().flex_none().text_size(px(12.)).text_color(theme::muted()).child("Setting up"))
+                    .child(div().flex_none().text_size(px(theme::TEXT_SM)).text_color(theme::muted()).child("Setting up"))
                     .child(rail_slot())
                     .into_any_element(),
             );
@@ -13759,20 +13757,20 @@ impl Shell {
             .border_r_1()
             .border_color(theme::rule())
             .child(div().h(px(52.)).flex_none())
-            .child(div().flex_none().px(px(theme::SPACE_20)).pb(px(18.)).child(img("coop-lockup.svg").w(px(92.)).h(px(25.))))
-            .child(div().flex_none().px(px(10.)).flex().flex_col().gap(px(2.)).children(nav))
+            .child(div().flex_none().px(px(theme::SPACE_20)).pb(px(theme::SPACE_16)).child(img("coop-lockup.svg").w(px(92.)).h(px(25.))))
+            .child(div().flex_none().px(px(theme::SPACE_8)).flex().flex_col().gap(px(theme::SPACE_2)).children(nav))
             .children(self.update_link(cx))
             .child(
                 div()
                     .flex_none()
-                    .mt(px(22.))
-                    .mb(px(6.))
-                    .pl(px(20.))
+                    .mt(px(theme::SPACE_24))
+                    .mb(px(theme::SPACE_6))
+                    .pl(px(theme::SPACE_20))
                     // The add button sits in the rows' trailing slot below it.
-                    .pr(px(20.))
+                    .pr(px(theme::SPACE_20))
                     .flex()
                     .items_center()
-                    .text_size(px(12.))
+                    .text_size(px(theme::TEXT_SM))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme::muted())
                     .child("Projects")
@@ -13785,7 +13783,7 @@ impl Shell {
                                     this.run_menu = if this.run_menu == Some("project-add") { None } else { Some("project-add") };
                                     cx.notify();
                                 }))
-                                .child(icon("plus", 13., theme::muted())),
+                                .child(icon("plus", theme::ICON_SM, theme::muted())),
                         )
                         .when(self.run_menu == Some("project-add"), |d| {
                             d.child(gpui::deferred(
@@ -13819,7 +13817,7 @@ impl Shell {
                     .drag_over::<gpui::ExternalPaths>(|s, _, _, _| s.bg(alpha(theme::cyan(), 0.07)))
                     .on_drop(cx.listener(|this, dropped: &gpui::ExternalPaths, _, cx| this.add_projects(dropped.paths().to_vec(), cx)))
                     .on_drop(cx.listener(|this, d: &DragProject, _, cx| this.move_project(&d.name, None, cx)))
-                    .px(px(10.))
+                    .px(px(theme::SPACE_8))
                     .flex()
                     .flex_col()
                     .children(tree)
@@ -13828,37 +13826,37 @@ impl Shell {
                         if !w.listed || self.opened_project {
                             return d.child(
                                 div()
-                                    .px(px(10.))
-                                    .py(px(7.))
+                                    .px(px(theme::SPACE_12))
+                                    .py(px(theme::SPACE_8))
                                     .flex()
                                     .items_center()
-                                    .gap(px(8.))
+                                    .gap(px(theme::SPACE_8))
                                     .text_color(theme::muted())
-                                    .text_size(px(12.5))
+                                    .text_size(px(theme::TEXT_BASE))
                                     .child(crate::charts::pulse(theme::muted(), 0.0).size(px(12.)))
                                     .child("Reading projects…"),
                             );
                         }
                         d.child(
                             action("rail-add-project")
-                                .mt(px(4.))
-                                .px(px(12.))
-                                .py(px(14.))
+                                .mt(px(theme::SPACE_4))
+                                .px(px(theme::SPACE_12))
+                                .py(px(theme::SPACE_16))
                                 .flex()
                                 .flex_col()
                                 .items_center()
-                                .gap(px(4.))
-                                .rounded(px(9.))
+                                .gap(px(theme::SPACE_4))
+                                .rounded(px(theme::RADIUS_10))
                                 .border_1()
                                 .border_dashed()
                                 .border_color(theme::white(0.14))
                                 .text_align(gpui::TextAlign::Center)
                                 .hover(|s| s.bg(theme::white(0.04)).border_color(theme::white(0.22)))
                                 .on_click(cx.listener(|this, _, _, cx| this.choose_project(cx)))
-                                .child(icon("folder", 16., theme::muted()))
-                                .child(div().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).text_color(theme::text())
+                                .child(icon("folder", theme::ICON_LG, theme::muted()))
+                                .child(div().text_size(px(theme::TEXT_BASE)).font_weight(FontWeight::MEDIUM).text_color(theme::text())
                                     .child("Add a project"))
-                                .child(div().text_size(px(11.5)).text_color(theme::muted()).child("Choose a folder, or drop one here")),
+                                .child(div().text_size(px(theme::TEXT_XS)).text_color(theme::muted()).child("Choose a folder, or drop one here")),
                         )
                     })
                     .scrolled(&self.scroll("projects")),
@@ -13869,25 +13867,25 @@ impl Shell {
                 d.child(
                     action("leave-demo")
                         .flex_none()
-                        .mx(px(10.))
-                        .mt(px(8.))
-                        .mb(px(12.))
+                        .mx(px(theme::SPACE_8))
+                        .mt(px(theme::SPACE_8))
+                        .mb(px(theme::SPACE_12))
                         .h(px(36.))
                         .flex()
                         .items_center()
                         .justify_center()
-                        .gap(px(7.))
-                        .rounded(px(9.))
+                        .gap(px(theme::SPACE_6))
+                        .rounded(px(theme::RADIUS_8))
                         .bg(theme::fill_control())
                         .border_1()
                         .border_color(theme::border_control())
-                        .text_size(px(13.))
+                        .text_size(px(theme::TEXT_MD))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme::text())
                         .hover(|s| s.bg(theme::wash_control_hover()))
                         .tooltip(tip("Closes the sample project and shows this Mac's own projects again."))
                         .on_click(cx.listener(|this, _, window, cx| this.leave_demo(window, cx)))
-                        .child(icon("left", 13., theme::text()))
+                        .child(icon("left", theme::ICON_SM, theme::text()))
                         .child("Leave the demo"),
                 )
             })
@@ -13926,7 +13924,7 @@ impl Shell {
             .flex()
             .items_center()
             .justify_between()
-            .gap(px(16.))
+            .gap(px(theme::SPACE_16))
             .relative()
             .child(
                 div().absolute().left_0().right_0().bottom_0().h(px(1.)).bg(theme::white(0.10)).opacity((scrolled / 14.0).clamp(0.0, 1.0)), // opacity: the rule fades in as the list scrolls
@@ -13936,7 +13934,7 @@ impl Shell {
                     .flex()
                     .min_w_0()
                     .items_center()
-                    .gap(px(4.))
+                    .gap(px(theme::SPACE_4))
                     .child(
                         icon_button_if(
                             "nav-back",
@@ -13956,7 +13954,7 @@ impl Shell {
                             .on_click(cx.listener(|this, _, _, cx| this.go_forward(cx))),
                     )
                     .child(
-                        div().flex().min_w_0().items_end().gap(px(4.))
+                        div().flex().min_w_0().items_end().gap(px(theme::SPACE_4))
                             .when(detail.is_some() && !(self.diagnostics.open && self.bare(w)), |d| {
                                 d.child(
                                     action("page-root")
@@ -13964,7 +13962,7 @@ impl Shell {
                                         // Center Inter's 17px capitals between the two chevrons.
                                         .relative()
                                         .top(px(0.5))
-                                        .ml(px(8.))
+                                        .ml(px(theme::SPACE_8))
                                         .text_size(px(theme::TEXT_XL))
                                         .line_height(px(TITLE_HEIGHT))
                                         .font_weight(FontWeight::MEDIUM)
@@ -13982,11 +13980,11 @@ impl Shell {
                                             }
                                         })),
                                 )
-                                .child(icon("right", 16., theme::muted()).self_center())
+                                .child(icon("right", theme::ICON_MD, theme::muted()).self_center())
                             })
                             .child(
                                 div()
-                                    .ml(px(8.))
+                                    .ml(px(theme::SPACE_8))
                                     .font_family(DISPLAY)
                                     .text_size(px(TITLE_SIZE))
                                     .line_height(px(TITLE_HEIGHT))
@@ -13997,7 +13995,7 @@ impl Shell {
                             )
                             .when_some(checkout, |d, review| d.child(review.heading(cx)))
                             .when(self.mode == Mode::Demo, |d| {
-                                d.child(header_text(div(), SANS, 12., FontWeight::NORMAL, cx).ml(px(8.)).text_color(theme::muted()).child("Simulated"))
+                                d.child(header_text(div(), SANS, 12., FontWeight::NORMAL, cx).ml(px(theme::SPACE_8)).text_color(theme::muted()).child("Simulated"))
                             }),
                     )
                     // Review is the page with a list beside what is open; this hides the list. It
@@ -14005,7 +14003,7 @@ impl Shell {
                     .when(self.page == Page::Review && self.standalone_checkout().is_none(), |d| {
                         d.child(
                             icon_button("nav-list", "sidebar", if self.wide_diff { "Shows the list  ⌘\\" } else { "Hides the list  ⌘\\" })
-                                .ml(px(8.))
+                                .ml(px(theme::SPACE_8))
                                 // Pressed in while the list is hidden, so the button shows which way it is.
                                 .when(self.wide_diff, |d| d.bg(theme::wash_selected()).border_1().border_color(theme::white(0.22)))
                                 .on_click(cx.listener(|this, _, _, cx| this.toggle_list(cx))),
@@ -14143,7 +14141,7 @@ impl Render for Shell {
                 .relative()
                 .bg(theme::bg())
                 .font_family(SANS)
-                .text_size(px(13.))
+                .text_size(px(theme::TEXT_MD))
                 .line_height(relative(1.5))
                 .text_color(theme::body())
                 .child(viewer)
@@ -14188,7 +14186,7 @@ impl Render for Shell {
             .bg(theme::bg())
             .text_color(theme::body())
             .font_family(SANS)
-            .text_size(px(13.))
+            .text_size(px(theme::TEXT_MD))
             .line_height(relative(1.5))
             // The drawer's top edge follows the pointer while it is held.
             .on_mouse_move(cx.listener(|this, e: &gpui::MouseMoveEvent, window, cx| {
@@ -14238,7 +14236,7 @@ impl Render for Shell {
                                 d.child(
                                     div()
                                         .flex_none()
-                                        .px(px(theme::SPACE_28))
+                                        .px(px(theme::PAGE_GUTTER))
                                         .pb(px(theme::SPACE_12))
                                         .child(notice(Tone::Warn, "This Mac is offline", "Agents wait until the connection returns.")),
                                 )
@@ -14381,21 +14379,21 @@ impl Render for Shell {
                             .opacity(o) // opacity: the toast fades in and out
                             .min_h(px(38.))
                             .max_w(px(760.))
-                            .py(px(8.))
-                            .px(px(14.))
+                            .py(px(theme::SPACE_8))
+                            .px(px(theme::SPACE_16))
                             .flex()
                             .items_center()
-                            .gap(px(10.))
+                            .gap(px(theme::SPACE_8))
                             .when(toast.failed, |d| d.border_color(alpha(theme::danger(), 0.45)))
                             .child(div().flex_none().child(if toast.failed {
-                                icon("x-circle", 15., theme::danger())
+                                icon("x-circle", theme::ICON_MD, theme::danger())
                             } else {
-                                icon("check", 15., theme::success())
+                                icon("check", theme::ICON_MD, theme::success())
                             }))
                             .child(
                                 div()
                                     .min_w_0()
-                                    .text_size(px(13.))
+                                    .text_size(px(theme::TEXT_MD))
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(theme::text())
                                     .child(toast.text.clone()),
@@ -14469,7 +14467,7 @@ impl Render for Shell {
                             .when(stays || toast.failed, |d| {
                                 d.child(
                                     small_icon_button("toast-close")
-                                        .child(icon("x", 13., theme::muted()))
+                                        .child(icon("x", theme::ICON_SM, theme::muted()))
                                         .tooltip(tip("Closes this message"))
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.toast = None;
@@ -15317,15 +15315,15 @@ impl Render for CommitTip {
             .when(wide, |d| d.w(px(COMMIT_TIP)))
             .flex()
             .flex_col()
-            .gap(px(2.))
-            .child(div().pb(px(2.)).child(subject.clone()))
+            .gap(px(theme::SPACE_2))
+            .child(div().pb(px(theme::SPACE_2)).child(subject.clone()))
             .child(line(card.written.clone()))
             .children(card.files.clone().map(line))
             .children(card.rows.iter().map(|(path_text, counts)| {
-                let path = div().flex_1().min_w_0().font_family(MONO).text_size(px(11.5)).text_color(theme::body());
+                let path = div().flex_1().min_w_0().font_family(MONO).text_size(px(theme::TEXT_XS)).text_color(theme::body());
                 div()
                     .flex()
-                    .gap(px(10.))
+                    .gap(px(theme::SPACE_12))
                     .text_color(theme::muted())
                     .child(path.child(path_text.clone()))
                     .child(div().flex_none().font_features(tnum()).child(counts.clone()))
@@ -15365,7 +15363,7 @@ impl Render for CommitsTip {
             .when(wide, |d| d.w(px(COMMIT_TIP)))
             .flex()
             .flex_col()
-            .gap(px(6.))
+            .gap(px(theme::SPACE_6))
             .child(line(format!("{} commits", self.0.len())))
             .children(self.0.iter().take(STACK_LISTED).map(|(subject, card)| {
                 let facts: Vec<&str> = [Some(card.written.as_str()), card.files.as_deref()].into_iter().flatten().collect();
@@ -15456,9 +15454,15 @@ pub(crate) fn rail_slot() -> Div {
     div().w(px(20.)).flex_none().flex().items_center().justify_center()
 }
 
+/// The room a sidebar row keeps for its leading glyph: a page's icon, a project's dot or pulse.
+/// The glyphs sit centered in it, so every name starts at one edge.
+pub(crate) fn rail_glyph(glyph: impl IntoElement) -> Div {
+    div().w(px(18.)).flex_none().flex().items_center().justify_center().child(glyph)
+}
+
 /// How far a worktree sits in from its repository in the sidebar: an icon and its gap, so its
 /// name starts where the agents' names do.
-const RAIL_INDENT: f32 = 23.;
+const RAIL_INDENT: f32 = theme::ICON_SM + theme::SPACE_8;
 
 /// The group of a sidebar agent row: its quiet buttons light up while the pointer is on it.
 const RAIL_ROW: &str = "rail-row";
@@ -15493,7 +15497,7 @@ impl TabState {
 fn tab_mark(state: TabState, phase: f32) -> Div {
     let mark = match state {
         TabState::Running => crate::charts::pulse(theme::working(), phase).size(px(10.)).into_any_element(),
-        TabState::Failed => icon("x-circle", 11., theme::danger()).into_any_element(),
+        TabState::Failed => icon("x-circle", theme::ICON_XS, theme::danger()).into_any_element(),
         TabState::Unread => div().size(px(7.)).rounded_full().bg(theme::cyan()).into_any_element(),
         TabState::Idle => div().size(px(6.)).rounded_full().bg(theme::white(0.3)).into_any_element(),
     };
@@ -15792,10 +15796,10 @@ impl Render for DragProject {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div()
             .h(px(30.))
-            .px(px(12.))
+            .px(px(theme::SPACE_12))
             .flex()
             .items_center()
-            .rounded(px(8.))
+            .rounded(px(theme::RADIUS_8))
             .bg(theme::raised())
             .border_1()
             .border_color(theme::alpha(theme::cyan(), 0.55))
@@ -16262,11 +16266,11 @@ pub fn need_row_in(
     crate::controls::action(("need", ix))
         .flex_none()
         .min_h(px(if wide { 64. } else { 62. }))
-        .px(px(16.))
-        .py(px(10.))
+        .px(px(theme::SPACE_16))
+        .py(px(theme::SPACE_8))
         .flex()
         .items_center()
-        .gap(px(12.))
+        .gap(px(theme::SPACE_12))
         .when(ix > 0, |d| d.border_t_1().border_color(theme::rule()))
         .hover(|s| s.bg(theme::white(0.02)))
         // A click anywhere on the row does what its button does.
@@ -16278,9 +16282,9 @@ pub fn need_row_in(
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(px(8.))
+                .rounded(px(theme::RADIUS_8))
                 .bg(alpha(color, 0.10))
-                .child(icon(glyph, 16., color)),
+                .child(icon(glyph, theme::ICON_MD, color)),
         )
         .child(
             div()
@@ -16288,15 +16292,15 @@ pub fn need_row_in(
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .gap(px(1.))
-                .child(div().text_size(px(13.5)).font_weight(FontWeight::MEDIUM).text_color(theme::text()).clipped(title))
+                .gap(px(theme::SPACE_1))
+                .child(div().text_size(px(theme::TEXT_LG)).font_weight(FontWeight::MEDIUM).text_color(theme::text()).clipped(title))
                 .child(match diffstat(&n.detail) {
                     // A fork's row: its change as colored counts and a five-square bar, then the rest.
                     Some((added, removed, rest)) => div()
                         .flex()
                         .items_center()
-                        .gap(px(6.))
-                        .text_size(px(12.5))
+                        .gap(px(theme::SPACE_6))
+                        .text_size(px(theme::TEXT_BASE))
                         .text_color(theme::muted())
                         .child(div().flex_none().max_w(px(NEED_PROJECT_W)).text_color(theme::body()).clipped(n.project.clone()))
                         .child(dot_sep())
@@ -16304,7 +16308,7 @@ pub fn need_row_in(
                             big_num("lines-added", "+", added)
                                 .flex_none()
                                 .font_family(MONO)
-                                .text_size(px(12.))
+                                .text_size(px(theme::TEXT_SM))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(theme::success()),
                         )
@@ -16312,7 +16316,7 @@ pub fn need_row_in(
                             big_num("lines-removed", "−", removed)
                                 .flex_none()
                                 .font_family(MONO)
-                                .text_size(px(12.))
+                                .text_size(px(theme::TEXT_SM))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(theme::danger()),
                         )
@@ -16327,7 +16331,7 @@ pub fn need_row_in(
                             gpui::HighlightStyle { color: Some(theme::body()), ..Default::default() },
                         )]);
                         div()
-                            .text_size(px(12.5))
+                            .text_size(px(theme::TEXT_BASE))
                             .line_height(px(18.))
                             .text_color(theme::muted())
                             .clamped_styled(2, text, full)
@@ -16336,8 +16340,8 @@ pub fn need_row_in(
                     None => div()
                         .flex()
                         .items_center()
-                        .gap(px(6.))
-                        .text_size(px(12.5))
+                        .gap(px(theme::SPACE_6))
+                        .text_size(px(theme::TEXT_BASE))
                         .text_color(theme::muted())
                         .child(div().flex_none().max_w(px(NEED_PROJECT_W)).text_color(theme::body()).clipped(n.project.clone()))
                         .child(dot_sep())
@@ -16354,7 +16358,7 @@ pub fn need_row_in(
                     .flex_none()
                     .flex()
                     .justify_end()
-                    .children(n.since.map(|at| ago(("need-since", ix), at).text_size(px(12.)).text_color(theme::muted()))),
+                    .children(n.since.map(|at| ago(("need-since", ix), at).text_size(px(theme::TEXT_SM)).text_color(theme::muted()))),
             )
             .child(
                 div()
@@ -16363,10 +16367,10 @@ pub fn need_row_in(
                     .flex()
                     .items_center()
                     .justify_end()
-                    .gap(px(6.))
+                    .gap(px(theme::SPACE_6))
                     .child(button(("need-act", ix), label, lead).tooltip(tip(does)).on_click(act))
                     // Inside the button's cell, so a group's row keeps the time column of the others.
-                    .when_some(chevron, |d, glyph| d.child(icon(glyph, 14., theme::muted()))),
+                    .when_some(chevron, |d, glyph| d.child(icon(glyph, theme::ICON_SM, theme::muted()))),
             )
         })
 }
