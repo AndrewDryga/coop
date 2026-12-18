@@ -1736,32 +1736,12 @@ fn tabs(shell: &Shell, compact: bool, items: Vec<(Tab, String, Mark)>, cx: &mut 
     }))
 }
 
-fn callout(color: Hsla, title: String, text: String) -> Div {
-    note("alert", color, title, text)
-}
-
-/// A boxed note with its own icon.
-fn note(glyph: &'static str, color: Hsla, title: String, text: String) -> Div {
-    div()
-        .flex_none()
-        .p(px(12.))
-        .flex()
-        .gap(px(10.))
-        .rounded(px(10.))
-        .bg(alpha(color, 0.07))
-        .border_1()
-        .border_color(alpha(color, 0.3))
-        .child(div().mt(px(2.)).child(icon(glyph, 15., color)))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .gap(px(2.))
-                .child(div().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(title))
-                .when(!text.is_empty(), |d| d.child(div().text_color(theme::body()).line_height(relative(1.55)).child(text))),
-        )
+/// coop's raw line for a loop that gave up, as a sentence; any other line as coop wrote it.
+fn loop_error_words(error: &str) -> String {
+    match error.strip_prefix("iteration failed ").and_then(|rest| rest.strip_suffix(" times since the last success")) {
+        Some(n) => format!("The loop stopped after {n} failed tries in a row."),
+        None => error.to_string(),
+    }
 }
 
 /// A titled panel of the Summary tab. `count` sits beside the title.
@@ -2038,29 +2018,11 @@ fn fork_unread(project: &Project, f: &Fork, why: &str, cx: &mut Context<Shell>) 
             .child(div().w(px(150.)).flex_none().text_color(theme::muted()).child(label.to_string()))
             .child(value.flex_1().min_w_0().text_color(theme::text()))
     };
-    div().flex_1().min_h_0().p(px(20.)).flex().flex_col().gap(px(14.)).child(
+    div().flex_1().min_h_0().p(px(20.)).flex().flex_col().gap(px(14.)).child(notice(Tone::Warn, "coop could not read this fork", why.to_string())).child(
         panel()
             .flex()
             .flex_col()
             .overflow_hidden()
-            .child(
-                div()
-                    .px(px(14.))
-                    .py(px(12.))
-                    .flex()
-                    .gap(px(10.))
-                    .child(div().mt(px(2.)).child(icon("alert", 15., theme::warning())))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .gap(px(2.))
-                            .child(div().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child("coop could not read this fork"))
-                            .child(div().text_size(px(12.5)).text_color(theme::body()).child(why.to_string())),
-                    ),
-            )
             .child(fact(
                 "Changed lines",
                 if f.added + f.removed > 0 {
@@ -2404,9 +2366,22 @@ fn checks_tab(
                     .child(short_id(&op.basis, 8).flex_none().text_color(theme::body()))
             }),
     }
-    .flex_wrap()
-    .when(conflict && !read.conflict, |d| d.child(status(format!("Out of date: the fork conflicts with {into} now."), theme::warning())))
-    .when(stale && !conflict, |d| d.child(status("Run checks again for the current changes.", theme::warning())));
+    .flex_wrap();
+    // Results that no longer match the fork: the notice holds the button that runs them again.
+    let out_of_date = if conflict && !read.conflict {
+        Some(format!("The fork conflicts with {into} now."))
+    } else {
+        (stale && !conflict).then(|| "The fork changed after they ran.".to_string())
+    };
+    let (out_of_date, run_checks) = match out_of_date {
+        Some(why) => (
+            Some(div().mx(px(20.)).mb(px(10.)).flex().flex_col().child(
+                notice(Tone::Warn, "Checks are out of date", why).items_center().child(run_checks.flex_none()),
+            )),
+            None,
+        ),
+        None => (None, Some(run_checks)),
+    };
 
     let output = if !ran && last.is_some() {
         // coop kept no output of that run: one line, not an empty frame.
@@ -2477,6 +2452,7 @@ fn checks_tab(
                 .max_h(relative(0.67))
                 .overflow_y_scroll()
                 .children(refusal)
+                .children(out_of_date)
                 .child(
                     div()
                         .px(px(20.))
@@ -2486,7 +2462,7 @@ fn checks_tab(
                         .gap(px(8.))
                         .text_size(px(12.5))
                         .child(lead.flex_1().min_w_0())
-                        .child(run_checks),
+                        .children(run_checks),
                 )
                 .child(steps)
                 .when_some(review.filter(|r| r.reviewed.len() > 1), |d, r| {
@@ -3275,17 +3251,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
         )
         // A change a new review cannot take: coop's own line says what moved and what to do.
         .when(f.state == "changed" && !f.drift_line.is_empty() && !f.reviews_again(), |d| {
-            d.child(
-                div()
-                    .id("fork-drift")
-                    .flex()
-                    .items_start()
-                    .gap(px(8.))
-                    .text_size(px(12.5))
-                    .text_color(theme::warning())
-                    .child(div().mt(px(2.)).flex_none().child(icon("alert", 13., theme::warning())))
-                    .child(div().flex_1().min_w_0().child(f.drift_line.clone())),
-            )
+            d.child(notice(Tone::Warn, "A new review cannot take this change", f.drift_line.clone()))
         })
         .when(shell.confirm_merge && can_merge, |d| {
             // The second press. It says everything the merge will do.
@@ -3525,10 +3491,10 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                 .flex()
                 .flex_col()
                 .gap(px(16.))
-                .when(!f.launch_wait.is_empty(), |d| d.child(callout(theme::amber(), "Waiting for services".into(), f.launch_wait.clone())))
+                .when(!f.launch_wait.is_empty(), |d| d.child(notice(Tone::Warn, "Waiting for services", f.launch_wait.clone())))
                 .when(!f.error.is_empty(), |d| {
                     let reason = if f.state == "idle" { "The fork could not start" } else { "The fork's loop stopped" };
-                    d.child(callout(theme::danger(), reason.into(), f.error.clone()))
+                    d.child(notice(Tone::Fail, reason, loop_error_words(&f.error)))
                 })
                 .when_some(failed, |d, (name, how)| {
                     d.child(
@@ -3549,31 +3515,28 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                     let secs = (now() - a.at).max(0.0) as u64;
                     let since = if secs < 5 { "just now".to_string() } else { format!("{} ago", fmt_dur(secs)) };
                     d.child(if f.running {
-                        note(
-                            "loop",
-                            theme::cyan(),
+                        notice(
+                            Tone::Info,
                             format!("The agent is working on your {} {noun}", a.count),
                             format!("You asked {since}. This page reads the fork again when it changes."),
                         )
                     } else if a.answered && r.commits.len() > a.commits {
                         let new = r.commits.len() - a.commits;
-                        note(
-                            "check",
-                            theme::success(),
+                        notice(
+                            Tone::Info,
                             format!("{new} new {} since your {noun}", if new == 1 { "commit" } else { "commits" }),
-                            "Each comment below says whether its line changed. Read the diff again, then merge.".into(),
+                            "Each comment below says whether its line changed. Read the diff again, then merge.",
                         )
                     } else {
-                        note(
-                            "comment",
-                            theme::amber(),
+                        notice(
+                            Tone::Info,
                             format!("You asked for changes {since}"),
                             format!("{} {noun} went to this fork's agent. The fork has no new commit since.", a.count),
                         )
                     })
                 })
                 .when(dirty, |d| {
-                    d.child(callout(theme::warning(), "This fork has uncommitted changes".into(), FORK_EDITS.into()).items_center().when(
+                    d.child(notice(Tone::Warn, "This fork has uncommitted changes", FORK_EDITS).items_center().when(
                         show_local,
                         |d| {
                             d.child(
@@ -3586,7 +3549,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                 .children(r.warnings.iter().enumerate().map(|(i, (title, text))| {
                     // Each warning leads to the Checks tab, which lists it with its state and what
                     // to do about it.
-                    callout(theme::warning(), title.clone(), text.clone()).items_center().child(
+                    notice(Tone::Warn, title.clone(), text.clone()).items_center().child(
                         ButtonSize::SMALL.button(("warn-checks", i), "Go to checks", false).flex_none().on_click(cx.listener(|this, _, _, cx| {
                             this.tab = Tab::Checks;
                             cx.notify();
@@ -4123,22 +4086,17 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
         split_action(face, "push", choices, primary, "More branch actions", cx)
     });
     let failure = push_error(shell, &project.name, b);
-    let failed = failure.map(|reason| {
-        div().flex().flex_none().items_center().gap(px(10.)).child(status(reason, theme::danger())).child(
-            action("push-log")
-                .text_size(px(12.))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(theme::cyan())
-                .hover(|s| s.text_color(theme::text()))
-                .child("View log")
-                .on_click(cx.listener(|this, _, _, cx| {
-                    if let Some(op) = this.op.clone().filter(|op| op.kind == OpKind::Push) {
-                        this.op_console(&op, cx);
-                    }
-                })),
-        )
-    });
-    let (inline, notice) = if worktree { (None, failed) } else { (failed, None) };
+    let log = ButtonSize::SMALL.button("push-log", "View log", false).flex_none().on_click(cx.listener(|this, _, _, cx| {
+        if let Some(op) = this.op.clone().filter(|op| op.kind == OpKind::Push) {
+            this.op_console(&op, cx);
+        }
+    }));
+    // The branch's own status word turns into the reason; a worktree has no such word, so it gets the notice.
+    let (inline, notice) = match failure {
+        Some(reason) if worktree => (None, Some(notice(Tone::Fail, "The push failed", reason).items_center().child(log))),
+        Some(reason) => (Some(div().flex().flex_none().items_center().gap(px(10.)).child(status(reason, theme::danger())).child(log)), None),
+        None => (None, None),
+    };
     let min_width = if pr.is_some() || offer.is_some() { 985. } else { 850. };
     let (beside, underneath) = if worktree && width < min_width { (None, Some(actions)) } else { (Some(actions), None) };
     let heading = if worktree {
@@ -5304,6 +5262,13 @@ mod shipped_tests {
             assert_eq!(busy, matches!(*standing, "Running" | "Merging"), "{standing}");
             assert_eq!(tone == theme::cyan(), busy, "{standing}");
         }
+    }
+
+    #[test]
+    fn a_stopped_loop_reads_as_a_sentence() {
+        assert_eq!(loop_error_words("iteration failed 5 times since the last success"), "The loop stopped after 5 failed tries in a row.");
+        // A line coop words some other way is shown as it is.
+        assert_eq!(loop_error_words("no agent is signed in"), "no agent is signed in");
     }
 
     #[test]

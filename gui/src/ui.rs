@@ -14526,6 +14526,8 @@ pub enum Tone {
     Warn,
     /// Something failed.
     Fail,
+    /// Nothing is wrong: where a piece of work stands while the person waits on it.
+    Info,
 }
 
 /// The one way a page says that something is wrong or not complete: a tinted box with an
@@ -14535,6 +14537,7 @@ pub fn notice(tone: Tone, title: impl Into<SharedString>, detail: impl Into<Shar
     let (glyph, color) = match tone {
         Tone::Warn => ("alert", theme::warning()),
         Tone::Fail => ("x-circle", theme::danger()),
+        Tone::Info => ("info", theme::cyan()),
     };
     let detail: SharedString = detail.into();
     div()
