@@ -1876,7 +1876,7 @@ fn card(
         .when(!on, |d| d.bg(theme::surface()).border_color(if let Some(c) = accent {
             alpha(c, 0.35)
         } else if working && open {
-            alpha(theme::success(), 0.3)
+            alpha(theme::working(), 0.3)
         } else {
             theme::ring()
         }))
