@@ -469,16 +469,20 @@ pub fn text_field(field: &gpui::Entity<crate::input::TextInput>) -> Div {
 /// A panel over the page's right side. It slides in from the edge as it opens.
 pub fn side_panel(id: &'static str) -> Stateful<Div> {
     let t = opening(id, OPEN_PANEL);
+    let slide = theme::SPACE_24 * (1. - t);
     div()
         .id(id)
         .occlude()
         .absolute()
         .top_0()
-        .right(px(-theme::SPACE_24 * (1. - t)))
+        .right(px(-slide))
         .bottom_0()
         .w(px(PANEL_WIDTH))
         .opacity(t) // opacity: the panel fades in as it slides
         .child(opening_frames().absolute())
+        // The strip the panel has not reached yet takes the pointer already, so a press under it
+        // never lands on the page while the panel slides in.
+        .when(slide > 0., |d| d.child(div().absolute().top_0().bottom_0().left(px(-slide)).w(px(slide)).occlude()))
 }
 
 pub const PANEL_WIDTH: f32 = 468.;
