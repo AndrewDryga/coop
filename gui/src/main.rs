@@ -1529,6 +1529,10 @@ fn main() {
                                 shell.run_menu = Some("review");
                             }
                             // One of coop's status problems, as the Overview words it.
+                            // "problem" alone stages a status read that timed out.
+                            ("problem", "") => shell.shared().update(|w| {
+                                w.notes.push(live::plain_problem("atlas-api", "coop status did not answer within 10 seconds. The window reads it again shortly."))
+                            }),
                             ("problem", text) => shell.shared().update(|w| w.notes.push(live::plain_problem("soak", text))),
                             // "no-checks": the open fork's project names no checks, as coop's review says.
                             ("no-checks", _) => {

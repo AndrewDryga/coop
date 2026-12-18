@@ -450,6 +450,14 @@ pub fn push_status_problem(notes: &mut Vec<String>, project: &str, problem: &str
 /// One of coop's status problems as a sentence. coop names the part it could not read and
 /// gives the error as it got it, such as `containers: context deadline exceeded`.
 pub fn plain_problem(project: &str, problem: &str) -> String {
+    // A problem with no words says nothing: no notice. A missing project leaves no dangling dot.
+    let problem = problem.trim();
+    if problem.is_empty() {
+        return String::new();
+    }
+    if project.is_empty() {
+        return problem.to_string();
+    }
     match problem.split_once(": ") {
         // A box names its task, and the queue did not hold that task exactly once. coop reads twice
         // before it says so, so this is not a task caught mid-move. The ID is kept for a diagnosis.

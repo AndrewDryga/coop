@@ -701,7 +701,20 @@ pub fn notes(w: &World, cx: &mut Context<Shell>) -> Option<Div> {
     read_notices(w, &w.notes, cx)
 }
 
+/// The notes as a notice shows them. A note is "<project> · <reason>": one whose reason is empty
+/// says nothing and is dropped, and a missing project leaves no leading dot.
+fn readable(notes: &[String]) -> Vec<String> {
+    notes
+        .iter()
+        .map(|n| n.trim())
+        .filter(|n| !n.ends_with('·'))
+        .map(|n| n.trim_start_matches('·').trim().to_string())
+        .filter(|n| !n.is_empty())
+        .collect()
+}
+
 pub(super) fn read_notices(w: &World, notes: &[String], cx: &mut Context<Shell>) -> Option<Div> {
+    let notes = &readable(notes);
     let issue = w.runtime_issue.filter(|i| w.runtime_down || *i == RuntimeIssue::Unsupported)
         .or_else(|| (w.runtime_down && w.runtime_cli.is_empty()).then_some(RuntimeIssue::Missing));
     if notes.is_empty() && !w.runtime_down && issue.is_none() {
@@ -795,5 +808,15 @@ mod tests {
         assert_eq!(run_trouble(&w, &run_on("", "Failed")).as_deref(), Some("Failed"));
         // A run whose task is not known is not called stalled.
         assert_eq!(run_trouble(&w, &run_on("gone", "work")), None);
+    }
+
+    #[test]
+    fn a_note_with_no_reason_shows_no_notice_and_no_dangling_dot() {
+        assert_eq!(crate::live::plain_problem("soak", ""), "");
+        assert_eq!(crate::live::plain_problem("soak", "  "), "");
+        assert_eq!(crate::live::plain_problem("", "coop did not answer"), "coop did not answer");
+        assert_eq!(crate::live::plain_problem("app", "coop did not answer"), "app · coop did not answer");
+        let notes = ["soak ·".to_string(), " · ".into(), String::new(), "· the queue could not be read".into(), "app · it failed".into()];
+        assert_eq!(readable(&notes), ["the queue could not be read", "app · it failed"]);
     }
 }

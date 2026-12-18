@@ -1130,7 +1130,8 @@ stands in for the updater the demo lacks, so the sheet shows its update options 
 control's focus ring in the shot.
 `COOP_GUI_DO=settings` opens the Settings sheet; `settings:configuration` or `settings:reader`
 shows that runtime problem and `settings:changed` another runtime chosen than the one running.
-`stalled` in `COOP_GUI_TASKS` makes one running agent's task show no change for three hours, so
+`problem` in `COOP_GUI_TASKS` stages a status read that timed out, as an Overview notice, and
+`problem=<text>` one with that text. `stalled` makes one running agent's task show no change for three hours, so
 the Overview lists that run first with its reason.
 `COOP_GUI_DIFF=<file>` shows that file's diff, for example `git show` output, in place of every
 simulated one.
