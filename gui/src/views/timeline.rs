@@ -625,7 +625,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
         .filter_map(|l| if let Line::Task(it) = l { it.due } else { None })
         .fold(None, |best: Option<f64>, end| Some(best.map_or(end, |b| b.max(end))));
     if lines.is_empty() {
-        return page_state(empty_state("clock", "Nothing in this window", "No task ran or is planned in the time shown."));
+        return page_state(empty_state("tasks", "Nothing in this window", "No task ran or is planned in the time shown."));
     }
 
     // The numbers for what the chart shows, from its left edge to now.
@@ -924,7 +924,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
             .child(div().size(px(7.)).rounded(px(4.)).bg(theme::amber()))
             .child(div().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(p.name.clone()))
             .child(div().text_size(px(12.)).text_color(theme::muted()).child(format!("{open} open")))
-            .when(live > 0, |d| d.child(div().text_size(px(12.)).text_color(theme::success()).child(format!("{live} running"))))
+            .when(live > 0, |d| d.child(div().text_size(px(12.)).text_color(theme::working()).child(format!("{live} running"))))
             // While a queued task is dragged: the forks it can be dropped on, and a new one.
             .when(cx.has_active_drag(), |d| {
                 let chip = |id: (&'static str, usize), label: String| {
@@ -998,7 +998,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                         )
                         .child(num(count.to_string()).text_size(px(11.5)).text_color(theme::muted()))
                         .child(div().flex_1())
-                        .when_some(r.started, |d, at| d.child(num(fmt_dur(elapsed(at))).text_size(px(11.5)).text_color(theme::success()))),
+                        .when_some(r.started, |d, at| d.child(num(fmt_dur(elapsed(at))).text_size(px(11.5)).text_color(theme::working()))),
                 )
                 .child(
                     div().relative().flex_1().h_full().overflow_hidden().child(
@@ -1385,8 +1385,8 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                             d.child(div().absolute().top(px(11.)).h(px(14.)).left(px(from)).w(px((to - from).max(8.))).rounded(px(5.)).bg(
                                 linear_gradient(
                                     90.,
-                                    linear_color_stop(alpha(theme::success(), 0.55), 0.),
-                                    linear_color_stop(theme::success(), 1.),
+                                    linear_color_stop(alpha(theme::working(), 0.55), 0.),
+                                    linear_color_stop(theme::working(), 1.),
                                 ),
                             ))
                             .child(
@@ -1394,7 +1394,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                                     .absolute()
                                     .top(px(9.))
                                     .left(px(to - 9.))
-                                    .child(charts::pulse(theme::success(), i as f32 * 0.31).size(px(18.))),
+                                    .child(charts::pulse(theme::working(), i as f32 * 0.31).size(px(18.))),
                             )
                         })
                         .child(

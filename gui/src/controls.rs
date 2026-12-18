@@ -378,7 +378,7 @@ impl ButtonSize {
             .border_color(theme::border_control())
             .bg(theme::wash_hover())
             .text_color(theme::body())
-            .child(crate::charts::pulse(theme::cyan(), 0.0).size(px(10.)).flex_none())
+            .child(crate::charts::pulse(theme::working(), 0.0).size(px(10.)).flex_none())
             .child(doing.into())
     }
 }

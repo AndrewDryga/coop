@@ -636,8 +636,8 @@ fn log_panel(shell: &Shell, tail: &LogTail, cx: &mut Context<Shell>) -> Div {
                         .flex_none()
                         .items_center()
                         .gap(px(7.))
-                        .child(charts::pulse(theme::success(), 0.0).size(px(12.)))
-                        .child(div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::success()).child("Following"))
+                        .child(charts::pulse(theme::working(), 0.0).size(px(12.)))
+                        .child(div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::working()).child("Following"))
                         .into_any_element()
                 })
                 .child(icon_button("close-log", "x", "Close log").on_click(cx.listener(|this, _, _, cx| {

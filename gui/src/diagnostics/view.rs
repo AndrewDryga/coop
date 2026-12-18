@@ -292,7 +292,7 @@ fn event_row(position: usize, row: &Row, events: &VecDeque<Entry>, peak: f64, vi
         "Memory pressure" => "chip",
         "Box build" | "Service startup" | "Stop services" => "boxes",
         "Agent startup" | "Agent response" | "Agent switch" | "ACP connection" => "bot",
-        _ if event.is_phase() => "clock",
+        _ if event.is_phase() => "bolt",
         _ => "terminal",
     };
     let at = event.time();
@@ -560,15 +560,15 @@ pub fn render(shell: &mut Shell, cx: &mut Context<Shell>) -> Div {
     let total = items.len();
     if total == 0 {
         let (glyph, title, hint) = if events.is_empty() {
-            ("clock", "No events recorded", "Recent events on this device will appear here.")
+            ("terminal", "No events recorded", "Recent events on this device will appear here.")
         } else if !view.query.is_empty() {
             ("search", "No matching events", "Try another event, project or result.")
         } else {
             match view.filter {
                 Filter::Failures => ("check-circle", "No recent failures", ""),
                 Filter::Warnings => ("check-circle", "No recent warnings", ""),
-                Filter::Steps => ("clock", "No startup steps recorded", ""),
-                Filter::Activity => ("clock", "No recent activity", ""),
+                Filter::Steps => ("bolt", "No startup steps recorded", ""),
+                Filter::Activity => ("terminal", "No recent activity", ""),
             }
         };
         return page.child(div().flex_1().flex().items_center().child(empty_state(glyph, title, hint)));

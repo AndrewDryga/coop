@@ -48,6 +48,11 @@ pub fn amber_hover() -> Hsla {
 pub fn cyan() -> Hsla {
     hex(0x62D3F0)
 }
+/// Work in progress: a running agent, loop, check or task, and every pulse. Green is kept for
+/// what is finished or healthy.
+pub fn working() -> Hsla {
+    cyan()
+}
 pub fn success() -> Hsla {
     hex(0x36E6A5)
 }
@@ -235,6 +240,13 @@ macro_rules! icon {
     };
 }
 
+/// What a status icon means, one meaning each, wherever it shows a state:
+/// - `alert`: a warning, something to look at that has not failed
+/// - `x-circle`: failed
+/// - `ban`: blocked, by a network rule or as a blocked task
+/// - `clock`: waiting or queued
+/// - the pulse (`charts::pulse` in `working()`): running
+/// - `check-circle`: done or passed
 fn icon_svg(name: &str) -> Option<&'static str> {
     // Lucide (lucide.dev, ISC licence): one consistent set, drawn on a 24-unit grid.
     Some(match name {
@@ -275,7 +287,8 @@ fn icon_svg(name: &str) -> Option<&'static str> {
         "commit" => {
             icon!(r#"<circle cx="12" cy="12" r="3"/> <line x1="3" x2="9" y1="12" y2="12"/> <line x1="15" x2="21" y1="12" y2="12"/>"#)
         }
-        "gauge" => icon!(r#"<path d="m12 14 4-4"/> <path d="M3.34 19a10 10 0 1 1 17.32 0"/>"#),
+        // Its arc spans y 2 to 19: moved down 1.5 to sit centered in the box.
+        "gauge" => icon!(r#"<g transform="translate(0 1.5)"><path d="m12 14 4-4"/> <path d="M3.34 19a10 10 0 1 1 17.32 0"/></g>"#),
         "question" => icon!(r#"<circle cx="12" cy="12" r="10"/> <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/> <path d="M12 17h.01"/>"#),
         "arrow" => icon!(r#"<path d="M5 12h14"/> <path d="m12 5 7 7-7 7"/>"#),
         "flame" => icon!(

@@ -49,7 +49,8 @@ fn limit_row(l: &Limit) -> Div {
                                 .items_center()
                                 .gap(px(4.))
                                 .text_color(color)
-                                .child(icon("flame", 12., color))
+                                // Used up is a failure; nearly used, a warning.
+                                .child(icon(if used.is_some_and(|u| u >= 99.5) { "x-circle" } else { "alert" }, 12., color))
                                 .child(word),
                         )
                     })

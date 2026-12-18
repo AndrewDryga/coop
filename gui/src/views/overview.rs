@@ -186,7 +186,7 @@ pub fn run_row(ix: usize, r: &Run, trouble: Option<String>, (doing, action): (St
                         .right(px(-4.))
                         .bottom(px(-4.))
                         .size(px(14.))
-                        .child(charts::pulse(theme::success(), ix as f32 * 0.31).size_full()),
+                        .child(charts::pulse(theme::working(), ix as f32 * 0.31).size_full()),
                 ),
         )
         .child(
@@ -518,7 +518,7 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
                 "Agents running",
                 runs.len().to_string(),
                 running_caption,
-                charts::sparkline(cpu, theme::success()).size_full(),
+                charts::sparkline(cpu, theme::working()).size_full(),
             ),
             cx,
         ))

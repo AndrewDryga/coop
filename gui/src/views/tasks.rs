@@ -19,7 +19,7 @@ const PROJECT_CHIPS: usize = 5;
 pub(super) fn state_color(s: TaskState) -> gpui::Hsla {
     match s {
         TaskState::Todo => theme::body(),
-        TaskState::InProgress => theme::success(),
+        TaskState::InProgress => theme::working(),
         TaskState::Blocked => theme::amber(),
         TaskState::Done => theme::muted(),
     }
@@ -2175,10 +2175,10 @@ fn card(
                     .gap(px(6.))
                     .overflow_hidden()
                     .border_t_1()
-                    .border_color(alpha(theme::success(), 0.22))
-                    .bg(alpha(theme::success(), 0.08))
+                    .border_color(alpha(theme::working(), 0.22))
+                    .bg(alpha(theme::working(), 0.08))
                     .text_size(px(12.))
-                    .child(charts::pulse(theme::success(), ix as f32 * 0.37).size(px(12.)).flex_none())
+                    .child(charts::pulse(theme::working(), ix as f32 * 0.37).size(px(12.)).flex_none())
                     .child(agent_icon(&agent, RunKind::Loop, 13., theme::text()))
                     .child(div().min_w_0().text_color(theme::text()).clipped(if who.is_empty() { agent.clone() } else { who }))
                     .when(!stage.is_empty(), |d| {
@@ -2540,7 +2540,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
     }
     if projects.iter().all(|p| !p.loaded) {
         if w.projects_interrupted || projects.iter().any(|p| p.task_warning.is_some()) {
-            return page_state(empty_state("alert", "Tasks unavailable",
+            return page_state(empty_state("x-circle", "Tasks unavailable",
                 "Coop could not read them and is trying again.")).into_any_element();
         }
         return page_state(shell.loading_state("Reading tasks…")).into_any_element();
@@ -3140,7 +3140,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                         let detached = if shell.mode == Mode::Demo { Some(foreground) } else { w.project(&project).and_then(|p| p.background_loop) };
                         let name = project.clone();
                         if detached == Some(true) {
-                            d.child(div().flex_1()).child(small("queue-stop", "pause", theme::success()).tooltip(tip("Stop the queue after the task the loop is on.")).on_click(cx.listener(move |this, _, _, cx| this.stop_queue(&name, cx))))
+                            d.child(div().flex_1()).child(small("queue-stop", "pause", theme::working()).tooltip(tip("Stop the queue after the task the loop is on.")).on_click(cx.listener(move |this, _, _, cx| this.stop_queue(&name, cx))))
                         } else if foreground || detached.is_none() {
                             let why = if foreground { "The loop is running in a terminal. Stop it there." } else { "Waiting for the loop status." };
                             d.child(div().flex_1()).child(icon_button_if("queue-busy","pause","Stop the queue",false,why))
@@ -4422,7 +4422,7 @@ fn detail_extras(shell: &Shell, w: &World, p: &Project, t: &Task, cx: &mut Conte
                     .items_center()
                     .gap(px(8.))
                     .text_size(px(12.5))
-                    .child(charts::pulse(theme::success(), 0.2).size(px(14.)))
+                    .child(charts::pulse(theme::working(), 0.2).size(px(14.)))
                     .child(agent_icon(&r.agent, r.kind, 14., theme::text()))
                     .child({
                         let (who, about) = super::overview::run_who(r);
@@ -7040,13 +7040,13 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
         }
         State::Working if thread.switching() => out.child(doing(theme::cyan(), "Switching agent settings".into(), false)),
         State::Working => match items.last() {
-            Some(Item::Tool(title)) => out.child(doing(theme::success(), title.clone(), true)),
-            Some(Item::Agent(_)) => out.child(doing(theme::success(), "Writing".into(), false)),
+            Some(Item::Tool(title)) => out.child(doing(theme::working(), title.clone(), true)),
+            Some(Item::Agent(_)) => out.child(doing(theme::working(), "Writing".into(), false)),
             // coop holds the message until something is done on this Mac: the agent is not thinking.
             Some(Item::Coop(text)) if thread_command(w, &thread.spec, text).is_some() => {
                 out.child(doing(theme::amber(), "Waiting for you: see above".into(), false))
             }
-            _ => out.child(doing(theme::success(), "Thinking".into(), false)),
+            _ => out.child(doing(theme::working(), "Thinking".into(), false)),
         },
         // coop wrote the approval in this checkout when its state folder still existed. It cannot
         // check it now, and leaves removing it to a person: here that is one press.
@@ -7149,14 +7149,14 @@ fn activity(w: &World, p: &Project, t: &Task, log: &[String], talking: bool, cx:
         TaskState::InProgress => Some(match run {
             Some(r) => (
                 "bot",
-                theme::success(),
+                theme::working(),
                 format!(
                     "{} is working on it{}",
                     if r.agent.is_empty() { "An agent".to_string() } else { r.agent.clone() },
                     if r.step.is_empty() { String::new() } else { format!(" · {}", r.step) }
                 ),
             ),
-            None if talking => ("bot", theme::success(), "The conversation's agent is working on it".to_string()),
+            None if talking => ("bot", theme::working(), "The conversation's agent is working on it".to_string()),
             None => ("clock", theme::muted(), "In progress, with no agent on it now".to_string()),
         }),
         TaskState::Done => Some(("check-circle", theme::success(), "Done".to_string())),

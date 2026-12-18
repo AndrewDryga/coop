@@ -819,13 +819,13 @@ fn note_row(shell: &Shell, ix: usize, c: &Comment, cx: &mut Context<Shell>) -> A
     });
     let (word, tint) = match state {
         ThreadState::Waiting if filed.is_some() => match filed.as_ref().map(|f| f.2) {
-            Some(TaskState::InProgress) => ("An agent is working on its task".to_string(), theme::success()),
+            Some(TaskState::InProgress) => ("An agent is working on its task".to_string(), theme::working()),
             Some(TaskState::Blocked) => ("Its task is blocked".to_string(), theme::amber()),
             Some(TaskState::Done) => ("Its task is done".to_string(), theme::success()),
             _ => ("Filed as a task, waiting in the queue".to_string(), theme::muted()),
         },
         ThreadState::Draft => ("Not sent yet".to_string(), theme::amber()),
-        ThreadState::Waiting if working => ("The agent is working on it".to_string(), theme::success()),
+        ThreadState::Waiting if working => ("The agent is working on it".to_string(), theme::working()),
         ThreadState::Waiting => ("Sent, not answered yet".to_string(), theme::muted()),
         ThreadState::Fixed => (
             fixed_in.map(|sha| format!("Fixed in {}", sha.chars().take(7).collect::<String>())).unwrap_or_else(|| "Fixed".to_string()),
@@ -1779,7 +1779,7 @@ fn tabs(shell: &Shell, compact: bool, items: Vec<(Tab, String, Mark)>, cx: &mut 
             .child(label)
             .map(|d| match mark {
                 Mark::None => d,
-                Mark::Busy => d.child(charts::pulse(theme::cyan(), 0.0).size(px(12.))),
+                Mark::Busy => d.child(charts::pulse(theme::working(), 0.0).size(px(12.))),
                 Mark::Dot(color) => d.child(div().size(px(6.)).rounded(px(3.)).bg(color)),
             })
     }))
@@ -1872,7 +1872,7 @@ fn tasks_block(project: &Project, f: &Fork, cx: &mut Context<Shell>) -> Option<D
         };
         let mark = match word {
             "Reviewed" | "Done" => icon("check-circle", 16., color).into_any_element(),
-            "Blocked" => icon("alert", 16., color).into_any_element(),
+            "Blocked" => icon("ban", 16., color).into_any_element(),
             "In review" => icon("eye", 16., color).into_any_element(),
             "In progress" if f.running => charts::pulse(color, i as f32 * 0.4).size(px(16.)).into_any_element(),
             _ => icon("ring", 16., color).into_any_element(),
@@ -1929,7 +1929,7 @@ fn tasks_block(project: &Project, f: &Fork, cx: &mut Context<Shell>) -> Option<D
 fn step_mark(state: StepState, phase: f32) -> AnyElement {
     match state {
         StepState::NotRun => icon("ring", 16., theme::white(0.28)).into_any_element(),
-        StepState::Running => charts::pulse(theme::cyan(), phase).size(px(16.)).into_any_element(),
+        StepState::Running => charts::pulse(theme::working(), phase).size(px(16.)).into_any_element(),
         StepState::Passed => icon("check-circle", 16., theme::success()).into_any_element(),
         StepState::Failed => icon("x-circle", 16., theme::danger()).into_any_element(),
         StepState::Attention => icon("alert", 16., theme::warning()).into_any_element(),
@@ -5271,7 +5271,7 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
                 .gap(px(8.))
                 .text_size(px(12.5))
                 .text_color(theme::muted())
-                .child(charts::pulse(theme::cyan(), 0.0).size(px(9.)).flex_none())
+                .child(charts::pulse(theme::working(), 0.0).size(px(9.)).flex_none())
                 .child("Reading older commits…")
                 .into_any_element(),
         );

@@ -890,7 +890,7 @@ fn runs(shell: &mut Shell, w: &World, cx: &mut Context<Shell>) -> Div {
             .on_click(cx.listener(move |this, _, _, cx| this.open_record(&project, &id, cx)))
             .when(i > 0, |d| d.border_t_1().border_color(theme::rule()))
             .child(div().size(px(14.)).flex_none().flex().items_center().justify_center().child(if r.live {
-                charts::pulse(theme::success(), i as f32 * 0.21).size(px(14.)).into_any_element()
+                charts::pulse(theme::working(), i as f32 * 0.21).size(px(14.)).into_any_element()
             } else {
                 div().size(px(6.)).rounded(px(3.)).bg(theme::white(0.22)).into_any_element()
             }))
@@ -902,7 +902,7 @@ fn runs(shell: &mut Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                     .flex_none()
                     .text_size(px(12.))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(if r.live { theme::success() } else { theme::muted() })
+                    .text_color(if r.live { theme::working() } else { theme::muted() })
                     .child(if r.live {
                         "Live"
                     } else if r.ssh_only.is_some() {
@@ -2179,7 +2179,7 @@ pub fn record_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option
             .when_some(e.bytes, |d, b| d.child(num(fmt_bytes(b as f64)).text_size(px(12.)).text_color(theme::body())))
     });
     let head = side_panel_head(
-        Some(if live { ("Live", theme::success()) } else { ("Ended", theme::muted()) }),
+        Some(if live { ("Live", theme::working()) } else { ("Ended", theme::muted()) }),
         run.map(|r| num(format!("started {}", fmt_ago(r.started)))),
         div().flex().items_center().gap(px(theme::SPACE_8)).child(div().min_w_0().clipped(project.clone())).child(short_id(&id, 8).font_weight(FontWeight::NORMAL).text_color(theme::muted())),
         icon_button("record-close", "x", "Close network record").on_click(cx.listener(|this, _, _, cx| this.close_record(cx))),
@@ -2240,7 +2240,7 @@ pub fn record_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option
                     .overflow_y_scroll()
                     .px(px(20.))
                     .pb(px(20.))
-                    .when(failed, |d| d.child(empty_state("alert", "Could not read this network record", "Coop is trying again.")))
+                    .when(failed, |d| d.child(empty_state("x-circle", "Could not read this network record", "Coop is trying again.")))
                     .when(totals.incomplete, |d| {
                         d.child(notice(Tone::Warn, "This record is not complete", "coop kept only part of this run's details. The hosts and blocked attempts it did record are listed.").mb(px(12.)))
                     })

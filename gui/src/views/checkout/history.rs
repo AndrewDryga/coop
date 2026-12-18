@@ -105,7 +105,7 @@ pub(super) fn link(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Option
             .font_weight(FontWeight::MEDIUM)
             .when(!r.snapshot.files.is_empty(), |d| d.border_t_1().border_color(theme::rule()))
             .hover(|s| s.text_color(theme::text()).bg(theme::white(0.035)))
-            .child(icon("clock", 14., color))
+            .child(icon("undo", 14., color))
             .child(super::DISCARDED)
             .tooltip(tip(super::RECOVERY_HINT))
             .on_click(cx.listener(|shell, _, _, cx| {
@@ -144,7 +144,7 @@ pub(super) fn pane(shell: &Shell, r: &Review, history: &History, cx: &mut Contex
         return pane.child(if waiting {
             shell.loading_state("Reading discards…")
         } else {
-            empty_state("clock", "No recent discards", "")
+            empty_state("undo", "No recent discards", "")
         });
     }
     let list_state = &history.list;

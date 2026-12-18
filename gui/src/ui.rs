@@ -4092,7 +4092,7 @@ impl Shell {
                 .text_size(px(12.))
                 .text_color(theme::muted())
                 .when(!menu, |d| d.tooltip(tip("Tabs of the other projects. They keep running.")))
-                .when(at_work, |d| d.child(crate::charts::pulse(theme::success(), 0.2).size(px(10.)).flex_none()))
+                .when(at_work, |d| d.child(crate::charts::pulse(theme::working(), 0.2).size(px(10.)).flex_none()))
                 .child(format!("+{} in other projects", others.len()))
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_run_menu("strip-others", "", cx)))
                 .when(menu, |d| {
@@ -4243,16 +4243,16 @@ impl Shell {
                 .flex_none()
                 .items_center()
                 .gap(px(7.))
-                .child(crate::charts::pulse(theme::success(), 0.0).size(px(12.)))
-                .child(div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::success()).child("Following")),
+                .child(crate::charts::pulse(theme::working(), 0.0).size(px(12.)))
+                .child(div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::working()).child("Following")),
             None if console.follows => div().flex_none(),
             None => div()
                 .flex()
                 .flex_none()
                 .items_center()
                 .gap(px(7.))
-                .child(crate::charts::pulse(theme::success(), 0.0).size(px(12.)))
-                .child(div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::success()).child("Running")),
+                .child(crate::charts::pulse(theme::working(), 0.0).size(px(12.)))
+                .child(div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::working()).child("Running")),
             Some(0) => status(
                 match console.title.as_str() {
                     "coop up" => "Startup complete",
@@ -12948,7 +12948,7 @@ impl Shell {
                     (Vec::new(), asks as u32, true)
                 }
                 Page::Needs => (Vec::new(), waiting as u32, true),
-                Page::Tasks => (vec![(queue[0], theme::success()), (queue[1], theme::amber()), (queue[2], theme::white(0.22))], open, false),
+                Page::Tasks => (vec![(queue[0], theme::working()), (queue[1], theme::amber()), (queue[2], theme::white(0.22))], open, false),
                 Page::Review => {
                     // The forks a person can act on: ready to read, or failed.
                     let waits = w
@@ -13098,7 +13098,7 @@ impl Shell {
                     }))
                     .on_click(cx.listener(move |this, _, _, cx| this.set_scope(Some(name.clone()), None, cx)))
                     .child(div().size(px(16.)).flex_none().flex().items_center().justify_center().child(if running > 0 {
-                        charts::pulse(theme::success(), i as f32 * 0.23).size(px(14.)).into_any_element()
+                        charts::pulse(theme::working(), i as f32 * 0.23).size(px(14.)).into_any_element()
                     } else {
                         div().size(px(6.)).rounded(px(3.)).bg(theme::white(0.22)).into_any_element()
                     }))
@@ -13831,7 +13831,7 @@ impl Render for Shell {
                             .border_color(if toast.failed { alpha(theme::danger(), 0.45) } else { theme::white(0.14) })
                             .shadow(theme::shadow_float())
                             .child(div().flex_none().child(if toast.failed {
-                                icon("alert", 15., theme::danger())
+                                icon("x-circle", 15., theme::danger())
                             } else {
                                 icon("check", 15., theme::success())
                             }))
@@ -14839,8 +14839,8 @@ impl TabState {
 /// unread reply, a red alert for a failure, a faint dot otherwise.
 fn tab_mark(state: TabState, phase: f32) -> Div {
     let mark = match state {
-        TabState::Running => crate::charts::pulse(theme::success(), phase).size(px(10.)).into_any_element(),
-        TabState::Failed => icon("alert", 11., theme::danger()).into_any_element(),
+        TabState::Running => crate::charts::pulse(theme::working(), phase).size(px(10.)).into_any_element(),
+        TabState::Failed => icon("x-circle", 11., theme::danger()).into_any_element(),
         TabState::Unread => div().size(px(7.)).rounded_full().bg(theme::cyan()).into_any_element(),
         TabState::Idle => div().size(px(6.)).rounded_full().bg(theme::white(0.3)).into_any_element(),
     };

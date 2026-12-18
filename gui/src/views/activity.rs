@@ -935,7 +935,7 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
         } else {
             ("Nothing blocked", "No agent tried to reach a destination that is not allowed.")
         };
-        empty_state(if error { "alert" } else if filtered { "search" } else { "shield" }, headline, hint).into_any_element()
+        empty_state(if error { "x-circle" } else if filtered { "search" } else { "shield" }, headline, hint).into_any_element()
     } else {
         let items = rows.clone();
         let list = uniform_list(

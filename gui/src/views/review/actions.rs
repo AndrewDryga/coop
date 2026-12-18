@@ -417,9 +417,18 @@ fn look(outcome: Outcome) -> (&'static str, gpui::Hsla) {
         Outcome::Failed => ("x-circle", theme::danger()),
         Outcome::Attention => ("alert", theme::warning()),
         Outcome::Queued => ("clock", theme::amber()),
-        Outcome::Running => ("clock", theme::cyan()),
-        Outcome::Cancelled | Outcome::Skipped => ("ban", theme::muted()),
+        Outcome::Running => ("clock", theme::working()),
+        Outcome::Cancelled | Outcome::Skipped => ("minus", theme::muted()),
     }
+}
+
+/// An outcome's mark: running pulses, as running does everywhere; the others are icons.
+fn mark(outcome: Outcome, size: f32) -> gpui::AnyElement {
+    let (symbol, color) = look(outcome);
+    if outcome == Outcome::Running {
+        return crate::charts::pulse(color, 0.0).size(px(size)).into_any_element();
+    }
+    icon(symbol, size, color).into_any_element()
 }
 
 pub(in crate::views) fn badge(
@@ -430,7 +439,6 @@ pub(in crate::views) fn badge(
     cx: &Context<Shell>,
 ) -> Stateful<Div> {
     let outcome = target.workflows.outcome;
-    let (symbol, color) = look(outcome);
     action(id)
         .flex_none()
         .flex()
@@ -448,7 +456,7 @@ pub(in crate::views) fn badge(
             cx.stop_propagation();
             this.open_checks(target.clone(), e.position(), cx);
         }))
-        .child(icon(symbol, 14., color))
+        .child(mark(outcome, 14.))
         .when(!compact, |d| {
             let label = match outcome {
                 Outcome::Attention => "Actions need attention".to_owned(),
@@ -465,7 +473,6 @@ pub(crate) fn panel(shell: &Shell, cx: &mut Context<Shell>) -> Option<gpui::AnyE
     let panel = shell.actions.panel.as_ref()?;
     let summary = &panel.checks;
     let target = summary.pr.map_or_else(|| summary.sha.chars().take(8).collect::<String>(), |n| format!("PR #{n}"));
-    let (symbol, color) = look(summary.outcome);
     let ready = panel.loading.is_none();
     let ask = action_if("ask-about-checks", ready)
         .flex_none()
@@ -498,7 +505,7 @@ pub(crate) fn panel(shell: &Shell, cx: &mut Context<Shell>) -> Option<gpui::AnyE
                 .flex()
                 .items_center()
                 .gap(px(7.))
-                .child(icon(symbol, 15., color))
+                .child(mark(summary.outcome, 15.))
                 .child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child("GitHub Actions"))
                 .child(div().text_color(theme::muted()).child(target))
                 .child(div().flex_1())
@@ -560,7 +567,6 @@ fn job_placeholder(width: f32) -> Div {
 }
 
 fn job_row(check: &actions::Check, repo: &str, cx: &Context<Shell>) -> Stateful<Div> {
-    let (symbol, color) = look(check.outcome);
     let url = check.url(repo);
     action(gpui::SharedString::from(format!("github-job-{}-{}", check.run, check.job.unwrap_or_default())))
         .flex()
@@ -577,7 +583,7 @@ fn job_row(check: &actions::Check, repo: &str, cx: &Context<Shell>) -> Stateful<
             this.shut_run_menu(cx);
             cx.open_url(&url)
         }))
-        .child(icon(symbol, 15., color))
+        .child(mark(check.outcome, 15.))
         .child(
             div()
                 .flex_1()
