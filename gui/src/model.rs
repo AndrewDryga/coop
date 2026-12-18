@@ -1353,6 +1353,9 @@ pub struct NetworkCounts {
     pub allowed: String,
     pub attempts: String,
     pub hosts: String,
+    /// The two figures above as numbers, for the words after them: "1 site", "13 tries".
+    pub attempt_count: usize,
+    pub host_count: usize,
     pub has_blocks: bool,
     pub missing: bool,
 }
@@ -3280,6 +3283,8 @@ impl World {
             allowed: count(allowed),
             attempts: count(attempts as u64),
             hosts: count(hosts as u64),
+            attempt_count: attempts,
+            host_count: hosts,
             has_blocks: attempts > 0,
             missing,
         }

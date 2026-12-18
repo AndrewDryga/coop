@@ -247,9 +247,21 @@ impl Purpose {
     }
 }
 
-/// "1 file", "3 files".
+/// "1 file", "3 files"; "1 try", "13 tries"; "1 box", "2 boxes": the app's one way to count things.
 pub fn count(n: usize, one: &str) -> String {
-    if n == 1 { format!("1 {one}") } else { format!("{n} {one}s") }
+    format!("{n} {}", noun(n, one))
+}
+
+/// The noun for `n` things, for a figure written another way ("≥ 3", "1,307"): "site", "sites".
+pub fn noun(n: usize, one: &str) -> String {
+    if n == 1 {
+        return one.to_string();
+    }
+    match one.strip_suffix('y').filter(|stem| !stem.ends_with(['a', 'e', 'i', 'o', 'u'])) {
+        Some(stem) => format!("{stem}ies"),
+        None if one.ends_with(['s', 'x']) || one.ends_with("ch") || one.ends_with("sh") => format!("{one}es"),
+        None => format!("{one}s"),
+    }
 }
 
 impl Plan {
@@ -952,6 +964,20 @@ fn shell_quote(text: &str) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn counts_say_one_thing_and_many_things() {
+        assert_eq!(count(1, "site"), "1 site");
+        assert_eq!(count(2, "site"), "2 sites");
+        assert_eq!(count(0, "site"), "0 sites");
+        assert_eq!(count(1, "try"), "1 try");
+        assert_eq!(count(13, "try"), "13 tries");
+        assert_eq!(count(3, "day"), "3 days");
+        assert_eq!(count(2, "box"), "2 boxes");
+        assert_eq!(count(2, "editor session"), "2 editor sessions");
+        assert_eq!(noun(1, "site"), "site");
+        assert_eq!(noun(1_307, "try"), "tries");
+    }
 
     fn sample() -> Value {
         json!({

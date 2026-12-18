@@ -2,6 +2,7 @@ use gpui::{AnyElement, Context, Div, FontWeight, IntoElement, SharedString, Stat
 
 use crate::charts::{self, Line};
 use crate::controls::ClippedLabel;
+use crate::setup::{count, noun};
 use crate::model::*;
 use crate::theme::{self, MONO};
 use crate::ui::*;
@@ -257,7 +258,7 @@ pub fn run_row(ix: usize, r: &Run, trouble: Option<String>, (doing, action): (St
                                 (Some(t), None) => format!("{} tok", fmt_tokens(t)),
                                 (None, Some(c)) => format!("${c:.2}"),
                                 _ => match r.progress {
-                                    Some((d, n)) => format!("{d} of {n} subtasks"),
+                                    Some((d, n)) => format!("{d} of {}", count(n as usize, "subtask")),
                                     None => r.egress.clone(),
                                 },
                             })
@@ -333,7 +334,7 @@ pub fn throughput(shell: &Shell, w: &World, window: &Window, t: &Throughput, hei
                     .child(status("Blocked", theme::danger()))
                     .child(num(crate::model::clock(events[0].at)).text_size(px(theme::TEXT_SM)).text_color(theme::muted()))
                     .when(events.len() > 1, |d| {
-                        d.child(num(format!("{} tries", events.len())).text_size(px(theme::TEXT_SM)).text_color(theme::muted()))
+                        d.child(num(count(events.len(), "try")).text_size(px(theme::TEXT_SM)).text_color(theme::muted()))
                     }),
             )
             .children(hosts.iter().take(4).map(|(e, n)| {
@@ -594,16 +595,10 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
     let need_rows = super::needs::row_count(w, &needs);
 
     let mut parts = Vec::new();
-    for (kind, one, many) in [
-        (RunKind::Loop, "loop", "loops"),
-        (RunKind::Fork, "fork", "forks"),
-        (RunKind::Editor, "editor session", "editor sessions"),
-        (RunKind::Run, "box", "boxes"),
-        (RunKind::Task, "task", "tasks"),
-    ] {
+    for (kind, one) in [(RunKind::Loop, "loop"), (RunKind::Fork, "fork"), (RunKind::Editor, "editor session"), (RunKind::Run, "box"), (RunKind::Task, "task")] {
         let n = runs.iter().filter(|r| r.kind == kind).count();
         if n > 0 {
-            parts.push(format!("{n} {}", if n == 1 { one } else { many }));
+            parts.push(count(n, one));
         }
     }
     let running_caption = if parts.is_empty() { "Nothing is running".to_string() } else { parts.join(" · ") };
@@ -670,7 +665,7 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
             "commit",
             "Shipped today",
             today.to_string(),
-            format!("{total} in the last {} days", shipped.len()),
+            format!("{total} in the last {}", count(shipped.len(), "day")),
             charts::bars(shipped, theme::white(0.16), theme::success()).size_full(),
         ),
         cx,
@@ -771,7 +766,7 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
     // What may need the person first: approvals that hold work back, then the sites that were
     // refused. The traffic chart is the panel's small picture under them.
     let asks = super::network::pending_access(w, scope).count();
-    let blocked_sites = if counts.has_blocks { format!("{} sites · {} tries", counts.hosts, counts.attempts) } else { "None".into() };
+    let blocked_sites = if counts.has_blocks { format!("{} {} · {} {}", counts.hosts, noun(counts.host_count, "site"), counts.attempts, noun(counts.attempt_count, "try")) } else { "None".into() };
     let network = panel()
         .flex_1()
         .min_w_0()
