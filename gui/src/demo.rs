@@ -1185,7 +1185,7 @@ fn refresh_blocked(w: &mut World) {
         }
         let host = need.argv.last().map(String::as_str).unwrap_or_default();
         let n = attempts(&w.net, &need.project, host);
-        need.detail = if n == 1 { "1 attempt".into() } else { format!("{n} attempts") };
+        need.detail = blocked_detail(host, n as usize, false);
         n > 0
     });
 }

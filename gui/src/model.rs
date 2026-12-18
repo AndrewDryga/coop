@@ -1209,6 +1209,69 @@ impl Refusals {
     }
 }
 
+/// Sites an agent often needs, with what each is and what it is used for: kept in one place for the
+/// blocked item and its panel. A host matches its entry exactly.
+const KNOWN_SITES: &[(&str, &str, &str)] = &[
+    ("registry.npmjs.org", "the npm package registry", "install JavaScript packages"),
+    ("registry.yarnpkg.com", "the Yarn package registry, a copy of npm's", "install JavaScript packages"),
+    ("pypi.org", "the Python Package Index", "install Python packages"),
+    ("files.pythonhosted.org", "the Python Package Index's file host", "download Python packages"),
+    ("crates.io", "the Rust package registry", "install Rust packages"),
+    ("index.crates.io", "the Rust package registry's index", "install Rust packages"),
+    ("static.crates.io", "the Rust package registry's file host", "download Rust packages"),
+    ("proxy.golang.org", "the Go module proxy", "download Go modules"),
+    ("sum.golang.org", "the Go checksum database", "check downloaded Go modules"),
+    ("rubygems.org", "the Ruby package registry", "install Ruby gems"),
+    ("repo.maven.apache.org", "Maven Central, the Java package registry", "download Java libraries"),
+    ("repo1.maven.org", "Maven Central, the Java package registry", "download Java libraries"),
+    ("github.com", "GitHub", "fetch code and Git repositories"),
+    ("api.github.com", "the GitHub API", "read repositories, issues and releases"),
+    ("codeload.github.com", "GitHub's download host", "download source archives"),
+    ("raw.githubusercontent.com", "GitHub's file host", "download single files from repositories"),
+    ("objects.githubusercontent.com", "GitHub's release file host", "download release files"),
+    ("ghcr.io", "the GitHub container registry", "pull container images"),
+    ("registry-1.docker.io", "Docker Hub", "pull container images"),
+    ("auth.docker.io", "Docker Hub's sign-in host", "pull container images"),
+    ("docs.rs", "the Rust documentation site", "read library documentation"),
+    ("pkg.go.dev", "the Go documentation site", "read package documentation"),
+    ("docs.python.org", "the Python documentation site", "read Python documentation"),
+    ("developer.mozilla.org", "MDN, the web documentation site", "read web platform documentation"),
+    ("deb.debian.org", "the Debian package mirror", "install system packages"),
+    ("archive.ubuntu.com", "the Ubuntu package mirror", "install system packages"),
+    ("security.ubuntu.com", "the Ubuntu security package mirror", "install system packages"),
+    ("dl-cdn.alpinelinux.org", "the Alpine package mirror", "install system packages"),
+];
+
+/// What a host is and what it is used for, in one sentence, for a person deciding whether to allow it.
+pub fn site_words(host: &str) -> String {
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    match KNOWN_SITES.iter().find(|(name, ..)| *name == host) {
+        Some((_, what, use_)) => {
+            let mut words = format!("{what}, used to {use_}.");
+            words[..1].make_ascii_uppercase();
+            words
+        }
+        None => UNKNOWN_SITE.into(),
+    }
+}
+
+pub const UNKNOWN_SITE: &str = "Unknown site: allow it only if you expected it.";
+
+/// A blocked host's item under Needs you: who asked, when the app knows it, and what the site is.
+pub fn blocked_title(host: &str, fork: Option<&str>, task: Option<&str>) -> String {
+    match (fork, task) {
+        (Some(fork), Some(task)) => format!("A box of fork {fork}, working on “{task}”, asked for {host}"),
+        (Some(fork), None) => format!("A box of fork {fork} asked for {host}"),
+        (None, Some(task)) => format!("A box working on “{task}” asked for {host}"),
+        (None, None) => format!("A box asked for {host}"),
+    }
+}
+
+pub fn blocked_detail(host: &str, attempts: usize, recorded: bool) -> String {
+    let attempts = format!("{attempts} {}{}", if recorded { "recorded " } else { "" }, if attempts == 1 { "attempt" } else { "attempts" });
+    format!("{} · {attempts}", site_words(host).trim_end_matches('.'))
+}
+
 /// Counts from retained details, shared by Overview and Network.
 pub struct NetworkCounts {
     pub allowed: String,

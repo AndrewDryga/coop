@@ -411,9 +411,12 @@ Use **Time** to reverse the order. Hover an attempt for the full IDs and
 available run totals. Click **Network** above the chart to return to the map.
 
 From a host's attempts, choose **Create rule…**. If several checkouts or ports
-qualify, pick the one you want. **Add rule** saves the displayed TLS rule in
-that checkout's `.agent/project.yaml` and opens the access review. Only
-approval allows future runs to use it. A removed checkout's history stays
+qualify, pick the one you want. The panel says what the site is (from a short
+built-in list of package registries, GitHub, and documentation and API hosts;
+any other host is an unknown site), which task or session asked when the record
+names it, and the rule in words. **Allow** saves that TLS rule in the checkout's
+`.agent/project.yaml` and opens the access review; **Show file change** shows the
+rule as the file gets it, with **Copy rule**. Only approval allows future runs to use it. A removed checkout's history stays
 readable even when you can no longer add a rule there.
 
 A launch agent identifies the box. Any process in it could have made the request.

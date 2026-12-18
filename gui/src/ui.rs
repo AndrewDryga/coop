@@ -578,6 +578,8 @@ pub struct Shell {
     pub blocked_info: Option<(String, String, Arc<Blocked>)>,
     blocked_revision: u64,
     pub blocked_saving: bool,
+    /// The blocked host's file change is shown under its rule.
+    pub blocked_file: bool,
     /// The `coop approve` that runs behind that panel and waits for the person's answer.
     pub approve: Option<Arc<crate::approve::Session>>,
     /// The `coop up` review Start services opened beside the Boxes page: its questions, then the
@@ -1620,6 +1622,7 @@ impl Shell {
             blocked_info: None,
             blocked_revision: 0,
             blocked_saving: false,
+            blocked_file: false,
             models: if mode == Mode::Demo {
                 parse_models_json(r#"{"agents":[
                     {"agent":"claude","default_model":"sonnet","models":["sonnet","fable","opus","haiku"]},

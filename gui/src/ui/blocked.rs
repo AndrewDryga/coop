@@ -75,6 +75,7 @@ impl Shell {
         self.blocked_revision += 1;
         let revision = self.blocked_revision;
         self.blocked_saving = false;
+        self.blocked_file = false;
         self.page = Page::Network;
         self.set_scope(Some(project.to_string()), None, cx);
         let key = (project.to_string(), host.to_string());

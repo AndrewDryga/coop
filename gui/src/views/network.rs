@@ -1735,6 +1735,36 @@ pub fn services_panel(shell: &Shell, cx: &mut Context<Shell>) -> Option<Div> {
 
 /// Why a box was refused a host, beside the page, and the rule to add to allow it. Adding the
 /// rule is the person's edit; the waiting request then shows under Needs you for approval.
+/// A blocked host's rule in words: "Allow orbit-web to reach registry.yarnpkg.com (secure web,
+/// port 443)", read from the rule coop proposes.
+fn rule_words(who: &str, host: &str, yaml: &str) -> String {
+    let value = |key: &str| {
+        yaml.lines().find_map(|l| l.trim().trim_start_matches("- ").strip_prefix(key)).map(|v| v.trim().trim_matches(['[', ']']).trim().to_string())
+    };
+    let how = match value("protocol:").as_deref() {
+        Some("tls") => "secure web".to_string(),
+        Some(other) if !other.is_empty() => other.to_uppercase(),
+        _ => String::new(),
+    };
+    let ports = value("ports:").filter(|p| !p.is_empty()).map(|p| if p.contains(',') { format!("ports {p}") } else { format!("port {p}") });
+    let detail: Vec<String> = [Some(how).filter(|h| !h.is_empty()), ports].into_iter().flatten().collect();
+    if detail.is_empty() { format!("Allow {who} to reach {host}") } else { format!("Allow {who} to reach {host} ({})", detail.join(", ")) }
+}
+
+/// The task or session whose box asked for `host`, when the page's records say.
+fn requested_by(w: &World, project: &str, host: &str) -> Option<String> {
+    let source = w
+        .net
+        .sources
+        .iter()
+        .find(|s| !s.aside && s.project == project && s.refusals.events.iter().any(|e| e.host == host))?;
+    let run = w.runs.iter().find(|r| r.id == source.run)?;
+    match w.project(project).and_then(|p| p.find_task(&run.task)).filter(|_| !run.task.is_empty()) {
+        Some(task) => Some(format!("Task “{}”", task.title)),
+        None => Some(run.title.clone()).filter(|t| !t.is_empty()),
+    }
+}
+
 pub fn blocked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<Div> {
     let (project, host) = shell.blocked.clone()?;
     if shell.scope.project.as_ref() != Some(&project) {
@@ -1797,12 +1827,19 @@ pub fn blocked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
                 Some(fork) => format!("fork {fork} of {project}"),
                 None => project.clone(),
             };
+            let site = crate::model::site_words(&host);
+            body = body.child(div().mt(px(18.)).child(if site == crate::model::UNKNOWN_SITE {
+                notice(Tone::Warn, "Unknown site", "Allow it only if you expected it.")
+            } else {
+                said(site, theme::text())
+            }));
             body = body.child(
                 div()
-                    .mt(px(18.))
+                    .mt(px(14.))
                     .flex()
                     .flex_col()
                     .gap(px(5.))
+                    .when_some(requested_by(w, &project, &host), |d, by| d.child(fact("Asked by", by, false)))
                     .child(fact("Checkout", checkout, false))
                     .when_some(dir.clone(), |d, dir| d.child(fact("Folder", crate::onboard::tilde(std::path::Path::new(&dir)), true)))
                     .when(!b.run_id.is_empty(), |d| d.child(fact("Run", b.run_id.clone(), true)))
@@ -1822,12 +1859,14 @@ pub fn blocked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
             };
             if let Some(fix) = &b.fix {
                 let yaml = fix.yaml.clone();
+                let who = match &fork {
+                    Some(fork) => format!("fork {fork} of {project}"),
+                    None => project.clone(),
+                };
+                let open = shell.blocked_file;
                 body = body
-                    .child(head(if fix.likely {
-                        format!("Likely rule · {} in {}", fix.key, fix.file)
-                    } else {
-                        format!("Rule · {} in {}", fix.key, fix.file)
-                    }))
+                    .child(head("Rule".into()))
+                    .child(div().mt(px(6.)).child(said(rule_words(&who, &host, &fix.yaml), theme::text())))
                     .when(fix.likely, |d| {
                         d.child(
                             div()
@@ -1838,49 +1877,81 @@ pub fn blocked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
                                 .child("Check that the program uses TLS on the proposed port."),
                         )
                     })
-                    .child(
-                        panel()
-                            .mt(px(8.))
-                            .p(px(12.))
-                            .bg(theme::bg())
-                            .font_family(MONO)
-                            .text_size(px(12.5))
-                            .line_height(px(19.))
-                            .text_color(theme::text())
-                            .children(fix.yaml.lines().map(|l| div().child(l.to_string()))),
-                    )
-                    .when(!b.edit_error.is_empty(), |d| d.child(div().mt(px(10.)).child(said(b.edit_error.clone(), theme::warning()))))
+                    .when(!b.edit_error.is_empty(), |d| d.child(div().mt(px(10.)).child(notice(Tone::Warn, "The rule was not added", b.edit_error.clone()))))
                     .when_some(b.edit.as_ref(), |d, edit| {
                         let hint = if edit.digest.is_empty() {
-                            "An existing rule already covers this request."
+                            "An existing rule already covers this request. Nothing is allowed until you approve it."
                         } else {
-                            "Review access after adding the rule. Changes apply to new runs."
+                            "Allow adds the rule, then asks you to approve it. Changes apply to new runs."
                         };
                         d.child(div().mt(px(10.)).child(said(hint.into(), theme::muted())))
-                    });
-                let file = fix.file.clone();
-                foot = foot
-                    .child(div().flex_1())
+                    })
+                    // The file change, for a person who wants to see or copy it.
                     .child(
-                        ButtonSize::LARGE.button("blocked-copy", "Copy rule", false)
-                            .on_click(cx.listener(move |this, _, _, cx| this.copy(&yaml, cx))),
+                        action("blocked-file-change")
+                            .mt(px(16.))
+                            .h(px(24.))
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .text_size(px(12.5))
+                            .text_color(theme::muted())
+                            .hover(|s| s.text_color(theme::body()))
+                            .child(icon(if open { "chevron-down" } else { "right" }, 13., theme::muted()))
+                            .child(if open { "Hide file change" } else { "Show file change" })
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.blocked_file = !this.blocked_file;
+                                cx.notify();
+                            })),
                     )
-                    .map(|d| {
-                        if shell.blocked_saving {
-                            return d.child(ButtonSize::LARGE.busy("blocked-save", "Adding rule…"));
-                        }
-                        if let Some(edit) = &b.edit {
-                            let label = if edit.digest.is_empty() { "Review access" } else { "Add rule" };
-                            return d.child(
-                                ButtonSize::LARGE.button("blocked-save", label, true)
-                                    .on_click(cx.listener(|this, _, _, cx| this.add_blocked_rule(cx))),
-                            );
-                        }
+                    .when(open, |d| {
                         d.child(
-                            ButtonSize::LARGE.button("blocked-open", "Open project file", true)
-                                .on_click(cx.listener(move |this, _, _, cx| this.open_blocked_file(&file, cx))),
+                            div()
+                                .mt(px(6.))
+                                .text_size(px(12.5))
+                                .text_color(theme::muted())
+                                .child(format!("{} in {}", fix.key, fix.file)),
+                        )
+                        .child(
+                            panel()
+                                .mt(px(8.))
+                                .p(px(12.))
+                                .bg(theme::bg())
+                                .font_family(MONO)
+                                .text_size(px(12.5))
+                                .line_height(px(19.))
+                                .text_color(theme::text())
+                                .children(fix.yaml.lines().map(|l| div().child(l.to_string()))),
+                        )
+                        .child(
+                            div().mt(px(8.)).flex().child(
+                                ButtonSize::REGULAR.button("blocked-copy", "Copy rule", false)
+                                    .on_click(cx.listener(move |this, _, _, cx| this.copy(&yaml, cx))),
+                            ),
                         )
                     });
+                let file = fix.file.clone();
+                foot = foot.child(div().flex_1()).map(|d| {
+                    if shell.blocked_saving {
+                        return d.child(ButtonSize::LARGE.busy("blocked-save", "Allowing…"));
+                    }
+                    if let Some(edit) = &b.edit {
+                        let (label, why) = if edit.digest.is_empty() {
+                            ("Review access", "Opens the approval for the rule already in the project file.")
+                        } else {
+                            ("Allow", "Adds the rule to the project file and opens its approval. Nothing is allowed until you approve it.")
+                        };
+                        return d.child(
+                            ButtonSize::LARGE.button("blocked-save", label, true)
+                                .tooltip(tip(why))
+                                .on_click(cx.listener(|this, _, _, cx| this.add_blocked_rule(cx))),
+                        );
+                    }
+                    d.child(
+                        ButtonSize::LARGE.button("blocked-open", "Open project file", true)
+                            .on_click(cx.listener(move |this, _, _, cx| this.open_blocked_file(&file, cx))),
+                    )
+                });
             } else {
                 body = body.child(head("No rule to propose".into())).child(div().mt(px(6.)).child(said(
                     "The record does not show a connection type and port that a rule could name. Nothing was allowed.".into(),
@@ -2250,6 +2321,24 @@ mod tests {
         let group = if verdict == Verdict::Blocked { "Blocked" } else { "Project rules" };
         let dest = Dest { host: host.into(), port: 443, proto: "TLS".into(), verdict, group, reason: String::new() };
         Reached { dest, conns: 1, bytes: 0, rate: 0.0, seen: 0.0, from: Vec::new(), unused: pending, pending }
+    }
+
+    #[test]
+    fn a_blocked_site_and_its_rule_are_said_in_words() {
+        use crate::model::{UNKNOWN_SITE, blocked_detail, blocked_title, site_words};
+        assert_eq!(site_words("registry.npmjs.org"), "The npm package registry, used to install JavaScript packages.");
+        assert_eq!(site_words("PyPI.org."), "The Python Package Index, used to install Python packages.");
+        // A name under a known site is not that site.
+        assert_eq!(site_words("evil.registry.npmjs.org"), UNKNOWN_SITE);
+        assert_eq!(site_words("registry.npmjs.org.evil.net"), UNKNOWN_SITE);
+        assert_eq!(blocked_detail("files.example.net", 1, true), "Unknown site: allow it only if you expected it · 1 recorded attempt");
+        assert_eq!(blocked_title("pypi.org", None, Some("Add a date picker")), "A box working on “Add a date picker” asked for pypi.org");
+        assert_eq!(blocked_title("pypi.org", Some("calendar"), None), "A box of fork calendar asked for pypi.org");
+
+        let yaml = "  - to: {domain: \"registry.yarnpkg.com\"}\n    protocol: tls\n    ports: [443]\n";
+        assert_eq!(rule_words("orbit-web", "registry.yarnpkg.com", yaml), "Allow orbit-web to reach registry.yarnpkg.com (secure web, port 443)");
+        assert_eq!(rule_words("orbit-web", "db", "  - to: {service: db}\n    protocol: tcp\n    ports: [5432, 5433]\n"), "Allow orbit-web to reach db (TCP, ports 5432, 5433)");
+        assert_eq!(rule_words("orbit-web", "x.example", ""), "Allow orbit-web to reach x.example");
     }
 
     #[test]

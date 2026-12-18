@@ -2015,7 +2015,21 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         opened
             .is_some_and(|(page, open, fix)| page == Page::Network && open.is_some_and(|(_, host)| host == "registry.yarnpkg.com") && fix),
     );
-    let _ = window.update(cx, |shell, _, cx| shell.close_blocked(cx));
+    // Its one Allow button adds the rule and opens the approval: nothing is allowed without it.
+    let allowed = window
+        .update(cx, |shell, _, cx| {
+            shell.add_blocked_rule(cx);
+            (shell.blocked.is_none(), shell.approval.clone())
+        })
+        .ok();
+    check(
+        "Allow on a blocked host opens the project's approval, not an allowed host",
+        allowed.is_some_and(|(closed, approval)| closed && approval.as_deref() == Some("orbit-web")),
+    );
+    let _ = window.update(cx, |shell, _, cx| {
+        shell.close_blocked(cx);
+        shell.close_approval(cx);
+    });
 
     // Sign in on a Needs-you row and on a signed-out account's card opens the app's own
     // sign-in tab, never a terminal outside the app.

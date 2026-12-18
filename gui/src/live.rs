@@ -1031,20 +1031,14 @@ fn publish(parts: &mut Parts, w: &mut World, change: Change) {
         let project = owner.map_or_else(|| r.project.clone(), |(p, _)| p.project.name.clone());
         let fork = owner.and_then(|(_, b)| (!b.fork.is_empty()).then(|| b.fork.clone()));
         // Only the execution explicitly named on the network record identifies a task.
-        let task = owner.and_then(|(p, b)| p.project.find_task(&b.task)).map(|t| t.id.clone());
+        let task = owner.and_then(|(p, b)| p.project.find_task(&b.task));
+        let (task, title) = (task.map(|t| t.id.clone()), task.map(|t| t.title.clone()));
         for (host, count, at) in hosts {
             needs.push(Need {
                 kind: NeedKind::Blocked,
-                title: match &fork {
-                    Some(fork) => format!("A box of fork {fork} asked for {host}"),
-                    None => format!("A box asked for {host}"),
-                },
+                title: blocked_title(host, fork.as_deref(), title.as_deref()),
                 project: project.clone(),
-                detail: format!(
-                    "{count} {}{}",
-                    if r.totals.incomplete { "recorded " } else { "" },
-                    if count == 1 { "attempt" } else { "attempts" }
-                ),
+                detail: blocked_detail(host, count, r.totals.incomplete),
                 since: at,
                 action: "See how to allow",
                 argv: vec!["coop".into(), "net".into(), "blocked".into(), host.to_string()],
