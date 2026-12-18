@@ -23,7 +23,7 @@ fn output(dir: &str, args: &[String]) -> Result<String, String> {
 const NO_RECORD_HEADLINE: &str = "no filtered run has been recorded on this host yet";
 /// What the panel says then, in the app's words: coop's headline names a terminal command.
 pub const NOTHING_RECORDED: &str = "Nothing is recorded for this site yet";
-pub const NOTHING_RECORDED_DETAIL: &str = "A record appears here after an agent runs with filtered internet access.";
+pub const NOTHING_RECORDED_DETAIL: &str = "A record appears here after an agent runs with filtered network access.";
 
 /// Why a coop command failed: `NOTHING_RECORDED` when coop has no record at all, else coop's reason.
 fn failure_of(stdout: &[u8], stderr: &[u8]) -> String {

@@ -813,6 +813,29 @@ mod tests {
         assert!(wrong.is_empty(), "the app's sentences write co:op, never Coop; a command stays `coop up`:\n{}", wrong.join("\n")); // name: the test's message
     }
 
+    /// The setting is "Network access": its rules reach private addresses, subnets and project
+    /// services as well as public sites. Comments are not shown; a line that quotes coop's own
+    /// words says so.
+    #[test]
+    fn the_network_setting_is_never_called_internet_access() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = Vec::new();
+        sources(&root, &root, &mut files);
+        let wrong_name = ["internet", "access"].join(" ");
+        let wrong: Vec<String> = files
+            .iter()
+            .flat_map(|(name, source)| {
+                let wrong_name = wrong_name.clone();
+                source
+                    .lines()
+                    .enumerate()
+                    .filter(move |(_, l)| !l.trim_start().starts_with("//") && l.to_lowercase().contains(&wrong_name) && !l.contains("// coop's words:"))
+                    .map(move |(n, l)| format!("{name}:{}: {}", n + 1, l.trim()))
+            })
+            .collect();
+        assert!(wrong.is_empty(), "the setting is Network access:\n{}", wrong.join("\n"));
+    }
+
     #[test]
     fn capital_names_are_found_and_kept_ones_pass() {
         // name: the sample below writes the name on purpose

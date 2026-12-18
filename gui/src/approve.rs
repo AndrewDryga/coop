@@ -494,8 +494,9 @@ impl Session {
     }
 }
 
-/// The network mode's name, the same in the settings row before the answer and in the review after it.
-pub const MODE_TITLE: &str = "Internet access";
+/// The network mode's name, the same in the settings row before the answer and in the review after
+/// it. Its rules reach private addresses, subnets and project services as well as public sites.
+pub const MODE_TITLE: &str = "Network access";
 
 /// Where coop writes the rules it adds, relative to the project.
 pub const PROJECT_FILE: &str = ".agent/project.yaml";

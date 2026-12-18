@@ -802,7 +802,7 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
     // Two more, as a person with many projects sees them: one set to the open internet, one whose
     // API secret use changed.
     for (i, reason, requested) in [
-        (2, "Unrestricted internet access is not approved yet.", "open"),
+        (2, "Unrestricted internet access is not approved yet.", "open"), // coop's words: its admission reason
         (3, "API secret use changed since your last approval.", "filtered"),
     ] {
         if let Some(policy) = w.projects.get_mut(i).and_then(|p| p.policy.as_mut()) {
