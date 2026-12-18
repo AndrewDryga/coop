@@ -1618,6 +1618,17 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         "Start services asks about the volumes in the panel, not in a terminal",
         first.0 && first.1.as_deref() == Some(start::VOLUMES_QUESTION) && first.2 && boxes(cx).1 == 0 && !transcript(cx).0.contains("[y/N]"),
     );
+    // The panel sits beside the Boxes table, which ends left of it and scrolls sideways.
+    let _ = window.update(cx, |shell, _, cx| shell.go(Page::Boxes, cx));
+    send(cx, vec![]);
+    let beside = window
+        .update(cx, |shell, window, _| {
+            let table = shell.scroll("box-columns").handle.bounds();
+            let edge = f32::from(window.viewport_size().width) - crate::controls::PANEL_WIDTH;
+            !shell.net_modal.get() && table.size.width > px(0.) && f32::from(table.right()) <= edge + 0.5
+        })
+        .unwrap_or(false);
+    check("the Boxes table ends left of the services panel and nothing is covered", beside);
     let _ = window.update(cx, |shell, _, cx| shell.answer_services(true, cx));
     let second = asked(cx);
     let _ = window.update(cx, |shell, _, cx| shell.answer_services(false, cx));

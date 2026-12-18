@@ -944,7 +944,8 @@ does not name it back is not read, nor is one whose object or ref store links el
   Projects without a dev server can use **Start services** to run `coop up` for Compose or
   automatic dependencies. Start services first reads `coop up --json`: a panel beside the page
   shows the volumes, secret files and service images it would use and asks **Approve** or
-  **Decline**. The approved start runs as `coop up --digest <digest> --yes` in the bottom
+  **Decline**. The Boxes table stays left of the panel at any window size and scrolls sideways
+  when its columns do not fit; the summary tiles stand two by two. The approved start runs as `coop up --digest <digest> --yes` in the bottom
   terminal, which shows its output and asks nothing; a start with nothing to approve goes
   straight there. The bottom terminal updates build progress in place and keeps
   the final steps, startup output and prompts in scrollback. Collapse the

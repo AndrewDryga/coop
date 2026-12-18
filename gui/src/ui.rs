@@ -13675,9 +13675,10 @@ impl Render for Shell {
             .when(!bare, |d| d.child(self.rail(w, cx)))
             .child({
                 let task_panel = self.page == Page::Tasks && views::tasks::has_detail(self, w);
-                let net_panel = (self.page == Page::Network && views::network::has_side_panel(self, w))
-                    || (self.page == Page::Boxes && views::network::services_panel_open(self));
-                self.net_modal.set(net_panel && !views::network::panel_fits(window));
+                let network_panel = self.page == Page::Network && views::network::has_side_panel(self, w);
+                let net_panel = network_panel || (self.page == Page::Boxes && views::network::services_panel_open(self));
+                // Boxes keeps its table beside the services panel at any width; it scrolls sideways.
+                self.net_modal.set(network_panel && !views::network::panel_fits(window));
                 let side = if task_panel || net_panel { PANEL_WIDTH } else { 0. };
                 div()
                     .flex_1()

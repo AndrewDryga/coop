@@ -18,6 +18,8 @@ fn head(label: &str, w: f32, right: bool) -> Div {
 
 const TABLE_PAD: f32 = 28.;
 const MIN_TABLE: f32 = 850.;
+/// The narrowest page that still shows the four summary tiles in one row without cutting a figure.
+const TILES_IN_A_ROW: f32 = 600.;
 const ROW_PAD: f32 = 16.;
 const RATE: f32 = 72.;
 const PROCS: f32 = 40.;
@@ -661,7 +663,12 @@ fn log_panel(shell: &Shell, tail: &LogTail, cx: &mut Context<Shell>) -> Div {
 }
 
 pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<Shell>) -> impl IntoElement {
-    let table_width = (f32::from(window.viewport_size().width) - RAIL - 2. * TABLE_PAD).max(MIN_TABLE);
+    // Start services' review sits beside the page, as Network's panels do, so the table takes the
+    // width left of it and scrolls sideways when that is less than the table needs.
+    let beside = super::network::services_panel_open(shell);
+    let side = if beside { PANEL_WIDTH } else { 0. };
+    let room = f32::from(window.viewport_size().width) - RAIL - side - 2. * TABLE_PAD;
+    let table_width = room.max(MIN_TABLE);
     let cols = Columns::for_table(table_width);
     let boxes: Vec<&BoxStat> = w.service_boxes_in(&shell.scope).collect();
     // The ports menu's box is gone or has one port left: the menu has no chip to hang from.
@@ -688,11 +695,8 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
     let cpu_hist = tail(sum_tail(boxes.iter().map(|b| &b.cpu_hist), 60, f64::INFINITY));
     let net_hist = tail(sum_tail(own().flat_map(|b| [&b.rx_hist, &b.tx_hist]), 60, f64::INFINITY));
 
-    let tiles = div()
-        .flex()
-        .flex_none()
-        .gap(px(16.))
-        .child(stat_tile(
+    let [containers, cpu_tile, memory, traffic] = [
+        stat_tile(
             "boxes",
             "Containers",
             boxes.len().to_string(),
@@ -702,16 +706,16 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
                 boxes.iter().filter(|b| b.internal).count()
             ),
             div(),
-        ))
-        .child(stat_tile(
+        ),
+        stat_tile(
             "gauge",
             "CPU",
             total(format!("{cpu:.0}%")),
             "100% is one core".to_string(),
             charts::sparkline(cpu_hist, theme::success()).size_full(),
-        ))
-        .child(stat_tile("layers", "Memory", total(fmt_bytes(mem as f64)), "resident, all containers".to_string(), div()))
-        .child(stat_tile(
+        ),
+        stat_tile("layers", "Memory", total(fmt_bytes(mem as f64)), "resident, all containers".to_string(), div()),
+        stat_tile(
             "network",
             "Container traffic",
             total(fmt_rate((rx + tx) as f64)),
@@ -723,7 +727,16 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
                 format!("{} in · {} out", fmt_rate(rx as f64), fmt_rate(tx as f64))
             },
             charts::sparkline(net_hist, theme::cyan()).size_full(),
-        ));
+        ),
+    ];
+    // Beside the services panel at the smallest window a row of four cuts the figures off, so the
+    // tiles stand two by two.
+    let tile_row = || div().flex().flex_none().gap(px(16.));
+    let tiles = if room < TILES_IN_A_ROW {
+        div().flex().flex_col().flex_none().gap(px(16.)).child(tile_row().child(containers).child(cpu_tile)).child(tile_row().child(memory).child(traffic))
+    } else {
+        tile_row().child(containers).child(cpu_tile).child(memory).child(traffic)
+    };
 
     let header = div()
         .h(px(38.))
@@ -956,11 +969,19 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
         .flex_col()
         .gap(px(16.))
         .child(tiles)
-        .child(div().id("box-columns").flex_none().overflow_x_scroll().child(
-            panel().min_w(px(MIN_TABLE)).flex().flex_col().child(header).children(rows).when(boxes.is_empty() && groups.is_empty(), |d| {
-                d.child(empty_state("boxes", "No box is running", "A box starts when an agent or a loop runs."))
-            }),
-        ))
+        .child({
+            let columns = shell.scroll("box-columns");
+            div()
+                .id("box-columns")
+                .flex_none()
+                .track_scroll(&columns.handle)
+                .overflow_x_scroll()
+                .child(panel().min_w(px(MIN_TABLE)).flex().flex_col().child(header).children(rows).when(
+                    boxes.is_empty() && groups.is_empty(),
+                    |d| d.child(empty_state("boxes", "No box is running", "A box starts when an agent or a loop runs.")),
+                ))
+                .child(columns.sideways_bar())
+        })
         .children(super::overview::read_notices(w, &notes, cx))
         .scrolled(&shell.scroll("boxes"));
 
@@ -978,6 +999,7 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
         .min_h_0()
         .flex()
         .flex_col()
+        .mr(px(side))
         .when(!boxes.is_empty(), |d| {
             d.child(div().flex_none().px(px(TABLE_PAD)).pb(px(12.)).text_size(px(12.)).text_color(theme::muted()).clipped(format!(
                 "Workloads {} · Coop helpers {}",
