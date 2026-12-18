@@ -13614,7 +13614,20 @@ impl Render for Shell {
                     .h_full()
                     .flex()
                     .flex_col()
-                    .when(!full, |d| d.when(!onboarding, |d| d.child(self.header(side, w, cx))).child(page))
+                    .when(!full, |d| {
+                        d.when(!onboarding, |d| d.child(self.header(side, w, cx)))
+                            // Once, above every page, in place of each read that failed for it.
+                            .when(w.offline && !onboarding, |d| {
+                                d.child(
+                                    div()
+                                        .flex_none()
+                                        .px(px(theme::SPACE_28))
+                                        .pb(px(theme::SPACE_12))
+                                        .child(notice(Tone::Warn, "This Mac is offline", "Agents wait until the connection returns.")),
+                                )
+                            })
+                            .child(page)
+                    })
                     .child(
                         div()
                             .map(|d| if full { d.flex_1().min_h_0() } else { d.flex_none() })

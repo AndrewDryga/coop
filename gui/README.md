@@ -137,6 +137,11 @@ runs that failed, whose task is blocked, or whose task has not changed for two h
 the reason; with none it says **All running normally**. Its header shows when the queued work is
 expected to finish, the same time as **queue empties** on the Tasks timeline. The Network panel
 counts what waits for an approval and the sites that were blocked, above a small traffic chart.
+When this Mac loses its network, a notice on every page says **This Mac is offline** and that
+agents wait until the connection returns. The window learns it from the routing table every two
+seconds, without asking any outside service. While offline, running agents read **Waiting for the
+network** in place of a stall, and the usage, sign-in and connection-error notices stay quiet; when
+the connection returns, everything is read again.
 The Account limits panel lists the four accounts nearest to stopping work: an
 account that needs a sign-in first, then the fullest limits. Each line shows the one limit that
 account will reach first and when it resets. Point at a line to read all of that account's limits,
@@ -1143,6 +1148,7 @@ shows that runtime problem and `settings:changed` another runtime chosen than th
 runs, forks, needs or commits, and only the setup task; `fresh=open` also opens that task, as
 setup does. `stalled` makes one running agent's task show no change for three hours, so
 the Overview lists that run first with its reason.
+`offline` shows the window as it is while this Mac has no network.
 `COOP_GUI_DIFF=<file>` shows that file's diff, for example `git show` output, in place of every
 simulated one.
 `COOP_GUI_GROW` gives the simulation more than it has, for a picture of a crowded page: a comma

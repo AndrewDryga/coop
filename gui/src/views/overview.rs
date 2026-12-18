@@ -137,9 +137,15 @@ pub fn run_doing(w: &World, r: &Run) -> (String, String) {
     (format!("{} · {} of {}", subtasks[at].1, at + 1, subtasks.len()), r.last.clone())
 }
 
+/// What a running row says while this Mac is offline.
+pub const WAITING_FOR_NETWORK: &str = "Waiting for the network";
+
 /// Why a run may need the person: it failed, it stopped, or its task has not
 /// changed for a long time. None for a run that works as it should.
 pub fn run_trouble(w: &World, r: &Run) -> Option<String> {
+    if w.offline {
+        return Some(WAITING_FOR_NETWORK.into());
+    }
     if matches!(r.step.as_str(), "Failed" | "Merge conflict") {
         return Some(r.step.clone());
     }
@@ -205,7 +211,11 @@ pub fn run_row(ix: usize, r: &Run, trouble: Option<String>, (doing, action): (St
                                 .text_color(theme::text())
                                 .clipped(r.title.clone()),
                         )
-                        .when_some(trouble, |d, why| d.child(status(why, theme::warning())))
+                        // Offline is not the person's to fix: it waits in a quiet color.
+                        .when_some(trouble, |d, why| {
+                            let color = if why == WAITING_FOR_NETWORK { theme::muted() } else { theme::warning() };
+                            d.child(status(why, color))
+                        })
                         .when_some(r.started, |d, at| {
                             d.child(num(fmt_dur(elapsed(at))).flex_none().text_color(theme::text()).font_weight(FontWeight::MEDIUM))
                         }),
@@ -870,6 +880,10 @@ mod tests {
         assert_eq!(run_trouble(&w, &run_on("", "Failed")).as_deref(), Some("Failed"));
         // A run whose task is not known is not called stalled.
         assert_eq!(run_trouble(&w, &run_on("gone", "work")), None);
+        // Offline, every run waits for the network instead of reading as stalled.
+        w.offline = true;
+        assert_eq!(run_trouble(&w, &run_on("busy", "work")).as_deref(), Some(WAITING_FOR_NETWORK));
+        assert_eq!(run_trouble(&w, &run_on("idle", "work")).as_deref(), Some(WAITING_FOR_NETWORK));
     }
 
     #[test]

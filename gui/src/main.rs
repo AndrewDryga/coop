@@ -1550,6 +1550,8 @@ fn main() {
                                     r.warnings.push(("No project checks are configured".into(), "The project names no checks, so a merge runs none.".into()));
                                 }
                             }
+                            // "offline": this Mac has no network connection.
+                            ("offline", _) => shell.shared().update(|w| w.offline = true),
                             // "stalled": the task of the last running agent that names one has not changed for three hours.
                             ("stalled", _) => shell.shared().update(|w| {
                                 let runs = w.runs.clone();

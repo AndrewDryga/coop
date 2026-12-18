@@ -2698,6 +2698,9 @@ pub struct World {
     /// The container runtime does not answer. The window says so once, in place of each read
     /// that failed for it.
     pub runtime_down: bool,
+    /// This Mac has no network connection. The window says so once, above every page, in place
+    /// of each read that failed for it.
+    pub offline: bool,
     pub boxes_loaded: bool,
     /// Start of the last successful inventory, independent of the faster stats samples.
     pub inventory_at: Option<Instant>,

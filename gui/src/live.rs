@@ -393,6 +393,8 @@ struct Parts {
     failed_watches: HashSet<String>,
     boxes: Vec<BoxStat>,
     notes: Vec<(&'static str, String)>,
+    /// This Mac has no route to the network.
+    offline: bool,
     /// coop listed no project when the window opened.
     fresh: bool,
     /// The first answer to "which projects are there" has come.
@@ -419,10 +421,49 @@ impl Parts {
     }
 }
 
-/// A stopped runtime has its own notice with a way to start it.
-fn plain_notes(notes: &[(&'static str, String)]) -> (bool, Vec<String>) {
+/// A stopped runtime has its own notice with a way to start it. While this Mac is offline, the
+/// reads that need the network say nothing of their own: the offline notice says it once.
+fn plain_notes(notes: &[(&'static str, String)], offline: bool) -> (bool, Vec<String>) {
     let down = notes.iter().any(|(source, _)| *source == "docker");
-    (down, notes.iter().filter(|(source, _)| *source != "docker").map(|n| n.1.clone()).collect())
+    let quiet = |source: &str, text: &str| source == "docker" || offline && (matches!(source, "usage" | "credentials") || network_failure(text));
+    (down, notes.iter().filter(|(source, text)| !quiet(source, text)).map(|n| n.1.clone()).collect())
+}
+
+/// Whether a read failed because the network could not be reached.
+pub fn network_failure(text: &str) -> bool {
+    let text = text.to_ascii_lowercase();
+    ["could not resolve host", "network is unreachable", "no route to host", "unable to connect", "failed to connect", "connection timed out", "connection refused", "offline"]
+        .iter()
+        .any(|t| text.contains(t))
+}
+
+/// Whether `route -n get default` says this Mac has no way to the network: it fails, or it
+/// names no interface for the default route.
+pub fn route_says_offline(success: bool, stdout: &str) -> bool {
+    !success || !stdout.lines().any(|l| l.trim_start().starts_with("interface:"))
+}
+
+/// Watches whether this Mac can reach the network, every two seconds, from its routing table:
+/// no outside service is asked. When the connection returns, everything is read again.
+fn offline_loop(live: Arc<Live>) {
+    let mut was = false;
+    loop {
+        let out = Command::new("/sbin/route").args(["-n", "get", "default"]).stdin(Stdio::null()).stderr(Stdio::null()).output();
+        let offline = match out {
+            Ok(out) => route_says_offline(out.status.success(), &String::from_utf8_lossy(&out.stdout)),
+            // A Mac without the route tool cannot say: it is taken as online.
+            Err(_) => false,
+        };
+        if offline != was {
+            live.update_aux(|parts| parts.offline = offline);
+            if !offline {
+                live.shared.poke.store(true, Ordering::Relaxed);
+                live.shared.relist.store(true, Ordering::Relaxed);
+            }
+            was = offline;
+        }
+        std::thread::sleep(Duration::from_secs(2));
+    }
 }
 
 /// A single engine listing serves every project. Never repeat a raw command or
@@ -971,12 +1012,13 @@ fn publish(parts: &mut Parts, w: &mut World, change: Change) {
             .then((a.role == "standby").cmp(&(b.role == "standby")))
             .then(a.label.cmp(&b.label))
     });
-    (w.runtime_down, w.notes) = plain_notes(&parts.notes);
+    w.offline = parts.offline;
+    (w.runtime_down, w.notes) = plain_notes(&parts.notes, parts.offline);
     w.projects_interrupted = parts.notes.iter().any(|(source, _)| *source == "projects");
     w.fresh = parts.fresh && parts.fixed_paths.is_empty();
     w.listed = parts.listed;
     for p in &parts.projects {
-        for problem in &p.project.status_problems {
+        for problem in p.project.status_problems.iter().filter(|problem| !(w.offline && network_failure(problem))) {
             push_status_problem(&mut w.notes, &p.project.name, problem, w.runtime_down);
         }
         if p.history_stale {
@@ -3269,6 +3311,7 @@ fn accounts_loop(live: Arc<Live>) {
     let mut usage: Vec<Provider> = Vec::new();
     let mut creds = Vec::new();
     let mut usage_at: Option<Instant> = None;
+    let mut was_offline = false;
     let mut last_credentials = String::new();
     // The last answers, saved, so the window shows accounts and limits at once on the next start.
     let saved = |name: &str| PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".cache/coop-gui/status").join(name);
@@ -3325,6 +3368,12 @@ fn accounts_loop(live: Arc<Live>) {
                 parts.note("credentials", Some("Account sign-in status unavailable. Showing the last successful read.".into()))
             });
         }
+        // Back online: what failed while offline is read again now.
+        let offline = live.parts.lock().unwrap_or_else(|e| e.into_inner()).offline;
+        if was_offline && !offline {
+            usage_at = None;
+        }
+        was_offline = offline;
         if usage_at.is_none_or(|t| t.elapsed() > Duration::from_secs(300)) {
             usage_at = Some(Instant::now());
             if let Some(out) = live.coop(&["usage", "--json"], None).filter(|o| valid_list(o, "accounts")) {
@@ -4110,7 +4159,7 @@ pub fn spawn(shared: Arc<Shared>, fixed: Vec<String>) {
     } else {
         live.update_aux(|parts| parts.listed = true);
     }
-    for work in [accounts_loop as fn(Arc<Live>), network_loop, projects_loop, container_loop, sample_loop] {
+    for work in [accounts_loop as fn(Arc<Live>), network_loop, projects_loop, container_loop, sample_loop, offline_loop] {
         let live = live.clone();
         std::thread::spawn(move || work(live));
     }
@@ -7637,6 +7686,26 @@ mod tests {
         parts.note("docker", Some("Runtime unavailable.".into()));
         publish(&mut parts, &mut w, Change::Auxiliary);
         assert!(w.runtime_down);
+        assert_eq!(w.notes, ["Usage unavailable."]);
+    }
+
+    #[test]
+    fn an_offline_mac_is_said_once_and_its_quieted_notes_return_with_the_network() {
+        assert!(!route_says_offline(true, "   route to: default\n  interface: en0\n"));
+        assert!(route_says_offline(false, ""));
+        assert!(route_says_offline(true, "   route to: default\n"));
+        assert!(network_failure("curl: (6) Could not resolve host: api.example.com"));
+        assert!(!network_failure("Usage unavailable."));
+        let mut parts = Parts::default();
+        let mut w = World::default();
+        parts.note("usage", Some("Usage unavailable.".into()));
+        parts.offline = true;
+        publish(&mut parts, &mut w, Change::Auxiliary);
+        assert!(w.offline);
+        assert!(w.notes.is_empty(), "{:?}", w.notes);
+        parts.offline = false;
+        publish(&mut parts, &mut w, Change::Auxiliary);
+        assert!(!w.offline);
         assert_eq!(w.notes, ["Usage unavailable."]);
     }
 
