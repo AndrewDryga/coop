@@ -276,7 +276,7 @@ pub(super) fn hunk(
                 }))
             })
     };
-    let select = tool("select-hunk", enabled)
+    let select = tool(if staged { "unstage-hunk" } else { "select-hunk" }, enabled)
         .w(px(68.))
         .gap(px(4.))
         .when(staged, |d| d.text_color(theme::cyan()).child(icon("check", 12., theme::cyan())))

@@ -171,8 +171,11 @@ fn standing_color(standing: &str) -> Hsla {
 }
 
 pub(super) fn file_heading(id: impl Into<gpui::ElementId>, folded: bool) -> Stateful<Div> {
-    action(id)
-        .h(px(FILE_ROW))
+    file_heading_frame(action(id), folded).hover(|s| s.bg(theme::raised()))
+}
+
+fn file_heading_frame(base: Stateful<Div>, folded: bool) -> Stateful<Div> {
+    base.h(px(FILE_ROW))
         .w_full()
         .pl(px(8.))
         .pr(px(12.))
@@ -184,7 +187,6 @@ pub(super) fn file_heading(id: impl Into<gpui::ElementId>, folded: bool) -> Stat
         .border_t_1()
         .when(!folded, |d| d.border_b_1())
         .border_color(theme::rule())
-        .hover(|s| s.bg(theme::raised()))
 }
 
 pub(super) fn review_button(open: bool, count: usize) -> Stateful<Div> {
@@ -1356,10 +1358,14 @@ fn review_bar(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
         .when_some(shell.round.as_ref().map(|r| r.1), |d, newer| {
             let on = shell.round_on;
             d.child(
-                segmented()
-                    .h(px(26.))
-                    .child(segment("round-new", format!("Since your review · {newer} {}", if newer == 1 { "commit" } else { "commits" }), on, true).tooltip(tip("Only what the fork changed after you sent your last review.")).on_click(cx.listener(|this, _, _, cx| this.show_round(true, cx))))
-                    .child(segment("round-all", "All changes", !on, false).tooltip(tip("Everything the fork changed.")).on_click(cx.listener(|this, _, _, cx| this.show_round(false, cx)))),
+                segmented([
+                    segment("round-new", format!("Since your review · {newer} {}", if newer == 1 { "commit" } else { "commits" }), on)
+                        .tooltip(tip("Only what the fork changed after you sent your last review."))
+                        .on_click(cx.listener(|this, _, _, cx| this.show_round(true, cx))),
+                    segment("round-all", "All changes", !on)
+                        .tooltip(tip("Everything the fork changed."))
+                        .on_click(cx.listener(|this, _, _, cx| this.show_round(false, cx))),
+                ]).h(px(26.)),
             )
         })
         .when(!files.is_empty(), |d| {
@@ -2069,7 +2075,7 @@ fn checks_tab(
     let row = |key: String, state: StepState, name: String, chip: Option<String>, says: String, right: String, has_output: bool| {
         let on = has_output && picked == key;
         let first = key == "rebase";
-        action(SharedString::from(key.clone()))
+        action_if(SharedString::from(key.clone()), has_output)
             .flex_none()
             .min_h(px(52.))
             .px(px(14.))
@@ -2080,7 +2086,7 @@ fn checks_tab(
             .when(!first, |d| d.border_t_1().border_color(theme::rule()))
             .when(on, |d| d.bg(theme::white(0.045)))
             .when(has_output, |d| {
-                d.hover(|s| s.bg(theme::white(0.035))).on_click(cx.listener(move |this, _, _, cx| {
+                d.when(!on, |d| d.hover(|s| s.bg(theme::white(0.035)))).on_click(cx.listener(move |this, _, _, cx| {
                     this.step = Some(key.clone());
                     cx.notify();
                 }))
@@ -2140,11 +2146,10 @@ fn checks_tab(
             Some(_) => None,
         }
     };
-    // The button sits on the row of the project's checks, which is what it runs.
-    let mut run_checks = Some(match held {
+    let run_checks = match held {
         Some(why) => idle_button("fork-checks", "Run checks", why),
         None => checks_button("fork-checks", cx),
-    });
+    };
     let mut steps = panel().mx(px(20.)).flex_none().flex().flex_col().overflow_hidden().child(row(
         "rebase".into(),
         rebase,
@@ -2167,32 +2172,26 @@ fn checks_tab(
         }
     }
     if unset {
-        steps = steps.child(
-            row(
-                "gate".into(),
-                StepState::Attention,
-                "Project checks".into(),
-                None,
-                "None are configured, so a merge runs nothing. Set gate: in .agent/project.yaml.".into(),
-                String::new(),
-                false,
-            )
-            .children(run_checks.take().map(|b| div().flex_none().ml(px(12.)).child(b))),
-        );
+        steps = steps.child(row(
+            "gate".into(),
+            StepState::Attention,
+            "Project checks".into(),
+            None,
+            "None are configured, so a merge runs nothing. Set gate: in .agent/project.yaml.".into(),
+            String::new(),
+            false,
+        ));
     }
     for (i, c) in checks.iter().enumerate() {
-        steps = steps.child(
-            row(
-                format!("check:{i}"),
-                c.state,
-                c.title(),
-                Some(c.command.clone()).filter(|c| !c.is_empty()),
-                check_says(c),
-                String::new(),
-                printed(c),
-            )
-            .children(run_checks.take().filter(|_| i == 0).map(|b| div().flex_none().ml(px(12.)).child(b))),
-        );
+        steps = steps.child(row(
+            format!("check:{i}"),
+            c.state,
+            c.title(),
+            Some(c.command.clone()).filter(|c| !c.is_empty()),
+            check_says(c),
+            String::new(),
+            printed(c),
+        ));
     }
     let steps =
         steps.child(row("flags".into(), flag_state, "Changes that need your review".into(), None, flag_says, String::new(), false)).child(
@@ -2295,11 +2294,31 @@ fn checks_tab(
         .min_h_0()
         .flex()
         .flex_col()
-        .child(div().flex_none().px(px(20.)).pb(px(10.)).text_size(px(12.5)).child(lead))
-        .child(steps)
-        .when_some(review.filter(|r| r.reviewed.len() > 1), |d, r| {
-            d.child(div().id("fork-review-checks").max_h(px(90.)).overflow_y_scroll().mx(px(20.)).mt(px(10.)).text_size(px(12.5)).text_color(theme::muted()).child(r.reviewed[1..].join("\n")))
-        })
+        .child(
+            div()
+                .id("fork-check-steps")
+                .min_h_0()
+                .max_h(relative(0.67))
+                .overflow_y_scroll()
+                .child(
+                    div()
+                        .px(px(20.))
+                        .pb(px(10.))
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .text_size(px(12.5))
+                        .child(lead.flex_1().min_w_0())
+                        .child(run_checks),
+                )
+                .child(steps)
+                .when_some(review.filter(|r| r.reviewed.len() > 1), |d, r| {
+                    d.child(div().mx(px(20.)).mt(px(10.)).text_size(px(12.5)).text_color(theme::muted()).child(r.reviewed[1..].join(
+                        "
+",
+                    )))
+                }),
+        )
         .child(output)
 }
 
@@ -2968,7 +2987,8 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                 .flex_1()
                 .min_w_0()
                 .flex()
-                .items_center()
+                .when(destination.is_some(), |d| d.items_center())
+                .when(destination.is_none(), |d| d.items_end())
                 .gap(px(10.))
                 .child(
                     header_text(div().id("review-fork-name"), DISPLAY, 18., FontWeight::SEMIBOLD, cx)
@@ -2978,8 +2998,8 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                         .clipped(f.name.clone())
                         .when(!f.branch.is_empty(), |d| d.tooltip(tip(format!("Branch {}", f.branch)))),
                 )
-                .when(f.isolated && destination.is_none(), |d| d.child(tag("isolated")))
-                .child(icon("arrow", 15., theme::muted()))
+                .when(f.isolated && destination.is_none(), |d| d.child(tag("isolated").self_center()))
+                .child(icon("arrow", 15., theme::muted()).self_center())
                 .child(match destination {
                     Some(pr) => pull_request::destination(shell, pr, compact, cx),
                     None => branch_label(&into, cx).text_color(theme::body()),
@@ -2992,7 +3012,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                 .flex()
                 .flex_wrap()
                 .items_center()
-                .gap_x(px(if compact { 14. } else { 10. }))
+                .gap_x(px(if compact { 8. } else { 10. }))
                 .gap_y(px(4.))
                 .text_size(px(12.5))
                 .text_color(theme::muted())
@@ -3335,17 +3355,11 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
     };
     let switch = (shell.tab == Tab::Files && show_local).then(|| {
         let label = count.and_then(Result::ok).map_or_else(|| "Uncommitted".into(), |n| format!("Uncommitted  {n}"));
-        div().mx(px(20.)).mb(px(12.)).flex_none().flex().child(
-            segmented()
-                .child(
-                    segment("fork-committed", format!("Committed  {files}"), edits.is_none(), true)
-                        .on_click(cx.listener(|this, _, _, cx| this.show_fork_edits(false, cx))),
-                )
-                .child(
-                    segment("fork-uncommitted", label, edits.is_some(), false)
-                        .on_click(cx.listener(|this, _, _, cx| this.show_fork_edits(true, cx))),
-                ),
-        )
+        div().mx(px(20.)).mb(px(12.)).flex_none().flex().child(segmented([
+            segment("fork-committed", format!("Committed  {files}"), edits.is_none())
+                .on_click(cx.listener(|this, _, _, cx| this.show_fork_edits(false, cx))),
+            segment("fork-uncommitted", label, edits.is_some()).on_click(cx.listener(|this, _, _, cx| this.show_fork_edits(true, cx))),
+        ]))
     });
     div().flex_1().min_w_0().h_full().flex().flex_col().child(header).child(bar).children(breakdown).children(switch).child(body)
 }
@@ -3504,7 +3518,11 @@ fn fork_commits(shell: &Shell, project: &Project, fork: &Fork, r: &ForkReview, c
         positions.clone(),
         c.state.clone(),
         c.headers.clone(),
-        move |_, i, _| file_heading(("commit-file", i), false).child(mono(spans[i].path.clone())).into_any_element(),
+        move |_, i, _| {
+            file_heading_frame(div().id(("commit-file", i)), false)
+                .child(div().min_w_0().font_family(MONO).clipped_path(spans[i].path.clone()))
+                .into_any_element()
+        },
         cx,
     );
     let wrap = shell.wrap_diff;
@@ -3969,11 +3987,12 @@ fn commit_detail(shell: &Shell, w: &World, project: &str, sha: &str, cx: &mut Co
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(10.))
+                        .gap_x(px(5.))
+                        .gap_y(px(4.))
                         .text_size(px(12.5))
                         .text_color(theme::muted())
                         .flex_wrap()
-                        .when(shell.scope.project.as_deref() != Some(project), |d| {
+                        .when(shell.scope.project.as_deref() != Some(project) && shell.commit_from.as_deref() != Some(project), |d| {
                             d.child(div().min_w_0().text_color(theme::body()).clipped(repo_name(w, project))).child(dot_sep())
                         })
                         .when_some(who, |d, who| d.child(div().min_w_0().clipped(who)).child(dot_sep()))
@@ -3991,9 +4010,16 @@ fn commit_detail(shell: &Shell, w: &World, project: &str, sha: &str, cx: &mut Co
                             d.child(dot_sep()).child(actions::badge("commit-actions", summary, false, cx))
                         })
                         .when_some(totals, |d, (files, added, removed)| {
-                            d.child(dot_sep())
-                                .child(num(format!("{files} {}", if files == 1 { "file" } else { "files" })))
-                                .child(counts(added, removed))
+                            d.child(
+                                div()
+                                    .flex()
+                                    .flex_none()
+                                    .items_center()
+                                    .gap(px(5.))
+                                    .child(dot_sep())
+                                    .child(num(format!("{files} {}", if files == 1 { "file" } else { "files" })))
+                                    .child(counts(added, removed)),
+                            )
                         })
                         .when(!task.is_empty() && w.project(project).is_some_and(|p| p.find_task(&task).is_some()), |d| {
                             let (project, id) = (project.to_string(), task.clone());

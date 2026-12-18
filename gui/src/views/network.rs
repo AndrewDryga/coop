@@ -768,7 +768,7 @@ fn runs(shell: &mut Shell, w: &World, cx: &mut Context<Shell>) -> Div {
             .items_center()
             .gap(px(10.))
             .when(on, |d| d.bg(theme::white(0.06)))
-            .hover(|s| s.bg(theme::white(0.04)))
+            .when(!on, |d| d.hover(|s| s.bg(theme::white(0.04))))
             .on_click(cx.listener(move |this, _, _, cx| this.open_record(&project, &id, cx)))
             .when(i > 0, |d| d.border_t_1().border_color(theme::rule()))
             .child(div().size(px(14.)).flex_none().flex().items_center().justify_center().child(if r.live {
@@ -1032,18 +1032,17 @@ fn approval_open(shell: &Shell, w: &World) -> bool {
 fn network_settings(settings: &crate::approve::Settings, cx: &mut Context<Shell>) -> Div {
     let services = settings.services;
     let offline = settings.mode == "offline";
-    let mut modes = segmented();
-    for (id, label) in [("filtered", "Filtered"), ("open", "Open"), ("offline", "Offline")] {
+    let modes = segmented([("filtered", "Filtered"), ("open", "Open"), ("offline", "Offline")].map(|(id, label)| {
         let selected = settings.mode == id;
-        modes = modes.child(segment(id, label, selected, id == "filtered").when(!selected, |d| {
+        segment(id, label, selected).when(!selected, |d| {
             d.on_click(cx.listener(move |this, _, _, cx| {
                 if let Some(session) = &this.approve {
                     session.preview_settings(id.to_string(), services);
                 }
                 cx.notify();
             }))
-        }));
-    }
+        })
+    }));
     let mode = settings.mode.clone();
     let (symbol, hint) = match mode.as_str() {
         "open" => ("alert", "Allows all destinations, including private networks."),

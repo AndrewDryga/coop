@@ -188,7 +188,7 @@ fn model_picker(purpose: Purpose, shell: &Shell, w: &World, chosen: &Choice, cx:
                     icon("bot", 15., theme::muted())
                 })
                 .child(icon("chevron-down", 12., theme::muted()))
-                .tooltip(tip(hint))
+                .when(!open, |d| d.tooltip(tip(hint)))
                 .on_click(cx.listener(move |this, _, window, cx| this.toggle_filter_menu(menu, window, cx))),
         )
         .when(open, |d| {

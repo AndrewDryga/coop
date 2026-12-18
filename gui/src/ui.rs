@@ -3527,11 +3527,8 @@ impl Shell {
             let thread = self.project_threads.get(project);
             let open = self.agent_open.as_ref() == Some(project);
             // Every tab reads the same way: a dot for its state, an icon for its kind, its name.
-            let mark = match thread {
-                Some(t) if t.busy() => crate::charts::pulse(theme::success(), 0.0).size(px(10.)).flex_none().into_any_element(),
-                Some(t) if t.unread() => div().size(px(6.)).flex_none().rounded(px(3.)).bg(theme::cyan()).into_any_element(),
-                _ => div().size(px(6.)).flex_none().rounded(px(3.)).bg(theme::white(0.3)).into_any_element(),
-            };
+            let color = if thread.is_some_and(|t| t.unread()) { theme::cyan() } else { theme::white(0.3) };
+            let mark = tab_mark(thread.is_some_and(|t| t.busy()), color, 0.);
             // The project is named only while every project shows. While the agent works, what it is at follows.
             let name_of = if scoped.is_some() { "Super agent".to_string() } else { format!("Super agent · {project}") };
             let (says, lit) = match thread {
@@ -3599,9 +3596,9 @@ impl Shell {
                             // Another project's agent that is answering, or has replied, shows here.
                             .children(self.project_threads.iter().filter(|(p, _)| *p != project).find_map(|(_, t)| {
                                 if t.busy() {
-                                    Some(crate::charts::pulse(theme::success(), 0.3).size(px(10.)).flex_none().into_any_element())
+                                    Some(tab_mark(true, theme::success(), 0.3))
                                 } else if t.unread() {
-                                    Some(div().size(px(6.)).flex_none().rounded(px(3.)).bg(theme::cyan()).into_any_element())
+                                    Some(tab_mark(false, theme::cyan(), 0.3))
                                 } else {
                                     None
                                 }
@@ -3616,17 +3613,8 @@ impl Shell {
                 .when(thread.is_some_and(|t| !t.busy() && !t.is_empty()), |d| {
                     let gone = project.clone();
                     d.child(
-                        div()
-                            .id("agent-tab-close")
-                            .size(px(18.))
-                            .flex()
-                            .flex_none()
-                            .items_center()
-                            .justify_center()
-                            .rounded(px(5.))
-                            .hover(|s| s.bg(theme::white(0.12)))
+                        tab_close("agent-tab-close")
                             .tooltip(tip("Closes this conversation and stops its agent. What was said is kept."))
-                            .child(icon("x", 11., theme::muted()))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();
                                 if let Some(t) = this.project_threads.remove(&gone) {
@@ -3715,16 +3703,6 @@ impl Shell {
                 others.push((label, project, tab));
                 continue;
             }
-            let dot = if thread.busy() {
-                crate::charts::pulse(theme::success(), i as f32 * 0.29).size(px(10.)).flex_none().into_any_element()
-            } else {
-                div()
-                    .size(px(6.))
-                    .flex_none()
-                    .rounded(px(3.))
-                    .bg(if thread.unread() { theme::cyan() } else { theme::white(0.3) })
-                    .into_any_element()
-            };
             let unread = thread.unread();
             let color = if unread { theme::cyan() } else { theme::white(0.3) };
             kept.push((label.clone(), Some(project.clone()), tab.clone(), open, thread.busy(), color));
@@ -3754,10 +3732,10 @@ impl Shell {
                         (_, _, true) => "This task's agent replied. Opens the task at its conversation.",
                         _ => "This task's agent waits for your next message. Opens the task at its conversation.",
                     }))
-                    .child(dot)
+                    .child(tab_mark(thread.busy(), color, i as f32 * 0.29))
                     .child(icon(if matches!(tab, StripTab::Fork(_)) { "branch" } else { "tasks" }, 12., theme::muted()))
                     .child(div().min_w_0().text_size(px(12.)).font_weight(FontWeight::MEDIUM).text_color(if open { theme::text() } else { theme::muted() }).clipped(label))
-                    .child(remover(("talk-tab-close", i)).size(px(18.)).flex().flex_none().items_center().justify_center().rounded(px(5.)).hover(|s| s.bg(theme::white(0.12))).tooltip(tip("Stops this agent and takes the tab away. The conversation stays, and your next message starts the agent again.")).child(icon("x", 11., theme::muted())).on_click(cx.listener(move |_, _, _, cx| {
+                    .child(tab_close(("talk-tab-close", i)).tooltip(tip("Stops this agent and takes the tab away. The conversation stays, and your next message starts the agent again.")).on_click(cx.listener(move |_, _, _, cx| {
                         cx.stop_propagation();
                         rest.put_away();
                         cx.notify();
@@ -3778,11 +3756,6 @@ impl Shell {
             }
             let open = self.agent_open.is_none() && self.console.as_ref().is_some_and(|c| Arc::ptr_eq(c, console));
             let exit = console.text.lock().unwrap_or_else(|e| e.into_inner()).exit;
-            let dot = match exit {
-                None => crate::charts::pulse(theme::success(), i as f32 * 0.37).size(px(10.)).flex_none().into_any_element(),
-                Some(0) => div().size(px(6.)).flex_none().rounded(px(3.)).bg(theme::white(0.3)).into_any_element(),
-                Some(_) => div().size(px(6.)).flex_none().rounded(px(3.)).bg(theme::danger()).into_any_element(),
-            };
             // With a project selected its name on every tab says nothing.
             let label = match (&scoped, &project) {
                 _ if console.label.starts_with("Log · ") => console
@@ -3812,7 +3785,7 @@ impl Shell {
                     .border_color(theme::rule())
                     .when(open, |d| d.bg(theme::white(0.06)))
                     .hover(|s| s.bg(theme::white(0.06)))
-                    .child(dot)
+                    .child(tab_mark(exit.is_none(), color, i as f32 * 0.37))
                     .child(icon("terminal", 12., theme::muted()))
                     .child(
                         div()
@@ -3826,20 +3799,12 @@ impl Shell {
                     .when(exit.is_some() || console.follows, |d| {
                         let gone = console.clone();
                         d.child(
-                            remover(("console-tab-close", i))
-                                .size(px(18.))
-                                .flex()
-                                .flex_none()
-                                .items_center()
-                                .justify_center()
-                                .rounded(px(5.))
-                                .hover(|s| s.bg(theme::white(0.12)))
+                            tab_close(("console-tab-close", i))
                                 .tooltip(tip(if exit.is_none() {
                                     "Closes the tab. What it follows keeps running."
                                 } else {
                                     "Closes the tab."
                                 }))
-                                .child(icon("x", 11., theme::muted()))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     cx.stop_propagation();
                                     this.remove_console(&gone);
@@ -4589,16 +4554,8 @@ impl Shell {
     pub fn main_log_button(&self, place: &str, b: &BoxStat, cx: &Context<Self>) -> Stateful<Div> {
         let (container, project, cli) = (b.container.clone(), b.group.clone(), b.runtime_cli.clone());
         let open = self.shows_log_of(&container);
-        action(SharedString::from(format!("{place}-log-{container}")))
-            .size(px(20.))
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .rounded(px(5.))
+        small_icon_button(SharedString::from(format!("{place}-log-{container}")))
             .when(!open, |d| d.opacity(0.55))
-            .hover(|s| s.opacity(1.).bg(theme::white(0.10)))
-            .focus_visible(|s| s.opacity(1.))
             .tooltip(tip(format!("Show main container logs for {project}")))
             .child(icon("terminal", 13., if open { theme::cyan() } else { theme::body() }))
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -12710,7 +12667,6 @@ impl Shell {
                             // Drawn clear instead of hidden, so Tab can stop on it and show it.
                             .opacity(0.)
                             .group_hover("project", |s| s.opacity(1.))
-                            .focus_visible(|s| s.opacity(1.).border_1().border_color(theme::cyan()))
                             .hover(|s| s.bg(theme::white(0.12)))
                             .tooltip(tip("Remove from this list. The folder is not touched."))
                             .on_click(cx.listener(move |this, _, _, cx| {
@@ -12757,16 +12713,8 @@ impl Shell {
                             let (project, fork) =
                                 (p.name.clone(), (r.kind == RunKind::Fork).then(|| r.name.trim_start_matches("fork ").to_string()));
                             d.child(
-                                div()
-                                    .id(SharedString::from(format!("agent-output-{i}-{k}")))
-                                    .size(px(20.))
-                                    .flex()
-                                    .flex_none()
-                                    .items_center()
-                                    .justify_center()
-                                    .rounded(px(5.))
+                                small_icon_button(SharedString::from(format!("agent-output-{i}-{k}")))
                                     .opacity(0.3)
-                                    .hover(|s| s.opacity(1.0).bg(theme::white(0.10)))
                                     .tooltip(tip("Show its output"))
                                     .child(icon("terminal", 12., theme::body()))
                                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -12778,16 +12726,8 @@ impl Shell {
                         // Straight to the conversation this window has with that agent.
                         .when_some(talk, |d, (project, task)| {
                             d.child(
-                                div()
-                                    .id(SharedString::from(format!("agent-talk-{i}-{k}")))
-                                    .size(px(20.))
-                                    .flex()
-                                    .flex_none()
-                                    .items_center()
-                                    .justify_center()
-                                    .rounded(px(5.))
+                                small_icon_button(SharedString::from(format!("agent-talk-{i}-{k}")))
                                     .opacity(0.3)
-                                    .hover(|s| s.opacity(1.0).bg(theme::white(0.10)))
                                     .child(icon("comment", 12., theme::text()))
                                     .tooltip(tip("Open the conversation"))
                                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -12850,14 +12790,7 @@ impl Shell {
                     .child("Projects")
                     .child(div().flex_1())
                     .child(
-                        action("project-add")
-                            .size(px(20.))
-                            .flex()
-                            .flex_none()
-                            .items_center()
-                            .justify_center()
-                            .rounded(px(5.))
-                            .hover(|s| s.bg(theme::white(0.10)))
+                        small_icon_button("project-add")
                             .tooltip(tip("Add a project folder. You can also drop one here."))
                             .on_click(cx.listener(|this, _, _, cx| this.choose_project(cx)))
                             .child(icon("plus", 13., theme::muted())),
@@ -13173,7 +13106,7 @@ impl Render for Shell {
             Page::Network if self.activity.open => views::activity::render(self, w, cx).into_any_element(),
             Page::Network => views::network::render(self, w, window, cx).into_any_element(),
             Page::Boxes => views::boxes::render(self, w, window, cx).into_any_element(),
-            Page::Accounts => views::accounts::render(self, w, cx).into_any_element(),
+            Page::Accounts => views::accounts::render(self, w, window, cx).into_any_element(),
         };
         // The console takes the bottom of the middle of the window: the rail and an open side
         // panel run the window's whole height beside it.
@@ -14091,13 +14024,19 @@ fn tip_frame() -> Div {
         .text_color(theme::text())
 }
 
+// GPUI puts the tooltip one point from the pointer and can flip it above the cursor.
+// Leave the hovered control visible on either side, including near window edges.
+fn pointer_gap(card: Div) -> Div {
+    div().py(px(16.)).child(card)
+}
+
 impl Render for Tip {
     fn render(&mut self, window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         let wide = wraps(window, &self.0, FontWeight::NORMAL, TIP - 22.);
         let frame = tip_frame().when(wide, |d| d.w(px(TIP)));
         #[cfg(all(test, feature = "shots", debug_assertions))]
         let frame = frame.debug_selector(|| format!("tip-{}", self.0));
-        frame.child(self.0.clone())
+        frame.child(self.0.clone()).map(pointer_gap)
     }
 }
 
@@ -14162,6 +14101,7 @@ impl Render for CommitTip {
             .children(card.more.clone().map(line))
             .children(card.who.clone().map(line))
             .when(!card.shipped.is_empty(), |d| d.child(line(card.shipped.join(" · "))))
+            .map(pointer_gap)
     }
 }
 
@@ -14205,6 +14145,7 @@ impl Render for CommitsTip {
                     .when(!card.shipped.is_empty(), |d| d.child(line(card.shipped.join(" · "))))
             }))
             .when(more > 0, |d| d.child(line(format!("and {more} more"))))
+            .map(pointer_gap)
     }
 }
 
@@ -14228,7 +14169,12 @@ struct LinesTip(Vec<String>);
 
 impl Render for LinesTip {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        tip_frame().max_w(px(420.)).flex().flex_col().children(self.0.iter().map(|l| div().whitespace_nowrap().child(l.clone())))
+        tip_frame()
+            .max_w(px(420.))
+            .flex()
+            .flex_col()
+            .children(self.0.iter().map(|l| div().whitespace_nowrap().child(l.clone())))
+            .map(pointer_gap)
     }
 }
 
@@ -14269,6 +14215,16 @@ pub fn section(id: impl Into<ElementId>, first: bool, tint: Option<Hsla>) -> Sta
         .gap(px(5.))
         .when(!first, |d| d.border_l_1().border_color(theme::white(0.10)))
         .when_some(tint, |d, c| d.bg(alpha(c, 0.11)))
+}
+
+// Keep each tab's icon in place as its status changes between a dot and a pulse.
+fn tab_mark(busy: bool, color: Hsla, phase: f32) -> Div {
+    let mark = if busy {
+        crate::charts::pulse(theme::success(), phase).size(px(10.)).into_any_element()
+    } else {
+        div().size(px(6.)).rounded_full().bg(color).into_any_element()
+    };
+    div().size(px(10.)).flex_none().flex().items_center().justify_center().child(mark)
 }
 
 /// A matte surface with a quiet ring, as the brand guide builds one.

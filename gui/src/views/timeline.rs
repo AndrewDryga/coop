@@ -708,6 +708,16 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
         tick += step;
     }
 
+    let at = x(now) - 17.;
+    let (off_left, off_right) = (at < 2., width > 60. && at > width - 44.);
+    let badge_left = if off_left {
+        2.
+    } else if off_right {
+        width - 56.
+    } else {
+        at
+    };
+    let badge_width = if off_left || off_right { 48. } else { 36. };
     let area_cell = shell.timeline_box.clone();
     let axis = div()
         .id("timeline-axis")
@@ -737,32 +747,28 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                     .absolute()
                     .size_full(),
                 )
-                .children(ticks.iter().filter(|t| !t.1.is_empty()).map(|(at, label, _, major)| {
-                    div()
-                        .absolute()
-                        .top(px(7.))
-                        .left(px(x(*at)))
-                        .pl(px(6.))
-                        .text_size(px(11.))
-                        .text_color(if *major { theme::muted() } else { alpha(theme::muted(), 0.6) })
-                        .whitespace_nowrap()
-                        .child(label.clone())
-                }))
+                .children(ticks.iter().filter(|t| !t.1.is_empty() && tick_fits(x(t.0), width, badge_left, badge_width)).map(
+                    |(at, label, _, major)| {
+                        div()
+                            .absolute()
+                            .top(px(7.))
+                            .left(px(x(*at)))
+                            .pl(px(6.))
+                            .text_size(px(11.))
+                            .text_color(if *major { theme::muted() } else { alpha(theme::muted(), 0.6) })
+                            .whitespace_nowrap()
+                            .child(label.clone())
+                    },
+                ))
                 // The Now mark stays at the edge it was scrolled past, with an arrow, and a click on
                 // it brings the chart back to now.
                 .child({
-                    let at = x(now) - 17.;
-                    let (off_left, off_right) = (at < 2., width > 60. && at > width - 44.);
                     action("timeline-now")
                         .absolute()
                         .top(px(5.))
-                        .left(px(if off_left {
-                            2.
-                        } else if off_right {
-                            width - 56.
-                        } else {
-                            at
-                        }))
+                        .left(px(badge_left))
+                        .w(px(badge_width))
+                        .justify_center()
                         .h(px(18.))
                         .px(px(6.))
                         .flex()
@@ -948,7 +954,13 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                         div()
                             .absolute()
                             .top(px(7.))
-                            .map(|d| if x(now) > 380. { d.left_0().w(px(x(now) - 12.)).flex().justify_end() } else { d.left(px(pinned)) })
+                            .map(|d| {
+                                if x(now).min(width) > 380. {
+                                    d.left_0().w(px(x(now).min(width) - 12.)).flex().justify_end()
+                                } else {
+                                    d.left(px(pinned)).max_w(px((width - pinned - 6.).max(0.)))
+                                }
+                            })
                             .child(super::overview::facts(1000 + i, r)),
                     ),
                 )
@@ -1007,14 +1019,16 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                 .or_else(|| recorded_work(stages?).map(|time| format!("{time} work")));
             // What the bar says about itself, to its right.
             let says: Div = {
-                let line = div().flex().items_center().gap(px(5.)).text_size(px(11.5)).whitespace_nowrap();
+                let line = div().flex().min_w_0().items_center().gap(px(5.)).text_size(px(11.5)).whitespace_nowrap();
                 match it.kind {
-                    _ if t.more.needs_host.is_some() => {
-                        line.text_color(theme::amber()).child(icon("alert", 12., theme::amber())).child("Needs a host session")
-                    }
-                    Kind::Plan { held: true, .. } => {
-                        line.text_color(theme::amber()).child(icon("ban", 12., theme::amber())).child("Waiting on a dependency")
-                    }
+                    _ if t.more.needs_host.is_some() => line
+                        .text_color(theme::amber())
+                        .child(icon("alert", 12., theme::amber()))
+                        .child(div().min_w_0().clipped("Needs a host session")),
+                    Kind::Plan { held: true, .. } => line
+                        .text_color(theme::amber())
+                        .child(icon("ban", 12., theme::amber()))
+                        .child(div().min_w_0().clipped("Waiting on a dependency")),
                     Kind::Plan { order, led, .. } => {
                         let after = t
                             .more
@@ -1025,10 +1039,12 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                             .map(|b| b.title.clone());
                         let days = (now - it.filed).floor() as i64;
                         line.text_color(theme::muted()).map(|d| match (after, t.waits.clone()) {
-                            (Some(title), _) => {
-                                d.child(icon("clock", 12., theme::muted())).child(div().max_w(px(220.)).clipped(format!("After {title}")))
+                            (Some(title), _) => d
+                                .child(icon("clock", 12., theme::muted()))
+                                .child(div().min_w_0().max_w(px(220.)).clipped(format!("After {title}"))),
+                            (None, Some(what)) => {
+                                d.child(icon("clock", 12., theme::muted())).child(div().min_w_0().clipped(format!("Waits {what}")))
                             }
-                            (None, Some(what)) => d.child(icon("clock", 12., theme::muted())).child(format!("Waits {what}")),
                             (None, None) if led && order == 0 => d.text_color(theme::body()).child("Next"),
                             (None, None) => d.child(if days < 1 { "Queued today".to_string() } else { format!("Queued {days}d") }),
                         })
@@ -1050,7 +1066,9 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                             .when_some(used, |d, tokens| d.child(num(format!("{} tok", fmt_tokens(tokens)))))
                     }
                     Kind::Open => match stuck.clone() {
-                        Some(why) => line.text_color(theme::amber()).child(icon("alert", 12., theme::amber())).child(why),
+                        Some(why) => {
+                            line.text_color(theme::amber()).child(icon("alert", 12., theme::amber())).child(div().min_w_0().clipped(why))
+                        }
                         None if working => {
                             let agent = run
                                 .map(|r| r.agent.clone())
@@ -1345,6 +1363,8 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                                 } else {
                                     right.max(pinned - 14.) + 12.
                                 }))
+                                .right(px(6.))
+                                .overflow_hidden()
                                 .h(px(18.))
                                 .flex()
                                 .items_center()
@@ -1524,6 +1544,22 @@ pub const RANGES: [(&str, u32); 3] = [("24h", 1), ("7d", 7), ("30d", 30)];
 /// A range's chip id.
 pub fn range_id(days: u32) -> SharedString {
     SharedString::from(format!("range-{days}"))
+}
+
+// Leave the grid intact, even when a date or time would run under the floating Now button.
+fn tick_fits(x: f32, width: f32, badge: f32, badge_width: f32) -> bool {
+    let left = x + 6.;
+    let right = left + 40.;
+    left >= 0. && right <= width && (right + 4. <= badge || left >= badge + badge_width + 4.)
+}
+
+#[test]
+fn timeline_labels_clear_the_viewport_and_now_button() {
+    assert!(tick_fits(10., 240., 60., 36.));
+    assert!(!tick_fits(15., 240., 60., 36.));
+    assert!(!tick_fits(0., 240., 2., 48.));
+    assert!(tick_fits(94., 240., 60., 36.));
+    assert!(!tick_fits(196., 240., 60., 36.));
 }
 
 #[test]

@@ -686,12 +686,19 @@ fn sections(
                 }))
                 .children(parts.into_iter().enumerate().map(|(ix, (title, glyph, body))| {
                     let right = right(ix, title, cx);
+                    let bottom = if Some(ix) == talk_at && !said_at.is_empty() {
+                        52.
+                    } else if ix == last {
+                        28.
+                    } else {
+                        20.
+                    };
                     div()
                         .child(section_title(ix, title, glyph, None, ix == 0, right))
                         .when(title == "Conversation", |d| {
                             d.children(startup.as_ref().and_then(|(key, timing)| shell.startup_rows(*key, timing)))
                         })
-                        .child(div().px(px(20.)).pb(px(if ix == last { 28. } else { 20. })).child(body))
+                        .child(div().px(px(20.)).pb(px(bottom)).child(body))
                 }))
                 .when(n == 0, |d| d.child(empty_state("file", "No task.md here", "")))
                 .scrolled(&scroll),
@@ -2495,14 +2502,16 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
     // The toolbar: search, quick filters with what each would show, labels, grouping, backlog, new.
     let labels = &lists.labels;
     let group = |cx: &mut Context<Shell>, g: TaskGroup, label: &'static str| {
-        segment(label, label, shell.task_group == g, g == TaskGroup::State).on_click(cx.listener(move |this, _, _, cx| {
-            this.task_group = g;
-            // An agent's list lasts while the Screens view is open.
-            if g != TaskGroup::Screens {
-                this.screens_pick = None;
-            }
-            cx.notify();
-        }))
+        segment(label, label, shell.task_group == g).when(shell.toolbar_w.get()[0] < 480., |d| d.px(px(7.))).on_click(cx.listener(
+            move |this, _, _, cx| {
+                this.task_group = g;
+                // An agent's list lasts while the Screens view is open.
+                if g != TaskGroup::Screens {
+                    this.screens_pick = None;
+                }
+                cx.notify();
+            },
+        ))
     };
     // The Screens view: finished tasks with screenshots, newest first, and the keys of the
     // pictures not opened yet, for Mark all seen.
@@ -2547,7 +2556,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
         .flat_map(|screen| screen.shots.iter().filter_map(|s| s.key.clone()))
         .filter(|k| !shell.seen.contains(k))
         .collect();
-    // Search and New task stay on the first line. The label chips join it when they fit, and
+    // Search and New task share a line. The label chips join them when they fit, and
     // take a line of their own when they do not. Widths are those drawn last.
     let measure = |slot: usize| {
         let drawn = shell.toolbar_w.clone();
@@ -2607,8 +2616,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
     let release_w = release_chip.as_ref().map_or(0.0, |(_, width)| width + 9.0);
     // Worked out from the text, so it is the same on either line.
     let chips_w: f32 = labels.iter().zip(&lists.counts).map(|(l, n)| chip_w(l, Some(*n))).sum::<f32>() + release_w;
-    let extra = 0.;
-    let inline = total - left_w - 190.0 - 96.0 - extra - 4.0 * 8.0;
+    let inline = total - left_w - 190.0 - 96.0 - 4.0 * 8.0;
     let fits = total >= 1.0 && chips_w <= inline;
     // One line at most. On a line of their own the picked labels come first, then the most used
     // that fit, then a chip that opens every label.
@@ -2651,7 +2659,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
         });
     let mut chips_slot = Some(chips);
     let has_row = !labels.is_empty() || choices.is_some();
-    let wrap_toolbar = total < left_w + 300. + extra;
+    let wrap_toolbar = total < left_w + 300.;
     let toolbar = div()
         .when(w.projects_interrupted, |d| d.child(status("Reconnecting to Coop…", theme::warning())))
         .children(projects.iter().filter_map(|p| {
@@ -2677,19 +2685,18 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                         .flex_none()
                         .items_center()
                         .gap(px(8.))
+                        .max_w_full()
+                        .flex_wrap()
                         .child(measure(1))
-                        .child(
-                            segmented()
-                                .child(group(cx, TaskGroup::State, "State"))
-                                .child(group(cx, TaskGroup::Project, "Project"))
-                                .child(group(cx, TaskGroup::Label, "Label"))
-                                .child(group(cx, TaskGroup::Timeline, "Timeline"))
-                                .child(
-                                    group(cx, TaskGroup::Screens, "Screens")
-                                        .gap(px(6.))
-                                        .when(with_new > 0, |d| d.child(num(with_new.to_string()).text_color(theme::cyan()))),
-                                ),
-                        )
+                        .child(segmented([
+                            group(cx, TaskGroup::State, "State"),
+                            group(cx, TaskGroup::Project, "Project"),
+                            group(cx, TaskGroup::Label, "Label"),
+                            group(cx, TaskGroup::Timeline, "Timeline"),
+                            group(cx, TaskGroup::Screens, "Screens")
+                                .gap(px(6.))
+                                .when(with_new > 0, |d| d.child(num(with_new.to_string()).text_color(theme::cyan()))),
+                        ]))
                         .when(shell.task_group == TaskGroup::Screens && shell.screens_pick.is_some(), |d| {
                             let count = shell.screens_pick.as_ref().map(Vec::len);
                             d.child(
@@ -2735,38 +2742,42 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                             )
                         })
                         .when(shell.task_group == TaskGroup::Timeline, |d| {
-                            d.children(super::timeline::RANGES.iter().map(|(label, days)| {
-                                let days = *days;
-                                toggle_chip(
-                                    super::timeline::range_id(days),
-                                    *label,
-                                    None,
-                                    shell.timeline_days == days && shell.timeline_scale == 1.0,
-                                    theme::cyan(),
-                                )
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.timeline_days = days;
-                                    (this.timeline_scale, this.timeline_pan) = (1.0, 0.0);
-                                    // Another range: each project lists its newest finished tasks again.
-                                    this.timeline_all_done.clear();
-                                    cx.notify();
-                                }))
-                            }))
+                            d.child(div().flex().flex_none().gap(px(if total < 480. { 4. } else { 8. })).children(
+                                super::timeline::RANGES.iter().map(|(label, days)| {
+                                    let days = *days;
+                                    toggle_chip(
+                                        super::timeline::range_id(days),
+                                        *label,
+                                        None,
+                                        shell.timeline_days == days && shell.timeline_scale == 1.0,
+                                        theme::cyan(),
+                                    )
+                                    .when(total < 480., |d| d.px(px(6.)))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.timeline_days = days;
+                                        (this.timeline_scale, this.timeline_pan) = (1.0, 0.0);
+                                        // Another range: each project lists its newest finished tasks again.
+                                        this.timeline_all_done.clear();
+                                        cx.notify();
+                                    }))
+                                }),
+                            ))
                         }),
                 )
                 .when(fits && has_row, |d| d.child(chips_slot.take().unwrap()))
-                .child(div().flex_1())
+                .when(!wrap_toolbar, |d| d.child(div().flex_1()))
                 // Search and New task stay together: a narrow toolbar takes them to its next line as one.
                 .child(
                     div()
                         .flex_none()
+                        .when(wrap_toolbar, |d| d.w_full())
                         .flex()
                         .items_center()
                         .gap(px(8.))
                         .child(
                             search_field("search-clear", &shell.task_search, cx)
-                                .w(px(190.))
-                                .when(wrap_toolbar && total > 0., |d| d.w(px((total - 98. - extra).clamp(90., 190.)))),
+                                .when(!wrap_toolbar, |d| d.w(px(190.)))
+                                .when(wrap_toolbar, |d| d.flex_1().min_w_0()),
                         )
                         .child(
                             button("new-task", "New task", true).on_click(cx.listener(|this, _, window, cx| this.start_task(window, cx))),
@@ -3342,7 +3353,7 @@ fn queue_picker(shell: &Shell, p: &Project, chosen: Option<&str>, cx: &mut Conte
                 .border_1()
                 .border_color(theme::white(0.14))
                 .bg(theme::inset())
-                .when_some(chosen, |d, path| d.tooltip(tip(path.to_owned())))
+                .when_some(chosen.filter(|_| !open), |d, path| d.tooltip(tip(path.to_owned())))
                 .child(div().min_w_0().clipped(chosen.map_or("Choose a subproject", queue_label).to_string()))
                 .child(icon("chevron-down", 12., theme::muted()))
                 .on_click(cx.listener(|this, _, window, cx| this.toggle_filter_menu("create-queue", window, cx))),
@@ -3903,7 +3914,6 @@ pub fn artifacts(shell: &Shell, files: &[Artifact], cx: &mut Context<Shell>) -> 
                                         // Drawn clear instead of hidden, so Tab can stop on it and show it.
                                         .opacity(0.)
                                         .group_hover("artifact", |s| s.opacity(1.))
-                                        .focus_visible(|s| s.opacity(1.).border_color(theme::cyan()))
                                         .hover(|s| s.bg(theme::raised()))
                                         .tooltip(tip("Show in Finder"))
                                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -4426,7 +4436,7 @@ pub(super) fn picker(id: &'static str, open: bool) -> gpui::Stateful<Div> {
         .font_weight(FontWeight::MEDIUM)
         .text_color(if open { theme::text() } else { theme::body() })
         .when(open, |d| d.bg(theme::white(0.08)))
-        .hover(|s| s.bg(theme::white(0.06)).text_color(theme::text()))
+        .when(!open, |d| d.hover(|s| s.bg(theme::white(0.06)).text_color(theme::text())))
 }
 
 fn model_label(models: &ModelList, choice: Option<&str>) -> Div {
@@ -4460,40 +4470,27 @@ fn pickers_label(text: &'static str, says: &'static str) -> gpui::Stateful<Div> 
 
 fn speed_picker(codex: bool, chosen: Speed, offered: Option<Speeds>, cx: &mut Context<Shell>) -> Div {
     let choices = [Speed::Standard, Speed::Fast, Speed::Ultrafast];
-    let mut row = segmented();
-    for (i, speed) in choices.into_iter().take(if codex { 3 } else { 2 }).enumerate() {
+    let row = segmented(choices.into_iter().take(if codex { 3 } else { 2 }).enumerate().map(|(i, speed)| {
         let id = ("agent-speed", i);
-        if offered.is_some_and(|s| !s.supports(speed)) {
-            row = row.child(
-                div()
-                    .id(id)
-                    .flex_1()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .border_l_1()
-                    .border_color(theme::white(0.10))
-                    .text_size(px(12.))
-                    .text_color(theme::white(0.36))
-                    .tooltip(tip("Unavailable for this model and account"))
-                    .child(speed.name()),
-            );
+        let part = if offered.is_some_and(|s| !s.supports(speed)) {
+            div()
+                .id(id)
+                .flex()
+                .items_center()
+                .text_color(theme::white(0.36))
+                .tooltip(tip("Unavailable for this model and account"))
+                .child(speed.name())
         } else {
-            row = row.child(
-                segment(id, speed.name(), chosen == speed, i == 0)
-                    .flex_1()
-                    .justify_center()
-                    .px(px(2.))
-                    .text_size(px(12.))
-                    .tooltip(tip(match speed {
-                        Speed::Standard => "Standard speed and usage",
-                        Speed::Fast => "Faster responses with higher usage",
-                        Speed::Ultrafast => "Fastest responses with the highest usage. Requires an eligible model and account.",
-                    }))
-                    .on_click(cx.listener(move |this, _, _, cx| this.pick_run("speed", Some(speed.name().into()), cx))),
-            );
-        }
-    }
+            segment(id, speed.name(), chosen == speed)
+                .tooltip(tip(match speed {
+                    Speed::Standard => "Standard speed and usage",
+                    Speed::Fast => "Faster responses with higher usage",
+                    Speed::Ultrafast => "Fastest responses with the highest usage. Requires an eligible model and account.",
+                }))
+                .on_click(cx.listener(move |this, _, _, cx| this.pick_run("speed", Some(speed.name().into()), cx)))
+        };
+        part.flex_1().justify_center().px(px(2.)).text_size(px(12.))
+    }));
     div().flex_none().px(px(4.)).pb(px(4.)).child(row)
 }
 
@@ -4625,7 +4622,7 @@ pub fn run_pickers(shell: &Shell, w: &World, at: u8, dir: String, cx: &mut Conte
                 .flex_shrink(1.)
                 .min_w_0()
                 .child(model_label(models, run_model.as_deref()))
-                .when(run_model.is_none(), |d| d.tooltip(tip(models.hint(&target))))
+                .when(run_model.is_none() && !on("model"), |d| d.tooltip(tip(models.hint(&target))))
                 .child(chevron())
                 .on_click({
                     let dir = dir.clone();
@@ -4654,7 +4651,7 @@ pub fn run_pickers(shell: &Shell, w: &World, at: u8, dir: String, cx: &mut Conte
             picker("pick-options", on("options"))
                 .px(px(7.))
                 .child(icon("sliders", 14., if changed { theme::amber() } else { theme::body() }))
-                .tooltip(tip(if speed { "Account, speed and effort" } else { "Account and effort" }))
+                .when(!on("options"), |d| d.tooltip(tip(if speed { "Account, speed and effort" } else { "Account and effort" })))
                 .on_click({
                     let dir = dir.clone();
                     cx.listener(move |this, _, _, cx| this.toggle_picker(at, "options", &dir, cx))

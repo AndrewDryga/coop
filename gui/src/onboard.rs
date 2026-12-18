@@ -1323,6 +1323,7 @@ impl Shell {
                 let ours = |s: &&mut Setup| s.opened == opened && s.fix.as_ref().is_some_and(|f| f.asked == asked);
                 let Some(s) = this.setup.as_mut().filter(ours) else { return };
                 s.fix_planned(plan);
+                this.scroll("setup-page").handle.scroll_to_bottom();
                 cx.notify();
             });
         })

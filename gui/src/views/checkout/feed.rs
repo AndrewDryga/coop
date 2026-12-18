@@ -654,12 +654,14 @@ fn heading(shell: &Shell, p: usize, cx: &mut Context<Shell>) -> AnyElement {
                         Some(_) => "Partial",
                         None => "Stage file",
                     })
-                    .when(enabled, |d| {
-                        d.hover(|s| s.bg(theme::white(0.07))).on_click(cx.listener(move |this, _, _, cx| {
-                            cx.stop_propagation();
+                    .when(!enabled, |d| d.opacity(0.45))
+                    .when(enabled, |d| d.hover(|s| s.bg(theme::white(0.07))))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        if enabled {
                             this.stage_file(&ticket, i, cx);
-                        }))
-                    }),
+                        }
+                    })),
             )
         })
         .into_any_element()

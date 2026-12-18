@@ -786,11 +786,7 @@ fn fix_rows(shell: &Shell, s: &Setup, fix: &ToolFix, check: Option<&setup::ToolC
             };
             let image = format!("Then the project's sandbox image is rebuilt{from} with {mode}, and the tools are checked in it.");
             let line = row(Mark::Problem, format!("Add {names} to the agents' box"), lines.join("\n"), Vec::new());
-            let confirm = button("setup-confirm-fix", "Change the files and rebuild", true)
-                .tooltip(tip("Writes exactly these changes, rebuilds the sandbox, then checks the tools."))
-                .on_click(cx.listener(|this, _, _, cx| this.setup_confirm_fix(cx)));
             let says = "These files change. Your other files stay as they are.";
-            let cancel = close("Cancel", cx);
             let panel = div()
                 .px(px(18.))
                 .pb(px(14.))
@@ -801,8 +797,7 @@ fn fix_rows(shell: &Shell, s: &Setup, fix: &ToolFix, check: Option<&setup::ToolC
                 .children(fix.note.clone().map(|(title, why)| notice(Tone::Warn, title, why)))
                 .child(div().text_size(px(12.5)).text_color(theme::muted()).child(says))
                 .child(diff_panel(shell, "setup-fix-content", fix.rows.clone(), &fix.scroll, cx))
-                .child(div().text_size(px(12.5)).text_color(theme::body()).child(image))
-                .child(div().flex().justify_end().gap(px(8.)).child(cancel).child(confirm));
+                .child(div().text_size(px(12.5)).text_color(theme::body()).child(image));
             div().flex().flex_col().child(line).child(panel)
         }
     }
@@ -1104,6 +1099,18 @@ fn line(r: &DiffRow) -> AnyElement {
 
 /// The one button that does the next thing, and what it leaves for later.
 fn footer(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
+    if s.fix.as_ref().is_some_and(|f| f.stage == FixStage::Review) {
+        return div()
+            .flex()
+            .justify_end()
+            .gap(px(10.))
+            .child(big("setup-close-fix", "Cancel", false).on_click(cx.listener(|this, _, _, cx| this.setup_close_fix(cx))))
+            .child(
+                big("setup-confirm-fix", "Change the files and rebuild", true)
+                    .tooltip(tip("Writes exactly these changes, rebuilds the sandbox, then checks the tools."))
+                    .on_click(cx.listener(|this, _, _, cx| this.setup_confirm_fix(cx))),
+            );
+    }
     let step = s.step(w);
     let primary: AnyElement = match step {
         Step::Reading => {

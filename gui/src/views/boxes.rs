@@ -168,6 +168,8 @@ fn ownership(shell: &Shell, w: &World, b: &BoxStat, place: Place) -> Option<Stri
 /// One container. A click opens the end of its log, which changes nothing. A session's row
 /// carries the sum of its containers, and a click shows them.
 fn row(cols: Columns, shell: &Shell, w: &World, b: &BoxStat, place: Place, cx: &mut Context<Shell>) -> AnyElement {
+    let top = matches!(place, Place::Alone | Place::Total(_) | Place::SubTotal(_)) && !b.is_service() && !b.internal;
+    let armed = top && shell.delete_waits(&format!("box:{}", b.container));
     let busy = b.cpu > 150.0;
     let hue = if busy { theme::amber() } else { theme::success() };
     let mem_frac = if b.mem_limit > 0 { b.mem as f32 / b.mem_limit as f32 } else { 0.0 };
@@ -388,11 +390,17 @@ fn row(cols: Columns, shell: &Shell, w: &World, b: &BoxStat, place: Place, cx: &
                 .child(num(figure(fmt_bytes(b.mem as f64))).text_color(theme::body())),
         )
         .child(rate(b.rx_rate))
-        .child(rate(b.tx_rate))
-        .child(num(figure(b.pids.to_string())).w(px(PROCS)).flex_none().text_align(gpui::TextAlign::Right).text_color(theme::muted()))
+        .child(rate(b.tx_rate).when(armed, |d| d.invisible()))
+        .child(
+            num(figure(b.pids.to_string()))
+                .when(armed, |d| d.invisible())
+                .w(px(PROCS))
+                .flex_none()
+                .text_align(gpui::TextAlign::Right)
+                .text_color(theme::muted()),
+        )
         // A box's own row can stop it. The first press offers Stop and Kill; one of them does it.
         .child({
-            let top = matches!(place, Place::Alone | Place::Total(_) | Place::SubTotal(_)) && !b.is_service() && !b.internal;
             let cell = div().relative().w(px(STOP)).flex_none().flex().justify_end();
             if !top {
                 cell
@@ -406,7 +414,6 @@ fn row(cols: Columns, shell: &Shell, w: &World, b: &BoxStat, place: Place, cx: &
                     None => b.exec.clone().into_iter().collect(),
                 };
                 ids.dedup();
-                let armed = shell.delete_waits(&format!("box:{}", b.container));
                 let key = b.container.clone();
                 let able = how.is_some() || !ids.is_empty();
                 let choice = |name: &'static str, kill: bool, about: String, cx: &mut Context<Shell>| {
@@ -467,7 +474,7 @@ fn row(cols: Columns, shell: &Shell, w: &World, b: &BoxStat, place: Place, cx: &
                         div()
                             .absolute()
                             .right(px(30.))
-                            .top(px(-1.))
+                            .top(px(-5.))
                             .occlude()
                             .id("box-stop-choices")
                             .on_click(|_, _, cx| cx.stop_propagation())

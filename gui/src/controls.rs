@@ -78,7 +78,34 @@ pub fn remover(id: impl Into<ElementId>) -> Stateful<Div> {
 }
 
 pub fn interactive(base: Stateful<Div>) -> Stateful<Div> {
-    base.tab_index(0).cursor_pointer().focus_visible(|s| s.border_1().border_color(theme::cyan())).active(|s| s.opacity(0.78))
+    // A focus border would move the content and replace the selected tab's underline.
+    base.tab_index(0)
+        .cursor_pointer()
+        .focus_visible(|s| s.opacity(1.).shadow(vec![gpui::BoxShadow::new(px(0.), px(0.), theme::cyan()).spread_radius(px(1.)).inset()]))
+        .active(|s| s.opacity(0.78))
+}
+
+pub fn small_icon_button(id: impl Into<ElementId>) -> Stateful<Div> {
+    action(id)
+        .size(px(20.))
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .rounded(px(5.))
+        .hover(|s| s.opacity(1.).bg(theme::white(0.10)))
+}
+
+pub fn tab_close(id: impl Into<ElementId>) -> Stateful<Div> {
+    remover(id)
+        .size(px(18.))
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .rounded(px(5.))
+        .hover(|s| s.bg(theme::white(0.12)))
+        .child(icon("x", 11., theme::muted()))
 }
 
 pub fn icon_button(id: impl Into<ElementId>, glyph: &str, label: &'static str) -> Stateful<Div> {
@@ -178,7 +205,9 @@ pub fn side_panel(id: &'static str) -> Stateful<Div> {
 pub const PANEL_WIDTH: f32 = 468.;
 
 /// A choice between a few views: its parts sit in one frame with a line between them.
-pub fn segmented() -> Div {
+pub fn segmented(parts: impl IntoIterator<Item = Stateful<Div>, IntoIter: ExactSizeIterator>) -> Div {
+    let parts = parts.into_iter();
+    let count = parts.len();
     div()
         .h(px(30.))
         .flex()
@@ -189,21 +218,25 @@ pub fn segmented() -> Div {
         .border_1()
         .border_color(theme::white(0.14))
         .overflow_hidden()
+        .children(parts.enumerate().map(|(i, part)| {
+            part.when(i == 0, |d| d.rounded_l(px(7.)))
+                .when(i > 0, |d| d.border_l_1().border_color(theme::white(0.10)))
+                .when(i + 1 == count, |d| d.rounded_r(px(7.)))
+        }))
 }
 
-/// One part of `segmented`. `first` has no line on its left.
-pub fn segment(id: impl Into<ElementId>, label: impl Into<SharedString>, on: bool, first: bool) -> Stateful<Div> {
+pub fn segment(id: impl Into<ElementId>, label: impl Into<SharedString>, on: bool) -> Stateful<Div> {
     action(id)
         .px(px(12.))
         .flex()
         .flex_none()
         .items_center()
         .text_size(px(12.5))
-        .font_weight(if on { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
+        .font_weight(FontWeight::MEDIUM)
+        .whitespace_nowrap()
         .text_color(if on { theme::text() } else { theme::muted() })
-        .when(!first, |d| d.border_l_1().border_color(theme::white(0.10)))
         .when(on, |d| d.bg(theme::white(0.07)))
-        .hover(|s| s.text_color(theme::text()))
+        .when(!on, |d| d.hover(|s| s.bg(theme::white(0.04)).text_color(theme::text())))
         .child(label.into())
 }
 
@@ -340,7 +373,9 @@ pub fn menu_row(
         .when(on, |d| d.bg(theme::white(0.07)))
         .children(mark)
         .child(div().min_w_0().clipped(label))
-        .when_some(note, |d, note| d.child(div().flex_none().text_size(px(12.)).text_color(theme::muted()).child(note)))
+        .when_some(note, |d, note| {
+            d.child(div().min_w_0().max_w(gpui::relative(0.46)).text_size(px(12.)).text_color(theme::muted()).clipped(note))
+        })
         .child(div().flex_1())
         .when(on, |d| d.child(icon("check", 14., theme::amber())))
 }
@@ -379,6 +414,47 @@ mod tests {
         }
         cx.simulate_click(point(px(6.), px(12.)), Default::default());
         assert_eq!(view.read_with(cx, |row, _| row.0), 1);
+    }
+
+    #[test]
+    #[cfg(debug_assertions)]
+    fn focus_hover_and_selection_keep_the_same_bounds() {
+        struct Toolbar(bool);
+        impl Render for Toolbar {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(
+                        action("leading").px(px(8.)).on_click(|_, _, _| {}).child(div().size(px(16.)).debug_selector(|| "icon".to_owned())),
+                    )
+                    .child(segmented([
+                        segment("first", "Timeline", !self.0).debug_selector(|| "left".to_owned()),
+                        segment("second", "State", self.0).debug_selector(|| "right".to_owned()).on_click(cx.listener(|this, _, _, cx| {
+                            this.0 = true;
+                            cx.notify();
+                        })),
+                    ]))
+            }
+        }
+
+        let mut app = gpui::TestAppContext::single();
+        let (view, cx) = app.add_window_view(|_, _| Toolbar(false));
+        let bounds = |cx: &mut gpui::VisualTestContext| ["icon", "left", "right"].map(|id| cx.debug_bounds(id).unwrap());
+        let initial = bounds(cx);
+        cx.update(|window, cx| {
+            window.focus_next(cx);
+            window.draw(cx).clear(cx);
+        });
+        assert_eq!(bounds(cx), initial);
+        let target = initial[2].center();
+        cx.simulate_mouse_move(target, None, Default::default());
+        cx.run_until_parked();
+        assert_eq!(bounds(cx), initial);
+        cx.simulate_click(target, Default::default());
+        assert!(view.read_with(cx, |bar, _| bar.0));
+        assert_eq!(bounds(cx), initial);
     }
 
     #[derive(Default)]

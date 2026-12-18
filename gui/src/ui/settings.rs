@@ -415,23 +415,15 @@ impl Shell {
         }
         card = card.child(updates);
         if !about {
-            let mut runtime = segmented();
-            for (i, (value, name)) in [(Runtime::Default, "Default"), (Runtime::Docker, "Docker"), (Runtime::Container, "Apple Container")]
-                .into_iter()
-                .enumerate()
-            {
-                runtime = runtime.child(
-                    segment(("runtime", i), name, prefs.runtime == value, i == 0)
-                        .on_click(cx.listener(move |this, _, _, cx| this.choose_runtime(value, cx))),
-                );
-            }
-            let mut minutes = segmented();
-            for (i, value) in TIMEOUTS.into_iter().enumerate() {
-                minutes =
-                    minutes.child(segment(("idle-minutes", i), format!("{value} min"), prefs.idle_minutes == value, i == 0).on_click(
-                        cx.listener(move |this, _, _, cx| this.set_preferences(Preferences { idle_minutes: value, ..prefs }, cx)),
-                    ));
-            }
+            let choices = [(Runtime::Default, "Default"), (Runtime::Docker, "Docker"), (Runtime::Container, "Apple Container")];
+            let runtime = segmented(choices.into_iter().enumerate().map(|(i, (value, name))| {
+                segment(("runtime", i), name, prefs.runtime == value)
+                    .on_click(cx.listener(move |this, _, _, cx| this.choose_runtime(value, cx)))
+            }));
+            let minutes = segmented(TIMEOUTS.into_iter().enumerate().map(|(i, value)| {
+                segment(("idle-minutes", i), format!("{value} min"), prefs.idle_minutes == value)
+                    .on_click(cx.listener(move |this, _, _, cx| this.set_preferences(Preferences { idle_minutes: value, ..prefs }, cx)))
+            }));
             let changed = prefs.runtime != Preferences::startup().runtime;
             let mut engines = group().child(heading("Preferred container runtime")).child(row().child(runtime));
             if self.runtime_check.is_some() {

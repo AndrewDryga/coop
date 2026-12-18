@@ -138,11 +138,22 @@ pub fn run_row(ix: usize, r: &Run) -> Div {
                 .gap(px(1.))
                 .child(
                     div()
-                        .id(("run-title", ix))
-                        .text_size(px(13.5))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(theme::text())
-                        .clipped(r.title.clone()),
+                        .flex()
+                        .items_center()
+                        .gap(px(12.))
+                        .child(
+                            div()
+                                .id(("run-title", ix))
+                                .min_w_0()
+                                .flex_1()
+                                .text_size(px(13.5))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(theme::text())
+                                .clipped(r.title.clone()),
+                        )
+                        .when_some(r.started, |d, at| {
+                            d.child(num(fmt_dur(elapsed(at))).flex_none().text_color(theme::text()).font_weight(FontWeight::MEDIUM))
+                        }),
                 )
                 .child(
                     div()
@@ -150,39 +161,42 @@ pub fn run_row(ix: usize, r: &Run) -> Div {
                         .items_center()
                         .gap(px(8.))
                         .text_size(px(12.5))
-                        .child(div().flex_none().text_color(theme::body()).child(r.project.clone()))
+                        .child(div().flex_none().max_w(gpui::relative(0.36)).text_color(theme::body()).clipped(r.project.clone()))
                         .child(facts(ix, r)),
                 )
-                .when(!r.last.is_empty(), |d| {
-                    d.child(
-                        div().id(("run-last", ix)).font_family(MONO).text_size(px(12.)).text_color(theme::muted()).clipped(r.last.clone()),
-                    )
-                })
-                .when(r.last.is_empty() && r.loading, |d| d.child(scramble(40, ix).text_size(px(12.)))),
-        )
-        .child(
-            div()
-                .flex_none()
-                .flex()
-                .flex_col()
-                .items_end()
-                .gap(px(2.))
-                .when_some(r.started, |d, at| d.child(num(fmt_dur(elapsed(at))).text_color(theme::text()).font_weight(FontWeight::MEDIUM)))
-                .when(r.loading && r.egress.is_empty() && r.tokens.is_none() && r.progress.is_none(), |d| {
-                    d.child(scramble(6, ix + 40).text_size(px(12.)))
-                })
                 .child(
-                    num(match (r.tokens, r.cost) {
-                        (Some(t), Some(c)) => format!("{} tok · ${c:.2}", fmt_tokens(t)),
-                        (Some(t), None) => format!("{} tok", fmt_tokens(t)),
-                        (None, Some(c)) => format!("${c:.2}"),
-                        _ => match r.progress {
-                            Some((d, n)) => format!("{d} of {n} subtasks"),
-                            None => r.egress.clone(),
-                        },
-                    })
-                    .text_size(px(12.))
-                    .text_color(theme::muted()),
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(12.))
+                        .child(
+                            div()
+                                .id(("run-last", ix))
+                                .min_w_0()
+                                .flex_1()
+                                .font_family(MONO)
+                                .text_size(px(12.))
+                                .text_color(theme::muted())
+                                .when(!r.last.is_empty(), |d| d.clipped(r.last.clone()))
+                                .when(r.last.is_empty() && r.loading, |d| d.child(scramble(40, ix))),
+                        )
+                        .when(r.loading && r.egress.is_empty() && r.tokens.is_none() && r.progress.is_none(), |d| {
+                            d.child(scramble(6, ix + 40).text_size(px(12.)))
+                        })
+                        .child(
+                            num(match (r.tokens, r.cost) {
+                                (Some(t), Some(c)) => format!("{} tok · ${c:.2}", fmt_tokens(t)),
+                                (Some(t), None) => format!("{} tok", fmt_tokens(t)),
+                                (None, Some(c)) => format!("${c:.2}"),
+                                _ => match r.progress {
+                                    Some((d, n)) => format!("{d} of {n} subtasks"),
+                                    None => r.egress.clone(),
+                                },
+                            })
+                            .text_size(px(12.))
+                            .max_w(gpui::relative(0.5))
+                            .text_color(theme::muted()),
+                        ),
                 ),
         )
 }

@@ -857,17 +857,14 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                                 )
                                 .when(comparing, |d| {
                                     d.child(
-                                        segmented()
-                                            .h(px(28.))
-                                            .child(
-                                                segment("side", "Side by side", !swipe, true)
-                                                    .on_click(cx.listener(|this, _, _, cx| this.lightbox_swipe(false, cx))),
-                                            )
-                                            .child(
-                                                segment("swipe", "Swipe", swipe, false)
-                                                    .tooltip(tip("Both pictures in one place, with a divider to drag across them"))
-                                                    .on_click(cx.listener(|this, _, _, cx| this.lightbox_swipe(true, cx))),
-                                            ),
+                                        segmented([
+                                            segment("side", "Side by side", !swipe)
+                                                .on_click(cx.listener(|this, _, _, cx| this.lightbox_swipe(false, cx))),
+                                            segment("swipe", "Swipe", swipe)
+                                                .tooltip(tip("Both pictures in one place, with a divider to drag across them"))
+                                                .on_click(cx.listener(|this, _, _, cx| this.lightbox_swipe(true, cx))),
+                                        ])
+                                        .h(px(28.)),
                                     )
                                     .child(
                                         tool("marks", view.marks)

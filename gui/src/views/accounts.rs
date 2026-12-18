@@ -78,12 +78,12 @@ fn plan_name(provider: &str, plan: &str) -> String {
 
 /// One account: who it is and its plan, then its limits, then when they were read and what its
 /// requests would cost.
-fn account(provider: &str, a: &Account, ix: usize, cx: &mut Context<Shell>) -> gpui::Stateful<Div> {
+fn account(provider: &str, a: &Account, ix: usize, plan_row: bool, cx: &mut Context<Shell>) -> gpui::Stateful<Div> {
     let command = a.command.clone();
     panel()
         .id(SharedString::from(format!("account-{provider}-{ix}")))
-        .w(px(372.))
-        .flex_none()
+        .flex_1()
+        .min_w_0()
         .flex()
         .flex_col()
         .child(
@@ -106,8 +106,9 @@ fn account(provider: &str, a: &Account, ix: usize, cx: &mut Context<Shell>) -> g
                         .child(div().flex_1())
                         .child(if a.ok { status("Signed in", theme::success()) } else { status("Sign in again", theme::warning()) }),
                 )
-                .when(!a.plan.is_empty(), |d| {
-                    d.child(div().text_size(px(12.5)).text_color(theme::muted()).child(plan_name(provider, &a.plan)))
+                .when(plan_row, |d| {
+                    let plan = if a.plan.is_empty() { String::new() } else { plan_name(provider, &a.plan) };
+                    d.child(div().h(px(18.)).line_height(px(18.)).text_size(px(12.5)).text_color(theme::muted()).clipped(plan))
                 }),
         )
         .child(
@@ -141,7 +142,8 @@ fn account(provider: &str, a: &Account, ix: usize, cx: &mut Context<Shell>) -> g
         .child(
             div()
                 .px(px(16.))
-                .py(px(12.))
+                .min_h(px(46.))
+                .py(px(8.))
                 .border_t_1()
                 .border_color(theme::rule())
                 .flex()
@@ -178,7 +180,7 @@ fn tile_columns(accounts: &[&Account]) -> (Vec<usize>, usize) {
     (shown, accounts.len() - (TILE_COLUMNS - 2))
 }
 
-pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoElement {
+pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<Shell>) -> impl IntoElement {
     let accounts: usize = w.providers.iter().map(|p| p.accounts.len()).sum();
     let need_login = w.providers.iter().flat_map(|p| &p.accounts).filter(|a| !a.ok).count();
     // The same tiles as the Overview: a figure, what is behind it, and a small picture.
@@ -270,6 +272,8 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
         .map(|agent| (agent.to_string(), crate::setup::agent_name(agent), of(agent)))
         .chain(others.map(|p| (p.name.to_lowercase(), p.name.clone(), Some(p))))
         .collect();
+    let content = f32::from(window.viewport_size().width) - RAIL - 56.;
+    let columns = (((content + 16.) / (340. + 16.)) as usize).clamp(1, 3);
     let sections = listed.into_iter().enumerate().map(|(ix, (agent, name, p))| {
         let accounts: &[Account] = p.map(|p| p.accounts.as_slice()).unwrap_or_default();
         let adding = shell.adding_account.as_deref() == Some(agent.as_str());
@@ -328,8 +332,15 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
             )
         };
         div().flex().flex_col().gap(px(10.)).child(head).when(!accounts.is_empty(), |d| {
-            d.child(div().flex().flex_wrap().items_stretch().gap(px(16.)).children(accounts.iter().enumerate()
-                .map(|(i, a)| account(&name, a, i, cx))))
+            d.children(accounts.chunks(columns).enumerate().map(|(row, cards)| {
+                let plan_row = cards.iter().any(|a| !a.plan.is_empty());
+                div()
+                    .flex()
+                    .items_stretch()
+                    .gap(px(16.))
+                    .children(cards.iter().enumerate().map(|(i, a)| account(&name, a, row * columns + i, plan_row, cx)))
+                    .children((cards.len()..columns).map(|_| div().flex_1()))
+            }))
         })
     });
 
