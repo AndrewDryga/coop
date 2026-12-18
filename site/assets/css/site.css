@@ -515,7 +515,7 @@ main:focus { outline: none; }
 .footer { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 32px; margin-top: 96px; padding-block: 32px 48px; border-top: 1px solid var(--divider); color: var(--muted); font-size: 1rem; }
 .brand-small { --wordmark-width: 60px; gap: 8px; font-size: 1.25rem; }
 .brand-small img { width: 21.6px; height: 19.2px; }
-.footer nav { display: flex; gap: 24px; }
+.footer nav { display: flex; flex-wrap: wrap; gap: 0 24px; }
 .footer nav a { display: inline-flex; align-items: center; min-height: 44px; color: var(--body); text-decoration: none; }
 @media (hover: hover) { .footer nav a:hover { color: var(--text); } }
 .footer > p { margin-left: auto; }
