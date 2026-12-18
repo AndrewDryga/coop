@@ -214,6 +214,17 @@ impl Session {
         session
     }
 
+    /// The same, after coop refused the review with `why`, for the shot hooks.
+    pub fn simulated_refused(project: &str, why: &str) -> Arc<Session> {
+        let session = Session::simulated(project, None);
+        {
+            let mut state = session.lock();
+            state.failed = Some(why.to_string());
+            state.done = Some(false);
+        }
+        session
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }

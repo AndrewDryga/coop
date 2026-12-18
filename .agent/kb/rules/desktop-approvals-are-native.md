@@ -47,6 +47,11 @@ Leave empty history quiet. Show progress in the selected session while waiting
 for its first snapshot. Report a failed read only after the reader fails.
 
 ## Changelog
+- 2026-12-18 — Rechecked the SSH host with no saved key: coop asks it through `read_host_keys` and
+  `--host-keys`, so the panel asks "Trust these host keys?"; `needs_terminal` comes only from
+  `notUTF8` (internal/cli/net_approve_json.go). The demo's terminal stage now uses that reason, the
+  panel shows it in a warning with the settings disabled, and the refused foot no longer copies
+  `coop approve`.
 - 2026-12-18 — `coop up --serve [--watch]` gained the program form: `--json` reviews the dev server
   (`serve`: command, watch, egress, whether coop up starts the services) with the services'
   questions, and `--digest <digest> --yes [--allow-secret-files] [--restart-uses]` starts it asking

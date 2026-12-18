@@ -1398,6 +1398,18 @@ pub fn has_side_panel(shell: &Shell, w: &World) -> bool {
         || shell.record.is_some()
 }
 
+/// Why the panel's settings cannot be changed now, shown on hover, or None while they can.
+fn settings_lock(review: &crate::approve::Review) -> Option<&'static str> {
+    if review.needs_terminal.is_some() {
+        return Some("Only coop approve in the console can answer this review, so the panel cannot save a change");
+    }
+    match (review.answered.is_empty(), review.question.is_some()) {
+        (true, _) => None,
+        (false, true) => Some("Answer the question below first"),
+        (false, false) => Some("coop is saving the approval"),
+    }
+}
+
 pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<Div> {
     if !approval_open(shell, w) {
         return None;
@@ -1459,14 +1471,7 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
         .px(px(20.))
         .pb(px(20.))
         .children(match (&review.settings, reading) {
-            (Some(settings), _) => {
-                let locked = match (review.answered.is_empty(), review.question.is_some()) {
-                    (true, _) => None,
-                    (false, true) => Some("Answer the question below first"),
-                    (false, false) => Some("coop is saving the approval"),
-                };
-                Some(network_settings(&settings.mode, settings.services, locked, cx))
-            }
+            (Some(settings), _) => Some(network_settings(&settings.mode, settings.services, settings_lock(&review), cx)),
             (None, Some(mode)) => Some(network_settings(mode, false, Some("Reading the project's settings"), cx)),
             (None, None) => None,
         })
@@ -1551,10 +1556,11 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
                     ),
             )
         }
-        // Only a terminal can answer this review: coop's reason, and coop approve in the console.
-        (_, None, None) if review.needs_terminal.is_some() => {
+        // Only a terminal can answer this review (coop names it in needs_terminal, such as a path
+        // JSON cannot carry): coop's reason, and coop approve in the console.
+        (_, None, None) if let Some(why) = &review.needs_terminal => {
             let project = name.clone();
-            foot.children(review.needs_terminal.iter().flat_map(|why| why.lines()).map(|l| said(l.to_string(), theme::body()))).child(
+            foot.child(notice(Tone::Warn, "Only a terminal can answer this review", why.clone())).child(
                 div().flex().items_center().gap(px(8.)).child(div().flex_1()).child(
                     ButtonSize::LARGE.button("approval-console", "Answer in the console", true)
                         .tooltip(tip("Runs coop approve in the console below, where it asks its questions."))
@@ -1618,20 +1624,6 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
                     .flex()
                     .items_center()
                     .gap(px(8.))
-                    .child(
-                        action("copy-approve")
-                            .h(px(32.))
-                            .px(px(12.))
-                            .flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .rounded(px(8.))
-                            .text_color(theme::muted())
-                            .hover(|s| s.text_color(theme::body()))
-                            .on_click(cx.listener(move |this, _, _, cx| this.copy("coop approve", cx)))
-                            .child(div().font_family(MONO).text_size(px(12.5)).child("coop approve"))
-                            .child(icon("copy", 13., theme::muted())),
-                    )
                     .child(div().flex_1())
                     .child(
                         ButtonSize::LARGE.button("approval-again", "Review again", false)
@@ -1701,9 +1693,9 @@ pub fn services_panel(shell: &Shell, cx: &mut Context<Shell>) -> Option<Div> {
         div().flex_none().min_h(px(60.)).px(px(20.)).py(px(14.)).flex().flex_col().gap(px(12.)).border_t_1().border_color(theme::rule());
     let foot = match (&review.question, review.done) {
         // Only a terminal can answer this review: coop's reason, and coop up in the console.
-        (None, None) if review.needs_terminal.is_some() => {
+        (None, None) if let Some(why) = &review.needs_terminal => {
             let project = name.clone();
-            foot.children(review.needs_terminal.iter().flat_map(|why| why.lines()).map(|l| said(l.to_string(), theme::body()))).child(
+            foot.child(notice(Tone::Warn, "Only a terminal can answer this review", why.clone())).child(
                 buttons().child(
                     ButtonSize::LARGE.button("services-console", "Answer in the console", true)
                         .tooltip(tip("Runs coop up in the console below, where it asks its questions."))
@@ -2258,6 +2250,16 @@ mod tests {
         let group = if verdict == Verdict::Blocked { "Blocked" } else { "Project rules" };
         let dest = Dest { host: host.into(), port: 443, proto: "TLS".into(), verdict, group, reason: String::new() };
         Reached { dest, conns: 1, bytes: 0, rate: 0.0, seen: 0.0, from: Vec::new(), unused: pending, pending }
+    }
+
+    #[test]
+    fn a_review_only_a_terminal_answers_locks_the_settings() {
+        use crate::approve::Review;
+        assert_eq!(settings_lock(&Review::default()), None);
+        let terminal = Review { needs_terminal: Some("The path \"/a\\xff\" is not valid UTF-8.".into()), ..Default::default() };
+        assert!(settings_lock(&terminal).is_some_and(|why| why.contains("console")));
+        let asking = Review { answered: vec![("Approve?".into(), true)], question: Some("Trust these host keys?".into()), ..Default::default() };
+        assert_eq!(settings_lock(&asking), Some("Answer the question below first"));
     }
 
     #[test]

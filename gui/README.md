@@ -460,7 +460,8 @@ may reach.
   `coop approve --digest <digest> --host-keys`; the panel shows them and asks coop's questions
   about them, and the save passes the answers with the keys' digest, so it pins only the keys
   shown. A review coop answers only at a terminal (`needs_terminal`, a path that is not valid
-  UTF-8) shows coop's reason and a button that runs `coop approve` in the console.
+  UTF-8) shows coop's reason in a warning, disables the settings it cannot save, and offers a
+  button that runs `coop approve` in the console.
 - Provider hosts carry the mark of their agent. The window asks `coop net check` about each host
   the networking guide lists for an agent, and shows only the ones coop confirms.
 - With a box whose agent is known, only that agent's provider hosts are listed. With none, every

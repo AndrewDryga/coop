@@ -1777,6 +1777,11 @@ fn main() {
                                 let doc = shell.approve.as_ref().and_then(|s| s.doc());
                                 shell.approve = Some(approve::Session::simulated_saving(project, doc));
                             }
+                            // The panel after coop refused the review.
+                            ("approval-refused", project) => {
+                                shell.open_approval(project, cx);
+                                shell.approve = Some(approve::Session::simulated_refused(project, "✗ The review changed after it was shown, so nothing was approved."));
+                            }
                             // coop's offer to add the rules a project's services lack.
                             ("approval-rules", project) => {
                                 shell.demo.update(|w| demo::services_need_rules(w, project));
@@ -1844,11 +1849,12 @@ fn main() {
                                     shell.show_console(console, cx);
                                 }
                             }
-                            // A review coop answers only at a terminal.
+                            // A review coop answers only at a terminal: a path JSON cannot carry,
+                            // in coop's words (net_approve_json.go, notUTF8).
                             ("approval-terminal", project) => {
                                 shell.open_approval(project, cx);
                                 let mut doc = shell.approve.as_ref().and_then(|s| s.doc()).unwrap_or_else(|| serde_json::json!({"pending": true}));
-                                doc["needs_terminal"] = "SSH host git.example.com:22 has no saved host key.\nIts key is read and confirmed at a terminal.".into();
+                                doc["needs_terminal"] = "The path \"/work/caf\\xe9\" is not valid UTF-8, so JSON cannot carry it exactly.".into();
                                 shell.approve = Some(approve::Session::simulated(project, Some(doc)));
                             }
                             ("new", _) => shell.start_task(window, cx),
