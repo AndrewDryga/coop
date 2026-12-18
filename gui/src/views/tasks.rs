@@ -2189,7 +2189,8 @@ fn board(key: BoardKey, projects: &[&Project]) -> Board {
     let held = |p: &Project, t: &Task| t.more.backlog && key.held.iter().any(|(project, path)| *project == p.name && *path == t.path);
     let shipped = |a: &At| key.shipped.as_ref().map(|ids| &*ids[a.project as usize]);
     let pass = |a: &At| passes(&key.search, &key.labels, shipped(a), task(a));
-    // The tasks the label chips count: the open ones, or the picked release's, which are finished.
+    // The tasks the label chips count: the cards the Label view shows, the open ones or the picked
+    // release's, a task that waits for its time included.
     let counted = |a: &At| match shipped(a) {
         Some(ids) => ids.contains(task_target(&task(a).id).1),
         None => task(a).state != TaskState::Done,
@@ -2216,7 +2217,7 @@ fn board(key: BoardKey, projects: &[&Project]) -> Board {
         if counted(a) {
             for (i, l) in t.more.labels.iter().enumerate() {
                 if !t.more.labels[..i].contains(l) {
-                    *used.entry(l.as_str()).or_default() += usize::from(t.more.not_before.is_none());
+                    *used.entry(l.as_str()).or_default() += 1;
                 }
             }
         }
@@ -7624,8 +7625,9 @@ mod board_tests {
         assert_eq!(p.active_counts()[0], 0);
         let made = board(key(&[&p], "", TaskGroup::Label), &[&p]);
         assert_eq!(made.labels, ["later"]);
-        assert_eq!(made.counts, [0]);
+        // The label's only task waits for its time: the chip counts the one card its column shows.
         assert_eq!(made.columns[0].len(), 1);
+        assert_eq!(made.counts, [made.columns[0].len()]);
         // The Todo column shows the waiting card, so its count includes it, filtered or not, and
         // the queue badges still count only work that can start now.
         let by_state = board(key(&[&p], "", TaskGroup::State), &[&p]);
@@ -7635,7 +7637,8 @@ mod board_tests {
         p.tasks.iter_mut().next().unwrap().more.not_before = None;
         let due = key(&[&p], "", TaskGroup::Label);
         assert!(!made.key.same(&due));
-        assert_eq!(board(due, &[&p]).columns[0].len(), 1);
+        let due = board(due, &[&p]);
+        assert_eq!((due.counts.clone(), due.columns[0].len()), (vec![1], 1));
     }
 
     #[test]

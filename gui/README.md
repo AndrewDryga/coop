@@ -1367,7 +1367,8 @@ setup does. `no-needs` leaves nothing waiting for the person, for the empty Need
 (repeated readings, failures, warnings, startup steps), held in memory only; a `click=` on a row
 then opens its details. `stalled` makes one running agent's task show no change for three hours, so
 the Overview lists that run first with its reason. `quiet` stops every run and makes the first
-project's first Todo task wait an hour, as coop's `not_before` does.
+project's first Todo task wait an hour, as coop's `not_before` does; `quiet=<label>` also gives that
+task the label.
 `offline` shows the window as it is while this Mac has no network.
 `away=<hours>` makes the window last used that many hours ago, five when no number follows, so
 Overview shows **While you were away**.
