@@ -186,6 +186,11 @@ pub fn lit(field: &gpui::Entity<TextInput>) -> bool {
     LIT.get() == Some(field.entity_id())
 }
 
+/// Whether any text field or reader in the window has the keyboard, as the last frame drew it.
+pub fn typing(window: &Window) -> bool {
+    window.context_stack().iter().any(|context| context.contains("TextInput"))
+}
+
 /// The frame colour of a field: cyan while it has the keyboard.
 pub fn frame(field: &gpui::Entity<TextInput>, rest: gpui::Hsla) -> gpui::Hsla {
     if lit(field) { crate::theme::cyan() } else { rest }

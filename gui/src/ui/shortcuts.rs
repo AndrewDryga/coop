@@ -100,7 +100,8 @@ impl Shell {
         self.start_task(window, cx);
     }
 
-    /// Cmd-Return: sends the typed answer from the answer field, or approves the open request.
+    /// Cmd-Return: sends the typed answer from the answer field, or approves the open request while no
+    /// other field has the keyboard.
     /// Only a request's first question: a question that appears after a yes, such as whether to
     /// trust a server's keys, is answered with its button, so a quick second press says nothing to it.
     pub fn send_or_approve(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -109,6 +110,12 @@ impl Shell {
         }
         if self.answer_input.read(cx).focus_handle(cx).is_focused(window) {
             return self.send_answer(cx);
+        }
+        // An approval widens what agents may reach, so a key press must never give one by
+        // accident: while another field has the keyboard, such as a search or the drawer's message
+        // box, the request waits for its button. The approval panels hold no text field.
+        if crate::input::typing(window) {
+            return;
         }
         let first = |r: &crate::approve::Review| r.question.is_some() && r.answered.is_empty() && r.done.is_none();
         if self.page == Page::Network

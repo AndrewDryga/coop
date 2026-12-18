@@ -362,7 +362,7 @@ fn menus_and_keys(cx: &mut App, checks_available: bool) {
     cx.on_action(|_: &NextUnviewed, cx| {
         with_window(cx, |shell, window, cx| {
             // A button or the unfocused diff can have an empty key context.
-            if !window.context_stack().iter().any(|context| context.contains("TextInput")) {
+            if !input::typing(window) {
                 views::review::advance(shell, cx);
             }
         })

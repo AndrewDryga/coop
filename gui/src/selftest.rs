@@ -1120,7 +1120,21 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
             .unwrap_or(false)
     };
     check("a request nobody answered still waits", waiting(cx));
-    // Cmd-Return approves the open request, as its Approve button does.
+    // A key press in another field never approves: with the cursor in the activity search, which
+    // keeps the request open behind it, Cmd-Return leaves the request waiting.
+    let _ = window.update(cx, |shell, window, cx| {
+        shell.open_activity(false, true, cx);
+        window.focus(&gpui::Focusable::focus_handle(shell.activity.search.read(cx), cx), cx);
+    });
+    send(cx, vec![]);
+    key(cx, "cmd-enter");
+    cx.background_executor().timer(Duration::from_millis(300)).await;
+    check("cmd-return in the Network page's search leaves the request waiting", waiting(cx));
+    let _ = window.update(cx, |shell, window, cx| {
+        shell.activity.open = false;
+        window.blur(cx);
+    });
+    // Cmd-Return approves the open request, as its Approve button does, while no field has the keyboard.
     key(cx, "cmd-enter");
     cx.background_executor().timer(Duration::from_millis(300)).await;
     check("approving in the panel with cmd-return settles the request", !waiting(cx));
@@ -1261,6 +1275,11 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
             question.as_deref() == Some("Trust these host keys?") && *keys && done.is_none() && *no_console
         }),
     );
+    // The question after a yes is answered only by its button: a quick second Cmd-Return says nothing.
+    key(cx, "cmd-enter");
+    cx.background_executor().timer(Duration::from_millis(300)).await;
+    let kept = window.update(cx, |shell, _, _| shell.approve.as_ref().map(|s| (s.review().question, s.done()))).ok().flatten();
+    check("cmd-return never answers the question that follows a yes", kept == Some((Some("Trust these host keys?".into()), None)));
     let _ = window.update(cx, |shell, _, cx| shell.answer_approval(true, cx));
     let settled = window.update(cx, |shell, _, _| shell.approve.as_ref().and_then(|s| s.done())).ok().flatten();
     check("trusting them in the panel saves the review", settled == Some(true));

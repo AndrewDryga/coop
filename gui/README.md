@@ -63,7 +63,7 @@ and skips the real project, account, network and container readers.
 | cmd-k | Go to a project, fork, task or command tab by typing |
 | cmd-shift-n | Open the next thing that needs you, in the Needs you page's order |
 | cmd-n | New task |
-| cmd-return | Send the typed answer from the answer field, or approve the open request's first question |
+| cmd-return | Send the typed answer from the answer field, or approve the open request's first question while no other text field has the keyboard |
 | cmd-f | Put the cursor in the page's search field (Tasks, Review, Diagnostics, network activity) |
 | cmd-r | Read the projects in view again |
 | cmd-o | Open a project |
