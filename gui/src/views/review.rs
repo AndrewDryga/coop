@@ -5107,12 +5107,15 @@ fn commit_detail(shell: &Shell, w: &World, project: &str, sha: &str, cx: &mut Co
                 .when_some(shell.commit_from.clone(), |d, from| {
                     let to = from.clone();
                     let branch = w.project(&from).and_then(|p| p.branch.as_ref()).map_or("", |b| b.name.as_str());
+                    let goes = if branch.is_empty() { format!("Goes back to {from}") } else { format!("Goes back to {from} on {branch}") };
                     d.child(
-                        // Tight at the left, so its arrow lines up with the heading under it.
-                        ButtonSize::REGULAR
-                            .ghost_frame("commit-back", false)
+                        // Tight at the left, so its arrow lines up with the heading under it. As
+                        // wide as its label: the column would stretch it across the page.
+                        crate::controls::probe(ButtonSize::REGULAR.ghost_frame("commit-back", false), || "commit back")
+                            .self_start()
                             .px(px(theme::SPACE_6))
                             .max_w_full()
+                            .tooltip(tip(goes))
                             .on_click(cx.listener(move |this, _, _, cx| this.open_branch(&to, cx)))
                             .child(icon("left", theme::ICON_SM, theme::muted()))
                             .child(project_branch(&from, branch, cx)),

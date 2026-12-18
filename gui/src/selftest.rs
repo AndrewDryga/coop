@@ -2723,6 +2723,9 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
             "a commit opened from a branch remembers the way back",
             !sha.is_empty() && window.update(cx, |shell, _, _| shell.commit_from.as_deref() == Some("dispatch")).unwrap_or(false),
         );
+        // The way back is a button as wide as its label at the page's left, not a bar across it.
+        let back = drawn_box(any, cx, "commit back").await;
+        check("the way back to the branch is a small button at the left", back.is_some_and(|b| b.size.width < px(300.) && b.left() < px(800.)));
         let _ = window.update(cx, |shell, _, cx| shell.open_branch("dispatch", cx));
         send(cx, Vec::new());
     }
