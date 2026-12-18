@@ -270,6 +270,9 @@ On the Tasks timeline, gray marks time in the queue, green marks time in progres
 and amber marks time blocked. Hover a segment for its dates and duration. The
 in-progress total adds separate claims and excludes waits. Older tasks may only
 have recorded loop work or no timing information.
+The − and + buttons beside 24h, 7d and 30d zoom the chart, as Cmd or Ctrl with the scroll wheel
+does over it; **Fit** is lit while the chart is zoomed and returns it to the range. A line under
+the figures names the planned slot, the waits-for arrow and the line for now.
 
 Search covers the whole task archive, including cards beyond the first page. When two
 queues use the same task ID, the cards show their queue and actions use that queue.

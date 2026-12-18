@@ -2764,6 +2764,33 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                                     }))
                                 }),
                             ))
+                            .child({
+                                // Zoom beside the ranges; Fit is lit while the chart is zoomed and goes back to the range.
+                                let (more, less) = super::timeline::can_zoom(shell);
+                                let zoomed = shell.timeline_scale != 1.0;
+                                div()
+                                    .flex()
+                                    .flex_none()
+                                    .items_center()
+                                    .gap(px(2.))
+                                    .child(
+                                        icon_button_if("timeline-zoom-out", "minus", if less { "Zoom out  ⌘ scroll" } else { "Zoomed out as far as the chart goes" }, less)
+                                            .when(less, |d| d.on_click(cx.listener(|this, _, _, cx| this.timeline_zoom(1.0 / 1.5, cx)))),
+                                    )
+                                    .child(
+                                        icon_button_if("timeline-zoom-in", "plus", if more { "Zoom in  ⌘ scroll" } else { "Zoomed in as far as the chart goes" }, more)
+                                            .when(more, |d| d.on_click(cx.listener(|this, _, _, cx| this.timeline_zoom(1.5, cx)))),
+                                    )
+                                    .child(
+                                        toggle_chip("timeline-fit", "Fit", None, zoomed, theme::cyan())
+                                            .ml(px(2.))
+                                            .tooltip(tip(if zoomed { "Back to the range's whole span" } else { "The chart shows the range's whole span" }))
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                (this.timeline_scale, this.timeline_pan) = (1.0, 0.0);
+                                                cx.notify();
+                                            })),
+                                    )
+                            })
                         }),
                 )
                 .when(fits && has_row, |d| d.child(chips_slot.take().unwrap()))

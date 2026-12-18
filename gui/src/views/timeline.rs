@@ -376,16 +376,27 @@ impl Shell {
         }
         let old = span(self);
         if zoom {
-            let now = day_frac(SystemTime::now());
-            let at = (f32::from(ev.position.x - area.origin.x) / width) as f64;
-            let under = now - old + self.timeline_pan + at * old * (1.0 + AHEAD);
-            let new = (old * (-(dy as f64) * 0.004).exp()).clamp(SPAN.0, SPAN.1);
-            self.timeline_scale = new / self.timeline_days.max(1) as f64;
-            self.timeline_pan = under - at * new * (1.0 + AHEAD) - now + new;
+            self.zoom_about(((dy as f64) * 0.004).exp(), (f32::from(ev.position.x - area.origin.x) / width) as f64);
         } else {
             self.timeline_pan = (self.timeline_pan - dx as f64 / width as f64 * old * (1.0 + AHEAD)).clamp(-720.0, 720.0);
         }
         cx.stop_propagation();
+        cx.notify();
+    }
+
+    /// Shows `by` times fewer days, keeping the moment at `at` (a share of the chart's width) in place.
+    fn zoom_about(&mut self, by: f64, at: f64) {
+        let old = span(self);
+        let now = day_frac(SystemTime::now());
+        let under = now - old + self.timeline_pan + at * old * (1.0 + AHEAD);
+        let new = (old / by).clamp(SPAN.0, SPAN.1);
+        self.timeline_scale = new / self.timeline_days.max(1) as f64;
+        self.timeline_pan = under - at * new * (1.0 + AHEAD) - now + new;
+    }
+
+    /// The zoom buttons beside the range chips: about the middle of the chart.
+    pub fn timeline_zoom(&mut self, by: f64, cx: &mut Context<Self>) {
+        self.zoom_about(by, 0.5);
         cx.notify();
     }
 
@@ -610,14 +621,17 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
     let figure = |value: String, label: &'static str, says: &'static str, tint: gpui::Hsla| {
         div().id(label).flex().items_baseline().gap(px(6.)).tooltip(tip(says)).child(num(value).text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(tint)).child(div().text_size(px(12.)).text_color(theme::muted()).child(label))
     };
+    // The figures wrap onto a second line in a narrow window, never cut in a word.
     let figures = div()
         .flex_none()
-        .h(px(34.))
+        .min_h(px(34.))
+        .py(px(6.))
         .px(px(4.))
         .flex()
+        .flex_wrap()
         .items_center()
-        .gap(px(22.))
-        .overflow_hidden()
+        .gap_x(px(22.))
+        .gap_y(px(4.))
         .child(figure(if per_day >= 10.0 { format!("{per_day:.0}") } else { format!("{per_day:.1}") }, "finished a day", "Tasks closed by a commit in the time the chart shows, per day.", theme::text()))
         .when_some(took.get(took.len() / 2).copied(), |d, days| d.child(figure(fmt_dur((days * 86_400.0) as u64), "start to done", "The typical time from an agent's first stage on a task to its last, for the tasks finished in view.", theme::text())))
         .when(open_time > 0.0, |d| d.child(figure(format!("{:.0}%", waited / open_time * 100.0), "waiting for you", "Of the time the open tasks in view have existed, the share spent waiting for your answer.", if waited / open_time > 0.25 { theme::amber() } else { theme::text() })))
@@ -1385,6 +1399,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
             .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| this.timeline_move(ev, cx)))
             .on_mouse_up(MouseButton::Left, cx.listener(|this, _: &MouseUpEvent, _, _| this.timeline_drag = None))
             .child(figures)
+            .child(legend())
             .child(axis)
             .child(
                 div()
@@ -1536,6 +1551,40 @@ fn span_lines(it: &Item, now: f64, stuck: Option<String>, run: Option<&Run>, sta
         .or_else(|| stages?.iter().rev().find(|s| !s.agent.is_empty()).map(|s| s.agent.clone()));
     lines.extend(agent.map(|a| format!("Agent {a}")));
     lines
+}
+
+/// Whether the chart can zoom further in and further out.
+pub fn can_zoom(shell: &Shell) -> (bool, bool) {
+    let days = span(shell);
+    (days > SPAN.0 * 1.001, days < SPAN.1 * 0.999)
+}
+
+/// One line that names the marks the chart draws without words: a queued task's planned
+/// slot, the line from a task to the one it waits for, and the line for now.
+fn legend() -> Div {
+    let item = |sample: Div, label: &'static str| {
+        div().flex().flex_none().items_center().gap(px(6.)).child(sample).child(label)
+    };
+    div()
+        .flex_none()
+        .px(px(4.))
+        .pb(px(4.))
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap_x(px(16.))
+        .gap_y(px(4.))
+        .text_size(px(11.5))
+        .text_color(theme::muted())
+        .child(item(
+            div().w(px(16.)).h(px(10.)).rounded(px(2.)).border_1().border_dashed().border_color(alpha(theme::cyan(), 0.5)).bg(alpha(theme::cyan(), 0.10)),
+            "Planned slot, in queue order",
+        ))
+        .child(item(
+            div().flex().items_center().child(div().w(px(12.)).h(px(1.5)).bg(alpha(theme::cyan(), 0.7))).child(icon("arrow", 9., alpha(theme::cyan(), 0.7))),
+            "Waits for another task",
+        ))
+        .child(item(div().w(px(1.5)).h(px(12.)).bg(alpha(theme::cyan(), 0.55)), "Now"))
 }
 
 /// The ranges the timeline offers, as (label, days).

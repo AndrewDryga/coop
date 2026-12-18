@@ -2284,6 +2284,22 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     );
     check("a queued task that waits on another starts after that one's bar", starts.is_some_and(|(_, freed, after)| after > freed + 46.));
     if !starts.is_some_and(|(free, freed, after)| free == freed && after > freed + 46.) { println!("      {picked:?} {starts:?}"); }
+    // The zoom buttons beside the ranges: in, out again to the range, and no further than the chart goes.
+    let zoomed = window
+        .update(cx, |shell, _, cx| {
+            let was = (shell.timeline_days, shell.timeline_scale, shell.timeline_pan);
+            (shell.timeline_days, shell.timeline_scale, shell.timeline_pan) = (7, 1.0, 0.0);
+            shell.timeline_zoom(1.5, cx);
+            let closer = views::timeline::span(shell) < 7.0;
+            shell.timeline_zoom(1.0 / 1.5, cx);
+            let back = (views::timeline::span(shell) - 7.0).abs() < 1e-6 && shell.timeline_pan.abs() < 1e-6;
+            (0..40).for_each(|_| shell.timeline_zoom(1.5, cx));
+            let stops = views::timeline::can_zoom(shell) == (false, true);
+            (shell.timeline_days, shell.timeline_scale, shell.timeline_pan) = was;
+            closer && back && stops
+        })
+        .unwrap_or(false);
+    check("the timeline's zoom buttons zoom in, back out to the range, and stop at the closest view", zoomed);
     // Moving through time keeps the open task's row where it is on screen.
     let (page, scope) = window.update(cx, |shell, _, _| (shell.page, shell.scope.clone())).unwrap_or((Page::Tasks, Default::default()));
     let open = window.update(cx, |shell, _, cx| {
