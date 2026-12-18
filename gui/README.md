@@ -928,7 +928,7 @@ target/debug/coop-gui --demo --page network --shot /tmp/network.png
 target/debug/coop-gui --demo --page network --scope ledger:loop --shot /tmp/one-agent.png
 ```
 
-`--selftest` opens a hidden window on simulated data, sends it real clicks and key presses, and
+`--selftest` requires the development build with the default `shots` feature. It opens a hidden window on simulated data, sends it real clicks and key presses, and
 checks what the view did: the Overview's figures and limits opening their pages, narrowing to a
 project and to an agent, navigation, opening and closing
 a task, typing and sending an answer, opening a container's log, stopping and starting a

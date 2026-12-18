@@ -306,8 +306,7 @@ OPTIONS
   --open-task       with --shot: open the first blocked task's detail
   --scope <p[:a]>   start narrowed to a project, or to one agent in it named
                     as the rail names it, for example atlas-api:loop
-  --selftest        click through a hidden window on simulated data and
-                    report what worked; exits 1 on a failure
+  --selftest        run the simulated window tests (requires the shots feature)
   --check-bundle    say which coop, history reader and updater this app carries,
                     and exit 1 when one it should carry is missing
   --notify-test     post one test notification and quit
@@ -485,6 +484,9 @@ fn args() -> Args {
             },
             "--push-test" => a.push_test = true,
             "--selftest" => {
+                if !cfg!(feature = "shots") {
+                    fail("--selftest needs the shots feature. Run make desktop-test in the source checkout.");
+                }
                 // The views of the scratch repositories it reads go in its own folder, removed at its end.
                 git::set_root(std::env::temp_dir().join(format!("coop-gui-brief-{}", std::process::id())).join("gitviews"));
                 a.selftest = true;
