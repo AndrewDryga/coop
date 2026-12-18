@@ -602,7 +602,7 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                 .rounded(px(theme::RADIUS_4))
                 .bg(if on { pink } else { alpha(pink, 0.85) })
                 .text_size(px(theme::TEXT_XS))
-                .font_weight(FontWeight::BOLD)
+                .font_weight(FontWeight::SEMIBOLD)
                 .font_features(theme::tnum())
                 .text_color(gpui::white())
                 .child((i + 1).to_string())
@@ -1194,7 +1194,7 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                         .flex()
                         .flex_col()
                         .gap(px(theme::SPACE_12))
-                        .child(div().text_size(px(theme::TEXT_MD)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child("Compare with"))
+                        .child(div().text_size(px(theme::TEXT_LG)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child("Compare with"))
                         .child(
                             div()
                                 .flex_1()

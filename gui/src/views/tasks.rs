@@ -267,6 +267,7 @@ pub enum Prose {
     Para(Rich),
     Title(Rich),
     Heading(Rich),
+    Subheading(Rich),
     /// A line that is only "Options:", which heads what follows.
     Label(Rich),
     Check(bool, Rich),
@@ -350,9 +351,12 @@ fn parse_prose(text: &str, skip_title: bool) -> Vec<Prose> {
                 continue;
             }
             out.push(Prose::Title(line(h)));
-        } else if let Some(h) = trimmed.strip_prefix("## ").or_else(|| trimmed.strip_prefix("### ")) {
+        } else if let Some(h) = trimmed.strip_prefix("## ") {
             flush(&mut out, &mut para);
             out.push(Prose::Heading(line(h)));
+        } else if let Some(h) = trimmed.strip_prefix("### ") {
+            flush(&mut out, &mut para);
+            out.push(Prose::Subheading(line(h)));
         } else if let Some(rest) = trimmed.strip_prefix("- [x] ").or_else(|| trimmed.strip_prefix("- [X] ")) {
             flush(&mut out, &mut para);
             out.push(Prose::Check(true, line(&carried(rest, &all, &mut i))));
@@ -431,16 +435,20 @@ fn draw_prose(blocks: &[Prose], doc: &Doc, cx: &mut Context<Shell>) -> Div {
             Prose::Para(rich) => out.child(div().mt(px(theme::SPACE_8)).text_color(theme::body()).line_height(relative(1.6)).child(doc.read(rich, cx))),
             Prose::Title(rich) => {
                 let h = doc.read(rich, cx);
-                out.child(div().mt(px(theme::SPACE_6)).text_size(px(theme::TEXT_LG)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(h))
+                out.child(div().mt(px(theme::SPACE_6)).text_size(px(theme::TEXT_XL)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(h))
             }
             Prose::Heading(rich) => {
                 let h = doc.read(rich, cx);
-                out.child(div().mt(px(theme::SPACE_16)).text_size(px(theme::TEXT_BASE)).font_weight(FontWeight::SEMIBOLD).text_color(theme::muted()).child(h))
+                out.child(div().mt(px(theme::SPACE_16)).text_size(px(theme::TEXT_LG)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(h))
+            }
+            Prose::Subheading(rich) => {
+                let h = doc.read(rich, cx);
+                out.child(div().mt(px(theme::SPACE_12)).text_size(px(theme::TEXT_LG)).font_weight(FontWeight::MEDIUM).text_color(theme::text()).child(h))
             }
             Prose::Label(rich) => out.child(
                 div()
                     .mt(px(theme::SPACE_16))
-                    .text_size(px(theme::TEXT_BASE))
+                    .text_size(px(theme::TEXT_SM))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme::muted())
                     .child(doc.read(rich, cx)),
@@ -513,7 +521,6 @@ pub const SECTION_H: f32 = 38.;
 fn section_title(
     ix: usize,
     title: &'static str,
-    glyph: &'static str,
     edge: Option<bool>,
     first: bool,
     right: Option<Div>,
@@ -542,8 +549,7 @@ fn section_title(
         })
         // Pinned, the whole row goes to its section. No arrow: none of the sections folds.
         .when(edge.is_some(), |d| interactive(d).bg(theme::rail()).hover(|s| s.bg(theme::surface())).tooltip(tip(format!("Go to {title}"))))
-        .child(icon(glyph, theme::ICON_SM, theme::muted()))
-        .child(div().text_size(px(theme::TEXT_SM)).font_weight(FontWeight::SEMIBOLD).text_color(theme::body()).child(title))
+        .child(section_label(title, None))
         .child(div().flex_1())
         .children(right)
 }
@@ -554,7 +560,7 @@ fn section_title(
 /// one of the person's messages to the next.
 fn sections(
     shell: &Shell,
-    parts: Vec<(&'static str, &'static str, gpui::AnyElement)>,
+    parts: Vec<(&'static str, gpui::AnyElement)>,
     progress: Option<(u32, u32, gpui::Hsla)>,
     counts: Vec<(&'static str, usize)>,
     cx: &mut Context<Shell>,
@@ -618,7 +624,7 @@ fn sections(
     let said_at: Vec<f32> = shell.question_tops.borrow().iter().map(|t| t + used - shell.question_used.get()).collect();
     shell.question_used.set(used);
     shell.question_tops.borrow_mut().clear();
-    let titles: Vec<(&'static str, &'static str)> = parts.iter().map(|p| (p.0, p.1)).collect();
+    let titles: Vec<&'static str> = parts.iter().map(|p| p.0).collect();
     // How far the subtasks are, on the right of their title.
     // How many things a section lists, for those that list files.
     let listed = move |title: &str| {
@@ -644,13 +650,13 @@ fn sections(
         _ => listed(title),
     };
     let pinned = |ix: usize, at_top: bool, cx: &mut Context<Shell>| {
-        let (title, glyph) = titles[ix];
+        let title = titles[ix];
         let talk = title == "Conversation";
         let right = right(title);
-        section_title(ix, title, glyph, Some(at_top), false, right)
+        section_title(ix, title, Some(at_top), false, right)
             .on_click(cx.listener(move |this, _, _, cx| this.jump_section(ix, talk && !at_top, cx)))
     };
-    let talk_at = titles.iter().position(|t| t.0 == "Conversation");
+    let talk_at = titles.iter().position(|t| *t == "Conversation");
     let top_titles: Vec<gpui::Stateful<Div>> = over.iter().map(|ix| pinned(*ix, true, cx)).collect();
     let bottom_titles: Vec<gpui::Stateful<Div>> = under.iter().map(|ix| pinned(*ix, false, cx)).collect();
     let last = n.saturating_sub(1);
@@ -670,7 +676,7 @@ fn sections(
                     let at_end = f32::from(handle.offset().y) + dy <= -f32::from(handle.max_offset().y) + 24.0;
                     this.thread_follow.set(dy <= 0.0 && at_end);
                 }))
-                .children(parts.into_iter().enumerate().map(|(ix, (title, glyph, body))| {
+                .children(parts.into_iter().enumerate().map(|(ix, (title, body))| {
                     let right = right(title);
                     let bottom = if Some(ix) == talk_at && !said_at.is_empty() {
                         52.
@@ -680,7 +686,7 @@ fn sections(
                         20.
                     };
                     div()
-                        .child(section_title(ix, title, glyph, None, ix == 0, right))
+                        .child(section_title(ix, title, None, ix == 0, right))
                         .child(div().px(px(theme::SPACE_20)).pb(px(bottom)).child(body))
                 }))
                 .when(n == 0, |d| d.child(empty_state("file", "No task description here", "")))
@@ -792,7 +798,7 @@ fn without_choices(text: &str) -> String {
 
 /// A small heading inside the decision card.
 fn decision_label(text: &'static str) -> Div {
-    div().mt(px(theme::SPACE_16)).text_size(px(theme::TEXT_BASE)).font_weight(FontWeight::SEMIBOLD).text_color(theme::muted()).child(text)
+    section_label(text, None).mt(px(theme::SPACE_16))
 }
 
 /// One option of a decision as a row to press: its letter, its text, and a mark on the one the
@@ -921,7 +927,7 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
         )
         .child({
             let blocked = !decision_text.trim().is_empty() && t.state == TaskState::Blocked;
-            let mut parts: Vec<(&'static str, &'static str, gpui::AnyElement)> = Vec::new();
+            let mut parts: Vec<(&'static str, gpui::AnyElement)> = Vec::new();
             // Parsed once for each version of a file, not on every frame.
             let task_doc = Doc::of_task(shell, &project.name, &t.id, "task");
             let task_text = kept_prose(&task_doc, &docs.task, true, |text| split_subtasks(text).0);
@@ -930,7 +936,6 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
             if blocked {
                 parts.push((
                     "Decision",
-                    "question",
                     div()
                         // Every question of a task that asks several: an answered one with its
                         // answer, an open one to pick. The picked one is the block under the list.
@@ -943,7 +948,7 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                                     .flex()
                                     .flex_col()
                                     .gap(px(theme::SPACE_2))
-                                    .child(div().mb(px(theme::SPACE_2)).text_size(px(theme::TEXT_SM)).text_color(theme::muted()).child(format!("{} of {} answered", all.answered, all.total)))
+                                    .child(div().mb(px(theme::SPACE_2)).text_size(px(theme::TEXT_SM)).text_color(theme::muted()).font_features(theme::tnum()).child(format!("{} of {} answered", all.answered, all.total)))
                                     .children(all.all.iter().map(|q| {
                                         let (number, on) = (q.number, current == Some(q.number));
                                         action_if(("question-row", q.number), !q.answered && !on)
@@ -1062,11 +1067,10 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
             }
             if !docs.shots.is_empty() && t.state == TaskState::Done {
                 let shots = screenshots(shell, &docs.shots, &opened_paths(shell, t), None, cx);
-                parts.push(("Screenshots", "image", shots.into_any_element()));
+                parts.push(("Screenshots", shots.into_any_element()));
             }
             parts.push((
                 "The task",
-                "tasks",
                 div()
                     .child(
                         action("copy-id")
@@ -1085,19 +1089,19 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                     .into_any_element(),
             ));
             if !subtasks.is_empty() {
-                parts.push(("Subtasks", "check", draw_prose(&subtasks, &subtasks_doc, cx).into_any_element()));
+                parts.push(("Subtasks", draw_prose(&subtasks, &subtasks_doc, cx).into_any_element()));
             }
             if !docs.shots.is_empty() && t.state != TaskState::Done {
                 let shots = screenshots(shell, &docs.shots, &opened_paths(shell, t), None, cx);
-                parts.push(("Screenshots", "image", shots.into_any_element()));
+                parts.push(("Screenshots", shots.into_any_element()));
             }
             if !docs.files.is_empty() {
-                parts.push(("Artifacts", "paperclip", artifacts(shell, &docs.files, cx).into_any_element()));
+                parts.push(("Artifacts", artifacts(shell, &docs.files, cx).into_any_element()));
             }
             if !decision_text.trim().is_empty() && t.state != TaskState::Blocked {
                 let doc = Doc::of_task(shell, &project.name, &t.id, "answered");
                 let blocks = kept_prose(&doc, decision_text, false, str::to_string);
-                parts.push(("Decision, answered", "question", draw_prose(&blocks, &doc, cx).into_any_element()));
+                parts.push(("Decision, answered", draw_prose(&blocks, &doc, cx).into_any_element()));
             }
             let state_doc = Doc::of_task(shell, &project.name, &t.id, "state");
             let state = kept_prose(&state_doc, &docs.state, false, |text| match says_something(text) {
@@ -1105,15 +1109,14 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                 false => String::new(),
             });
             if !state.is_empty() {
-                parts.push(("Where it stands", "gauge", draw_prose(&state, &state_doc, cx).into_any_element()));
+                parts.push(("Where it stands", draw_prose(&state, &state_doc, cx).into_any_element()));
             }
             parts.push((
                 "Activity",
-                "clock",
                 activity(w, project, t, &docs.log, thread.as_ref().is_some_and(|th| th.busy()), cx).into_any_element(),
             ));
             if let Some(th) = thread.as_ref().filter(|th| !th.is_empty() || th.state() != crate::acp::State::Off) {
-                parts.push(("Conversation", "comment", said(shell, w, th, blocked, cx).into_any_element()));
+                parts.push(("Conversation", said(shell, w, th, blocked, cx).into_any_element()));
             }
             sections(
                 shell,
@@ -1161,7 +1164,7 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                     })
                 })
                 .when(answering, |d| {
-                    d.child(div().text_size(px(theme::TEXT_MD)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child("Your answer"))
+                    d.child(section_label("Your answer", None))
                         .when_some(shell.answer_refused(), |d, why| d.child(notice(Tone::Fail, "co:op did not take the answer", why.to_string())))
                 })
                 .child(if answering { answer_box(shell, cx) } else { composer_box(shell, thread.as_ref(), cx) })
@@ -1831,7 +1834,7 @@ fn card_meta(
                             })),
                             None => d,
                         })
-                        .child(icon("commit", theme::ICON_SM, theme::success()))
+                        .child(icon("commit", theme::ICON_SM, theme::muted()))
                         .child(mono(c.sha.chars().take(7).collect::<String>()).flex_none().text_size(px(theme::TEXT_XS)).text_color(theme::body()))
                         .child(card_delta("+", c.added, theme::success()))
                         .child(card_delta("−", c.removed, theme::danger())),
@@ -2120,7 +2123,7 @@ fn card(
                     .border_color(alpha(theme::working(), 0.22))
                     .bg(alpha(theme::working(), 0.08))
                     .text_size(px(theme::TEXT_SM))
-                    .child(charts::pulse(theme::working(), ix as f32 * 0.37).size(px(12.)).flex_none())
+                    .child(charts::pulse(theme::working(), ix as f32 * 0.37).size(px(theme::ICON_XS)).flex_none())
                     .child(agent_icon(&agent, RunKind::Loop, theme::ICON_SM, theme::text()))
                     .child(div().min_w_0().text_color(theme::text()).clipped(if who.is_empty() { agent.clone() } else { who }))
                     .when(!stage.is_empty(), |d| {
@@ -3111,7 +3114,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                     .gap(px(theme::SPACE_8))
                     .child(div().flex_none().size(px(6.)).rounded_full().bg(col.color))
                     .child(div().min_w_0().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).clipped(col.title.clone()))
-                    .child(num(fmt_count(col.count as u64)).text_color(theme::muted()))
+                    .child(count_num(fmt_count(col.count as u64)))
                     // The Todo column starts and stops the agents that work it.
                     .when(col.key == format!("s{}", TaskState::Todo.index()), |d| {
                         let mut names: Vec<&str> = col.tasks.iter().map(|a| a.of(&projects)).filter(|(_, t)| t.more.not_before.is_none()).map(|(p, _)| p.name.as_str()).collect();
@@ -3402,21 +3405,13 @@ fn label_field(shell: &Shell, w: &World, labels: &[String], boxed: bool, window:
 }
 
 /// A heading of the New task form with its mark.
-fn form_head(glyph: &'static str, title: &'static str) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .gap(px(theme::SPACE_6))
-        .text_size(px(theme::TEXT_SM))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(theme::muted())
-        .child(icon(glyph, theme::ICON_SM, theme::muted()))
-        .child(title)
+fn form_head(title: &'static str) -> Div {
+    section_label(title, None)
 }
 
 /// One part of the New task form: its heading, then its field.
-fn form_part(glyph: &'static str, title: &'static str, body: impl IntoElement) -> Div {
-    div().flex().flex_col().gap(px(theme::SPACE_8)).child(form_head(glyph, title)).child(body)
+fn form_part(title: &'static str, body: impl IntoElement) -> Div {
+    div().flex().flex_col().gap(px(theme::SPACE_8)).child(form_head(title)).child(body)
 }
 
 /// A small picture of a file, square, that opens the full one.
@@ -3711,10 +3706,10 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
                 .flex_col()
                 .gap(px(theme::SPACE_16))
                 .when((projects.len() > 1 || project.is_none()) && projects.len() > PROJECT_CHIPS, |d| {
-                    d.child(form_part("layers", "Project", project_picker(shell, &projects, &chosen, cx)))
+                    d.child(form_part("Project", project_picker(shell, &projects, &chosen, cx)))
                 })
                 .when((projects.len() > 1 || project.is_none()) && projects.len() <= PROJECT_CHIPS, |d| {
-                    d.child(form_part("layers", "Project", div().flex().flex_wrap().gap(px(theme::SPACE_6)).children(projects.iter().enumerate().map(|(i, p)| {
+                    d.child(form_part("Project", div().flex().flex_wrap().gap(px(theme::SPACE_6)).children(projects.iter().enumerate().map(|(i, p)| {
                         let (name, dir) = (p.name.clone(), p.path.clone());
                         toggle_chip(("create-project", i), p.name.clone(), None, p.name == chosen, theme::cyan()).on_click(cx.listener(
                             move |this, _, _, cx| {
@@ -3724,11 +3719,10 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
                     }))))
                 })
                 .when_some(project.filter(|p| p.queues.len() > PROJECT_CHIPS), |d, p| {
-                    d.child(form_part("folder", queue_heading(p), queue_picker(shell, p, queue, cx)))
+                    d.child(form_part(queue_heading(p), queue_picker(shell, p, queue, cx)))
                 })
                 .when_some(project.filter(|p| (p.queues.len() > 1 || queue.is_none()) && p.queues.len() <= PROJECT_CHIPS), |d, p| {
                     d.child(form_part(
-                        "folder",
                         queue_heading(p),
                         div()
                             .flex()
@@ -3755,12 +3749,11 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
                 .child(div().pb(px(theme::SPACE_12)).border_b_1().border_color(crate::input::frame(&shell.create_inputs[0], theme::rule())).child(shell.create_inputs[0].clone()))
                 // One question first: what it says becomes the task's Context. The rest an agent
                 // can write; it waits under Details.
-                .child(form_part("question", "What do you want?", shell.create_inputs[1].clone()))
+                .child(form_part("What do you want?", shell.create_inputs[1].clone()))
                 .child(probe(details_toggle(shell, cx), || "create details"))
-                .when(details, |d| d.child(form_part("check-circle", "Acceptance", shell.create_inputs[2].clone())))
-                .when(details, |d| d.child(form_part("bulb", "Approach", shell.create_inputs[3].clone())))
+                .when(details, |d| d.child(form_part("Acceptance", shell.create_inputs[2].clone())))
+                .when(details, |d| d.child(form_part("Approach", shell.create_inputs[3].clone())))
                 .when(details, |d| d.child(form_part(
-                    "check",
                     "Subtasks",
                     div()
                         .flex()
@@ -3856,12 +3849,11 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
                             })
                         }),
                 )))
-                .when(details, |d| d.child(form_part("layers", "Labels", label_field(shell, w, &shell.create_labels, true, window, cx))))
+                .when(details, |d| d.child(form_part("Labels", label_field(shell, w, &shell.create_labels, true, window, cx))))
                 .when(details && !shell.create_backlog, |d| {
-                    d.child(div().flex().items_center().child(form_head("up", "Priority").flex_1()).child(priority))
+                    d.child(div().flex().items_center().child(form_head("Priority").flex_1()).child(priority))
                 })
                 .child(form_part(
-                    "paperclip",
                     "Attachments",
                     div()
                         .flex()
@@ -4508,7 +4500,7 @@ fn detail_extras(shell: &Shell, w: &World, p: &Project, t: &Task, cx: &mut Conte
                     .items_center()
                     .gap(px(theme::SPACE_8))
                     .text_size(px(theme::TEXT_BASE))
-                    .child(charts::pulse(theme::working(), 0.2).size(px(14.)))
+                    .child(charts::pulse(theme::working(), 0.2).size(px(theme::ICON_SM)))
                     .child(agent_icon(&r.agent, r.kind, theme::ICON_SM, theme::text()))
                     .child({
                         let (who, about) = super::overview::run_who(r);
@@ -4685,10 +4677,7 @@ fn delivery(shell: &Shell, w: &World, p: &Project, t: &Task, cx: &mut Context<Sh
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(theme::SPACE_6))
-                    .text_size(px(theme::TEXT_SM))
-                    .child(div().font_weight(FontWeight::SEMIBOLD).text_color(theme::muted()).child("Changes"))
-                    .when(long, |d| d.child(num(n.to_string()).text_size(px(theme::TEXT_SM)).text_color(theme::muted()))),
+                    .child(section_label("Changes", long.then(|| n.to_string()))),
             )
             .child(
                 div().rounded(px(theme::RADIUS_10)).bg(theme::bg()).border_1().border_color(theme::ring()).overflow_hidden().child(
@@ -6140,16 +6129,16 @@ fn rich_view(
         out = out.child(match block {
             Block::Text(rich) => div().child(reader(part, rich, cx)),
             Block::Heading(level, rich) => {
-                let (size, line, gap) = match level {
-                    1 => (18., 26., 8.),
-                    2 => (15.5, 23., 6.),
-                    _ => (13.5, 21., 2.),
+                let (size, line, gap, weight) = match level {
+                    1 => (theme::TEXT_XL, 26., 8., FontWeight::SEMIBOLD),
+                    2 => (theme::TEXT_LG, 23., 6., FontWeight::SEMIBOLD),
+                    _ => (theme::TEXT_LG, 21., 2., FontWeight::MEDIUM),
                 };
                 div()
                     .when(bi > 0, |d| d.mt(px(gap)))
                     .text_size(px(size))
                     .line_height(px(line))
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .font_weight(weight)
                     .text_color(theme::text())
                     .child(reader(part, rich, cx))
             }
@@ -7285,7 +7274,7 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
             .flex()
             .items_center()
             .gap(px(theme::SPACE_8))
-            .child(charts::pulse(color, 0.0).size(px(12.)).flex_none())
+            .child(charts::pulse(color, 0.0).size(px(theme::ICON_XS)).flex_none())
             .child(
                 div()
                     .min_w_0()
@@ -8185,7 +8174,7 @@ pub fn fork_ask(shell: &Shell, cx: &mut Context<Shell>) -> Option<gpui::Stateful
         .flex()
         .flex_col()
         .gap(px(theme::SPACE_12))
-        .child(div().text_size(px(theme::TEXT_LG)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(title))
+        .child(div().font_family(theme::DISPLAY).text_size(px(theme::TEXT_XL)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(title))
         .child(div().text_size(px(theme::TEXT_MD)).line_height(px(19.)).text_color(theme::body()).child(says))
         .child(
             div()

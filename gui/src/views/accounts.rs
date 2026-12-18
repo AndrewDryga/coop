@@ -1,7 +1,7 @@
 use gpui::{Context, Div, FontWeight, IntoElement, SharedString, div, prelude::*, px};
 
 use crate::model::*;
-use crate::theme::{self, MONO};
+use crate::theme;
 use crate::ui::*;
 
 fn limit_row(l: &Limit) -> Div {
@@ -98,7 +98,7 @@ fn account(provider: &str, a: &Account, ix: usize, plan_row: bool, cx: &mut Cont
                         .flex()
                         .items_center()
                         .gap(px(theme::SPACE_8))
-                        .child(div().min_w_0().font_family(MONO).text_size(px(theme::TEXT_MD)).text_color(theme::text()).clipped(format!(
+                        .child(div().min_w_0().text_size(px(theme::TEXT_MD)).text_color(theme::text()).clipped(format!(
                             "{}@{}",
                             provider.to_lowercase(),
                             a.name
@@ -230,7 +230,7 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
             .justify_center()
             .rounded(px(theme::RADIUS_6))
             .bg(if out { theme::alpha(theme::attention(), 0.12) } else { theme::fill_control() })
-            .child(agent_icon(&p.name, RunKind::Run, 14., if out { theme::attention() } else { theme::text() }))
+            .child(agent_icon(&p.name, RunKind::Run, theme::ICON_SM, if out { theme::attention() } else { theme::text() }))
     }))
     .when(more > 0, |d| d.child(more_mark(more)));
     // One thin column per account: how much of its tightest limit is used, filling upward with use.

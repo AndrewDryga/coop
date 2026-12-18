@@ -358,8 +358,9 @@ pub fn small_icon_button(id: impl Into<ElementId>) -> Stateful<Div> {
 /// from its tab has no other key.
 /// A tab's ×. `armed` after a first press that a second must confirm: the mark turns red.
 pub fn tab_close(id: impl Into<ElementId>, armed: bool) -> Stateful<Div> {
-    let mark = if armed { theme::danger() } else { theme::muted() };
-    interactive(remove_button(id, theme::HEIGHT_INLINE)).when(armed, |d| d.bg(theme::tint_bg(theme::danger()))).child(icon("x", theme::ICON_XS, mark))
+    // Armed, the next press stops the agent: the mark turns from close to stop.
+    let (glyph, mark) = if armed { ("power", theme::danger()) } else { ("x", theme::muted()) };
+    interactive(remove_button(id, theme::HEIGHT_INLINE)).when(armed, |d| d.bg(theme::tint_bg(theme::danger()))).child(icon(glyph, theme::ICON_XS, mark))
 }
 
 /// The one × that takes an item off a list (a label, a release, a subtask, a file): a 16-point
@@ -604,7 +605,7 @@ pub fn tab_if(
         .when_some(count, |d, n| d.child(crate::ui::count_num(n)))
         .map(|d| match mark {
             Mark::None => d,
-            Mark::Busy(_) => d.child(crate::charts::pulse(theme::working(), 0.0).size(px(12.))),
+            Mark::Busy(_) => d.child(crate::charts::pulse(theme::working(), 0.0).size(px(theme::ICON_XS))),
             Mark::Passed(_) => d.child(icon("check-circle", theme::ICON_XS, theme::success())),
             Mark::Warn(_) => d.child(icon("alert", theme::ICON_XS, theme::warning())),
             Mark::Failed(_) => d.child(icon("x-circle", theme::ICON_XS, theme::danger())),
@@ -992,7 +993,7 @@ impl Face {
             .border_color(theme::border_control())
             .bg(theme::wash_hover())
             .text_color(theme::body())
-            .child(crate::charts::pulse(theme::working(), 0.0).size(px(10.)).flex_none())
+            .child(crate::charts::pulse(theme::working(), 0.0).size(px(theme::ICON_XS)).flex_none())
             .child(doing.into())
     }
 

@@ -4445,7 +4445,7 @@ impl Shell {
                         _ => "This task's agent waits for your next message. Opens the task at its conversation.",
                     }))
                     .child(tab_mark(state, i as f32 * 0.29))
-                    .child(icon(if matches!(tab, StripTab::Fork(_)) { "branch" } else { "tasks" }, 12., theme::muted()))
+                    .child(icon(if matches!(tab, StripTab::Fork(_)) { "git-fork" } else { "tasks" }, theme::ICON_SM, theme::muted()))
                     .child(div().min_w_0().text_size(px(theme::TEXT_SM)).font_weight(FontWeight::MEDIUM).text_color(if open || unread { theme::text() } else { theme::muted() }).clipped_as(label.clone(), format!("{label} · {}", match state {
                         TabState::Running => "working",
                         TabState::Unread => "replied",
@@ -4616,6 +4616,7 @@ impl Shell {
                 .gap(px(theme::SPACE_6))
                 .when(!fold_menu, |d| d.tooltip(tip(fold_tip(&folded.iter().map(|f| f.3).collect::<Vec<_>>()))))
                 .when_some(folded_mark, |d, state| d.text_color(theme::body()).child(tab_mark(state, 0.2)))
+                .font_features(tnum())
                 .child(format!("+{} more", folded.len()))
                 .when(folded_failed > 0, |d| d.child(div().text_color(theme::danger()).child(format!("· {folded_failed} failed"))))
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_run_menu("strip-more", "", cx)))
@@ -4670,7 +4671,8 @@ impl Shell {
                 .text_size(px(theme::TEXT_SM))
                 .text_color(theme::muted())
                 .when(!menu, |d| d.tooltip(tip("Tabs of the other projects. They keep running.")))
-                .when(at_work, |d| d.child(crate::charts::pulse(theme::working(), 0.2).size(px(10.)).flex_none()))
+                .when(at_work, |d| d.child(crate::charts::pulse(theme::working(), 0.2).size(px(theme::ICON_XS)).flex_none()))
+                .font_features(tnum())
                 .child(format!("+{} in other projects", others.len()))
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_run_menu("strip-others", "", cx)))
                 .when(menu, |d| {
@@ -4807,7 +4809,7 @@ impl Shell {
         let stalled = console.waiting_for_output(w, &text);
         let state = match text.exit {
             None if stalled => {
-                div().text_color(theme::warning()).text_size(px(theme::TEXT_SM)).child(format!("No output for {quiet}s · check the last step"))
+                div().text_color(theme::warning()).text_size(px(theme::TEXT_SM)).font_features(tnum()).child(format!("No output for {quiet}s · check the last step"))
             }
             None if console.stops.is_some() && !at_work => {
                 div().flex_none().text_size(px(theme::TEXT_SM)).font_weight(FontWeight::SEMIBOLD).text_color(theme::muted()).child(
@@ -4823,7 +4825,7 @@ impl Shell {
                 .flex_none()
                 .items_center()
                 .gap(px(theme::SPACE_6))
-                .child(crate::charts::pulse(theme::working(), 0.0).size(px(12.)))
+                .child(crate::charts::pulse(theme::working(), 0.0).size(px(theme::ICON_XS)))
                 .child(div().text_size(px(theme::TEXT_SM)).font_weight(FontWeight::SEMIBOLD).text_color(theme::working()).child("Following")),
             None if console.follows => div().flex_none(),
             None => div()
@@ -4831,7 +4833,7 @@ impl Shell {
                 .flex_none()
                 .items_center()
                 .gap(px(theme::SPACE_6))
-                .child(crate::charts::pulse(theme::working(), 0.0).size(px(12.)))
+                .child(crate::charts::pulse(theme::working(), 0.0).size(px(theme::ICON_XS)))
                 .child(div().text_size(px(theme::TEXT_SM)).font_weight(FontWeight::SEMIBOLD).text_color(theme::working()).child("Running")),
             Some(0) => status(
                 match console.title.as_str() {
@@ -7639,10 +7641,10 @@ impl Shell {
                         .flex()
                         .items_center()
                         .gap(px(theme::SPACE_12))
-                        .child(icon("comment", theme::ICON_MD, theme::muted()))
+                        .child(icon("sparkles", theme::ICON_MD, theme::muted()))
                         .child(
                             div()
-                                .text_size(px(theme::TEXT_BASE))
+                                .text_size(px(theme::TEXT_LG))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(theme::text())
                                 .child(format!("Super Agent · {project}")),
@@ -7730,16 +7732,7 @@ impl Shell {
     /// What is beside a project's conversation when the drawer is wide: what waits for the
     /// person there, what runs, and questions worth asking, each one press away.
     fn agent_side(&self, w: &World, project: &str, width: f32, cx: &mut Context<Self>) -> Div {
-        let title = |text: &'static str| {
-            div()
-                .px(px(theme::SPACE_16))
-                .pt(px(theme::SPACE_12))
-                .pb(px(theme::SPACE_6))
-                .text_size(px(theme::TEXT_XS))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(theme::muted())
-                .child(text)
-        };
+        let title = |text: &'static str| section_label(text, None).px(px(theme::SPACE_16)).pt(px(theme::SPACE_12)).pb(px(theme::SPACE_6));
         let mut col = div()
             .id("agent-side")
             .w(px(width))
@@ -7875,6 +7868,7 @@ impl Shell {
                         .min_w_0()
                         .text_size(px(theme::TEXT_MD))
                         .text_color(theme::body())
+                        .font_features(tnum())
                         .clipped(format!("{todo} todo · {doing} in progress · {blocked} blocked")),
                 )
                 .when(todo > 0 && looping.is_none(), |d| {
@@ -7911,6 +7905,7 @@ impl Shell {
                         this.set_scope(Some(name.clone()), None, cx);
                         this.go(Page::Needs, cx);
                     }))
+                    .font_features(tnum())
                     .child(format!("+{} more", needs.len() - DRAWER_NEEDS))
                     .child(icon("arrow", theme::ICON_SM, theme::cyan())),
             );
@@ -14514,7 +14509,7 @@ impl Shell {
                             .text_align(gpui::TextAlign::Right)
                             .text_size(px(theme::TEXT_XS))
                             .font_features(tnum())
-                            .font_weight(if warn { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
+                            .font_weight(FontWeight::MEDIUM)
                             .text_color(if warn { theme::attention() } else { theme::muted() })
                             .child(figure.clone()),
                     )
@@ -14591,7 +14586,7 @@ impl Shell {
                     }))
                     .on_click(cx.listener(move |this, _, _, cx| this.set_scope(Some(name.clone()), None, cx)))
                     .child(rail_glyph(if running > 0 {
-                        charts::pulse(theme::working(), i as f32 * 0.23).size(px(14.)).into_any_element()
+                        charts::pulse(theme::working(), i as f32 * 0.23).size(px(theme::ICON_SM)).into_any_element()
                     } else {
                         div().size(px(6.)).rounded_full().bg(theme::glyph_idle()).into_any_element()
                     }))
@@ -14689,7 +14684,7 @@ impl Shell {
                         .h(px(26.))
                         .pl(px(38. + if main.is_some() { RAIL_INDENT } else { 0. }))
                         .on_click(cx.listener(move |this, _, _, cx| this.set_scope(Some(project.clone()), Some(run.clone()), cx)))
-                        .child(agent_icon(&r.agent, r.kind, 13., if on { theme::text() } else { theme::body() }))
+                        .child(agent_icon(&r.agent, r.kind, theme::ICON_SM, if on { theme::text() } else { theme::body() }))
                         .child(
                             div()
                                 .flex_1()
@@ -14800,7 +14795,7 @@ impl Shell {
                                     .child(menu_row("project-add-new", Some(icon("plus", theme::ICON_SM, theme::muted()).into_any_element()), "New project…".into(), None, false).on_click(
                                         cx.listener(|this, _, _, cx| this.new_project_open(cx)),
                                     ))
-                                    .child(menu_row("project-add-clone", Some(icon("down", theme::ICON_SM, theme::muted()).into_any_element()), "Clone from a URL…".into(), None, false).on_click(
+                                    .child(menu_row("project-add-clone", Some(icon("arrow-down-to-line", theme::ICON_SM, theme::muted()).into_any_element()), "Clone from a URL…".into(), None, false).on_click(
                                         cx.listener(|this, _, _, cx| this.clone_open(cx)),
                                     )),
                             ))
@@ -14842,7 +14837,7 @@ impl Shell {
                                             .gap(px(theme::SPACE_8))
                                             .text_color(theme::muted())
                                             .text_size(px(theme::TEXT_BASE))
-                                            .child(crate::charts::pulse(theme::muted(), 0.0).size(px(12.)))
+                                            .child(crate::charts::pulse(theme::muted(), 0.0).size(px(theme::ICON_XS)))
                                             .child("Reading projects…"),
                                     );
                                 }
@@ -14994,7 +14989,7 @@ impl Shell {
                             )
                             .when_some(checkout, |d, review| d.child(review.heading(cx)))
                             .when(self.mode == Mode::Demo, |d| {
-                                d.child(header_text(div(), SANS, 12., FontWeight::NORMAL, cx).ml(px(theme::SPACE_8)).text_color(theme::muted()).child("Simulated"))
+                                d.child(header_text(div(), SANS, theme::TEXT_SM, FontWeight::NORMAL, cx).ml(px(theme::SPACE_8)).text_color(theme::muted()).child("Simulated"))
                             }),
                     )
                     // Review is the page with a list beside what is open; this hides the list. It
@@ -16174,15 +16169,22 @@ pub enum Tone {
     Info,
 }
 
+impl Tone {
+    /// The glyph and color of a tone, in a notice and wherever a line takes a notice's tone.
+    pub fn look(self) -> (&'static str, Hsla) {
+        match self {
+            Tone::Warn => ("alert", theme::warning()),
+            Tone::Fail => ("x-circle", theme::danger()),
+            Tone::Info => ("info", theme::cyan()),
+        }
+    }
+}
+
 /// The one way a page says that something is wrong or not complete: a tinted box with an
 /// icon, a short title and, when there is more to say, a line under it. Never a bare sentence
 /// between other elements. A caller can add a button after it with `.child(...)`.
 pub fn notice(tone: Tone, title: impl Into<SharedString>, detail: impl Into<SharedString>) -> Div {
-    let (glyph, color) = match tone {
-        Tone::Warn => ("alert", theme::warning()),
-        Tone::Fail => ("x-circle", theme::danger()),
-        Tone::Info => ("info", theme::cyan()),
-    };
+    let (glyph, color) = tone.look();
     let detail: SharedString = detail.into();
     div()
         .flex_none()
@@ -16575,7 +16577,7 @@ impl TabState {
 /// unread reply, a red alert for a failure, a faint dot otherwise.
 fn tab_mark(state: TabState, phase: f32) -> Div {
     let mark = match state {
-        TabState::Running => crate::charts::pulse(theme::working(), phase).size(px(10.)).into_any_element(),
+        TabState::Running => crate::charts::pulse(theme::working(), phase).size(px(theme::ICON_XS)).into_any_element(),
         TabState::Failed => icon("x-circle", theme::ICON_XS, theme::danger()).into_any_element(),
         TabState::Unread => div().size(px(7.)).rounded_full().bg(theme::cyan()).into_any_element(),
         TabState::Idle => div().size(px(6.)).rounded_full().bg(theme::glyph_idle()).into_any_element(),
@@ -16670,6 +16672,8 @@ fn pill(size: PillSize) -> Div {
         .items_center()
         .rounded(px(radius))
         .text_size(px(theme::TEXT_XS))
+        // A count in a chip keeps its width as it changes.
+        .font_features(tnum())
         .whitespace_nowrap()
 }
 
@@ -16722,6 +16726,7 @@ pub fn status(text: impl Into<SharedString>, color: Hsla) -> Div {
         .items_center()
         .gap(px(theme::SPACE_6))
         .text_size(px(theme::TEXT_SM))
+        .font_features(tnum())
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(color)
         .whitespace_nowrap()
@@ -17147,7 +17152,7 @@ impl Shell {
             .gap(px(theme::SPACE_12))
             .text_size(px(theme::TEXT_MD))
             .text_color(theme::muted())
-            .child(self.spinner(28.))
+            .child(self.spinner(28.)) // scale: a page-sized loading picture, larger than any icon
             .child(label)
     }
 }
@@ -17488,7 +17493,6 @@ pub fn need_row_in(
                         .child(
                             big_num("lines-added", "+", added)
                                 .flex_none()
-                                .font_family(MONO)
                                 .text_size(px(theme::TEXT_SM))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(theme::success()),
@@ -17496,7 +17500,6 @@ pub fn need_row_in(
                         .child(
                             big_num("lines-removed", "−", removed)
                                 .flex_none()
-                                .font_family(MONO)
                                 .text_size(px(theme::TEXT_SM))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(theme::danger()),

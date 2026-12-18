@@ -1849,13 +1849,13 @@ impl Render for TextInput {
             // heading, a quote and a code block each set their own.
             .when(!self.prose, |d| {
                 d.text_size(px(if self.title {
-                    19.
+                    crate::theme::TEXT_XL
                 } else if self.area && self.bare {
-                    13.5
+                    crate::theme::TEXT_LG
                 } else if self.bare || self.reader {
-                    12.5
+                    crate::theme::TEXT_BASE
                 } else {
-                    13.5
+                    crate::theme::TEXT_MD
                 }))
                 .line_height(px(if self.title {
                     26.

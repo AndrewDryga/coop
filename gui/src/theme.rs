@@ -7,8 +7,13 @@ use std::sync::{Arc, LazyLock};
 
 use gpui::{AssetSource, FontFeatures, Hsla, SharedString, rgb};
 
+/// Every text but the two below.
 pub const SANS: &str = "Inter";
+/// Titles at TEXT_XL and larger (a page, a side panel, a dialog) and the figures on tiles. A
+/// side-panel or dialog title is TEXT_XL SEMIBOLD in it.
 pub const DISPLAY: &str = "Inter Display";
+/// Hashes, paths and code only. It takes the size of the line it sits in, one step smaller
+/// inside a sentence, so its letters match the line's height.
 pub const MONO: &str = "Menlo";
 
 fn hex(v: u32) -> Hsla {
@@ -217,11 +222,11 @@ pub fn shadow_float() -> Vec<gpui::BoxShadow> {
 
 /// Text sizes, smallest first. The line heights that go with them follow.
 pub const TEXT_XS: f32 = 11.5; // chips, tags, counts, axis labels
-pub const TEXT_SM: f32 = 12.; // meta lines, mono, section labels
+pub const TEXT_SM: f32 = 12.; // meta lines, section labels
 pub const TEXT_BASE: f32 = 12.5; // body, controls, tooltips, notices
-pub const TEXT_MD: f32 = 13.; // menu rows, row titles, fields
-pub const TEXT_LG: f32 = 13.5; // panel headings, empty-state titles
-pub const TEXT_XL: f32 = 17.; // side-panel and dialog titles, the breadcrumb
+pub const TEXT_MD: f32 = 13.; // menu rows, rows in a dense list, fields
+pub const TEXT_LG: f32 = 13.5; // panel headings, empty-state titles, card titles, reading text
+pub const TEXT_XL: f32 = 17.; // side-panel and dialog titles, the breadcrumb, in DISPLAY
 pub const TEXT_TITLE: f32 = 22.; // page titles, in DISPLAY
 pub const TEXT_FIGURE: f32 = 30.; // the figure on a tile, in DISPLAY
 pub const LINE_BASE: f32 = 18.;

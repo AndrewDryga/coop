@@ -894,7 +894,9 @@ impl PrState {
 
 fn linked_title(title: &str, number: u64, url: String, size: f32, cx: &Context<Shell>) -> gpui::Stateful<Div> {
     let title = if title.is_empty() { "Pull request" } else { title };
-    header_text(action("linked-pr-title"), DISPLAY, size, FontWeight::MEDIUM, cx)
+    // A title at the side-panel size is a title (Inter Display, semibold); smaller, it names a destination.
+    let (family, weight) = if size >= theme::TEXT_XL { (DISPLAY, FontWeight::SEMIBOLD) } else { (theme::SANS, FontWeight::MEDIUM) };
+    header_text(action("linked-pr-title"), family, size, weight, cx)
         .flex()
         .min_w_0()
         .items_center()
@@ -1144,14 +1146,7 @@ pub fn render(shell: &Shell, w: &World, form: &Form, source: &Source, held: Opti
 
 /// A heading over a list in the panel's body, with the list's length.
 fn section(label: &'static str, count: usize) -> Div {
-    div()
-        .flex_none()
-        .flex()
-        .items_center()
-        .gap(px(theme::SPACE_8))
-        .font_weight(FontWeight::SEMIBOLD)
-        .child(label)
-        .child(num(count.to_string()).text_color(theme::muted()))
+    section_label(label, Some(count.to_string())).flex_none()
 }
 
 fn commit_rows<'a>(rows: impl Iterator<Item = (&'a str, &'a str, bool)>) -> Div {
@@ -1261,7 +1256,7 @@ fn compose(
     }
     if draft.tasks().is_empty() {
         body = body
-            .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).child("Changes"))
+            .child(section_label("Changes", None).flex_none())
             .child(commit_rows(draft.changes().map(|(id, subject)| (id, subject, draft.outgoing.iter().any(|s| s == id)))));
     } else {
         body = body.child(section("Completed tasks", draft.tasks().len()));
@@ -1277,7 +1272,7 @@ fn compose(
                 .text_color(theme::body())
                 .child(
                     div().flex().items_center().gap(px(theme::SPACE_8)).child(icon("box-check", theme::ICON_MD, theme::success())).child(
-                        div().flex_1().min_w_0().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(task.title.clone()),
+                        div().flex_1().min_w_0().font_weight(FontWeight::MEDIUM).text_color(theme::text()).child(task.title.clone()),
                     ),
                 )
                 .children(task.completed.iter().map(|line| {
@@ -1331,7 +1326,7 @@ fn compose(
     let mut extra = draft.other_commits().peekable();
     if !draft.tasks().is_empty() && extra.peek().is_some() {
         body = body
-            .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).child("Other changes"))
+            .child(section_label("Other changes", None).flex_none())
             .children(extra.map(|c| div().flex_none().child(c.to_string())));
     }
     if form.existing.is_some() {

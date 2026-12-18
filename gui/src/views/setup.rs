@@ -1253,7 +1253,7 @@ fn review(shell: &Shell, s: &Setup, cx: &mut Context<Shell>) -> Option<Div> {
     let viewer = change_viewer(shell, "setup-content", plan, shown, press, cx);
     let agents = plan.agents_available.iter().enumerate().map(|(i, agent)| {
         let (on, agent) = (plan.agents.contains(agent), agent.clone());
-        let mark = agent_icon(&agent, RunKind::Run, 12., if on { theme::cyan() } else { theme::muted() });
+        let mark = agent_icon(&agent, RunKind::Run, theme::ICON_SM, if on { theme::cyan() } else { theme::muted() });
         toggle_chip_lead(("setup-agent", i), Some(mark.into_any_element()), setup::agent_name(&agent), None, on, theme::cyan())
             .on_click(cx.listener(move |this, _, _, cx| this.setup_toggle_agent(&agent, cx)))
     });
@@ -1906,7 +1906,7 @@ fn new_project(shell: &Shell, form: &crate::onboard::NewProject, cx: &mut Contex
             .flex()
             .items_center()
             .gap(px(theme::SPACE_12))
-            .child(crate::charts::pulse(theme::cyan(), 0.0).size(px(12.)))
+            .child(crate::charts::pulse(theme::cyan(), 0.0).size(px(theme::ICON_XS)))
             .child(
                 div()
                     .flex_1()

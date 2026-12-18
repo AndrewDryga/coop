@@ -1020,13 +1020,13 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
             .gap(px(theme::SPACE_8))
             .px(px(theme::SPACE_4))
             .child(div().size(px(8.)).rounded(px(theme::RADIUS_4)).bg(theme::muted()))
-            .child(div().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(p.name.clone()))
-            .child(div().text_size(px(theme::TEXT_SM)).text_color(theme::muted()).child(format!("{open} open")))
-            .when(live > 0, |d| d.child(div().text_size(px(theme::TEXT_SM)).text_color(theme::working()).child(format!("{live} running"))))
+            .child(div().font_weight(FontWeight::MEDIUM).text_color(theme::text()).child(p.name.clone()))
+            .child(num(format!("{open} open")).text_size(px(theme::TEXT_SM)).text_color(theme::muted()))
+            .when(live > 0, |d| d.child(num(format!("{live} running")).text_size(px(theme::TEXT_SM)).text_color(theme::working())))
             // While a queued task is dragged: the forks it can be dropped on, and a new one.
             .when(cx.has_active_drag(), |d| {
                 let chip = |id: (&'static str, usize), label: String| {
-                    div().id(id).ml(px(theme::SPACE_6)).h(px(22.)).px(px(theme::SPACE_8)).flex().flex_none().items_center().gap(px(theme::SPACE_6)).rounded(px(theme::RADIUS_6)).border_1().border_dashed().border_color(alpha(theme::cyan(), 0.5)).text_size(px(theme::TEXT_SM)).text_color(theme::body()).drag_over::<DragRow>(|s, _, _, _| s.bg(alpha(theme::cyan(), 0.18)).text_color(theme::text())).child(icon("branch", theme::ICON_SM, theme::cyan())).child(label)
+                    div().id(id).ml(px(theme::SPACE_6)).h(px(22.)).px(px(theme::SPACE_8)).flex().flex_none().items_center().gap(px(theme::SPACE_6)).rounded(px(theme::RADIUS_6)).border_1().border_dashed().border_color(alpha(theme::cyan(), 0.5)).text_size(px(theme::TEXT_SM)).text_color(theme::body()).drag_over::<DragRow>(|s, _, _, _| s.bg(alpha(theme::cyan(), 0.18)).text_color(theme::text())).child(icon("git-fork", theme::ICON_SM, theme::cyan())).child(label)
                 };
                 d.child(div().ml(px(theme::SPACE_8)).text_size(px(theme::TEXT_SM)).text_color(theme::muted()).child("Drop on"))
                     .children(p.forks.iter().enumerate().map(|(k, f)| {
@@ -1092,7 +1092,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                         .gap(px(theme::SPACE_8))
                         .child(agent_icon(&r.agent, r.kind, theme::ICON_SM, theme::text()))
                         .child(
-                            div().min_w_0().text_size(px(theme::TEXT_BASE)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).clipped(name),
+                            div().min_w_0().text_size(px(theme::TEXT_BASE)).font_weight(FontWeight::MEDIUM).text_color(theme::text()).clipped(name),
                         )
                         .child(num(count.to_string()).text_size(px(theme::TEXT_XS)).text_color(theme::muted()))
                         .child(div().flex_1())
@@ -1123,10 +1123,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
             .items_end()
             .pb(px(theme::SPACE_8))
             .pl(px(theme::SPACE_20))
-            .gap(px(theme::SPACE_6))
-            .text_size(px(theme::TEXT_XS))
-            .child(div().font_weight(FontWeight::SEMIBOLD).text_color(theme::muted()).child(name))
-            .child(num(count.to_string()).text_color(theme::faint())),
+            .child(section_label(name, Some(count.to_string()))),
         Line::More(p, more) => {
             let project = p.name.clone();
             action(("timeline-more", i))
@@ -1196,7 +1193,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                         line.text_color(theme::muted())
                             .when_some(progress, |d, time| d.child(num(time)))
                             .when_some(c, |d, c| {
-                                d.child(icon("commit", theme::ICON_SM, theme::success()))
+                                d.child(icon("commit", theme::ICON_SM, theme::muted()))
                                     .child(big_num("lines-added", "+", c.added.into()).text_color(theme::success()))
                                     .child(big_num("lines-removed", "−", c.removed.into()).text_color(theme::danger()))
                             })
@@ -1492,7 +1489,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                                     .absolute()
                                     .top(px(9.))
                                     .left(px(to - 9.))
-                                    .child(charts::pulse(theme::working(), i as f32 * 0.31).size(px(18.))),
+                                    .child(charts::pulse(theme::working(), i as f32 * 0.31).size(px(theme::ICON_LG))),
                             )
                         })
                         .child(

@@ -891,10 +891,10 @@ fn file_list(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div {
                 .gap(px(theme::SPACE_8))
                 .border_b_1()
                 .border_color(theme::rule())
-                .text_size(px(theme::TEXT_MD))
+                .text_size(px(theme::TEXT_LG))
                 .font_weight(FontWeight::SEMIBOLD)
                 .child("Changed files")
-                .child(num(rows.len().to_string()).text_color(theme::muted()))
+                .child(count_num(rows.len().to_string()))
                 .child(div().flex_1())
                 .when(any, |d| {
                     let label = match (all, unfiltered) {

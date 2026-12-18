@@ -52,7 +52,7 @@ impl Entry {
             Outcome::Failed => ("x-circle", theme::danger()),
             Outcome::Warning => ("alert", theme::warning()),
             Outcome::Done => ("check-circle", theme::success()),
-            Outcome::Info => ("ring", theme::muted()),
+            Outcome::Info => crate::ui::Tone::Info.look(),
         }
     }
 
@@ -319,7 +319,7 @@ fn event_row(row: &Row, events: &VecDeque<Entry>, peak: f64, shell: &Shell, cx: 
                     d.child(
                         ButtonSize::SMALL
                             .ghost(("readings", id), num(format!("×{}", row.repeats)), open)
-                            .child(icon(if open { "chevron-up" } else { "chevron-down" }, theme::ICON_SM, theme::muted()))
+                            .child(icon(if open { "chevron-down" } else { "right" }, theme::ICON_SM, theme::muted()))
                             .tooltip(tip(if open { "Collapse readings" } else { "Show each reading" }))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();

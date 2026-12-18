@@ -300,7 +300,7 @@ fn row(cols: Columns, shell: &Shell, w: &World, b: &BoxStat, place: Place, cx: &
                     |d, open| d.child(icon(if open { "chevron-down" } else { "right" }, theme::ICON_SM, theme::muted())),
                 )
                 .child(mark)
-                .when(!b.agent.is_empty() && !part, |d| d.child(agent_icon(&b.agent, RunKind::Run, 14., theme::text())))
+                .when(!b.agent.is_empty() && !part, |d| d.child(agent_icon(&b.agent, RunKind::Run, theme::ICON_SM, theme::text())))
                 .child(
                     div()
                         .min_w_0()
@@ -672,7 +672,7 @@ fn log_panel(shell: &Shell, tail: &LogTail, cx: &mut Context<Shell>) -> Div {
                         .flex_none()
                         .items_center()
                         .gap(px(theme::SPACE_6))
-                        .child(charts::pulse(theme::working(), 0.0).size(px(12.)))
+                        .child(charts::pulse(theme::working(), 0.0).size(px(theme::ICON_XS)))
                         .child(div().text_size(px(theme::TEXT_SM)).font_weight(FontWeight::SEMIBOLD).text_color(theme::working()).child("Following"))
                         .into_any_element()
                 })
@@ -842,7 +842,7 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
         let count = members.len() + with.len();
         let name = g.to_string();
         let mut header =
-            group_row().child(div().min_w_0().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).clipped(name.clone()));
+            group_row().child(div().min_w_0().font_weight(FontWeight::MEDIUM).text_color(theme::text()).clipped(name.clone()));
         if count != 0 {
             let summary = format!("{count} {} · {}", if count == 1 { "container" } else { "containers" }, memory);
             let helper_memory = if with.iter().any(|h| h.stats_missing) {
@@ -991,7 +991,7 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
                     this.show_helpers = !this.show_helpers;
                     cx.notify();
                 }))
-                .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).text_color(theme::body()).child("co:op's helpers"))
+                .child(div().flex_none().font_weight(FontWeight::MEDIUM).text_color(theme::body()).child("co:op's helpers"))
                 .child(
                     num(if !w.boxes_loaded && !w.demo {
                         format!("{} containers", helpers.len())

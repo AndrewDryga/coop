@@ -130,10 +130,10 @@ pub(super) fn pane(shell: &Shell, r: &Review, history: &History, cx: &mut Contex
         .gap(px(theme::SPACE_8))
         .border_b_1()
         .border_color(theme::rule())
-        .text_size(px(theme::TEXT_MD))
+        .text_size(px(theme::TEXT_LG))
         .font_weight(FontWeight::SEMIBOLD)
         .child(super::DISCARDED)
-        .when(!waiting, |d| d.child(num(count.to_string()).text_color(theme::muted())))
+        .when(!waiting, |d| d.child(count_num(count.to_string())))
         .child(div().flex_1())
         .child(div().text_color(theme::muted()).text_size(px(theme::TEXT_SM)).font_weight(FontWeight::NORMAL).child("Kept for 7 days"))
         .child(icon_button("close-discards", "x", "Closes discarded changes").on_click(cx.listener(|shell, _, _, cx| {

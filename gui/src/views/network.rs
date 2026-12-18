@@ -505,7 +505,7 @@ fn diagram(shell: &Shell, w: &World, sources: &[usize], hosts: &[Reached], cx: &
                 } else {
                     div().size(px(6.)).flex_none().rounded_full().bg(color)
                 })
-                .when_some(provider, |n, rule| n.child(agent_icon(&rule.agent, RunKind::Run, 12., theme::muted())))
+                .when_some(provider, |n, rule| n.child(agent_icon(&rule.agent, RunKind::Run, theme::ICON_SM, theme::muted())))
                 .child(
                     div()
                         .flex_1()
@@ -590,6 +590,7 @@ fn diagram(shell: &Shell, w: &World, sources: &[usize], hosts: &[Reached], cx: &
                     .text_size(px(theme::TEXT_SM))
                     .text_color(theme::body())
                     .hover(|s| s.text_color(theme::text()))
+                    .font_features(theme::tnum())
                     .child(format!("and {} more", hidden.len()))
                     .child(icon("chevron-down", theme::ICON_SM, theme::muted()))
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_run_menu("net-hosts", "", cx)))
@@ -1443,7 +1444,7 @@ fn review_row(row: &crate::approve::Row) -> Div {
                 .line_height(px(20.))
                 .when(names, |d| d.text_size(px(theme::TEXT_BASE)).font_weight(FontWeight::MEDIUM).text_color(theme::body()))
                 .when(!names, |d| {
-                    d.font_family(MONO).text_size(px(if detail { 11.5 } else { 12.5 })).text_color(if detail || row.mark == '-' {
+                    d.font_family(MONO).text_size(px(if detail { theme::TEXT_XS } else { theme::TEXT_BASE })).text_color(if detail || row.mark == '-' {
                         theme::muted()
                     } else {
                         theme::text()
@@ -1521,7 +1522,7 @@ fn review_frame(
 
 fn change_count(sign: &str, n: usize, color: gpui::Hsla) -> Option<Div> {
     (n > 0)
-        .then(|| div().font_family(MONO).text_size(px(theme::TEXT_SM)).font_weight(FontWeight::SEMIBOLD).text_color(color).child(format!("{sign}{n}")))
+        .then(|| num(format!("{sign}{n}")).text_size(px(theme::TEXT_SM)).font_weight(FontWeight::SEMIBOLD).text_color(color))
 }
 
 /// The side panel for a project whose file asks for access you have not approved. It reads the
@@ -1885,13 +1886,12 @@ fn also_starts(uses: &[crate::start::StartUse]) -> Option<Div> {
             .flex()
             .items_center()
             .gap(px(theme::SPACE_8))
-            .font_family(MONO)
             .text_size(px(theme::TEXT_MD))
             .child(div().flex_none().max_w(px(140.)).text_color(theme::text()).clipped(u.name.clone()))
-            .child(div().flex_1().min_w_0().text_color(theme::muted()).clipped_as(folder, u.path.clone()))
+            .child(div().flex_1().min_w_0().font_family(MONO).text_color(theme::muted()).clipped_as(folder, u.path.clone()))
             .when(!ports.is_empty(), |d| d.child(div().flex_none().text_color(theme::muted()).child(ports)))
     };
-    let title = div().text_size(px(theme::TEXT_SM)).font_weight(FontWeight::SEMIBOLD).text_color(theme::muted()).child("Also starts");
+    let title = section_label("Also starts", None);
     let rows = panel().mt(px(theme::SPACE_8)).p(px(theme::SPACE_6)).bg(theme::bg()).flex().flex_col().gap(px(theme::SPACE_2)).children(uses.iter().map(row));
     Some(div().mt(px(theme::SPACE_16)).child(title).child(rows))
 }
@@ -2067,7 +2067,7 @@ pub fn blocked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
                         div()
                             .flex_1()
                             .min_w_0()
-                            .text_size(px(if mono { 12.5 } else { 13. }))
+                            .text_size(px(if mono { theme::TEXT_BASE } else { theme::TEXT_MD }))
                             .line_height(px(19.))
                             .text_color(theme::body())
                             .when(mono, |d| d.font_family(MONO))

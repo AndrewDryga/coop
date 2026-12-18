@@ -556,7 +556,7 @@ fn when(at: Option<SystemTime>) -> Div {
         .flex()
         .flex_col()
         .gap(px(theme::SPACE_2))
-        .child(num(time).font_family(MONO).text_size(px(theme::TEXT_SM)).text_color(theme::text()))
+        .child(num(time).text_size(px(theme::TEXT_SM)).text_color(theme::text()))
         .child(div().text_size(px(theme::TEXT_SM)).text_color(theme::muted()).child(day))
 }
 
@@ -598,7 +598,7 @@ fn tried_by(projects: &[String], agents: &[&String], setup: bool) -> Div {
                 .flex()
                 .items_center()
                 .gap(px(theme::SPACE_6))
-                .children(agents.iter().take(3).map(|a| agent_icon(a, RunKind::Run, 12., theme::muted())))
+                .children(agents.iter().take(3).map(|a| agent_icon(a, RunKind::Run, theme::ICON_SM, theme::muted())))
                 .child(caption(agent)),
         )
 }
@@ -865,7 +865,7 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                 .tooltip(tip("Finds tries by site, project, agent or reason")),
         );
     let total = if view.hosts { hosts } else { count };
-    let head = |text: &'static str| div().text_size(px(theme::TEXT_SM)).font_weight(FontWeight::MEDIUM).text_color(theme::muted()).child(text);
+    let head = |text: &'static str| div().text_size(px(theme::TEXT_SM)).font_weight(FontWeight::SEMIBOLD).text_color(theme::muted()).child(text);
     let titles = line()
         .h(px(36.))
         .flex_none()
@@ -914,7 +914,7 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
         } else {
             ("Nothing blocked", "No agent tried to reach a site that is not allowed.")
         };
-        empty_state(if error { "x-circle" } else if filtered { "search" } else { "shield" }, headline, hint).into_any_element()
+        empty_state(if error { "x-circle" } else if filtered { "search" } else { "ban" }, headline, hint).into_any_element()
     } else {
         let items = rows.clone();
         let list = uniform_list(

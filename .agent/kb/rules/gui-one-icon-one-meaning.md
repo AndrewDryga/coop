@@ -22,11 +22,12 @@ Lucide set in `theme::icon_svg`, and a row here in the same commit.
 | merged | `merge` |
 | failed | `x-circle`, red |
 | warning | `alert` |
+| information (a notice, an info event) | `info`, in `Tone::Info`'s color |
 | blocked (a task, a host) | `ban` |
 | an approval waits | `lock` |
 | running | the pulse (`charts::pulse`), cyan |
 | queued, or waits for a time or another task | `clock`, muted |
-| not started or idle | `ring` |
+| not started, idle, skipped or cancelled | `ring` |
 | fork | `git-fork` |
 | branch or worktree | `branch` |
 | push, to push, traffic sent | `arrow-up-from-line` |
@@ -68,3 +69,12 @@ The rest is caught by review until the `Glyph` enum of phase 2 names each meanin
   startup and Diagnostics folds, the console tab's fork glyph and its red `x` for stop, the
   timeline's drop target and commit color, Blocked activity's two empty-state glyphs, the Tasks
   section headings and form labels as words only), then the `Glyph` enum and its tests.
+- 2026-12-18 — phase 2b, first part (same task): the rest of "Left for 2b" landed: the Review list's
+  unpushed branch takes `arrow-up-from-line`, a skipped or cancelled action `ring`, the rail's Clone
+  `arrow-down-to-line`, a console tab's fork `git-fork` and its stop `power` in red, the timeline's
+  drop target `git-fork` and a done task's commit muted, Blocked activity's empty state `ban`, an
+  info event `info` through `Tone::look`, the Diagnostics fold `right`/`chevron-down`, and the Tasks
+  section headings, form labels and the detail's headings as words through `section_label`. Agent
+  marks and pulses now take `ICON_*` sizes. Swept the tree for the listed meanings after the
+  change: no second glyph found. Kept on purpose: Diagnostics' `terminal` on command events (a
+  click opens the console tab, the same meaning as the console). The `Glyph` enum is still pending.

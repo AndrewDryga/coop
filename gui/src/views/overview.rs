@@ -182,7 +182,7 @@ pub fn run_row(ix: usize, r: &Run, trouble: Option<String>, (doing, action): (St
                 .justify_center()
                 .rounded(px(theme::RADIUS_8))
                 .bg(theme::fill_control())
-                .child(agent_icon(&r.agent, r.kind, 16., theme::text()))
+                .child(agent_icon(&r.agent, r.kind, theme::ICON_MD, theme::text()))
                 .child(
                     div()
                         .absolute()
@@ -813,7 +813,7 @@ fn limit_line(ix: usize, provider: &str, a: &Account, loaded: bool, cx: &mut Con
         .on_click(cx.listener(|this, _, _, cx| this.go(Page::Accounts, cx)))
         .tooltip(tip(hint))
         .child(agent_icon(provider, RunKind::Run, theme::ICON_SM, theme::text()))
-        .child(div().flex_none().max_w(px(230.)).font_family(MONO).text_size(px(theme::TEXT_BASE)).text_color(theme::text()).clipped(name))
+        .child(div().flex_none().max_w(px(230.)).text_size(px(theme::TEXT_BASE)).text_color(theme::text()).clipped(name))
         .child(div().flex_1().min_w_0().text_size(px(theme::TEXT_SM)).text_color(theme::muted()).clipped(about))
         .when_some(target, |d, target| {
             let place = format!("overview sign-in {target}");

@@ -548,7 +548,7 @@ fn look(outcome: Outcome) -> (&'static str, gpui::Hsla) {
         Outcome::Attention => ("alert", theme::warning()),
         Outcome::Queued => ("clock", theme::muted()),
         Outcome::Running => ("clock", theme::working()),
-        Outcome::Cancelled | Outcome::Skipped => ("minus", theme::muted()),
+        Outcome::Cancelled | Outcome::Skipped => ("ring", theme::glyph_idle()),
     }
 }
 

@@ -205,7 +205,7 @@ pub(super) fn busy_or(word: impl Into<SharedString>, tone: Hsla, busy: bool, pha
         .flex_none()
         .items_center()
         .gap(px(theme::SPACE_6))
-        .child(charts::pulse(tone, phase).size(px(12.)))
+        .child(charts::pulse(tone, phase).size(px(theme::ICON_XS)))
         .child(div().text_size(px(theme::TEXT_SM)).font_weight(FontWeight::SEMIBOLD).text_color(tone).child(word.into()))
 }
 
@@ -1585,7 +1585,7 @@ pub(super) fn review_menu(
             div()
                 .flex_1()
                 .min_w_0()
-                .text_size(px(theme::TEXT_MD))
+                .text_size(px(theme::TEXT_BASE))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(theme::text())
                 .clipped(discard_question(comments, note)),
@@ -3153,7 +3153,7 @@ fn fork_output(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
                     .child(
                         div()
                             .flex_none()
-                            .text_size(px(theme::TEXT_BASE))
+                            .text_size(px(theme::TEXT_LG))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme::text())
                             .child("The fork's loop output"),
@@ -3780,7 +3780,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                     .child(icon("arrow", theme::ICON_MD, theme::muted()).self_center())
                     .child(branch_label(&into, cx).text_color(theme::body()))
             };
-            review_heading(agent_icon(&agent_of(&f.agent), RunKind::Fork, 18., theme::text()), title, beside)
+            review_heading(agent_icon(&agent_of(&f.agent), RunKind::Fork, theme::ICON_LG, theme::text()), title, beside)
         })
         .child(
             // What the tabs below do not already say: where, who, how big, how far.
@@ -3795,7 +3795,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                 .when(f.isolated && destination.is_some(), |d| part(d).child(tag("isolated")))
                 .when(show_project, |d| part(d).child(div().flex_none().text_color(theme::body()).child(project.name.clone())))
                 .when(destination.is_none() && !f.agent.is_empty(), |d| {
-                    part(d).child(mono(f.agent.clone()).flex_none().text_color(theme::body()))
+                    part(d).child(div().text_size(px(theme::TEXT_SM)).child(f.agent.clone()).flex_none().text_color(theme::body()))
                 })
                 .when(added + removed > 0, |d| part(d).child(counts(added, removed)))
                 .when(tasks_total > 0, |d| {
@@ -4489,7 +4489,7 @@ fn worktree_title(shell: &Shell, p: &Project, repo: &str, b: &Branch, pr: Option
     // A local upstream can contain slashes too. Only split a known remote ref.
     let (remote, branch) = p.tracked_branch().and_then(|(name, _)| name.split_once('/')).unwrap_or((repo, b.upstream.as_str()));
     let repository = if remote == "origin" && !p.github.is_empty() { &p.github } else { remote };
-    let title = header_text(div(), DISPLAY, theme::TEXT_LG, FontWeight::MEDIUM, cx)
+    let title = header_text(div(), theme::SANS, theme::TEXT_LG, FontWeight::MEDIUM, cx)
         .min_w_0()
         .text_color(theme::body())
         .clipped_as(branch.to_owned(), b.upstream.clone());
@@ -4712,7 +4712,7 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
         // The same word as the branch's row in the list; a push failure comes with its log.
         let indicator = inline.or_else(|| (!b.ahead.is_empty()).then(|| branch_word(shell, &project.name, b)));
         review_heading(
-            icon("up", theme::ICON_LG, theme::text()),
+            icon("arrow-up-from-line", theme::ICON_LG, theme::text()),
             div()
                 .flex_1()
                 .min_w_0()
@@ -4760,7 +4760,7 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
                     .when(total > 0, |d| {
                         let label =
                             if worktree && merged.is_none() { worktree_commits(project.worktree.as_ref(), b) } else { "Commits".into() };
-                        d.child(div().min_w_0().font_weight(FontWeight::SEMIBOLD).clipped(label)).child(num(total.to_string()).flex_none())
+                        d.child(section_label(label, Some(total.to_string())).min_w_0())
                     })
                     .when_some(underneath, |d, a| d.child(a.ml_auto().max_w_full().flex_wrap())),
             )
@@ -5549,7 +5549,7 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
                         .justify_center()
                         .rounded(px(theme::RADIUS_8))
                         .bg(theme::fill_control())
-                        .child(agent_icon(&agent_of(&f.agent), RunKind::Fork, 15., theme::text())),
+                        .child(agent_icon(&agent_of(&f.agent), RunKind::Fork, theme::ICON_MD, theme::text())),
                 )
                 .child(
                     div()
@@ -5748,7 +5748,7 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
                 .group(uncommit::BRANCH_ROW)
                 .on_click(cx.listener(move |this, _, _, cx| this.open_branch(&project, cx)))
                 // The same glyph as the branch's header; folding is its own button at the end.
-                .child(list_box(30.).child(icon("up", theme::ICON_MD, theme::text())))
+                .child(list_box(30.).child(icon("arrow-up-from-line", theme::ICON_MD, theme::text())))
                 .child(branch_info(
                     w,
                     p,

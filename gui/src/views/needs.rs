@@ -195,7 +195,7 @@ pub fn rows(shell: &Shell, w: &World, needs: &[&Need], limit: usize, cx: &mut Co
                     .gap(px(theme::SPACE_8))
                     .hover(|s| s.bg(theme::wash_hover()))
                     .child(icon(if expanded { "chevron-down" } else { "right" }, theme::ICON_SM, theme::muted()))
-                    .child(div().min_w_0().text_size(px(theme::TEXT_BASE)).font_weight(FontWeight::SEMIBOLD).text_color(theme::body()).clipped(affected_text))
+                    .child(div().min_w_0().text_size(px(theme::TEXT_BASE)).font_weight(FontWeight::MEDIUM).text_color(theme::body()).clipped(affected_text))
                     .when(!summary.is_empty() && !expanded, |d| {
                         d.child(div().flex_1().min_w_0().text_size(px(theme::TEXT_SM)).text_color(theme::muted()).clipped(summary))
                     })
