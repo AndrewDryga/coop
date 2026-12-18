@@ -208,6 +208,7 @@ updated: <YYYY-MM-DD>                # last edit
 - [shell-guards-fail-closed](shell-guards-fail-closed.md) — a shell guard checks every command's status and fails CLOSED on ambiguity; a script that fails open says so in its header
 - [every-list-stays-reachable](every-list-stays-reachable.md) — every list in the desktop app and the CLI reaches every item, and its work grows with what is shown, not with project size
 - [gui-problems-use-the-notice](gui-problems-use-the-notice.md) — in the desktop app a caution or an error uses the notice component, never a bare sentence between other elements
+- [gui-confirm-by-what-is-lost](gui-confirm-by-what-is-lost.md) — a desktop action confirms by what it loses: the shared confirm card, a second press within 6 seconds, or nothing for what can be restored
 - [gui-reuse-existing-surfaces](gui-reuse-existing-surfaces.md) — reuse desktop controls and give detailed investigations a navigable page
 - [gui-clipped-labels](gui-clipped-labels.md) — reveal the full text of shortened desktop labels on hover
 - [desktop-package-build](desktop-package-build.md) — verify the packaged desktop build when changing feature-gated GUI code

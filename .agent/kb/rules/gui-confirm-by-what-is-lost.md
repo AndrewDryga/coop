@@ -1,0 +1,49 @@
+---
+name: gui-confirm-by-what-is-lost
+description: in the desktop app an action asks first by how much it loses - destroys work uses the shared confirm card, interrupts running work needs a second press within 6 seconds, restorable acts at once
+scope: architecture
+sources: [gui/src/ui.rs, gui/src/controls.rs, gui/src/views/review.rs, gui/src/views/boxes.rs, gui/src/views/checkout/selection.rs]
+check: make desktop-test
+updated: 2026-12-18
+---
+
+# Confirm an action in the desktop app by how much it loses
+
+Pick the confirmation by what the action loses, not by the page it is on:
+
+1. **Destroys work or is hard to get back** (discard a fork, delete locally, remove a worktree,
+   delete a task, kill a box, discard files, a typed draft): `confirm_card(Tone::Fail, question,
+   detail, cancel, act)` from `gui/src/ui.rs`. The question, what is lost, Cancel, and the
+   `danger_button` last. Cancel carries `.track_focus(&shell.confirm_focus)`, so the card takes the
+   keyboard on Cancel and Return never destroys anything.
+2. **Interrupts running work and loses nothing** (stop an agent, a box or a loop): a second press
+   on the same control within 6 seconds, through `Shell::arm` (it draws the control again the
+   moment the 6 seconds end). The armed control is red; an icon-only one says "Press again to
+   stop" in its tooltip. "Stop after this task" lets the task finish, so it acts at once.
+3. **Can be restored** (uncommit, discard a hunk, remove a queued message): acts at once and says
+   how to get it back.
+
+A merge, and a push or a Fetch and rebase that reach more than one branch or project, ask in the
+same card with `Tone::Warn` or `Tone::Info` and list what they reach. While a card belongs to a
+header or section button, that button is `idle` with "Confirm below or press Escape", so one button
+decides. Never weaken a confirmation that exists: a destructive action keeps a step of at least
+the same strength.
+
+**Why:** the desktop design review of 2026-12-17 found the same weight of action confirmed four
+ways: three hand-built inline strips, a confirm inside a menu, a second press with no visible end,
+and nothing (an 18-point tab × stopped a working agent). The owner's design decision of
+2026-12-18 set the three tiers above.
+
+**How to apply:** `make desktop-test` runs `confirm_questions_use_the_shared_card`, which fails
+when a view tints its own strip (`bg(alpha(theme::danger(), 0.08))` or the amber one); the
+self-test checks that the discard card focuses Cancel and that a working agent's tab × needs a
+second press. Review catches a new action placed in the wrong tier.
+
+## Changelog
+- 2026-12-18 — written with `confirm_card`. Swept `gui/src`: moved merge, discard a fork, delete
+  locally and remove a worktree onto the card; added the card for Push all with more than one
+  branch and for Fetch and rebase with more than one project; the tab × of a working agent arms
+  first; every armed control redraws when its 6 seconds end; the file discard says the files can
+  be restored. Left for later (queued in the task's log): delete a task and kill a box still use
+  the second press (tier 2 strength) instead of the card; the file discard confirm stays inside
+  its menu.

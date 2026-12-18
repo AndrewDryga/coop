@@ -758,8 +758,8 @@ pub struct Shell {
     pub keep_editing: gpui::FocusHandle,
     /// The button a confirm card focuses when it opens: Cancel on a card that destroys work.
     pub confirm_focus: gpui::FocusHandle,
-    /// The confirm card open in the last frame (merge, discard, push), so each new one is focused once.
-    confirm_was_open: (bool, bool, bool),
+    /// The confirm card open in the last frame (merge, discard, push, sync), so each new one is focused once.
+    confirm_was_open: (bool, bool, bool, bool),
     /// The draft card whose × asks "Discard this draft?" in a menu under it.
     pub draft_asking: Option<usize>,
     pub create_inputs: Vec<gpui::Entity<crate::input::TextInput>>,
@@ -1149,6 +1149,8 @@ pub struct Shell {
     /// The projects a push was asked for and waits for its second press,
     /// and whether it was asked for every branch on the page.
     pub confirm_push: Option<(Vec<String>, bool)>,
+    /// Fetch and rebase waits for its second press: it would rebase more than one project.
+    pub confirm_sync: bool,
     /// The project and fork of the merge that just finished here. Its branch says so and offers
     /// the push until the person pushes, presses Later or opens something else.
     pub just_merged: Option<(String, String)>,
@@ -1688,7 +1690,7 @@ impl Shell {
             discard_asking: false,
             keep_editing: cx.focus_handle(),
             confirm_focus: cx.focus_handle(),
-            confirm_was_open: (false, false, false),
+            confirm_was_open: (false, false, false, false),
             draft_asking: None,
             create_inputs,
             run_target,
@@ -1815,6 +1817,7 @@ impl Shell {
             pulling_pr: None,
             confirm_merge: false,
             confirm_push: None,
+            confirm_sync: false,
             just_merged: None,
             pulling: Vec::new(),
             check_runs: HashMap::new(),
@@ -10517,16 +10520,47 @@ impl Shell {
         cx.notify();
     }
 
-    /// Signs what is unsigned and pushes, at once: the button is the decision. `listed` is true
-    /// when it is every branch on the page.
+    /// Signs what is unsigned and pushes. One branch goes at once: the button is the decision.
+    /// More than one waits for the card that lists them. `listed` is true when it is every branch
+    /// on the page.
     pub fn ask_push(&mut self, projects: Vec<String>, listed: bool, cx: &mut Context<Self>) {
         if projects.is_empty() || self.op_running() || projects.iter().any(|p| self.pulling.contains(p)) {
             return;
         }
         self.confirm_merge = false;
         self.confirm_discard = false;
+        self.confirm_sync = false;
+        let several = projects.len() > 1;
         self.confirm_push = Some((projects, listed));
+        if several {
+            return cx.notify();
+        }
         self.start_op(OpKind::Push, cx);
+    }
+
+    /// The projects Fetch and rebase runs in: shown here, not pulling already, and following a
+    /// remote. A project whose loop runs is skipped.
+    pub fn rebases(&self, p: &Project) -> bool {
+        self.scope.has_project(&p.name)
+            && !self.pulling.contains(&p.name)
+            && p.branch.as_ref().is_some_and(|b| !b.upstream.is_empty())
+            && (self.mode == Mode::Demo || std::path::Path::new(&p.path).is_dir())
+    }
+
+    /// Fetch and rebase: at once for one project, after the card that lists them for more.
+    pub fn ask_sync(&mut self, cx: &mut Context<Self>) {
+        let several = {
+            let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+            world.projects.iter().filter(|p| self.rebases(p) && p.background_loop != Some(true)).count() > 1
+        };
+        if several {
+            self.confirm_merge = false;
+            self.confirm_discard = false;
+            self.confirm_push = None;
+            self.confirm_sync = true;
+            return cx.notify();
+        }
+        self.fetch_and_rebase(cx);
     }
 
     /// Fetches a project's remote, or with `pull` also moves the branch forward to it. A pull
@@ -10565,14 +10599,12 @@ impl Shell {
         if self.op.as_ref().is_some_and(|op| matches!(op.kind, OpKind::Push | OpKind::Sign)) && self.op_running() {
             return self.say("A push is running. Fetch and rebase once it has finished.", cx);
         }
+        self.confirm_sync = false;
         let demo = self.mode == Mode::Demo;
         let (mut run, mut skipped) = (Vec::new(), Vec::new());
         {
             let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
-            for p in world.projects.iter().filter(|p| self.scope.has_project(&p.name) && !self.pulling.contains(&p.name)) {
-                if p.branch.as_ref().is_none_or(|b| b.upstream.is_empty()) || !(demo || std::path::Path::new(&p.path).is_dir()) {
-                    continue;
-                }
+            for p in world.projects.iter().filter(|p| self.rebases(p)) {
                 if p.background_loop == Some(true) {
                     skipped.push(p.name.clone());
                 } else {
@@ -12714,10 +12746,11 @@ impl Shell {
             }
         } else if self.page == Page::Review && (self.composing.is_some() || self.replying.is_some() || self.note_replying.is_some()) {
             self.cancel_comment(cx)
-        } else if self.page == Page::Review && (self.confirm_discard || self.confirm_merge || self.confirm_push.is_some()) {
+        } else if self.page == Page::Review && (self.confirm_discard || self.confirm_merge || self.confirm_push.is_some() || self.confirm_sync) {
             self.confirm_discard = false;
             self.confirm_merge = false;
             self.confirm_push = None;
+            self.confirm_sync = false;
             cx.notify();
         } else if self.showing_activity() {
             if !self.activity.escape(cx) {
@@ -13883,8 +13916,8 @@ impl Render for Shell {
         charts::set_still(self.still(cx));
         next_frame();
         // A confirm card takes the keyboard when it opens, so Tab is not needed to reach it.
-        let confirming = (self.confirm_merge, self.confirm_discard, self.confirm_push.is_some());
-        if confirming != self.confirm_was_open && confirming != (false, false, false) {
+        let confirming = (self.confirm_merge, self.confirm_discard, self.confirm_push.is_some(), self.confirm_sync);
+        if confirming != self.confirm_was_open && confirming != (false, false, false, false) {
             window.focus(&self.confirm_focus, cx);
         }
         self.confirm_was_open = confirming;
@@ -14952,6 +14985,9 @@ pub fn notice(tone: Tone, title: impl Into<SharedString>, detail: impl Into<Shar
         )
 }
 
+/// The narrowest a confirm card's words get before its buttons move under them.
+const CONFIRM_WORDS: f32 = 240.;
+
 /// The one way a page asks before an action: the question, what the action does or loses, then
 /// Cancel and the button that acts, last. `Tone::Fail` tints it red for an action that destroys
 /// work, `Tone::Warn` in the waits-for-you color, as a merge's; `Tone::Info` draws it neutral. The caller focuses Cancel on a red card
@@ -14979,10 +15015,13 @@ pub fn confirm_card(tone: Tone, question: impl Into<SharedString>, detail: Div, 
         .border_1()
         .border_color(border)
         .font_family(SANS)
+        // In a narrow column the buttons go under the words, at the right.
+        .flex_wrap()
+        .justify_end()
         .child(
             div()
                 .flex_1()
-                .min_w_0()
+                .min_w(px(CONFIRM_WORDS))
                 .flex()
                 .flex_col()
                 .gap(px(theme::SPACE_2))
@@ -14996,8 +15035,7 @@ pub fn confirm_card(tone: Tone, question: impl Into<SharedString>, detail: Div, 
                 )
                 .child(detail.flex().flex_col().gap(px(theme::SPACE_4)).text_size(px(theme::TEXT_BASE)).line_height(px(theme::LINE_BASE)).text_color(theme::body())),
         )
-        .child(cancel.flex_none())
-        .child(act.flex_none())
+        .child(div().flex_none().flex().items_center().gap(px(theme::SPACE_12)).child(cancel).child(act))
 }
 
 struct Tip(SharedString, Option<&'static str>);

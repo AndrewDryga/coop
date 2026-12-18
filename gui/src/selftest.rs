@@ -2333,6 +2333,10 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     check("a failed push opens its final output once", failed_log);
     let _ = window.update(cx, |shell, _, cx| shell.close_consoles(cx));
     let _ = window.update(cx, |shell, _, cx| shell.ask_push(vec!["atlas-api".to_string(), "dispatch".to_string()], true, cx));
+    // Two branches wait for the card that names them; its button starts the push.
+    let asked = window.update(cx, |shell, _, _| shell.confirm_push.as_ref().is_some_and(|(p, _)| p.len() == 2) && !shell.op_running()).unwrap_or(false);
+    check("Push all with two branches asks first and pushes nothing yet", asked);
+    let _ = window.update(cx, |shell, _, cx| shell.start_op(model::OpKind::Push, cx));
     let quiet_start = quiet_push(cx);
     let pushed_all = wait_op(cx).await == Some(0);
     check("Push all stays quiet while running and on success", quiet_start && quiet_push(cx));

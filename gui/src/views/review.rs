@@ -5323,6 +5323,8 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
                         ButtonSize::SMALL.idle("push-all", label, "Fetch and rebase is running. Wait for it to finish.")
                     } else if shell.op_running() {
                         ButtonSize::SMALL.idle("push-all", label, "Another command is running. Wait for it to finish.")
+                    } else if shell.confirm_push.as_ref().is_some_and(|(p, _)| p.len() > 1) {
+                        ButtonSize::SMALL.idle("push-all", label, CONFIRM_BELOW)
                     } else {
                         let projects = pushable.clone();
                         ButtonSize::SMALL.button("push-all", label, false)
@@ -5336,6 +5338,40 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
                 })
                 .into_any_element(),
         );
+        // More than one branch waits for this card: it names each before anything is pushed.
+        if let Some((asked, _)) = shell.confirm_push.as_ref().filter(|(p, _)| p.len() > 1) {
+            let named: Vec<String> =
+                unpushed_all.iter().filter(|(p, _)| asked.contains(&p.name)).map(|(p, b)| format!("{} {}", p.name, b.name)).collect();
+            let signs: usize = unpushed_all.iter().filter(|(p, _)| asked.contains(&p.name)).map(|(_, b)| b.unsigned()).sum();
+            let branches = format!("{} branches", asked.len());
+            let question = if signs > 0 {
+                format!("Sign {signs} {} and push {branches}?", if signs == 1 { "commit" } else { "commits" })
+            } else {
+                format!("Push {branches}?")
+            };
+            list.push(
+                div()
+                    .px(px(12.))
+                    .pb(px(10.))
+                    .flex()
+                    .flex_col()
+                    .child(
+                        confirm_card(
+                            Tone::Info,
+                            question,
+                            div().child(format!("{}.", crate::setup::list(&named))),
+                            ButtonSize::SMALL.button("push-all-cancel", "Cancel", false).on_click(cx.listener(|this, _, _, cx| {
+                                this.confirm_push = None;
+                                cx.notify();
+                            })),
+                            ButtonSize::SMALL.button("push-all-go", label, true)
+                                .track_focus(&shell.confirm_focus)
+                                .on_click(cx.listener(|this, _, _, cx| this.start_op(OpKind::Push, cx))),
+                        ),
+                    )
+                    .into_any_element(),
+            );
+        }
     }
     for (i, (p, b, found)) in branches.iter().enumerate() {
         let on = shell.landing == Some(Landing::Branch { project: p.name.clone() });
@@ -5439,18 +5475,44 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
             ButtonSize::SMALL.busy("shipped-sync", "Fetching and rebasing…")
         } else if shell.op.as_ref().is_some_and(|op| matches!(op.kind, OpKind::Push | OpKind::Sign)) && shell.op_running() {
             ButtonSize::SMALL.idle("shipped-sync", "Fetch and rebase", "A push is running. Wait for it to finish.")
+        } else if shell.confirm_sync {
+            ButtonSize::SMALL.idle("shipped-sync", "Fetch and rebase", CONFIRM_BELOW)
         } else {
             ButtonSize::SMALL
                 .button("shipped-sync", "Fetch and rebase", false)
                 .tooltip(tip(
                     "Fetches each project shown here that follows a remote and rebases its branch onto the remote, all at once. A project whose loop is running is skipped.",
                 ))
-                .on_click(cx.listener(|this, _, _, cx| this.fetch_and_rebase(cx)))
+                .on_click(cx.listener(|this, _, _, cx| this.ask_sync(cx)))
         };
         let count = if older.is_empty() { commits.len().to_string() } else { format!("{}+", commits.len()) };
         list.push(
             section(&shipped_title(w, &shell.scope, &commits), count).child(div().flex_1()).child(sync.flex_none()).into_any_element(),
         );
+        // More than one project waits for this card: a rebase moves each of their branches.
+        if shell.confirm_sync {
+            let named: Vec<String> = w.projects.iter().filter(|p| shell.rebases(p) && p.background_loop != Some(true)).map(|p| p.name.clone()).collect();
+            list.push(
+                div()
+                    .px(px(12.))
+                    .pb(px(10.))
+                    .flex()
+                    .flex_col()
+                    .child(
+                        confirm_card(
+                            Tone::Info,
+                            format!("Fetch and rebase {} projects?", named.len()),
+                            div().child(format!("Each branch moves onto its remote: {}.", crate::setup::list(&named))),
+                            ButtonSize::SMALL.button("sync-cancel", "Cancel", false).track_focus(&shell.confirm_focus).on_click(cx.listener(|this, _, _, cx| {
+                                this.confirm_sync = false;
+                                cx.notify();
+                            })),
+                            ButtonSize::SMALL.button("sync-go", "Fetch and rebase", true).on_click(cx.listener(|this, _, _, cx| this.fetch_and_rebase(cx))),
+                        ),
+                    )
+                    .into_any_element(),
+            );
+        }
     }
     if poll {
         shell.sync_actions(w, &commits[..shown.min(commits.len())], list.len(), cx);
@@ -5669,6 +5731,25 @@ mod shipped_tests {
             let (tone, busy, _) = standing_look(standing).unwrap();
             assert_eq!(busy, matches!(*standing, "Running" | "Merging"), "{standing}");
             assert_eq!(tone == theme::cyan(), busy, "{standing}");
+        }
+    }
+
+    /// The rule card gui-confirm-by-what-is-lost: a question before an action is `confirm_card`,
+    /// never a strip each page tints by hand.
+    #[test]
+    fn confirm_questions_use_the_shared_card() {
+        let pages = [
+            ("review.rs", include_str!("review.rs")),
+            ("tasks.rs", include_str!("tasks.rs")),
+            ("boxes.rs", include_str!("boxes.rs")),
+            ("network.rs", include_str!("network.rs")),
+            ("ui.rs", include_str!("../ui.rs")),
+        ];
+        for (name, source) in pages {
+            for color in ["danger", "amber"] {
+                let strip = format!("bg(alpha(theme::{color}(), 0.08))");
+                assert!(!source.contains(&strip), "{name} draws its own confirm strip ({strip}): use confirm_card");
+            }
         }
     }
 
