@@ -292,6 +292,12 @@ The − and + buttons beside 24h, 7d and 30d zoom the chart, as Cmd or Ctrl with
 does over it; **Fit** is lit while the chart is zoomed and returns it to the range. A line under
 the figures names the planned slot, the waits-for arrow and the line for now.
 
+The toolbar keeps two rows at every width, so the board does not move when a task's panel opens:
+the views, search and **New task** on the first, the labels on the second. Short of room the
+search is an icon that opens the field over the row, and the Backlog chip leads the second row.
+Opening a task scrolls the board to its column. Where the edge cuts a column, an arrow shows the
+columns past it, and a scrollbar runs under the board.
+
 Search covers the whole task archive, including cards beyond the first page. When two
 queues use the same task ID, the cards show their queue and actions use that queue.
 If a selection would still be ambiguous, run the queues separately.

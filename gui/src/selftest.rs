@@ -1285,6 +1285,29 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     snap(cx, "task-card");
     click(cx, 400.0, 226.0);
     check("a click on a task card opens its detail", state(cx).1);
+    // Opening a task whose column the panel would hide scrolls the board to it, and the board
+    // keeps its top: the column headers do not move when the panel opens.
+    let board_top = |cx: &mut gpui::AsyncApp| window.update(cx, |s, _, _| s.scroll("board").handle.bounds().top()).ok();
+    let top_open = board_top(cx);
+    let _ = window.update(cx, |s, _, cx| s.open_task_titled("Store API keys hashed", cx));
+    for _ in 0..4 {
+        draw(cx);
+    }
+    let revealed = window
+        .update(cx, |s, _, _| {
+            let board = s.scroll("board").handle;
+            let view = board.bounds();
+            // A column's bounds are where it lies before the board's scroll is applied.
+            let x = board.offset().x;
+            board.bounds_for_item(2).is_some_and(|col| col.left() + x >= view.left() - px(1.) && col.right() + x <= view.right() + px(1.))
+        })
+        .unwrap_or(false);
+    check("opening a task scrolls the board to its column", revealed);
+    let _ = window.update(cx, |s, _, cx| s.close_task(cx));
+    draw(cx);
+    check("the board starts at one height with a task's panel open or closed", top_open.is_some() && board_top(cx) == top_open);
+    let _ = window.update(cx, |s, _, cx| s.open_task_titled("Store API keys hashed", cx));
+    draw(cx);
     click(cx, 1404.0, 45.0);
     check("the close button closes the detail", !state(cx).1);
     click(cx, 100.0, 247.0);

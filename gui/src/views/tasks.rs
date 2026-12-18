@@ -2650,12 +2650,19 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
     // The chip and the line after it that sets it apart from the labels.
     let release_w = release_chip.as_ref().map_or(0.0, |(_, width)| width + 9.0);
     // Worked out from the text, so it is the same on either line.
-    let chips_w: f32 = labels.iter().zip(&lists.counts).map(|(l, n)| chip_w(l, Some(*n))).sum::<f32>() + release_w;
-    let inline = total - left_w - 190.0 - 96.0 - 4.0 * 8.0;
-    let fits = total >= 1.0 && chips_w <= inline;
-    // One line at most. On a line of their own the picked labels come first, then the most used
-    // that fit, then a chip that opens every label.
-    let room = if total < 1.0 { f32::INFINITY } else if fits { inline - release_w } else { total - release_w };
+    // The labels have the second row at every width, so the board starts at one height whether
+    // a task's panel is open or not.
+    let [_, _, segments_w] = shell.toolbar_w.get();
+    let by_state_group = shell.task_group == TaskGroup::State;
+    let backlog_w = if by_state_group { chip_w("Backlog", Some(backlog_total)) + 8.0 } else { 0.0 };
+    // Search and New task keep the first row's right end. Short of room the search is an icon
+    // that opens the field over the row, and then the Backlog chip leads the second row.
+    let compact = total >= 1.0 && total < left_w + 300.;
+    let backlog_down = by_state_group && total >= 1.0 && total < segments_w + backlog_w + 8.0 + 28.0 + 8.0 + 92.0;
+    let release_w = release_w + if backlog_down { backlog_w + 9.0 } else { 0.0 };
+    // One line at most: the picked labels come first, then the most used that fit, then a chip
+    // that opens every label.
+    let room = if total < 1.0 { f32::INFINITY } else { total - release_w };
     let row = label_row(labels, &lists.counts, |l| shell.task_labels.contains(l), room);
     let hidden = labels.len() - row.len();
     let menu_open = shell.run_menu == Some("labels") && hidden > 0;
@@ -2676,6 +2683,15 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                 .on_click(cx.listener(move |this, _, _, cx| this.toggle_task_label(&label, cx)))
         }),
     );
+    // The chip takes a dropped task too, so parking one does not need the column open.
+    let backlog_chip = |cx: &mut Context<Shell>| {
+        drop_zone(toggle_chip("backlog-toggle", "Backlog", Some(backlog_total), shell.show_backlog, theme::cyan()), true, cx).on_click(
+            cx.listener(|this, _, _, cx| {
+                this.show_backlog = !this.show_backlog;
+                cx.notify();
+            }),
+        )
+    };
     let chips = div()
         .relative()
         .flex()
@@ -2683,6 +2699,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
         .max_w_full()
         .items_center()
         .gap(px(8.))
+        .when(backlog_down, |d| d.child(backlog_chip(cx)))
         .when_some(release_chip.map(|(slot, _)| slot), |d, slot| {
             d.child(slot).when(!labels.is_empty(), |d| d.child(div().flex_none().w(px(1.)).h(px(18.)).bg(theme::white(0.12))))
         })
@@ -2693,8 +2710,9 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
             }))
         });
     let mut chips_slot = Some(chips);
-    let has_row = !labels.is_empty() || has_releases;
-    let wrap_toolbar = total < left_w + 300.;
+    let has_row = !labels.is_empty() || has_releases || backlog_down;
+    let searching = shell.task_search.read(cx).focus_handle(cx).is_focused(window);
+    let search_typed = !shell.task_search.read(cx).content.is_empty();
     let toolbar = div()
         .when(w.projects_interrupted, |d| d.child(status("Reconnecting to Coop…", theme::warning())))
         .children(projects.iter().filter_map(|p| {
@@ -2711,7 +2729,6 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                 .flex()
                 .items_center()
                 .gap(px(8.))
-                .when(wrap_toolbar, |d| d.flex_wrap())
                 .child(measure(0))
                 .child(
                     div()
@@ -2723,7 +2740,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                         .max_w_full()
                         .flex_wrap()
                         .child(measure(1))
-                        .child(segmented([
+                        .child(div().relative().flex_none().child(measure(2)).child(segmented([
                             group(cx, TaskGroup::State, "State"),
                             group(cx, TaskGroup::Project, "Project"),
                             group(cx, TaskGroup::Label, "Label"),
@@ -2731,7 +2748,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                             group(cx, TaskGroup::Screens, "Screens")
                                 .gap(px(6.))
                                 .when(with_new > 0, |d| d.child(num(with_new.to_string()).text_color(theme::cyan()))),
-                        ]))
+                        ])))
                         .when(shell.task_group == TaskGroup::Screens && shell.screens_pick.is_some(), |d| {
                             let count = shell.screens_pick.as_ref().map(Vec::len);
                             d.child(
@@ -2764,20 +2781,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                                     })),
                             )
                         })
-                        .when(shell.task_group == TaskGroup::State, |d| {
-                            // The chip takes a dropped task too, so parking one does not need the column open.
-                            d.child(
-                                drop_zone(
-                                    toggle_chip("backlog-toggle", "Backlog", Some(backlog_total), shell.show_backlog, theme::cyan()),
-                                    true,
-                                    cx,
-                                )
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.show_backlog = !this.show_backlog;
-                                    cx.notify();
-                                })),
-                            )
-                        })
+                        .when(by_state_group && !backlog_down, |d| d.child(backlog_chip(cx)))
                         .when(shell.task_group == TaskGroup::Timeline, |d| {
                             d.child(div().flex().flex_none().gap(px(if total < 480. { 4. } else { 8. })).children(
                                 super::timeline::RANGES.iter().map(|(label, days)| {
@@ -2828,27 +2832,50 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                             })
                         }),
                 )
-                .when(fits && has_row, |d| d.child(chips_slot.take().unwrap()))
-                .when(!wrap_toolbar, |d| d.child(div().flex_1()))
-                // Search and New task stay together: a narrow toolbar takes them to its next line as one.
+                .child(div().flex_1())
+                // Search and New task keep the row's right end at every width.
                 .child(
                     div()
                         .flex_none()
-                        .when(wrap_toolbar, |d| d.w_full())
                         .flex()
                         .items_center()
                         .gap(px(8.))
-                        .child(
-                            search_field("search-clear", &shell.task_search, cx)
-                                .when(!wrap_toolbar, |d| d.w(px(190.)))
-                                .when(wrap_toolbar, |d| d.flex_1().min_w_0()),
-                        )
+                        .when(!compact, |d| d.child(search_field("search-clear", &shell.task_search, cx).w(px(190.))))
+                        .when(compact, |d| {
+                            let field = shell.task_search.clone();
+                            d.child(
+                                div()
+                                    .relative()
+                                    .flex_none()
+                                    .child(
+                                        icon_button("search-open", "search", "Search the tasks")
+                                            .when(search_typed, |b| b.bg(alpha(theme::cyan(), 0.14)))
+                                            .on_click(cx.listener(move |_, _, window, cx| {
+                                                window.focus(&field.read(cx).focus_handle(cx), cx);
+                                                cx.notify();
+                                            })),
+                                    )
+                                    // The field opens over the row while it has the keyboard.
+                                    .when(searching, |d| {
+                                        d.child(
+                                            div()
+                                                .absolute()
+                                                .top_0()
+                                                .right_0()
+                                                .w(px(240.))
+                                                .rounded(px(8.))
+                                                .bg(theme::bg())
+                                                .child(search_field("search-clear", &shell.task_search, cx).w_full()),
+                                        )
+                                    }),
+                            )
+                        })
                         .child(
                             button("new-task", "New task", true).on_click(cx.listener(|this, _, window, cx| this.start_task(window, cx))),
                         ),
                 ),
         )
-        .when(!fits && has_row, |d| {
+        .when(has_row, |d| {
             d.child(div().flex().child(chips_slot.take().unwrap().flex_shrink(1.).min_w_0()))
         });
 
@@ -2969,6 +2996,49 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
     let (left, view) = (-f32::from(board_scroll.offset().x), f32::from(window.viewport_size().width));
     let count = columns.len();
     let in_view = |ci: usize| !scroll_board || column_in_view(ci, count, column_w, left, view);
+    // A task that was just opened brings its column into view beside the panel. GPUI scrolls by
+    // the columns' places in the last frame, which the panel's opening and the toolbar's first
+    // measure change, so the request is repeated over the next few frames.
+    let reveal = shell.board_reveal.get();
+    shell.board_reveal.set(reveal.saturating_sub(1));
+    if reveal > 0
+        && scroll_board
+        && let Some((project, id)) = selected.as_ref()
+        && let Some(ci) = columns.iter().position(|col| col.tasks.iter().any(|a| {
+            let (p, t) = a.of(&projects);
+            p.name == *project && t.id == *id
+        }))
+    {
+        board_scroll.scroll_to_item(ci);
+        window.request_animation_frame();
+    }
+    // Where the window's edge cuts a column: a rule, and an arrow to the columns past it.
+    let (offset, max) = (-f32::from(board_scroll.offset().x), f32::from(board_scroll.max_offset().x));
+    let step = column_w + 14.;
+    let edge = |id: &'static str, glyph: &'static str, says: &'static str, right: bool, cx: &mut Context<Shell>| {
+        let handle = board_scroll.clone();
+        div()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .when(right, |d| d.right_0())
+            .when(!right, |d| d.left_0())
+            .w(px(36.))
+            .child(
+                div().h(px(36.)).w_full().flex().items_center().when(right, |d| d.justify_end()).px(px(4.)).bg(theme::bg()).child(
+                    icon_button(id, glyph, says).size(px(24.)).on_click(cx.listener(move |_, _, _, cx| {
+                        let (at, max) = (-handle.offset().x, handle.max_offset().x);
+                        let to = if right { (at + px(step)).min(max) } else { (at - px(step)).max(px(0.)) };
+                        handle.set_offset(gpui::point(-to, handle.offset().y));
+                        cx.notify();
+                    })),
+                ),
+            )
+            // The rule goes over the arrow's backing, so the cut column shows through nowhere.
+            .child(div().absolute().top_0().bottom_0().w(px(1.)).when(right, |d| d.right_0()).when(!right, |d| d.left_0()).bg(theme::rule()))
+    };
+    let cut_right = scroll_board && max > 2. && offset < max - 1.;
+    let cut_left = scroll_board && max > 2. && offset > 1.;
     let cards_page = page_size(window, 84.);
     let board = columns.into_iter().enumerate().map(|(ci, col)| {
         let zone = match col.key.as_str() {
@@ -3001,15 +3071,18 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
             .h_full()
             .flex()
             .flex_col()
+            // The header shares the cards' edges: its dot starts where their text does, and its
+            // button ends at their right border, before the scrollbar's gutter.
             .child(
                 div()
                     .h(px(36.))
                     .flex_none()
-                    .px(px(4.))
+                    .pl(px(13.))
+                    .pr(px(11.))
                     .flex()
                     .items_center()
                     .gap(px(8.))
-                    .child(div().size(px(7.)).rounded(px(4.)).bg(col.color))
+                    .child(div().flex_none().size(px(6.)).rounded(px(3.)).bg(col.color))
                     .child(div().min_w_0().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).clipped(col.title.clone()))
                     .child(num(fmt_count(col.count as u64)).text_color(theme::muted()))
                     // The Todo column starts and stops the loop that works it.
@@ -3084,15 +3157,29 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
             } else if shell.task_group == TaskGroup::Screens {
                 screens_feed(shell, screens, unknown, empty, one, cx)
             } else {
+                // The last column's scrollbar gutter sits in the page's padding, so its cards end
+                // at the toolbar's right edge.
                 div()
-                    .id("board")
                     .flex_1()
                     .min_h_0()
+                    .mr(px(-11.))
+                    .relative()
                     .flex()
-                    .gap(px(14.))
-                    .track_scroll(&board_scroll)
-                    .when(scroll_board, |d| d.overflow_x_scroll())
-                    .children(board)
+                    .child(
+                        div()
+                            .id("board")
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .flex()
+                            .gap(px(14.))
+                            .track_scroll(&board_scroll)
+                            .when(scroll_board, |d| d.overflow_x_scroll())
+                            .children(board)
+                            .child(shell.scroll("board").sideways_bar()),
+                    )
+                    .when(cut_left, |d| d.child(edge("board-back", "left", "Show the columns before", false, cx)))
+                    .when(cut_right, |d| d.child(edge("board-more", "right", "Show the next columns", true, cx)))
                     .into_any_element()
             },
         ))

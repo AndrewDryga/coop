@@ -1083,6 +1083,8 @@ pub struct Shell {
     pub strip_w: Rc<Cell<f32>>,
     /// How wide the Tasks toolbar, its left controls and its label chips were drawn last.
     pub toolbar_w: Rc<Cell<[f32; 3]>>,
+    /// The Tasks board scrolls the opened task's column into view over this many frames.
+    pub board_reveal: Cell<u8>,
     /// The Tasks board's filtered and sorted lists, kept until a task, the search or the labels change.
     pub board: RefCell<Option<Rc<views::tasks::Board>>>,
     /// The quick switcher's entries, kept until a project, fork, task list or console changes.
@@ -1698,6 +1700,7 @@ impl Shell {
             card_w: Rc::new(Cell::new(280.)),
             strip_w: Rc::new(Cell::new(0.)),
             toolbar_w: Rc::new(Cell::new([0.0; 3])),
+            board_reveal: Cell::new(0),
             board: RefCell::default(),
             switcher: RefCell::default(),
             switch_rows: RefCell::default(),
@@ -12608,6 +12611,7 @@ impl Shell {
             self.scroll("task-changes").handle.set_offset(Default::default());
         }
         self.task = Some((project.to_string(), id.to_string()));
+        self.board_reveal.set(3);
         self.refresh_open_docs(cx);
         // What was typed for this task and not sent is in its message box again.
         let key = self.queues.draft_key(&crate::queue::To::Task(project.to_string(), id.to_string()));
@@ -15650,19 +15654,39 @@ pub fn scrollbar(
     write: impl Fn(Pixels) + 'static,
     grab: Rc<Cell<Option<(Pixels, Pixels)>>>,
 ) -> impl IntoElement {
+    axis_scrollbar(false, read, write, grab)
+}
+
+/// The same bar along the bottom edge of an area that scrolls sideways, as the Tasks board.
+pub fn axis_scrollbar(
+    sideways: bool,
+    read: impl Fn() -> Track + 'static,
+    write: impl Fn(Pixels) + 'static,
+    grab: Rc<Cell<Option<(Pixels, Pixels)>>>,
+) -> impl IntoElement {
     let write = Rc::new(write);
+    // A bar's box from its place along the track and its width across it.
+    let place = move |view: Bounds<Pixels>, along: Pixels, len: Pixels, across: Pixels, inset: Pixels| {
+        if sideways {
+            Bounds::new(point(along, view.bottom() - across - inset), size(len, across))
+        } else {
+            Bounds::new(point(view.right() - across - inset, along), size(across, len))
+        }
+    };
+    let pointer = move |at: gpui::Point<Pixels>| if sideways { at.x } else { at.y };
     gpui::canvas(
         move |_, window, _| {
             let t = read();
-            let h = t.view.size.height;
+            let h = if sideways { t.view.size.width } else { t.view.size.height };
             if t.max <= px(2.) || h < px(48.) {
                 return None;
             }
             let track = h - px(4.);
             let len = (track * (h / (h + t.max))).clamp(px(28.), track - px(1.));
             let travel = track - len;
-            let top = t.view.top() + px(2.) + travel * (t.at / t.max).clamp(0., 1.);
-            let over = Bounds::new(point(t.view.right() - px(12.), top), size(px(12.), len));
+            let start = if sideways { t.view.left() } else { t.view.top() };
+            let top = start + px(2.) + travel * (t.at / t.max).clamp(0., 1.);
+            let over = place(t.view, top, len, px(12.), px(0.));
             // Register in paint order so an occluding panel owns the pointer.
             let hit = window.insert_hitbox(over, gpui::HitboxBehavior::BlockMouseExceptScroll).id;
             Some((t, travel, top, len, hit))
@@ -15680,7 +15704,7 @@ pub fn scrollbar(
             let held = grab.get().is_some();
             let hot = held || hit.is_hovered(window);
             let width = px(if hot { 7. } else { 5. });
-            let thumb = Bounds::new(point(t.view.right() - width - px(2.), top), size(width, len));
+            let thumb = place(t.view, top, len, width, px(2.));
             window.paint_quad(
                 gpui::fill(
                     thumb,
@@ -15699,7 +15723,7 @@ pub fn scrollbar(
                 let grab = grab.clone();
                 move |event: &gpui::MouseDownEvent, phase, window, cx| {
                     if phase == gpui::DispatchPhase::Bubble && event.button == gpui::MouseButton::Left && hit.is_hovered(window) {
-                        grab.set(Some((event.position.y, at)));
+                        grab.set(Some((pointer(event.position), at)));
                         cx.stop_propagation();
                         window.refresh();
                     }
@@ -15721,7 +15745,7 @@ pub fn scrollbar(
                     if event.pressed_button != Some(gpui::MouseButton::Left) {
                         grab.set(None);
                     } else {
-                        write((was + (event.position.y - from) * (max / travel)).clamp(px(0.), max));
+                        write((was + (pointer(event.position) - from) * (max / travel)).clamp(px(0.), max));
                         cx.stop_propagation();
                     }
                     window.refresh();
@@ -15773,6 +15797,18 @@ impl Scroll {
         scrollbar(
             move || Track { view: read.bounds(), max: read.max_offset().y, at: -read.offset().y },
             move |to| write.set_offset(point(px(0.), -to)),
+            self.grab.clone(),
+        )
+    }
+
+    /// The bar along the bottom of an area that scrolls sideways. The area tracks the handle and
+    /// adds this as its last child.
+    pub fn sideways_bar(&self) -> impl IntoElement + use<> {
+        let (read, write) = (self.handle.clone(), self.handle.clone());
+        axis_scrollbar(
+            true,
+            move || Track { view: read.bounds(), max: read.max_offset().x, at: -read.offset().x },
+            move |to| write.set_offset(point(-to, write.offset().y)),
             self.grab.clone(),
         )
     }
