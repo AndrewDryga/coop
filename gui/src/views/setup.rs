@@ -1378,7 +1378,7 @@ fn footer(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
         Step::Prepare => {
             HERO.button("setup-next", if s.needs_build_approval() { "Approve and build" } else { "Prepare the sandbox" }, true).on_click(cx.listener(|this, _, _, cx| this.setup_prepare(cx))).into_any_element()
         }
-        Step::Open => HERO.button("setup-next", "Open the project", true)
+        Step::Open => HERO.button("setup-next", "Open the project", !s.fix_tools_offered(w))
             .on_click(cx.listener(|this, _, window, cx| this.setup_finish(window, cx)))
             .into_any_element(),
     };

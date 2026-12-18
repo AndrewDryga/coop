@@ -6928,7 +6928,7 @@ impl Shell {
             col = col.child(title("Waiting for you"));
             for (ix, n) in needs.iter().take(DRAWER_NEEDS).enumerate() {
                 // Its own range of ids: the Needs you page may be drawn behind the drawer.
-                col = col.child(need_row(self, w, 100_000 + ix, n, false, cx));
+                col = col.child(need_row(self, w, 100_000 + ix, n, false, false, cx));
             }
         }
         if needs.len() > DRAWER_NEEDS {
@@ -15238,7 +15238,9 @@ pub fn need_route(n: &Need, running: bool) -> NeedRoute {
 
 /// One thing waiting for a person: what it is, where, for how long, and the button that
 /// settles it, inside the app. The button says what it does when the pointer rests on it.
-pub fn need_row(shell: &Shell, w: &World, ix: usize, n: &Need, wide: bool, cx: &mut Context<Shell>) -> Stateful<Div> {
+/// `lead` fills the button of the list's first row, the one that waits longest or matters most:
+/// one amber button per list, whatever the row's kind.
+pub fn need_row(shell: &Shell, w: &World, ix: usize, n: &Need, wide: bool, lead: bool, cx: &mut Context<Shell>) -> Stateful<Div> {
     let running = if n.kind == NeedKind::Build { w.project(&n.project).and_then(|p| shell.box_console(p)) } else { None };
     let title = if running.is_some() { "Building project box".to_owned() } else { n.title.clone() };
     let label = if running.is_some() { "View build" } else { n.action };
@@ -15388,7 +15390,7 @@ pub fn need_row(shell: &Shell, w: &World, ix: usize, n: &Need, wide: bool, cx: &
         .when(ix >= 100_000, |d| d.tooltip(tip(does.clone())))
         .when(ix < 100_000, |d| {
             d.when_some(n.since, |d, at| d.child(num(fmt_ago(at)).flex_none().text_size(px(12.)).text_color(theme::muted())))
-                .child(button(("need-act", ix), label, n.kind == NeedKind::Decision).tooltip(tip(does)).on_click(act))
+                .child(button(("need-act", ix), label, lead).tooltip(tip(does)).on_click(act))
         })
 }
 

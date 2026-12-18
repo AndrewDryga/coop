@@ -83,13 +83,15 @@ fn groups<'a>(w: &'a World, needs: &[&'a Need]) -> Vec<Group<'a>> {
 
 fn grouped_rows(shell: &Shell, w: &World, needs: &[&Need], cx: &mut Context<Shell>) -> Vec<AnyElement> {
     let mut rows = Vec::new();
+    // Only the first action drawn is filled.
+    let mut lead = true;
     for group in groups(w, needs) {
         let (ix, first) = group.items[0];
         let many = group.items.len() > 1;
         let affected = group.tasks.len();
         let explain = affected > 0 && (many || matches!(first.kind, NeedKind::Build | NeedKind::Approval | NeedKind::Blocked));
         if !many {
-            rows.push(need_row(shell, w, ix, first, true, cx).into_any_element());
+            rows.push(need_row(shell, w, ix, first, true, std::mem::take(&mut lead), cx).into_any_element());
             if !explain {
                 continue;
             }
@@ -149,7 +151,7 @@ fn grouped_rows(shell: &Shell, w: &World, needs: &[&Need], cx: &mut Context<Shel
             }
             if many {
                 for (id, n) in group.items {
-                    rows.push(need_row(shell, w, id, n, true, cx).into_any_element());
+                    rows.push(need_row(shell, w, id, n, true, std::mem::take(&mut lead), cx).into_any_element());
                 }
             }
         }

@@ -666,6 +666,18 @@ impl Setup {
         self.check.as_ref().is_some_and(|c| c.prepare == ["coop", "build", "--egress", "filtered"])
     }
 
+    /// Whether the tools row offers a working **Fix missing tools**. While it does, that is the
+    /// page's one filled button and the footer's goes neutral.
+    pub fn fix_tools_offered(&self, w: &World) -> bool {
+        let Some(plan) = self.plan.as_ref().filter(|p| p.set_up() && !p.stacks.is_empty() && p.fork.is_none()) else {
+            return false;
+        };
+        let ready = !self.checking_tools && self.fix.is_none() && self.tools_error.is_none();
+        let idle = self.prepare.is_none() && self.base.is_none() && !matches!(self.step(w), Step::GetRuntime | Step::StartRuntime);
+        let check = self.tool_check.as_ref().or(plan.tool_check.as_ref());
+        ready && idle && check.is_some_and(|c| !c.unchecked() && !c.fixable().is_empty())
+    }
+
     pub fn build_offer(&self) -> Option<(&str, &str)> {
         let check = self.check.as_ref()?;
         let (digest, pins) = self.plan.as_ref()?.setup_build.as_ref()?;
@@ -2413,6 +2425,26 @@ mod tests {
         let plan = Plan { ready: true, digest: "d1".into(), changes, ..Plan::default() };
         s.fix_planned(Ok(plan));
         s
+    }
+
+    #[test]
+    fn only_a_fix_the_page_offers_takes_the_footer_s_fill() {
+        let missing = setup::Tool { name: "Cargo".into(), state: "missing".into(), pins: vec!["rust 1.90.0".into()], option: "--pin-tools".into(), ..setup::Tool::default() };
+        let plan = Plan { ready: true, initialized: true, stacks: vec!["go".into()], ..Plan::default() };
+        let mut s = Setup::new(plan, Choices::default(), 1);
+        s.check = Some(Check { runtime: Runtime::Ready, ..Check::default() });
+        let w = World::default();
+        assert!(!s.fix_tools_offered(&w), "no tool check yet");
+        s.tool_check = Some(setup::ToolCheck { ok: false, tools: vec![missing] });
+        assert!(s.fix_tools_offered(&w));
+        s.checking_tools = true;
+        assert!(!s.fix_tools_offered(&w), "a check that runs offers nothing yet");
+        s.checking_tools = false;
+        s.plan.as_mut().unwrap().fork = Some(("api".into(), "/p/atlas".into()));
+        assert!(!s.fix_tools_offered(&w), "a fork's fix is disabled, so the footer keeps the fill");
+        s.plan.as_mut().unwrap().fork = None;
+        s.tool_check = Some(setup::ToolCheck { ok: true, tools: Vec::new() });
+        assert!(!s.fix_tools_offered(&w), "nothing to fix");
     }
 
     fn stage(s: &Setup) -> Option<FixStage> {

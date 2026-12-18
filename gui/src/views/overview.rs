@@ -493,7 +493,7 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
         .children(if needs.is_empty() {
             vec![empty_state("check-circle", "Nothing waits for you", "").into_any_element()]
         } else {
-            needs.iter().take(5).enumerate().map(|(i, n)| need_row(shell, w, i, n, true, cx).into_any_element()).collect()
+            needs.iter().take(5).enumerate().map(|(i, n)| need_row(shell, w, i, n, true, i == 0, cx).into_any_element()).collect()
         });
 
     let running = panel()

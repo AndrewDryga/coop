@@ -181,7 +181,8 @@ again. The fix is done only when that check finds every tool, and the page shows
 print. A build or tool check that was running before the fix's own does not count: the fix waits
 for it, then runs its own. The fix leaves any pending AGENTS.md change to the setup review. A project that changed since the preview gets the new changes shown for a new yes. A tool
 coop cannot pin, a custom image, a failed build, and a tool still missing after it each stop the
-fix with what to do next.
+fix with what to do next. While **Fix missing tools** can be pressed, the footer's **Open the project**
+is a plain button, so the page has one filled one.
 
 No setup line tells you to run a command: each problem has a button. The commands coop names
 next for a tool become buttons: **Build the sandbox again** for a build, **Start Apple
@@ -477,6 +478,8 @@ The Review page follows work from a fork to the remote:
    your branch and runs the project's checks. When checks are due, **Run checks** is the
    main action. Once they pass, **Merge** takes its place. The arrow beside the main action
    opens the other options, including **Discard fork…**, which asks for confirmation.
+   The header holds the page's one filled button: **Run checks** on the Checks tab and **Review**
+   in Files changed are plain, and **Review** shows the count of comments not sent yet.
 3. **Merge** asks first, then runs `coop fork merge <name> --yes`. coop rebases the commits, runs
    the checks, signs the commits if you sign commits, moves your branch forward and deletes the
    fork. `--yes` answers both of coop's questions, which is why the window asks its own.
@@ -913,6 +916,7 @@ does not name it back is not read, nor is one whose object or ref store links el
   opens GitHub without attaching or sending anything.
 - **Needs you** groups related blockers by project. Expand a group to see the affected
   tasks and individual actions. It lists required box builds and opens approvals on **Network**.
+  Only the first row's button is filled, here and in the Overview's list; the others are plain.
   Opening a project starts a missing Docker image rebuild in the background when
   the exact inputs are already approved. New or changed build inputs need a click
   on **Build box** because builds use ordinary networking. **View build** and the

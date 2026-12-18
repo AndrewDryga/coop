@@ -271,14 +271,12 @@ pub(super) fn review_button(open: bool, count: usize) -> Stateful<Div> {
         .rounded(px(7.))
         .text_size(px(12.5))
         .font_weight(FontWeight::SEMIBOLD)
-        .when(count > 0, |d| d.bg(theme::amber()).text_color(theme::on_accent()).hover(|s| s.bg(theme::amber_hover())))
-        .when(count == 0, |d| {
-            d.bg(theme::white(if open { 0.10 } else { 0.06 }))
-                .border_1()
-                .border_color(theme::white(0.10))
-                .text_color(theme::text())
-                .hover(|s| s.bg(theme::white(0.10)))
-        })
+        // Neutral even with comments waiting: the page header holds the one filled button.
+        .bg(theme::white(if open { 0.10 } else { 0.06 }))
+        .border_1()
+        .border_color(theme::white(0.10))
+        .text_color(theme::text())
+        .hover(|s| s.bg(theme::white(0.10)))
         .child("Review")
         .when(count > 0, |d| {
             d.child(
@@ -290,13 +288,13 @@ pub(super) fn review_button(open: bool, count: usize) -> Stateful<Div> {
                     .items_center()
                     .justify_center()
                     .rounded(px(8.))
-                    .bg(gpui::black().opacity(0.22))
+                    .bg(theme::white(0.12))
                     .text_size(px(11.))
                     .font_features(theme::tnum())
                     .child(count.to_string()),
             )
         })
-        .child(icon("chevron-down", 13., if count > 0 { theme::on_accent() } else { theme::muted() }))
+        .child(icon("chevron-down", 13., theme::muted()))
 }
 
 pub(super) fn wrap_button(shell: &Shell, cx: &mut Context<Shell>) -> Stateful<Div> {
@@ -2308,7 +2306,8 @@ fn checks_tab(
     };
     let run_checks = match held {
         Some(why) => idle_button("fork-checks", "Run checks", why),
-        None => checks_button("fork-checks", cx),
+        // The header holds the page's one filled button; this one repeats it beside the results.
+        None => checks_button("fork-checks", false, cx),
     };
     let mut steps = panel().mx(px(20.)).flex_none().flex().flex_col().overflow_hidden().child(row(
         "rebase".into(),
@@ -3003,8 +3002,8 @@ fn removal_row(id: &'static str, label: &'static str, held: Option<&'static str>
     menu_row(id, None, label.into(), None, false).text_color(theme::danger()).on_click(cx.listener(confirm_removal))
 }
 
-fn checks_button(id: &'static str, cx: &Context<Shell>) -> Stateful<Div> {
-    button(id, "Run checks", true).tooltip(tip("Tests a temporary copy rebased onto your branch. It changes nothing.")).on_click(
+fn checks_button(id: &'static str, primary: bool, cx: &Context<Shell>) -> Stateful<Div> {
+    button(id, "Run checks", primary).tooltip(tip("Tests a temporary copy rebased onto your branch. It changes nothing.")).on_click(
         cx.listener(|this, _, _, cx| {
             cx.stop_propagation();
             this.run_menu = None;
@@ -3231,7 +3230,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                     true,
                 )
             } else {
-                (checks_button("merge-checks", cx), true)
+                (checks_button("merge-checks", true, cx), true)
             };
             split_action(face, "merge-more", choices, primary, "More fork actions", cx)
         });
