@@ -1487,6 +1487,27 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         "with no labels and no releases the board starts at one height with a task's panel open or closed",
         small && bare_closed.is_some() && bare_closed == bare_open,
     );
+    // Under All projects, the Todo column's Start opens a menu of projects; a project whose agents
+    // already work cannot be chosen, an idle one starts. Pressed where they are drawn.
+    let press_at = |cx: &mut gpui::AsyncApp, key: &str| {
+        let _ = crate::controls::take_place(key);
+        draw(cx);
+        match crate::controls::take_place(key).map(|b| b.center()) {
+            Some(at) => click(cx, f32::from(at.x), f32::from(at.y)),
+            None => println!("      {key} was not drawn"),
+        }
+    };
+    let _ = window.update(cx, |s, _, _| s.toast = None);
+    press_at(cx, "queue start");
+    let menu = window.update(cx, |s, _, _| s.run_menu == Some("queue-projects")).unwrap_or(false);
+    press_at(cx, "queue start ledger");
+    let busy_kept = window.update(cx, |s, _, _| s.run_menu == Some("queue-projects") && s.toast.is_none()).unwrap_or(false);
+    press_at(cx, "queue start orbit-web");
+    let started = window
+        .update(cx, |s, _, _| s.run_menu.is_none() && s.toast.as_ref().is_some_and(|t| t.text.contains("orbit-web")))
+        .unwrap_or(false);
+    check("the Todo column's Start lists the projects, and starts only one whose agents are not at work", menu && busy_kept && started);
+    let _ = window.update(cx, |s, _, _| s.toast = None);
     // A search that matches no task: one empty state whose button takes the search away.
     let typed = |cx: &mut gpui::AsyncApp| window.update(cx, |s, _, cx| s.task_search.read(cx).content.to_string()).unwrap_or_default();
     let _ = window.update(cx, |s, _, cx| s.task_search.update(cx, |i, cx| i.set_text("zzzz", cx)));

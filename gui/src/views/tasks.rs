@@ -3035,31 +3035,18 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                     .child(div().flex_none().size(px(6.)).rounded(px(3.)).bg(col.color))
                     .child(div().min_w_0().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).clipped(col.title.clone()))
                     .child(num(fmt_count(col.count as u64)).text_color(theme::muted()))
-                    // The Todo column starts and stops the loop that works it.
+                    // The Todo column starts and stops the agents that work it.
                     .when(col.key == format!("s{}", TaskState::Todo.index()), |d| {
                         let mut names: Vec<&str> = col.tasks.iter().map(|a| a.of(&projects)).filter(|(_, t)| t.more.not_before.is_none()).map(|(p, _)| p.name.as_str()).collect();
                         names.sort();
                         names.dedup();
-                        let small = |id: &'static str, glyph: &'static str, color: gpui::Hsla| action(id).size(px(24.)).flex().flex_none().items_center().justify_center().rounded(px(6.)).hover(|s| s.bg(theme::white(0.08))).child(icon(glyph, 13., color));
                         let one = match names.as_slice() {
                             [one] => Some(one.to_string()),
                             _ => projects.first().filter(|_| projects.len() == 1).map(|p| p.name.clone()),
                         };
-                        let Some(project) = one else {
-                            return d.when(!names.is_empty(), |d| d.child(div().flex_1()).child(IconSize::SMALL.button_if("queue-choose","play","Run the queue",false,"Runs a project's queue: one loop takes its todo tasks one by one. Pick one project in the sidebar first.")));
-                        };
-                        let foreground = w.runs.iter().any(|r| r.project == project && r.kind == RunKind::Loop);
-                        let detached = if shell.mode == Mode::Demo { Some(foreground) } else { w.project(&project).and_then(|p| p.background_loop) };
-                        let name = project.clone();
-                        if detached == Some(true) {
-                            d.child(div().flex_1()).child(small("queue-stop", "pause", theme::working()).tooltip(tip("Stops the queue after the task the loop is on.")).on_click(cx.listener(move |this, _, _, cx| this.stop_queue(&name, cx))))
-                        } else if foreground || detached.is_none() {
-                            let why = if foreground { "The loop is running in a terminal. Stop it there." } else { "Waiting for the loop status." };
-                            d.child(div().flex_1()).child(icon_button_if("queue-busy","pause","Stop the queue",false,why))
-                        } else if names.is_empty() {
-                            d
-                        } else {
-                            d.child(div().flex_1()).child(small("queue-run", "play", theme::body()).tooltip(tip(format!("Runs {project}'s queue: one loop takes its todo tasks one by one, with the agent picked in a task's run controls."))).on_click(cx.listener(move |this, _, _, cx| this.run_queue(&name, cx))))
+                        match one {
+                            Some(project) => d.child(div().flex_1()).child(queue_button(shell, w, &project, !names.is_empty(), cx)),
+                            None => d.when(!names.is_empty(), |d| d.child(div().flex_1()).child(queue_menu(shell, w, &names, cx))),
                         }
                     }),
             )
@@ -3355,6 +3342,105 @@ fn matching<'a>(names: impl Iterator<Item = &'a str>, typed: &str) -> Vec<usize>
     // Names that start with what was typed come first, each group in its own order.
     found.sort_by_key(|&(_, later)| later);
     found.into_iter().map(|(i, _)| i).collect()
+}
+
+/// Whether agents work a project's Todo tasks now, and whether the app can stop them.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum QueueRun {
+    Idle,
+    /// Started in the background, which the app stops after the task it is on.
+    Stoppable,
+    /// Started in a window outside the app, which coop does not report a way to stop.
+    Outside,
+    /// The project's status has not been read yet.
+    Unknown,
+}
+
+/// `background` is what `coop status` says of the project's background loop, `foreground`
+/// whether a loop of it runs at all. The demo stands every loop in for a background one.
+fn queue_run_of(demo: bool, foreground: bool, background: Option<bool>) -> QueueRun {
+    let background = if demo { Some(foreground) } else { background };
+    match background {
+        Some(true) => QueueRun::Stoppable,
+        _ if foreground => QueueRun::Outside,
+        None => QueueRun::Unknown,
+        Some(false) => QueueRun::Idle,
+    }
+}
+
+fn queue_run(shell: &Shell, w: &World, project: &str) -> QueueRun {
+    let foreground = w.runs.iter().any(|r| r.project == project && r.kind == RunKind::Loop);
+    queue_run_of(shell.mode == Mode::Demo, foreground, w.project(project).and_then(|p| p.background_loop))
+}
+
+/// The Todo column's Start, for one project: agents take its Todo tasks one after another.
+/// While they do, it is Stop after this task, at the same size. `todo` says the project has a
+/// Todo task that can start now; without one, an idle project shows nothing.
+fn queue_button(shell: &Shell, w: &World, project: &str, todo: bool, cx: &mut Context<Shell>) -> Div {
+    let start = || ButtonSize::SMALL.icon(icon("play", theme::ICON_SM, theme::body()));
+    let stop = || ButtonSize::SMALL.icon(icon("pause", theme::ICON_SM, theme::working()));
+    let name = project.to_string();
+    let it = match queue_run(shell, w, project) {
+        QueueRun::Stoppable => stop()
+            .button("queue-stop", "Stop after this task", false)
+            .tooltip(tip(format!("Agents finish the task they are on in {project}, then stop.")))
+            .on_click(cx.listener(move |this, _, _, cx| this.stop_queue(&name, cx))),
+        QueueRun::Outside => stop().idle(
+            "queue-stop",
+            "Stop after this task",
+            "Started outside the app, so the app cannot stop it. It stops when the window that started it closes.",
+        ),
+        QueueRun::Unknown if todo => start().idle("queue-run", "Start", format!("Reading whether agents already work {project}.")),
+        QueueRun::Idle if todo => start()
+            .button("queue-run", "Start", false)
+            .tooltip(tip(format!("Agents work the Todo tasks of {project} one after another.")))
+            .on_click(cx.listener(move |this, _, _, cx| this.run_queue(&name, cx))),
+        _ => return div(),
+    };
+    div().flex().flex_none().child(placed(it, "queue start"))
+}
+
+/// The Todo column's Start under All projects: a menu of the projects with Todo tasks that can
+/// start now. One whose agents already work is listed with the reason it cannot start.
+fn queue_menu(shell: &Shell, w: &World, names: &[&str], cx: &mut Context<Shell>) -> Div {
+    let open = shell.run_menu == Some("queue-projects");
+    let rows = names.iter().enumerate().map(|(i, name)| {
+        let why = match queue_run(shell, w, name) {
+            QueueRun::Idle => None,
+            QueueRun::Unknown => Some(("Reading", "Reading whether agents already work it.")),
+            QueueRun::Stoppable | QueueRun::Outside => Some(("Working", "Agents already work its Todo tasks.")),
+        };
+        let row = match why {
+            Some((state, why)) => disabled_menu_row(("queue-project", i), name.to_string(), why)
+                .child(div().flex_1())
+                .child(div().flex_none().text_size(px(theme::TEXT_SM)).child(state)),
+            None => {
+                let project = name.to_string();
+                menu_row(("queue-project", i), None, project.clone(), None, false)
+                    .tooltip(tip(format!("Agents work the Todo tasks of {project} one after another.")))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        (this.run_menu, this.menu_return) = (None, None);
+                        this.run_queue(&project, cx)
+                    }))
+            }
+        };
+        placed(row, format!("queue start {name}"))
+    }).collect::<Vec<_>>();
+    let menu = menu_card("menu-queue-projects", 220., cx).top(relative(1.)).right_0().mt(px(theme::SPACE_6)).child(menu_head("Start agents on")).children(rows);
+    div()
+        .relative()
+        .flex()
+        .flex_none()
+        .child(placed(
+            ButtonSize::SMALL
+                .icon(icon("play", theme::ICON_SM, theme::body()))
+                .chevron()
+                .button("queue-choose", "Start", false)
+                .tooltip(tip("Agents work the Todo tasks of the project you choose, one after another."))
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_run_menu("queue-projects", "", cx))),
+            "queue start",
+        ))
+        .when(open, |d| d.child(gpui::deferred(menu).with_priority(2)))
 }
 
 /// The New task form's project when there are too many for chips: a button that opens every
@@ -6997,6 +7083,20 @@ fn activity(w: &World, p: &Project, t: &Task, log: &[String], talking: bool, cx:
 mod choice_tests {
     /// A log of 60 entries shows its newest 40 in reading order and counts the 20 before them;
     /// the template's comments, headings and quotes are not entries.
+    #[test]
+    fn the_todo_columns_start_offers_stop_only_for_work_the_app_can_stop() {
+        use super::{QueueRun, queue_run_of};
+        // A background loop is stopped from the app; a loop started elsewhere is reported, not offered.
+        assert_eq!(queue_run_of(false, true, Some(true)), QueueRun::Stoppable);
+        assert_eq!(queue_run_of(false, true, Some(false)), QueueRun::Outside);
+        assert_eq!(queue_run_of(false, true, None), QueueRun::Outside);
+        assert_eq!(queue_run_of(false, false, None), QueueRun::Unknown);
+        assert_eq!(queue_run_of(false, false, Some(false)), QueueRun::Idle);
+        // The demo stands every loop in for a background one.
+        assert_eq!(queue_run_of(true, true, None), QueueRun::Stoppable);
+        assert_eq!(queue_run_of(true, false, None), QueueRun::Idle);
+    }
+
     #[test]
     fn activity_shows_the_newest_log_entries() {
         let mut log = String::from("<!-- Append progress here.\n     Keep earlier entries. -->\n\n# Log\n\n> quoted\n");

@@ -400,6 +400,11 @@ columns past it, and a scrollbar runs under the board.
 A search or labels that match no task show one empty state with the typed text and a button
 that clears the search and the labels. An empty Todo column has a **New task** button.
 
+**Start** in the Todo column's header has agents work a project's Todo tasks one after another.
+Under All projects it opens a menu of the projects with Todo tasks; one whose agents already work
+says Working and cannot be chosen. While agents work, the button reads **Stop after this task**,
+at the same size. Work started outside the app shows that button disabled, with the reason.
+
 Search covers the whole task archive, including cards beyond the first page. When two
 queues use the same task ID, the cards show their queue and actions use that queue.
 If a selection would still be ambiguous, run the queues separately.
