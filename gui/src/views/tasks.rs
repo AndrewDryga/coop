@@ -2486,6 +2486,14 @@ pub fn queue_owner<'a>(w: &'a World, scope: &Scope) -> Option<&'a Project> {
     w.projects.iter().find(|main| main.path == p.worktree_of && main.worktree_of.is_empty())
 }
 
+/// The folders Refresh reads again for `scope`: each project in it, and the project whose queue a
+/// chosen worktree shows.
+pub fn reread_paths(w: &World, scope: &Scope) -> Vec<String> {
+    let mut paths: Vec<String> = w.projects.iter().filter(|p| scope.has_project(&p.name)).map(|p| p.path.clone()).collect();
+    paths.extend(queue_owner(w, scope).map(|p| p.path.clone()));
+    paths
+}
+
 /// The projects whose tasks the Tasks page shows for `scope`.
 pub fn task_projects<'a>(w: &'a World, scope: &Scope) -> Vec<&'a Project> {
     match queue_owner(w, scope) {
@@ -7620,6 +7628,35 @@ mod board_tests {
         w.projects[1].tasks = Vec::new().into();
         w.projects.remove(0);
         assert_eq!(names(&w, &scope("app-rollout")), ["app-rollout"]);
+    }
+
+    #[test]
+    fn refresh_rereads_the_queue_a_worktree_shows_and_nothing_more() {
+        let project = |name: &str, path: &str, of: &str, tasks: Vec<Task>| Project {
+            name: name.into(),
+            path: path.into(),
+            worktree_of: of.into(),
+            tasks: tasks.into(),
+            ..Default::default()
+        };
+        let mut w = World {
+            projects: vec![
+                project("app", "/src/app", "", vec![task("2026-12-01-a", TaskState::Todo, &[])]),
+                project("app-rollout", "/src/app-rollout", "/src/app", Vec::new()),
+                project("other", "/src/other", "", Vec::new()),
+            ],
+            ..Default::default()
+        };
+        let scope = |name: &str| Scope { project: Some(name.into()), ..Default::default() };
+        // A project with its worktree, as choosing the project scopes it.
+        let app = Scope { also: vec!["app-rollout".into()], ..scope("app") };
+        assert_eq!(reread_paths(&w, &app), ["/src/app", "/src/app-rollout"]);
+        assert_eq!(reread_paths(&w, &scope("other")), ["/src/other"]);
+        // A worktree that shows its project's queue reads that project too.
+        assert_eq!(reread_paths(&w, &scope("app-rollout")), ["/src/app-rollout", "/src/app"]);
+        // A worktree with tasks of its own reads only its own folder.
+        w.projects[1].tasks = vec![task("2026-12-02-c", TaskState::Todo, &[])].into();
+        assert_eq!(reread_paths(&w, &scope("app-rollout")), ["/src/app-rollout"]);
     }
 
     /// 25 projects of 40 tasks each, a quarter of them done, every third one labeled.

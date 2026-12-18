@@ -214,7 +214,7 @@ impl Shell {
         }
         let paths: Vec<String> = {
             let w = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
-            w.projects.iter().filter(|p| self.scope.has_project(&p.name)).map(|p| p.path.clone()).collect()
+            views::tasks::reread_paths(&w, &self.scope)
         };
         if self.mode == Mode::Live {
             for path in &paths {
