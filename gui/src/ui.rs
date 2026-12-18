@@ -1744,7 +1744,9 @@ impl Shell {
             draft_opened: std::time::Instant::now(),
             discard_asking: false,
             confirm_focus: cx.focus_handle(),
-            confirm_opener: [cx.focus_handle(), cx.focus_handle(), cx.focus_handle()],
+            // Tab stops: an element that tracks a handle takes the handle's tab stop, not the one
+            // `interactive` asked for, so a plain handle would drop these buttons from Tab's order.
+            confirm_opener: [cx.focus_handle().tab_stop(true), cx.focus_handle().tab_stop(true), cx.focus_handle().tab_stop(true)],
             confirm_return: None,
             drawer_escaped: false,
             confirm_was_open: (false, false, false, false, false, false, false),

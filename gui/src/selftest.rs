@@ -149,6 +149,15 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
             cx.update_window(any, |_, window, _| window.context_stack().last().is_some_and(|c| c.contains(name))).unwrap_or(false)
         })
     };
+    // Presses `stroke` until the keyboard reaches the button that opens confirm card `opener`
+    // (the Review header's main button, Sign and push all, Update from the remote), for at most
+    // 200 presses: whether it did.
+    let tab_onto = |cx: &mut gpui::AsyncApp, stroke: &'static str, opener: usize| {
+        (0..200).any(|_| {
+            key(cx, stroke);
+            window.update(cx, |s, window, _| s.confirm_opener[opener].is_focused(window)).unwrap_or(false)
+        })
+    };
     let state =
         |cx: &mut gpui::AsyncApp| {
             window
@@ -2233,6 +2242,14 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
             .unwrap_or((0, 0))
     };
     let before_merge = ahead(cx, "atlas-api").0;
+    // The main button keeps the handle focus returns to after its card, and stays a Tab stop:
+    // Tab reaches it, and from the stop before it (Start preview) Tab lands on it again.
+    let reached = tab_onto(cx, "tab", 0);
+    key(cx, "shift-tab");
+    let left = window.update(cx, |s, window, _| !s.confirm_opener[0].is_focused(window)).unwrap_or(false);
+    key(cx, "tab");
+    let back = window.update(cx, |s, window, _| s.confirm_opener[0].is_focused(window)).unwrap_or(false);
+    check("Tab reaches the fork's Merge button, from the stop before it too", reached && left && back);
     press_drawn(cx, "fork primary").await;
     check("Merge asks before it merges", window.update(cx, |shell, _, _| shell.confirm_merge && !shell.op_running()).unwrap_or(false));
     send(cx, Vec::new());
@@ -5425,6 +5442,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     key(cx, "escape");
     send(cx, vec![]);
     check("Tab moves into an open menu's rows and keeps it open", in_menu);
+    check("Tab reaches the branch's Push button", tab_onto(cx, "tab", 0));
 
     // The automatic review's card: Tab walks its controls, and leaves it open.
     let _ = window.update(cx, |s, _, cx| {

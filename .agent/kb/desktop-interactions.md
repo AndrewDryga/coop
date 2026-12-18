@@ -53,6 +53,10 @@ GPUI pairs press and release for a focusable Div with a click handler. The
 misses both that activation and the platform text input path. The answer probe
 uses `dispatch_keystroke` to enter characters, then checks the resulting text.
 
+`track_focus(&handle)` makes the element use that handle's own tab stop, and it ignores the
+`tab_index(0)` that `interactive` set: a plain `cx.focus_handle()` drops the button from Tab's
+order. A kept handle on a button (`confirm_opener`) is made with `.tab_stop(true)`.
+
 GPUI places a tooltip one point from the pointer and can flip it vertically.
 `pointer_gap` reserves space on both sides of the card so a tooltip leaves
 the action beneath it visible. The inset focus ring in `interactive` preserves
@@ -1004,6 +1008,7 @@ Use the new document for the heading even if the previous status still mentions
 missing service rules.
 
 ## Changelog
+- 2026-12-18 — A tracked focus handle replaces the element's tab stop; `confirm_opener` handles are tab stops.
 - 2026-12-18 — `menu_card` also moves up past the bottom edge; owners set the gap with `MenuGap`.
 - 2026-12-18 — Self-test presses by measured place (`placed`/`take_place`); timeline commit-mark hovers hold the simulation.
 - 2026-12-17 — Checked GitHub refreshes, desktop policy and status reads, and container inventory before the first resource sample.
