@@ -521,7 +521,7 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                 .top(px(t))
                 .w(px(w))
                 .h(px(h))
-                .rounded(px(5.))
+                .rounded(px(theme::RADIUS_6))
                 .map(|d| if on { d.border_2() } else { d.border_1() })
                 .border_color(if on { pink } else { alpha(pink, 0.75) })
                 .on_hover(cx.listener(move |this, over: &bool, _, cx| {
@@ -547,9 +547,9 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(px(4.))
+                .rounded(px(theme::RADIUS_4))
                 .bg(if on { pink } else { alpha(pink, 0.85) })
-                .text_size(px(11.5))
+                .text_size(px(theme::TEXT_XS))
                 .font_weight(FontWeight::BOLD)
                 .font_features(theme::tnum())
                 .text_color(gpui::white())
@@ -565,9 +565,9 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(px(6.))
+                .rounded(px(theme::RADIUS_6))
                 .hover(|s| s.bg(theme::white(0.14)))
-                .child(icon(glyph, 14., theme::body()))
+                .child(icon(glyph, theme::ICON_SM, theme::body()))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
@@ -579,12 +579,12 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
             .bottom(px(10.))
             .max_w(px(pw / 2.0 - 30.))
             .h(px(30.))
-            .pl(px(10.))
-            .pr(px(if many { 4. } else { 10. }))
+            .pl(px(theme::SPACE_8))
+            .pr(px(if many { theme::SPACE_4 } else { theme::SPACE_8 }))
             .flex()
             .items_center()
-            .gap(px(8.))
-            .rounded(px(8.))
+            .gap(px(theme::SPACE_8))
+            .rounded(px(theme::RADIUS_8))
             .bg(alpha(theme::bg(), 0.86))
             .border_1()
             .border_color(theme::white(0.10))
@@ -593,7 +593,7 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                 d.child(
                     div()
                         .flex_none()
-                        .text_size(px(12.))
+                        .text_size(px(theme::TEXT_SM))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(if side == "Before" { theme::body() } else { theme::success() })
                         .child(side),
@@ -603,7 +603,7 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                 div()
                     .id(("picture-name", i))
                     .min_w_0()
-                    .text_size(px(12.))
+                    .text_size(px(theme::TEXT_SM))
                     .text_color(theme::muted())
                     .clipped_as(name_of(path), path.clone()),
             )
@@ -627,7 +627,7 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
             .w(px(pw))
             .h(px(ph))
             .overflow_hidden()
-            .rounded(px(10.))
+            .rounded(px(theme::RADIUS_10))
             .bg(theme::inset())
             .border_1()
             .border_color(theme::rule())
@@ -715,7 +715,7 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                                 .top(px(origin.1 + t as f32 * scale))
                                 .w(px((r - l) as f32 * scale))
                                 .h(px((b - t) as f32 * scale))
-                                .rounded(px(3.))
+                                .rounded(px(theme::RADIUS_2))
                                 .border_2()
                                 .border_color(theme::attention())
                                 .bg(alpha(theme::attention(), 0.10)),
@@ -750,8 +750,8 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                                 spread_radius: px(0.),
                                 inset: false,
                             }])
-                            .child(icon("left", 13., theme::bg()))
-                            .child(icon("right", 13., theme::bg())),
+                            .child(icon("left", theme::ICON_SM, theme::bg()))
+                            .child(icon("right", theme::ICON_SM, theme::bg())),
                     )
                     .child(label(0, &left, cx).left(px(10.)))
                     .child(label(1, newer, cx).right(px(10.))),
@@ -771,7 +771,7 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                                 .top(px(origin.1 + t as f32 * scale))
                                 .w(px((r - l) as f32 * scale))
                                 .h(px((b - t) as f32 * scale))
-                                .rounded(px(3.))
+                                .rounded(px(theme::RADIUS_2))
                                 .border_2()
                                 .border_color(theme::attention())
                                 .bg(alpha(theme::attention(), 0.10)),
@@ -879,24 +879,24 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                     .pr(px(EDGE))
                     .flex()
                     .items_center()
-                    .gap(px(10.))
+                    .gap(px(theme::SPACE_8))
                     .when_some(side, |d, side| {
                         let color = if side == "Before" { theme::body() } else { theme::success() };
                         d.child(chip(side, color))
                     })
                     .when(!comparing, |d| {
-                        d.child(div().min_w_0().text_size(px(13.)).text_color(theme::body()).clipped_as(name_of(&left), left.clone()))
+                        d.child(div().min_w_0().text_size(px(theme::TEXT_MD)).text_color(theme::body()).clipped_as(name_of(&left), left.clone()))
                     })
                     .when(many && !comparing && !picking, |d| {
                         d.child(
                             num(format!("{} of {}", view.at + 1, view.shots.len()))
                                 .flex_none()
-                                .text_size(px(12.5))
+                                .text_size(px(theme::TEXT_BASE))
                                 .text_color(theme::muted()),
                         )
                     })
                     .when_some(verdict, |d, (text, color)| {
-                        d.child(div().min_w_0().text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(color).clipped(text))
+                        d.child(div().min_w_0().text_size(px(theme::TEXT_MD)).font_weight(FontWeight::MEDIUM).text_color(color).clipped(text))
                     })
                     .child(div().flex_1())
                     .child(segmented([
@@ -929,7 +929,7 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                             ]))
                             .child(
                                 toggle_chip("marks", "Differences", None, view.marks, theme::cyan())
-                                    .child(div().size(px(8.)).rounded(px(2.)).bg(pink))
+                                    .child(div().size(px(8.)).rounded(px(theme::RADIUS_2)).bg(pink))
                                     .tooltip(tip("Outlines each place the two pictures differ and dims the rest"))
                                     .on_click(cx.listener(|this, _, _, cx| this.lightbox_marks(cx))),
                             )
@@ -945,7 +945,7 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .text_size(px(12.5))
+                                .text_size(px(theme::TEXT_BASE))
                                 .font_features(theme::tnum())
                                 .text_color(theme::body())
                                 .child(match view.change {
@@ -986,10 +986,10 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                     .flex()
                     .flex_col()
                     .items_center()
-                    .gap(px(8.))
+                    .gap(px(theme::SPACE_8))
                     .when_some(failed, |d, why| {
                         // On the window's ground, so the picture under it does not show through the tint.
-                        d.child(div().max_w(px(520.)).rounded(px(9.)).bg(theme::bg()).child(notice(Tone::Fail, "Could not compare", why)))
+                        d.child(div().max_w(px(520.)).rounded(px(theme::RADIUS_10)).bg(theme::bg()).child(notice(Tone::Fail, "Could not compare", why)))
                     })
                     // Escape or the close button over a typed comment: closing would lose it.
                     .when(view.asking.is_some(), |d| {
@@ -1032,17 +1032,17 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                         d.child(
                             div()
                                 .h(px(28.))
-                                .px(px(12.))
+                                .px(px(theme::SPACE_12))
                                 .flex()
                                 .items_center()
-                                .gap(px(8.))
-                                .rounded(px(8.))
+                                .gap(px(theme::SPACE_8))
+                                .rounded(px(theme::RADIUS_8))
                                 .bg(alpha(theme::bg(), 0.9))
                                 .border_1()
                                 .border_color(theme::white(0.10))
-                                .text_size(px(12.5))
+                                .text_size(px(theme::TEXT_BASE))
                                 .text_color(theme::body())
-                                .child(icon("comment", 13., theme::muted()))
+                                .child(icon("comment", theme::ICON_SM, theme::muted()))
                                 .child(format!("{count} in {place}")),
                         )
                     }),
@@ -1059,7 +1059,7 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                         .w(px(520.0f32.min(vw)))
                         .occlude()
                         .shadow(theme::shadow_float())
-                        .rounded(px(12.))
+                        .rounded(px(theme::RADIUS_12))
                         .child(super::tasks::note_box(
                             shell.shot_input.clone(),
                             typed,
@@ -1084,7 +1084,7 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                             .map(|row| {
                                 // The n-th other picture skips the one on screen.
                                 let cells = (row * 3..(row * 3 + 3).min(others)).map(|n| n + usize::from(n >= at));
-                                div().pb(px(12.)).flex().gap(px(12.)).children(cells.map(|i| {
+                                div().pb(px(theme::SPACE_12)).flex().gap(px(theme::SPACE_12)).children(cells.map(|i| {
                                     let shot = &view.shots[i];
                                     // A thumbnail, not the picture decoded whole: a task can hold a hundred.
                                     let modified = view.picked.get(shot.as_str()).copied().flatten();
@@ -1093,12 +1093,12 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                                         .w(px(cell))
                                         .flex()
                                         .flex_col()
-                                        .gap(px(6.))
+                                        .gap(px(theme::SPACE_6))
                                         .child(
                                             div()
                                                 .w_full()
                                                 .h(px(cell * 0.62))
-                                                .rounded(px(8.))
+                                                .rounded(px(theme::RADIUS_8))
                                                 .overflow_hidden()
                                                 .border_1()
                                                 .border_color(theme::ring())
@@ -1107,11 +1107,11 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                                                 .map(|d| match shown {
                                                     Some(file) => d.child(gpui::img(file).size_full().object_fit(gpui::ObjectFit::Cover)),
                                                     None => {
-                                                        d.flex().items_center().justify_center().child(icon("image", 16., theme::muted()))
+                                                        d.flex().items_center().justify_center().child(icon("image", theme::ICON_MD, theme::muted()))
                                                     }
                                                 }),
                                         )
-                                        .child(div().text_size(px(12.)).text_color(theme::muted()).clipped_as(name_of(shot), shot.clone()))
+                                        .child(div().text_size(px(theme::TEXT_SM)).text_color(theme::muted()).clipped_as(name_of(shot), shot.clone()))
                                         .on_click(cx.listener(move |this, _, _, cx| this.lightbox_pick(i, cx)))
                                 }))
                             })
@@ -1128,15 +1128,15 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                         .top(px(BAR))
                         .w(px(pw))
                         .h(px(ph))
-                        .rounded(px(10.))
+                        .rounded(px(theme::RADIUS_10))
                         .bg(theme::inset())
                         .border_1()
                         .border_color(theme::rule())
-                        .p(px(16.))
+                        .p(px(theme::SPACE_16))
                         .flex()
                         .flex_col()
-                        .gap(px(12.))
-                        .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child("Compare with"))
+                        .gap(px(theme::SPACE_12))
+                        .child(div().text_size(px(theme::TEXT_MD)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child("Compare with"))
                         .child(
                             div()
                                 .flex_1()
@@ -1159,12 +1159,12 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                         .flex()
                         .items_center()
                         .justify_center()
-                        .rounded(px(20.))
+                        .rounded_full()
                         .bg(alpha(theme::bg(), 0.8))
                         .border_1()
                         .border_color(theme::white(0.12))
                         .hover(|s| s.bg(theme::raised()))
-                        .child(icon(glyph, 20., theme::text()))
+                        .child(icon(glyph, theme::ICON_LG, theme::text()))
                         .on_click(cx.listener(move |this, _, _, cx| this.lightbox_step(false, by, cx)))
                 };
                 d.child(arrow("lightbox-prev", "left", -1, cx).left(px(EDGE + 12.)))

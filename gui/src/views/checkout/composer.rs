@@ -139,7 +139,7 @@ pub(super) fn card(shell: &Shell, r: &Review, w: &World, disabled: bool, cx: &mu
     };
     let tools = Purpose::Commit
         .tools(shell, w, held, r.drafting.as_ref(), cx)
-        .child(num(label).ml(px(5.)).text_size(px(12.)).text_color(if disabled { theme::muted() } else { theme::body() }))
+        .child(num(label).ml(px(theme::SPACE_4)).text_size(px(theme::TEXT_SM)).text_color(if disabled { theme::muted() } else { theme::body() }))
         // While a message is drafted, the field says so beside what it is drafted from.
         .when(r.drafting.is_some(), |d| {
             d.child(

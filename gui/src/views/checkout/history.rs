@@ -98,14 +98,14 @@ pub(super) fn link(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Option
             .flex_none()
             .flex()
             .items_center()
-            .gap(px(7.))
-            .px(px(14.))
+            .gap(px(theme::SPACE_8))
+            .px(px(theme::SPACE_12))
             .text_color(color)
-            .text_size(px(12.))
+            .text_size(px(theme::TEXT_SM))
             .font_weight(FontWeight::MEDIUM)
             .when(!r.snapshot.files.is_empty(), |d| d.border_t_1().border_color(theme::rule()))
             .hover(|s| s.text_color(theme::text()).bg(theme::white(0.035)))
-            .child(icon("undo", 14., color))
+            .child(icon("undo", theme::ICON_SM, color))
             .child(super::DISCARDED)
             .tooltip(tip(super::RECOVERY_HINT))
             .on_click(cx.listener(|shell, _, _, cx| {
@@ -123,19 +123,19 @@ pub(super) fn pane(shell: &Shell, r: &Review, history: &History, cx: &mut Contex
     let count = watch.map_or(r.demo_undo.len(), |w| w.history.len());
     let header = div()
         .h(px(44.))
-        .px(px(14.))
+        .px(px(theme::SPACE_12))
         .flex_none()
         .flex()
         .items_center()
-        .gap(px(8.))
+        .gap(px(theme::SPACE_8))
         .border_b_1()
         .border_color(theme::rule())
-        .text_size(px(13.))
+        .text_size(px(theme::TEXT_MD))
         .font_weight(FontWeight::SEMIBOLD)
         .child(super::DISCARDED)
         .when(!waiting, |d| d.child(num(count.to_string()).text_color(theme::muted())))
         .child(div().flex_1())
-        .child(div().text_color(theme::muted()).text_size(px(12.)).font_weight(FontWeight::NORMAL).child("Kept for 7 days"))
+        .child(div().text_color(theme::muted()).text_size(px(theme::TEXT_SM)).font_weight(FontWeight::NORMAL).child("Kept for 7 days"))
         .child(icon_button("close-discards", "x", "Closes discarded changes").on_click(cx.listener(|shell, _, _, cx| {
             shell.close_discard_history(cx);
         })));
@@ -323,35 +323,35 @@ fn row(shell: &Shell, mut i: usize, cx: &mut Context<Shell>) -> AnyElement {
     let mut row = div()
         .w_full()
         .h(px(60.))
-        .pr(px(16.))
+        .pr(px(theme::SPACE_16))
         .flex()
         .items_center()
-        .gap(px(12.))
+        .gap(px(theme::SPACE_12))
         .border_b_1()
         .border_color(theme::rule())
         .when(expanded, |d| d.bg(theme::white(0.035)))
         .child(
             action(("discard", i))
                 .h_full()
-                .pl(px(14.))
+                .pl(px(theme::SPACE_12))
                 .min_w_0()
                 .flex_1()
                 .flex()
                 .items_center()
-                .gap(px(10.))
+                .gap(px(theme::SPACE_8))
                 .hover(|s| s.bg(theme::white(0.025)))
-                .child(icon(if expanded { "chevron-down" } else { "right" }, 14., theme::muted()))
+                .child(icon(if expanded { "chevron-down" } else { "right" }, theme::ICON_SM, theme::muted()))
                 .child(
                     div()
                         .min_w_0()
                         .flex_1()
                         .flex()
                         .flex_col()
-                        .gap(px(3.))
-                        .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).clipped(title))
+                        .gap(px(theme::SPACE_2))
+                        .child(div().text_size(px(theme::TEXT_MD)).font_weight(FontWeight::MEDIUM).clipped(title))
                         .child(
                             div()
-                                .text_size(px(12.))
+                                .text_size(px(theme::TEXT_SM))
                                 .text_color(theme::muted())
                                 .clipped(format!("{kind}  ·  {}", crate::model::weekday_time(time))),
                         ),
@@ -385,22 +385,22 @@ fn detail(open: &Expanded, i: usize, cx: &mut Context<Shell>) -> AnyElement {
         return action(("discard-path", file))
             .w_full()
             .h(px(34.))
-            .pl(px(36.))
-            .pr(px(12.))
+            .pl(px(theme::SPACE_32))
+            .pr(px(theme::SPACE_12))
             .flex()
             .items_center()
-            .gap(px(8.))
-            .child(icon(if selected { "chevron-down" } else { "right" }, 13., theme::muted()))
-            .child(div().flex_1().min_w_0().text_size(px(12.)).font_family(MONO).clipped(open.paths[file].clone()))
+            .gap(px(theme::SPACE_8))
+            .child(icon(if selected { "chevron-down" } else { "right" }, theme::ICON_SM, theme::muted()))
+            .child(div().flex_1().min_w_0().text_size(px(theme::TEXT_SM)).font_family(MONO).clipped(open.paths[file].clone()))
             .hover(|s| s.bg(theme::white(0.035)))
             .on_click(cx.listener(move |shell, _, _, cx| shell.inspect_discard(file, cx)))
             .into_any_element();
     }
     let note = match open.preview.as_ref().and_then(|p| p.result.as_ref()) {
-        None => return div().w_full().px(px(36.)).py(px(10.)).text_size(px(12.)).child(scramble(24, i)).into_any_element(),
+        None => return div().w_full().px(px(theme::SPACE_32)).py(px(theme::SPACE_8)).text_size(px(theme::TEXT_SM)).child(scramble(24, i)).into_any_element(),
         Some(Err(reason)) => {
             let failed = notice(Tone::Fail, "Coop could not read this file", reason.clone());
-            return div().w_full().px(px(36.)).py(px(10.)).flex().flex_col().child(failed).into_any_element();
+            return div().w_full().px(px(theme::SPACE_32)).py(px(theme::SPACE_8)).flex().flex_col().child(failed).into_any_element();
         }
         Some(Ok(diff)) if diff.rows.is_empty() => "No text changes",
         Some(Ok(diff)) => {
@@ -408,5 +408,5 @@ fn detail(open: &Expanded, i: usize, cx: &mut Context<Shell>) -> AnyElement {
             return review::diff_row(i - lines.start, &diff.rows, false, false, true, None, Some(line), None);
         }
     };
-    div().w_full().px(px(36.)).py(px(10.)).text_color(theme::muted()).text_size(px(12.)).child(note.to_owned()).into_any_element()
+    div().w_full().px(px(theme::SPACE_32)).py(px(theme::SPACE_8)).text_color(theme::muted()).text_size(px(theme::TEXT_SM)).child(note.to_owned()).into_any_element()
 }

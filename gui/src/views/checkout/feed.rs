@@ -631,8 +631,8 @@ fn heading(shell: &Shell, p: usize, cx: &mut Context<Shell>) -> AnyElement {
                 cx.notify();
             }
         }))
-        .child(icon(if expanded { "chevron-down" } else { "right" }, 14., theme::muted()))
-        .child(div().min_w_0().flex_1().font_family(MONO).text_size(px(12.5)).clipped_path(file.path.clone()))
+        .child(icon(if expanded { "chevron-down" } else { "right" }, theme::ICON_SM, theme::muted()))
+        .child(div().min_w_0().flex_1().font_family(MONO).text_size(px(theme::TEXT_BASE)).clipped_path(file.path.clone()))
         .when_some(stats.filter(|s| *s != (0, 0)), |d, (a, b)| d.child(review::counts(a, b)))
         .when(file.selectable(), |d| {
             d.child(
@@ -681,11 +681,11 @@ fn line(
         // scrolling back into the middle of thousands of placeholder rows.
         let hint = local == 1 || row == first.saturating_add(1) && local > 2;
         shell.load_preview(i, cx);
-        return div().h(px(ROW)).px(px(14.)).text_color(theme::muted()).flex().items_center().when(hint, |d| d.child(scramble(18, i))).into_any_element();
+        return div().h(px(ROW)).px(px(theme::SPACE_12)).text_color(theme::muted()).flex().items_center().when(hint, |d| d.child(scramble(18, i))).into_any_element();
     };
     let n = local - 1;
     if n >= preview.diff.rows.len() {
-        return div().h(px(ROW)).px(px(14.)).text_color(theme::muted()).child("No text changes").into_any_element();
+        return div().h(px(ROW)).px(px(theme::SPACE_12)).text_color(theme::muted()).child("No text changes").into_any_element();
     }
     let (anchor, staged) = preview.line_state(n, r.checked.get(&i));
     let controls = anchor.and_then(|k| selection::hunk(shell, i, preview, k, staged, cx));

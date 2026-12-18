@@ -898,7 +898,7 @@ fn linked_title(title: &str, number: u64, url: String, size: f32, cx: &Context<S
         .flex()
         .min_w_0()
         .items_center()
-        .gap(px(4.))
+        .gap(px(theme::SPACE_4))
         .text_color(theme::text())
         .hover(|s| s.text_color(theme::cyan()).underline())
         .tooltip(tip(format!("{title} (#{number}) · Open on GitHub")))
@@ -909,8 +909,8 @@ fn linked_title(title: &str, number: u64, url: String, size: f32, cx: &Context<S
 
 pub(super) fn visit(url: String, primary: bool, cx: &Context<Shell>) -> gpui::Stateful<Div> {
     button("visit-pr", "Open on GitHub", primary)
-        .gap(px(6.))
-        .child(icon("external", 13., if primary { theme::on_accent() } else { theme::muted() }))
+        .gap(px(theme::SPACE_6))
+        .child(icon("external", theme::ICON_SM, if primary { theme::on_accent() } else { theme::muted() }))
         .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)))
 }
 
@@ -924,7 +924,7 @@ fn branch_target(repo: &str, base: &str, cx: &gpui::App) -> Div {
         .flex()
         .items_center()
         .min_w_0()
-        .gap(px(6.))
+        .gap(px(theme::SPACE_6))
         .text_color(theme::muted())
         .child(div().min_w_0().clipped(repo.to_owned()))
         .child(super::review::branch_label(base, cx).flex_none().max_w(gpui::relative(0.5)))
@@ -937,10 +937,10 @@ fn branch_details(repo: &str, base: &str, head: &str) -> String {
 pub(super) fn destination(shell: &Shell, project: &Project, link: &Link, pr: Option<&Incoming>, cx: &Context<Shell>) -> (Div, Div) {
     let checks = pr.and_then(|pr| shell.actions.pr(pr, &project.name, &project.path));
     let (glyph, status) = match pr {
-        Some(pr) => (pr.state.glyph(15.), format!("Pull request #{} · {}", link.number(), pr.state.look().0)),
-        None => (icon("pull-request", 15., theme::muted()), format!("Pull request #{}", link.number())),
+        Some(pr) => (pr.state.glyph(theme::ICON_MD), format!("Pull request #{} · {}", link.number(), pr.state.look().0)),
+        None => (icon("pull-request", theme::ICON_MD, theme::muted()), format!("Pull request #{}", link.number())),
     };
-    let title = linked_title(pr.map_or("", |pr| &pr.title), link.number(), link.url(), 15., cx).text_color(theme::body());
+    let title = linked_title(pr.map_or("", |pr| &pr.title), link.number(), link.url(), theme::TEXT_LG, cx).text_color(theme::body());
     let identity = super::review::destination_title(shell, glyph, status, title, checks, cx);
     let target = branch_target(link.repository(), link.base(), cx).id("pr-target").tooltip(tip(branch_details(
         link.repository(),
@@ -951,36 +951,36 @@ pub(super) fn destination(shell: &Shell, project: &Project, link: &Link, pr: Opt
 }
 
 fn preview_heading(shell: &Shell, draft: &Draft, existing: Option<&ExistingPr>, cx: &Context<Shell>) -> Div {
-    let mut title = div().flex_1().min_w_0().flex().items_end().gap(px(8.));
-    let mut details = div().flex().items_center().gap(px(10.)).min_w_0().text_color(theme::body());
-    let name = header_text(div(), DISPLAY, 18., FontWeight::SEMIBOLD, cx).min_w_0().text_color(theme::text());
+    let mut title = div().flex_1().min_w_0().flex().items_end().gap(px(theme::SPACE_8));
+    let mut details = div().flex().items_center().gap(px(theme::SPACE_8)).min_w_0().text_color(theme::body());
+    let name = header_text(div(), DISPLAY, theme::TEXT_XL, FontWeight::SEMIBOLD, cx).min_w_0().text_color(theme::text());
     let glyph = if let Some(pr) = existing {
         let url = format!("https://github.com/{}/pull/{}", draft.repository, pr.number);
-        title = title.child(linked_title(&pr.title, pr.number, url, 18., cx));
+        title = title.child(linked_title(&pr.title, pr.number, url, theme::TEXT_XL, cx));
         details = details.child(pr.state.badge(None));
         if let Some(watched) = shell.displayed_pr(&draft.source).filter(|w| w.link.number() == pr.number)
             && let Some(summary) = shell.actions.pr(watched, &draft.source.project, &draft.source.dir)
         {
             details = details.child(super::review::actions::badge(shell, "preview-actions", summary, false, cx));
         }
-        pr.state.glyph(19.)
+        pr.state.glyph(theme::ICON_LG)
     } else {
         title = title.child(name.child("New pull request"));
-        icon("pull-request", 19., theme::body())
+        icon("pull-request", theme::ICON_LG, theme::body())
     };
     let route = div()
         .id("pr-branches")
         .flex()
         .min_w_0()
         .items_center()
-        .gap(px(6.))
+        .gap(px(theme::SPACE_6))
         .tooltip(tip(branch_details(&draft.repository, &draft.source.base, &draft.branch)))
         .child(branch_target(&draft.repository, &draft.source.base, cx).flex_none().max_w(gpui::relative(0.62)))
-        .child(icon("arrow-left", 13., theme::muted()))
+        .child(icon("arrow-left", theme::ICON_SM, theme::muted()))
         .child(
-            header_text(div(), theme::MONO, 12., FontWeight::NORMAL, cx).min_w_0().text_color(theme::muted()).clipped(draft.branch.clone()),
+            header_text(div(), theme::MONO, theme::TEXT_SM, FontWeight::NORMAL, cx).min_w_0().text_color(theme::muted()).clipped(draft.branch.clone()),
         );
-    div().flex_none().flex().flex_col().gap(px(6.)).child(super::review::review_heading(glyph, title, None)).child(details.child(route))
+    div().flex_none().flex().flex_col().gap(px(theme::SPACE_6)).child(super::review::review_heading(glyph, title, None)).child(details.child(route))
 }
 
 pub fn render(shell: &Shell, w: &World, form: &Form, source: &Source, held: Option<String>, cx: &mut Context<Shell>) -> Div {
@@ -991,7 +991,7 @@ pub fn render(shell: &Shell, w: &World, form: &Form, source: &Source, held: Opti
         cx.notify();
     }));
     let with_close = |heading: Div| div().flex_none().flex().items_start().gap(px(theme::SPACE_12)).child(heading.flex_1().min_w_0()).child(placed(div().flex_none().mt(px(theme::SPACE_4)), "pr close").child(close));
-    let pane = div().flex_1().min_w_0().min_h_0().flex().flex_col().px(px(20.)).pb(px(16.)).gap(px(14.));
+    let pane = div().flex_1().min_w_0().min_h_0().flex().flex_col().px(px(theme::SPACE_20)).pb(px(theme::SPACE_16)).gap(px(theme::SPACE_16));
     let reload = |cx: &mut Context<Shell>| {
         let source = source.clone();
         if let Some(why) = &held {
@@ -1002,8 +1002,8 @@ pub fn render(shell: &Shell, w: &World, form: &Form, source: &Source, held: Opti
     };
     let Some(draft) = &form.draft else {
         let heading = super::review::review_heading(
-            icon("pull-request", 19., theme::body()),
-            header_text(div(), DISPLAY, 18., FontWeight::SEMIBOLD, cx).child("Pull request"),
+            icon("pull-request", theme::ICON_LG, theme::body()),
+            header_text(div(), DISPLAY, theme::TEXT_XL, FontWeight::SEMIBOLD, cx).child("Pull request"),
             None,
         );
         return pane.child(with_close(heading)).child(match &form.error {
@@ -1034,7 +1034,7 @@ pub fn render(shell: &Shell, w: &World, form: &Form, source: &Source, held: Opti
         .overflow_y_scroll()
         .flex()
         .flex_col()
-        .gap(px(14.))
+        .gap(px(theme::SPACE_16))
         .when(push && (!draft.edit_body || !draft.tasks().is_empty()), |d| {
             d.child(commit_rows(draft.outgoing.iter().map(|id| (id.as_str(), draft.subject(id), false))))
         });
@@ -1053,11 +1053,11 @@ pub fn render(shell: &Shell, w: &World, form: &Form, source: &Source, held: Opti
         .flex_none()
         .flex()
         .items_center()
-        .gap(px(8.))
-        .pt(px(12.))
+        .gap(px(theme::SPACE_8))
+        .pt(px(theme::SPACE_12))
         .border_t_1()
         .border_color(theme::rule())
-        .child(div().flex_1().min_w_0().text_color(theme::muted()).text_size(px(12.)).child(if let Some(reason) = stale {
+        .child(div().flex_1().min_w_0().text_color(theme::muted()).text_size(px(theme::TEXT_SM)).child(if let Some(reason) = stale {
             status(reason, theme::warning())
         } else if let Some(reason) = branch {
             div().text_color(theme::body()).child(reason)
@@ -1117,7 +1117,7 @@ pub fn render(shell: &Shell, w: &World, form: &Form, source: &Source, held: Opti
                     1 => "1 commit".to_owned(),
                     n => format!("{n} commits"),
                 };
-                Some(action.gap(px(4.)).child(suffix))
+                Some(action.gap(px(theme::SPACE_4)).child(suffix))
             }
         } else if let Some(why) = &held {
             Some(idle_button("publish-pr", "Create pull request", why.clone()))
@@ -1141,8 +1141,8 @@ fn commit_rows<'a>(rows: impl Iterator<Item = (&'a str, &'a str, bool)>) -> Div 
         div()
             .flex()
             .items_center()
-            .gap(px(10.))
-            .px(px(14.))
+            .gap(px(theme::SPACE_8))
+            .px(px(theme::SPACE_12))
             .h(px(38.))
             .flex_none()
             .when(i > 0, |row| row.border_t_1().border_color(theme::rule()))
@@ -1183,7 +1183,7 @@ fn compose(
                 .flex_none()
                 .flex()
                 .items_center()
-                .gap(px(12.))
+                .gap(px(theme::SPACE_12))
                 .child(toggle_chip("pr-images", "Include screenshots", Some(gallery.count), form.images, theme::cyan()).on_click(
                     cx.listener(|this, _, _, cx| {
                         if !this.publishing_pr
@@ -1194,7 +1194,7 @@ fn compose(
                         }
                     }),
                 ))
-                .child(div().flex_1().min_w_0().text_size(px(12.)).text_color(theme::muted()).child(if form.images {
+                .child(div().flex_1().min_w_0().text_size(px(theme::TEXT_SM)).text_color(theme::muted()).child(if form.images {
                     match draft.image_branch() {
                         Some(branch) => format!("Images go to {branch} in this repository, outside the code diff."),
                         None => "Attached to the pull request description.".to_string(),
@@ -1230,7 +1230,7 @@ fn compose(
                 .flex_none()
                 .flex()
                 .items_center()
-                .gap(px(8.))
+                .gap(px(theme::SPACE_8))
                 .font_weight(FontWeight::SEMIBOLD)
                 .child("Completed tasks")
                 .child(num(draft.tasks().len().to_string()).text_color(theme::muted())),
@@ -1241,21 +1241,21 @@ fn compose(
             panel()
                 .flex()
                 .flex_col()
-                .gap(px(8.))
+                .gap(px(theme::SPACE_8))
                 .p(px(theme::PAD_CARD))
-                .text_size(px(13.))
+                .text_size(px(theme::TEXT_MD))
                 .text_color(theme::body())
                 .child(
-                    div().flex().items_center().gap(px(8.)).child(icon("check-circle", 15., theme::success())).child(
+                    div().flex().items_center().gap(px(theme::SPACE_8)).child(icon("check-circle", theme::ICON_MD, theme::success())).child(
                         div().flex_1().min_w_0().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(task.title.clone()),
                     ),
                 )
                 .children(task.completed.iter().map(|line| {
                     div()
                         .flex()
-                        .gap(px(8.))
-                        .pl(px(23.))
-                        .child(icon("check", 13., theme::muted()).mt(px(2.)))
+                        .gap(px(theme::SPACE_8))
+                        .pl(px(theme::ICON_MD + theme::SPACE_8))
+                        .child(icon("check", theme::ICON_SM, theme::muted()).mt(px(theme::SPACE_2)))
                         .child(div().flex_1().min_w_0().child(line.clone()))
                 }));
         if form.images {
@@ -1283,10 +1283,10 @@ fn compose(
                     .flex()
                     .flex_wrap()
                     .items_center()
-                    .gap(px(7.))
+                    .gap(px(theme::SPACE_6))
                     .text_color(theme::muted())
-                    .text_size(px(11.5))
-                    .child(icon("commit", 13., theme::muted()))
+                    .text_size(px(theme::TEXT_XS))
+                    .child(icon("commit", theme::ICON_SM, theme::muted()))
                     .children(draft.commits_for(task).iter().map(|sha| {
                         div()
                             .id(gpui::SharedString::from(format!("pr-commit-{i}-{sha}")))

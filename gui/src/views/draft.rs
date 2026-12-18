@@ -148,7 +148,7 @@ impl Purpose {
             .flex()
             .items_center()
             .min_w_0()
-            .gap(px(3.))
+            .gap(px(theme::SPACE_2))
             .child(generate)
             .child(div().flex_none().w(px(1.)).h(px(14.)).bg(theme::white(0.14)))
             .child(picker)
@@ -179,13 +179,13 @@ fn model_picker(purpose: Purpose, shell: &Shell, w: &World, chosen: &Choice, cx:
         .flex_none()
         .child(
             picker("commit-model", open)
-                .gap(px(4.))
+                .gap(px(theme::SPACE_4))
                 .child(if theme::mark(provider).is_some() {
-                    agent_icon(provider, RunKind::Run, 15., theme::body())
+                    agent_icon(provider, RunKind::Run, theme::ICON_MD, theme::body())
                 } else {
-                    icon("bot", 15., theme::muted())
+                    icon("bot", theme::ICON_MD, theme::muted())
                 })
-                .child(icon("chevron-down", 12., theme::muted()))
+                .child(icon("chevron-down", theme::ICON_SM, theme::muted()))
                 .when(!open, |d| d.tooltip(tip(hint)))
                 .on_click(cx.listener(move |this, _, window, cx| this.toggle_filter_menu(menu, window, cx))),
         )
@@ -214,7 +214,7 @@ fn model_picker(purpose: Purpose, shell: &Shell, w: &World, chosen: &Choice, cx:
                     results = results.child(
                         model_row(
                             ("draft-model", n),
-                            Some(agent_icon(&name, RunKind::Run, 14., theme::body()).into_any_element()),
+                            Some(agent_icon(&name, RunKind::Run, theme::ICON_SM, theme::body()).into_any_element()),
                             &name,
                             models,
                             model,
@@ -243,7 +243,7 @@ fn model_picker(purpose: Purpose, shell: &Shell, w: &World, chosen: &Choice, cx:
             let card = menu_card("draft-model-menu", theme::MENU_LIST, cx)
                 .relative()
                 .overflow_hidden()
-                .child(div().flex_none().p(px(5.)).child(search_field("draft-model-clear", &shell.menu_filter, cx)))
+                .child(div().flex_none().p(px(theme::SPACE_4)).child(search_field("draft-model-clear", &shell.menu_filter, cx)))
                 .child(results);
             use gpui::{Anchor, AnchoredPositionMode, Bounds, anchored, point, size};
             let (anchor, corner, y) = match purpose {

@@ -370,15 +370,15 @@ fn editor(r: &Review, q: &Quote, cx: &mut Context<Shell>) -> Div {
     let above = div()
         .flex()
         .flex_col()
-        .gap(px(8.))
+        .gap(px(theme::SPACE_8))
         .child(
             div()
                 .flex()
                 .items_center()
-                .gap(px(8.))
-                .child(icon("comment", 14., theme::attention()))
+                .gap(px(theme::SPACE_8))
+                .child(icon("comment", theme::ICON_SM, theme::attention()))
                 .child(review::comment_fact(q.location.clone()))
-                .when(earlier, |d| d.child(div().text_size(px(11.5)).text_color(theme::attention()).child("Earlier diff"))),
+                .when(earlier, |d| d.child(div().text_size(px(theme::TEXT_XS)).text_color(theme::attention()).child("Earlier diff"))),
         )
         .when(earlier, |d| {
             d.child(
@@ -386,7 +386,7 @@ fn editor(r: &Review, q: &Quote, cx: &mut Context<Shell>) -> Div {
                     .id("quoted-code")
                     .max_h(px(90.))
                     .overflow_y_scroll()
-                    .text_size(px(12.))
+                    .text_size(px(theme::TEXT_SM))
                     .font_family(MONO)
                     .child(q.code.trim_end().to_owned()),
             )
@@ -495,10 +495,10 @@ pub(super) fn toolbar(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div
         .px(px(theme::SPACE_12))
         .flex()
         .items_center()
-        .gap(px(4.))
+        .gap(px(theme::SPACE_4))
         .border_b_1()
         .border_color(theme::rule())
-        .text_size(px(12.))
+        .text_size(px(theme::TEXT_SM))
         .text_color(theme::muted());
     if files {
         for (back, icon, label, last) in
@@ -518,16 +518,16 @@ pub(super) fn toolbar(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div
         let at = r.feed.comment_cursor();
         let counter =
             order.iter().position(|ix| Some(*ix) == at).map_or_else(|| order.len().to_string(), |p| format!("{} / {}", p + 1, order.len()));
-        bar = bar.child(div().mx(px(5.)).w(px(1.)).h(px(15.)).bg(theme::rule())).child(
+        bar = bar.child(div().mx(px(theme::SPACE_4)).w(px(1.)).h(px(15.)).bg(theme::rule())).child(
             div()
                 .flex_none()
                 .flex()
                 .items_center()
-                .gap(px(6.))
-                .px(px(5.))
+                .gap(px(theme::SPACE_6))
+                .px(px(theme::SPACE_4))
                 .text_color(theme::attention())
                 .font_features(theme::tnum())
-                .child(icon("comment", 14., theme::attention()))
+                .child(icon("comment", theme::ICON_SM, theme::attention()))
                 // Keep both arrows in place when the first jump reveals the position.
                 .child(div().min_w(px(14. + 16. * order.len().to_string().len() as f32)).child(counter)),
         );
@@ -562,7 +562,7 @@ pub(super) fn toolbar(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div
             div()
                 .relative()
                 .flex_none()
-                .ml(px(4.))
+                .ml(px(theme::SPACE_4))
                 .child(review::review_button(open, count).on_click(cx.listener(|this, _, window, cx| open_review(this, window, cx))))
                 .when(open, |d| d.child(gpui::deferred(review_menu(shell, r, cx)).with_priority(2))),
         );

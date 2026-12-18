@@ -482,18 +482,9 @@ mod tests {
         "views/accounts.rs",
         "views/activity.rs",
         "views/boxes.rs",
-        "views/checkout.rs",
-        "views/checkout/comments.rs",
-        "views/checkout/composer.rs",
-        "views/checkout/feed.rs",
-        "views/checkout/history.rs",
-        "views/checkout/selection.rs",
-        "views/draft.rs",
-        "views/lightbox.rs",
         "views/needs.rs",
         "views/network.rs",
         "views/overview.rs",
-        "views/pull_request.rs",
         "views/setup.rs",
     ];
 

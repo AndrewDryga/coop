@@ -117,7 +117,7 @@ pub struct Review {
 impl Review {
     pub fn heading(&self, cx: &gpui::App) -> Div {
         let branch = self.snapshot.branch.strip_prefix("refs/heads/").unwrap_or_default();
-        super::review::project_branch(&self.project, branch, cx).ml(px(12.)).text_color(theme::muted())
+        super::review::project_branch(&self.project, branch, cx).ml(px(theme::SPACE_12)).text_color(theme::muted())
     }
 
     /// The listed files' paths, the file filter and the message field, for the window self-test.
@@ -864,15 +864,15 @@ fn file_list(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div {
             div()
                 .flex_none()
                 .min_h(px(44.))
-                .py(px(5.))
+                .py(px(theme::SPACE_4))
                 .flex()
                 .flex_wrap()
                 .items_center()
-                .px(px(14.))
-                .gap(px(7.))
+                .px(px(theme::SPACE_12))
+                .gap(px(theme::SPACE_8))
                 .border_b_1()
                 .border_color(theme::rule())
-                .text_size(px(13.))
+                .text_size(px(theme::TEXT_MD))
                 .font_weight(FontWeight::SEMIBOLD)
                 .child("Changed files")
                 .child(num(rows.len().to_string()).text_color(theme::muted()))
@@ -880,7 +880,7 @@ fn file_list(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div {
                 .when(!r.loading && !shell.checkout_writing && any, |d| {
                     d.child(
                         action("checkout-all")
-                            .text_size(px(12.))
+                            .text_size(px(theme::TEXT_SM))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(theme::muted())
                             .hover(|s| s.text_color(theme::text()))
@@ -909,11 +909,11 @@ fn file_list(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div {
                     )
                 }),
         )
-        .child(div().flex_none().p(px(10.)).child(search_field("checkout-clear", &r.filter, cx)));
+        .child(div().flex_none().p(px(theme::SPACE_8)).child(search_field("checkout-clear", &r.filter, cx)));
     let footer = history::link(shell, r, cx);
     if rows.is_empty() {
         return list
-            .child(div().flex_1().p(px(12.)).text_color(theme::muted()).when(r.discarding.is_empty(), |d| {
+            .child(div().flex_1().p(px(theme::SPACE_12)).text_color(theme::muted()).when(r.discarding.is_empty(), |d| {
                 d.child(if r.snapshot.files.is_empty() { "No uncommitted changes" } else { "No matching files" })
             }))
             .children(footer);
@@ -956,9 +956,9 @@ fn file_list(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div {
                                 .h(px(46.))
                                 .flex()
                                 .items_center()
-                                .pl(px(2.))
-                                .pr(px(10.))
-                                .gap(px(4.))
+                                .pl(px(theme::SPACE_2))
+                                .pr(px(theme::SPACE_12))
+                                .gap(px(theme::SPACE_4))
                                 .group("checkout-row")
                                 .when(active, |d| d.bg(if highlighted { theme::alpha(theme::cyan(), 0.14) } else { theme::white(0.08) }))
                                 .when(enabled, |d| {
@@ -989,7 +989,7 @@ fn file_list(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div {
                                         .min_w_0()
                                         .flex()
                                         .items_center()
-                                        .gap(px(8.))
+                                        .gap(px(theme::SPACE_8))
                                         .child(
                                             div()
                                                 .flex_1()
@@ -998,7 +998,7 @@ fn file_list(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div {
                                                 .flex_col()
                                                 .child(
                                                     div()
-                                                        .text_size(px(13.))
+                                                        .text_size(px(theme::TEXT_MD))
                                                         .font_weight(FontWeight::MEDIUM)
                                                         .text_color(if active { theme::text() } else { theme::body() })
                                                         .clipped_as(name.to_owned(), f.path.clone()),
@@ -1007,7 +1007,7 @@ fn file_list(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div {
                                                     d.child(
                                                         div()
                                                             .text_color(theme::muted())
-                                                            .text_size(px(11.5))
+                                                            .text_size(px(theme::TEXT_XS))
                                                             .clipped_path(parent.to_owned()),
                                                     )
                                                 }),
@@ -1028,7 +1028,7 @@ fn file_list(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div {
                                         small_icon_button(("checkout-more", i))
                                             .opacity(0.)
                                             .group_hover("checkout-row", |s| s.opacity(1.))
-                                            .child(icon("more", 13., theme::body()))
+                                            .child(icon("more", theme::ICON_SM, theme::body()))
                                             .tooltip(tip("Opens the menu to stage or discard this file"))
                                             .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| {
                                                 this.checkout_menu(&more, i, ev.position(), cx)
@@ -1040,7 +1040,7 @@ fn file_list(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div {
                     .collect::<Vec<_>>()
             }),
         )
-        .px(px(6.))
+        .px(px(theme::SPACE_6))
         .flex_1()
         .min_h_0(),
     );
@@ -1048,7 +1048,7 @@ fn file_list(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div {
 }
 
 fn actions(shell: &Shell, r: &Review, w: &World, cx: &mut Context<Shell>) -> Div {
-    let row = div().flex_none().flex().items_center().gap(px(12.));
+    let row = div().flex_none().flex().items_center().gap(px(theme::SPACE_12));
     if shell.checkout_writing && !r.loading {
         return row.child(busy_button("checkout-writing", "Updating checkout"));
     }
@@ -1073,7 +1073,7 @@ fn actions(shell: &Shell, r: &Review, w: &World, cx: &mut Context<Shell>) -> Div
 }
 
 pub fn render(shell: &Shell, r: &Review, w: &World, cx: &mut Context<Shell>) -> Div {
-    let mut page = div().flex_1().min_h_0().px(px(if r.fork.is_some() { 20. } else { 28. })).pb(px(16.)).flex().flex_col().gap(px(12.));
+    let mut page = div().flex_1().min_h_0().px(px(if r.fork.is_some() { 20. } else { 28. })).pb(px(theme::SPACE_16)).flex().flex_col().gap(px(theme::SPACE_12));
     if let Some(e) = &r.read_error {
         return page
             .when(!r.comments.is_empty(cx) || shell.run_menu == Some(comments::MENU), |d| d.child(comments::toolbar(shell, r, cx)))
@@ -1096,28 +1096,28 @@ pub fn render(shell: &Shell, r: &Review, w: &World, cx: &mut Context<Shell>) -> 
                         shell.loading_state("Reading changes…")
                     } else {
                         let seconds = r.return_in.filter(|_| r.can_return(cx) && shell.run_menu.is_none());
-                        empty_state("check-circle", "No uncommitted changes", "New edits will appear here automatically.").pb(px(8.)).when(
+                        empty_state("check-circle", "No uncommitted changes", "New edits will appear here automatically.").pb(px(theme::SPACE_8)).when(
                             r.fork.is_none() && !shell.checkout_writing,
                             |d| {
                                 d.child(
                                     div()
-                                        .mt(px(10.))
+                                        .mt(px(theme::SPACE_12))
                                         .flex()
                                         .items_center()
-                                        .gap(px(8.))
+                                        .gap(px(theme::SPACE_8))
                                         .child(
                                             button("checkout-back", "Back to Review", false)
                                                 .when_some(seconds, |d, left| {
-                                                    d.gap(px(8.)).child(num(format!("{left}s")).text_color(theme::muted()))
+                                                    d.gap(px(theme::SPACE_8)).child(num(format!("{left}s")).text_color(theme::muted()))
                                                 })
                                                 .on_click(cx.listener(|this, _, _, cx| this.leave_checkout(cx))),
                                         )
                                         .when(seconds.is_some(), |d| {
                                             d.child(
                                                 action("checkout-stay")
-                                                    .px(px(6.))
+                                                    .px(px(theme::SPACE_6))
                                                     .text_color(theme::muted())
-                                                    .text_size(px(12.5))
+                                                    .text_size(px(theme::TEXT_BASE))
                                                     .hover(|s| s.text_color(theme::text()))
                                                     .child("Stay")
                                                     .on_click(cx.listener(|this, _, _, cx| {
@@ -1140,7 +1140,7 @@ pub fn render(shell: &Shell, r: &Review, w: &World, cx: &mut Context<Shell>) -> 
             .flex_1()
             .min_h_0()
             .flex()
-            .rounded(px(10.))
+            .rounded(px(theme::RADIUS_10))
             .border_1()
             .border_color(theme::rule())
             .overflow_hidden()

@@ -155,23 +155,23 @@ pub(super) fn menu(r: &Review, busy: bool, cx: &mut Context<Shell>) -> Option<An
         let new = targets.keys().filter(|&&i| ticket.files[i].is_new()).count();
         let title = discard_question(count, new);
         let body = div()
-            .p(px(10.))
+            .p(px(theme::SPACE_12))
             .flex()
             .flex_col()
-            .gap(px(5.))
-            .text_size(px(12.))
+            .gap(px(theme::SPACE_6))
+            .text_size(px(theme::TEXT_SM))
             .text_color(theme::muted())
-            .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(title))
+            .child(div().text_size(px(theme::TEXT_MD)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(title))
             .when(count == 1, |d| d.child(div().min_w_0().clipped_path(ticket.files[first].path.clone())))
             .child(if count == 1 { "You can restore it from Discarded changes." } else { "You can restore them from Discarded changes." });
         card = card.child(
             body.child(
                 div()
-                    .mt(px(7.))
+                    .mt(px(theme::SPACE_8))
                     .flex()
                     .items_center()
                     .justify_end()
-                    .gap(px(8.))
+                    .gap(px(theme::SPACE_8))
                     .child(button("cancel-files", "Cancel", false).on_click(cx.listener(|shell, _, _, cx| shell.shut_run_menu(cx))))
                     .child(if busy {
                         idle_button("discard-files", "Discard", "Wait for Git to finish.")
@@ -260,7 +260,7 @@ pub(super) fn hunk(
     let range = &preview.hunks[n].range;
     // Leave two points inside the toolbar on each side of the hover fill.
     let tool = |id: &'static str, active| {
-        action_if(id, active).flex().items_center().justify_center().h(px(super::super::review::ROW - 5.)).rounded(px(4.))
+        action_if(id, active).flex().items_center().justify_center().h(px(super::super::review::ROW - 5.)).rounded(px(theme::RADIUS_4))
     };
     let jump = |back: bool, cx: &mut Context<Shell>| {
         let to = r.feed.neighbor(i, n, back);
@@ -279,7 +279,7 @@ pub(super) fn hunk(
     };
     let select = tool(if staged { "unstage-hunk" } else { "select-hunk" }, enabled)
         .w(px(68.))
-        .gap(px(4.))
+        .gap(px(theme::SPACE_4))
         .when(staged, |d| d.text_color(theme::cyan()).child(icon("check", theme::ICON_XS, theme::cyan())))
         .child(if staged { "Staged" } else { "Stage" })
         .map(|d| {
@@ -311,17 +311,17 @@ pub(super) fn hunk(
         .flex()
         .h(px(super::super::review::ROW))
         .items_center()
-        .ml(px(8.))
-        .mr(px(14.))
-        .px(px(2.))
-        .rounded_b(px(7.))
+        .ml(px(theme::SPACE_8))
+        .mr(px(theme::SPACE_12))
+        .px(px(theme::SPACE_2))
+        .rounded_b(px(theme::RADIUS_6))
         .bg(theme::raised())
         .border_x_1()
         .border_b_1()
         .border_color(theme::white(0.10))
         .shadow_sm()
         .font_family(theme::SANS)
-        .text_size(px(12.))
+        .text_size(px(theme::TEXT_SM))
         .line_height(px(16.))
         .font_weight(FontWeight::MEDIUM)
         .text_color(theme::text())
@@ -329,7 +329,7 @@ pub(super) fn hunk(
         .when(enabled, |d| {
             d.child(
                 tool("discard-hunk", true)
-                    .px(px(7.))
+                    .px(px(theme::SPACE_8))
                     .hover(|s| s.bg(theme::alpha(theme::danger(), 0.12)).text_color(theme::danger()))
                     .child("Discard")
                     .tooltip(tip("Discards this hunk. Discarded changes keeps it to bring back."))
@@ -340,7 +340,7 @@ pub(super) fn hunk(
                     })),
             )
         })
-        .child(div().w(px(1.)).h(px(12.)).mx(px(3.)).bg(theme::white(0.12)))
+        .child(div().w(px(1.)).h(px(12.)).mx(px(theme::SPACE_4)).bg(theme::white(0.12)))
         // Up (previous) before down (next), as every other pair of arrows.
         .child(jump(true, cx))
         .child(jump(false, cx));
