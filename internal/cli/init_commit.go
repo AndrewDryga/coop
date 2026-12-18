@@ -643,6 +643,8 @@ func commitWhat(toolVersions bool) string {
 
 type setupBase struct{ branch, head string }
 
+var errSetupCheckoutChanged = errors.New("the Git checkout changed during setup. Review the files before committing")
+
 func currentSetupBase(repo string) *setupBase {
 	return &setupBase{
 		branch: forkspace.GitOut(repo, "symbolic-ref", "-q", "HEAD"),
@@ -654,7 +656,7 @@ func currentSetupBase(repo string) *setupBase {
 // Compare the original bytes with Git, and commit only the exact reviewed result.
 func commitApplied(repo string, plan *initPlanJSON, before map[string]scaffold.TreeEntry, base *setupBase) (string, error) {
 	if !repositoryTop(repo) || plan.Fork != nil || gitOperationInProgress(repo) != "" {
-		return "", errors.New("Finish any Git operation and commit from the project root.")
+		return "", errors.New("finish any Git operation and commit from the project root")
 	}
 	changes := map[string]initChangeJSON{}
 	var paths []string
@@ -791,7 +793,7 @@ func commitPaths(repo string, setup uncommittedSetup, message string, toolVersio
 	// Empty in a repository with no commit, where this commit is the first.
 	head := forkspace.GitOut(repo, "rev-parse", "--quiet", "--verify", tip+"^{commit}")
 	if applied != nil && (applied.head != head || applied.branch != branch || gitOperationInProgress(repo) != "") {
-		return "", errors.New("The Git checkout changed during setup. Review the files before committing.")
+		return "", errSetupCheckoutChanged
 	}
 	dir, err := os.MkdirTemp("", "coop-init-commit-")
 	if err != nil {
@@ -886,7 +888,7 @@ func commitPaths(repo string, setup uncommittedSetup, message string, toolVersio
 		move = forkspace.GitRefCommand(ctx, repo, "update-ref", "-m", "commit: "+message, "--no-deref", "HEAD", id, old)
 	}
 	if applied != nil && (*currentSetupBase(repo) != *applied || gitOperationInProgress(repo) != "") {
-		return "", errors.New("The Git checkout changed during setup. Review the files before committing.")
+		return "", errSetupCheckoutChanged
 	}
 	if text, err := move.CombinedOutput(); err != nil {
 		return "", fmt.Errorf("git update-ref: %s", lastLine(string(text), err))

@@ -4,7 +4,7 @@ description: "a new internal import edge is an architecture decision — the all
 scope: architecture
 sources: [internal, internal/importdag_test.go]
 check: "go test ./internal -run TestInternalImportDAG"
-updated: 2026-12-14
+updated: 2026-12-17
 ---
 
 # A new internal import edge is an architecture decision, not a convenience
@@ -46,6 +46,10 @@ this one has it.
   fixture programs import internal packages to act as independent oracles ([[agents-are-one-file]]).
 
 ## Changelog
+- 2026-12-17 — Recorded two existing edges. `cli -> shadowpath` uses the shared
+  protected-path check before a desktop commit draft can read selected paths.
+  `scaffold -> egress` shares rule types, coverage and normalization with network
+  admission when previewing the project settings.
 - 2026-12-14 — +1 edge: `tasks -> networkstate`. A fork's stop report tells a network approval wait apart from other launch refusals with `networkstate.AwaitsNetworkApproval`, which sits beside the reason clauses it matches, so a reworded reason cannot stop matching. tasks already reached networkstate through box.
 - 2026-12-14 — Added `box -> applevm` and `applevm -> fsimage, runtime`. Apple launches reuse the trusted filesystem helper build and the selected runtime. The Linux `applevm/init` executable imports only the standard library so it can run before the guest enters the workload.
 - 2026-12-14 — +2 edges: `project -> secretscan` and `project -> mcp`. `mcp:` in project.yaml refuses a value the scanner flags as a credential, and a name that is one of Coop's own servers (`mcp.TaskToolsServer`, `mcp.ControllerToolsServer`) as `mcp.ClientName` compares names, in `project.Parse`, so every reader of the file refuses it the same way. Both are leaves.

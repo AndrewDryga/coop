@@ -220,16 +220,19 @@ Then run:
 </section><section class="doc-section reference-section" id="network-modes"><h2>Network modes</h2>
 <p>In the desktop app, select the project and open <strong>Network → Network settings</strong>.
 Choose the mode and whether to <strong>Use project services</strong>. The preview lists any
-rules the change removes. <strong>Save settings</strong> updates <code>.agent/project.yaml</code>.
-If the panel asks for approval, check the permissions before approving.
-Declining keeps the file edit and leaves the request unapproved.</p>
+rules the change removes. When the mode change is the only permission to review,
+<strong>Save and approve</strong> updates <code>.agent/project.yaml</code> and approves the change for
+new runs and running editor sessions. <strong>Save only</strong> and <strong>Save settings</strong> just
+update the file. If the permissions change or include other requests, Coop
+shows a separate review. Declining leaves the saved file in place.</p>
 <p>For a project without extra destinations or services, Filtered works without
 adding rules. If a Compose file lists services this box can skip, clear <strong>Use
 project services</strong>. This sets <code>box.network</code> to <code>false</code> and removes service rules
 while keeping other filtered rules. Open and Offline remove all filtered rules.
 Offline also prevents the agent from reaching its provider.</p>
 <p>The CLI offers the same preview. For example, <code>coop net settings --json filtered off</code>
-shows the change and its digest. Save that edit with
+shows the change and its digest. A matching mode review also includes
+<code>approval_digest</code> for <code>coop approve</code>. Save the file edit with
 <code>coop net settings --apply &lt;digest&gt; filtered off</code>, then use <code>coop approve</code> for
 any pending permissions.</p>
 <p>Every box uses filtered networking unless you or the project choose another mode, even outside a

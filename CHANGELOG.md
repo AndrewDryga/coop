@@ -6,6 +6,7 @@
 
 - Workers expire unused task sources after 30 days and stop copying unmerged PR objects into later jobs.
 - New boxes install Debian security updates for the account utilities inherited from the Node image.
+- New boxes use Node.js 26.15.1, which fixes CVE-2026-143945.
 
 ## 18.2.0
 

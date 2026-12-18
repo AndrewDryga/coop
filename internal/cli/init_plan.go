@@ -583,7 +583,7 @@ func (a *app) initPreview(repo string, p initPreview, c initChoices) (int, error
 	if base != nil && len(out.Differences) == 0 {
 		out.Committed, err = commitApplied(repo, plan, before, base)
 		if err != nil {
-			out.CommitError = ui.SafeInline(firstLine(err))
+			out.CommitError = sentence(ui.SafeInline(firstLine(err)))
 		}
 	}
 	// The changes are made whether or not this list can be read, and the plan reports a list it
