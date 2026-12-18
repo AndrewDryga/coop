@@ -1320,6 +1320,7 @@ fn review_row(row: &crate::approve::Row) -> Div {
         '-' => ("−", theme::danger(), Some(alpha(theme::danger(), 0.08))),
         // A warning about the line itself, such as a host key that differs from known_hosts.
         '!' => ("!", theme::danger(), Some(alpha(theme::danger(), 0.08))),
+        // '$': a command, shown exactly in the fixed font, whatever it ends with.
         _ => ("", theme::muted(), None),
     };
     // A line that ends in a colon names the rows under it; a deeper unmarked line is a detail.
@@ -1771,13 +1772,18 @@ pub fn services_panel(shell: &Shell, cx: &mut Context<Shell>) -> Option<Div> {
                         .on_click(cx.listener(|this, e: &gpui::ClickEvent, _, cx| this.answer_services_click(e, true, cx))),
                 ),
         ),
-        // A no, or coop's refusal: what it said, and a fresh review.
-        (None, Some(false)) => foot.children(review.after.iter().map(|l| said(l.clone(), theme::body()))).child(
-            buttons().child(
-                ButtonSize::LARGE.button("services-again", "Review again", false)
-                    .on_click(cx.listener(|this, _, _, cx| this.review_services(cx))),
-            ),
-        ),
+        // A no, or coop's refusal: what it said, and a fresh review. coop's next command is the
+        // button's to run, so its lines are not shown.
+        (None, Some(false)) => {
+            let title = review.after.first().cloned().unwrap_or_else(|| crate::start::REFUSED.into());
+            let detail: Vec<&str> = review.after.iter().skip(1).map(String::as_str).filter(|l| !l.contains("coop ")).collect();
+            foot.child(notice(Tone::Warn, title, detail.join(" "))).child(
+                buttons().child(
+                    ButtonSize::LARGE.button("services-again", "Review again", false)
+                        .on_click(cx.listener(|this, _, _, cx| this.review_services(cx))),
+                ),
+            )
+        }
         // The yes is on its way to the console.
         _ => foot.child(
             buttons()
@@ -1786,7 +1792,8 @@ pub fn services_panel(shell: &Shell, cx: &mut Context<Shell>) -> Option<Div> {
         ),
     };
     let close = icon_button("close-services", "x", "Close").on_click(cx.listener(|this, _, _, cx| this.close_services(cx)));
-    Some(review_frame((label, color), name.clone(), None, close, format!("Start {name}'s services"), body, foot))
+    let headline = if session.serve().is_some() { format!("Start {name}'s dev server") } else { format!("Start {name}'s services") };
+    Some(review_frame((label, color), name.clone(), None, close, headline, body, foot))
 }
 
 /// Why a box was refused a host, beside the page, and the rule to add to allow it. Adding the

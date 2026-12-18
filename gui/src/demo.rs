@@ -2319,6 +2319,18 @@ pub fn services_review_json(project: &str) -> serde_json::Value {
     })
 }
 
+/// What `coop up --serve --json` prints for a project's simulated dev server: the services' review
+/// without the volumes approved before, a `uses:` dependency started before its approval changed,
+/// and the dev server in an open project.
+pub fn serve_review_json(project: &str) -> serde_json::Value {
+    let mut doc = services_review_json(project);
+    doc["ask_volumes"] = false.into();
+    doc["restart_uses"] = serde_json::json!(["auth"]);
+    doc["serve"] = serde_json::json!({"command": "npm run dev -- --host 0.0.0.0", "watch": false, "egress": "open", "services": true});
+    doc["digest"] = "4d0f6a2b8c1e3f5a7b9c0d2e4f6a8b1c3d5e7f9a0b2c4d6e8f1a3b5c7d9e0f2a".into();
+    doc
+}
+
 /// The end of a simulated container's log.
 pub fn log_lines(container: &str, role: &str) -> Vec<String> {
     let t = |i: usize| format!("{} 14:{:02}:{:02}", day_ago(0), 30 + i / 6, (i * 10) % 60);

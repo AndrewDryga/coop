@@ -5814,7 +5814,8 @@ pub fn spawn_in_terminal(dir: &str, argv: &[String]) -> std::io::Result<(std::pr
     }
     // Keep a copy of the terminal with the cleanup helper. Otherwise the kernel
     // hangs up even a shared server before Coop can check its other consumers.
-    let service_fds = if argv == ["coop", "up"] || argv == ["coop", "up", "--serve"] {
+    // Every start coop up runs here, the reviewed `coop up [--serve [--watch]] --digest …` too.
+    let service_fds = if argv.len() >= 2 && argv[0] == "coop" && argv[1] == "up" && !argv.iter().any(|a| a == "--json") {
         let (life, terminal) = (desktop_lifetime()?, ours.as_raw_fd());
         command.env("COOP_DESKTOP_UP", format!("{life},{terminal}"));
         Some([life, terminal])

@@ -967,12 +967,18 @@ does not name it back is not read, nor is one whose object or ref store links el
 - On **Boxes**, **Start dev server** runs `coop up --serve` in the selected project when it
   declares `serve.command`. It starts or reuses automatic dependencies before launching the app.
   Projects without a dev server can use **Start services** to run `coop up` for Compose or
-  automatic dependencies. Start services first reads `coop up --json`: a panel beside the page
-  shows the volumes, secret files and service images it would use and asks **Approve** or
-  **Decline**. The Boxes table stays left of the panel at any window size and scrolls sideways
-  when its columns do not fit; the summary tiles stand two by two. The approved start runs as `coop up --digest <digest> --yes` in the bottom
-  terminal, which shows its output and asks nothing; a start with nothing to approve goes
-  straight there. The bottom terminal updates build progress in place and keeps
+  automatic dependencies. Both first read the start's review, `coop up --json` or
+  `coop up --serve --json`: a panel beside the page shows the volumes, secret files and service
+  images it would use and asks **Approve** or **Decline**. A dev server's review also shows its
+  command exactly as coop wrote it, whether it runs again on changes, the project's network mode
+  and whether coop starts the services. When a `uses:` dependency has run since before its approval
+  changed, the panel names it and asks whether to restart it. The Boxes table stays left of the panel at any window size and scrolls sideways
+  when its columns do not fit; the summary tiles stand two by two. The approved start runs as
+  `coop up [--serve] --digest <digest> --yes`, with `--allow-secret-files` and `--restart-uses`
+  only for a yes to those questions, in the bottom terminal, which shows its output and asks
+  nothing; a start with nothing to approve goes straight there. When coop refuses that start,
+  such as for a review that changed, the panel shows its reason and **Review again** reads a
+  fresh review. The bottom terminal updates build progress in place and keeps
   the final steps, startup output and prompts in scrollback. Collapse the
   terminal to keep the dev server running. Closing its tab stops the foreground command.
   Quitting the desktop app also stops dev servers and Compose services it started,

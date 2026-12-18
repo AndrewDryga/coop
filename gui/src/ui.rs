@@ -229,7 +229,7 @@ impl Console {
         if self.follows || self.pid <= 0 || text.exit.is_some() || !text.last_output.is_some_and(|t| t.elapsed().as_secs() >= 90) {
             return false;
         }
-        if self.title == "coop up --serve" {
+        if self.title.starts_with("coop up --serve") {
             // A long-running server can be quiet for hours after it is ready.
             return w.boxes_loaded
                 && !w.runtime_down
@@ -582,9 +582,11 @@ pub struct Shell {
     pub blocked_file: bool,
     /// The `coop approve` that runs behind that panel and waits for the person's answer.
     pub approve: Option<Arc<crate::approve::Session>>,
-    /// The `coop up` review Start services opened beside the Boxes page: its questions, then the
-    /// approved start, which runs in the console.
+    /// The `coop up` review Start services or Start dev server opened beside the Boxes page: its
+    /// questions, then the approved start, which runs in the console.
     pub start_review: Option<Arc<crate::start::Session>>,
+    /// An approved start running in the console: a refusal from coop reopens its review.
+    start_handed: Option<(Arc<crate::start::Session>, Arc<Console>)>,
     pub live: Arc<Shared>,
     pub demo: Arc<Shared>,
     pub mode: Mode,
@@ -1573,6 +1575,7 @@ impl Shell {
             approval_fork: None,
             approve: None,
             start_review: None,
+            start_handed: None,
             subtask_input,
             create_subtasks: Vec::new(),
             subtask_editing: None,
@@ -3392,10 +3395,13 @@ impl Shell {
         follows: bool,
         cx: &mut Context<Self>,
     ) -> Option<Arc<Console>> {
-        // A reviewed start's digest is the review the person approved in the panel, not part of
-        // what the tab shows.
-        let reviewed = argv.get(1..3).is_some_and(|a| a[0] == "up" && a[1] == "--digest");
-        let title = if reviewed { "coop up".to_string() } else { shell_line(argv) };
+        // A reviewed start's digest and answers are the review the person approved in the panel, not
+        // part of what the tab shows: "coop up", "coop up --serve" or "coop up --serve --watch".
+        let reviewed = argv.get(1).is_some_and(|a| a == "up") && argv.iter().any(|a| a == "--digest");
+        let title = match argv.iter().position(|a| a == "--digest") {
+            Some(at) if reviewed => shell_line(&argv[..at]),
+            _ => shell_line(argv),
+        };
         let operation = crate::diagnostics::command(argv);
         let started = std::time::Instant::now();
         // Following the same log again replaces the tab that followed it.
@@ -4277,7 +4283,7 @@ impl Shell {
             Some(0) => status(
                 match console.title.as_str() {
                     "coop up" => "Startup complete",
-                    "coop up --serve" => "Dev server stopped",
+                    t if t.starts_with("coop up --serve") => "Dev server stopped",
                     _ => "Finished",
                 },
                 theme::muted(),
@@ -4537,10 +4543,9 @@ impl Shell {
     }
 
     /// Stops or starts a project's services. `coop down` asks nothing and keeps the volumes, so it runs
-    /// here. Start services reads `coop up --json` first: its volume and secret-file questions are
-    /// answered in a panel beside the page, and the approved start runs by its digest in the console,
-    /// which shows its output and asks nothing; see `start.rs`. `coop up --serve` takes no digest, so
-    /// Start dev server still runs it in the console.
+    /// here. Start services reads `coop up --json` first, and Start dev server `coop up --serve --json`:
+    /// their questions are answered in a panel beside the page, and the approved start runs by its
+    /// digest in the console, which shows its output and asks nothing; see `start.rs`.
     pub fn services(&mut self, project: &str, dir: &str, action: ServiceAction, cx: &mut Context<Self>) {
         if action == ServiceAction::Stop {
             if self.mode == Mode::Demo {
@@ -4553,9 +4558,11 @@ impl Shell {
         if let Some(console) = self.active_console(&label, dir) {
             return self.show_console(console, cx);
         }
-        if self.mode == Mode::Live && action == ServiceAction::Serve {
-            return self.console(&label, dir, &words("coop up --serve"), false, cx);
-        }
+        self.review_start(project, dir, (action == ServiceAction::Serve).then_some(false), cx);
+    }
+
+    /// Reads a start's review, `coop up [--serve [--watch]] --json`, for the panel beside Boxes.
+    fn review_start(&mut self, project: &str, dir: &str, serve: Option<bool>, cx: &mut Context<Self>) {
         // A second press while this project's review is open keeps that review.
         if self.start_review.as_ref().is_some_and(|s| s.project == project && s.done().is_none()) {
             return cx.notify();
@@ -4564,17 +4571,19 @@ impl Shell {
             old.cancel();
         }
         self.start_review = Some(match self.mode {
-            Mode::Demo => crate::start::Session::simulated(project, demo::services_review_json(project)),
-            Mode::Live => crate::start::Session::for_console(project, dir),
+            Mode::Demo if serve.is_some() => crate::start::Session::simulated(project, demo::serve_review_json(project), serve),
+            Mode::Demo => crate::start::Session::simulated(project, demo::services_review_json(project), None),
+            Mode::Live => crate::start::Session::for_console(project, dir, serve),
         });
         self.watch_services(cx); // a review that asks nothing starts at once
         cx.notify();
     }
 
-    /// Reads the services' review again, after a start that was refused or declined.
+    /// Reads the start's review again, after a start that was refused or declined: a fresh review
+    /// with a fresh digest, which the person answers again.
     pub fn review_services(&mut self, cx: &mut Context<Self>) {
         let Some(session) = self.start_review.take() else { return };
-        self.services(&session.project, session.dir(), ServiceAction::Start, cx);
+        self.review_start(&session.project, session.dir(), session.serve(), cx);
     }
 
     pub fn close_services(&mut self, cx: &mut Context<Self>) {
@@ -4584,12 +4593,13 @@ impl Shell {
         cx.notify();
     }
 
-    /// Runs `coop up` in the console, for the one review only a terminal can answer
-    /// (`needs_terminal`: a path JSON cannot carry).
+    /// Runs `coop up [--serve [--watch]]` in the console, for the one review only a terminal can
+    /// answer (`needs_terminal`: a path JSON cannot carry).
     pub fn services_in_console(&mut self, project: &str, cx: &mut Context<Self>) {
         let Some(session) = self.start_review.take() else { return };
         session.cancel();
-        self.console(&format!("Services · {project}"), session.dir(), &words("coop up"), false, cx);
+        let argv: Vec<String> = std::iter::once("coop".to_string()).chain(session.base()).collect();
+        self.console(&format!("Services · {project}"), session.dir(), &argv, false, cx);
     }
 
     /// A press of Approve or Decline. The next question appears where the buttons were, so the
@@ -4609,8 +4619,25 @@ impl Shell {
     }
 
     /// Once a frame: closes the review when the person left the Boxes page, and hands an approved
-    /// start to the console, where its output shows.
+    /// start to the console, where its output shows. When coop refuses that start, such as for a
+    /// review that changed, the panel opens again with coop's reason; it never retries by itself.
     fn watch_services(&mut self, cx: &mut Context<Self>) {
+        if self.page == Page::Boxes
+            && let Some((session, console)) = self.start_handed.clone()
+        {
+            // Only the output of a start that ended in failure is read, once.
+            let (exit, lines) = {
+                let text = console.text.lock().unwrap_or_else(|e| e.into_inner());
+                (text.exit, if text.exit.is_some_and(|code| code != 0) { text.lines.clone() } else { Vec::new() })
+            };
+            if exit.is_some() {
+                self.start_handed = None;
+            }
+            if !lines.is_empty() && self.start_review.is_none() && session.refused(&lines) {
+                self.start_review = Some(session);
+                cx.notify();
+            }
+        }
         let Some(session) = self.start_review.clone() else { return };
         if self.page != Page::Boxes {
             return self.close_services(cx);
@@ -4633,16 +4660,21 @@ impl Shell {
                 if review.done == Some(true) {
                     self.demo.update(|w| demo::services(w, &project, true));
                 }
+                // A dev server keeps running after it starts.
+                if session.serve().is_some() && review.done == Some(true) {
+                    text.exit = None;
+                }
                 let console = Arc::new(Console {
                     operation: Default::default(),
                     label,
-                    title: "coop up".into(),
+                    title: shell_line(&argv[..argv.iter().position(|a| a == "--digest").unwrap_or(argv.len())]),
                     text: Arc::new(std::sync::Mutex::new(text)),
                     follows: false,
                     asks_nothing: Default::default(),
                     keys: Default::default(),
                     pid: 0,
-                    dir,
+                    // The project's folder, as a real start's, so its group row follows the console.
+                    dir: self.shared().world.lock().ok().and_then(|w| w.project(&project).map(|p| p.path.clone())).unwrap_or(dir),
                     stops: None,
                 });
                 self.consoles.push(console.clone());
@@ -4652,6 +4684,7 @@ impl Shell {
         if let Some(console) = console {
             // The review was answered in the panel: the start reads no input.
             console.asks_nothing.store(true, Ordering::Relaxed);
+            self.start_handed = Some((session, console.clone()));
             self.show_console(console, cx);
         }
     }

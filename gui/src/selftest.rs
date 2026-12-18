@@ -1642,6 +1642,38 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
             && !started.1.contains("[y/N]")
             && window.update(cx, |shell, _, _| shell.start_review.is_none()).unwrap_or(false),
     );
+    // Start dev server: coop up --serve's review in the same panel, its command and a restart.
+    let _ = window.update(cx, |shell, _, cx| shell.services("atlas-api", "", ui::ServiceAction::Serve, cx));
+    send(cx, vec![]);
+    let serving = |cx: &mut gpui::AsyncApp| {
+        window
+            .update(cx, |shell, _, _| {
+                let open = views::network::services_panel_open(shell);
+                let review = shell.start_review.as_ref().map(|s| s.review()).unwrap_or_default();
+                let command = review.parts.first().is_some_and(|p| p.title == "Dev server" && p.rows[0].mark == '$' && p.rows[0].text.starts_with("npm run dev"));
+                (open, review.question, command)
+            })
+            .unwrap_or_default()
+    };
+    let first = serving(cx);
+    let _ = window.update(cx, |shell, _, cx| shell.answer_services(true, cx));
+    let restart = serving(cx);
+    let _ = window.update(cx, |shell, _, cx| shell.answer_services(false, cx));
+    send(cx, vec![]);
+    let started = window
+        .update(cx, |shell, _, _| {
+            let console = shell.console.as_ref().map(|c| (c.title.clone(), c.text.lock().unwrap().lines.join("\n"))).unwrap_or_default();
+            shell.start_review.is_none() && console.0 == "coop up --serve" && console.1.contains("Dev server: npm run dev") && !console.1.contains("[y/N]")
+        })
+        .unwrap_or(false);
+    check(
+        "Start dev server shows its command and asks about the restart in the panel, then runs in the console",
+        first.0
+            && first.2
+            && first.1.as_deref() == Some(start::FILES_QUESTION)
+            && restart.1.as_deref().is_some_and(|q| q.starts_with("Restart uses.auth?"))
+            && started,
+    );
     let _ = window.update(cx, |shell, _, cx| shell.close_consoles(cx));
     key(cx, "cmd-4");
     let review = window

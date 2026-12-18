@@ -1,6 +1,7 @@
-//! Start services: `coop up --json`'s review, answered in the app's panel. The yes hands the
-//! console `coop up --digest <digest> --yes`, which asks nothing and shows the start's output. The
-//! headless `--start-probe` runs that start itself and keeps its output here.
+//! Start services and the dev server: `coop up [--serve [--watch]] --json`'s review, answered in
+//! the app's panel. The yes hands the console `coop up [--serve [--watch]] --digest <digest> --yes`
+//! with the answer flags, which asks nothing and shows the start's output. The headless
+//! `--start-probe` runs that start itself and keeps its output here.
 
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Read};
@@ -24,6 +25,8 @@ pub struct Session {
     cancelled: AtomicBool,
     /// The window runs the approved start in its console (`take_start`) instead of here.
     to_console: bool,
+    /// `coop up --serve`, with `--watch` when true; None for the services alone.
+    serve: Option<bool>,
 }
 
 #[derive(Default)]
@@ -49,6 +52,8 @@ struct State {
 /// coop up's questions at a terminal, in its words.
 pub const VOLUMES_QUESTION: &str = "Allow these volumes?";
 pub const FILES_QUESTION: &str = "Allow services to read these files?";
+/// The heading of coop's refusal of a reviewed start (`upAnswerable` in internal/cli/up_review_json.go).
+pub const REFUSED: &str = "Services were not started";
 pub const READING: &str = "Reading what the services need…";
 const STARTING: &str = "Starting services…";
 /// The title of the start's output in the panel.
@@ -59,15 +64,16 @@ const OUTPUT_LINES: usize = 200;
 impl Session {
     /// Reads the project's start review with `coop up --json` in `dir`, in the background.
     pub fn start(project: &str, dir: &str) -> Arc<Session> {
-        Session::start_with(project, dir, live::find("coop"), false)
+        Session::start_with(project, dir, live::find("coop"), false, None)
     }
 
     /// The same, for the window: the approved start is the console's to run (`take_start`).
-    pub fn for_console(project: &str, dir: &str) -> Arc<Session> {
-        Session::start_with(project, dir, live::find("coop"), true)
+    /// `serve` is Some(watch) for the dev server.
+    pub fn for_console(project: &str, dir: &str, serve: Option<bool>) -> Arc<Session> {
+        Session::start_with(project, dir, live::find("coop"), true, serve)
     }
 
-    fn start_with(project: &str, dir: &str, program: PathBuf, to_console: bool) -> Arc<Session> {
+    fn start_with(project: &str, dir: &str, program: PathBuf, to_console: bool, serve: Option<bool>) -> Arc<Session> {
         let session = Arc::new(Session {
             project: project.to_string(),
             dir: dir.to_string(),
@@ -75,10 +81,14 @@ impl Session {
             state: Mutex::new(State::default()),
             cancelled: AtomicBool::new(false),
             to_console,
+            serve,
         });
         let shared = session.clone();
         std::thread::spawn(move || {
-            let read = match shared.coop(&["up", "--json"]) {
+            let mut review = shared.base();
+            review.push("--json".into());
+            let review: Vec<&str> = review.iter().map(String::as_str).collect();
+            let read = match shared.coop(&review) {
                 Ok((true, stdout, _)) => {
                     serde_json::from_str::<Value>(&stdout).map_err(|_| vec!["coop up --json printed no review.".into()])
                 }
@@ -104,7 +114,7 @@ impl Session {
     }
 
     /// A session that runs no command, on a review the simulated data made.
-    pub fn simulated(project: &str, doc: Value) -> Arc<Session> {
+    pub fn simulated(project: &str, doc: Value, serve: Option<bool>) -> Arc<Session> {
         let session = Arc::new(Session {
             project: project.to_string(),
             dir: String::new(),
@@ -112,6 +122,7 @@ impl Session {
             state: Mutex::new(State { doc: Some(doc), ..Default::default() }),
             cancelled: AtomicBool::new(false),
             to_console: true,
+            serve,
         });
         session.start_when_answered();
         session
@@ -119,6 +130,38 @@ impl Session {
 
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Some(watch) for a dev-server start.
+    pub fn serve(&self) -> Option<bool> {
+        self.serve
+    }
+
+    /// `coop` arguments up to the review's own: `up`, and `--serve [--watch]` for the dev server.
+    pub fn base(&self) -> Vec<String> {
+        let mut args = vec!["up".to_string()];
+        if let Some(watch) = self.serve {
+            args.push("--serve".into());
+            if watch {
+                args.push("--watch".into());
+            }
+        }
+        args
+    }
+
+    /// The console ran the approved start and coop refused it, such as for a review that changed
+    /// since it was shown: the panel says why and offers a fresh review. `lines` is the console's
+    /// output; a start that failed for another reason, such as a dev server that exited, is the
+    /// console's to show, and this returns false.
+    pub fn refused(&self, lines: &[String]) -> bool {
+        let said = failure(&lines.join("\n"), "");
+        if said.first().map(String::as_str) != Some(REFUSED) {
+            return false;
+        }
+        let mut state = self.lock();
+        state.after = said;
+        state.done = Some(false);
+        true
     }
 
     /// Ends the session when the person closes its panel. A start already running finishes.
@@ -146,12 +189,12 @@ impl Session {
             }
             let question = asked[state.answers.len()];
             state.answers.push(yes);
-            if question == VOLUMES_QUESTION && !yes {
+            if question == Ask::Volumes && !yes {
                 state.after = vec!["Services were not started: the volumes were not approved.".into()];
                 state.done = Some(false);
                 return;
             }
-            if question == FILES_QUESTION && !yes && doc.get("renewal").and_then(Value::as_bool) == Some(true) {
+            if question == Ask::Files && !yes && doc.get("renewal").and_then(Value::as_bool) == Some(true) {
                 state.after = vec!["Services were not started: the new service image was not approved for secret-file access.".into()];
                 state.done = Some(false);
                 return;
@@ -174,14 +217,9 @@ impl Session {
             {
                 return;
             }
-            let files = asked.iter().zip(&state.answers).any(|(q, yes)| *q == FILES_QUESTION && *yes);
-            // Exactly the review shown: its digest, the yes to its volumes, and the files only on a yes.
-            let mut args: Vec<String> = ["up", "--digest", &text(&doc, "digest"), "--yes"].map(String::from).to_vec();
-            if files {
-                args.push("--allow-secret-files".into());
-            }
+            let args = start_args(self.base(), &doc, &state.answers);
             if self.dir.is_empty() {
-                state.after = simulated_after(&doc, files);
+                state.after = simulated_after(&doc, &args);
                 state.done = Some(state.after.first().is_some_and(|l| l.starts_with("Services ready")));
                 state.ready = Some(args);
                 return;
@@ -260,9 +298,9 @@ impl Session {
             return review;
         }
         let asked = questions(doc);
-        review.answered = asked.iter().zip(&state.answers).map(|(q, yes)| (q.to_string(), *yes)).collect();
+        review.answered = asked.iter().zip(&state.answers).map(|(q, yes)| (q.words(doc), *yes)).collect();
         if state.done.is_none() {
-            review.question = (!state.starting).then(|| asked.get(state.answers.len()).map(|q| q.to_string())).flatten();
+            review.question = (!state.starting).then(|| asked.get(state.answers.len()).map(|q| q.words(doc))).flatten();
             review.working = review.question.is_none().then_some(STARTING);
         }
         review
@@ -368,22 +406,108 @@ fn flag(v: &Value, k: &str) -> bool {
     v.get(k).and_then(Value::as_bool).unwrap_or(false)
 }
 
-/// The questions this review asks, in coop's order: the volumes, then the secret files.
-fn questions(doc: &Value) -> Vec<&'static str> {
+/// A question a review asks.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Ask {
+    Volumes,
+    Files,
+    /// Whether to restart the `uses:` dependencies in `restart_uses`.
+    Restart,
+}
+
+impl Ask {
+    /// The question as the panel asks it, in coop's words where coop has some.
+    fn words(self, doc: &Value) -> String {
+        match self {
+            Ask::Volumes => VOLUMES_QUESTION.into(),
+            Ask::Files => FILES_QUESTION.into(),
+            Ask::Restart => format!("Restart {}? They have run since before their approval changed.", and_list(&restarts(doc))),
+        }
+    }
+}
+
+/// The questions this review asks: the volumes, then the secret files, then the restarts.
+fn questions(doc: &Value) -> Vec<Ask> {
     let mut asked = Vec::new();
     if flag(doc, "ask_volumes") {
-        asked.push(VOLUMES_QUESTION);
+        asked.push(Ask::Volumes);
     }
     if !list(doc, "secret_files").is_empty() {
-        asked.push(FILES_QUESTION);
+        asked.push(Ask::Files);
+    }
+    if !restarts(doc).is_empty() {
+        asked.push(Ask::Restart);
     }
     asked
 }
 
-/// The review as the terminal shows it, a part for each question.
+/// The dependencies the review would restart, as coop names them: `uses.<name>`.
+fn restarts(doc: &Value) -> Vec<String> {
+    list(doc, "restart_uses").iter().map(|v| format!("uses.{}", v.as_str().map(String::from).unwrap_or_else(|| v.to_string()))).collect()
+}
+
+/// "a", "a and b", "a, b and c".
+fn and_list(names: &[String]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
+/// The approved start: `base`, exactly the shown review's digest and the yes to it, and an answer
+/// flag only for a question the person answered yes to.
+fn start_args(base: Vec<String>, doc: &Value, answers: &[bool]) -> Vec<String> {
+    let mut args = base;
+    args.extend(["--digest".to_string(), text(doc, "digest"), "--yes".to_string()]);
+    for (asked, yes) in questions(doc).into_iter().zip(answers) {
+        match asked {
+            Ask::Files if *yes => args.push("--allow-secret-files".into()),
+            Ask::Restart if *yes => args.push("--restart-uses".into()),
+            _ => {}
+        }
+    }
+    args
+}
+
+/// The review as the terminal shows it, a part for each question, after the dev server's.
 fn parts(doc: &Value) -> Vec<Part> {
     let row = |mark: char, depth: usize, text: String| Row { mark, depth, text };
     let mut parts = Vec::new();
+    if let Some(serve) = doc.get("serve").filter(|s| s.is_object()) {
+        // The command exactly as coop escaped it: shown, never run or read by the app.
+        let mut rows = vec![row('$', 0, text(serve, "command"))];
+        rows.push(row(
+            ' ',
+            0,
+            if flag(serve, "watch") {
+                "Runs again when its files change, and after it stops.".into()
+            } else {
+                "Runs once: a change to its files does not restart it.".into()
+            },
+        ));
+        rows.push(row(
+            ' ',
+            0,
+            match text(serve, "egress").as_str() {
+                "open" => "The project's network is open: its boxes reach any host.".into(),
+                "filtered" => "The project's network is filtered: its boxes reach only the hosts its rules allow.".into(),
+                "offline" => "The project is offline: its boxes reach no host.".into(),
+                other => format!("The project's network mode is {other}."),
+            },
+        ));
+        rows.push(row(
+            ' ',
+            0,
+            match (flag(serve, "services"), text(serve, "egress").as_str()) {
+                (true, _) => "Coop starts the project's services first.".into(),
+                (false, "offline") => "No services start, because the project is offline.".into(),
+                (false, _) => "Coop does not start the services: the box starts the ones its approved rules name.".into(),
+            },
+        ));
+        parts.push(Part { title: "Dev server".into(), legend: String::new(), rows });
+    }
+    let serving = parts.len();
     if flag(doc, "ask_volumes") {
         let mut rows = Vec::new();
         for volume in list(doc, "volumes") {
@@ -422,7 +546,7 @@ fn parts(doc: &Value) -> Vec<Part> {
         parts.push(Part { title: "Secret files".into(), legend: String::new(), rows });
     }
     let images = list(doc, "images");
-    if !parts.is_empty() && !images.is_empty() {
+    if parts.len() > serving && !images.is_empty() {
         let mut rows: Vec<Row> = images
             .iter()
             .map(|image| {
@@ -433,6 +557,11 @@ fn parts(doc: &Value) -> Vec<Part> {
             .collect();
         rows.push(row(' ', 0, "Approval is for this Compose file and these image IDs; a change asks again.".into()));
         parts.push(Part { title: "Exact local service images".into(), legend: String::new(), rows });
+    }
+    let restarting = restarts(doc);
+    if !restarting.is_empty() {
+        let rows = restarting.into_iter().map(|name| row(' ', 0, name)).collect();
+        parts.push(Part { title: "Dependencies started before their approval changed".into(), legend: String::new(), rows });
     }
     let hidden = list(doc, "hidden");
     if !hidden.is_empty() {
@@ -476,9 +605,21 @@ fn failure(stdout: &str, stderr: &str) -> Vec<String> {
         .collect()
 }
 
-/// What the simulated data's start says.
-fn simulated_after(doc: &Value, files: bool) -> Vec<String> {
+/// What the simulated data's start says, for the approved start's arguments.
+fn simulated_after(doc: &Value, args: &[String]) -> Vec<String> {
+    let files = args.iter().any(|a| a == "--allow-secret-files");
     let mut after = vec!["Services ready: postgres, api".to_string(), "http://localhost:43517 → api port 8080".to_string()];
+    for name in restarts(doc) {
+        after.push(if args.iter().any(|a| a == "--restart-uses") {
+            format!("{name} has been running since before coop approve changed its ports; restarting it.")
+        } else {
+            format!("{name} has been running since before coop approve changed its ports.")
+        });
+    }
+    if let Some(serve) = doc.get("serve").filter(|s| s.is_object()) {
+        after.push(format!("Dev server: {}", text(serve, "command")));
+        after.push("http://localhost:5173 → port 5173".into());
+    }
     if flag(doc, "ask_volumes") {
         after.push("Volume access approved".into());
     }
@@ -527,8 +668,9 @@ mod tests {
         let args = dir.join("args");
         let program = dir.join("coop");
         let script = format!(
-            "#!/bin/sh\nif [ \"$2\" = --json ]; then [ -f {slow} ] && sleep 0.3; cat <<'JSON'\n{review}\nJSON\nexit 0; fi\necho \"$@\" >> {args}\nprintf '%s\\n' {start_says}\nexit {start_exit}\n",
+            "#!/bin/sh\ncase \" $* \" in *\" --json \"*) echo \"$@\" >> {reviewed}; [ -f {slow} ] && sleep 0.3; cat <<'JSON'\n{review}\nJSON\nexit 0;; esac\necho \"$@\" >> {args}\nprintf '%s\\n' {start_says}\nexit {start_exit}\n",
             args = args.display(),
+            reviewed = dir.join("reviewed").display(),
             slow = dir.join("slow").display(),
         );
         std::fs::write(&program, script).unwrap();
@@ -544,7 +686,7 @@ mod tests {
         let review = parts(&doc);
         assert!(review[0].rows.iter().any(|row| row.text == "Apple Container: fixture-daemon"));
         assert!(!review[0].title.contains("Docker"));
-        assert_eq!(questions(&doc)[0], VOLUMES_QUESTION);
+        assert_eq!(questions(&doc)[0], Ask::Volumes);
     }
 
     #[test]
@@ -552,7 +694,7 @@ mod tests {
         let dir = scratch("order");
         let says = "'⚠ Secret files stay hidden from services' '  tls.key' 'Starting services from .agent/compose.yml' '[Compose output]' '✓ Services ready: db' '    http://localhost:43517 → db port 5432' >&2";
         let (program, args) = fake_coop(dir.as_path(), &review_doc(), 0, says);
-        let session = Session::start_with("p", dir.as_path().to_str().unwrap(), program, false);
+        let session = Session::start_with("p", dir.as_path().to_str().unwrap(), program, false, None);
         let review = wait(&session, |r| r.question.is_some());
         assert_eq!(review.question.as_deref(), Some(VOLUMES_QUESTION));
         assert!(review.asks, "the panel shows each question, the first too");
@@ -575,7 +717,7 @@ mod tests {
     fn a_no_to_the_volumes_starts_nothing() {
         let dir = scratch("no-volumes");
         let (program, args) = fake_coop(dir.as_path(), &review_doc(), 0, "ok");
-        let session = Session::start_with("p", dir.as_path().to_str().unwrap(), program, false);
+        let session = Session::start_with("p", dir.as_path().to_str().unwrap(), program, false, None);
         wait(&session, |r| r.question.is_some());
         session.answer(false);
         let review = session.review();
@@ -592,7 +734,7 @@ mod tests {
         doc["ask_volumes"] = false.into();
         doc["renewal"] = true.into();
         let (program, args) = fake_coop(dir.as_path(), &doc, 0, "ok");
-        let session = Session::start_with("p", dir.as_path().to_str().unwrap(), program, false);
+        let session = Session::start_with("p", dir.as_path().to_str().unwrap(), program, false, None);
         let review = wait(&session, |r| r.question.is_some());
         assert_eq!(review.question.as_deref(), Some(FILES_QUESTION));
         session.answer(false);
@@ -609,7 +751,7 @@ mod tests {
         std::fs::write(dir.join("slow"), "").unwrap();
         let doc = json!({"version": 1, "ask_volumes": false, "digest": "d3"});
         let (program, args) = fake_coop(dir.as_path(), &doc, 0, "ok");
-        let session = Session::start_with("p", dir.as_path().to_str().unwrap(), program, false);
+        let session = Session::start_with("p", dir.as_path().to_str().unwrap(), program, false, None);
         assert!(session.busy(), "reading the review");
         session.cancel();
         wait(&session, |r| r.working != Some(READING));
@@ -624,7 +766,7 @@ mod tests {
         let doc = json!({"version": 1, "ask_volumes": false, "digest": "d2"});
         let says = "'[Compose output]' '✗ Services were not started' '' 'The services review changed since it was shown.' '' 'Review it again: coop up --json' >&2";
         let (program, args) = fake_coop(dir.as_path(), &doc, 1, says);
-        let session = Session::start_with("p", dir.as_path().to_str().unwrap(), program, false);
+        let session = Session::start_with("p", dir.as_path().to_str().unwrap(), program, false, None);
         let review = wait(&session, |r| r.done.is_some());
         assert_eq!(review.done, Some(false));
         assert_eq!(review.after[0], "Services were not started");
@@ -646,7 +788,7 @@ mod tests {
             while [ ! -f go ]; do sleep 0.02; done; \
             printf '%s\\n' '  uses.api: Listening on http://localhost:5173' '✓ uses.api is ready' '✓ Services ready: db' >&2";
         let (program, _) = fake_coop(dir.as_path(), &doc, 0, says);
-        let session = Session::start_with("p", dir.as_path().to_str().unwrap(), program, false);
+        let session = Session::start_with("p", dir.as_path().to_str().unwrap(), program, false, None);
         let review = wait(&session, |r| r.parts.iter().any(|p| p.rows.len() == 2));
         assert_eq!(review.done, None);
         assert_eq!(review.working, Some(STARTING));
@@ -667,7 +809,7 @@ mod tests {
         let dir = scratch("long-output");
         let doc = json!({"version": 1, "ask_volumes": false, "digest": "d4"});
         let (program, _) = fake_coop(dir.as_path(), &doc, 0, "'x' >&2; seq 1 250 >&2; printf '%s\\n' '✓ Services ready: db' >&2");
-        let session = Session::start_with("p", dir.as_path().to_str().unwrap(), program, false);
+        let session = Session::start_with("p", dir.as_path().to_str().unwrap(), program, false, None);
         let review = wait(&session, |r| r.done.is_some());
         let rows = &review.parts.iter().find(|p| p.title == OUTPUT).unwrap().rows;
         assert_eq!(rows.len(), OUTPUT_LINES + 1);
@@ -680,7 +822,7 @@ mod tests {
         let dir = scratch("missing-dependency");
         let (program, args) = fake_coop(&dir, &review_doc(), 0, "");
         std::fs::write(&program, "#!/bin/sh\necho '✗ Missing producer' >&2\necho 'Run coop uses set api <folder>' >&2\nexit 1\n").unwrap();
-        let session = Session::start_with("web", dir.to_str().unwrap(), program, false);
+        let session = Session::start_with("web", dir.to_str().unwrap(), program, false, None);
         let review = wait(&session, |r| r.done.is_some());
         assert_eq!(review.done, Some(false));
         assert_eq!(review.after, ["Missing producer", "Run coop uses set api <folder>"]);
@@ -693,7 +835,7 @@ mod tests {
     fn the_approved_start_is_the_console_s_to_run_by_its_digest() {
         let dir = scratch("console");
         let (program, args) = fake_coop(dir.as_path(), &review_doc(), 0, "ok");
-        let session = Session::start_with("p", dir.as_path().to_str().unwrap(), program.clone(), true);
+        let session = Session::start_with("p", dir.as_path().to_str().unwrap(), program.clone(), true, None);
         wait(&session, |r| r.question.is_some());
         assert_eq!(session.take_start(), None, "nothing is approved yet");
         session.answer(true);
@@ -703,7 +845,7 @@ mod tests {
         std::thread::sleep(Duration::from_millis(100));
         assert!(!args.exists(), "the session ran coop up itself");
         // A no to the files: the start leaves them hidden.
-        let session = Session::start_with("p", dir.as_path().to_str().unwrap(), program.clone(), true);
+        let session = Session::start_with("p", dir.as_path().to_str().unwrap(), program.clone(), true, None);
         wait(&session, |r| r.question.is_some());
         session.answer(true);
         session.answer(false);
@@ -711,7 +853,7 @@ mod tests {
         // A review that asks nothing is ready at once; a closed panel never starts.
         let doc = json!({"version": 1, "ask_volumes": false, "digest": "d5"});
         let (program, _) = fake_coop(dir.as_path(), &doc, 0, "ok");
-        let session = Session::start_with("p", dir.as_path().to_str().unwrap(), program.clone(), true);
+        let session = Session::start_with("p", dir.as_path().to_str().unwrap(), program.clone(), true, None);
         let start = Instant::now();
         let handed = loop {
             match session.take_start() {
@@ -721,7 +863,7 @@ mod tests {
             }
         };
         assert_eq!(handed, ["up", "--digest", "d5", "--yes"]);
-        let session = Session::start_with("p", dir.as_path().to_str().unwrap(), program, true);
+        let session = Session::start_with("p", dir.as_path().to_str().unwrap(), program, true, None);
         wait(&session, |r| r.working != Some(READING));
         session.cancel();
         assert_eq!(session.take_start(), None);
@@ -731,10 +873,170 @@ mod tests {
     fn a_review_only_a_terminal_can_answer_asks_nothing() {
         let mut doc = review_doc();
         doc["needs_terminal"] = "The path \"bad\\xff\" is not valid UTF-8, so JSON cannot carry it exactly.".into();
-        let session = Session::simulated("p", doc);
+        let session = Session::simulated("p", doc.clone(), None);
         let review = session.review();
         assert!(review.needs_terminal.is_some() && review.question.is_none() && review.done.is_none());
         session.answer(true);
         assert!(session.review().done.is_none());
+        assert_eq!(session.take_start(), None, "a review only a terminal can answer is never started by its digest");
+        // The dev server's too, with a restart in it: no yes and no start.
+        doc["serve"] = serve_json(true);
+        doc["restart_uses"] = json!(["api"]);
+        let session = Session::simulated("p", doc, Some(true));
+        let review = session.review();
+        assert!(review.needs_terminal.is_some() && review.question.is_none());
+        session.answer(true);
+        session.answer(true);
+        assert_eq!(session.take_start(), None);
+    }
+
+    fn serve_json(watch: bool) -> Value {
+        json!({"command": "npm run dev -- --host 0.0.0.0 \\x1b[31m", "watch": watch, "egress": "filtered", "services": false})
+    }
+
+    fn strings(args: &[&str]) -> Vec<String> {
+        args.iter().map(|a| a.to_string()).collect()
+    }
+
+    /// Each combination of answers: the digest and --yes always, --allow-secret-files only on a yes to
+    /// the files, --restart-uses only on a yes to the restart, after `up` and `--serve [--watch]`.
+    #[test]
+    fn the_start_carries_exactly_the_answers_given_on_screen() {
+        let mut doc = review_doc();
+        doc["restart_uses"] = json!(["api", "auth"]);
+        assert_eq!(questions(&doc), [Ask::Volumes, Ask::Files, Ask::Restart]);
+        for (serve, base) in [(None, vec!["up"]), (Some(false), vec!["up", "--serve"]), (Some(true), vec!["up", "--serve", "--watch"])] {
+            let session = Session::simulated("p", doc.clone(), serve);
+            assert_eq!(session.base(), strings(&base));
+            for files in [false, true] {
+                for restart in [false, true] {
+                    let mut want = strings(&base);
+                    want.extend(strings(&["--digest", "d1", "--yes"]));
+                    if files {
+                        want.push("--allow-secret-files".into());
+                    }
+                    if restart {
+                        want.push("--restart-uses".into());
+                    }
+                    assert_eq!(start_args(session.base(), &doc, &[true, files, restart]), want, "serve {serve:?} files {files} restart {restart}");
+                }
+            }
+        }
+        // The window's session hands over the same list once every question is answered.
+        let session = Session::simulated("p", doc.clone(), Some(true));
+        session.answer(true);
+        session.answer(false);
+        assert_eq!(session.take_start(), None, "the restart is not answered yet");
+        session.answer(true);
+        assert_eq!(session.take_start().unwrap(), strings(&["up", "--serve", "--watch", "--digest", "d1", "--yes", "--restart-uses"]));
+    }
+
+    #[test]
+    fn only_a_review_that_lists_restarts_asks_about_them() {
+        let mut doc = review_doc();
+        doc["ask_volumes"] = false.into();
+        doc["restart_uses"] = json!(["api", "auth"]);
+        let session = Session::simulated("p", doc.clone(), None);
+        session.answer(false);
+        let review = session.review();
+        let question = review.question.expect("the restart is asked");
+        assert_eq!(question, "Restart uses.api and uses.auth? They have run since before their approval changed.");
+        let named = review.parts.iter().find(|p| p.title.starts_with("Dependencies")).map(|p| p.rows.iter().map(|r| r.text.clone()).collect());
+        assert_eq!(named, Some(vec!["uses.api".to_string(), "uses.auth".to_string()]));
+        session.answer(false);
+        assert_eq!(session.take_start().unwrap(), strings(&["up", "--digest", "d1", "--yes"]), "a no starts without the restart");
+        // An empty list asks nothing about restarts, and a yes too many never adds the flag.
+        doc["restart_uses"] = json!([]);
+        assert_eq!(questions(&doc), [Ask::Files]);
+        assert_eq!(start_args(vec!["up".into()], &doc, &[true, true, true]), strings(&["up", "--digest", "d1", "--yes", "--allow-secret-files"]));
+        doc.as_object_mut().unwrap().remove("restart_uses");
+        assert_eq!(questions(&doc), [Ask::Files]);
+        assert!(!start_args(vec!["up".into()], &doc, &[true, true]).contains(&"--restart-uses".to_string()));
+    }
+
+    #[test]
+    fn an_unknown_field_changes_nothing() {
+        let mut doc = review_doc();
+        doc["restart_uses"] = json!(["api"]);
+        let mut extra = doc.clone();
+        extra["future_question"] = json!({"ask": true, "flag": "--allow-everything"});
+        extra["serve_extra"] = json!("--danger");
+        assert_eq!(questions(&extra), questions(&doc));
+        let titles = |d: &Value| parts(d).iter().map(|p| (p.title.clone(), p.rows.len())).collect::<Vec<_>>();
+        assert_eq!(titles(&extra), titles(&doc));
+        assert_eq!(start_args(vec!["up".into()], &extra, &[true, true, true]), start_args(vec!["up".into()], &doc, &[true, true, true]));
+    }
+
+    /// The dev server's review states its command exactly as coop escaped it, in the fixed font, and
+    /// what the start does: watch or not, the network mode, who starts the services.
+    #[test]
+    fn a_dev_server_review_says_what_the_start_runs() {
+        let mut doc = json!({"version": 1, "project": "/p", "ask_volumes": false, "digest": "d9", "serve": serve_json(false)});
+        let serve = &parts(&doc)[0];
+        assert_eq!(serve.title, "Dev server");
+        assert_eq!((serve.rows[0].mark, serve.rows[0].text.as_str()), ('$', "npm run dev -- --host 0.0.0.0 \\x1b[31m"));
+        let said: Vec<&str> = serve.rows[1..].iter().map(|r| r.text.as_str()).collect();
+        assert_eq!(
+            said,
+            [
+                "Runs once: a change to its files does not restart it.",
+                "The project's network is filtered: its boxes reach only the hosts its rules allow.",
+                "Coop does not start the services: the box starts the ones its approved rules name.",
+            ]
+        );
+        doc["serve"] = json!({"command": "make dev", "watch": true, "egress": "open", "services": true});
+        let said: Vec<String> = parts(&doc)[0].rows.iter().map(|r| r.text.clone()).collect();
+        assert_eq!(
+            said,
+            [
+                "make dev",
+                "Runs again when its files change, and after it stops.",
+                "The project's network is open: its boxes reach any host.",
+                "Coop starts the project's services first.",
+            ]
+        );
+        doc["serve"]["egress"] = "offline".into();
+        doc["serve"]["services"] = false.into();
+        let said: Vec<String> = parts(&doc)[0].rows.iter().map(|r| r.text.clone()).collect();
+        assert_eq!(said[2..], ["The project is offline: its boxes reach no host.", "No services start, because the project is offline."]);
+    }
+
+    /// The dev server's review is read with --serve --watch, and its approved start keeps them.
+    #[test]
+    fn a_dev_server_is_reviewed_and_started_with_its_own_options() {
+        let dir = scratch("serve");
+        let mut doc = review_doc();
+        doc["serve"] = serve_json(true);
+        let (program, args) = fake_coop(dir.as_path(), &doc, 0, "ok");
+        let session = Session::start_with("p", dir.as_path().to_str().unwrap(), program, true, Some(true));
+        let review = wait(&session, |r| r.question.is_some());
+        assert_eq!(std::fs::read_to_string(dir.join("reviewed")).unwrap().trim(), "up --serve --watch --json");
+        assert_eq!(review.parts[0].title, "Dev server");
+        session.answer(true);
+        session.answer(false);
+        assert_eq!(session.take_start().unwrap(), strings(&["up", "--serve", "--watch", "--digest", "d1", "--yes"]));
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(!args.exists(), "the session ran the start itself");
+    }
+
+    /// coop refused the approved start in the console: its reason, once, and no new start; a failure
+    /// that is not coop's refusal, such as a dev server that exited, stays the console's.
+    #[test]
+    fn a_refused_start_says_why_and_starts_nothing_again() {
+        let session = Session::simulated("p", review_doc(), None);
+        session.answer(true);
+        session.answer(true);
+        assert!(session.take_start().is_some());
+        let crashed = strings(&["Dev server: npm run dev", "✗ npm exited", "  exit status 1"]);
+        assert!(!session.refused(&crashed));
+        let said = strings(&["[Compose output]", "✗ Services were not started", "", "  The services review changed since it was shown.", "", "  Review it again: coop up --json"]);
+        assert!(session.refused(&said));
+        let review = session.review();
+        assert_eq!(review.done, Some(false));
+        assert_eq!(review.after, ["Services were not started", "The services review changed since it was shown.", "Review it again: coop up --json"]);
+        assert!(review.question.is_none());
+        assert_eq!(session.take_start(), None, "a refusal never starts again by itself");
+        session.answer(true);
+        assert_eq!(session.take_start(), None);
     }
 }

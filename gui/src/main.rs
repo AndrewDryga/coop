@@ -1891,6 +1891,38 @@ fn main() {
                                     shell.answer_services(true, cx);
                                 }
                             }
+                            // "serve=<project>": Start dev server on a project with a serve.command,
+                            // its review open on the secret files; "serve-restart" after a yes to them,
+                            // on the restart of a uses: dependency; "serve-started" after both.
+                            (hook @ ("serve" | "serve-restart" | "serve-started"), project) => {
+                                shell.demo.update(|w| {
+                                    if let Some(p) = w.projects.iter_mut().find(|p| p.name == project) {
+                                        p.dev_server = true;
+                                    }
+                                });
+                                shell.set_scope(Some(project.to_string()), None, cx);
+                                shell.page = ui::Page::Boxes;
+                                let dir = shell.project_path(project).unwrap_or_default();
+                                shell.services(project, &dir, ui::ServiceAction::Serve, cx);
+                                let answers = match hook {
+                                    "serve-restart" => 1,
+                                    "serve-started" => 2,
+                                    _ => 0,
+                                };
+                                for _ in 0..answers {
+                                    shell.answer_services(true, cx);
+                                }
+                            }
+                            // "services-refused=<project>": coop refused the approved start because the
+                            // review changed: its reason in the panel, and Review again.
+                            ("services-refused", project) => {
+                                shell.set_scope(Some(project.to_string()), None, cx);
+                                shell.page = ui::Page::Boxes;
+                                let session = start::Session::simulated(project, demo::services_review_json(project), None);
+                                let said = ["✗ Services were not started", "", "  The services review changed since it was shown.", "", "  Review it again: coop up --json"];
+                                session.refused(&said.map(String::from));
+                                shell.start_review = Some(session);
+                            }
                             // "services-in=<project>:<folder>": Start services with the coop on the PATH,
                             // run in that folder, such as a stand-in that prints a dependency's start.
                             ("services-in", at) => {

@@ -64,6 +64,11 @@ for its first snapshot. Report a failed read only after the reader fails.
   in its panel beside Boxes and hands the console `coop up --digest <digest> --yes`, which shows the
   output and asks nothing. Swept `gui/src`: one remains, Start dev server's `coop up --serve`,
   which takes no `--digest` (its services and `uses:` restarts can still ask at the terminal).
+- 2026-12-18 — Start dev server now asks in the same panel: `coop up --serve --json`, its command,
+  watch, network mode and services shown, then `coop up --serve --digest <digest> --yes`. Both starts
+  ask about `restart_uses` by name and add `--restart-uses` only on that yes; a refusal reopens the
+  panel with coop's reason and Review again. Swept `gui/src`: no `coop up` runs interactively except
+  for a `needs_terminal` review.
 - 2026-12-16 — The owner flagged two identical reviews for Open. Checked
   project and fork mode edits, service rules and SSH follow-ups. Rule
   additions already have an explicit combined action. SSH still needs its
