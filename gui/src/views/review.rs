@@ -299,13 +299,38 @@ fn file_heading_frame(base: Stateful<Div>, folded: bool) -> Stateful<Div> {
 
 pub(super) fn review_button(open: bool, count: usize) -> Stateful<Div> {
     // Neutral even with comments waiting: the page header holds the one filled button. The count
-    // sits between the word and the chevron, so the chevron is added here.
+    // sits between the word and the chevron, so the chevron is added here. The button is as wide
+    // with a two-digit count as without one, so the first comment moves nothing beside it.
     ButtonSize::REGULAR
         .button("review-open", "Review", false)
+        .min_w(px(REVIEW_W))
         .gap(px(theme::SPACE_6))
         .when(open, |d| d.bg(theme::wash_control_hover()))
         .when(count > 0, |d| d.child(count_badge(count, false)))
         .child(icon("chevron-down", theme::ICON_SM, theme::muted()))
+}
+
+/// The width of "N / N viewed" at its widest, in 12-point tabular figures.
+fn viewed_w(files: usize) -> f32 {
+    let digits = files.to_string().len() as f32;
+    // Each figure is about 7 points; " /  viewed" about 52.
+    52. + 14. * digits
+}
+
+/// The Review button's width with a two-digit count.
+const REVIEW_W: f32 = 116.;
+/// The Auto review button's width, kept while it says it is reviewing.
+const AUTO_REVIEW_W: f32 = 118.;
+
+/// The diff toolbar's button that folds every file, or unfolds them all.
+pub(super) fn fold_all_button(folded: bool, enabled: bool, why: &'static str) -> Stateful<Div> {
+    icon_button_if(
+        "diff-fold-all",
+        if folded { "chevrons-down" } else { "chevrons-up" },
+        if folded { "Expand all files" } else { "Collapse all files" },
+        enabled,
+        why,
+    )
 }
 
 pub(super) fn wrap_button(shell: &Shell, cx: &mut Context<Shell>) -> Stateful<Div> {
@@ -577,9 +602,11 @@ pub(super) fn diff_row(
     let local = checkout.is_some();
     let staged = checkout.as_ref().is_some_and(|line| line.staged);
     let can_comment = cx.is_some() || checkout.as_ref().is_some_and(|line| line.can_comment);
+    // Each line number's column: the old one, then the new one, then the sign's.
+    const NUMBER_W: f32 = 46.;
     let line_no = |n: Option<u32>| {
         div()
-            .w(px(46.))
+            .w(px(NUMBER_W))
             .flex_none()
             .pr(px(8.))
             .text_align(gpui::TextAlign::Right)
@@ -670,11 +697,12 @@ pub(super) fn diff_row(
                                 div().absolute().left_0().top_0().bottom_0().right_0().border_1().border_color(alpha(theme::cyan(), 0.7)),
                             )
                         })
-                        // Shown while the pointer is on the line: a click comments on it.
+                        // Shown while the pointer is on the line: a click comments on it. It
+                        // takes the sign's column, so it never covers a line number.
                         .child(
                             div()
                                 .absolute()
-                                .left(px(4.))
+                                .left(px(2. * NUMBER_W))
                                 .top(px(3.))
                                 .size(px(16.))
                                 .flex()
@@ -1437,6 +1465,22 @@ pub(crate) fn discard_question(comments: usize, note: bool) -> String {
     }
 }
 
+/// What a review about to be sent holds, for the line over the Review menu's buttons: each kind
+/// of comment as (count, one, many), then the typed note.
+pub(crate) fn review_summary(kinds: &[(usize, &str, &str)], note: bool) -> String {
+    let mut parts: Vec<String> =
+        kinds.iter().filter(|(n, ..)| *n > 0).map(|(n, one, many)| if *n == 1 { format!("1 {one}") } else { format!("{n} {many}") }).collect();
+    match (parts.is_empty(), note) {
+        (true, true) => "Your note".into(),
+        (true, false) => "Nothing to send yet".into(),
+        (false, true) => {
+            parts.push("1 note".into());
+            parts.join(" · ")
+        }
+        (false, false) => parts.join(" · "),
+    }
+}
+
 /// The toast after a confirmed discard.
 pub(crate) fn discarded(comments: usize, note: bool) -> String {
     let what = if comments == 1 { "comment" } else { "comments" };
@@ -1486,9 +1530,11 @@ pub(super) fn review_menu(
         } else {
             idle_button("review-discard", "Discard", "No comments to discard")
         })
-        .child(div().flex_1().min_w_0().text_size(px(12.)).font_features(theme::tnum()).text_color(theme::muted()).clipped(count))
+        .child(div().flex_1())
         .child(actions.flex().flex_none().items_center().gap(px(8.)))
     };
+    // What will be sent, in full on its own line over the buttons.
+    let summary = div().text_size(px(theme::TEXT_SM)).font_features(theme::tnum()).text_color(theme::muted()).child(count);
     super::tasks::menu_card("menu-review", 560., cx)
         .top(relative(1.))
         .right_0()
@@ -1497,6 +1543,7 @@ pub(super) fn review_menu(
         .p(px(12.))
         .gap(px(10.))
         .child(input.clone())
+        .child(summary)
         .child(row)
 }
 
@@ -1530,15 +1577,7 @@ fn review_bar(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
     };
     // On a fork, changes go to its loop as the task's next round; questions alone go to its agent.
     let reworks = fork && (changes > 0 || !note.trim().is_empty());
-    let holds = {
-        let part = |n: usize, one: &str, many: &str| (n > 0).then(|| if n == 1 { format!("1 {one}") } else { format!("{n} {many}") });
-        let parts: Vec<String> =
-            [part(changes, "code comment", "code comments"), part(asks, "question", "questions"), part(replies, "reply", "replies")]
-                .into_iter()
-                .flatten()
-                .collect();
-        if parts.is_empty() { "0 code comments".to_string() } else { parts.join(" · ") }
-    };
+    let holds = review_summary(&[(changes, "code comment", "code comments"), (asks, "question", "questions"), (replies, "reply", "replies")], !note.trim().is_empty());
     // An agent takes one message at a time: not while its loop runs or it is on the last comments.
     let fork_busy = match &shell.landing {
         Some(Landing::Fork { project, name }) => {
@@ -1576,13 +1615,14 @@ fn review_bar(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
             .child("Sent to the fork's agent")
             .into_any_element(),
     });
+    // 44 high with its 28-point controls, as the bar over Uncommitted changes; a narrow pane wraps it.
     div()
         .relative()
         .flex_none()
-        .min_h(px(40.))
-        .py(px(5.))
+        .min_h(px(44.))
+        .py(px(theme::SPACE_8))
         .flex_wrap()
-        .px(px(8.))
+        .px(px(theme::SPACE_12))
         .flex()
         .items_center()
         .gap(px(8.))
@@ -1593,22 +1633,11 @@ fn review_bar(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
         .children({
             let open: Vec<usize> = shell.open_comments().iter().filter(|c| c.open()).filter_map(|c| c.row).collect();
             (!open.is_empty()).then(|| {
-                action("threads-open")
-                    .h(px(24.))
-                    .px(px(8.))
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap(px(6.))
-                    .rounded(px(6.))
-                    .bg(theme::tint_bg(theme::attention()))
-                    .hover(|s| s.bg(theme::tint_chip(theme::attention())))
-                    .text_size(px(12.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(theme::attention())
+                ButtonSize::REGULAR
+                    .icon(icon("comment", theme::ICON_SM, theme::attention()))
+                    .attention("threads-open", format!("{} open", open.len()))
+                    .font_features(theme::tnum())
                     .tooltip(tip("Comments that still wait for the agent or for you. Goes to the next one."))
-                    .child(icon("comment", 12., theme::attention()))
-                    .child(format!("{} open", open.len()))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         // The one after the row last gone to, and the first again after the last.
                         let at = this.thread_at.get();
@@ -1625,7 +1654,7 @@ fn review_bar(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
         .when_some(shell.round.as_ref().map(|r| r.1), |d, newer| {
             let on = shell.round_on;
             d.child(
-                segmented_small([
+                segmented([
                     segment("round-new", format!("Since your review · {newer} {}", if newer == 1 { "commit" } else { "commits" }), on)
                         .tooltip(tip("Only what the fork changed after you sent your last review."))
                         .on_click(cx.listener(|this, _, _, cx| this.show_round(true, cx))),
@@ -1644,10 +1673,17 @@ fn review_bar(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                 .px(px(theme::SPACE_6))
                 .min_w_0()
                 .when(!open, |d| d.tooltip(tip("Shows the list of changed files")))
-                .when(shell.round.is_none() && pending == 0 && went.is_none(), |d| {
-                    d.child(div().w(px(48.)).min_w_0().child(meter(viewed as f32 / files.len() as f32, theme::success())))
-                })
-                .child(div().font_features(theme::tnum()).text_size(px(12.)).text_color(theme::muted()).clipped(format!("{viewed} / {} viewed", files.len())))
+                // The meter always shows, and the count keeps the width of its widest value, so
+                // nothing beside them moves when a file is viewed or a comment is added.
+                .child(div().w(px(48.)).min_w_0().child(meter(viewed as f32 / files.len() as f32, theme::success())))
+                .child(
+                    div()
+                        .min_w(px(viewed_w(files.len())))
+                        .font_features(theme::tnum())
+                        .text_size(px(12.))
+                        .text_color(theme::muted())
+                        .clipped(format!("{viewed} / {} viewed", files.len())),
+                )
                 .child(icon("chevron-down", 13., theme::muted()))
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.toggle_run_menu("files", "", cx);
@@ -1661,29 +1697,24 @@ fn review_bar(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
             d.child(progress)
             .when(open, |d| d.child(gpui::deferred(file_menu(shell, &files, cx)).with_priority(2)))
             .when_some(next, |d, (label, _)| {
-                d.child(
-                    action("next-file")
-                        .size(px(26.))
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(6.))
-                        .hover(|s| s.bg(theme::white(0.07)))
-                        .tooltip(tip(format!("{label}  ⇧⌘U")))
-                        .child(icon("right", 13., theme::muted()))
-                        .on_click(cx.listener(|this, _, _, cx| advance(this, cx))),
-                )
+                d.child(icon_button("next-file", "right", format!("{label}  ⇧⌘U")).on_click(cx.listener(|this, _, _, cx| advance(this, cx))))
             })
         })
         .children(went)
         .child(div().flex_1())
         .child(wrap_button(shell, cx))
+        .when(!files.is_empty(), |d| {
+            let folded = files.iter().all(|f| shell.is_folded(f));
+            let fold = fold_all_button(folded, true, "").on_click(cx.listener(|this, _, _, cx| this.fold_all_files(cx)));
+            d.child(crate::controls::placed(fold, "diff fold all"))
+        })
         // On a fork: the super agent reviews it first and leaves its findings on the lines. The
         // button opens a card: who reviews, what to look for if anything, and the start.
         .children(match &shell.landing {
             Some(landing @ (Landing::Fork { project, .. } | Landing::Commit { project, .. })) => Some(if shell.first_reads.contains_key(landing) {
-                idle_button("fork-first-read", "Reviewing…", "The Super Agent is reviewing this. Its findings will appear as comments on the lines.").into_any_element()
+                idle_button("fork-first-read", "Reviewing…", "The Super Agent is reviewing this. Its findings will appear as comments on the lines.")
+                    .min_w(px(AUTO_REVIEW_W))
+                    .into_any_element()
             } else {
                 let open = shell.auto_review_open;
                 let dir = w.project(project).map(|p| p.path.clone()).unwrap_or_default();
@@ -1694,6 +1725,7 @@ fn review_bar(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                         ButtonSize::REGULAR
                             .chevron()
                             .button("fork-first-read", "Auto review", false)
+                            .min_w(px(AUTO_REVIEW_W))
                             .when(open, |d| d.bg(theme::wash_control_hover()))
                             .when(!open, |d| d.tooltip(tip("Has the Super Agent review this before you do. Its findings appear as comments on the lines they are about. You choose which to keep as your comments and which to dismiss. It changes nothing.")))
                             .on_click(cx.listener(|this, _, window, cx| {
@@ -5910,6 +5942,15 @@ mod layout_tests {
         assert_eq!(discarded(3, false), "Deleted 3 unsent comments");
         assert_eq!(discarded(1, true), "Deleted 1 unsent comment and the note");
         assert_eq!(discarded(0, true), "Deleted the unsent note");
+    }
+
+    #[test]
+    fn the_review_summary_counts_a_typed_note_and_never_says_zero() {
+        let kinds = |c, q| [(c, "code comment", "code comments"), (q, "question", "questions")];
+        assert_eq!(review_summary(&kinds(1, 0), true), "1 code comment · 1 note");
+        assert_eq!(review_summary(&kinds(2, 1), false), "2 code comments · 1 question");
+        assert_eq!(review_summary(&kinds(0, 0), true), "Your note");
+        assert_eq!(review_summary(&kinds(0, 0), false), "Nothing to send yet");
     }
 
     #[test]

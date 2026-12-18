@@ -474,10 +474,7 @@ fn review_menu(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> gpui::Stat
     let c = &r.comments;
     let note = !c.summary.read(cx).content.trim().is_empty();
     let can_send = !c.saved.is_empty() || note;
-    let count = match c.saved.len() {
-        1 => "1 code comment".to_owned(),
-        n => format!("{n} code comments"),
-    };
+    let count = review::review_summary(&[(c.saved.len(), "code comment", "code comments")], note);
     let send = if can_send {
         button("review-send", "Send to Super Agent", true).on_click(cx.listener(|this, _, _, cx| send(this, cx)))
     } else {
@@ -491,10 +488,11 @@ pub(super) fn toolbar(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div
     let c = &r.comments;
     let files = !r.feed.files().is_empty() && r.read_error.is_none();
     let open = shell.run_menu == Some(MENU);
+    // 44 high with 28-point controls, as the bar over a fork's diff.
     let mut bar = div()
         .flex_none()
         .h(px(44.))
-        .px(px(10.))
+        .px(px(theme::SPACE_12))
         .flex()
         .items_center()
         .gap(px(4.))
@@ -509,7 +507,7 @@ pub(super) fn toolbar(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div
             let enabled = !c.composing() && r.feed.adjacent_file(back).is_some();
             let why = if c.composing() { FINISH_COMMENT } else { last };
             bar = bar.child(
-                IconSize::SMALL.button_if(("checkout-navigate", back as usize), icon, label, enabled, why)
+                icon_button_if(("checkout-navigate", back as usize), icon, label, enabled, why)
                     .when(enabled, |d| d.on_click(cx.listener(move |this, _, _, cx| this.next_checkout_file(back, cx)))),
             );
         }
@@ -536,7 +534,7 @@ pub(super) fn toolbar(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div
         for (back, icon, label) in [(true, "chevron-up", "Previous comment"), (false, "chevron-down", "Next comment")] {
             let ix = adjacent(&order, at, back).filter(|_| !c.composing());
             bar = bar.child(
-                IconSize::SMALL.button_if(("comment-jump", back as usize), icon, label, ix.is_some(), FINISH_COMMENT)
+                icon_button_if(("comment-jump", back as usize), icon, label, ix.is_some(), FINISH_COMMENT)
                     .when_some(ix, |d, ix| d.on_click(cx.listener(move |this, _, window, cx| jump(this, ix, window, cx)))),
             );
         }
@@ -545,13 +543,7 @@ pub(super) fn toolbar(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div
     if files {
         let folded = r.feed.all_folded();
         bar = bar.child(review::wrap_button(shell, cx)).child(
-            icon_button_if(
-                "checkout-fold",
-                if folded { "chevrons-down" } else { "chevrons-up" },
-                if folded { "Expand all files" } else { "Collapse all files" },
-                !c.composing(),
-                FINISH_COMMENT,
-            )
+            review::fold_all_button(folded, !c.composing(), FINISH_COMMENT)
             .when(!c.composing(), |d| {
                 d.on_click(cx.listener(|this, _, _, cx| {
                     if let Some(r) = &mut this.checkout {

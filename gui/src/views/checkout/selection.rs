@@ -341,8 +341,9 @@ pub(super) fn hunk(
             )
         })
         .child(div().w(px(1.)).h(px(12.)).mx(px(3.)).bg(theme::white(0.12)))
-        .child(jump(false, cx))
-        .child(jump(true, cx));
+        // Up (previous) before down (next), as every other pair of arrows.
+        .child(jump(true, cx))
+        .child(jump(false, cx));
     Some(controls.into_any_element())
 }
 

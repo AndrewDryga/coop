@@ -1825,6 +1825,23 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         "widening and stepping to the next file leaves viewed marks alone",
         advanced && window.update(cx, |s, _, _| !s.wide_diff).unwrap_or(false),
     );
+    // Collapse all files in the fork's diff bar folds every file; a second press opens them all.
+    let fold_all = |cx: &mut gpui::AsyncApp| {
+        let _ = crate::controls::take_place("diff fold all");
+        send(cx, vec![]);
+        match crate::controls::take_place("diff fold all").map(|b| b.center()) {
+            Some(at) => click(cx, f32::from(at.x), f32::from(at.y)),
+            None => println!("      diff fold all was not drawn"),
+        }
+        send(cx, vec![]);
+        window.update(cx, |s, _, _| s.open_files().iter().map(|f| s.is_folded(f)).collect::<Vec<_>>()).unwrap_or_default()
+    };
+    let shut = fold_all(cx);
+    let opened = fold_all(cx);
+    check(
+        "Collapse all files over a fork's diff folds every file, and a second press opens them",
+        !shut.is_empty() && shut.iter().all(|f| *f) && opened.iter().all(|f| !*f),
+    );
     // With wrap off, a sideways wheel over the first file's code moves only that file's code, and
     // an up-down one still moves the list.
     scroll_diff(cx, 420., 4000.);

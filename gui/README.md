@@ -566,6 +566,8 @@ The Review page follows work from a fork to the remote:
      character can be read; the window remembers the choice. With wrap off, a sideways scroll
      over a file moves its code while the line numbers and the file's header stay, and a
      scrollbar at the file's bottom edge shows when one of its lines is wider than the pane.
+     The button beside it folds every file, and opens them all again, as on Uncommitted changes.
+     The **Review** menu says on its own line what the review will send, the typed note included.
      When the fork has edits, switch between **Committed** and **Uncommitted**.
      **Review fork edits** opens the fork’s uncommitted files. Stage files or
      hunks and commit directly to the fork. The review refreshes after the commit.

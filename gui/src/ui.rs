@@ -9023,6 +9023,20 @@ impl Shell {
         cx.notify();
     }
 
+    /// Folds every file of the open diff, or unfolds them all when every one is folded. A file
+    /// with a comment being written stays open, as when it is folded by itself.
+    pub fn fold_all_files(&mut self, cx: &mut Context<Self>) {
+        let files = self.open_files();
+        let fold = !files.iter().all(|f| self.is_folded(f));
+        for file in files.iter() {
+            if fold && !self.is_folded(file) && !self.can_fold(file, cx) {
+                continue;
+            }
+            self.folded.insert(file.path.clone(), fold);
+        }
+        cx.notify();
+    }
+
     fn can_fold(&mut self, file: &FileSpan, cx: &mut Context<Self>) -> bool {
         let row = self.composing.or_else(|| self.open_comments().get(self.replying?)?.row);
         if row.is_some_and(|row| row > file.row && row < file.end) {
