@@ -1714,6 +1714,25 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     );
     list.set_offset(point(px(0.), px(0.)));
     let _ = window.update(cx, |shell, _, _| shell.shared().update(|w| w.projects.truncate(listed.unwrap_or(usize::MAX))));
+    // While the sample project is visited, its way back is a small button at the rail's left edge,
+    // as wide as its label: not a bar across the rail.
+    let _ = window.update(cx, |s, _, cx| {
+        s.visiting_demo = true;
+        cx.notify();
+    });
+    let leave = drawn_box(any, cx, "leave demo").await;
+    let _ = window.update(cx, |s, _, cx| {
+        s.visiting_demo = false;
+        cx.notify();
+    });
+    let rail = list.bounds();
+    if !leave.is_some_and(|b| b.size.width < rail.size.width * 0.75 && b.left() - rail.left() < px(16.) && b.size.height < px(25.)) {
+        println!("      leave {leave:?}, project list {rail:?}");
+    }
+    check(
+        "Leave the demo is a small button at the rail's left, narrower than the rail",
+        leave.is_some_and(|b| b.size.width < rail.size.width * 0.75 && b.left() - rail.left() < px(16.) && b.size.height < px(25.)),
+    );
     press_drawn(cx, "rail Tasks").await;
     check("a click on Tasks in the rail opens the Tasks page", state(cx).0 == Page::Tasks);
     snap(cx, "task-card");

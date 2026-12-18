@@ -14155,28 +14155,17 @@ impl Shell {
             // the sample's projects and in the color that marks everything simulated.
             .when(self.visiting_demo, |d| {
                 d.child(
-                    action("leave-demo")
-                        .flex_none()
-                        .mx(px(theme::SPACE_8))
-                        .mt(px(theme::SPACE_8))
-                        .mb(px(theme::SPACE_12))
-                        .h(px(36.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .gap(px(theme::SPACE_6))
-                        .rounded(px(theme::RADIUS_8))
-                        .bg(theme::fill_control())
-                        .border_1()
-                        .border_color(theme::border_control())
-                        .text_size(px(theme::TEXT_MD))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme::text())
-                        .hover(|s| s.bg(theme::wash_control_hover()))
-                        .tooltip(tip("Closes the sample project and shows this Mac's own projects again."))
-                        .on_click(cx.listener(|this, _, window, cx| this.leave_demo(window, cx)))
-                        .child(icon("left", theme::ICON_SM, theme::text()))
-                        .child("Leave the demo"),
+                    // As wide as its label, at the rail's left edge: the column would stretch it.
+                    crate::controls::probe(
+                        ButtonSize::SMALL.icon(icon("left", theme::ICON_SM, theme::text())).button("leave-demo", "Leave the demo", false),
+                        || "leave demo",
+                    )
+                    .self_start()
+                    .ml(px(theme::SPACE_8))
+                    .mt(px(theme::SPACE_8))
+                    .mb(px(theme::SPACE_12))
+                    .tooltip(tip("Closes the sample project and shows this Mac's own projects again."))
+                    .on_click(cx.listener(|this, _, window, cx| this.leave_demo(window, cx))),
                 )
             })
     }
