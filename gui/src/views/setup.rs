@@ -73,6 +73,11 @@ fn welcome(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                         .on_click(cx.listener(|this, _, _, cx| this.new_project_open(cx))),
                 )
                 .child(
+                    HERO.button("welcome-clone", "Clone from a URL", false)
+                        .tooltip(tip("Copies a repository from an https or ssh address into a new folder, and sets it up."))
+                        .on_click(cx.listener(|this, _, _, cx| this.clone_open(cx))),
+                )
+                .child(
                     HERO.button("welcome-demo", "Try a demo project", false)
                         .tooltip(tip("Opens a sample project with simulated agents. Nothing is installed, and no account is used."))
                         .on_click(cx.listener(|this, _, window, cx| this.enter_demo(window, cx))),
@@ -1674,6 +1679,9 @@ fn page(shell: &Shell, s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
 
 /// The New project form: a name, the folder it goes in, chosen in the system's folder picker,
 /// and what the person wants to build. The full path shows before anything is made.
+/// Why leaving the form waits while a copy runs: leaving would end it on one press.
+const STOP_FIRST: &str = "A copy is running. Stop it first.";
+
 fn new_project(shell: &Shell, form: &crate::onboard::NewProject, cx: &mut Context<Shell>) -> Div {
     use crate::onboard::Found;
     let target = form.target(cx);
@@ -1706,7 +1714,11 @@ fn new_project(shell: &Shell, form: &crate::onboard::NewProject, cx: &mut Contex
     // The whole path, before anything is made, and what is there now.
     let creates = match &target {
         Ok((path, found)) if found.refusal().is_none() => {
-            let says = if *found == Found::Empty { "Uses the empty folder" } else { "Creates" };
+            let says = match found {
+                _ if form.url.is_some() => "Copies into",
+                Found::Empty => "Uses the empty folder",
+                _ => "Creates",
+            };
             Some(
                 div()
                     .flex()
@@ -1736,17 +1748,69 @@ fn new_project(shell: &Shell, form: &crate::onboard::NewProject, cx: &mut Contex
     });
     let other = (found == Some(Found::Other)).then(|| notice(Tone::Warn, "Something else has this name", "It is not a folder. Choose another name."));
     let failed = form.error.clone().map(|why| notice(Tone::Fail, "Coop could not create the folder", why));
-    let why = match (&target, found.and_then(Found::refusal)) {
-        (Err(why), _) => Some(*why),
-        (Ok(_), Some(why)) => Some(why),
-        _ => None,
+    let clone = form.url.is_some();
+    // A copy that runs: git's newest progress line, how long it has run, and Stop.
+    let running = form.cloning.as_ref().map(|c| {
+        let line = c.progress.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let armed = shell.delete_waits(Shell::CLONE_STOP);
+        div()
+            .flex()
+            .items_center()
+            .gap(px(theme::SPACE_12))
+            .child(crate::charts::pulse(theme::cyan(), 0.0).size(px(12.)))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(div().text_size(px(theme::TEXT_BASE)).text_color(theme::text()).child(format!("Copying the repository{}", ran(Some(c.started)))))
+                    .child(div().min_w_0().font_family(MONO).text_size(px(theme::TEXT_SM)).text_color(theme::muted()).clipped(if line.is_empty() { "Connecting…".to_string() } else { line })),
+            )
+            .child(
+                button("clone-stop", if armed { "Press again to stop" } else { "Stop" }, false)
+                    .tooltip(tip(if armed { "Ends the copy now and removes the folder it started." } else { "Ends the copy. The first press asks, a second one stops it." }))
+                    .on_click(cx.listener(|this, _, _, cx| this.clone_stop(cx))),
+            )
+    });
+    let address = form.url.as_ref().map(|u| u.read(cx).text().trim().to_string()).unwrap_or_default();
+    let stopped = form.failure.clone().map(|f| {
+        let web = f.access && address.to_ascii_lowercase().starts_with("https://");
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(theme::SPACE_8))
+            .child(notice(Tone::Fail, f.title, f.why))
+            .child(
+                div()
+                    .flex()
+                    .gap(px(theme::SPACE_8))
+                    .child(button("clone-retry", "Try again", false).on_click(cx.listener(|this, _, _, cx| this.new_project_clone(cx))))
+                    .when(web, |d| {
+                        let open = address.clone();
+                        d.child(
+                            button("clone-open-address", "Open the address", false)
+                                .tooltip(tip("Opens the repository's page in the browser, where you can check the address and your access."))
+                                .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&open))),
+                        )
+                    }),
+            )
+    });
+    // The address is checked as it is typed, so a refused one says why before Clone is pressed.
+    let refused = crate::git::clone_url(&address).err().filter(|_| !address.is_empty()).map(|why| notice(Tone::Warn, "Coop does not copy from this address", why));
+    let busy = form.cloning.is_some();
+    let why = form.refusal(cx);
+    let (verb, doing) = if clone {
+        ("Clone", "Copies the repository into the new folder with Git, then opens its setup. No hook or submodule of the repository runs.")
+    } else {
+        ("Create", "Makes the folder, then opens its setup. Coop makes it a Git repository with the setup files.")
     };
     let create = match why {
-        Some(why) => HERO.idle("new-project-create", "Create", why).into_any_element(),
+        Some(why) => HERO.idle("new-project-create", verb, why).into_any_element(),
         None => HERO
-            .button("new-project-create", "Create", true)
-            .tooltip(tip("Makes the folder, then opens its setup. Coop makes it a Git repository with the setup files."))
-            .on_click(cx.listener(|this, _, _, cx| this.new_project_create(cx)))
+            .button("new-project-create", verb, true)
+            .tooltip(tip(doing))
+            .on_click(cx.listener(move |this, _, _, cx| if clone { this.new_project_clone(cx) } else { this.new_project_create(cx) }))
             .into_any_element(),
     };
     let body = div()
@@ -1760,7 +1824,10 @@ fn new_project(shell: &Shell, form: &crate::onboard::NewProject, cx: &mut Contex
                 .flex()
                 .items_center()
                 .gap(px(10.))
-                .child(icon_button("new-project-back", "left", "Back. Nothing is made.").on_click(cx.listener(|this, _, _, cx| this.new_project_close(cx))))
+                .child(
+                    crate::controls::icon_button_if("new-project-back", "left", "Back. Nothing is made.", !busy, STOP_FIRST)
+                        .on_click(cx.listener(move |this, _, _, cx| if !busy { this.new_project_close(cx) })),
+                )
                 .child(
                     div()
                         .font_family(DISPLAY)
@@ -1768,7 +1835,7 @@ fn new_project(shell: &Shell, form: &crate::onboard::NewProject, cx: &mut Contex
                         .line_height(px(28.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme::text())
-                        .child("New project"),
+                        .child(if clone { "Clone from a URL" } else { "New project" }),
                 ),
         )
         .child(
@@ -1778,14 +1845,17 @@ fn new_project(shell: &Shell, form: &crate::onboard::NewProject, cx: &mut Contex
                 .flex()
                 .flex_col()
                 .gap(px(theme::SPACE_16))
+                .children(form.url.as_ref().map(|url| row("Address", div().flex().flex_col().gap(px(theme::SPACE_8)).child(crate::controls::text_field(url)).children(refused).into_any_element())))
                 .child(row("Name", crate::controls::text_field(&form.name).into_any_element()))
                 .child(row("Where", place.into_any_element()))
-                .child(row("What do you want to build?", idea.into_any_element()))
-                .children(creates),
+                .when(!clone, |d| d.child(row("What do you want to build?", idea.into_any_element())))
+                .children(creates)
+                .children(running),
         )
         .children(exists)
         .children(other)
-        .children(failed);
+        .children(failed)
+        .children(stopped);
     div()
         .flex_1()
         .min_h_0()
@@ -1823,7 +1893,11 @@ fn new_project(shell: &Shell, form: &crate::onboard::NewProject, cx: &mut Contex
                         .items_center()
                         .justify_end()
                         .gap(px(10.))
-                        .child(HERO.button("new-project-cancel", "Cancel", false).on_click(cx.listener(|this, _, _, cx| this.new_project_close(cx))))
+                        .child(if busy {
+                            HERO.idle("new-project-cancel", "Cancel", STOP_FIRST).into_any_element()
+                        } else {
+                            HERO.button("new-project-cancel", "Cancel", false).on_click(cx.listener(|this, _, _, cx| this.new_project_close(cx))).into_any_element()
+                        })
                         .child(create),
                 ),
         )

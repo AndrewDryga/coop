@@ -13414,7 +13414,7 @@ impl Shell {
                     .child(
                         div().relative().child(
                             small_icon_button("project-add")
-                                .tooltip(tip("Adds a project: opens a folder, or starts a new one. You can also drop a folder here."))
+                                .tooltip(tip("Adds a project: opens a folder, starts a new one, or clones one from a URL. You can also drop a folder here."))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.run_menu = if this.run_menu == Some("project-add") { None } else { Some("project-add") };
                                     cx.notify();
@@ -13435,6 +13435,9 @@ impl Shell {
                                     ))
                                     .child(menu_row("project-add-new", Some(icon("plus", theme::ICON_SM, theme::muted()).into_any_element()), "New project…".into(), None, false).on_click(
                                         cx.listener(|this, _, _, cx| this.new_project_open(cx)),
+                                    ))
+                                    .child(menu_row("project-add-clone", Some(icon("down", theme::ICON_SM, theme::muted()).into_any_element()), "Clone from a URL…".into(), None, false).on_click(
+                                        cx.listener(|this, _, _, cx| this.clone_open(cx)),
                                     )),
                             ))
                         }),

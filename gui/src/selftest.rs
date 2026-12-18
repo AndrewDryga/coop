@@ -5089,6 +5089,30 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
             && kept
             && left,
     );
+    // Clone from a URL: a local address is refused with a reason, the folder takes the
+    // repository's name, the demo copies nothing, a running copy stops only on a second press,
+    // and leaving waits for Stop.
+    stage(cx, "clone-refused");
+    let refused = window.update(cx, |s, _, cx| s.new_project.as_ref().and_then(|f| f.refusal(cx))).ok().flatten();
+    stage(cx, "clone-ready");
+    let named = window.update(cx, |s, _, cx| s.new_project.as_ref().and_then(|f| f.target(cx).ok()).map(|(p, _)| p)).ok().flatten();
+    let _ = window.update(cx, |s, _, cx| s.new_project_clone(cx));
+    let idle = window.update(cx, |s, _, _| s.new_project.as_ref().is_some_and(|f| f.cloning.is_none())).unwrap_or(false);
+    stage(cx, "clone-running");
+    let _ = window.update(cx, |s, _, cx| s.clone_stop(cx));
+    let asked = window.update(cx, |s, _, _| s.new_project.as_ref().and_then(|f| f.cloning.as_ref()).map(|c| c.stop.load(std::sync::atomic::Ordering::Relaxed))).ok().flatten();
+    let _ = window.update(cx, |s, _, cx| s.clone_stop(cx));
+    let stopped = window.update(cx, |s, _, _| s.new_project.as_ref().and_then(|f| f.cloning.as_ref()).map(|c| c.stop.load(std::sync::atomic::Ordering::Relaxed))).ok().flatten();
+    let _ = window.update(cx, |s, _, cx| s.go(Page::Overview, cx));
+    check(
+        "Clone from a URL refuses a local address, names the folder after the repository, copies nothing in the demo, and stops on a second press",
+        refused == Some(crate::git::CLONE_ONLY)
+            && named.as_deref() == Some(std::path::Path::new("/Users/you/Projects/recipe-box"))
+            && idle
+            && !std::path::Path::new("/Users/you/Projects/recipe-box").exists()
+            && asked == Some(false)
+            && stopped == Some(true),
+    );
     // A stopped runtime is one line with a way to start it, beside whatever else was not read.
     let _ = window.update(cx, |s, _, cx| {
         {

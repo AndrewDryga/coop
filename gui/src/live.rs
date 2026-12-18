@@ -238,6 +238,154 @@ fn remote_git_within(dir: &str, args: &[&str], limit: Duration) -> Result<(), (S
     Err((why, all))
 }
 
+/// The folder a clone made, as it was when it was made: removed after a failed or stopped clone
+/// only while it is still that folder, never a link or another folder put there meanwhile.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Made {
+    dev: u64,
+    ino: u64,
+}
+
+impl Made {
+    /// Makes `path`, an empty folder that was not there.
+    pub fn folder(path: &Path) -> std::io::Result<Made> {
+        use std::os::unix::fs::MetadataExt;
+        std::fs::create_dir(path)?;
+        let m = std::fs::symlink_metadata(path)?;
+        Ok(Made { dev: m.dev(), ino: m.ino() })
+    }
+
+    /// Removes the folder with what the clone put in it, if it is still the one made.
+    pub fn remove(self, path: &Path) {
+        use std::os::unix::fs::MetadataExt;
+        if std::fs::symlink_metadata(path).is_ok_and(|m| m.is_dir() && m.dev() == self.dev && m.ino() == self.ino) {
+            let _ = std::fs::remove_dir_all(path);
+        }
+    }
+}
+
+/// Why a clone did not finish, in plain words: a title and what to do. `access` is set when the
+/// server turned the request down or this Mac could not sign in, which Retry or another address solves.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CloneFailure {
+    pub title: &'static str,
+    pub why: String,
+    pub access: bool,
+}
+
+/// What a failed clone printed, read as one of the causes a person can act on. Git's own last line
+/// follows a cause this does not know, after a plain sentence.
+pub fn clone_failure(all: &str) -> CloneFailure {
+    let has = |words: &[&str]| words.iter().any(|w| all.contains(w));
+    let fail = |title, why: &str, access| CloneFailure { title, why: why.to_string(), access };
+    if has(&["Could not resolve host", "Could not resolve hostname", "Network is unreachable", "Connection timed out", "Operation timed out", "Connection refused", "Failed to connect"]) {
+        return fail("The server could not be reached", "Check this Mac's network and the address, then try again.", false);
+    }
+    if has(&["Host key verification failed", "No RSA host key is known", "REMOTE HOST IDENTIFICATION HAS CHANGED"]) {
+        return fail(
+            "This Mac does not trust the server's key",
+            "This Mac has not connected to this server over ssh before, or its key changed. Use the https address instead.",
+            true,
+        );
+    }
+    if has(&["not found", "Authentication failed", "Permission denied", "could not read Username", "terminal prompts disabled", "access denied", "Access denied", "returned error: 40"]) {
+        return fail(
+            "The repository was not found, or this Mac has no access to it",
+            "Check the address. A private repository needs this Mac to be signed in to the server: Git uses the sign-in this Mac already has.",
+            true,
+        );
+    }
+    if has(&["already exists and is not an empty directory"]) {
+        return fail("The folder is there already", "Choose another name.", false);
+    }
+    if has(&["No space left on device"]) {
+        return fail("The disk is full", "Free some space, then try again.", false);
+    }
+    let said = git_failure(all);
+    CloneFailure { title: "The repository was not copied", why: format!("Git stopped before the copy was complete. It said: {said}"), access: false }
+}
+
+/// Clones `url` into `into`, an empty folder `made` by the app, and waits. `progress` holds git's
+/// latest progress line; `stop` set ends git and the ssh it started. A clone that fails or stops
+/// leaves nothing: the folder it made is removed. Nothing can answer a question here, so git and
+/// ssh may not ask one.
+pub fn clone_repo(url: &str, into: &Path, made: Made, progress: &Mutex<String>, stop: &AtomicBool) -> Result<(), CloneFailure> {
+    use std::io::Read;
+    use std::os::unix::process::CommandExt;
+    let failed = |failure: CloneFailure| {
+        made.remove(into);
+        Err(failure)
+    };
+    let mut command = match crate::git::clone(url, into) {
+        Ok(command) => command,
+        Err(err) => return failed(CloneFailure { title: "The repository was not copied", why: format!("{err}."), access: false }),
+    };
+    let own_ssh = ["GIT_SSH_COMMAND", "GIT_SSH"].iter().any(|k| std::env::var_os(k).is_some_and(|v| !v.is_empty()))
+        || crate::git::global("core.sshCommand").is_some();
+    command
+        .env("LC_ALL", "C")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_ASKPASS", "")
+        .env_remove("SSH_ASKPASS")
+        .env("SSH_ASKPASS_REQUIRE", "never")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    if !own_ssh {
+        command.env("GIT_SSH_COMMAND", "ssh -o ConnectTimeout=20 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 -o BatchMode=yes");
+    }
+    // SAFETY: only setsid runs between fork and exec, and it is async-signal-safe. A session of its
+    // own has no terminal to ask on, and Stop ends git and ssh together.
+    unsafe {
+        command.pre_exec(|| {
+            libc::setsid();
+            Ok(())
+        });
+    }
+    let mut child = match command.spawn() {
+        Ok(child) => child,
+        Err(err) => return failed(CloneFailure { title: "Git could not start", why: format!("{err}."), access: false }),
+    };
+    // git rewrites its progress line with a carriage return; each piece is the newest.
+    let all = Arc::new(Mutex::new(String::new()));
+    let reader = child.stderr.take().map(|mut pipe| {
+        let all = all.clone();
+        std::thread::spawn(move || {
+            let mut buf = [0u8; 4096];
+            while let Ok(n) = pipe.read(&mut buf) {
+                if n == 0 {
+                    break;
+                }
+                all.lock().unwrap_or_else(|e| e.into_inner()).push_str(&String::from_utf8_lossy(&buf[..n]));
+            }
+        })
+    });
+    let status = loop {
+        if let Some(line) = all.lock().unwrap_or_else(|e| e.into_inner()).rsplit(['\r', '\n']).map(str::trim).find(|l| !l.is_empty()) {
+            *progress.lock().unwrap_or_else(|e| e.into_inner()) = line.to_string();
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) if !stop.load(Ordering::Relaxed) => std::thread::sleep(Duration::from_millis(150)),
+            _ => {
+                // SAFETY: kill only sends a signal to the process group git leads.
+                unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) };
+                let _ = child.wait();
+                break None;
+            }
+        }
+    };
+    if let Some(reader) = reader {
+        let _ = reader.join();
+    }
+    let all = all.lock().unwrap_or_else(|e| e.into_inner()).replace('\r', "\n");
+    match status {
+        Some(status) if status.success() => Ok(()),
+        Some(_) => failed(clone_failure(&all)),
+        None => failed(CloneFailure { title: "You stopped the copy", why: "The folder it had started is removed.".into(), access: false }),
+    }
+}
+
 fn text(v: &Value, key: &str) -> String {
     v.get(key).and_then(Value::as_str).unwrap_or("").to_string()
 }
@@ -5942,6 +6090,69 @@ pub fn round_diff(dir: &str, since: &str, fork: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use super::{CloneFailure, Made, clone_failure, clone_repo};
+
+    /// A clone removes only the folder it made: not a link or another folder put in its place.
+    #[test]
+    fn a_failed_clone_removes_only_the_folder_it_made() {
+        let scratch = std::env::temp_dir().join(format!("coop-gui-clone-made-{}", std::process::id()));
+        std::fs::create_dir_all(&scratch).unwrap();
+        let path = scratch.join("app");
+        let made = Made::folder(&path).unwrap();
+        assert!(Made::folder(&path).is_err(), "a folder that is there is never made again");
+        std::fs::write(path.join("partial"), "x").unwrap();
+        made.remove(&path);
+        assert!(!path.exists(), "the folder it made goes, with what the copy put in it");
+        let made = Made::folder(&path).unwrap();
+        std::fs::remove_dir(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        std::fs::write(path.join("keep"), "x").unwrap();
+        made.remove(&path);
+        assert!(path.join("keep").exists(), "another folder in its place stays");
+        std::fs::remove_dir_all(&path).unwrap();
+        let made = Made::folder(&path).unwrap();
+        std::fs::remove_dir(&path).unwrap();
+        std::fs::create_dir(scratch.join("other")).unwrap();
+        std::os::unix::fs::symlink(scratch.join("other"), &path).unwrap();
+        made.remove(&path);
+        assert!(scratch.join("other").exists() && path.symlink_metadata().is_ok(), "a link in its place stays");
+        std::fs::remove_dir_all(&scratch).unwrap();
+    }
+
+    /// What git printed becomes a cause a person can act on; access failures offer the address.
+    #[test]
+    fn a_failed_clone_says_why_in_plain_words() {
+        let not_found = clone_failure("remote: Repository not found.\nfatal: repository 'https://h/a/' not found\n");
+        assert!(not_found.access && not_found.title.contains("not found"));
+        let denied = clone_failure("git@h: Permission denied (publickey).\nfatal: Could not read from remote repository.\n");
+        assert!(denied.access);
+        let prompt = clone_failure("fatal: could not read Username for 'https://h': terminal prompts disabled\n");
+        assert!(prompt.access && !prompt.why.contains("Username"), "no sign-in detail is echoed");
+        assert!(!clone_failure("fatal: unable to access 'https://h/a/': Could not resolve host: h\n").access);
+        let odd = clone_failure("fatal: something new\n");
+        assert!(odd.why.contains("something new"), "an unknown cause keeps git's own line");
+    }
+
+    /// A refused address, and a server that does not answer, leave no folder behind.
+    #[test]
+    fn a_clone_that_cannot_start_or_reach_the_server_leaves_nothing() {
+        let scratch = std::env::temp_dir().join(format!("coop-gui-clone-run-{}", std::process::id()));
+        std::fs::create_dir_all(&scratch).unwrap();
+        let (progress, stop) = (std::sync::Mutex::new(String::new()), std::sync::atomic::AtomicBool::new(false));
+        let path = scratch.join("refused");
+        let made = Made::folder(&path).unwrap();
+        let refused: CloneFailure = clone_repo("ext::sh -c touch% /tmp/x", &path, made, &progress, &stop).unwrap_err();
+        assert!(!refused.access && !path.exists());
+        // A port nothing listens on: the connection is refused here, nothing leaves this Mac.
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let path = scratch.join("unreachable");
+        let made = Made::folder(&path).unwrap();
+        let down = clone_repo(&format!("https://127.0.0.1:{port}/team/app.git"), &path, made, &progress, &stop).unwrap_err();
+        assert_eq!(down.title, "The server could not be reached", "{down:?}");
+        assert!(!path.exists());
+        std::fs::remove_dir_all(&scratch).unwrap();
+    }
+
     #[test]
     fn policy_keeps_all_ports_of_each_approved_and_proposed_rule() {
         let p = policy_from(&serde_json::json!({

@@ -784,6 +784,83 @@ const NETWORK: &str = "https:http:ssh:git";
 /// What a failed command says when git refused a transport outside `NETWORK`.
 pub const LOCAL_REMOTE: &str = "The app reaches a remote only over https, ssh or git; use a terminal for a local path";
 
+/// The transports a clone may use: an address a person pastes reaches a server, never a program
+/// or a folder on this Mac. Redirects and the address's own scheme are held to it by git.
+const CLONE: &str = "https:ssh";
+
+/// Why the app does not clone an address, for the notice under its field.
+pub const CLONE_ONLY: &str = "Coop copies a repository only from an https or ssh address, such as https://host/team/app.git or git@host:team/app.git.";
+
+/// The address a clone may use, or why not. Only `https://`, `ssh://` and the `user@host:path`
+/// form pass. Nothing that starts with `-` passes, so it is never read as an option, and no
+/// password or token passes, so none is written to the new repository's config.
+pub fn clone_url(url: &str) -> Result<String, &'static str> {
+    let url = url.trim();
+    if url.is_empty() {
+        return Err("Paste the repository's address.");
+    }
+    if url.starts_with('-') || url.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err("The address cannot start with - or hold a space or a line break.");
+    }
+    if url.contains("::") {
+        return Err(CLONE_ONLY);
+    }
+    let secret = "The address holds a password or a token. Paste it without them; Git asks this Mac's sign-in for them.";
+    let (user, host, path) = match url.split_once("://") {
+        Some((scheme, rest)) => {
+            let https = scheme.eq_ignore_ascii_case("https");
+            if !https && !scheme.eq_ignore_ascii_case("ssh") {
+                return Err(CLONE_ONLY);
+            }
+            let (authority, path) = rest.split_once('/').unwrap_or((rest, ""));
+            let (user, host) = match authority.rsplit_once('@') {
+                // A name before the host is a token on https, and a password after a colon on ssh.
+                Some(_) if https => return Err(secret),
+                Some((user, host)) => (Some(user), host),
+                None => (None, authority),
+            };
+            (user, host, path)
+        }
+        // git@host:team/app: a colon before any slash, and a user before the host.
+        None => {
+            let Some((place, path)) = url.split_once(':') else { return Err(CLONE_ONLY) };
+            let Some((user, host)) = place.split_once('@').filter(|_| !place.contains('/')) else { return Err(CLONE_ONLY) };
+            (Some(user), host, path)
+        }
+    };
+    if user.is_some_and(|u| u.contains(':')) {
+        return Err(secret);
+    }
+    if user.is_some_and(|u| u.is_empty() || u.starts_with('-')) || host.is_empty() || host.starts_with('-') || host.contains('@') {
+        return Err(CLONE_ONLY);
+    }
+    if path.trim_matches('/').is_empty() {
+        return Err("The address names a server but no repository on it.");
+    }
+    Ok(url.to_string())
+}
+
+/// The folder name a clone of `url` takes by default: its last part, without `.git`.
+pub fn clone_name(url: &str) -> String {
+    let last = url.trim().trim_end_matches('/').rsplit(['/', ':']).next().unwrap_or("");
+    last.strip_suffix(".git").unwrap_or(last).to_string()
+}
+
+/// `git clone` of `url` into `into`, an empty folder the app has just made. The pinned settings
+/// hold (no hook runs, no submodule is fetched), only https and ssh are reachable, and the address
+/// comes after `--`. The person's own settings apply, such as how they sign in.
+pub fn clone(url: &str, into: &Path) -> std::io::Result<Command> {
+    let url = clone_url(url).map_err(other)?;
+    if std::fs::read_dir(into)?.next().is_some() {
+        return Err(other(format!("{} is not empty", into.display())));
+    }
+    let parent = into.parent().ok_or_else(|| other("the folder has no parent"))?;
+    let mut cmd = pinned();
+    cmd.current_dir(parent).env("GIT_ALLOW_PROTOCOL", CLONE).env("GIT_CEILING_DIRECTORIES", parent);
+    cmd.args(["clone", "--no-recurse-submodules", "--progress", "--"]).arg(url).arg(into);
+    Ok(cmd)
+}
+
 struct OpView {
     dir: PathBuf,
     repo: Repo,

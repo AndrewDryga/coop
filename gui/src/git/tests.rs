@@ -1563,3 +1563,63 @@ fn checkout_hunks_do_not_fuse_lines_or_publish_uncommitted_draft_objects() {
     assert!(checkout::draft_patch(dir, &data, &whole).unwrap().contains("+next"));
     assert!(!s.plain(repo, &["cat-file", "-e", &oid]).status.success());
 }
+
+/// A pasted clone address passes only as https, ssh or `user@host:path`, never as an option, a
+/// program, a local folder or with a secret in it.
+#[test]
+fn a_clone_takes_only_an_https_or_ssh_address_and_never_an_option() {
+    for ok in ["https://git.example.com/team/app.git", "ssh://git@git.example.com/team/app.git", "git@git.example.com:team/app.git", " https://h/a "] {
+        assert!(clone_url(ok).is_ok(), "{ok} is refused");
+    }
+    for bad in [
+        "",
+        "-uhttps://h/a",
+        "--upload-pack=touch /tmp/x",
+        "ext::sh -c touch% /tmp/x",
+        "file:///Users/you/app",
+        "/Users/you/app",
+        "./app",
+        "http://h/a",
+        "git://h/a",
+        "ssh://-oProxyCommand=touch/a",
+        "ssh://git@-oProxyCommand=x/a",
+        "-x@h:a",
+        "git@-h:a",
+        "@h:a",
+        "https://token@h/a",
+        "https://user:secret@h/a",
+        "ssh://git:secret@h/a",
+        "https://h",
+        "git@h:",
+        "https://h/a b",
+        "https://h/a\nb",
+        "dir/git@h:a",
+    ] {
+        assert!(clone_url(bad).is_err(), "{bad:?} passes");
+    }
+    assert_eq!(clone_url("https://token@h/a").unwrap_err(), clone_url("ssh://git:pw@h/a").unwrap_err());
+    assert_eq!(clone_name("https://h/team/recipe-box.git"), "recipe-box");
+    assert_eq!(clone_name("git@h:recipe-box"), "recipe-box");
+    assert_eq!(clone_name("ssh://h/team/app/"), "app");
+}
+
+/// The clone command keeps the pinned settings, reaches only https and ssh, puts the address
+/// after `--`, and goes only into an empty folder.
+#[test]
+fn a_clone_goes_only_into_an_empty_folder_with_the_address_after_dashes() {
+    let scratch = std::env::temp_dir().join(format!("coop-gui-clone-cmd-{}", std::process::id()));
+    let into = scratch.join("app");
+    std::fs::create_dir_all(&into).unwrap();
+    let cmd = clone("git@h:team/app.git", &into).unwrap();
+    let args: Vec<_> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+    let dashes = args.iter().position(|a| a == "--").expect("the address follows --");
+    assert_eq!(args[dashes + 1..], ["git@h:team/app.git".to_string(), into.to_string_lossy().into_owned()]);
+    assert!(args.contains(&"--no-recurse-submodules".to_string()));
+    let env = |k: &str| cmd.get_envs().find(|(key, _)| *key == k).and_then(|(_, v)| v).map(|v| v.to_string_lossy().into_owned());
+    assert_eq!(env("GIT_ALLOW_PROTOCOL").as_deref(), Some("https:ssh"));
+    assert!(env("GIT_CONFIG_COUNT").is_some(), "the pinned settings hold");
+    assert!(clone("-oops", &into).is_err());
+    std::fs::write(into.join("readme"), "x").unwrap();
+    assert!(clone("git@h:team/app.git", &into).is_err(), "a folder with files is never cloned into");
+    std::fs::remove_dir_all(&scratch).unwrap();
+}

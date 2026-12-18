@@ -967,6 +967,32 @@ impl Shell {
                 cx.notify();
                 return;
             }
+            // Clone from a URL: empty, filled in, a refused address, running, and after the
+            // server said no. Nothing is copied or made.
+            "clone" | "clone-ready" | "clone-refused" | "clone-running" | "clone-failed" => {
+                self.setup = None;
+                self.clone_open(cx);
+                if stage != "clone"
+                    && let Some(form) = self.new_project.as_mut()
+                {
+                    form.parent = Some("/Users/you/Projects".into());
+                    form.staged = Some(Found::Free);
+                    let address = if stage == "clone-refused" { "file:///Users/you/secret" } else { "https://git.example.com/team/recipe-box.git" };
+                    if stage == "clone-running" {
+                        let progress = Arc::new(std::sync::Mutex::new("Receiving objects:  42% (1260/3000), 1.18 MiB | 2.40 MiB/s".to_string()));
+                        let started = std::time::Instant::now() - Duration::from_secs(14);
+                        form.cloning = Some(Cloning { stop: Arc::default(), progress, started });
+                    }
+                    if stage == "clone-failed" {
+                        form.failure = Some(live::clone_failure("remote: Repository not found.\nfatal: repository 'https://git.example.com/team/recipe-box.git/' not found"));
+                    }
+                    if let Some(url) = form.url.clone() {
+                        url.update(cx, |i, cx| i.set_text(address, cx));
+                    }
+                }
+                cx.notify();
+                return;
+            }
             "first" => check.runtime = Runtime::Missing,
             "stopped" => check.runtime = Runtime::Stopped,
             // Apple Container is selected, and too old for coop.
@@ -2222,7 +2248,20 @@ pub struct NewProject {
     pub error: Option<String>,
     /// What the screenshot stages show for the folder, in place of looking on this Mac.
     pub staged: Option<Found>,
+    /// The address to copy the project from: the form is Clone from a URL.
+    pub url: Option<gpui::Entity<crate::input::TextInput>>,
+    /// The copy running now.
+    pub cloning: Option<Cloning>,
+    /// Why the last copy did not finish.
+    pub failure: Option<live::CloneFailure>,
     _watch: Vec<gpui::Subscription>,
+}
+
+/// A clone that runs: Stop sets `stop`, and `progress` holds git's newest progress line.
+pub struct Cloning {
+    pub stop: Arc<std::sync::atomic::AtomicBool>,
+    pub progress: Arc<std::sync::Mutex<String>>,
+    pub started: std::time::Instant,
 }
 
 /// What is at the path a new project's folder would take.
@@ -2304,30 +2343,149 @@ pub fn not_made(path: &str, err: &std::io::Error) -> String {
 impl NewProject {
     /// The form's folder and what is there, or why Create cannot run.
     pub fn target(&self, cx: &gpui::App) -> Result<(std::path::PathBuf, Found), &'static str> {
-        let path = new_folder(self.parent.as_deref(), &self.name.read(cx).text())?;
+        let mut name = self.name.read(cx).text();
+        // A copy takes the repository's own name unless another is typed.
+        if let Some(url) = &self.url {
+            crate::git::clone_url(&url.read(cx).text())?;
+            if name.trim().is_empty() {
+                name = crate::git::clone_name(&url.read(cx).text());
+            }
+        }
+        let path = new_folder(self.parent.as_deref(), &name)?;
         let found = self.staged.unwrap_or_else(|| Found::at(&path));
         Ok((path, found))
+    }
+
+    /// Why Create or Copy cannot run now, or `None` when it can.
+    pub fn refusal(&self, cx: &gpui::App) -> Option<&'static str> {
+        match self.target(cx) {
+            Err(why) => Some(why),
+            Ok(_) if self.cloning.is_some() => Some("The copy is running."),
+            // A copy goes into a folder it makes, so it can remove that folder if it stops.
+            Ok((_, Found::Empty)) if self.url.is_some() => Some("An empty folder with this name is there. Choose another name, or open it."),
+            Ok((_, found)) => found.refusal(),
+        }
     }
 }
 
 impl Shell {
     /// Opens the New project form, from the welcome page or the sidebar's add menu.
     pub fn new_project_open(&mut self, cx: &mut Context<Self>) {
+        self.open_project_form(false, cx);
+    }
+
+    /// Opens Clone from a URL: the New project form with an address to copy from.
+    pub fn clone_open(&mut self, cx: &mut Context<Self>) {
+        self.open_project_form(true, cx);
+    }
+
+    fn open_project_form(&mut self, clone: bool, cx: &mut Context<Self>) {
         self.run_menu = None;
         if let Some(open) = &self.setup {
             return self.say(format!("Finish setting up {} first.", open.name), cx);
         }
-        let name = cx.new(|cx| crate::input::TextInput::new("Name, such as my-app", cx).bare());
+        if self.new_project.as_ref().is_some_and(|f| f.cloning.is_some()) {
+            return self.say("A copy is running. Stop it first.", cx);
+        }
+        let hint = if clone { "Optional. The repository's own name if left empty" } else { "Name, such as my-app" };
+        let name = cx.new(|cx| crate::input::TextInput::new(hint, cx).bare());
         let idea = cx.new(|cx| crate::input::TextInput::new("Optional. It becomes the project's first task.", cx).area().tall().bare());
-        let watch = vec![cx.observe(&name, |_, _, cx| cx.notify()), cx.observe(&idea, |_, _, cx| cx.notify())];
-        self.new_project = Some(NewProject { name, idea, parent: None, error: None, staged: None, _watch: watch });
+        let url = clone.then(|| cx.new(|cx| crate::input::TextInput::new("https://host/team/app.git or git@host:team/app.git", cx).bare()));
+        let mut watch = vec![cx.observe(&name, |_, _, cx| cx.notify()), cx.observe(&idea, |_, _, cx| cx.notify())];
+        watch.extend(url.iter().map(|url| cx.observe(url, |_, _, cx| cx.notify())));
+        self.new_project = Some(NewProject { name, idea, parent: None, error: None, staged: None, url, cloning: None, failure: None, _watch: watch });
         cx.notify();
     }
 
+    /// Leaves the form. A copy that runs is stopped, and the folder it started removed.
     pub fn new_project_close(&mut self, cx: &mut Context<Self>) {
-        if self.new_project.take().is_some() {
+        if let Some(form) = self.new_project.take() {
+            if let Some(c) = &form.cloning {
+                c.stop.store(true, Ordering::Relaxed);
+            }
             cx.notify();
         }
+    }
+
+    /// Copies the repository at the form's address into a folder it makes, then opens the folder
+    /// as a project. A failure or Stop removes that folder and says why.
+    pub fn new_project_clone(&mut self, cx: &mut Context<Self>) {
+        let Some(form) = self.new_project.as_ref() else { return };
+        let Some(url) = form.url.as_ref().map(|u| u.read(cx).text().trim().to_string()) else { return };
+        if form.refusal(cx).is_some() {
+            return;
+        }
+        let Ok((path, _)) = form.target(cx) else { return };
+        let shown = path.to_string_lossy().into_owned();
+        if self.mode == Mode::Demo {
+            return self.say(format!("Simulated: on this Mac Coop copies the repository into {shown} and opens its setup."), cx);
+        }
+        let made = match live::Made::folder(&path) {
+            Ok(made) => made,
+            Err(err) => {
+                if let Some(form) = self.new_project.as_mut() {
+                    form.error = Some(not_made(&shown, &err));
+                }
+                return cx.notify();
+            }
+        };
+        let cloning = Cloning { stop: Arc::default(), progress: Arc::default(), started: std::time::Instant::now() };
+        let (stop, progress) = (cloning.stop.clone(), cloning.progress.clone());
+        if let Some(form) = self.new_project.as_mut() {
+            (form.cloning, form.failure, form.error) = (Some(cloning), None, None);
+        }
+        cx.notify();
+        // The progress line and the time it has run redraw while it runs.
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_millis(500)).await;
+                let running = this.update(cx, |this, cx| {
+                    cx.notify();
+                    this.new_project.as_ref().is_some_and(|f| f.cloning.is_some())
+                });
+                if !matches!(running, Ok(true)) {
+                    break;
+                }
+            }
+        })
+        .detach();
+        cx.spawn(async move |this, cx| {
+            let into = path.clone();
+            let done = cx.background_executor().spawn(async move { live::clone_repo(&url, &into, made, &progress, &stop) }).await;
+            let _ = this.update(cx, |this, cx| {
+                match done {
+                    Ok(()) => {
+                        if this.new_project.as_ref().is_some_and(|f| f.cloning.is_some()) {
+                            this.new_project = None;
+                        }
+                        this.open_folders(vec![shown], cx);
+                    }
+                    // The form may be gone: the person went to another page while it ran.
+                    Err(failure) => match this.new_project.as_mut() {
+                        Some(form) => (form.cloning, form.failure) = (None, Some(failure)),
+                        None => this.say(format!("{}. {}", failure.title, failure.why), cx),
+                    },
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The name Stop on a running copy is armed under.
+    pub const CLONE_STOP: &'static str = "clone-stop";
+
+    /// Stops the copy on a second press: it interrupts work that runs.
+    pub fn clone_stop(&mut self, cx: &mut Context<Self>) {
+        if !self.delete_waits(Self::CLONE_STOP) {
+            self.delete_armed = Some((Self::CLONE_STOP.to_string(), std::time::Instant::now()));
+            return cx.notify();
+        }
+        self.delete_armed = None;
+        if let Some(c) = self.new_project.as_ref().and_then(|f| f.cloning.as_ref()) {
+            c.stop.store(true, Ordering::Relaxed);
+        }
+        cx.notify();
     }
 
     /// Asks the system's folder picker where the project goes. Only a folder chosen there is used.
@@ -2355,11 +2513,11 @@ impl Shell {
     /// Makes the project's folder, then opens its setup with the repository to create. An empty
     /// folder of that name is used; one that holds files is never written into.
     pub fn new_project_create(&mut self, cx: &mut Context<Self>) {
-        let Some(form) = self.new_project.as_ref() else { return };
-        let Ok((path, found)) = form.target(cx) else { return };
-        if found.refusal().is_some() {
+        let Some(form) = self.new_project.as_ref().filter(|f| f.url.is_none()) else { return };
+        if form.refusal(cx).is_some() {
             return;
         }
+        let Ok((path, found)) = form.target(cx) else { return };
         let shown = path.to_string_lossy().into_owned();
         if self.mode == Mode::Demo {
             return self.say(format!("Simulated: on this Mac Coop creates {shown}, makes it a Git repository and opens its setup."), cx);

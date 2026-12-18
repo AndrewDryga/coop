@@ -177,8 +177,8 @@ Without paths, the window follows the projects known to Coop and the folders you
 
 ## First launch and a new project
 
-A Mac where coop knows no project opens on a welcome page with three buttons: **Open a project**
-(cmd-o, or drop a folder on the window), **New project** and **Try a demo project**. The demo opens the simulated
+A Mac where coop knows no project opens on a welcome page with four buttons: **Open a project**
+(cmd-o, or drop a folder on the window), **New project**, **Clone from a URL** and **Try a demo project**. The demo opens the simulated
 data in the same window, and **Leave the demo** at the bottom of the sidebar returns.
 
 **New project**, also in the menu of the sidebar's **+** beside **Open a folder…**, asks for a
@@ -190,6 +190,19 @@ offers **Open it instead**; an empty one is used as it is. Create makes the fold
 setup with the Git repository chosen, so setup creates it with the files. Text in the last box
 opens New task with it, as the task's context, once setup finishes and lists the project, in place
 of the setup task, which is still filed. In the demo nothing is made: Create says what it would do.
+
+**Clone from a URL**, also in the sidebar's **+** menu, is the same form with an address first and
+no idea box. Only `https://`, `ssh://` and `user@host:path` addresses pass; a local path, `file://`,
+`ext::`, any other transport, an address that starts with `-` or holds a password or token is
+refused with the reason under the field. The name is optional and defaults to the repository's.
+Clone makes a new, empty folder inside the one chosen in the picker, never an existing one, and
+runs `git clone --no-recurse-submodules -- <address> <folder>` as an argument list with the app's
+pinned Git settings (no hook runs, no submodule is fetched) and only https and ssh allowed. Git
+cannot ask for a password: it uses the sign-in this Mac already has. The page shows Git's progress
+line and the time, with **Stop** (a second press stops it). A failed or stopped copy removes the
+folder it made and says why, with **Try again** and, when the server refused access over https,
+**Open the address**. A finished copy opens as a project and goes to its setup. In the demo nothing
+is cloned: Clone says what it would do.
 
 Opening a folder Coop has not set up shows the setup page. A folder that is already set up joins
 the project list at once. The first project's setup has the window to itself; while another
@@ -1177,7 +1190,8 @@ open -n target/co-op.app --args --notify-test
 shows that stage of a first launch for `--demo --shot`, from a plan saved from a real project in
 `fixtures/setup-plan.json`. `new-project`, `new-project-ready`, `new-project-exists` and
 `new-project-failed` show the New project form empty, filled in, on a folder that holds files, and
-after the folder could not be made; nothing on the Mac is looked at. `apple-update` (Apple Container too old), `check-failed` (coop could
+after the folder could not be made; `clone`, `clone-ready`, `clone-refused`, `clone-running` and
+`clone-failed` show Clone from a URL the same way; nothing on the Mac is looked at. `apple-update` (Apple Container too old), `check-failed` (coop could
 not check the Mac) and `tools-other` (missing tools the page does not add by itself, with their
 buttons) show those problem lines. `--setup-test <folder>` sets a real folder up the way the page does
 and checks coop then has nothing left to write. Give it a scratch folder and throwaway
