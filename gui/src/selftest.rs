@@ -1411,6 +1411,58 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     let _ = window.update(cx, |s, _, cx| s.close_task(cx));
     draw(cx);
     check("the board starts at one height with a task's panel open or closed", top_open.is_some() && board_top(cx) == top_open);
+    // The same for a project with no labels and no releases at the smallest window, where a
+    // task's panel moves the Backlog chip to the toolbar's second row.
+    let was = window.update(cx, |_, window, _| window.viewport_size()).ok();
+    let kept = window.update(cx, |s, window, cx| {
+        let kept = s.shared().world.lock().unwrap_or_else(|e| e.into_inner()).projects.iter().find(|p| p.name == "dispatch").cloned();
+        s.shared().update(|w| {
+            if let Some(p) = w.projects.iter_mut().find(|p| p.name == "dispatch") {
+                p.releases.clear();
+                p.tasks.iter_mut().for_each(|t| t.more.labels.clear());
+            }
+        });
+        s.set_scope(Some("dispatch".into()), None, cx);
+        window.resize(gpui::size(px(1180.), px(720.)));
+        kept
+    });
+    // The window takes its new size when the system reports it.
+    cx.background_executor().timer(Duration::from_millis(300)).await;
+    for _ in 0..4 {
+        draw(cx);
+    }
+    let bare_closed = board_top(cx);
+    let _ = window.update(cx, |s, _, cx| s.open_task_titled("Stop a job when its lease expires", cx));
+    for _ in 0..4 {
+        draw(cx);
+    }
+    let bare_open = board_top(cx);
+    let small = window.update(cx, |s, window, _| s.task.is_some() && window.viewport_size().width <= px(1181.)).unwrap_or(false);
+    let _ = window.update(cx, |s, window, cx| {
+        s.close_task(cx);
+        s.set_scope(None, None, cx);
+        if let Some(Some(p)) = kept.as_ref().ok().cloned() {
+            s.shared().update(|w| {
+                if let Some(at) = w.projects.iter_mut().find(|q| q.name == p.name) {
+                    *at = p.clone();
+                }
+            });
+        }
+        if let Some(size) = was {
+            window.resize(size);
+        }
+    });
+    cx.background_executor().timer(Duration::from_millis(300)).await;
+    for _ in 0..4 {
+        draw(cx);
+    }
+    if !small || bare_closed.is_none() || bare_closed != bare_open {
+        println!("      small window {small}, closed {bare_closed:?}, open {bare_open:?}");
+    }
+    check(
+        "with no labels and no releases the board starts at one height with a task's panel open or closed",
+        small && bare_closed.is_some() && bare_closed == bare_open,
+    );
     // A search that matches no task: one empty state whose button takes the search away.
     let typed = |cx: &mut gpui::AsyncApp| window.update(cx, |s, _, cx| s.task_search.read(cx).content.to_string()).unwrap_or_default();
     let _ = window.update(cx, |s, _, cx| s.task_search.update(cx, |i, cx| i.set_text("zzzz", cx)));

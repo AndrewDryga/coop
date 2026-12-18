@@ -2600,7 +2600,12 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
     // Search and New task keep the first row's right end. Short of room the search is an icon
     // that opens the field over the row, and then the Backlog chip leads the second row.
     let compact = total >= 1.0 && total < left_w + 300.;
-    let backlog_down = by_state_group && total >= 1.0 && total < segments_w + backlog_w + 8.0 + 28.0 + 8.0 + 92.0;
+    let down_at = |total: f32| by_state_group && total >= 1.0 && total < segments_w + backlog_w + 8.0 + 28.0 + 8.0 + 92.0;
+    let backlog_down = down_at(total);
+    // A task's panel takes its width from the toolbar. When that sends the Backlog chip to the
+    // second row, the row is kept with the panel closed too, so the board does not move.
+    let panel = has_detail(shell, w);
+    let down_with_panel = down_at(if panel { total } else { (total - PANEL_WIDTH).max(1.0) });
     let release_w = release_w + if backlog_down { backlog_w + 9.0 } else { 0.0 };
     // One line at most: the picked labels come first, then the most used that fit, then a chip
     // that opens every label.
@@ -2652,7 +2657,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
             }))
         });
     let mut chips_slot = Some(chips);
-    let has_row = !labels.is_empty() || has_releases || backlog_down;
+    let has_row = !labels.is_empty() || has_releases || backlog_down || down_with_panel;
     let searching = shell.task_search.read(cx).focus_handle(cx).is_focused(window);
     let search_typed = !shell.task_search.read(cx).content.is_empty();
     let toolbar = div()
@@ -2818,7 +2823,8 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                 ),
         )
         .when(has_row, |d| {
-            d.child(div().flex().child(chips_slot.take().unwrap().flex_shrink(1.).min_w_0()))
+            // As tall as a chip even when it holds none, as kept for a task's panel.
+            d.child(div().flex().min_h(px(theme::HEIGHT_REGULAR)).child(chips_slot.take().unwrap().flex_shrink(1.).min_w_0()))
         });
 
     // The columns: a state each, or with another grouping a project or a label each.

@@ -1207,6 +1207,8 @@ command tabs (`consoles-failed=<n>`: the one before the last fails), and `picker
 `shots=<a>;<b>` opens the viewer on those files, then `compare`, `change=<n>` (go to change n),
 `note` (a box drawn for a comment on a task's picture; `note=fork` on a fork's) and
 `send-note=<text>` (add the comment).
+`bare=<project>` in `COOP_GUI_TASKS` takes every label off that project's tasks and drops its
+releases, for the Tasks toolbar with no label row.
 `warn=<text>` and `say=<text>` in `COOP_GUI_TASKS` raise a failure or a success toast, and
 `update=offered` or `update=ready` shows the sidebar's update row.
 `release=<tag>` or `release=unreleased` picks that release on the Tasks page, and `releases` opens

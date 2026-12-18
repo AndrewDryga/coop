@@ -1704,6 +1704,12 @@ fn main() {
                                     t.more.labels.dedup();
                                 }
                             }),
+                            // "bare=<project>": that project's tasks have no labels, and it has no releases.
+                            ("bare", project) => shell.shared().update(|w| {
+                                let Some(p) = w.projects.iter_mut().find(|p| p.name == project) else { return };
+                                p.releases.clear();
+                                p.tasks.iter_mut().for_each(|t| t.more.labels.clear());
+                            }),
                             // "labels-menu=<typed>": the menu of every label open, with that in its filter.
                             ("labels-menu", typed) => {
                                 shell.toggle_filter_menu("labels", window, cx);
