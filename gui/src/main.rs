@@ -1637,6 +1637,28 @@ fn main() {
                                     (p.tasks, p.counts) = (Vec::new().into(), [0; 4]);
                                 }
                             }),
+                            // "fresh": only the first project, just set up: no runs, forks, needs or commits, and one
+                            // task, the setup task setup files. "fresh=open" also opens that task, as setup does.
+                            ("fresh", how) => {
+                                let title = model::setup_task()[3].clone();
+                                let mut name = String::new();
+                                shell.shared().update(|w| {
+                                    w.projects.truncate(1);
+                                    let Some(p) = w.projects.first_mut() else { return };
+                                    let (tasks, counts) = live::tasks_from(&serde_json::json!({"tasks": [
+                                        {"id": "2026-12-18-verify-this-project-in-the-coop-box", "title": title, "state": "todo"}
+                                    ]}));
+                                    (p.tasks, p.counts, p.forks) = (tasks.into(), counts, Vec::new());
+                                    name = p.name.clone();
+                                    w.runs.clear();
+                                    w.needs.clear();
+                                    w.shipped.clear();
+                                    w.unlanded.clear();
+                                });
+                                if how == "open" {
+                                    shell.open_filed = Some((name, title, std::time::Instant::now()));
+                                }
+                            }
                             // "labels=<n>": the tasks share n labels, one of them long, up to six on a card.
                             ("labels", n) => shell.shared().update(|w| {
                                 let n = n.parse::<usize>().unwrap_or(40).max(2);

@@ -449,6 +449,7 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
     }))
     .when(more > 0, |d| d.child(more_mark(more)));
 
+    let fresh = runs.is_empty() && needs.is_empty() && total == 0;
     let tile = |id: &'static str, page: Page, tile: Div, cx: &mut Context<Shell>| {
         interactive(tile.id(id))
             .hover(|s| s.border_color(theme::white(0.20)))
@@ -505,7 +506,7 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
         .min_w_0()
         .flex()
         .flex_col()
-        .child(panel_head("Needs you", page_link("all-needs", format!("All {}", needs.len()), Page::Needs, cx)))
+        .child(panel_head("Needs you", page_link("all-needs", all_of(needs.len(), "Needs you"), Page::Needs, cx)))
         .children(if needs.is_empty() {
             vec![empty_state("check-circle", "Nothing waits for you", "").into_any_element()]
         } else {
@@ -545,11 +546,20 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
                             .child(at),
                     )
                 })
-                .child(page_link("all-running", format!("All {}", runs.len()), Page::Boxes, cx)),
+                .child(page_link("all-running", all_of(runs.len(), "Boxes"), Page::Boxes, cx)),
         ))
         .when(calm, |d| d.child(div().flex_none().px(px(16.)).pb(px(8.)).child(status("All running normally", theme::success()))))
         .children(if runs.is_empty() {
-            vec![empty_state("play", "Nothing is running", "").into_any_element()]
+            vec![
+                empty_state("play", "Nothing is running", "Start a task and an agent works on it in a box.")
+                    .child(
+                        div().mt(px(10.)).child(
+                            button("running-new-task", "New task", true)
+                                .on_click(cx.listener(|this, _, window, cx| this.start_task(window, cx))),
+                        ),
+                    )
+                    .into_any_element(),
+            ]
         } else {
             runs.into_iter().take(5).enumerate().map(|(i, (r, trouble))| run_row(i, r, trouble).into_any_element()).collect()
         });
@@ -615,12 +625,19 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
         .flex()
         .flex_col()
         .gap(px(16.))
-        .child(tiles)
+        // A project with nothing running, waiting or shipped yet is new: four zero
+        // figures would only fill the space above the panels that say what to do.
+        .when(!fresh, |d| d.child(tiles))
         // Problems first: they are never below the fold.
         .children(notes(w, cx))
         .child(div().flex().flex_none().items_stretch().gap(px(16.)).child(needs_panel).child(running))
         .child(div().flex().flex_none().items_stretch().gap(px(16.)).child(network).child(limits))
         .scrolled(&shell.scroll("overview"))
+}
+
+/// A panel's link: "All 9", or the page's name when there is nothing to count.
+fn all_of(n: usize, page: &str) -> String {
+    if n == 0 { page.to_string() } else { format!("All {n}") }
 }
 
 /// One figure of the Network panel: what it counts, and how many. The row opens the Network page.

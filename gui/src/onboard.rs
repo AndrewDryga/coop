@@ -2018,7 +2018,11 @@ impl Shell {
             if self.mode == Mode::Demo {
                 self.say("Simulated: filed the setup task", cx);
             } else {
-                self.run_quiet(s.dir.clone(), model::setup_task(), "Filed the setup task. It is in Todo.".into(), cx);
+                // It opens once the queue holds it, with Run as its main action.
+                let (name, title) = (s.name.clone(), model::setup_task()[3].clone());
+                self.run_then(s.dir.clone(), model::setup_task(), "Filed the setup task.".into(), move |this, _| {
+                    this.open_filed = Some((name, title, std::time::Instant::now()))
+                }, cx);
             }
         }
     }

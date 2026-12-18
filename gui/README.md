@@ -126,7 +126,8 @@ role's mode, which coop defines: an eye for `consult` (it reads and answers), a 
 beside the icon while that role works.
 
 On the Overview, each of the four figures at the top opens the page behind it: Boxes, Needs you,
-Review and Network. A problem notice, such as a stopped container runtime or a status that could
+Review and Network. A project with nothing running, waiting or shipped yet shows no figures,
+and its Running panel offers **New task**. A problem notice, such as a stopped container runtime or a status that could
 not be read, sits directly under the figures, above the panels. The Running panel lists first the
 runs that failed, whose task is blocked, or whose task has not changed for two hours, each with
 the reason; with none it says **All running normally**. Its header shows when the queued work is
@@ -232,8 +233,8 @@ command this page started, and what that command started, and its tab keeps the 
 then says the build was stopped and offers **Start again** (a tool fix offers **Try again**).
 Back leaves a running build running in its tab, and its tooltip says so.
 
-When you open a project after first setup, look in **Tasks** for **Verify this project
-in the Coop box**. Run it when ready. Its [coop-setup skill](../.agent/skills/coop-setup/SKILL.md)
+When first setup finishes, the app files the task **Verify this project in the Coop box**
+and opens it on **Tasks**, with its Run button as the main action. Run it when ready. Its [coop-setup skill](../.agent/skills/coop-setup/SKILL.md)
 guides the agent through the project's own checks and a smoke test for each component.
 Only a web UI needs a browser screenshot. If the existing setup passes, the agent records
 the results and finishes without a commit. A required rebuild or approval pauses the task
@@ -1134,7 +1135,9 @@ control's focus ring in the shot.
 `COOP_GUI_DO=settings` opens the Settings sheet; `settings:configuration` or `settings:reader`
 shows that runtime problem and `settings:changed` another runtime chosen than the one running.
 `problem` in `COOP_GUI_TASKS` stages a status read that timed out, as an Overview notice, and
-`problem=<text>` one with that text. `stalled` makes one running agent's task show no change for three hours, so
+`problem=<text>` one with that text. `fresh` leaves one project as first setup leaves it: no
+runs, forks, needs or commits, and only the setup task; `fresh=open` also opens that task, as
+setup does. `stalled` makes one running agent's task show no change for three hours, so
 the Overview lists that run first with its reason.
 `COOP_GUI_DIFF=<file>` shows that file's diff, for example `git show` output, in place of every
 simulated one.

@@ -680,6 +680,8 @@ pub struct Shell {
     /// The need cmd-shift-n opened last, so the next press opens the one after it.
     pub need_cursor: Option<String>,
     pub open_needs: HashSet<String>,
+    /// A task the app filed and opens once it is read: its project, its title, and when it was filed.
+    pub open_filed: Option<(String, String, std::time::Instant)>,
     pub task_group: TaskGroup,
     /// What each project's loops did, stage by stage, for the timeline: read from the stage
     /// records coop keeps, in the background, while the timeline is on screen.
@@ -1587,6 +1589,7 @@ impl Shell {
             needs_kind: None,
             need_cursor: None,
             open_needs: HashSet::new(),
+            open_filed: None,
             task_group: TaskGroup::State,
             histories: HashMap::new(),
             history_at: -1e9,
@@ -12745,7 +12748,25 @@ impl Shell {
         }));
     }
 
-    pub fn open_task(&mut self, project: &str, id: &str, cx: &mut Context<Self>) {
+    /// Opens the task the app filed, such as the setup task, once a read of the queue holds it. A
+    /// filed task that has not appeared in a minute is not waited for.
+    fn open_filed_task(&mut self, cx: &mut Context<Self>) {
+        let Some((project, title, at)) = self.open_filed.clone() else { return };
+        if at.elapsed() > std::time::Duration::from_secs(60) {
+            self.open_filed = None;
+            return;
+        }
+        let id = {
+            let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+            filed_task(&world, &project, &title)
+        };
+        if let Some(id) = id {
+            self.open_filed = None;
+            self.open_task(&project, &id, cx);
+        }
+    }
+
+        pub fn open_task(&mut self, project: &str, id: &str, cx: &mut Context<Self>) {
         self.dismiss_transient_controls();
         self.picked.clear();
         if let Some(dir) = self.project_path(project) {
@@ -13466,6 +13487,7 @@ impl Render for Shell {
         }
         self.watch_approval(cx);
         self.watch_services(cx);
+        self.open_filed_task(cx);
         self.want_history(cx);
         let t = now();
         self.frame_dt = ((t - self.last_frame) as f32).clamp(0.0, 0.1);
@@ -15227,6 +15249,12 @@ fn box_label(project: &str) -> String {
     format!("Box build · {project}")
 }
 
+/// The newest todo task of a project with this title: the one the app just filed.
+pub fn filed_task(w: &World, project: &str, title: &str) -> Option<String> {
+    let p = w.project(project)?;
+    p.tasks.iter().filter(|t| t.state == TaskState::Todo && t.title == title).map(|t| t.id.clone()).max()
+}
+
 /// Where a need row's button goes. Every kind of need is settled inside the app: no row
 /// opens a terminal outside it.
 #[derive(Clone, Debug, PartialEq)]
@@ -16341,6 +16369,22 @@ mod rail_tests {
             load: Default::default(),
             loading: false,
         }
+    }
+
+    /// After setup the app opens the setup task it filed: the newest todo task with its title,
+    /// and nothing while the queue has not been read with it yet.
+    #[test]
+    fn the_task_setup_filed_is_found_by_its_title_once_it_is_queued() {
+        let (tasks, _) = crate::live::tasks_from(&serde_json::json!({"tasks":[
+            {"id":"2026-12-01-verify","title":"Verify","state":"done"},
+            {"id":"2026-12-18-verify","title":"Verify","state":"todo"},
+            {"id":"2026-12-18-other","title":"Other","state":"todo"}
+        ]}));
+        let mut w = World { projects: vec![Project { name: "app".into(), tasks: tasks.into(), ..Default::default() }], ..Default::default() };
+        assert_eq!(filed_task(&w, "app", "Verify").as_deref(), Some("2026-12-18-verify"));
+        assert_eq!(filed_task(&w, "elsewhere", "Verify"), None);
+        w.projects[0].tasks = Vec::new().into();
+        assert_eq!(filed_task(&w, "app", "Verify"), None, "not read yet: wait");
     }
 
     /// Six runs are all listed; past that five are, the open one and the ones a need is about
