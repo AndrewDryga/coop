@@ -3353,6 +3353,64 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         .unwrap_or(false);
     let pushed = wait_op(cx).await == Some(0);
     check("Push in the branch's menu pushes in the app with no terminal", pressed && started && pushed && quiet_push(cx));
+    // A branch that follows no remote branch is published from the app, to its one remote, and
+    // then follows it.
+    let _ = window.update(cx, |shell, _, cx| {
+        shell.demo.update(|w| demo::new_branch(w, "ledger", ""));
+        shell.open_branch("ledger", cx);
+    });
+    let published = press_drawn(cx, "branch push").await && wait_op(cx).await == Some(0);
+    let follows = window
+        .update(cx, |s, _, _| {
+            let w = s.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+            w.project("ledger").and_then(|p| p.branch.as_ref()).is_some_and(|b| b.upstream == format!("origin/{}", b.name))
+        })
+        .unwrap_or(false);
+    check("Push publishes a new branch from the app, which then follows its remote", published && follows && quiet_push(cx));
+    // In a linked worktree the branch is pushed, its config is left alone, and the notice says so
+    // with the command that sets it, ready to copy.
+    let _ = window.update(cx, |shell, _, cx| {
+        shell.demo.update(|w| demo::new_branch(w, "ledger", "linked"));
+        shell.open_branch("ledger", cx);
+    });
+    let pushed = press_drawn(cx, "branch push").await && wait_op(cx).await == Some(0);
+    let (unset, offered) = window
+        .update(cx, |s, _, _| {
+            let w = s.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+            let branch = w.project("ledger").and_then(|p| p.branch.as_ref()).filter(|b| b.upstream.is_empty()).map(|b| b.name.clone());
+            let offered = [&s.toast, &s.toast_next].into_iter().flatten().find_map(|t| match &t.open {
+                Some(crate::ui::Made::UpstreamCommand { remote, branch: b }) if t.text.contains(model::UPSTREAM_LINKED) && Some(b) == branch.as_ref() => {
+                    Some((remote.clone(), b.clone()))
+                }
+                _ => None,
+            });
+            (branch.is_some(), offered)
+        })
+        .unwrap_or((false, None));
+    // Copy the command puts exactly the push that sets it on the clipboard.
+    let copied = match &offered {
+        Some((remote, branch)) => {
+            let _ = window.update(cx, |s, _, cx| s.copy_upstream_command(remote, branch, cx));
+            let want = format!("git push -u origin refs/heads/{branch}:refs/heads/{branch}");
+            let got = cx.update(|cx| cx.read_from_clipboard()).and_then(|c| c.text());
+            remote == "origin" && got.as_deref() == Some(want.as_str())
+        }
+        None => false,
+    };
+    if !(pushed && unset && copied) {
+        println!("      pushed {pushed}, unset {unset}, offered {offered:?}, copied {copied}");
+    }
+    check("Push in a linked worktree publishes the branch and offers to copy the command that makes it follow its remote", pushed && unset && copied);
+    let _ = window.update(cx, |s, _, cx| {
+        s.demo.update(|w| {
+            if let Some(p) = w.projects.iter_mut().find(|p| p.name == "ledger") {
+                p.worktree_of.clear();
+            }
+        });
+        s.toast = None;
+        s.toast_next = None;
+        cx.notify();
+    });
     let _ = window.update(cx, |shell, _, cx| shell.ask_push(vec!["atlas-api".to_string(), "dispatch".to_string()], true, cx));
     // Two branches wait for the card that names them; its button starts the push.
     let asked = window.update(cx, |shell, _, _| shell.confirm_push.as_ref().is_some_and(|(p, _)| p.len() == 2) && !shell.op_running()).unwrap_or(false);

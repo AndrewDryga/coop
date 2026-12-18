@@ -826,7 +826,7 @@ const TASK_STEPS: &[&str] = &[
 ];
 
 /// Every name `COOP_GUI_DO` knows, written `name` or `name:<value>`.
-const DO_STEPS: &[&str] = &["rework", "discard", "autoreview", "pr-preview", "pr", "fork-edits", "pull", "pulling", "end", "push", "push-refused", "push-auth", "resume", "settings", "visit"];
+const DO_STEPS: &[&str] = &["rework", "discard", "autoreview", "pr-preview", "pr", "fork-edits", "pull", "pulling", "end", "push", "push-refused", "push-auth", "new-branch", "resume", "settings", "visit"];
 
 /// The first step in `list` whose name `known` lacks: steps are split at `split` when given,
 /// and a name ends at `ends`. Only the name is returned, never the value after it.
@@ -1203,6 +1203,13 @@ fn main() {
                     ("push-refused", project) => shell.stage_push_failed(project, false, cx),
                     // "push-auth:<project>": that branch's push as Git needs a password it cannot ask for.
                     ("push-auth", project) => shell.stage_push_failed(project, true, cx),
+                    // "new-branch:<project>[:none|several|local|linked]": that branch follows no remote branch yet,
+                    // with one origin, no remote, several without origin, or a folder as its remote.
+                    ("new-branch", rest) if mode == Mode::Demo => {
+                        let (project, how) = rest.split_once(':').unwrap_or((rest, ""));
+                        shell.demo.update(|w| demo::new_branch(w, project, how));
+                        cx.notify();
+                    }
                     // A setup the last window was closed on, as the next window opens it again.
                     ("resume", dir) => shell.resume_setup(dir.to_string(), cx),
                     // The Settings sheet; "settings:configuration" or "settings:reader" with that runtime

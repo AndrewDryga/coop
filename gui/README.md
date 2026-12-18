@@ -1080,8 +1080,17 @@ keeps the newest 1 MB, so after a restart an older step shows its title alone.
 - **Merge**, **Sign** and **Sign and push**, on the Review page, as described above. A push runs
   with `GIT_TERMINAL_PROMPT=0`, so Git fails and says why where it would have asked for a
   password. **Push** in the push menu runs the same push as the button. A push that failed for a
-  password or a passphrase offers **Push in a terminal** beside its reason, where you can type it;
-  a branch not on the remote yet keeps that row in the push menu, to publish it.
+  password or a passphrase offers **Push in a terminal** beside its reason, where you can type it.
+  For a branch not on the remote yet, **Push** publishes it: `git push <remote> refs/heads/<branch>:refs/heads/<branch>`,
+  never forced, to the repository's only remote, or `origin` among several, whose every push address
+  must be https, ssh or git. Once that push succeeds, co:op writes the branch's `branch.<branch>.remote`
+  and `branch.<branch>.merge` into a copy of the repository's config and renames the copy into place
+  under Git's lock, only if the config did not change meanwhile and is a plain file, not a link; if
+  that fails, the push stands and the notice says co:op could not set the branch to follow its remote.
+  In a linked worktree or a submodule co:op pushes the branch but does not write the config; the
+  notice says so and offers **Copy the command**, which copies
+  `git push -u <remote> refs/heads/<branch>:refs/heads/<branch>` for a terminal. With no remote, or
+  several and none named origin, Push is disabled and says why.
 - **Check the remote** and **Get the latest**, in the push menu, run `git fetch` and `git pull --ff-only`.
   Get the latest only moves the branch forward: it never merges or rebases. Like **Update from the
   remote**, neither asks
@@ -1445,6 +1454,9 @@ commits…), `reopen`, `merged-tip` (Delete locally…), `verifying` or `uncheck
 branch, signing first when it has unsigned commits (`dispatch`); `push-refused:<project>` ends that
 branch's push as the remote refuses it for commits this Mac lacks, with Update from the remote as its main button.
 `push-auth:<project>` ends that branch's push as Git needs a password it cannot ask for, with **Push in a terminal** beside the reason.
+`new-branch:<project>` makes that branch follow no remote branch yet, with one origin, so Push publishes it;
+`new-branch:<project>:none`, `:several` (none named origin) or `:local` (a folder) show why Push is disabled;
+`:linked` puts it in a linked worktree, where Push publishes it but co:op does not set it to follow its remote.
 `pulling:<project>` holds that project as an Update from the remote does, until the window closes: its
 branch's actions wait and say why.
 `COOP_GUI_DO=fork-edits` with `--land fork:<project>/<name>` shows that fork's own uncommitted

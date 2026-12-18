@@ -599,6 +599,9 @@ pub struct Branch {
     pub upstream: String,
     pub ahead: Vec<Ahead>,
     pub signing: Signing,
+    /// The repository's remotes, (name, push addresses one per line), read only while `upstream`
+    /// is empty: where Push publishes the branch (`git::publish_remote`).
+    pub remotes: Vec<(String, String)>,
 }
 
 impl Branch {
@@ -848,6 +851,19 @@ pub struct OpState {
     /// (`MERGE_CHECKOUT_CHANGED`): those files, as git listed them when it ended.
     pub checkout: Vec<String>,
     pub checkout_reviewed: bool,
+    /// A push that published a new branch, whose upstream co:op then did not set, and why. The
+    /// person is told in fixed words; nothing Git printed is shown.
+    pub upstream_unset: Option<Unset>,
+}
+
+/// Why a branch co:op published does not follow its remote.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Unset {
+    /// Writing the repository's config failed.
+    Failed,
+    /// The branch is in a linked worktree or a submodule, whose config co:op does not write: the
+    /// remote and the branch the push used, for the command the person can copy.
+    Linked { remote: String, branch: String },
 }
 
 /// The exit code of a `coop fork merge` that refused to start because the person's checkout has
@@ -4571,6 +4587,8 @@ pub const REMOTE_AHEAD: &str = "Remote has new commits";
 /// Why a push failed when Git needed a password or a passphrase it could not ask for: the one
 /// push failure a terminal can fix, so only it offers one.
 pub const AUTH_FAILED: &str = "Sign-in failed";
+/// Why a published branch in a linked worktree or a submodule does not follow its remote.
+pub const UPSTREAM_LINKED: &str = "This checkout shares another checkout's .git folder, so co:op did not set the branch to follow its remote. The command that sets it is ready to copy.";
 
 /// Why a project whose loop is running cannot be updated from the remote: its agent commits on
 /// that branch.

@@ -436,6 +436,9 @@ pub struct Step {
     pub json: bool,
     /// Project and branch for either command in a sign-and-push.
     push: Option<(String, String)>,
+    /// A push that publishes a new branch: the branch and the remote it then follows, set once
+    /// the push has succeeded.
+    publish: Option<(String, String)>,
 }
 
 impl Step {
@@ -11101,9 +11104,27 @@ impl Shell {
                             steps.push(Step::say("  Signing commits…".into()));
                             steps.push(run("coop sign"));
                         }
-                        steps.push(Step::say(format!("  Pushing {} to {}", commits(b.ahead.len()), b.upstream)));
                         // Git must fail and say why when it would otherwise ask for a password.
-                        steps.push(Step { env: vec![("GIT_TERMINAL_PROMPT".into(), "0".into())], ..run("git push") });
+                        let prompt = vec![("GIT_TERMINAL_PROMPT".to_string(), "0".to_string())];
+                        if b.upstream.is_empty() {
+                            // A new branch: pushed to the remote by name, to the same branch name, then
+                            // set to follow it. Never forced.
+                            let remote = match crate::git::publish_remote(&b.remotes, &b.name) {
+                                Ok(remote) => remote.to_string(),
+                                Err(why) => return self.warn(why, cx),
+                            };
+                            let refspec = format!("refs/heads/{0}:refs/heads/{0}", b.name);
+                            steps.push(Step::say(format!("  Publishing {} to {remote}", b.name)));
+                            steps.push(Step {
+                                env: prompt,
+                                push: Some((name.clone(), b.name.clone())),
+                                publish: Some((b.name.clone(), remote.clone())),
+                                ..Step::run(&dir, vec!["git".into(), "push".into(), remote, refspec])
+                            });
+                        } else {
+                            steps.push(Step::say(format!("  Pushing {} to {}", commits(b.ahead.len()), b.upstream)));
+                            steps.push(Step { env: prompt, ..run("git push") });
+                        }
                     }
                 }
             }
@@ -11138,9 +11159,9 @@ impl Shell {
         }
         if self.mode == Mode::Demo {
             let shared = self.demo.clone();
-            let script = {
+            let (script, linked) = {
                 let world = shared.world.lock().unwrap_or_else(|e| e.into_inner());
-                demo::op_script(&world, kind, &project, &target, &projects)
+                (demo::op_script(&world, kind, &project, &target, &projects), demo::publishes_linked(&world, &projects).filter(|_| kind == OpKind::Push))
             };
             std::thread::spawn(move || {
                 for (pause, line) in script {
@@ -11148,6 +11169,9 @@ impl Shell {
                     op.say(line);
                 }
                 shared.update(|w| demo::op_apply(w, kind, &project, &target, &projects));
+                if let Some((remote, branch)) = linked {
+                    op.state.lock().unwrap_or_else(|e| e.into_inner()).upstream_unset = Some(Unset::Linked { remote, branch });
+                }
                 op.end(0);
             });
         } else {
@@ -11161,6 +11185,18 @@ impl Shell {
                     if !step.argv.is_empty() {
                         let start = op.state.lock().unwrap_or_else(|e| e.into_inner()).said;
                         exit = run_logged(&op, step, i);
+                        if exit == 0
+                            && let Some((branch, remote)) = &step.publish
+                            && let Err(e) = crate::git::set_upstream(&step.dir, branch, remote)
+                        {
+                            // The push stands; only the branch's tracking was not written.
+                            op.say(format!("  Pushed, but {branch} was not set to follow {remote}/{branch}."));
+                            let why = match e.kind() {
+                                std::io::ErrorKind::Unsupported => Unset::Linked { remote: remote.clone(), branch: branch.clone() },
+                                _ => Unset::Failed,
+                            };
+                            op.state.lock().unwrap_or_else(|e| e.into_inner()).upstream_unset = Some(why);
+                        }
                         if exit != 0 {
                             if let Some((project, branch)) = &step.push {
                                 let mut state = op.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -11250,7 +11286,17 @@ impl Shell {
                         self.actions.pushed(&project.github);
                     }
                 }
-                self.say(if op.projects.len() == 1 { format!("{did}.") } else { format!("{did} {} branches.", op.projects.len()) }, cx)
+                let unset = op.state.lock().ok().and_then(|s| s.upstream_unset.clone());
+                match unset {
+                    Some(Unset::Failed) => self.warn(format!("{did}, but co:op could not set the branch to follow its remote."), cx),
+                    Some(Unset::Linked { remote, branch }) => {
+                        self.warn(format!("{did}. {UPSTREAM_LINKED}"), cx);
+                        if let Some(toast) = self.toast.as_mut() {
+                            toast.open = Some(Made::UpstreamCommand { remote, branch });
+                        }
+                    }
+                    None => self.say(if op.projects.len() == 1 { format!("{did}.") } else { format!("{did} {} branches.", op.projects.len()) }, cx),
+                }
             }
             (OpKind::Push, _) => {
                 let Some(failure) = op.state.lock().ok().and_then(|s| s.push_failure.clone()) else {
@@ -12137,6 +12183,15 @@ impl Shell {
             {
                 self.start_after_approval(after, page, scope, cx);
             }
+        }
+    }
+
+    /// Copies the command that makes `branch` follow `remote`, both names checked again; a name
+    /// that fails puts nothing on the clipboard.
+    pub fn copy_upstream_command(&mut self, remote: &str, branch: &str, cx: &mut Context<Self>) {
+        match crate::git::upstream_command(remote, branch) {
+            Ok(command) => self.copy(&command, cx),
+            Err(why) => self.warn(why, cx),
         }
     }
 
@@ -15411,6 +15466,7 @@ impl Render for Shell {
                                     Made::Task { .. } => "Open the task",
                                     Made::Fork { .. } => "Open the fork",
                                     Made::Output(_) => "Show the output",
+                                    Made::UpstreamCommand { .. } => "Copy the command",
                                 };
                                 d.child(ButtonSize::SMALL.button("toast-open", label, false).flex_none().on_click(cx.listener(
                                     move |this, _, _, cx| {
@@ -15419,6 +15475,7 @@ impl Render for Shell {
                                             Made::Task { project, id } => this.open_task(project, id, cx),
                                             Made::Fork { project, name } => this.open_fork(project, name, cx),
                                             Made::Output(work) => work.open(this, cx),
+                                            Made::UpstreamCommand { remote, branch } => this.copy_upstream_command(remote, branch, cx),
                                         }
                                     },
                                 )))
@@ -15592,6 +15649,9 @@ pub struct ForkAsk {
 pub enum Made {
     Task { project: String, id: String },
     Fork { project: String, name: String },
+    /// The command that makes a published branch follow its remote, to copy: the app does not
+    /// write a linked worktree's config.
+    UpstreamCommand { remote: String, branch: String },
     /// A background action's output.
     Output(Work),
 }

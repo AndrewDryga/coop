@@ -116,6 +116,9 @@ struct Repo {
     git_dir: PathBuf,
     /// Where the objects, refs and config are.
     common: PathBuf,
+    /// `common`'s device and inode when it was found, before anything slower ran: what a write
+    /// there must still open (`Dir::open`).
+    common_id: (u64, u64),
 }
 
 fn other(why: impl Into<String>) -> std::io::Error {
@@ -178,7 +181,7 @@ fn locate(dir: &Path, stores: bool) -> std::io::Result<Repo> {
             if std::fs::symlink_metadata(dot.join("commondir")).is_ok() {
                 return Err(other(format!("{} names a common dir, which only a linked worktree's git dir has", dot.display())));
             }
-            Repo { work: work.to_path_buf(), git_dir: dot.clone(), common: dot.clone() }
+            Repo { work: work.to_path_buf(), git_dir: dot.clone(), common: dot.clone(), common_id: (meta.dev(), meta.ino()) }
         } else {
             let git_dir = if meta.file_type().is_symlink() {
                 std::fs::canonicalize(&dot)?
@@ -194,11 +197,13 @@ fn locate(dir: &Path, stores: bool) -> std::io::Result<Repo> {
                 Ok(common) => {
                     let common = std::fs::canonicalize(git_dir.join(text_line(&common)))?;
                     check_linked_worktree(work, &dot, &git_dir, &common)?;
-                    Repo { work: work.to_path_buf(), git_dir, common }
+                    let common_id = dir_id(&common)?;
+                    Repo { work: work.to_path_buf(), git_dir, common, common_id }
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                     check_submodule(work, &dot, &git_dir)?;
-                    Repo { work: work.to_path_buf(), git_dir: git_dir.clone(), common: git_dir }
+                    let common_id = dir_id(&git_dir)?;
+                    Repo { work: work.to_path_buf(), git_dir: git_dir.clone(), common: git_dir, common_id }
                 }
                 Err(e) => return Err(e),
             }
@@ -209,6 +214,102 @@ fn locate(dir: &Path, stores: bool) -> std::io::Result<Repo> {
         return Ok(repo);
     }
     Err(other(format!("{} is not in a git repository", dir.display())))
+}
+
+/// A folder's device and inode, not through a link in its last part.
+fn dir_id(path: &Path) -> std::io::Result<(u64, u64)> {
+    Dir::open(path).map(|d| d.id)
+}
+
+/// A folder opened once, never through a link in its last part, whose files are then read,
+/// locked, replaced and removed relative to it: a link the box puts in its place afterwards
+/// moves none of that to another folder.
+struct Dir {
+    fd: std::fs::File,
+    id: (u64, u64),
+}
+
+impl Dir {
+    fn open(path: &Path) -> std::io::Result<Dir> {
+        let fd = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW).open(path)?;
+        let meta = fd.metadata()?;
+        Ok(Dir { id: (meta.dev(), meta.ino()), fd })
+    }
+
+    /// `open`, only if the folder is still the one whose device and inode are `id`.
+    fn open_as(path: &Path, id: (u64, u64)) -> std::io::Result<Dir> {
+        let d = Self::open(path)?;
+        match d.id == id {
+            true => Ok(d),
+            false => Err(other(format!("{} changed while co:op read it", path.display()))),
+        }
+    }
+
+    /// A name of a file right in this folder: never a path, `.` or `..`.
+    fn name(name: &str) -> std::io::Result<std::ffi::CString> {
+        if name.is_empty() || name.contains('/') || name == "." || name == ".." {
+            return Err(other(format!("{name:?} is not a file name in this folder")));
+        }
+        std::ffi::CString::new(name).map_err(|_| other("a file name holds a NUL"))
+    }
+
+    /// `name` opened with `flags`, never through a link.
+    fn openat(&self, name: &str, flags: libc::c_int, mode: libc::c_uint) -> std::io::Result<std::fs::File> {
+        use std::os::fd::{AsRawFd, FromRawFd};
+        let c = Self::name(name)?;
+        // SAFETY: the folder's descriptor is open for as long as `self`, and `c` is a C string.
+        let fd = unsafe { libc::openat(self.fd.as_raw_fd(), c.as_ptr(), flags | libc::O_NOFOLLOW | libc::O_CLOEXEC, mode) };
+        if fd < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        // SAFETY: `openat` just returned this descriptor, and nothing else owns it.
+        Ok(unsafe { std::fs::File::from_raw_fd(fd) })
+    }
+
+    /// `name`, read as `read_small` reads a file: a plain file of at most `limit` bytes.
+    fn read(&self, name: &str, limit: u64) -> std::io::Result<Vec<u8>> {
+        let file = self.openat(name, libc::O_RDONLY | libc::O_NONBLOCK, 0)?;
+        let meta = file.metadata()?;
+        if !meta.is_file() || meta.len() > limit {
+            return Err(other(format!("{name} is not a file of at most {limit} bytes")));
+        }
+        let mut data = Vec::new();
+        file.take(limit + 1).read_to_end(&mut data)?;
+        Ok(data)
+    }
+
+    /// `stamp` of `name`, a link itself rather than what it names.
+    fn stamp(&self, name: &str) -> Stamp {
+        use std::os::fd::AsRawFd;
+        let c = Self::name(name).ok()?;
+        // SAFETY: `stat` is plain data that `fstatat` fills in, and `c` is a C string.
+        let mut st: libc::stat = unsafe { std::mem::zeroed() };
+        // SAFETY: as above; the folder's descriptor is open.
+        if unsafe { libc::fstatat(self.fd.as_raw_fd(), c.as_ptr(), &mut st, libc::AT_SYMLINK_NOFOLLOW) } != 0 {
+            return None;
+        }
+        Some((st.st_dev as u64, st.st_ino, st.st_size as u64, st.st_mtime, st.st_mtime_nsec))
+    }
+
+    fn at(&self, call: impl FnOnce(libc::c_int) -> libc::c_int) -> std::io::Result<()> {
+        use std::os::fd::AsRawFd;
+        match call(self.fd.as_raw_fd()) {
+            0 => Ok(()),
+            _ => Err(std::io::Error::last_os_error()),
+        }
+    }
+
+    fn rename(&self, from: &str, to: &str) -> std::io::Result<()> {
+        let (from, to) = (Self::name(from)?, Self::name(to)?);
+        // SAFETY: both names are C strings, and the folder's descriptor is open.
+        self.at(|fd| unsafe { libc::renameat(fd, from.as_ptr(), fd, to.as_ptr()) })
+    }
+
+    fn remove(&self, name: &str) -> std::io::Result<()> {
+        let c = Self::name(name)?;
+        // SAFETY: as for `rename`.
+        self.at(|fd| unsafe { libc::unlinkat(fd, c.as_ptr(), 0) })
+    }
 }
 
 /// A linked worktree's git dir must be `<common>/worktrees/<name>`, and its `gitdir` backlink must
@@ -338,7 +439,7 @@ fn sweep(app: &Path) {
             continue;
         }
         let name = entry.file_name().to_string_lossy().into_owned();
-        let gone = match name.strip_prefix("op-").and_then(|r| r.split('-').next()) {
+        let gone = match name.strip_prefix("op-").or_else(|| name.strip_prefix("upstream-")).and_then(|r| r.split('-').next()) {
             // SAFETY: signal 0 only asks whether the process exists.
             Some(pid) => pid.parse::<i32>().is_ok_and(|pid| pid != std::process::id() as i32 && unsafe { libc::kill(pid, 0) } != 0),
             None => std::fs::read_link(entry.path().join("objects")).is_ok_and(|store| !store.exists()),
@@ -831,13 +932,24 @@ pub fn clone_url(url: &str) -> Result<String, &'static str> {
     if user.is_some_and(|u| u.contains(':')) {
         return Err(secret);
     }
-    if user.is_some_and(|u| u.is_empty() || u.starts_with('-')) || host.is_empty() || host.starts_with('-') || host.contains('@') {
+    if !ends_ok(user, host, path) {
         return Err(CLONE_ONLY);
     }
     if path.trim_matches('/').is_empty() {
         return Err("The address names a server but no repository on it.");
     }
     Ok(url.to_string())
+}
+
+/// Whether an address's user, host and path are what git passes to ssh as they are: none starts
+/// with `-`, which ssh would read as an option such as `-oProxyCommand`, and the host is a host.
+fn ends_ok(user: Option<&str>, host: &str, path: &str) -> bool {
+    // A `-`, also inside an IPv6 host's brackets or written `%2D`, which git decodes.
+    let dash = |s: &str| {
+        let s = s.trim_start_matches('[');
+        s.starts_with('-') || s.get(..3).is_some_and(|p| p.eq_ignore_ascii_case("%2d"))
+    };
+    !user.is_some_and(|u| u.is_empty() || dash(u)) && !host.is_empty() && !dash(host) && !host.contains('@') && !dash(path.trim_start_matches('/'))
 }
 
 /// The folder name a clone of `url` takes by default: its last part, without `.git`.
@@ -890,21 +1002,31 @@ impl OpView {
 
     /// Replaces `name` in the real git dir under git's own lock, so a git running there at the same
     /// time is never overwritten half-way; `still` is asked once the lock is held, and nothing is
-    /// written unless the real file is still what the command started from.
-    fn put(dir: &Path, name: &str, still: impl FnOnce() -> bool, data: Option<&[u8]>) {
-        let lock = dir.join(format!("{name}.lock"));
-        let Ok(mut file) = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o644).open(&lock) else { return };
+    /// written unless the real file is still what the command started from. `d` is the folder,
+    /// opened once and already checked to be the one the command started from (`Dir::open_as`);
+    /// the lock, the write and the rename are relative to it, and the rename replaces a link in
+    /// `name`'s place rather than writing where it points. The new file keeps the old one's
+    /// permissions, never a setuid or setgid bit. Returns whether it was done.
+    fn put(d: &Dir, name: &str, still: impl FnOnce(&Dir) -> bool, data: Option<&[u8]>) -> bool {
+        use std::os::unix::fs::PermissionsExt;
+        let lock = format!("{name}.lock");
+        let Ok(mut file) = d.openat(&lock, libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL, 0o600) else { return false };
+        let mode = d.openat(name, libc::O_RDONLY | libc::O_NONBLOCK, 0).and_then(|f| f.metadata()).map_or(0o644, |m| m.mode() & 0o777);
         let done = match data {
-            _ if !still() => Err(other("moved meanwhile")),
-            Some(data) => file.write_all(data).and_then(|()| std::fs::rename(&lock, dir.join(name))),
-            None => match std::fs::remove_file(dir.join(name)) {
+            _ if !still(d) => Err(other("moved meanwhile")),
+            Some(data) => file
+                .set_permissions(std::fs::Permissions::from_mode(mode))
+                .and_then(|()| file.write_all(data))
+                .and_then(|()| d.rename(&lock, name)),
+            None => match d.remove(name) {
                 Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
                 _ => Ok(()),
             },
         };
         if done.is_err() || data.is_none() {
-            let _ = std::fs::remove_file(&lock);
+            let _ = d.remove(&lock);
         }
+        done.is_ok()
     }
 
     /// Ends the command's work: a rebase or merge it left unfinished is undone, so the checkout is
@@ -920,22 +1042,24 @@ impl OpView {
         } else if self.dir.join("MERGE_HEAD").exists() {
             quiet(self.command(&["merge", "--abort"]));
         }
-        let g = &self.repo.git_dir;
-        let same_dir = || stamp(g).map(|s| (s.0, s.1)) == self.git_dir.map(|s| (s.0, s.1));
-        if let Ok(head) = read_small(&self.dir.join("HEAD"), HEAD_LIMIT, false)
-            && head != self.head
-        {
-            let real_unmoved = || same_dir() && read_small(&g.join("HEAD"), HEAD_LIMIT, false).is_ok_and(|real| real == self.head);
-            Self::put(g, "HEAD", real_unmoved, Some(&head));
-        }
-        for name in ["ORIG_HEAD", "FETCH_HEAD"] {
-            if let Ok(data) = read_small(&self.dir.join(name), 64 << 20, false) {
-                Self::put(g, name, same_dir, Some(&data));
+        // The git dir and the common dir the command started from, or nothing is carried back.
+        if let Some(g) = self.git_dir.and_then(|s| Dir::open_as(&self.repo.git_dir, (s.0, s.1)).ok()) {
+            if let Ok(head) = read_small(&self.dir.join("HEAD"), HEAD_LIMIT, false)
+                && head != self.head
+            {
+                Self::put(&g, "HEAD", |d: &Dir| d.read("HEAD", HEAD_LIMIT).is_ok_and(|real| real == self.head), Some(&head));
+            }
+            for name in ["ORIG_HEAD", "FETCH_HEAD"] {
+                if let Ok(data) = read_small(&self.dir.join(name), 64 << 20, false) {
+                    Self::put(&g, name, |_| true, Some(&data));
+                }
             }
         }
-        if std::fs::symlink_metadata(self.dir.join("shallow")).is_err() && self.shallow.is_some() {
-            let common = &self.repo.common;
-            Self::put(common, "shallow", || stamp(&common.join("shallow")) == self.shallow, None);
+        if std::fs::symlink_metadata(self.dir.join("shallow")).is_err()
+            && self.shallow.is_some()
+            && let Ok(common) = Dir::open_as(&self.repo.common, self.repo.common_id)
+        {
+            Self::put(&common, "shallow", |d: &Dir| d.stamp("shallow") == self.shallow, None);
         }
     }
 }
@@ -992,6 +1116,162 @@ pub fn op<S: AsRef<str>>(dir: &str, args: &[S]) -> std::io::Result<Run> {
     Ok(Run { command, view: Some(view) })
 }
 
+/// Whether `name` is a branch name the app may put in a refspec or a config key: what
+/// `git check-ref-format --branch` takes, held tighter. No option (`-`), space, control character,
+/// `..`, `@{`, `//`, a part that starts with `.` or ends with `.lock`, any of `~^:?*[\`, and no
+/// character that reorders or hides text (bidi controls, zero-width marks), so the name co:op
+/// writes reads as it is.
+pub fn branch_name_ok(name: &str) -> bool {
+    !name.is_empty()
+        && name != "@"
+        && !name.starts_with('-')
+        && !name.ends_with('.')
+        && !name.contains("..")
+        && !name.contains("@{")
+        && !name.chars().any(|c| c.is_control() || c.is_whitespace() || "~^:?*[\\".contains(c) || hidden(c))
+        && name.split('/').all(|part| !part.is_empty() && !part.starts_with('.') && !part.ends_with(".lock"))
+}
+
+/// A character that changes how text around it reads without showing itself.
+fn hidden(c: char) -> bool {
+    matches!(
+        c,
+        '\u{00AD}' | '\u{034F}' | '\u{061C}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2069}' | '\u{FE00}'..='\u{FE0F}' | '\u{FEFF}'
+    )
+}
+
+/// Whether `name` is a remote's name the app passes to git: ASCII letters, digits and `-_.`, and
+/// never first a `-` (an option) or a `.`.
+pub fn remote_name_ok(name: &str) -> bool {
+    !name.is_empty() && !name.starts_with(['-', '.']) && name.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
+}
+
+/// Whether a remote's address reaches a server over a transport in `NETWORK`: `https://`,
+/// `http://`, `ssh://`, `git://`, or ssh's `[user@]host:path`. A path, `file://` or a
+/// `<helper>::` address is a folder or a program on this Mac.
+pub fn network_url(url: &str) -> bool {
+    let url = url.trim();
+    if url.is_empty() || url.starts_with('-') || url.contains("::") || url.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return false;
+    }
+    let (user, host, path) = match url.split_once("://") {
+        Some((scheme, rest)) => {
+            if !matches!(scheme, "https" | "http" | "ssh" | "git") {
+                return false;
+            }
+            let (authority, path) = rest.split_once('/').unwrap_or((rest, ""));
+            let (user, host) = authority.rsplit_once('@').map_or((None, authority), |(u, h)| (Some(u), h));
+            (user, host, path)
+        }
+        // Git reads a colon before any slash as ssh's [user@]host:path.
+        None => {
+            let Some((place, path)) = url.split_once(':').filter(|(place, _)| !place.contains('/')) else { return false };
+            let (user, host) = place.split_once('@').map_or((None, place), |(u, h)| (Some(u), h));
+            (user, host, path)
+        }
+    };
+    ends_ok(user, host, path)
+}
+
+/// Why a branch that follows no remote branch is not published: the repository has no remote.
+pub const NO_REMOTE: &str = "This repository has no remote to publish the branch to.";
+/// Why not: several remotes, none named origin.
+pub const NO_ORIGIN: &str = "This repository has several remotes and none is named origin, so co:op does not choose one.";
+/// Why not: the remote is a folder or a program on this Mac.
+pub const LOCAL_PUBLISH: &str = "This repository's remote is not an https, ssh or git address, and co:op publishes only to those.";
+/// Why not: a name co:op does not pass to Git.
+pub const ODD_NAME: &str = "The branch or remote name has characters co:op does not pass to Git.";
+
+/// The remote a branch that follows none is published to: the repository's only remote, or
+/// `origin` among several; or why there is none. `remotes` are (name, push addresses one per
+/// line) as the repository lists them; a name is matched exactly, never guessed from an address,
+/// and every address a push would reach must be a network one.
+pub fn publish_remote<'a>(remotes: &'a [(String, String)], branch: &str) -> Result<&'a str, &'static str> {
+    let (name, url) = match remotes {
+        [] => return Err(NO_REMOTE),
+        [only] => only,
+        many => many.iter().find(|(name, _)| name == "origin").ok_or(NO_ORIGIN)?,
+    };
+    if !remote_name_ok(name) || !branch_name_ok(branch) {
+        return Err(ODD_NAME);
+    }
+    if url.trim().is_empty() || !url.lines().all(network_url) {
+        return Err(LOCAL_PUBLISH);
+    }
+    Ok(name)
+}
+
+/// The command that makes `branch` follow `remote`'s branch of the same name, for the person to
+/// copy where co:op does not write the config, or ODD_NAME when either name fails its check.
+pub fn upstream_command(remote: &str, branch: &str) -> Result<String, &'static str> {
+    if !remote_name_ok(remote) || !branch_name_ok(branch) {
+        return Err(ODD_NAME);
+    }
+    Ok(format!("git push -u {remote} refs/heads/{branch}:refs/heads/{branch}"))
+}
+
+/// After the app published `branch` to `remote`: makes it follow `remote`'s branch of the same
+/// name. Writes exactly `branch.<branch>.remote` and `branch.<branch>.merge` in the repository's
+/// own config. Both names are checked again, and the remote must be one that config names.
+/// Only a checkout whose `.git` is its own folder is written: a linked worktree's or a
+/// submodule's config is found through pointer files the box can change between two reads, so
+/// that case fails with `ErrorKind::Unsupported` and writes nothing. The box can write the git
+/// dir, so the config is never written where it lies: the folder `locate` found is opened once
+/// (`Dir`), its config read as a plain file, a copy in the app's folder gets both keys from
+/// `git config --file`, run outside any repository, and `OpView::put` renames the copy into place
+/// in that folder under git's lock, only if the config is still what was read. Both keys land
+/// together or not at all.
+pub fn set_upstream(dir: &str, branch: &str, remote: &str) -> std::io::Result<()> {
+    set_upstream_with(dir, branch, remote, || {}, || {})
+}
+
+/// `set_upstream`, with `located` run once the repository is found and `between` once the copy is
+/// written, before it is put back.
+fn set_upstream_with(dir: &str, branch: &str, remote: &str, located: impl FnOnce(), between: impl FnOnce()) -> std::io::Result<()> {
+    if !branch_name_ok(branch) || !remote_name_ok(remote) {
+        return Err(other("the branch or remote name is not one co:op writes"));
+    }
+    let repo = locate(Path::new(dir), true)?;
+    // `locate` took this id from its own lstat of `<checkout>/.git`, a plain folder, only here.
+    if repo.git_dir != repo.work.join(".git") || repo.common != repo.git_dir {
+        return Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "a linked worktree or a submodule"));
+    }
+    located();
+    // The folder `locate` found, not one a link put in its place since.
+    let common = Dir::open_as(&repo.common, repo.common_id)?;
+    let was = common.stamp("config");
+    let data = common.read("config", CONFIG_LIMIT)?;
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let scratch = root()?.join(format!("upstream-{}-{}", std::process::id(), SEQ.fetch_add(1, Ordering::Relaxed)));
+    std::fs::DirBuilder::new().mode(0o700).create(&scratch)?;
+    let copy = scratch.join("config");
+    let made = (|| -> std::io::Result<Vec<u8>> {
+        write_whole(&copy, &data)?;
+        // The remote is one this very config names.
+        let mut cmd = pinned();
+        cmd.current_dir("/").env("GIT_CEILING_DIRECTORIES", "/").args(["config", "--file"]).arg(&copy).arg("--get").arg(format!("remote.{remote}.url"));
+        if !output_within(cmd, Duration::from_secs(10))?.status.success() {
+            return Err(other(format!("the repository has no remote named {remote}")));
+        }
+        for (key, value) in [(format!("branch.{branch}.remote"), remote.to_string()), (format!("branch.{branch}.merge"), format!("refs/heads/{branch}"))] {
+            let mut cmd = pinned();
+            cmd.current_dir("/").env("GIT_CEILING_DIRECTORIES", "/").args(["config", "--file"]).arg(&copy).arg(&key).arg(value);
+            if !output_within(cmd, Duration::from_secs(10))?.status.success() {
+                return Err(other(format!("Git could not write {key}")));
+            }
+        }
+        read_small(&copy, CONFIG_LIMIT, false)
+    })();
+    let _ = std::fs::remove_dir_all(&scratch);
+    let edited = made?;
+    between();
+    let unchanged = |d: &Dir| d.stamp("config") == was && d.read("config", CONFIG_LIMIT).is_ok_and(|now| now == data);
+    match OpView::put(&common, "config", unchanged, Some(&edited)) {
+        true => Ok(()),
+        false => Err(other("the repository's config changed or is locked; nothing was written")),
+    }
+}
+
 fn op_view(dir: &str) -> std::io::Result<OpView> {
     let repo = locate(Path::new(dir), true)?;
     check_alternates(&repo)?;
@@ -1016,7 +1296,7 @@ fn op_view(dir: &str) -> std::io::Result<OpView> {
 /// nothing.
 fn inert_view() -> OpView {
     let none = PathBuf::from("/dev/null/coop-demo");
-    let repo = Repo { work: none.clone(), git_dir: none.clone(), common: none.clone() };
+    let repo = Repo { work: none.clone(), git_dir: none.clone(), common: none.clone(), common_id: (0, 0) };
     OpView { dir: none.clone(), repo, cwd: none, dropped: Vec::new(), head: Vec::new(), git_dir: None, shallow: None }
 }
 

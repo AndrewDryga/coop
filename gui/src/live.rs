@@ -2541,6 +2541,23 @@ fn worktree_commit(raw: &str) -> Option<Ahead> {
     Some(Ahead { sha: sha.to_owned(), subject: subject.to_owned(), signed, at })
 }
 
+/// The repository's remotes as (name, every push address one per line), in the order Git lists them. A name Git
+/// lists but the app does not pass to Git stays, so the choice still sees it.
+fn remotes(path: &str) -> Vec<(String, String)> {
+    let names = crate::git::read(path, &["remote"]).unwrap_or_default();
+    names
+        .lines()
+        .filter(|name| !name.is_empty())
+        .map(|name| {
+            let url = match crate::git::remote_name_ok(name) {
+                true => crate::git::read(path, &["remote", "get-url", "--push", "--all", name]).unwrap_or_default().trim().to_string(),
+                false => String::new(),
+            };
+            (name.to_string(), url)
+        })
+        .collect()
+}
+
 // Patch comparisons omit merge commits and equivalent changes. Resolve
 // the upstream itself for Actions, even with local commits waiting to push.
 fn worktree_upstream(path: &str) -> Option<(String, String)> {
@@ -4829,6 +4846,14 @@ fn document(path: &str, v: Value) -> Option<Document> {
             })
             .collect(),
         signing: crate::git::signing(),
+        remotes: Vec::new(),
+    });
+    // Only a branch that follows no remote branch needs them: Push publishes it to one.
+    let branch = branch.map(|mut b| {
+        if b.upstream.is_empty() {
+            b.remotes = remotes(path);
+        }
+        b
     });
     let checks = v.get("checks").map(Check::list).unwrap_or_default();
     let compose = has_services(path);

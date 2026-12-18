@@ -4534,7 +4534,8 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
     } else if shell.pulling.contains(&project.name) {
         Some("An update from the remote is running here. Wait for it to finish.")
     } else if b.upstream.is_empty() {
-        Some("This branch is not on the remote yet. Choose Push in a terminal from the menu beside this button to publish it.")
+        // A new branch: Push publishes it, to the remote this names.
+        crate::git::publish_remote(&b.remotes, &b.name).err()
     } else if b.ahead.is_empty() {
         Some("No local commits to push")
     } else {
@@ -4597,10 +4598,13 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
                 .tooltip(tip("Signs unsigned commits and their descendants with your key. Their IDs change. Nothing is pushed."))
                 .on_click(cx.listener(|this, _, _, cx| this.start_op(OpKind::Sign, cx)))
         } else {
-            button("branch-push", "Push", !offers_push).on_click(cx.listener(move |this, _, _, cx| this.ask_push(vec![name.clone()], false, cx)))
+            let publish = crate::git::publish_remote(&b.remotes, &b.name).ok().filter(|_| b.upstream.is_empty());
+            crate::controls::probe(button("branch-push", "Push", !offers_push), || "branch push")
+                .when_some(publish, |d, remote| d.tooltip(tip(format!("Publishes this branch to {remote} and sets it to follow {remote}/{}.", b.name))))
+                .on_click(cx.listener(move |this, _, _, cx| this.ask_push(vec![name.clone()], false, cx)))
         };
         let choices = (shell.run_menu == Some("push")).then(|| {
-            let (fetch, pull, terminal) = (project.name.clone(), project.name.clone(), project.name.clone());
+            let (fetch, pull) = (project.name.clone(), project.name.clone());
             let push = project.name.clone();
             super::tasks::menu_card("menu-push", theme::MENU_LIST, cx)
                 .when_some(cleanup, |d, pr| d.child(github_row(pr, cx)))
@@ -4662,18 +4666,6 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
                     menu_row("push-pull", None, "Get the latest".into(), Some("if nothing conflicts".into()), false)
                         .on_click(cx.listener(move |this, _, _, cx| this.sync_branch(&pull, true, cx))),
                 )
-                // The app pushes only a branch that follows one on the remote; a new branch is
-                // published from a terminal, where Git can set that up.
-                .when(b.upstream.is_empty(), |d| {
-                    d.child(div().my(px(theme::SPACE_4)).h(px(1.)).flex_none().bg(theme::rule())).child(
-                        menu_row("push-terminal-row", None, "Push in a terminal".into(), None, false)
-                            .tooltip(command_tip("Opens a terminal in the project and runs", "git push"))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.run_menu = None;
-                                this.push_in_terminal(&terminal, cx)
-                            })),
-                    )
-                })
                 .when(worktree && cleanup.is_none(), |d| {
                     d.child(div().my(px(theme::SPACE_4)).h(px(1.)).flex_none().bg(theme::rule())).child(removal_row(
                         "worktree-remove",

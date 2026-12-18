@@ -307,6 +307,13 @@ fn no_app_git_runs_a_program_the_repository_names() {
     let push = crate::live::output_for(&path, &["git".into(), "push".into(), "-q".into()]).unwrap();
     assert!(push.status.success(), "{}", String::from_utf8_lossy(&push.stderr));
     assert_eq!(in_console(&work, &["git", "push"]), Some(0));
+    // A new branch, published as Push publishes one, then set to follow the remote.
+    s.ok(&work, &["branch", "fresh"]);
+    let argv = ["git", "push", "-q", "origin", "refs/heads/fresh:refs/heads/fresh"].map(String::from);
+    let publish = crate::live::output_for(&path, &argv).unwrap();
+    assert!(publish.status.success(), "{}", String::from_utf8_lossy(&publish.stderr));
+    set_upstream(&path, "fresh", "origin").unwrap();
+    assert_eq!(s.ok(&work, &["rev-parse", "--abbrev-ref", "fresh@{upstream}"]), "origin/fresh");
     s.ok(&other, &["pull", "-q", "--rebase", "origin", "main"]);
     std::fs::write(other.join("d.txt"), "later\n").unwrap();
     s.ok(&other, &["add", "d.txt"]);
@@ -1715,6 +1722,140 @@ fn a_clone_takes_only_an_https_or_ssh_address_and_never_an_option() {
     assert_eq!(clone_name("https://h/team/recipe-box.git"), "recipe-box");
     assert_eq!(clone_name("git@h:recipe-box"), "recipe-box");
     assert_eq!(clone_name("ssh://h/team/app/"), "app");
+}
+
+/// A new branch is published only under a name Git takes as it is, to a remote listed by name
+/// that a server answers for.
+#[test]
+fn a_new_branch_is_published_only_by_checked_names_to_a_network_remote() {
+    for ok in ["main", "feature/login", "fix-12_b.v2", "a.b", "user@host"] {
+        assert!(branch_name_ok(ok), "{ok} is refused");
+    }
+    for bad in ["", "-x", "--force", "@", "a..b", "a@{1}", "a b", "a\tb", "a\nb", "a\u{7f}", "a~1", "a^", "a:b", "a?", "a*", "a[", "a\\b", "a.", "/a", "a/", "a//b", ".a", "a/.b", "a.lock", "a/b.lock", "a\u{200B}b", "a\u{200F}", "\u{202E}a", "a\u{2066}b", "\u{FEFF}a", "a\u{00AD}b", "a\u{034F}", "\u{061C}a", "a\u{FE00}b", "a\u{FE0F}"] {
+        assert!(!branch_name_ok(bad), "{bad:?} passes");
+    }
+    for ok in ["origin", "up-stream", "my_remote.2"] {
+        assert!(remote_name_ok(ok), "{ok} is refused");
+    }
+    for bad in ["", "-o", ".x", "a b", "a/b", "a;b", "ori\ngin"] {
+        assert!(!remote_name_ok(bad), "{bad:?} passes");
+    }
+    for ok in ["https://h/a.git", "http://h/a", "ssh://git@h/a", "git://h/a", "git@github.com:team/app.git", "h:a"] {
+        assert!(network_url(ok), "{ok} is refused");
+    }
+    for bad in ["", "/Users/pat/app.git", "./app", "../app", "file:///x", "ext::sh -c x", "-u", "dir/h:a", ":a", "ftp://h/a", "https://h/a b", "ssh://-oProxyCommand=x/a", "u@-oX:p", "ssh://h/-a", "h:-a", "ssh://@h/a", "https:///a", "-u@h:a", "ssh://[-oX]/a", "u@[-x]:a", "ssh://%2DoProxyCommand=x/a", "ssh://%2d@h/a", "ssh://h/%2Da", "h:%2da"] {
+        assert!(!network_url(bad), "{bad:?} passes");
+    }
+    let r = |list: &[(&str, &str)]| list.iter().map(|(n, u)| (n.to_string(), u.to_string())).collect::<Vec<_>>();
+    assert_eq!(publish_remote(&r(&[]), "main"), Err(NO_REMOTE));
+    assert_eq!(publish_remote(&r(&[("fork", "git@h:a")]), "main"), Ok("fork"));
+    assert_eq!(publish_remote(&r(&[("up", "git@h:a"), ("origin", "https://h/a")]), "main"), Ok("origin"));
+    assert_eq!(publish_remote(&r(&[("up", "git@h:a"), ("mine", "https://h/a")]), "main"), Err(NO_ORIGIN));
+    assert_eq!(publish_remote(&r(&[("origin", "/Users/pat/a.git")]), "main"), Err(LOCAL_PUBLISH));
+    // Every address a push reaches counts, not only the first.
+    assert_eq!(publish_remote(&r(&[("origin", "https://h/a\ngit@h:a")]), "main"), Ok("origin"));
+    assert_eq!(publish_remote(&r(&[("origin", "https://h/a\n/Users/pat/a.git")]), "main"), Err(LOCAL_PUBLISH));
+    assert_eq!(publish_remote(&r(&[("origin", "")]), "main"), Err(LOCAL_PUBLISH));
+    assert_eq!(publish_remote(&r(&[("-o", "https://h/a")]), "main"), Err(ODD_NAME));
+    assert_eq!(publish_remote(&r(&[("origin", "https://h/a")]), "a..b"), Err(ODD_NAME));
+    // The command a person copies where co:op does not set the upstream.
+    assert_eq!(upstream_command("origin", "feature/login").as_deref(), Ok("git push -u origin refs/heads/feature/login:refs/heads/feature/login"));
+    assert_eq!(upstream_command("-o", "main"), Err(ODD_NAME));
+    assert_eq!(upstream_command("origin", "a;rm -rf x"), Err(ODD_NAME));
+}
+
+/// A `Dir` reads and writes only files right in its folder.
+#[test]
+fn a_dir_takes_only_a_file_name_of_its_own() {
+    let s = Scratch::new("dirnames");
+    std::fs::write(s.dir.join("f"), "x").unwrap();
+    let d = Dir::open(&s.dir).unwrap();
+    assert_eq!(d.read("f", 10).unwrap(), b"x");
+    for bad in ["", ".", "..", "../f", "a/b", "/etc/hosts"] {
+        assert!(d.read(bad, 10).is_err(), "{bad:?} is read");
+        assert!(d.remove(bad).is_err(), "{bad:?} is removed");
+    }
+    assert!(Dir::open_as(&s.dir, (0, 0)).is_err(), "another folder's id is refused");
+}
+
+/// After a publishing push, the branch follows the remote: exactly its two keys are written in the
+/// repository's own config, and a refused or failed write leaves the config as it was.
+#[test]
+fn setting_the_upstream_writes_two_keys_or_nothing() {
+    let s = Scratch::new("upstream");
+    let work = s.dir.join("work");
+    s.ok(&s.dir, &["init", "-q", "--bare", "origin.git"]);
+    s.ok(&s.dir, &["clone", "-q", "origin.git", "work"]);
+    s.ok(&work, &["commit", "-q", "--allow-empty", "-m", "First"]);
+    s.ok(&work, &["switch", "-q", "-c", "fresh"]);
+    let path = work.to_string_lossy().into_owned();
+    let config = || std::fs::read_to_string(work.join(".git/config")).unwrap();
+    let before = config();
+    // Refused before anything is written: an odd name, or a remote the repository does not list.
+    assert!(set_upstream(&path, "-x", "origin").is_err());
+    assert!(set_upstream(&path, "fresh", "--global").is_err());
+    assert!(set_upstream(&path, "fresh", "elsewhere").is_err());
+    assert_eq!(config(), before);
+    // A write Git cannot do (its lock is taken) fails and changes nothing.
+    let lock = work.join(".git/config.lock");
+    std::fs::write(&lock, "").unwrap();
+    assert!(set_upstream(&path, "fresh", "origin").is_err());
+    std::fs::remove_file(&lock).unwrap();
+    assert_eq!(config(), before);
+    // A config the box swapped for a link to another file fails, and that file stays as it was.
+    let outside = s.dir.join("outside");
+    std::fs::write(&outside, "keep\n").unwrap();
+    std::fs::rename(work.join(".git/config"), work.join(".git/config.real")).unwrap();
+    std::os::unix::fs::symlink(&outside, work.join(".git/config")).unwrap();
+    assert!(set_upstream(&path, "fresh", "origin").is_err());
+    assert_eq!(std::fs::read(&outside).unwrap(), b"keep\n");
+    assert!(std::fs::symlink_metadata(work.join(".git/config")).unwrap().file_type().is_symlink());
+    std::fs::remove_file(work.join(".git/config")).unwrap();
+    std::fs::rename(work.join(".git/config.real"), work.join(".git/config")).unwrap();
+    // A config that changed between the read and the put is refused, and the change stays alone.
+    let changed = format!("{before}[core]\n\tnote = meanwhile\n");
+    assert!(set_upstream_with(&path, "fresh", "origin", || {}, || std::fs::write(work.join(".git/config"), &changed).unwrap()).is_err());
+    assert_eq!(config(), changed);
+    std::fs::write(work.join(".git/config"), &before).unwrap();
+    // `.git` swapped for a link to another folder once the repository was found, or once the copy
+    // was written: nothing is read, locked or written there.
+    let elsewhere = s.dir.join("elsewhere");
+    std::fs::create_dir(&elsewhere).unwrap();
+    std::fs::write(elsewhere.join("config"), "[user]\n\tname = kept\n").unwrap();
+    let swap = || {
+        std::fs::rename(work.join(".git"), work.join(".git-real")).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, work.join(".git")).unwrap();
+    };
+    let unswap = || {
+        std::fs::remove_file(work.join(".git")).unwrap();
+        std::fs::rename(work.join(".git-real"), work.join(".git")).unwrap();
+    };
+    assert!(set_upstream_with(&path, "fresh", "origin", swap, || {}).is_err());
+    unswap();
+    assert_eq!(config(), before);
+    // Swapped once the folder is open: the write goes to the folder that was found, never to the
+    // one the link names.
+    assert!(set_upstream_with(&path, "fresh", "origin", || {}, swap).is_ok());
+    unswap();
+    assert_eq!(std::fs::read(elsewhere.join("config")).unwrap(), b"[user]\n\tname = kept\n");
+    assert!(std::fs::symlink_metadata(elsewhere.join("config.lock")).is_err(), "no lock is left in the other folder");
+    assert_ne!(config(), before);
+    std::fs::write(work.join(".git/config"), &before).unwrap();
+    // A linked worktree's config is not written: its git dir is found through pointer files.
+    s.ok(&work, &["worktree", "add", "-q", "-b", "side", "../linked"]);
+    let linked = s.dir.join("linked").to_string_lossy().into_owned();
+    let refused = set_upstream(&linked, "side", "origin").unwrap_err();
+    assert_eq!(refused.kind(), std::io::ErrorKind::Unsupported);
+    assert_eq!(config(), before);
+    // The config keeps its permissions, but never a setuid or setgid bit.
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(work.join(".git/config"), std::fs::Permissions::from_mode(0o4600)).unwrap();
+    set_upstream(&path, "fresh", "origin").unwrap();
+    assert_eq!(std::fs::metadata(work.join(".git/config")).unwrap().permissions().mode() & 0o7777, 0o600);
+    let after = config();
+    assert_eq!(after.strip_prefix(before.as_str()), Some("[branch \"fresh\"]\n\tremote = origin\n\tmerge = refs/heads/fresh\n"), "{after}");
+    s.ok(&work, &["push", "-q", "origin", "refs/heads/fresh:refs/heads/fresh"]);
+    assert_eq!(s.ok(&work, &["rev-parse", "--abbrev-ref", "fresh@{upstream}"]), "origin/fresh");
 }
 
 /// The clone command keeps the pinned settings, reaches only https and ssh, puts the address
