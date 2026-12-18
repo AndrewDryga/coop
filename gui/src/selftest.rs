@@ -4720,10 +4720,13 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     // The pull request panel closes from the one close at its top right, while it is prepared too.
     let landed = window.update(cx, |s, _, cx| {
         let landed = s.landing.clone();
-        s.open_fork("atlas-api", "quota", cx);
+        // The quota fork has merged by now; csv-export is still open.
+        s.open_fork("ledger", "csv-export", cx);
         s.stage_pr_preview(cx);
         landed
     });
+    // The fork's review is read first; the panel draws once it is.
+    send(cx, vec![]);
     let _ = crate::controls::take_place("pr close");
     send(cx, vec![]);
     let staged = window.update(cx, |s, _, _| s.pull_request.is_some()).unwrap_or(false);
