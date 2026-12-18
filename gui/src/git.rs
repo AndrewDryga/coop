@@ -719,6 +719,24 @@ pub fn global(key: &str) -> Option<String> {
     out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string()).filter(|v| !v.is_empty())
 }
 
+/// Whether the person signs commits, by coop's own rule (`forkspace.WantsSigning`): their GLOBAL
+/// `commit.gpgsign`, never a repository's config, which an agent can write to turn signing on.
+pub fn signing() -> crate::model::Signing {
+    let read = |args: &[&str]| {
+        let mut cmd = plain_git();
+        cmd.args(["config", "--global", "--includes"]).args(args).current_dir("/").env("GIT_CEILING_DIRECTORIES", "/");
+        let out = output_within(cmd, Duration::from_secs(10)).ok()?;
+        out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string()).filter(|v| !v.is_empty())
+    };
+    if read(&["--bool", "--get", "commit.gpgsign"]).as_deref() == Some("true") {
+        crate::model::Signing::Always
+    } else if read(&["--get", "user.signingkey"]).is_some() {
+        crate::model::Signing::Key
+    } else {
+        crate::model::Signing::Never
+    }
+}
+
 /// A git command the app runs for the person: a Fetch, a Pull, a Push. Its view is its own and
 /// lives as long as this does; dropping it finishes the command's work in the real repository.
 pub struct Run {

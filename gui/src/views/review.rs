@@ -3884,7 +3884,7 @@ fn commit_row(
         .gap(px(12.))
         .when(i > 0, |d| d.border_t_1().border_color(theme::rule()))
         .hover(|s| s.bg(theme::white(0.03)))
-        .when_some(metadata, |d, (_, c)| {
+        .when_some(metadata.filter(|(p, _)| p.branch.as_ref().is_some_and(Branch::signs)), |d, (_, c)| {
             d.child(div().w(px(78.)).flex_none().child(if c.signed {
                 status("Signed", theme::success())
             } else {
@@ -3958,6 +3958,8 @@ fn worktree_title(shell: &Shell, p: &Project, repo: &str, b: &Branch, pr: Option
 
 fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width: f32, cx: &mut Context<Shell>) -> Div {
     let unsigned = b.unsigned();
+    // A person who does not sign by default but has a key can still sign on request.
+    let sign_row = b.signing == Signing::Key;
     let busy = shell.op_running();
     let name = project.name.clone();
     let worktree = !project.worktree_of.is_empty();
@@ -4036,7 +4038,26 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
             let push = project.name.clone();
             super::tasks::menu_card("menu-push", 262., cx)
                 .when_some(cleanup, |d, pr| d.child(github_row(pr, cx)))
-                .when(unsigned == 0, |d| {
+                .when(sign_row, |d| {
+                    let why = if b.ahead.is_empty() {
+                        Some("No commits to sign")
+                    } else if b.without_signature() == 0 {
+                        Some("All commits signed")
+                    } else {
+                        held
+                    };
+                    d.child(match why {
+                        Some(why) => disabled_menu_row("branch-all-signed", "Sign", why).into_any_element(),
+                        None => menu_row("branch-sign-row", None, "Sign".into(), None, false)
+                            .tooltip(tip("Signs these commits with your key. Their IDs change. Nothing is pushed."))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.run_menu = None;
+                                this.start_op(OpKind::Sign, cx);
+                            }))
+                            .into_any_element(),
+                    })
+                })
+                .when(unsigned == 0 && b.signs(), |d| {
                     let why = if b.ahead.is_empty() { "No commits to sign" } else { "All commits signed" };
                     d.child(disabled_menu_row("branch-all-signed", "Sign", why))
                 })
@@ -4102,7 +4123,8 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
             if unsigned > 0 {
                 Some(status(format!("{unsigned} unsigned"), theme::warning()))
             } else {
-                (!b.ahead.is_empty()).then(|| status("Signed, ready to push", theme::success()))
+                let ready = if b.signs() { "Signed, ready to push" } else { "Ready to push" };
+                (!b.ahead.is_empty()).then(|| status(ready, theme::success()))
             }
         });
         review_heading(
@@ -4930,7 +4952,11 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
                     } else {
                         let projects = pushable.clone();
                         ButtonSize::SMALL.button("push-all", label, false)
-                            .tooltip(tip("Signs unsigned commits and their descendants, then pushes each branch to its upstream."))
+                            .tooltip(tip(if unsigned > 0 {
+                                "Signs unsigned commits and their descendants, then pushes each branch to its upstream."
+                            } else {
+                                "Pushes each branch to its upstream."
+                            }))
                             .on_click(cx.listener(move |this, _, _, cx| this.ask_push(projects.clone(), true, cx)))
                     })
                 })
@@ -5018,8 +5044,10 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
                             .size(px(7.))
                             .flex_none()
                             .rounded_full()
-                            .bg(if c.signed { theme::success() } else { theme::warning() })
-                            .tooltip(tip(if c.signed { "Signed" } else { "Not signed yet. Push signs it first." })),
+                            .when(b.signs(), |d| {
+                                d.bg(if c.signed { theme::success() } else { theme::warning() })
+                                    .tooltip(tip(if c.signed { "Signed" } else { "Not signed yet. Push signs it first." }))
+                            }),
                     )
                     .child(
                         div()
@@ -5382,7 +5410,7 @@ mod shipped_tests {
     #[test]
     fn a_branch_narrowed_by_the_search_lists_what_matched_and_counts_the_rest() {
         let ahead = |n: usize| Ahead { sha: format!("{n:07x}0"), subject: format!("Step {n}"), signed: false, at: SystemTime::UNIX_EPOCH };
-        let branch = Branch { name: "main".into(), upstream: "origin/main".into(), ahead: (1..=5).map(ahead).collect() };
+        let branch = Branch { name: "main".into(), upstream: "origin/main".into(), ahead: (1..=5).map(ahead).collect(), ..Default::default() };
         let p = Project { name: "ledger".into(), ..Default::default() };
         assert_eq!(branch_found(&p, &branch, "step 3"), Some(Some(vec![2])));
         assert_eq!(branch_found(&p, &branch, "ledg"), Some(None), "the project's name lists every commit");

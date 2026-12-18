@@ -488,7 +488,12 @@ The Review page follows work from a fork to the remote:
    Merge commits and commits without a local parent need manual handling.
    **Sign** signs locally. Choose **Sign and push** from its menu to do both
    in one step. Once all commits are signed, the button changes to **Push**
-   and its menu shows **Sign** disabled.
+   and its menu shows **Sign** disabled. All of this applies only when your
+   global Git config sets `commit.gpgsign`, the setting coop itself follows; a
+   repository's own config never turns it on. Otherwise the app shows no signing
+   state, Needs you asks for no signature, and **Push** pushes the commits as they
+   are. With a global `user.signingkey` but no `commit.gpgsign`, the menu still
+   offers **Sign**.
    After the last push, the branch stays available in Review and shows
    **Nothing to push**. Select a shipped commit to inspect its diff.
    In **Worktrees**, **Pushed** means the tracked branch has the local
@@ -1018,9 +1023,10 @@ open -n target/co-op.app --args --notify-test
   the output. It changes nothing.
 - `--land-test` merges that fork through the window, which changes the project's branch, deletes
   the fork, and signs the commits if you sign commits.
-- `--push-test` signs and pushes that project's branch through the window. Give the project a
-  remote that is a folder on this Mac, because the commits do get pushed, and `coop sign` uses
-  your signing key.
+- `--push-test` signs (if you sign commits) and pushes that project's branch through the window.
+  Give the project a throwaway remote on this Mac, because the commits do get pushed, and
+  `coop sign` uses your signing key. The app refuses a plain folder path as a remote, so point a
+  throwaway global config (`GIT_CONFIG_GLOBAL`) at a stand-in ssh, as `gui/src/git/tests.rs` does.
 - `--comment-test` comments on that project's newest commit that closed a task and sends the
   comment, which adds a task to its queue.
 - `--notify-test` posts one test notification and quits.
@@ -1037,7 +1043,8 @@ and checks coop then has nothing left to write. Give it a scratch folder and thr
 `--tab summary`, `commits`, `checks`, `files`, `activity` or `output`, opens the Review page there, for `--shot`.
 `--land commit:<project>/<text>` opens the project's newest commit whose subject holds the text.
 `--comment <row>:<text>` puts a comment on a row of the open diff, and `--compose <row>` opens
-the comment field on one.
+the comment field on one. `signing=off` or `signing=key` in `COOP_GUI_TASKS` stages a person whose
+Git does not sign commits, without or with a signing key.
 In `COOP_GUI_TASKS`, `queue=|<text>|<text>` sends each text in the open task while its agent
 works (after `thread=working`; an empty one sends what is typed), `queue-stop` presses Stop and
 `queue-edit=<n>` opens a queued message for editing. `thread=failed` (a sign-in) and `thread=crashed`

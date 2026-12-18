@@ -1580,6 +1580,12 @@ fn main() {
                             // MCP servers and dependencies that changed since the last approval,
                             // waiting on the Network page, and open in the panel.
                             ("unapproved", project) => shell.demo.update(|w| demo::unapproved(w, project)),
+                            // "signing=off" or "signing=key": the person's Git does not sign commits,
+                            // and has no signing key or has one.
+                            ("signing", how) => {
+                                let signing = if how == "key" { model::Signing::Key } else { model::Signing::Never };
+                                shell.demo.update(|w| demo::signing(w, signing));
+                            }
                             ("approval-mcp", project) => {
                                 shell.demo.update(|w| demo::unapproved(w, project));
                                 shell.open_approval(project, cx);

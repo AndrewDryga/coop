@@ -4595,6 +4595,7 @@ fn document(path: &str, v: Value) -> Option<Document> {
                 at: time_of(c, "committed_at").unwrap_or(SystemTime::UNIX_EPOCH),
             })
             .collect(),
+        signing: crate::git::signing(),
     });
     let checks = v.get("checks").map(Check::list).unwrap_or_default();
     let compose = has_services(path);
@@ -4634,7 +4635,7 @@ fn document(path: &str, v: Value) -> Option<Document> {
         if !forks_failed {
             p.project.forks = forks;
         }
-        p.unsigned = branch.as_ref().is_some_and(|b| b.ahead.iter().any(|c| !c.signed));
+        p.unsigned = branch.as_ref().is_some_and(|b| b.unsigned() > 0);
         p.project.branch = branch;
         if !network_failed {
             p.project.policy = policy;
@@ -7287,7 +7288,7 @@ mod tests {
         let (tip, parent) = (p.log[0].sha.clone(), p.log[1].sha.clone());
         p.log_head = tip.clone();
         let ahead = Ahead { sha: tip.clone(), subject: "local".into(), at: now, signed: false };
-        p.project.branch = Some(Branch { name: "main".into(), upstream: "origin/main".into(), ahead: vec![ahead] });
+        p.project.branch = Some(Branch { name: "main".into(), upstream: "origin/main".into(), ahead: vec![ahead], ..Default::default() });
         p.project.worktree = Some(Worktree { missing: vec![p.project.branch.as_ref().unwrap().ahead[0].clone()], ..Default::default() });
         remove_tip(p, "main", &tip, &parent);
         assert!(p.project.worktree.as_ref().unwrap().missing.is_empty());

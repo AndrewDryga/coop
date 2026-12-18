@@ -569,16 +569,39 @@ pub struct Worktree {
     pub dirty: bool,
 }
 
+/// Whether the person signs their commits, from their global Git config only, as coop reads it.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub enum Signing {
+    /// `commit.gpgsign` is true: a push signs first.
+    #[default]
+    Always,
+    /// Not by default, but a signing key is set: signing is offered, never required.
+    Key,
+    /// No signing: commits are pushed as they are.
+    Never,
+}
+
 #[derive(Clone, Default)]
 pub struct Branch {
     pub name: String,
     /// Empty when the branch tracks nothing.
     pub upstream: String,
     pub ahead: Vec<Ahead>,
+    pub signing: Signing,
 }
 
 impl Branch {
+    /// The commits a push signs first: none for a person who does not sign commits.
     pub fn unsigned(&self) -> usize {
+        if self.signs() { self.without_signature() } else { 0 }
+    }
+
+    /// Whether this person signs every commit, so a missing signature is worth showing.
+    pub fn signs(&self) -> bool {
+        self.signing == Signing::Always
+    }
+
+    pub fn without_signature(&self) -> usize {
         self.ahead.iter().filter(|c| !c.signed).count()
     }
 }
@@ -4829,12 +4852,24 @@ mod op_tests {
     use super::*;
 
     #[test]
+    fn only_a_person_who_signs_has_commits_to_sign_before_a_push() {
+        let ahead = |signed| Ahead { sha: "abc".into(), subject: "Add page".into(), signed, at: SystemTime::UNIX_EPOCH };
+        let mut branch = Branch { ahead: vec![ahead(false), ahead(true), ahead(false)], ..Default::default() };
+        assert_eq!((branch.unsigned(), branch.without_signature(), branch.signs()), (2, 2, true));
+        for signing in [Signing::Key, Signing::Never] {
+            branch.signing = signing;
+            assert_eq!((branch.unsigned(), branch.without_signature(), branch.signs()), (0, 2, false));
+        }
+    }
+
+    #[test]
     fn push_failure_only_marks_the_branch_that_stopped_the_batch() {
         let failure = PushFailure { project: "web".into(), branch: "main".into(), reason: "Signing failed" };
         let mut branch = Branch {
             name: "main".into(),
             upstream: "origin/main".into(),
             ahead: vec![Ahead { sha: "abc".into(), subject: "Add page".into(), signed: false, at: SystemTime::UNIX_EPOCH }],
+            ..Default::default()
         };
         assert_eq!(failure.for_branch("web", &branch), Some("Signing failed"));
         assert_eq!(failure.for_branch("other", &branch), None);

@@ -780,6 +780,32 @@ fn the_checkout_s_own_layout_and_remotes_hold() {
 }
 
 #[test]
+fn signing_comes_from_the_person_s_global_config_only() {
+    use crate::model::Signing;
+    let s = Scratch::new("signing");
+    let person = s.dir.join("person.gitconfig");
+    let with = |config: &str| {
+        std::fs::write(&person, config).unwrap();
+        PERSON.with(|p| *p.borrow_mut() = Some(person.clone()));
+        signing()
+    };
+    assert_eq!(with("[user]\n\tname = A\n\temail = a@example.com\n"), Signing::Never);
+    assert_eq!(with("[commit]\n\tgpgsign = false\n"), Signing::Never);
+    assert_eq!(with("[commit]\n\tgpgsign = yes\n"), Signing::Always);
+    assert_eq!(with("[user]\n\tsigningkey = ABC\n"), Signing::Key);
+    // A file the global config includes counts too, as it does for coop.
+    let included = s.dir.join("signing.gitconfig");
+    std::fs::write(&included, "[commit]\n\tgpgsign = true\n").unwrap();
+    assert_eq!(with(&format!("[include]\n\tpath = {}\n", included.display())), Signing::Always);
+    // A repository's own setting, which an agent can write, never turns signing on.
+    let repo = s.dir.join("repo");
+    assert!(Command::new("git").args(["init", "-q"]).arg(&repo).status().unwrap().success());
+    std::fs::write(repo.join(".git/config"), "[commit]\n\tgpgsign = true\n[user]\n\tsigningkey = ABC\n").unwrap();
+    assert_eq!(with(""), Signing::Never);
+    PERSON.with(|p| *p.borrow_mut() = None);
+}
+
+#[test]
 fn only_data_settings_reach_the_view() {
     for key in [
         "core.filemode",

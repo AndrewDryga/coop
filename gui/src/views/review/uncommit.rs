@@ -119,7 +119,7 @@ mod tests {
         let ahead = ["new", "old"].map(|sha| Ahead { sha: sha.into(), subject: sha.into(), signed: true, at: SystemTime::UNIX_EPOCH });
         let mut p = Project {
             name: "app".into(),
-            branch: Some(Branch { name: "main".into(), upstream: "origin/main".into(), ahead: ahead.into() }),
+            branch: Some(Branch { name: "main".into(), upstream: "origin/main".into(), ahead: ahead.into(), ..Default::default() }),
             ..Default::default()
         };
         assert_eq!(branch_found(&p, p.branch.as_ref().unwrap(), "old"), Some(Some(vec![1])));

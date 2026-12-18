@@ -432,7 +432,7 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
         ],
     ];
     for (p, ahead) in projects.iter_mut().zip(branches) {
-        p.branch = Some(Branch { name: "main".into(), upstream: "origin/main".into(), ahead });
+        p.branch = Some(Branch { name: "main".into(), upstream: "origin/main".into(), ahead, ..Default::default() });
     }
     let key_task = projects[0].tasks.iter_mut().find(|t| t.state == TaskState::Blocked).unwrap();
     key_task.docs.as_mut().unwrap().decision = "# Decision: keep the \"show key again\" button?\n\n## Why it is blocked\n\nA hashed key cannot be shown again. The settings page has a button that shows the current key, and three customers use it in their runbooks.\n\n## Options\n\n- **A.** Drop the button. A lost key is replaced with a new one.\n- **B.** Keep the button for 24 hours after creation by holding the key encrypted for that long, then store only the hash.\n- **C.** Keep encrypting and close this task.\n\n## Recommendation\n\nA. It is the smallest change, and it is what the three customers' own security reviews ask for. B keeps a second copy of every new key for a day, which is the risk this task exists to remove.".into();
@@ -1423,7 +1423,7 @@ impl Sim {
         // after dispatch's are signed, its loop makes more.
         self.need_in -= dt;
         if let Some(branch) = w.projects.iter_mut().find(|p| p.name == "dispatch").and_then(|p| p.branch.as_mut()) {
-            if branch.unsigned() > 0 {
+            if branch.without_signature() > 0 {
                 self.need_in = rng.range(35.0, 55.0);
             } else if self.need_in <= 0.0 {
                 let tag = sha(rng);
@@ -2166,6 +2166,14 @@ pub fn uncommit(w: &mut World, project: &str, sha: &str) {
         b.ahead.remove(0);
         unsigned_needs(w, SystemTime::now());
     }
+}
+
+/// The person's signing setting, for every branch: whether a push signs first.
+pub fn signing(w: &mut World, signing: Signing) {
+    for b in w.projects.iter_mut().filter_map(|p| p.branch.as_mut()) {
+        b.signing = signing;
+    }
+    unsigned_needs(w, SystemTime::now());
 }
 
 /// What a simulated command changes once it has finished.
