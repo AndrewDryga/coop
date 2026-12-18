@@ -1040,8 +1040,8 @@ impl Shell {
                 }
                 staged_change = Some(change);
             }
-            "prepare" | "ready" | "shallow" | "shallow-fork" | "uncommitted" | "commit-failed" | "commit-unchecked" | "tool-versions" | "tool-versions-preview" | "tools-unchecked"
-            | "tools-found" | "tools-missing" | "tools-other" | "tools-fix" | "tools-fix-building" | "tools-fix-failed" => {
+            "prepare" | "ready" | "shallow" | "shallow-fork" | "uncommitted" | "commit-failed" | "commit-unchecked" | "read-failed" | "tool-versions" | "tool-versions-preview"
+            | "tool-versions-failed" | "tools-unchecked" | "tools-check-failed" | "tools-found" | "tools-missing" | "tools-other" | "tools-fix" | "tools-fix-building" | "tools-fix-failed" => {
                 if stage.starts_with("tool-versions") {
                     let text = "golang 1.27.5\nnodejs 26.2.0\n".to_string();
                     plan.uncommitted_tool_versions = Some(setup::ToolVersions { text, digest: "shown".into() });
@@ -1139,8 +1139,8 @@ impl Shell {
                 s.tool_versions_preview = s.plan.as_ref().and_then(|p| p.uncommitted_tool_versions.clone());
             }
             let prepared = [
-                "ready", "shallow", "shallow-fork", "uncommitted", "commit-failed", "commit-unchecked", "tool-versions", "tool-versions-preview",
-                "tools-unchecked", "tools-found", "tools-missing", "tools-other",
+                "ready", "shallow", "shallow-fork", "uncommitted", "commit-failed", "commit-unchecked", "read-failed", "tool-versions", "tool-versions-preview",
+                "tool-versions-failed", "tools-unchecked", "tools-check-failed", "tools-found", "tools-missing", "tools-other",
             ];
             let built = prepared.contains(&stage);
             s.built = built.then(|| s.check.as_ref().map(|c| c.prepare.clone())).flatten();
@@ -1152,6 +1152,18 @@ impl Shell {
             // Every setup file is committed, but reading the last commit failed.
             if stage == "commit-unchecked" {
                 s.commit_error = Some("fatal: unable to read tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904".into());
+            }
+            // Reading the project again failed.
+            if stage == "read-failed" {
+                s.plan_error = Some("fatal: not a git repository (or any of the parent directories): .git".into());
+            }
+            // Committing .tool-versions alone failed.
+            if stage == "tool-versions-failed" {
+                s.tool_versions_error = Some("error: gpg failed to sign the data\nfatal: failed to write commit object".into());
+            }
+            // The check of the project's tools in the built sandbox failed.
+            if stage == "tools-check-failed" {
+                s.tools_error = Some("The container runtime did not answer within 20 seconds.".into());
             }
             if stage == "check-failed" {
                 (s.check, s.check_error) = (None, Some("The container runtime did not answer within 20 seconds.".into()));

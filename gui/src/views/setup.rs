@@ -377,23 +377,16 @@ fn start_apple(cx: &mut Context<Shell>) -> AnyElement {
 /// says what happens next rather than the title again.
 const RUNTIME_UNCHECKED: (&str, &str) = ("Coop could not check this Mac", "Coop asks again every few seconds.");
 
-/// The reason Coop could not check this Mac, in the shared notice: a part of its own under the
-/// line's sentence and Check again, so the line's mark stays beside its title.
-fn runtime_failure(s: &Setup) -> Option<Part> {
-    let why = s.check_error.as_ref().filter(|_| s.check.is_none())?;
-    Some(part(Mark::Failed, "", Vec::new()).under(notice(Tone::Fail, RUNTIME_UNCHECKED.0, why.clone()).into_any_element()))
-}
-
 fn runtime_row(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Part {
     let Some(check) = &s.check else {
         return match &s.check_error {
-            // The page asks again every few seconds, so this line clears itself. The reason is in
-            // the notice under it (`runtime_failure`).
-            Some(_) => {
+            // The page asks again every few seconds, so this line clears itself.
+            Some(why) => {
                 let again = button("setup-runtime-recheck", "Check again", false)
                     .tooltip(tip("Asks Coop about Git and the container runtime again."))
                     .on_click(cx.listener(|this, _, _, cx| this.setup_recheck(cx)));
-                part(Mark::Failed, RUNTIME_UNCHECKED.1, vec![again.into_any_element()])
+                let (title, line) = RUNTIME_UNCHECKED;
+                failure_below(part(Mark::Failed, line, vec![again.into_any_element()]), title, why.clone())
             }
             None => part(Mark::Busy, "Looking for one…", Vec::new()),
         };
@@ -508,15 +501,14 @@ fn account_row(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Part {
     part(Mark::Todo, "Sign in with a subscription you already have. Coop keeps the sign-in on this Mac.", buttons)
 }
 
+/// Reading the project failed: the notice's title, and the line above it.
+const READ_FAILED: (&str, &str) = ("Coop could not read this project", "Coop reads the project to list the files it would write.");
+
 fn files_row(s: &Setup, cx: &mut Context<Shell>) -> Part {
     if let Some(why) = &s.plan_error {
-        return part(
-            Mark::Failed,
-            format!("Coop could not read this project. {why}"),
-            vec![
-                button("setup-replan", "Try again", false).on_click(cx.listener(|this, _, _, cx| this.setup_replan(cx))).into_any_element(),
-            ],
-        );
+        let again = button("setup-replan", "Try again", false).on_click(cx.listener(|this, _, _, cx| this.setup_replan(cx)));
+        let (title, line) = READ_FAILED;
+        return failure_below(part(Mark::Failed, line, vec![again.into_any_element()]), title, why.clone());
     }
     let Some(plan) = &s.plan else { return part(Mark::Busy, "Reading the project…", Vec::new()) };
     if plan.done() {
@@ -738,6 +730,12 @@ fn commit_unchecked(s: &Setup) -> bool {
     s.commit_error.is_some() && s.plan.as_ref().is_some_and(|p| p.uncommitted.is_empty())
 }
 
+/// A failure under the first part of a line: the shared notice below the line's sentence and
+/// buttons, across the line's width, so the line's mark stays beside its title.
+fn failure_below(line: Part, title: &'static str, why: String) -> Part {
+    line.below(div().pl(px(TEXT_X)).pr(px(LINE_PAD)).pb(px(theme::SPACE_12)).child(notice(Tone::Fail, title, why)).into_any_element())
+}
+
 /// A failure under a line: the shared notice with its title and the reason as it came. The
 /// line's own button retries.
 fn with_failure(line: Part, title: &'static str, why: String) -> Part {
@@ -797,17 +795,17 @@ fn next_buttons(which: usize, next: &[setup::NextAction], s: &Setup, w: &World, 
 /// A file the box Dockerfile copies that the last commit lacks and setup did not write, in coop's
 /// own words. Where coop can commit that file alone, the press shows it first and its preview
 /// commits it; otherwise the words keep the command that commits it.
+/// The title of the notice when committing .tool-versions alone failed.
+const TOOL_VERSIONS_UNSAVED: &str = "Coop could not save the tool versions";
+
 fn fork_box_row(shell: &Shell, s: &Setup, w: &World, cx: &mut Context<Shell>) -> Option<Part> {
     let plan = s.plan.as_ref().filter(|p| p.set_up())?;
     let (title, detail) = plan.notices.iter().find(|(title, _)| title.starts_with("A fork's box cannot be built"))?.clone();
     let offered = plan.uncommitted_tool_versions.is_some();
     // The command coop names is a button: the page's own commit, or Run the fix.
     let (said, command) = detail.split_once(" Commit it: ").unwrap_or((detail.as_str(), ""));
-    let mut detail = format!("{title}. {said}");
+    let detail = format!("{title}. {said}");
     let next = if offered || command.is_empty() { Vec::new() } else { setup::next_actions(&[command.to_string()]) };
-    if let Some(why) = &s.tool_versions_error {
-        detail = format!("{detail}\n{why}");
-    }
     let actions = match (offered, &s.tool_versions_preview) {
         (true, None) if in_fork(s) => vec![idle_button("setup-commit-tool-versions", "Save the tool versions", IN_FORK).into_any_element()],
         (true, None) => vec![
@@ -831,6 +829,10 @@ fn fork_box_row(shell: &Shell, s: &Setup, w: &World, cx: &mut Context<Shell>) ->
         _ => Vec::new(),
     };
     let line = part(Mark::Problem, detail, actions);
+    let line = match &s.tool_versions_error {
+        Some(why) => with_failure(line, TOOL_VERSIONS_UNSAVED, why.clone()),
+        None => line,
+    };
     if s.tool_versions_preview.is_none() {
         return Some(line);
     }
@@ -906,6 +908,9 @@ fn diff_content(
         .child(shell.scroll(id).uniform_bar(scroll))
 }
 
+/// The check of the project's tools failed: the notice's title, and the line above it.
+const TOOLS_UNCHECKED: (&str, &str) = ("Coop could not check the project's tools", "The sandbox is built.");
+
 /// The Sandbox line once the sandbox is built: its last phase, the check of the project's tools.
 /// The line is done only when that check is. `None` for a project with no language Coop knows.
 fn tool_check_part(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Option<Part> {
@@ -924,7 +929,8 @@ fn tool_check_part(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Option<Part
             .into_any_element(),
     };
     if let Some(why) = &s.tools_error {
-        return Some(part(Mark::Failed, format!("Built, but the tools were not checked. {why}"), vec![press]));
+        let (title, line) = TOOLS_UNCHECKED;
+        return Some(failure_below(part(Mark::Failed, line, vec![press]), title, why.clone()));
     }
     let Some(check) = check else {
         // The page starts the check by itself as soon as the sandbox is ready.
@@ -977,6 +983,11 @@ fn ready_says(s: &Setup) -> &'static str {
 /// The Sandbox line while the repair of its missing tools runs, at each of its stages: the
 /// changes for a yes, the writing, the rebuild with its progress, the check after it, and where
 /// it stopped.
+/// The line above a failed fix's notice: which tools were being added. The notice says what failed.
+fn fix_stopped(names: &str) -> String {
+    format!("Adding {names} stopped.")
+}
+
 fn fix_part(shell: &Shell, s: &Setup, w: &World, fix: &ToolFix, check: Option<&setup::ToolCheck>, cx: &mut Context<Shell>) -> Part {
     let names = setup::list(&fix.tools);
     let close = |label: &'static str, cx: &mut Context<Shell>| {
@@ -1025,7 +1036,7 @@ fn fix_part(shell: &Shell, s: &Setup, w: &World, fix: &ToolFix, check: Option<&s
                 );
             }
             actions.push(close("Close", cx));
-            part(Mark::Failed, if why.is_empty() { format!("{title}.") } else { format!("{title}. {why}") }, actions)
+            failure_below(part(Mark::Failed, fix_stopped(&names), actions), title, why)
         }
         FixStage::Review => {
             let missing = |c: &setup::ToolCheck| c.fixable().iter().map(|t| format!("{}: missing", t.name)).collect();
@@ -1700,7 +1711,7 @@ fn page(shell: &Shell, s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
                 .flex_col()
                 .child(list_line(GIT, vec![git_row(s, cx)]))
                 .child(divider())
-                .child(list_line(RUNTIME, std::iter::once(runtime_row(s, w, cx)).chain(runtime_failure(s)).collect()))
+                .child(list_line(RUNTIME, vec![runtime_row(s, w, cx)]))
                 .child(divider())
                 .child(list_line(ACCOUNT, vec![account_row(s, w, cx)]))
                 .child(divider())
@@ -2029,6 +2040,20 @@ mod tests {
         let (title, line) = RUNTIME_UNCHECKED;
         assert_eq!(title, "Coop could not check this Mac");
         assert!(!line.contains(title) && !line.contains("could not"), "the line does not repeat the notice: {line}");
+    }
+
+    /// Each failure's line names the state and its notice names what failed, so the two never say
+    /// the same thing; the reason itself goes into the notice as it came.
+    #[test]
+    fn a_failure_line_does_not_repeat_its_notice() {
+        let pairs = [READ_FAILED, TOOLS_UNCHECKED, RUNTIME_UNCHECKED];
+        for (title, line) in pairs {
+            assert!(!line.contains(title) && !line.contains("could not"), "{line} repeats {title}");
+        }
+        assert_eq!(READ_FAILED.0, "Coop could not read this project");
+        assert_eq!(TOOLS_UNCHECKED.0, "Coop could not check the project's tools");
+        assert_eq!(TOOL_VERSIONS_UNSAVED, "Coop could not save the tool versions");
+        assert_eq!(fix_stopped("Cargo"), "Adding Cargo stopped.");
     }
 
     /// The press that builds the sandbox has one label, on its line and in the footer.

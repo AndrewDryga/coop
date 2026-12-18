@@ -1334,7 +1334,10 @@ after the folder could not be made; `clone`, `clone-ready`, `clone-refused`, `cl
 not check the Mac: the runtime line's notice with Check again), `tools-other` (missing tools the page does not add by itself, with their
 buttons), `uncommitted` (setup files not committed yet) and `commit-failed` (their commit failed
 because Git could not sign it) and `commit-unchecked` (every setup file is committed, but Coop could not read the
-last commit) show those problem lines. `--setup-test <folder>` sets a real folder up the way the page does
+last commit), `read-failed` (Coop could not read the project), `tool-versions-failed` (committing
+.tool-versions alone failed), `tools-check-failed` (the check of the tools in the built sandbox failed) and
+`tools-fix-failed` (adding a missing tool stopped at a failed rebuild) show those problem lines, each
+reason in the shared notice under its line. `--setup-test <folder>` sets a real folder up the way the page does
 and checks coop then has nothing left to write. Give it a scratch folder and throwaway
 `XDG_CONFIG_HOME` and `XDG_STATE_HOME`.
 
