@@ -268,7 +268,10 @@ func tasksFolderEdit(root string, args []string) (int, error) {
 	if err != nil {
 		return lookupExit(err), err
 	}
-	if t.State == StateDone {
+	// A finished task keeps its record. Its labels are how a person files it, so they alone
+	// can still change.
+	labelsOnly := (len(e.add) > 0 || len(e.remove) > 0) && e.priority == "" && e.next == "" && e.waitsOn == "" && !e.noWaitsOn
+	if t.State == StateDone && !labelsOnly {
 		return 1, ui.CommandFailed("Could not edit "+ui.SafeInline(t.ID), "Its state is done.")
 	}
 	on, waitNote, code, err := editWaitsOn(root, t, e)

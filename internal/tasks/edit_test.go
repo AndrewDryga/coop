@@ -140,6 +140,7 @@ func TestTasksEditRefusals(t *testing.T) {
 		want string
 	}{
 		{[]string{"shipped", "--priority", "high"}, 1, "Could not edit 2026-12-10-shipped"},
+		{[]string{"shipped", "--label", "ui", "--priority", "high"}, 1, "Could not edit 2026-12-10-shipped"},
 		{[]string{"open", "--priority", "urgent"}, 2, `Invalid value "urgent" for "--priority"`},
 		{[]string{"nothing-here", "--priority", "high"}, 2, `No task matching "nothing-here"`},
 		{[]string{"open", "--label", "a b"}, 2, `Invalid value "a b" for "--label"`},
@@ -155,6 +156,25 @@ func TestTasksEditRefusals(t *testing.T) {
 	}
 	if got := readTaskMD(t, done); got != "---\nid: shipped\nupdated: x\n---\n# Shipped\n" {
 		t.Errorf("done task changed:\n%s", got)
+	}
+}
+
+// A finished task still takes a label change, and nothing else: its labels are how a person files it.
+func TestTasksEditLabelsADoneTask(t *testing.T) {
+	root := t.TempDir()
+	done := filepath.Join(root, StateDone, "2026-12-10-shipped", "task.md")
+	writeTaskFile(t, done, "---\nid: shipped\n---\n# Shipped\n")
+	if code, err := tasksFolderEdit(root, []string{"shipped", "--label", "ui"}); code != 0 || err != nil {
+		t.Fatalf("label a done task = %d, %v; want 0", code, err)
+	}
+	if got := readTaskMD(t, done); !strings.Contains(got, "ui") {
+		t.Errorf("done task did not take the label:\n%s", got)
+	}
+	if code, err := tasksFolderEdit(root, []string{"shipped", "--no-label", "ui"}); code != 0 || err != nil {
+		t.Fatalf("remove a done task's label = %d, %v; want 0", code, err)
+	}
+	if got := readTaskMD(t, done); strings.Contains(got, "ui") {
+		t.Errorf("done task kept the label:\n%s", got)
 	}
 }
 
