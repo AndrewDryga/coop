@@ -3113,6 +3113,77 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         "a branch whose update stopped on a conflict lists the files, asks the project's agent with fixed words, and clears after an update",
         noted && asked && cleared,
     );
+    // The branch menu of a project with no agent at work: list, switch, create and delete, each
+    // simulated. A project whose loop runs lists its branches and switches none.
+    let on_branch = |cx: &mut gpui::AsyncApp, project: &'static str| {
+        window
+            .update(cx, |s, _, _| {
+                let world = s.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+                world.project(project).and_then(|p| p.branch.as_ref()).map(|b| b.name.clone())
+            })
+            .ok()
+            .flatten()
+            .unwrap_or_default()
+    };
+    let branch_names = |cx: &mut gpui::AsyncApp| window.update(cx, |s, _, _| s.branch_list.clone().map(|(_, list)| list)).ok().flatten().unwrap_or_default();
+    let _ = window.update(cx, |s, _, cx| {
+        s.toast = None;
+        s.open_branch("dispatch", cx);
+    });
+    send(cx, vec![]);
+    let was = on_branch(cx, "dispatch");
+    press_drawn(cx, "branch name").await;
+    send(cx, vec![]);
+    let listed = branch_names(cx);
+    let opened = window.update(cx, |s, _, _| s.run_menu == Some("branches")).unwrap_or(false) && listed.first() == Some(&was) && listed.len() == 3;
+    snap(cx, "branch-menu");
+    press_drawn(cx, "branch menu row release/2.4").await;
+    send(cx, vec![]);
+    let switched = on_branch(cx, "dispatch") == "release/2.4" && window.update(cx, |s, _, _| s.run_menu.is_none()).unwrap_or(false);
+    // A name Git does not take leaves Create disabled; a good one creates the branch and switches.
+    press_drawn(cx, "branch name").await;
+    let _ = window.update(cx, |s, _, cx| s.branch_new.update(cx, |f, cx| f.set_text("-D", cx)));
+    send(cx, vec![]);
+    press_drawn(cx, "branch menu create").await;
+    send(cx, vec![]);
+    let refused = on_branch(cx, "dispatch") == "release/2.4";
+    let _ = window.update(cx, |s, _, cx| s.branch_new.update(cx, |f, cx| f.set_text("feature/quota", cx)));
+    send(cx, vec![]);
+    press_drawn(cx, "branch menu create").await;
+    send(cx, vec![]);
+    let created = refused && on_branch(cx, "dispatch") == "feature/quota";
+    // A branch whose commits are nowhere else asks first; one with none goes at once.
+    press_drawn(cx, "branch name").await;
+    send(cx, vec![]);
+    press_drawn(cx, "branch menu delete spike-cache").await;
+    send(cx, vec![]);
+    let asked = window.update(cx, |s, _, _| s.branch_delete.as_ref().is_some_and(|a| a.branch == "spike-cache" && a.commits == 2)).unwrap_or(false);
+    snap(cx, "branch-delete-ask");
+    press_drawn(cx, "branch delete go").await;
+    send(cx, vec![]);
+    press_drawn(cx, "branch name").await;
+    send(cx, vec![]);
+    let deleted = asked && !branch_names(cx).contains(&"spike-cache".to_string());
+    press_drawn(cx, "branch menu delete release/2.4").await;
+    send(cx, vec![]);
+    let at_once = window.update(cx, |s, _, _| s.branch_delete.is_none()).unwrap_or(false);
+    // Back as it was, for the checks after this one.
+    let _ = window.update(cx, |s, _, cx| {
+        s.run_branch("dispatch", crate::git::BranchOp::Switch(was.clone()), cx);
+        s.toast = None;
+        s.open_branch("atlas-api", cx);
+    });
+    send(cx, vec![]);
+    let held = window
+        .update(cx, |s, _, _| {
+            let world = s.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+            world.project("atlas-api").is_some_and(|p| s.branch_hold(&world, p, true).is_some() && s.branch_hold(&world, p, false).is_none())
+        })
+        .unwrap_or(false);
+    check(
+        "the branch menu lists the branches, switches, creates and deletes, asks before a branch with its own commits, and holds a switch while agents work",
+        opened && switched && created && deleted && at_once && held,
+    );
     // Discard a fork: the first press only asks, the second deletes it.
     let has_fork = |cx: &mut gpui::AsyncApp| {
         window

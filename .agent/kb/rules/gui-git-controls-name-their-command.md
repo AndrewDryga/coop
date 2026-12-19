@@ -33,3 +33,5 @@ from a project's or an agent's text. A new Git failure a person can hit gets a s
   and Commit now name their command. Not done: Undo, Stage, Discard and Delete name no command yet.
   The pull also passes `--no-rebase`, so a person's `pull.rebase` setting cannot turn Get the
   latest into a rebase.
+- 2026-12-19 — the branch menu added the same day follows the rule: its rows name `git switch`,
+  its Create button `git switch -c`, and its delete button and confirm card `git branch -d`.

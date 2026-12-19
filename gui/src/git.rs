@@ -1209,6 +1209,142 @@ pub fn op<S: AsRef<str>>(dir: &str, args: &[S]) -> std::io::Result<Run> {
     Ok(Run { command, view: Some(view) })
 }
 
+/// What the app does to a checkout's local branches.
+#[derive(Clone, Debug, PartialEq)]
+pub enum BranchOp {
+    /// `git switch <name>`.
+    Switch(String),
+    /// `git switch -c <name>`: a new branch at the current commit.
+    Create(String),
+    /// `git branch -d <name>`, never forced.
+    Delete(String),
+}
+
+impl BranchOp {
+    pub fn name(&self) -> &str {
+        match self {
+            BranchOp::Switch(name) | BranchOp::Create(name) | BranchOp::Delete(name) => name,
+        }
+    }
+
+    /// The command as its menu row names it.
+    pub fn command(&self) -> &'static str {
+        match self {
+            BranchOp::Switch(_) => "git switch",
+            BranchOp::Create(_) => "git switch -c",
+            BranchOp::Delete(_) => "git branch -d",
+        }
+    }
+}
+
+/// The branch is checked out in another worktree of the repository.
+pub const BRANCH_IN_WORKTREE: &str = "the branch is checked out in another worktree";
+
+/// A checkout's local branches, as git names them, in git's order.
+pub fn branches(dir: &str) -> Option<Vec<String>> {
+    let out = read(dir, &["for-each-ref", "--format=%(refname:short)", "refs/heads/"])?;
+    Some(out.lines().filter(|l| !l.is_empty()).map(str::to_string).collect())
+}
+
+/// How many commits of `branch` no other local branch holds, when git can say.
+pub fn only_on(dir: &str, branch: &str) -> Option<usize> {
+    if !branch_name_ok(branch) {
+        return None;
+    }
+    let (tip, not) = (format!("refs/heads/{branch}"), format!("--exclude={branch}"));
+    read(dir, &["rev-list", "--count", &tip, "--not", &not, "--branches", "--"])?.trim().parse().ok()
+}
+
+/// The checkout's HEAD changed while git switched, so the switch was not finished.
+pub const HEAD_MOVED: &str = "fatal: the checkout's HEAD moved while Git switched, so the files and the branch name no longer match. Run git status in a terminal";
+/// An unfinished merge, rebase, cherry-pick, revert or bisect in the checkout.
+pub const BRANCH_MID_OPERATION: &str = "the checkout has a merge, rebase or other Git operation that is not finished";
+/// Another branch whose name differs only in letter case or accents.
+pub const BRANCH_TWIN: &str = "another branch has the same name in other letter case, and this Mac's file system cannot tell them apart. Use a terminal";
+
+/// A switch to a branch, a new branch at the current commit, or a delete that is never forced, as
+/// a command for the person in `dir` (see `op`): fixed arguments and one name `branch_name_ok`
+/// takes. Git makes three of its own refusals from files the view does not hold, so they are made
+/// here from the real ones: an operation that is not finished in this checkout, a branch another
+/// worktree has checked out or is rebasing, and, on a file system that folds case, a name that
+/// another branch's file answers to.
+pub fn branch_op(dir: &str, op: &BranchOp) -> std::io::Result<Run> {
+    let name = op.name();
+    if !branch_name_ok(name) {
+        return Err(other(ODD_NAME));
+    }
+    let view = op_view(dir)?;
+    if checkout::ensure_no_operation(&view.repo.git_dir).is_err() {
+        return Err(other(BRANCH_MID_OPERATION));
+    }
+    let listed = read(dir, &["for-each-ref", "--format=%(refname:short)", "refs/heads/"]).ok_or_else(|| other("Git could not list the branches"))?;
+    let head = String::from_utf8_lossy(&view.head).trim().strip_prefix("ref: refs/heads/").map(str::to_string);
+    let twin = listed.lines().chain(head.as_deref()).any(|b| b != name && same_file_name(b, name));
+    if twin {
+        return Err(other(BRANCH_TWIN));
+    }
+    if !matches!(op, BranchOp::Create(_)) && checked_out_elsewhere(&view.repo, name) {
+        return Err(other(BRANCH_IN_WORKTREE));
+    }
+    let args: Vec<&str> = match op {
+        BranchOp::Switch(_) => vec!["switch", "--no-guess", "--no-recurse-submodules", "--", name],
+        BranchOp::Create(_) => vec!["switch", "--no-track", "--no-recurse-submodules", "-c", name],
+        BranchOp::Delete(_) => vec!["branch", "-d", "--", name],
+    };
+    Ok(Run { command: view.command(&args), view: Some(view) })
+}
+
+/// Whether two branch names can name one file on a file system that folds case and composes
+/// accents: equal without regard to case, or, for two names with letters outside ASCII, the ASCII
+/// letters of one found in order in the other (an accented letter is one character in one form and
+/// an ASCII letter with a mark in the other). The second is wider than the file system's own rule,
+/// on purpose: it only sends a rare pair of names to a terminal.
+fn same_file_name(a: &str, b: &str) -> bool {
+    let fold = |s: &str| s.chars().filter(char::is_ascii).collect::<String>().to_ascii_lowercase();
+    let within = |short: &str, long: &str| {
+        let mut rest = long.chars();
+        short.chars().all(|c| rest.any(|l| l == c))
+    };
+    let (fa, fb) = (fold(a), fold(b));
+    a.to_lowercase() == b.to_lowercase() || (!a.is_ascii() && !b.is_ascii() && (within(&fa, &fb) || within(&fb, &fa)))
+}
+
+/// Whether a worktree of the repository other than `repo`'s own has `branch` in use: checked out
+/// (its HEAD), being rebased (`rebase-merge/head-name`, `rebase-apply/head-name`) or bisected
+/// (`BISECT_START`), in the main checkout and in each `worktrees/<name>` of the common git dir.
+/// It keeps a person from a mistake; it is no protection against a box, which can write these files.
+fn checked_out_elsewhere(repo: &Repo, branch: &str) -> bool {
+    let text = |path: PathBuf| read_small(&path, HEAD_LIMIT, false).map(|b| String::from_utf8_lossy(&b).trim().to_string()).unwrap_or_default();
+    let names = |git_dir: &Path| {
+        let refs = [text(git_dir.join("HEAD")), text(git_dir.join("rebase-merge/head-name")), text(git_dir.join("rebase-apply/head-name"))];
+        let mut names: Vec<String> =
+            refs.iter().filter_map(|r| r.strip_prefix("ref: ").unwrap_or(r).strip_prefix("refs/heads/")).map(str::to_string).collect();
+        names.push(text(git_dir.join("BISECT_START")));
+        names
+    };
+    let holds = |git_dir: &Path| git_dir != repo.git_dir && names(git_dir).iter().any(|n| !n.is_empty() && (n == branch || same_file_name(n, branch)));
+    let linked = std::fs::read_dir(repo.common.join("worktrees")).into_iter().flatten().flatten().any(|entry| holds(&entry.path()));
+    linked || holds(&repo.common)
+}
+
+/// After `git branch -d` worked under a view: removes the branch's reflog from the real repository,
+/// which git removed only in the view. Left there, it stops a later branch named under this one
+/// (`name/more`) from being created. Only a plain file inside the repository's own `logs` goes.
+/// The branch's `branch.<name>.*` settings stay in the repository's config: a later branch of the
+/// same name follows the same remote branch.
+pub fn forget_reflog(dir: &str, branch: &str) {
+    if !branch_name_ok(branch) {
+        return;
+    }
+    let Ok(repo) = locate(Path::new(dir), true) else { return };
+    let log = repo.common.join("logs/refs/heads").join(branch);
+    let plain = std::fs::symlink_metadata(&log).is_ok_and(|m| m.is_file());
+    let inside = log.parent().and_then(|p| std::fs::canonicalize(p).ok()).is_some_and(|p| within(&p, &repo.common));
+    if plain && inside {
+        let _ = std::fs::remove_file(&log);
+    }
+}
+
 /// Whether `name` is a branch name the app may put in a refspec or a config key: what
 /// `git check-ref-format --branch` takes, held tighter. No option (`-`), space, control character,
 /// `..`, `@{`, `//`, a part that starts with `.` or ends with `.lock`, any of `~^:?*[\`, and no

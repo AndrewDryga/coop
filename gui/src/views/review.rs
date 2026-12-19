@@ -3387,6 +3387,108 @@ pub(super) fn project_branch(project: &str, branch: &str, cx: &gpui::App) -> Div
         .when(!branch.is_empty(), |d| d.child(branch_label(branch, cx)))
 }
 
+/// The branch name in a project's branch header. It opens the branch menu: the local branches,
+/// a new branch, and a delete, each naming its Git command.
+fn branch_switcher(shell: &Shell, w: &World, project: &Project, b: &Branch, cx: &mut Context<Shell>) -> Div {
+    let open = shell.run_menu == Some("branches");
+    let busy = shell.branch_busy.as_deref() == Some(project.name.as_str());
+    let name = project.name.clone();
+    let face = crate::controls::probe(action("branch-name"), || "branch name")
+        .min_w_0()
+        .flex()
+        .items_center()
+        .gap(px(theme::SPACE_4))
+        .px(px(theme::SPACE_4))
+        .rounded(px(theme::RADIUS_6))
+        .hover(|s| s.bg(theme::wash_control_hover()))
+        .child(branch_label(&b.name, cx).text_color(theme::body()))
+        .child(icon(Glyph::OpensBelow, theme::ICON_SM, theme::muted()))
+        .when(!open, |d| d.tooltip(tip(if busy { "A branch command is running" } else { "Switch to another branch, create one or delete one" })))
+        .on_click(cx.listener(move |this, _, _, cx| this.toggle_branch_menu(&name, cx)));
+    div().relative().min_w_0().flex().child(face).when(open, |d| {
+        d.child(gpui::deferred(branch_menu(shell, w, project, b, cx).top(relative(1.)).left_0().below_gap(theme::SPACE_6)).with_priority(2))
+    })
+}
+
+fn branch_menu(shell: &Shell, w: &World, project: &Project, b: &Branch, cx: &mut Context<Shell>) -> Stateful<Div> {
+    use crate::git::BranchOp;
+    let card = crate::pieces::menu_card("menu-branches", theme::MENU_LIST, cx);
+    let Some(list) = shell.branch_list.as_ref().filter(|(p, _)| *p == project.name).map(|(_, list)| list.clone()) else {
+        return card.child(crate::pieces::menu_head("Reading the branches…"));
+    };
+    let (moves, deletes) = (shell.branch_hold(w, project, true), shell.branch_hold(w, project, false));
+    let rows = list.iter().enumerate().map(|(i, branch)| {
+        let current = *branch == b.name;
+        let (at, to) = (project.name.clone(), branch.clone());
+        let row = match moves {
+            _ if current => disabled_menu_row(("branch-row", i), branch.clone(), "The checkout is on this branch").child(div().flex_1()).child(icon(Glyph::Ticked, theme::ICON_SM, theme::cyan())),
+            Some(why) => disabled_menu_row(("branch-row", i), branch.clone(), why).child(div().flex_1()),
+            None => menu_row(("branch-row", i), None, branch.clone(), Some("git switch".into()), false)
+                .tooltip(tip("Switches the checkout to this branch. Git refuses when your uncommitted changes would be overwritten."))
+                .on_click(cx.listener(move |this, _, _, cx| this.run_branch(&at, BranchOp::Switch(to.clone()), cx))),
+        };
+        let (at, gone) = (project.name.clone(), branch.clone());
+        let delete = (!current).then(|| {
+            IconSize::SMALL
+                .button_if(("branch-delete", i), Glyph::Discard, "Deletes this branch. Never forced: Git keeps a branch whose commits are nowhere else.\nRuns git branch -d.", deletes.is_none(), deletes.unwrap_or_default())
+                .when(deletes.is_none(), |d| {
+                    d.on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.ask_delete_branch(&at, &gone, cx)
+                    }))
+                })
+        });
+        let name = branch.clone();
+        crate::controls::probe(row.font_family(MONO).children(delete.map(|d| crate::controls::probe(d, || format!("branch menu delete {name}")))), || format!("branch menu row {branch}"))
+    });
+    let typed = shell.branch_new.read(cx).text().trim().to_string();
+    let refusal = crate::ui::branches::new_branch_refusal(&typed, &list).or(moves);
+    let create = match refusal {
+        Some(why) => ButtonSize::SMALL.idle("branch-create", "Create", why),
+        None => {
+            let (at, new) = (project.name.clone(), typed.clone());
+            ButtonSize::SMALL
+                .button("branch-create", "Create", true)
+                .tooltip(tip("Creates the branch at the current commit and switches to it.\nRuns git switch -c."))
+                .on_click(cx.listener(move |this, _, _, cx| this.run_branch(&at, BranchOp::Create(new.clone()), cx)))
+        }
+    };
+    card.child(crate::pieces::menu_rows("branch-rows").children(rows))
+        .child(div().my(px(theme::SPACE_4)).h(px(1.)).flex_none().bg(theme::rule()))
+        .child(
+            div()
+                .px(px(theme::SPACE_4))
+                .pb(px(theme::SPACE_4))
+                .flex()
+                .items_center()
+                .gap(px(theme::SPACE_8))
+                .child(crate::controls::text_field(&shell.branch_new).flex_1().min_w_0().font_family(MONO))
+                .child(crate::controls::probe(create, || "branch menu create")),
+        )
+}
+
+/// The card that asks before a branch whose commits are on no other local branch is deleted.
+fn branch_delete_card(shell: &Shell, project: &Project, cx: &mut Context<Shell>) -> Option<Div> {
+    let ask = shell.branch_delete.as_ref().filter(|a| a.project == project.name)?;
+    let said = match ask.commits {
+        0 => "Git could not say whether its commits are on another branch.".to_string(),
+        1 => "1 of its commits is on no other branch here.".to_string(),
+        n => format!("{n} of its commits are on no other branch here."),
+    };
+    let (at, gone) = (project.name.clone(), ask.branch.clone());
+    Some(confirm_card(
+        Tone::Warn,
+        format!("Delete the branch {}?", ask.branch),
+        div().child(format!("{said} Git deletes it only when they are on its remote or merged into this branch: co:op never forces a delete. Runs git branch -d.")),
+        button("branch-delete-cancel", "Cancel", false).track_focus(&shell.confirm_focus).on_click(cx.listener(|this, _, _, cx| {
+            this.branch_delete = None;
+            cx.notify();
+        })),
+        crate::controls::probe(danger_button("branch-delete-go", "Delete branch"), || "branch delete go")
+            .on_click(cx.listener(move |this, _, _, cx| this.run_branch(&at, crate::git::BranchOp::Delete(gone.clone()), cx))),
+    ))
+}
+
 pub(super) fn branch_label(branch: &str, cx: &gpui::App) -> Div {
     div()
         .flex()
@@ -4838,7 +4940,7 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
                         .text_color(theme::text())
                         .clipped(project.name.clone()),
                 )
-                .child(branch_label(&b.name, cx).text_color(theme::body()))
+                .child(branch_switcher(shell, w, project, b, cx))
                 .children(indicator.map(|d| header_text(d, theme::SANS, theme::TEXT_SM, FontWeight::SEMIBOLD, cx))),
             beside,
         )
@@ -4862,6 +4964,7 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
         .child(heading)
         .children(facts)
         .children(notice)
+        .children((!worktree).then(|| branch_delete_card(shell, project, cx)).flatten())
         .children(merged_note)
         .when(total > 0 || underneath.is_some(), |d| {
             d.child(

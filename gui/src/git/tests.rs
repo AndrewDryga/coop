@@ -348,6 +348,86 @@ fn no_app_git_runs_a_program_the_repository_names() {
     assert_eq!(s.ok(&work, &["status", "--porcelain"]), "");
     assert!(!work.join(".git/rebase-merge").exists() && !work.join(".git/rebase-apply").exists());
 
+    // The branch menu: a new branch, a switch back, and a delete. A hook or a filter of the
+    // repository would run on each checkout under plain git.
+    let run = |op: BranchOp| {
+        let mut run = branch_op(&path, &op).unwrap();
+        let out = run.command.output().unwrap();
+        (out.status.success(), String::from_utf8_lossy(&out.stderr).into_owned())
+    };
+    assert!(branches(&path).is_some_and(|b| b.contains(&"main".to_string()) && b.contains(&"fresh".to_string())));
+    assert_eq!(run(BranchOp::Create("topic".into())).0, true);
+    assert_eq!(s.ok(&work, &["symbolic-ref", "HEAD"]), "refs/heads/topic");
+    assert_eq!(run(BranchOp::Create("topic".into())).0, false, "a name in use is refused");
+    std::fs::write(work.join("e.txt"), "topic\n").unwrap();
+    s.ok(&work, &["add", "e.txt"]);
+    s.ok(&work, &["commit", "-q", "-m", "Topic"]);
+    assert_eq!(only_on(&path, "topic"), Some(1));
+    assert_eq!(only_on(&path, "fresh"), Some(0));
+    assert_eq!(run(BranchOp::Switch("main".into())).0, true);
+    assert_eq!(s.ok(&work, &["symbolic-ref", "HEAD"]), "refs/heads/main");
+    assert!(!work.join("e.txt").exists(), "the switch took the other branch's file out");
+    assert_eq!(s.ok(&work, &["status", "--porcelain"]), "");
+    // Never forced: a branch with commits nothing else holds stays.
+    let (deleted, why) = run(BranchOp::Delete("topic".into()));
+    assert!(!deleted && why.contains("not fully merged"), "{why}");
+    assert_eq!(run(BranchOp::Delete("fresh".into())).0, true);
+    assert!(branches(&path).is_some_and(|b| !b.contains(&"fresh".to_string()) && b.contains(&"topic".to_string())));
+    // A change the switch would overwrite refuses it, and the checkout stays as it was.
+    std::fs::write(work.join("a.txt"), "edited\n").unwrap();
+    s.ok(&work, &["branch", "-f", "topic", "HEAD~1"]);
+    let (switched, why) = run(BranchOp::Switch("topic".into()));
+    assert!(!switched && why.contains("would be overwritten"), "{why}");
+    assert_eq!(s.ok(&work, &["symbolic-ref", "HEAD"]), "refs/heads/main");
+    s.ok(&work, &["checkout", "-q", "--", "a.txt"]);
+    // The branch another worktree has checked out is neither switched to nor deleted.
+    let elsewhere = s.ok(&s.dir.join("wt"), &["symbolic-ref", "--short", "HEAD"]);
+    for op in [BranchOp::Switch(elsewhere.clone()), BranchOp::Delete(elsewhere.clone())] {
+        assert!(branch_op(&path, &op).is_err_and(|e| e.to_string() == BRANCH_IN_WORKTREE), "{op:?}");
+    }
+    // A branch a box added to packed-refs under a name that differs only in case: on a file
+    // system that folds case its delete would remove the other branch's file.
+    let tip = s.ok(&work, &["rev-parse", "HEAD"]);
+    s.ok(&work, &["pack-refs", "--all"]);
+    let packed = work.join(".git/packed-refs");
+    let mut refs = std::fs::read_to_string(&packed).unwrap();
+    refs.push_str(&format!("{tip} refs/heads/Main\n"));
+    std::fs::write(&packed, refs).unwrap();
+    for op in [BranchOp::Delete("Main".into()), BranchOp::Switch("Main".into()), BranchOp::Create("MAIN".into())] {
+        assert!(branch_op(&path, &op).is_err_and(|e| e.to_string() == BRANCH_TWIN), "{op:?}");
+    }
+    std::fs::write(&packed, std::fs::read_to_string(&packed).unwrap().replace(&format!("{tip} refs/heads/Main\n"), "")).unwrap();
+    assert!(same_file_name("caf\u{e9}", "cafe\u{301}") && same_file_name("Topic", "topic"));
+    assert!(!same_file_name("topic", "topic2") && !same_file_name("caf\u{e9}", "cafe") && !same_file_name("caf\u{e9}", "th\u{e9}"));
+    // No branch command while a merge is not finished: the view holds no MERGE_HEAD for git to see.
+    std::fs::write(work.join(".git/MERGE_HEAD"), format!("{tip}\n")).unwrap();
+    for op in [BranchOp::Switch("topic".into()), BranchOp::Create("other".into()), BranchOp::Delete("topic".into())] {
+        assert!(branch_op(&path, &op).is_err_and(|e| e.to_string() == BRANCH_MID_OPERATION), "{op:?}");
+    }
+    std::fs::remove_file(work.join(".git/MERGE_HEAD")).unwrap();
+    // A branch another worktree is rebasing is in use, though that worktree's HEAD is detached.
+    let wt_git = work.join(".git/worktrees/wt");
+    std::fs::create_dir(wt_git.join("rebase-merge")).unwrap();
+    std::fs::write(wt_git.join("rebase-merge/head-name"), "refs/heads/topic\n").unwrap();
+    assert!(branch_op(&path, &BranchOp::Delete("topic".into())).is_err_and(|e| e.to_string() == BRANCH_IN_WORKTREE));
+    std::fs::remove_dir_all(wt_git.join("rebase-merge")).unwrap();
+    // A deleted branch leaves no reflog that would stop a branch named under it.
+    s.ok(&work, &["branch", "gone"]);
+    assert!(work.join(".git/logs/refs/heads/gone").is_file());
+    assert_eq!(run(BranchOp::Delete("gone".into())).0, true);
+    forget_reflog(&path, "gone");
+    assert!(!work.join(".git/logs/refs/heads/gone").exists());
+    s.ok(&work, &["branch", "gone/sub"]);
+    s.ok(&work, &["branch", "-D", "gone/sub"]);
+    // A name that is an option, or one git would read as something else, never reaches git.
+    for odd in ["-D", "--force", "a b", "a..b", "@", "x.lock", "a:b", ""] {
+        assert!(branch_op(&path, &BranchOp::Switch(odd.into())).is_err(), "{odd}");
+        assert!(branch_op(&path, &BranchOp::Create(odd.into())).is_err(), "{odd}");
+        assert!(branch_op(&path, &BranchOp::Delete(odd.into())).is_err(), "{odd}");
+    }
+    s.ok(&work, &["branch", "-D", "topic"]);
+    assert_eq!(s.take(), BTreeSet::new(), "a branch switch, create or delete ran a program the repository names");
+
     // Remotes whose transport runs a program: ssh, a git:// proxy, and a password over https.
     let port = asks_for_a_password();
     for url in ["ssh://127.0.0.1:1/x.git".to_string(), "git://127.0.0.1:1/x.git".into(), format!("http://127.0.0.1:{port}/x.git")] {

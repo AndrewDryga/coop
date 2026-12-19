@@ -1037,6 +1037,26 @@ A fork whose loop stopped says coop's reason, and the cause coop printed under "
 the end of the loop's output; **Ask why** sends those lines to the fork's agent in the
 Conversation tab and opens it. Both are off, with the reason on hover, while the fork's agent works.
 
+### Branches
+
+On a project's branch page, the branch name opens the branch menu. It lists the repository's
+local branches with the current one ticked. A row switches to its branch (`git switch`), the
+field under the list creates a branch at the current commit and switches to it
+(`git switch -c`), and the bin on a row deletes that branch (`git branch -d`, never forced). A
+fork and a linked worktree have no branch menu.
+
+- A switch and a new branch wait while a loop or an agent works in the project, and every
+  branch command waits for a push, a sign or an update that is running.
+- Git refuses a switch that would overwrite your uncommitted changes. The app says which file.
+- A branch with commits on no other local branch asks first. Git still deletes it only when
+  those commits are on its remote or merged into the current branch.
+- The app refuses a branch command while a merge, rebase, cherry-pick, revert or bisect is not
+  finished, for a branch another worktree has checked out or is rebasing, and for a name that
+  differs from another branch only in letter case or accents. Use a terminal for those.
+- A typed name is checked before Git sees it: no spaces, no leading `-`, none of `~^:?*[\`.
+- A deleted branch's `branch.<name>.*` settings stay in the repository's config, so a later
+  branch of the same name follows the same remote branch.
+
 ## Comments for an agent
 
 Each hunk starts with a row that names the lines it covers, such as **Lines 38–64**, and the

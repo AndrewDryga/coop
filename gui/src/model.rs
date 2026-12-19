@@ -4751,6 +4751,44 @@ pub fn rebase_ask(branch: &str, upstream: &str) -> String {
     )
 }
 
+/// Git's reason a branch switch, create or delete failed, in one sentence without its last full
+/// stop. File names are git's and read as plain text.
+pub fn branch_failure(output: &str) -> String {
+    // The files git lists under the line, tab-indented: the first, and how many more.
+    let files = || {
+        let listed: Vec<&str> = output.lines().filter_map(|l| l.strip_prefix('\t')).map(str::trim).filter(|l| !l.is_empty()).collect();
+        match listed.as_slice() {
+            [] => String::new(),
+            [one] => format!(" {one}"),
+            [first, rest @ ..] => format!(" {first} and {} more", rest.len()),
+        }
+    };
+    if output.contains("Your local changes to the following files would be overwritten") {
+        format!("your uncommitted changes to{} would be overwritten. Commit or discard them first", files())
+    } else if output.contains("untracked working tree files would be overwritten") {
+        let files = files();
+        let files = if files.contains(" more") || files.is_empty() { format!("the files{files}") } else { format!("the file{files}") };
+        format!("{files} that Git does not track would be overwritten. Move or remove them first")
+    } else if output.contains("is not fully merged") {
+        "it has commits that are on no other branch and not on its remote. co:op never forces a delete".into()
+    } else if output.contains("already exists") {
+        "a branch with that name exists".into()
+    } else if output.contains("invalid reference") || output.contains("not found") {
+        "the branch is no longer there".into()
+    } else if let Some(own) = [crate::git::BRANCH_MID_OPERATION, crate::git::BRANCH_TWIN, crate::git::BRANCH_IN_WORKTREE, crate::git::ODD_NAME]
+        .into_iter()
+        .find(|own| output.contains(own))
+    {
+        own.trim_end_matches('.').into()
+    } else if output.contains("checked out at") || output.contains("used by worktree") {
+        crate::git::BRANCH_IN_WORKTREE.into()
+    } else if output.contains("you need to resolve your current index first") || output.contains("needs merge") {
+        "the checkout has a merge or rebase that is not finished".into()
+    } else {
+        git_failure(output)
+    }
+}
+
 pub fn git_failure(output: &str) -> String {
     // The branch a pull follows was deleted on the remote: git says so over two lines.
     if output.contains("but no such ref was fetched") {

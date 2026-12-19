@@ -278,6 +278,7 @@ pub enum ServiceAction {
 }
 
 pub mod blocked;
+pub mod branches;
 
 /// An update from the remote that stopped on a conflict and was undone.
 pub struct BranchConflict {
@@ -1327,6 +1328,16 @@ pub struct Shell {
     pub pulling: Vec<String>,
     /// The project branches whose last update from the remote stopped on a conflict.
     pub branch_conflicts: HashMap<String, BranchConflict>,
+    /// The name typed for a new branch in the branch menu.
+    pub branch_new: gpui::Entity<crate::input::TextInput>,
+    /// The local branches of the project whose branch menu is open, once read.
+    pub branch_list: Option<(String, Vec<String>)>,
+    /// The project a branch command is running in.
+    pub branch_busy: Option<String>,
+    /// A branch delete that waits for its second press.
+    pub branch_delete: Option<branches::DeleteAsk>,
+    /// The simulation's branches, by project.
+    demo_branches: HashMap<String, Vec<String>>,
     /// The last check or merge run on each fork, by (simulated, project, fork).
     pub check_runs: HashMap<(bool, String, String), Arc<Op>>,
     /// The newest Fetch the full history from setup, running or ended.
@@ -1552,6 +1563,8 @@ impl Shell {
         }
         cx.subscribe(&review_ask, |this: &mut Shell, _, _: &crate::input::Submitted, cx| this.first_read(cx)).detach();
         let console_input = cx.new(|cx| crate::input::TextInput::new("Type an answer and press Return", cx));
+        let branch_new = cx.new(|cx| crate::input::TextInput::new("New branch name", cx).bare());
+        cx.observe(&branch_new, |_, _, cx| cx.notify()).detach();
         cx.subscribe(&console_input, |this: &mut Shell, _, _: &crate::input::Submitted, cx| this.console_send(cx)).detach();
         cx.subscribe(&console_input, |this: &mut Shell, _, nudge: &crate::input::Nudge, _| {
             this.drawer_escaped |= *nudge == crate::input::Nudge::Escape;
@@ -2038,6 +2051,11 @@ impl Shell {
             just_merged: None,
             pulling: Vec::new(),
             branch_conflicts: HashMap::new(),
+            branch_new,
+            branch_list: None,
+            branch_busy: None,
+            branch_delete: None,
+            demo_branches: HashMap::new(),
             check_runs: HashMap::new(),
             history_fetch: None,
             step: None,
