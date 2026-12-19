@@ -19,7 +19,6 @@ fn need_word(kind: NeedKind) -> &'static str {
         NeedKind::Host => "host session", // words: the agent's prompt uses coop's own term
         NeedKind::Review => "review",
         NeedKind::SignIn => "sign-in",
-        NeedKind::Blocked => "blocked host",
         NeedKind::Build => "box build",
         NeedKind::Approval => "approval",
         NeedKind::Unsigned => "unsigned commits",

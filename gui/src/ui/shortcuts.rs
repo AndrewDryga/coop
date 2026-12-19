@@ -194,7 +194,6 @@ impl Shell {
                 self.open_task(project, &id, cx);
                 self.thread_follow.set(true);
             }
-            NeedRoute::Blocked => self.open_blocked(project, n.argv.last().map(String::as_str).unwrap_or(""), n.fork.as_deref(), cx),
             NeedRoute::ForkConversation(name) => {
                 self.open_fork(project, &name, cx);
                 self.tab = Tab::Activity;

@@ -535,7 +535,7 @@ impl Shell {
 
     fn open_checkout_at(&mut self, project: &str, dir: String, fork: Option<ForkTarget>, cx: &mut Context<Self>) {
         self.dismiss_transient_controls();
-        let filter = cx.new(|cx| TextInput::new("Filter files", cx).bare());
+        let filter = cx.new(|cx| TextInput::new("Find files", cx).bare());
         let message = cx.new(|cx| TextInput::new("Describe what changed and why", cx).area().bare().low());
         self.stash_checkout_notes(cx);
         let comments = self.checkout_notes.remove(&(project.to_string(), dir.clone())).unwrap_or_else(|| Comments::new(cx));
@@ -1067,14 +1067,15 @@ fn file_list(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div {
                                             this.checkout_click(&preview, i, m.platform || m.control, m.shift, cx);
                                         })),
                                 )
-                                // The right click's menu, for the keyboard too: shown under the pointer or on focus.
+                                // The right click's menu for the keyboard: a Tab stop that takes no room and
+                                // shows only while the keyboard is on it.
                                 .when(enabled, |d| {
                                     d.child(
                                         small_icon_button(("checkout-more", i))
-                                            .opacity(0.)
-                                            .group_hover("checkout-row", |s| s.opacity(1.))
+                                            .w(px(0.))
+                                            .overflow_hidden()
+                                            .focus_visible(|s| s.w(px(theme::HEIGHT_INLINE)))
                                             .child(icon(Glyph::More, theme::ICON_SM, theme::body()))
-                                            .tooltip(tip("Opens the menu to stage or discard this file"))
                                             .on_click(cx.listener(move |this, ev: &gpui::ClickEvent, _, cx| {
                                                 this.checkout_menu(&more, i, ev.position(), cx)
                                             })),
@@ -1124,7 +1125,12 @@ pub fn render(shell: &Shell, r: &Review, w: &World, cx: &mut Context<Shell>) -> 
     if let Some(e) = &r.read_error {
         return page
             .when(!r.comments.is_empty(cx) || shell.run_menu == Some(comments::MENU), |d| d.child(comments::toolbar(shell, r, cx)))
-            .child(notice(Tone::Fail, "Could not read changes", SharedString::from(e.clone())));
+            .child(if r.fork.is_some() && e.ends_with(crate::git::checkout::NO_BRANCH) {
+                // A fork whose agent is rebasing is on no branch for a while: not a failure.
+                notice(Tone::Info, "The fork is in the middle of a rebase", "Its uncommitted changes show here when the rebase ends.")
+            } else {
+                notice(Tone::Fail, "Could not read changes", SharedString::from(e.clone()))
+            });
     }
     if let Some(e) = &r.error {
         page = page.child(notice(Tone::Fail, "Could not finish the request", SharedString::from(e.clone())));

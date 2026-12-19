@@ -4,7 +4,7 @@ use gpui::{Div, ElementId, FontWeight, SharedString, Stateful, div, prelude::*, 
 
 use crate::theme::{self, alpha};
 use crate::glyph::Glyph;
-use crate::ui::{Page, Shell, icon, num, tip};
+use crate::ui::{Facts, Page, Shell, fact_tip, icon, num, tip};
 
 /// Keep the full value with any label that can lose text. GPUI's layout contains
 /// the actual ellipsis after shaping, including on a clamped final line.
@@ -498,10 +498,11 @@ fn reasoned(base: Stateful<Div>, why: impl Into<SharedString>, stop: bool) -> St
 
 /// A control whose rarely needed detail, such as the startup steps and their times, is in its
 /// tooltip under the pointer, and beside it when Tab reaches it (`focused_why`): a hover card
-/// the keyboard reaches too. A line of `says` is a line of the card.
+/// the keyboard reaches too. A line of `says` is a row of the card, "label · value" a labelled fact.
 pub fn detailed(base: Stateful<Div>, says: impl Into<SharedString>) -> Stateful<Div> {
     let says = says.into();
-    let base = base.tab_index(0).focus_visible(|s| s.shadow(focus_ring())).tooltip(tip(says.clone()));
+    let facts = Facts::from_lines(&says);
+    let base = base.tab_index(0).focus_visible(|s| s.shadow(focus_ring())).tooltip(fact_tip(move || facts.clone()));
     shown_on_focus(base, "Detail", says)
 }
 
@@ -693,13 +694,30 @@ pub fn side_panel_head(
     close: Stateful<Div>,
 ) -> Div {
     let both = status.is_some() && context.is_some();
-    div()
-        .flex_none()
-        .px(px(theme::SPACE_20))
-        .pt(px(theme::SPACE_16))
-        .pb(px(theme::SPACE_16))
-        .border_b_1()
-        .border_color(theme::rule())
+    let frame = div().flex_none().px(px(theme::SPACE_20)).pt(px(theme::SPACE_16)).pb(px(theme::SPACE_16)).border_b_1().border_color(theme::rule());
+    // With nothing to say over the title, the title and the close button share one row.
+    if status.is_none() && context.is_none() {
+        return frame.child(
+            div()
+                .min_h(px(theme::HEIGHT_REGULAR))
+                .flex()
+                .items_center()
+                .gap(px(theme::SPACE_8))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .font_family(theme::DISPLAY)
+                        .text_size(px(theme::TEXT_XL))
+                        .line_height(px(theme::LINE_XL))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme::text())
+                        .child(title),
+                )
+                .child(close),
+        );
+    }
+    frame
         .child(
             div()
                 .h(px(theme::HEIGHT_REGULAR))
@@ -1197,7 +1215,7 @@ pub fn disabled_menu_row(id: impl Into<ElementId>, label: impl Into<SharedString
     reasoned(menu_item(id, false), why, false).child(div().min_w_0().clipped(label))
 }
 
-fn menu_item(id: impl Into<ElementId>, enabled: bool) -> Stateful<Div> {
+pub(crate) fn menu_item(id: impl Into<ElementId>, enabled: bool) -> Stateful<Div> {
     action_if(id, enabled)
         .h(px(theme::ROW_MENU))
         .px(px(theme::SPACE_8))

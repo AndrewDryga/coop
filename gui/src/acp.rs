@@ -406,12 +406,14 @@ struct Startup {
     changed: std::time::Instant,
     active: bool,
     retry: bool,
+    /// When the startup ended.
+    ended: Option<std::time::Instant>,
 }
 
 impl Startup {
     fn new() -> Self {
         let now = std::time::Instant::now();
-        Self { label: "Checking the project", started: now, changed: now, active: true, retry: false }
+        Self { label: "Checking the project", started: now, changed: now, active: true, retry: false, ended: None }
     }
 }
 
@@ -499,6 +501,9 @@ pub struct Thread {
     rev: std::sync::atomic::AtomicU64,
     /// The change count the person last had on screen.
     read: std::sync::atomic::AtomicU64,
+    /// How many times something was said to the person: an answer ended, or a note was added.
+    /// Opening, reloading and closing the agent say nothing, so they leave it as it is.
+    said: std::sync::atomic::AtomicU64,
     last: Mutex<std::time::Instant>,
     /// When the message the agent is answering was sent.
     asked: Mutex<std::time::Instant>,
@@ -756,6 +761,7 @@ impl Thread {
             ids: std::sync::atomic::AtomicI64::new(10),
             rev: std::sync::atomic::AtomicU64::new(0),
             read: std::sync::atomic::AtomicU64::new(0),
+            said: std::sync::atomic::AtomicU64::new(0),
             last: Mutex::new(std::time::Instant::now()),
             asked: Mutex::new(std::time::Instant::now()),
         })
@@ -872,13 +878,13 @@ impl Thread {
 
     /// The person has what was said on screen.
     pub fn mark_read(&self) {
-        self.read.store(self.rev(), Ordering::Relaxed);
+        self.read.store(self.said.load(Ordering::Relaxed), Ordering::Relaxed);
     }
 
     /// The agent answered and the person has not looked yet.
     pub fn unread(&self) -> bool {
         !self.busy()
-            && self.read.load(Ordering::Relaxed) != self.rev()
+            && self.read.load(Ordering::Relaxed) != self.said.load(Ordering::Relaxed)
             && matches!(locked(&self.items).last(), Some(Item::Agent(_) | Item::Note(_)))
     }
 
@@ -961,6 +967,16 @@ impl Thread {
         self.touch();
     }
 
+    /// This conversation's startup as background work: when it began, when it ended, and
+    /// whether it failed. None before any startup has written a line.
+    pub fn startup_work(&self) -> Option<(std::time::Instant, Option<std::time::Instant>, bool)> {
+        if locked(&self.startup_output).lines.is_empty() {
+            return None;
+        }
+        let step = *locked(&self.startup);
+        Some((step.started, if step.active { None } else { step.ended.or(Some(step.changed)) }, step.retry))
+    }
+
     fn finish_startup(&self, detail: &'static str) {
         let mut step = locked(&self.startup);
         if !step.active {
@@ -968,6 +984,7 @@ impl Thread {
         }
         step.active = false;
         step.retry = detail != "Ready";
+        step.ended = Some(std::time::Instant::now());
         let finished = *step;
         locked(&self.timings).push((finished.label, finished.changed.elapsed().as_secs_f64()));
         drop(step);
@@ -1099,7 +1116,11 @@ impl Thread {
 
     pub fn push(&self, item: Item) {
         if self.spec.argv.is_empty() && matches!(item, Item::Agent(_)) {
+            self.said.fetch_add(1, Ordering::Relaxed);
             self.set(State::Waiting);
+        }
+        if matches!(item, Item::Note(_)) {
+            self.said.fetch_add(1, Ordering::Relaxed);
         }
         Arc::make_mut(&mut locked(&self.items)).push(item);
         self.touch();
@@ -1758,6 +1779,8 @@ impl Thread {
                     }
                     tools.clear();
                     self.sending.store(0, Ordering::Release);
+                    // The answer ended: that is what the person has not read yet.
+                    self.said.fetch_add(1, Ordering::Relaxed);
                     self.set(State::Waiting);
                     self.keep();
                 }
@@ -2097,6 +2120,7 @@ mod tests {
             changed: now - std::time::Duration::from_secs(25),
             active: true,
             retry: false,
+            ended: None,
         };
         t.startup_step("Opening the conversation", false);
         let (step, total) = t.startup_times();

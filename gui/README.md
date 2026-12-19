@@ -399,9 +399,8 @@ and yellow marks time blocked. Hover a segment for its dates and duration. The
 in-progress total adds separate claims and excludes waits. Older tasks may only
 have recorded loop work or no timing information.
 The − and + buttons beside 24h, 7d and 30d zoom the chart, as Cmd or Ctrl with the scroll wheel
-does over it, and a trackpad pinch over the chart, both about the pointer; **Fit** is lit while the chart is zoomed and returns it to the range. At the right end of
-the figures' row a legend names the planned slot, the waits-for arrow and the line for now; when
-the row cannot hold the figures and the whole legend, the legend is left out.
+does over it, and a trackpad pinch over the chart, both about the pointer; a click on 24h, 7d or 30d returns the chart to that whole range. A label
+that stands for several close releases lists them on a click, and a click on one picks it.
 
 The toolbar keeps two rows at every width, so the board does not move when a task's panel opens:
 the views, search and **New task** on the first, the labels on the second. Short of room the
@@ -440,9 +439,10 @@ are several): the field and **Send answer**, with no agent controls. A press on 
 (a check marks it; a second press clears it), and **Use recommendation** chooses the option the
 recommendation names. The button then names the choice, as in **Send answer B**. Words typed in the
 field are sent alone, or under the chosen option. Return sends too. When coop refuses the answer,
-its reason shows over the field and the answer stays. **Ask an agent instead** turns the area into
-the message box to the task's agent, which leaves the task blocked, and **Answer the question**
-turns it back.
+its reason shows over the field and the answer stays. Two tabs over the field, **Answer** and
+**Ask an agent**, with **Actions** at their right, switch the area to the message box to the task's
+agent, which leaves the task blocked, and back. The **Decision** title shows how many questions
+still wait for an answer.
 
 When a task's agent stops, its notice has the button that fixes the cause: **Open Accounts** when
 the reason is a sign-in, **Start again** otherwise. Sending a message also starts it again. In the
@@ -1174,8 +1174,9 @@ does not name it back is not read, nor is one whose object or ref store links el
   elsewhere with `coop stop <id>`. On Boxes, Stop on a dev server's row, a fork's included, runs
   `coop stop <id>` for that box and leaves the fork's loop running; Stop on a detached fork's agent
   row stops its loop with `coop fork stop <name>`. A start that failed shows a notice with its last lines and
-  **Show the log**. A project with no `serve.command` offers **Set up preview**, which files a task for
-  its agent. With All projects chosen, Overview lists each project whose preview runs, with **Open**.
+  **Show the log**. A project with no `serve.command` shows no preview control in its title row; a new
+  one is offered **Set up preview**, which files a task for its agent, on its Setup page once its
+  sandbox is ready and on its empty Tasks board. With All projects chosen, Overview lists each project whose preview runs, with **Open**.
   While the checkout's network access waits for approval (the request Needs you offers to review),
   Start preview reads no start review: it opens that access review on the Network page, the fork's
   own for a fork, and keeps the start. After **Approve** the window goes back to the page Start was

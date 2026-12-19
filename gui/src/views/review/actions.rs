@@ -728,10 +728,7 @@ fn job_row(check: &actions::Check, repo: &str, cx: &Context<Shell>) -> Stateful<
                 .child(div().text_color(theme::muted()).clipped(check.detail())),
         )
         .child(
-            ButtonSize::SMALL
-                .icon(icon(Glyph::OpenOutside, theme::ICON_SM, theme::body()))
-                .button(gpui::SharedString::from(format!("github-job-show-{key}")), "Show the run", false)
-                .tooltip(tip("Opens this job's run on GitHub"))
+            icon_button(gpui::SharedString::from(format!("github-job-show-{key}")), Glyph::OpenOutside, "Shows this job's run on GitHub")
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     this.shut_run_menu(cx);

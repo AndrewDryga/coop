@@ -471,6 +471,79 @@ pub fn pulse(color: Hsla, phase: f32) -> impl IntoElement + Styled {
     )
 }
 
+/// Background work under way: the activity mark as a faint trace, with a bright stretch that runs
+/// along it from left to right and fades out behind its head, as a signal crosses a monitor.
+pub fn heartbeat(color: Hsla) -> impl IntoElement + Styled {
+    // The Lucide "activity" line on its 24-unit grid, as straight pieces.
+    const LINE: [(f32, f32); 8] = [(2., 12.), (4.6, 12.), (6.5, 10.4), (9., 2.6), (15., 21.4), (17.5, 13.6), (19.4, 12.), (22., 12.)];
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let side = f32::from(bounds.size.width).min(f32::from(bounds.size.height));
+            let (left, top) = (f32::from(bounds.center().x) - side / 2., f32::from(bounds.center().y) - side / 2.);
+            let at = |(x, y): (f32, f32)| (left + x / 24. * side, top + y / 24. * side);
+            let points: Vec<(f32, f32)> = LINE.iter().map(|p| at(*p)).collect();
+            let width = (side / 24. * 2.).max(1.2);
+            let stroke = |window: &mut Window, line: &[(f32, f32)], color: Hsla| {
+                if line.len() < 2 {
+                    return;
+                }
+                let mut b = PathBuilder::stroke(px(width));
+                b.move_to(pt(line[0].0, line[0].1));
+                for p in &line[1..] {
+                    b.line_to(pt(p.0, p.1));
+                }
+                if let Ok(path) = b.build() {
+                    window.paint_path(path, color);
+                }
+            };
+            if still() {
+                return stroke(window, &points, color);
+            }
+            stroke(window, &points, alpha(color, 0.28));
+            // Where along the line a length falls.
+            let lengths: Vec<f32> = points.windows(2).map(|w| ((w[1].0 - w[0].0).powi(2) + (w[1].1 - w[0].1).powi(2)).sqrt()).collect();
+            let total: f32 = lengths.iter().sum();
+            let place = |d: f32| {
+                let mut left = d.clamp(0., total);
+                for (i, len) in lengths.iter().enumerate() {
+                    if left <= *len || i + 1 == lengths.len() {
+                        let t = if *len > 0. { (left / len).min(1.) } else { 0. };
+                        return (i, (points[i].0 + (points[i + 1].0 - points[i].0) * t, points[i].1 + (points[i + 1].1 - points[i].1) * t));
+                    }
+                    left -= len;
+                }
+                (0, points[0])
+            };
+            // The stretch between two lengths, with the corners it passes.
+            let stretch = |from: f32, to: f32| {
+                let ((i, a), (j, b)) = (place(from), place(to));
+                let mut line = vec![a];
+                line.extend(points[i + 1..=j].iter().copied());
+                line.push(b);
+                line
+            };
+            // The head crosses the line and runs a little past its end, so the tail leaves too;
+            // then a short rest before the next pass.
+            let tail = total * 0.55;
+            let beat = (now() as f32 / 1.5).fract();
+            let head = (beat / 0.8).min(1.) * (total + tail);
+            // Brightest at the head, fading in three steps behind it.
+            for (k, strength) in [(3., 0.35), (2., 0.6), (1., 1.0)] {
+                let (from, to) = ((head - tail * k / 3.).max(0.), head.min(total));
+                if to > from {
+                    stroke(window, &stretch(from, to), alpha(color, strength));
+                }
+            }
+            if head <= total {
+                let (_, (x, y)) = place(head);
+                dot(window, x, y, width * 0.9, color);
+            }
+            window.request_animation_frame();
+        },
+    )
+}
+
 /// A ring filled clockwise from the top by `frac`, over a faint whole ring: how full something is.
 pub fn gauge(frac: f32, color: Hsla) -> impl IntoElement + Styled {
     canvas(

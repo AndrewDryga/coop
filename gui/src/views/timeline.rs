@@ -23,9 +23,10 @@ use crate::ui::*;
 type Wait = (f64, f64);
 type CommitMark<'a> = (Option<f32>, Option<f32>, bool, &'a Shipped);
 
-/// The most finished tasks a project lists at once, of those in the window.
-const CLOSED_SHOWN: usize = 40;
 const ROW: f32 = 36.;
+/// The height of the dates over the chart, and of the strip under them that holds the release labels.
+const AXIS: f32 = 30.;
+const RELEASE_STRIP: f32 = 24.;
 /// How much of the chart lies past now, as a share of the days before it.
 const AHEAD: f64 = 0.6;
 /// The widest and narrowest the chart zooms: days before now.
@@ -66,8 +67,6 @@ enum Line<'a> {
     /// The rest of a project, by what they wait for.
     Group(&'static str, usize),
     Task(Item<'a>),
-    /// The finished tasks in view past the newest `CLOSED_SHOWN`: a click lists them all.
-    More(&'a Project, usize),
 }
 
 /// About how wide a release label is: the tag, and "+N" when it stands for N more.
@@ -94,12 +93,24 @@ fn merge_labels(marks: &[(f32, &str)]) -> Vec<Vec<usize>> {
     groups
 }
 
-/// Keeps the first `CLOSED_SHOWN` of a project's finished tasks, newest first, unless `all`.
-/// Returns how many it left out.
-fn keep_newest<T>(done: &mut Vec<T>, all: bool) -> usize {
-    let more = if all { 0 } else { done.len().saturating_sub(CLOSED_SHOWN) };
-    done.truncate(done.len() - more);
-    more
+/// What a release label says on hover: each of its tags, newest first, with when it was made
+/// and what it holds, and its project when the chart shows releases of more than one.
+fn release_facts(group: &[(&str, &Tag)], projects: bool) -> Facts {
+    let mut facts = Facts::default();
+    facts.rows = group
+        .iter()
+        .rev()
+        .map(|(project, t)| {
+            let mut line = vec![FactText::Ago(t.at)];
+            line.extend(t.holds().into_iter().flat_map(|h| [FactText::Dot, FactText::Quiet(h)]));
+            let mut lines = vec![line];
+            if projects {
+                lines.push(vec![FactText::Quiet(project.to_string())]);
+            }
+            Fact::Item(t.name.clone(), lines)
+        })
+        .collect();
+    facts
 }
 
 /// The rows, as a range of `count`, that a view `seen` pixels tall scrolled `top` down shows,
@@ -262,13 +273,6 @@ fn waits(t: &Task, now: f64) -> (Vec<Wait>, Option<Wait>) {
         None => None,
     };
     (ended, open.map(|at| (day_frac(at), now)))
-}
-
-/// How long the task waited for the person between `start` and now. A blocked task whose
-/// questions are all answered waits on its loop, not on the person, so its current wait is left out.
-fn waited_for_you(t: &Task, start: f64, now: f64) -> f64 {
-    let (ended, open) = waits(t, now);
-    ended.into_iter().chain(open.filter(|_| t.needs_answer)).map(|(a, b)| (b.min(now) - a.max(start)).max(0.0)).sum()
 }
 
 fn open_item<'a>(p: &'a Project, t: &'a Task, now: f64) -> Item<'a> {
@@ -598,10 +602,8 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
         // The open task keeps its row wherever the window moves, in its place by date.
         let open = |i: &Item| shell.task.as_ref().is_some_and(|(pr, id)| *pr == p.name && *id == i.t.id);
         let kept = done.iter().position(open).map(|ix| done.remove(ix));
-        // The newest of them are listed; the group counts them all and a row after it lists the rest.
         done.retain(|i| i.end >= start && i.begin <= start + total && shown(i));
         done.sort_by(newest_done_first);
-        let more = keep_newest(&mut done, shell.timeline_all_done.contains(&p.name));
         if let Some(item) = kept {
             let at = done.partition_point(|i| newest_done_first(i, &item).is_lt());
             done.insert(at, item);
@@ -611,15 +613,12 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
         let since = |t: &Task| waits(t, now).1.map_or(now, |w| w.0);
         blocked.sort_by(|a, b| since(a.t).total_cmp(&since(b.t)));
         let [started, queued] = by_state(queued);
-        for (name, mut items, more) in [started, queued, (TaskState::Blocked.label(), blocked, 0), (TaskState::Done.label(), done, more)] {
+        for (name, mut items, more) in [started, queued, (TaskState::Blocked.label(), blocked, 0), (TaskState::Done.label(), done, 0)] {
             items.retain(shown);
             if !items.is_empty() {
                 // A group counts its rows, a task that waits for its time included.
                 body.push(Line::Group(name, items.len() + more));
                 body.extend(items.into_iter().map(Line::Task));
-            }
-            if more > 0 {
-                body.push(Line::More(p, more));
             }
         }
         if body.is_empty() {
@@ -655,33 +654,10 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
         spent += segs.iter().map(|s| s.cost).sum::<f32>();
     }
     took.sort_by(f64::total_cmp);
-    // The share of the open tasks' time in view that was spent waiting for the person.
-    let (mut waited, mut open_time) = (0.0f64, 0.0f64);
-    for p in projects {
-        // An answered task back in the queue is still open work that waited for the person.
-        for t in p.tasks.iter().filter(|t| {
-            matches!(t.state, TaskState::InProgress | TaskState::Blocked)
-                || (t.state == TaskState::Todo && !t.more.blocked_periods.is_empty())
-        }) {
-            let from = filed_of(t).unwrap_or(now).max(start);
-            open_time += (now - from).max(0.0);
-            waited += waited_for_you(t, start, now);
-        }
-    }
-    let per_day = finished.len() as f64 / (now - start).max(1.0 / 24.0);
     // Each figure: its value, its words, and what its tooltip says.
-    let mut shown: Vec<(String, &'static str, &'static str, gpui::Hsla)> = vec![(
-        if per_day >= 10.0 { format!("{per_day:.0}") } else { format!("{per_day:.1}") },
-        "finished a day",
-        "Tasks closed by a commit in the time the chart shows, per day.",
-        theme::text(),
-    )];
+    let mut shown: Vec<(String, &'static str, &'static str, gpui::Hsla)> = Vec::new();
     if let Some(days) = took.get(took.len() / 2).copied() {
         shown.push((fmt_dur((days * 86_400.0) as u64), "start to done", "The typical time from an agent's first step on a task to its last, for the tasks finished in view.", theme::text()));
-    }
-    if open_time > 0.0 {
-        let tint = if waited / open_time > 0.25 { theme::attention() } else { theme::text() };
-        shown.push((format!("{:.0}%", waited / open_time * 100.0), "waiting for you", "Of the time the open tasks in view have existed, the share spent waiting for your answer.", tint));
     }
     if recorded > 0 {
         shown.push((format!("{sent_back} of {recorded}"), "sent back by review", "Finished tasks in view whose final review sent the work back at least once.", theme::text()));
@@ -695,70 +671,15 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
     let face = |value: &str, label: &'static str, tint: gpui::Hsla| {
         div().flex().flex_none().items_baseline().gap(px(theme::SPACE_6)).child(num(value.to_string()).text_size(px(theme::TEXT_MD)).font_weight(FontWeight::SEMIBOLD).text_color(tint)).child(div().text_size(px(theme::TEXT_SM)).text_color(theme::muted()).child(label))
     };
-    // The legend sits at the right end of the figures' row when the figures and the whole legend
-    // fit on one line, and is left out when they do not: never cut, never on a row of its own.
-    // A copy of the row on one line, drawn clear and under nothing, measures that width at every
-    // frame, whether the legend shows or not.
-    let (natural, room) = shell.timeline_legend.get();
-    let with_legend = natural <= room;
-    let measured = shell.timeline_legend.clone();
-    let probe = div()
-        .absolute()
-        .top_0()
-        .left_0()
-        .opacity(0.)
-        .whitespace_nowrap()
-        .flex()
-        .items_center()
-        .gap_x(px(theme::SPACE_24))
-        .px(px(theme::SPACE_4))
-        .children(shown.iter().map(|(value, label, _, tint)| face(value, label, *tint)))
-        .child(legend())
-        .child(
-            canvas(
-                move |bounds, window, _| {
-                    let (natural, room) = measured.get();
-                    let now = f32::from(bounds.size.width);
-                    if now != natural {
-                        measured.set((now, room));
-                        if (now <= room) != (natural <= room) {
-                            window.on_next_frame(|window, _| window.refresh());
-                        }
-                    }
-                },
-                |_, _, _, _| {},
-            )
-            .absolute()
-            .size_full(),
-        );
-    let measured = shell.timeline_legend.clone();
-    let row_width = canvas(
-        move |bounds, window, _| {
-            let (natural, room) = measured.get();
-            let now = f32::from(bounds.size.width);
-            if now != room {
-                measured.set((natural, now));
-                if (natural <= now) != (natural <= room) {
-                    window.on_next_frame(|window, _| window.refresh());
-                }
-            }
-        },
-        |_, _, _, _| {},
-    )
-    .absolute()
-    .size_full();
     // The figures wrap onto a second line in a narrow window, never cut in a word.
     let figures = div()
         .relative()
         .flex_none()
-        .min_h(px(34.))
-        .py(px(theme::SPACE_6))
+        .when(!shown.is_empty(), |d| d.min_h(px(34.)).py(px(theme::SPACE_6)))
         .px(px(theme::SPACE_4))
         .flex()
         .items_center()
         .gap_x(px(theme::SPACE_24))
-        .child(row_width)
-        .child(probe)
         .child(
             div()
                 .flex_1()
@@ -769,8 +690,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                 .gap_x(px(theme::SPACE_24))
                 .gap_y(px(theme::SPACE_4))
                 .children(shown.iter().map(|(value, label, says, tint)| face(value, label, *tint).id(*label).tooltip(tip(*says)))),
-        )
-        .when(with_legend, |d| d.child(legend()));
+        );
 
     // Where each task's bar sits, to draw an arrow from a task to the one that waits on it.
     let mut bars: HashMap<(&str, &str), (usize, f32, f32, Kind)> = HashMap::new();
@@ -857,6 +777,99 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
         tick += step;
     }
 
+    // The releases in view, of every project, each once: projects that share a history share
+    // their tags. Labels that would overlap become one, at the newest tag's line.
+    let release = alpha(theme::body(), 0.32);
+    let mut tags: Vec<(f32, (&str, &Tag))> = Vec::new();
+    // A worktree has its repository's tags and none of its tasks: the repository's come first,
+    // so a label picks the release where its tasks are.
+    for p in spans.iter().map(|s| s.0).filter(|p| p.worktree_of.is_empty()).chain(spans.iter().map(|s| s.0).filter(|p| !p.worktree_of.is_empty())) {
+        for t in &p.releases {
+            let at = x(day_frac(t.at));
+            if (0.0..=width).contains(&at) && !tags.iter().any(|(_, (_, o))| o.name == t.name && o.at == t.at) {
+                tags.push((at, (p.name.as_str(), t)));
+            }
+        }
+    }
+    tags.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let projects = tags.iter().map(|(_, (p, _))| *p).collect::<HashSet<_>>().len();
+    let marks: Vec<(f32, &str)> = tags.iter().map(|(at, (_, t))| (*at, t.name.as_str())).collect();
+    let releases: Vec<(f32, Vec<(&str, &Tag)>)> =
+        merge_labels(&marks).into_iter().map(|g| (tags[g[g.len() - 1]].0, g.iter().map(|&k| tags[k].1).collect())).collect();
+    *shell.timeline_releases.borrow_mut() = releases.iter().map(|(at, group)| (*at, group[group.len() - 1].1.name.clone(), group.len() - 1)).collect();
+    // The dates, and under them the release labels when one is in view.
+    let axis_h = if releases.is_empty() { AXIS } else { AXIS + RELEASE_STRIP };
+    let labels = releases.iter().enumerate().map(|(k, (at, group))| {
+        let (project, newest) = group[group.len() - 1];
+        let pick = ReleasePick::Tag(project.to_string(), newest.name.clone());
+        let facts = release_facts(group, projects > 1);
+        let seen = shell.release_card.clone();
+        let (several, name) = (group.len() > 1, newest.name.clone());
+        let in_group = group.iter().any(|(p, t)| shell.task_release.as_ref() == Some(&ReleasePick::Tag(p.to_string(), t.name.clone())));
+        div()
+            .id(("release", k))
+            .absolute()
+            .top(px(AXIS + 2.))
+            .left(px(*at))
+            .h(px(18.))
+            .px(px(theme::SPACE_6))
+            .flex()
+            .items_center()
+            .gap(px(theme::SPACE_4))
+            .rounded_r(px(theme::RADIUS_4))
+            .border_1()
+            .border_color(release)
+            .bg(theme::bg())
+            .text_size(px(theme::TEXT_XS))
+            .text_color(theme::body())
+            .whitespace_nowrap()
+            .cursor_pointer()
+            .hover(|s| s.text_color(theme::text()))
+            .when(in_group, |d| d.border_color(theme::cyan()).text_color(theme::cyan()))
+            // A label that stands for several says it all in the list a click opens.
+            .when(!several, |d| {
+                d.tooltip(fact_tip(move || {
+                    *seen.borrow_mut() = Some(facts.lines());
+                    facts.clone()
+                }))
+            })
+            .when(several, |d| d.tooltip(tip("Lists these releases")))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if several {
+                    // A label that stands for several opens the list of them.
+                    this.release_group = name.clone();
+                    this.toggle_run_menu("release-group", "", cx);
+                } else if this.task_release.as_ref() == Some(&pick) {
+                    this.pick_release(None, None, cx);
+                } else {
+                    this.pick_release(Some(pick.clone()), None, cx);
+                }
+            }))
+            .child(newest.name.clone())
+            .when(group.len() > 1, |d| d.child(div().text_color(theme::muted()).child(format!("+{}", group.len() - 1))))
+    }).collect::<Vec<_>>();
+    // The releases of the label that stands for several, newest first: a click picks one.
+    let group_menu = (shell.run_menu == Some("release-group"))
+        .then(|| releases.iter().find(|(_, g)| g.len() > 1 && g[g.len() - 1].1.name == shell.release_group))
+        .flatten()
+        .map(|(at, group)| {
+            let rows = group.iter().rev().enumerate().map(|(i, (project, t))| {
+                let pick = ReleasePick::Tag(project.to_string(), t.name.clone());
+                let name = if projects > 1 { format!("{project} {}", t.name) } else { t.name.clone() };
+                let mut does = format!("{} {}", fmt_ago(t.at), weekday_time(t.at));
+                if let Some(holds) = t.holds() {
+                    does = format!("{does} · {holds}");
+                }
+                let on = shell.task_release.as_ref() == Some(&pick);
+                crate::controls::probe(crate::controls::menu_choice(("release-group-row", i), name, does, None), move || format!("release group row {i}"))
+                    .when(on, |d| d.bg(theme::wash_control_hover()))
+                    .on_click(cx.listener(move |this, _, _, cx| this.pick_release(Some(pick.clone()), None, cx)))
+            }).collect::<Vec<_>>();
+            gpui::deferred(menu_card("menu-release-group", theme::MENU_LIST, cx).top(px(AXIS + 22.)).left(px(titles + *at)).children(rows))
+                .with_priority(2)
+        });
+    // Each label's line, from under it to the rows, where the line goes on.
+    let stems = releases.iter().map(|(at, _)| div().absolute().top(px(AXIS + 20.)).bottom_0().left(px(*at)).w(px(1.)).bg(release));
     let at = x(now) - 17.;
     let (off_left, off_right) = (at < 2., width > 60. && at > width - 44.);
     let badge_left = if off_left {
@@ -870,7 +883,9 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
     let area_cell = shell.timeline_box.clone();
     let axis = div()
         .id("timeline-axis")
-        .h(px(30.))
+        .relative()
+        .children(group_menu)
+        .h(px(axis_h))
         .flex_none()
         .flex()
         .border_b_1()
@@ -910,6 +925,8 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                             .child(label.clone())
                     },
                 ))
+                .children(stems)
+                .children(labels)
                 // The Now mark stays at the edge it was scrolled past, with an arrow, and a click on
                 // it brings the chart back to now.
                 .child({
@@ -952,20 +969,9 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
             0.022
         })));
     }
-    // Each release in view: a line through its own project's rows, from under its label in the
-    // project's header row. Labels that would overlap become one.
-    let release = alpha(theme::body(), 0.32);
-    let mut releases: HashMap<usize, Vec<(f32, Vec<&Tag>)>> = HashMap::new();
-    for (p, head, rows) in &spans {
-        let tags: Vec<(f32, &Tag)> =
-            p.releases.iter().map(|t| (x(day_frac(t.at)), t)).filter(|(at, _)| (0.0..=width).contains(at)).collect();
-        let (top, bottom) = (*head as f32 * ROW + 27., (head + 1 + rows) as f32 * ROW);
-        for (at, _) in &tags {
-            under = under.child(div().absolute().top(px(top)).h(px(bottom - top)).left(px(*at)).w(px(1.)).bg(release));
-        }
-        let marks: Vec<(f32, &str)> = tags.iter().map(|(at, t)| (*at, t.name.as_str())).collect();
-        let groups = merge_labels(&marks).into_iter().map(|g| (tags[g[g.len() - 1]].0, g.iter().map(|&k| tags[k].1).collect()));
-        releases.insert(*head, groups.collect());
+    // Each release in view: a line through every row, from under its label below the dates.
+    for (at, _) in &tags {
+        under = under.child(div().absolute().top_0().bottom_0().left(px(*at)).w(px(1.)).bg(release));
     }
     under = under
         .child(div().absolute().top_0().bottom_0().left(px(x(now))).w(px(1.5)).bg(alpha(theme::cyan(), 0.55)))
@@ -974,12 +980,6 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
     // What a run, a group or a bar says sits just past now, or at the chart's left edge when
     // now is off to the left.
     let pinned = (x(now) + 14.).clamp(10., (width - 240.).max(10.));
-    *shell.timeline_releases.borrow_mut() = spans
-        .iter()
-        .flat_map(|(_, head, _)| {
-            releases.get(head).into_iter().flatten().map(move |(at, tags)| (*head, *at, tags[tags.len() - 1].name.clone(), tags.len() - 1))
-        })
-        .collect();
     // The commits that carry each task's trailer, by row: the middle of the filled mark when it
     // reached main, of the ring when it was written apart from that mark or off main, and whether
     // it waits in a fork. A fork's commit that has not landed is among them, though not among what shipped.
@@ -1034,39 +1034,6 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                         chip(("fork-drop", i * 64 + k), f.name.clone()).on_drop(cx.listener(move |this, d: &DragRow, _, cx| this.drop_on_fork(d, &name, running, cx)))
                     }))
                     .child(chip(("fork-drop-new", i), "a new fork".to_string()).on_drop(cx.listener(|this, d: &DragRow, _, cx| this.run_task(&d.project, &d.id, true, cx))))
-            })
-            // The project's release labels, over the chart, each at its line. A merged label's
-            // tooltip lists its tags, newest first. A click shows the tasks of its newest tag.
-            .when_some(releases.get(&i), |d, groups| {
-                let labels = groups.iter().enumerate().map(|(k, (at, tags))| {
-                    let newest = tags[tags.len() - 1];
-                    let pick = ReleasePick::Tag(p.name.clone(), newest.name.clone());
-                    div()
-                        .id(("release", i * 64 + k))
-                        .absolute()
-                        .top(px(9.))
-                        .left(px(*at))
-                        .h(px(18.))
-                        .px(px(theme::SPACE_6))
-                        .flex()
-                        .items_center()
-                        .gap(px(theme::SPACE_4))
-                        .rounded_r(px(theme::RADIUS_4))
-                        .border_1()
-                        .border_color(release)
-                        .bg(theme::bg())
-                        .text_size(px(theme::TEXT_XS))
-                        .text_color(theme::body())
-                        .whitespace_nowrap()
-                        .cursor_pointer()
-                        .hover(|s| s.text_color(theme::text()))
-                        .when(shell.task_release.as_ref() == Some(&pick), |d| d.border_color(theme::cyan()).text_color(theme::cyan()))
-                        .tooltip(lines_tip(tags.iter().rev().map(|t| t.says()).collect(), shell.release_card.clone()))
-                        .on_click(cx.listener(move |this, _, _, cx| this.pick_release(Some(pick.clone()), None, cx)))
-                        .child(newest.name.clone())
-                        .when(tags.len() > 1, |d| d.child(div().text_color(theme::muted()).child(format!("+{}", tags.len() - 1))))
-                });
-                d.child(div().absolute().top_0().bottom_0().left(px(titles)).right_0().overflow_hidden().children(labels))
             }),
         Line::Run(r, count) => {
             let name = match r.kind {
@@ -1124,26 +1091,6 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
             .pb(px(theme::SPACE_8))
             .pl(px(theme::SPACE_20))
             .child(section_label(name, Some(count.to_string()))),
-        Line::More(p, more) => {
-            let project = p.name.clone();
-            action(("timeline-more", i))
-                .h(px(ROW))
-                .flex_none()
-                .flex()
-                .items_center()
-                .pl(px(theme::SPACE_20))
-                .rounded(px(theme::RADIUS_6))
-                .text_size(px(theme::TEXT_BASE))
-                .text_color(theme::muted())
-                .hover(|s| s.bg(theme::wash_hover()).text_color(theme::text()))
-                .child(format!("+{} more finished in this time range", fmt_count(more as u64)))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if !std::mem::take(&mut this.timeline_moved) {
-                        this.timeline_all_done.insert(project.clone());
-                        cx.notify();
-                    }
-                }))
-        }
         Line::Task(it) => {
             let (p, t) = (it.p, it.t);
             let run = t.run(&p.name, &w.runs);
@@ -1246,7 +1193,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                 .and_then(|r| current_since(t).or(r.started))
                 .map(|at| (x(day_frac(at)).clamp(left, right), right));
             // What the bar says when the pointer rests on it. The stages and waits drawn over it say their own.
-            let span_says = span_lines(&it, now, stuck.clone(), run, stages.map(Vec::as_slice));
+            let (span_says, span_rest) = span_facts(&it, now, stuck.clone(), run, stages.map(Vec::as_slice));
             let bar = div()
                 .id(("timeline-bar", i))
                 .absolute()
@@ -1255,7 +1202,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                 .left(px(left))
                 .w(px((right - left).max(5.)))
                 .rounded(px(theme::RADIUS_4))
-                .tooltip(lines_tip(span_says.clone(), shell.span_card.clone()));
+                .tooltip(bar_tip(span_says.title.clone().unwrap_or_default(), span_says.rows.clone(), Vec::new(), shell.span_card.clone()));
             action(("timeline-row", i))
                 .h(px(ROW))
                 .flex_none()
@@ -1357,12 +1304,9 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                         .children(periods.iter().enumerate().filter(|(_, (_, a, b))| *b >= start && *a <= end).map(
                             |(k, &(state, a, b))| {
                                 let (from, to) = (x(a).clamp(-12., width + 12.), x(b).clamp(-12., width + 12.));
-                                let mut lines = vec![
-                                    format!("{} · {}", state.label(), duration(b - a)),
-                                    format!("{} – {}", clock(a, now), if b == now { "now".into() } else { clock(b, now) }),
-                                ];
-                                let label = lines[0].clone();
-                                lines.extend(span_says.iter().skip(2).filter(|s| **s != label).cloned());
+                                let title = format!("{} · {}", state.label(), duration(b - a));
+                                let when = format!("{} – {}", clock(a, now), if b == now { "now".into() } else { clock(b, now) });
+                                let kept = span_rest.iter().filter(|f| !matches!(f, Fact::Pair(l, _) if l == state.label())).cloned().collect();
                                 div()
                                     .id(("task-period", i * 65536 + k))
                                     .absolute()
@@ -1372,7 +1316,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                                     .w(px((to - from).max(2.)))
                                     .rounded(px(theme::RADIUS_2))
                                     .bg(alpha(state_color(state), if state == TaskState::Todo { 0.25 } else { 0.68 }))
-                                    .tooltip(lines_tip(lines, shell.span_card.clone()))
+                                    .tooltip(bar_tip(title, vec![Fact::Line(vec![FactText::Text(when)])], kept, shell.span_card.clone()))
                             },
                         ))
                         // Each wait for the person, from when a question was asked: those that ended,
@@ -1392,10 +1336,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                                     .w(px((b - a).max(4.)))
                                     .rounded(px(theme::RADIUS_4))
                                     .bg(alpha(theme::attention(), 0.55))
-                                    .tooltip(lines_tip(
-                                        std::iter::once(says).chain(span_says.iter().skip(2).cloned()).collect(),
-                                        shell.span_card.clone(),
-                                    ))
+                                    .tooltip(bar_tip(says, Vec::new(), span_rest.clone(), shell.span_card.clone()))
                             },
                         ))
                         // Each stage: work green, a failed attempt red, a review blue.
@@ -1417,10 +1358,10 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                                 .w(px((b - a).max(3.)))
                                 .rounded(px(theme::RADIUS_2))
                                 .bg(alpha(tint, if done { 0.62 } else { 0.85 }))
-                                .tooltip(lines_tip(
-                                    std::iter::once(format!("{} · {took} · {}{cost}", s.name(), s.agent))
-                                        .chain(span_says.iter().skip(2).filter(|s| !s.starts_with("Agent ")).cloned())
-                                        .collect(),
+                                .tooltip(bar_tip(
+                                    format!("{} · {took} · {}{cost}", s.name(), s.agent),
+                                    Vec::new(),
+                                    span_rest.iter().filter(|f| !matches!(f, Fact::Pair(l, _) if l == "Agent")).cloned().collect(),
                                     shell.span_card.clone(),
                                 ))
                                 // A review that sent the work back ends in a mark of its own.
@@ -1628,55 +1569,75 @@ fn recorded_work(stages: &[crate::history::Seg]) -> Option<String> {
     (total > 0.).then(|| duration(total))
 }
 
-/// What a task's bar says in its tooltip: its state, when it was filed and when it closed, started
-/// or is expected to finish, and the agent on it, or the agent of its last recorded stage.
-fn span_lines(it: &Item, now: f64, stuck: Option<String>, run: Option<&Run>, stages: Option<&[crate::history::Seg]>) -> Vec<String> {
+/// What a task's bar says in its tooltip: its state over when it was filed and when it closed,
+/// started or is expected to finish; then, apart, what the stages and waits drawn over the bar
+/// repeat under their own titles: how long it spent in each state, and the agent on it, or the
+/// agent of its last recorded stage.
+fn span_facts(it: &Item, now: f64, stuck: Option<String>, run: Option<&Run>, stages: Option<&[crate::history::Seg]>) -> (Facts, Vec<Fact>) {
     let t = it.t;
-    let filed = format!("Filed {}", fmt_daynum(it.filed.floor() as i64).0);
-    let mut lines = match it.kind {
-        _ if t.more.needs_host.is_some() => vec!["Needs to run outside a box".to_string(), filed],
-        Kind::Done => vec!["Done".to_string(), format!("{filed} · closed {}", clock(it.end, now))],
+    let pair = |label: &str, value: String| Fact::Pair(label.into(), vec![FactText::Text(value)]);
+    let filed = pair("Filed", fmt_daynum(it.filed.floor() as i64).0);
+    let (title, when) = match it.kind {
+        _ if t.more.needs_host.is_some() => ("Needs to run outside a box".to_string(), vec![filed]),
+        Kind::Done => ("Done".to_string(), vec![filed, pair("Closed", clock(it.end, now))]),
         Kind::Open => {
-            let started = current_since(t);
-            let started = started.map(|at| format!(" · started {}", clock(day_frac(at), now)));
-            vec![stuck.unwrap_or_else(|| "In progress".to_string()), format!("{filed}{}", started.unwrap_or_default())]
+            let started = current_since(t).map(|at| pair("Started", clock(day_frac(at), now)));
+            (stuck.unwrap_or_else(|| "In progress".to_string()), std::iter::once(filed).chain(started).collect())
         }
         Kind::Blocked => {
-            let since = waits(t, now).1.map(|(at, _)| format!(" · waiting since {}", clock(at, now)));
+            let since = waits(t, now).1.map(|(at, _)| pair("Waiting since", clock(at, now)));
             let state = if t.needs_answer { "Needs your answer" } else { "Blocked" };
-            vec![state.to_string(), format!("{filed}{}", since.unwrap_or_default())]
+            (state.to_string(), std::iter::once(filed).chain(since).collect())
         }
         Kind::Plan { held: true, .. } => {
-            vec![format!("Queued. {}", super::tasks::waits_line(it.p, t).unwrap_or_else(|| "Waits for another task".into())), filed]
+            (format!("Queued. {}", super::tasks::waits_line(it.p, t).unwrap_or_else(|| "Waits for another task".into())), vec![filed])
         }
         Kind::Plan { order, .. } => {
-            let mut lines = vec![format!("Queued, number {} in line", order + 1), filed];
-            lines.extend(it.due.map(|due| format!("Expected done about {}", clock(due, now))));
-            lines
+            let due = it.due.map(|due| pair("Expected done", format!("about {}", clock(due, now))));
+            (format!("Queued, number {} in line", order + 1), std::iter::once(filed).chain(due).collect())
         }
     };
+    let mut rest = Vec::new();
     let periods = intervals(t, now);
     let full = complete_history(t);
     if let Some(time) = duration_in(&periods, TaskState::InProgress) {
-        lines.push(format!("In progress · {time}{}", if full { "" } else { " recorded" }));
+        rest.push(pair("In progress", format!("{time}{}", if full { "" } else { " recorded" })));
     } else if let Some(time) = stages.and_then(recorded_work) {
-        lines.push(format!("Recorded work · {time}"));
+        rest.push(pair("Recorded work", time));
     } else if !full && !matches!(it.kind, Kind::Plan { .. }) {
-        lines.push("In progress · not recorded".into());
+        rest.push(pair("In progress", "not recorded".into()));
     }
     if let Some(time) = duration_in(&periods, TaskState::Todo) {
-        lines.push(format!("Queued · {time}"));
+        rest.push(pair("Queued", time));
     }
     if let Some(time) = duration_in(&periods, TaskState::Blocked) {
-        lines.push(format!("Blocked · {time}"));
+        rest.push(pair("Blocked", time));
     }
     let agent = run
         .map(|r| r.agent.clone())
         .filter(|a| !a.is_empty())
         .or_else(|| t.worker.as_ref().map(|who| who.split(" · ").next().unwrap_or("").to_string()).filter(|a| !a.is_empty()))
         .or_else(|| stages?.iter().rev().find(|s| !s.agent.is_empty()).map(|s| s.agent.clone()));
-    lines.extend(agent.map(|a| format!("Agent {a}")));
-    lines
+    rest.extend(agent.map(|a| pair("Agent", a)));
+    let mut facts = Facts::titled(title);
+    facts.rows = when.into_iter().chain(rest.iter().cloned()).collect();
+    (facts, rest)
+}
+
+/// A card of the task's bar: `title`, its own rows, then the bar's rows it keeps, and what it
+/// showed kept for the window's self-test.
+fn bar_tip(
+    title: String,
+    own: Vec<Fact>,
+    kept: Vec<Fact>,
+    seen: std::rc::Rc<std::cell::RefCell<Option<Vec<String>>>>,
+) -> impl Fn(&mut gpui::Window, &mut gpui::App) -> gpui::AnyView + 'static {
+    fact_tip(move || {
+        let mut facts = Facts::titled(title.clone());
+        facts.rows = own.iter().chain(&kept).cloned().collect();
+        *seen.borrow_mut() = Some(facts.lines());
+        facts
+    })
 }
 
 /// Whether the chart can zoom further in and further out.
@@ -1685,28 +1646,40 @@ pub fn can_zoom(shell: &Shell) -> (bool, bool) {
     (days > SPAN.0 * 1.001, days < SPAN.1 * 0.999)
 }
 
-/// The names of the marks the chart draws without words, on one line: a queued task's planned
-/// slot, the line from a task to the one it waits for, and the line for now.
-fn legend() -> Div {
-    let item = |sample: Div, label: &'static str| {
-        div().flex().flex_none().items_center().gap(px(theme::SPACE_6)).child(sample).child(label)
-    };
+/// The chart's own controls: the ranges, then zoom. A
+/// range goes back to its whole view.
+pub fn range_controls(shell: &Shell, cx: &mut Context<Shell>) -> Div {
+    let (more, less) = can_zoom(shell);
     div()
-        .flex_none()
         .flex()
+        .flex_none()
         .items_center()
-        .gap_x(px(theme::SPACE_16))
-        .text_size(px(theme::TEXT_XS))
-        .text_color(theme::muted())
-        .child(item(
-            div().w(px(16.)).h(px(10.)).rounded(px(theme::RADIUS_2)).border_1().border_dashed().border_color(alpha(theme::cyan(), 0.5)).bg(alpha(theme::cyan(), 0.10)),
-            "Planned slot, in queue order",
-        ))
-        .child(item(
-            div().flex().items_center().child(div().w(px(12.)).h(px(1.5)).bg(alpha(theme::cyan(), 0.7))).child(icon(Glyph::GoTo, theme::ICON_XS, alpha(theme::cyan(), 0.7))),
-            "Waits for another task",
-        ))
-        .child(item(div().w(px(1.5)).h(px(12.)).bg(alpha(theme::cyan(), 0.55)), "Now"))
+        .gap(px(theme::SPACE_8))
+        .children(RANGES.iter().map(|(label, days)| {
+            let days = *days;
+            toggle_chip(range_id(days), *label, None, shell.timeline_days == days && shell.timeline_scale == 1.0, theme::cyan()).on_click(cx.listener(
+                move |this, _, _, cx| {
+                    this.timeline_days = days;
+                    (this.timeline_scale, this.timeline_pan) = (1.0, 0.0);
+                    cx.notify();
+                },
+            ))
+        }))
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(theme::SPACE_2))
+                .child(
+                    icon_button_if("timeline-zoom-out", Glyph::Less, "Zooms out  ⌘ scroll or pinch", less, "Zoomed out as far as the chart goes")
+                        .when(less, |d| d.on_click(cx.listener(|this, _, _, cx| this.timeline_zoom(1.0 / 1.5, cx)))),
+                )
+                .child(
+                    icon_button_if("timeline-zoom-in", Glyph::Add, "Zooms in  ⌘ scroll or pinch", more, "Zoomed in as far as the chart goes")
+                        .when(more, |d| d.on_click(cx.listener(|this, _, _, cx| this.timeline_zoom(1.5, cx)))),
+                ),
+        )
 }
 
 /// The ranges the timeline offers, as (label, days).
@@ -1756,13 +1729,6 @@ fn timeline_labels_clear_the_viewport_and_now_button() {
 
 #[test]
 fn many_finished_tasks_are_counted_and_only_rows_in_view_are_built() {
-    // 150 finished: the newest 40 are listed and 110 left for the "+N more" row, or all of them.
-    let mut done: Vec<usize> = (0..150).collect();
-    assert_eq!((keep_newest(&mut done, false), done.len(), done[39]), (110, 40, 39));
-    let mut done: Vec<usize> = (0..150).collect();
-    assert_eq!((keep_newest(&mut done, true), done.len()), (0, 150));
-    let mut few: Vec<usize> = (0..7).collect();
-    assert_eq!((keep_newest(&mut few, false), few.len()), (0, 7));
     // 5,000 rows, 20 in view: about 28 are built wherever the view is, and never past the end.
     let (first, last) = rows_in_view(100. * ROW, 20. * ROW, 5000);
     assert_eq!((first, last), (96, 124));
@@ -1920,24 +1886,16 @@ fn every_blocked_period_is_a_wait_and_counts_toward_the_share() {
     let day = |at: &str| day_frac(parse_time(at).unwrap());
     let now = day("2026-12-12T00:00:00Z");
     let first = (day("2026-12-10T08:00:00Z"), day("2026-12-10T14:00:00Z"));
-    let hours = |t: &Task, start: &str| (waited_for_you(t, day(start), now) * 24.0 * 1e6).round() / 1e6;
-
     // A closed and an open period: the open one runs to now from its own start.
     assert_eq!(waits(task("asked-twice"), now), (vec![first], Some((day("2026-12-11T12:00:00Z"), now))));
-    assert_eq!(hours(task("asked-twice"), "2026-12-09T00:00:00Z"), 18.0);
     // Only the part of a wait inside the chart counts.
-    assert_eq!(hours(task("asked-twice"), "2026-12-10T11:00:00Z"), 15.0);
     // Answered and back in the queue: the past wait is drawn and still counts.
     assert_eq!(waits(task("answered"), now), (vec![first], None));
-    assert_eq!(hours(task("answered"), "2026-12-09T00:00:00Z"), 6.0);
     // Every question answered: the open period is drawn, but only the past wait was for the person.
     assert_eq!(waits(task("all-answered"), now).1, Some((day("2026-12-11T12:00:00Z"), now)));
-    assert_eq!(hours(task("all-answered"), "2026-12-09T00:00:00Z"), 6.0);
     // Blocked before coop recorded periods: the current wait from its standing, as before.
     assert_eq!(waits(task("blocked-before-periods"), now), (vec![], Some((day("2026-12-11T18:00:00Z"), now))));
-    assert_eq!(hours(task("blocked-before-periods"), "2026-12-09T00:00:00Z"), 6.0);
     assert_eq!(waits(task("never-blocked"), now), (vec![], None));
-    assert_eq!(hours(task("never-blocked"), "2026-12-09T00:00:00Z"), 0.0);
 }
 
 #[cfg(test)]
@@ -2028,12 +1986,12 @@ fn every_bar_says_its_state_its_dates_and_its_agent() {
         sent_back: false,
         task: None,
     };
-    let says = span_lines(&done, now, None, None, Some(&[stage]));
-    assert_eq!(says, ["Done", "Filed Dec 1 · closed Dec 2 06:00", "In progress · not recorded", "Agent claude:fable"]);
+    let says = span_facts(&done, now, None, None, Some(&[stage])).0.lines();
+    assert_eq!(says, ["Done", "Filed Dec 1", "Closed Dec 2 06:00", "In progress not recorded", "Agent claude:fable"]);
     let blocked = item("2026-12-02-asks", Kind::Blocked, now, None);
-    assert_eq!(span_lines(&blocked, now, None, None, None)[..1], ["Blocked"]);
+    assert_eq!(span_facts(&blocked, now, None, None, None).0.lines()[..1], ["Blocked"]);
     let next = item("2026-12-03-next", Kind::Plan { order: 1, held: false, led: true }, now + 0.1, Some(now + 0.25));
-    let says = span_lines(&next, now, None, None, None);
+    let says = span_facts(&next, now, None, None, None).0.lines();
     assert_eq!(says, ["Queued, number 2 in line", "Filed Dec 3", "Expected done about 18:00"]);
 }
 

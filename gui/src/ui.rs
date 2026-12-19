@@ -244,6 +244,8 @@ const WORK_KEPT: usize = 20;
 pub enum Work {
     Console(Arc<Console>),
     Op(Arc<Op>),
+    /// An agent's startup, by its conversation and project.
+    Startup(Arc<crate::acp::Thread>, String),
 }
 
 impl Work {
@@ -252,6 +254,7 @@ impl Work {
         match self {
             Work::Console(console) => shell.show_console(console.clone(), cx),
             Work::Op(op) => shell.show_operation_log(op, cx),
+            Work::Startup(agent, project) => shell.show_startup_log(agent, project, cx),
         }
     }
 }
@@ -887,7 +890,7 @@ pub struct Shell {
     /// The confirm card open in the last frame (merge, discard, push, sync, delete tasks, the
     /// form's discard, a draft card's discard, the picture viewer's typed comment, the file menu's
     /// discard), so each new one is focused once.
-    confirm_was_open: (bool, bool, bool, bool, bool, bool, bool, bool, bool),
+    confirm_was_open: (bool, bool, bool, bool, bool, bool, bool, bool),
     /// The draft card whose × asks in a confirm card under it.
     pub draft_asking: Option<usize>,
     pub create_inputs: Vec<gpui::Entity<crate::input::TextInput>>,
@@ -925,8 +928,6 @@ pub struct Shell {
     /// The timeline's zoom on top of that range, and how many days it is moved from now.
     pub timeline_scale: f64,
     pub timeline_pan: f64,
-    /// The projects whose timeline lists every finished task in view, not only the newest.
-    pub timeline_all_done: HashSet<String>,
     /// Where each queued task's bar starts on the timeline as last drawn, by project and task.
     pub timeline_starts: RefCell<HashMap<(String, String), f32>>,
     /// Where each commit's marks sit on the timeline as last drawn: its row, the middle of the
@@ -938,16 +939,15 @@ pub struct Shell {
     pub stack_card: Rc<RefCell<Option<Vec<CommitCard>>>>,
     /// The lines the last tooltip over a task's bar on the timeline showed.
     pub span_card: Rc<RefCell<Option<Vec<String>>>>,
-    /// Each release label on the timeline as last drawn: its project's header row, where its line
-    /// is, and the newest tag with how many more it holds.
-    pub timeline_releases: RefCell<Vec<(usize, f32, String, usize)>>,
+    /// Each release label on the timeline as last drawn, under the dates: where its line is, and
+    /// the newest tag with how many more it holds.
+    pub timeline_releases: RefCell<Vec<(f32, String, usize)>>,
     /// The lines the last release tooltip showed.
     pub release_card: Rc<RefCell<Option<Vec<String>>>>,
+    /// The newest tag of the timeline label whose list of releases is open.
+    pub release_group: String,
     /// Where the timeline's chart is on screen, as last drawn.
     pub timeline_box: Rc<Cell<Bounds<Pixels>>>,
-    /// The timeline's figures row as last drawn: how wide its figures and whole legend are on one
-    /// line, and how wide the row is. The legend shows only when the first fits in the second.
-    pub timeline_legend: Rc<Cell<(f32, f32)>>,
     /// A drag over the chart: where it began, the pan it began from, and where the pointer last was.
     pub timeline_drag: Option<(gpui::Point<Pixels>, f64, gpui::Point<Pixels>)>,
     /// The pointer moved during the press, so its release opens no task.
@@ -1299,11 +1299,14 @@ pub struct Shell {
     /// How many of a branch's unpushed commits the Review list shows under its row, by project.
     /// Absent is the first few, zero is folded.
     pub branch_rows: HashMap<String, usize>,
+    /// The repositories whose shipped commits the grouped Review list shows, and how many of
+    /// them when more than the first few.
+    pub shipped_open: HashSet<String>,
+    pub shipped_rows: HashMap<String, usize>,
     /// The projects a push was asked for and waits for its second press,
     /// and whether it was asked for every branch on the page.
     pub confirm_push: Option<(Vec<String>, bool)>,
     /// Update from the remote waits for its second press: it would rebase more than one project.
-    pub confirm_sync: bool,
     /// The project and fork of the merge that just finished here. Its branch says so and offers
     /// the push until the person pushes, presses Later or opens something else.
     pub just_merged: Option<(String, String)>,
@@ -1588,7 +1591,7 @@ impl Shell {
         cx.observe(&task_search, |_, _, cx| cx.notify()).detach();
         let review_search = cx.new(|cx| crate::input::TextInput::new("Search forks and commits", cx).bare());
         cx.observe(&review_search, |_, _, cx| cx.notify()).detach();
-        let file_filter = cx.new(|cx| crate::input::TextInput::new("Filter files", cx).bare());
+        let file_filter = cx.new(|cx| crate::input::TextInput::new("Find files", cx).bare());
         cx.observe(&file_filter, |_, _, cx| cx.notify()).detach();
         let menu_filter = cx.new(|cx| crate::input::TextInput::new("Filter", cx).bare());
         cx.observe(&menu_filter, |_, _, cx| cx.notify()).detach();
@@ -1711,7 +1714,6 @@ impl Shell {
             agent_last: None,
             timeline_scale: 1.0,
             timeline_pan: 0.0,
-            timeline_all_done: HashSet::new(),
             timeline_starts: RefCell::new(HashMap::new()),
             timeline_marks: RefCell::new(Vec::new()),
             commit_card: Rc::new(RefCell::new(None)),
@@ -1719,8 +1721,8 @@ impl Shell {
             span_card: Rc::new(RefCell::new(None)),
             timeline_releases: RefCell::new(Vec::new()),
             release_card: Rc::new(RefCell::new(None)),
+            release_group: String::new(),
             timeline_box: Rc::new(Cell::new(Bounds::default())),
-            timeline_legend: Rc::new(Cell::new((0., 0.))),
             timeline_drag: None,
             timeline_moved: false,
             ask_inputs: RefCell::new(HashMap::new()),
@@ -1786,6 +1788,8 @@ impl Shell {
             menu_return: None,
             net_modal: Cell::new(false),
             branch_rows: HashMap::new(),
+            shipped_open: HashSet::new(),
+            shipped_rows: HashMap::new(),
             record: None,
             recorded_runs: Default::default(),
             scope_was: None,
@@ -1880,7 +1884,7 @@ impl Shell {
             confirm_opener: [cx.focus_handle().tab_stop(true), cx.focus_handle().tab_stop(true), cx.focus_handle().tab_stop(true)],
             confirm_return: None,
             drawer_escaped: false,
-            confirm_was_open: (false, false, false, false, false, false, false, false, false),
+            confirm_was_open: (false, false, false, false, false, false, false, false),
             draft_asking: None,
             create_inputs,
             run_target,
@@ -2014,7 +2018,6 @@ impl Shell {
             pulling_pr: None,
             confirm_merge: false,
             confirm_push: None,
-            confirm_sync: false,
             confirm_delete: Vec::new(),
             just_merged: None,
             pulling: Vec::new(),
@@ -2450,6 +2453,55 @@ impl Shell {
         }
         let p = w.project(project)?;
         talk_for_label(p, self.threads.keys().filter(|(p, _)| p == project).map(|(_, id)| id.as_str()), name)
+    }
+
+    /// What the conversation this window holds with a running agent is doing now, for the
+    /// row's line: the step it is on while it answers, or that it waits for a message.
+    pub(crate) fn run_talk_doing(&self, w: &World, r: &Run) -> Option<String> {
+        let thread = self.run_thread(w, r)?;
+        Some(match thread.state() {
+            crate::acp::State::Starting => "Starting".to_string(),
+            crate::acp::State::Working => match thread.last_item() {
+                Some(crate::acp::Item::Tool(title)) => {
+                    // An agent's words: drawn as plain text, on one line, cut to fit the row.
+                    let title: String = title.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+                    let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
+                    if title.is_empty() { "Working".to_string() } else { title.chars().take(80).collect() }
+                }
+                Some(crate::acp::Item::Agent(_)) => "Writing its answer".to_string(),
+                _ => "Thinking".to_string(),
+            },
+            crate::acp::State::Waiting => "Waits for your message".to_string(),
+            crate::acp::State::Failed(_) => "Stopped".to_string(),
+            crate::acp::State::Off | crate::acp::State::Preparing => return None,
+        })
+    }
+
+    /// The conversation this window holds with a running agent.
+    fn run_thread(&self, w: &World, r: &Run) -> Option<&Arc<crate::acp::Thread>> {
+        let key = self.run_talk(w, &r.project, &r.name)?;
+        match key.strip_prefix("fork:") {
+            _ if key.is_empty() => self.project_threads.get(&r.project),
+            Some(fork) => self.fork_threads.get(&(r.project.clone(), fork.to_string())),
+            None => self.threads.get(&(r.project.clone(), key.clone())),
+        }
+    }
+
+    /// What a run is doing. When this window holds its conversation, the line is the
+    /// conversation's step in plain words, and what the line said before is on hover.
+    pub(crate) fn run_doing(&self, w: &World, r: &Run) -> (String, String) {
+        let (doing, action) = views::overview::run_doing(w, r);
+        match self.run_talk_doing(w, r) {
+            Some(talk) if doing.is_empty() => (talk, action),
+            Some(talk) if action.is_empty() => (talk, doing),
+            Some(talk) => (doing, format!("{talk} · {action}")),
+            None => (doing, action),
+        }
+    }
+
+    /// What the conversation has cost so far, for a run coop reports no cost for.
+    pub(crate) fn run_cost(&self, w: &World, r: &Run) -> Option<f32> {
+        r.cost.or_else(|| self.run_thread(w, r)?.usage().map(|u| u.2 as f32).filter(|c| *c > 0.))
     }
 
     /// Stops a row's boxes, on the press that follows `arm_box`. `how` is the kinder way a loop,
@@ -3538,8 +3590,11 @@ impl Shell {
     }
 
     pub fn show_startup_log(&mut self, agent: &Arc<crate::acp::Thread>, project: &str, cx: &mut Context<Self>) {
+        // The agent has a tab of its own in the strip: its startup log opens in the drawer
+        // without a second tab beside that one.
         if let Some(tab) = self.consoles.iter().find(|c| Arc::ptr_eq(&c.text, &agent.startup_output)).cloned() {
-            return self.show_console(tab, cx);
+            self.show_console(tab.clone(), cx);
+            return tab.work.tab.store(false, Ordering::Relaxed);
         }
         let (label, title) = if let Some(fork) = self.startup_fork(agent) {
             (format!("Startup · {fork}"), format!("Fork: {fork} · {project}"))
@@ -3564,8 +3619,19 @@ impl Shell {
             stops: None,
             work: Default::default(),
         });
-        self.consoles.push(tab.clone());
-        self.show_console(tab, cx);
+        // The same agent started again has a new log: its tab shows that one, in the old one's
+        // place, so one agent never has two startup tabs.
+        match self.consoles.iter().position(|c| c.follows && c.title == tab.title && c.dir == tab.dir) {
+            Some(at) => {
+                if self.console.as_ref().is_some_and(|c| Arc::ptr_eq(c, &self.consoles[at])) {
+                    self.console = None;
+                }
+                self.consoles[at] = tab.clone();
+            }
+            None => self.consoles.push(tab.clone()),
+        }
+        self.show_console(tab.clone(), cx);
+        tab.work.tab.store(false, Ordering::Relaxed);
     }
 
     pub(crate) fn operation_label(op: &Op) -> String {
@@ -3722,6 +3788,28 @@ impl Shell {
                 work: Work::Op(op.clone()),
             });
         }
+        // Each agent this window started: its box and session coming up is work too.
+        let agents = (self.project_threads.iter().map(|(p, t)| (p, "Super Agent".to_string(), t)))
+            .chain(self.fork_threads.iter().map(|((p, fork), t)| (p, format!("fork {fork}"), t)))
+            .chain(self.threads.iter().map(|((p, _), t)| {
+                // A task's agent is named by its task: "Start agent · Fix the login".
+                let label = t.spec.argv.windows(2).find(|a| a[0] == "--label").map(|a| a[1].as_str()).unwrap_or_default();
+                let about = label.split_once(": ").map_or(label, |(_, about)| about);
+                (p, if about.is_empty() { "task agent".to_string() } else { format!("agent · {about}") }, t)
+            }));
+        for (project, name, agent) in agents {
+            let Some((started, ended, failed)) = agent.startup_work() else { continue };
+            let at = |i: std::time::Instant| std::time::SystemTime::now() - i.elapsed();
+            rows.push(WorkRow {
+                label: format!("Start {name} · {project}"),
+                dir: String::new(),
+                started: at(started),
+                ended: ended.map(at),
+                exit: ended.map(|_| i32::from(failed)),
+                seen: true,
+                work: Work::Startup(agent.clone(), project.clone()),
+            });
+        }
         let hour = std::time::SystemTime::now() - Duration::from_secs(3600);
         let (running, mut done): (Vec<WorkRow>, Vec<WorkRow>) = rows.into_iter().partition(|r| r.exit.is_none());
         done.retain(|r| r.ended.is_some_and(|at| at >= hour));
@@ -3807,6 +3895,8 @@ impl Shell {
                 Work::Op(op) => {
                     self.ops_seen.insert(Arc::as_ptr(op) as usize);
                 }
+                // How a startup ended shows in its conversation.
+                Work::Startup(..) => {}
             }
         }
         self.toggle_run_menu("strip-work", "", cx);
@@ -3845,11 +3935,16 @@ impl Shell {
             .text_size(px(theme::TEXT_SM))
             .font_weight(FontWeight::MEDIUM)
             .text_color(theme::muted())
-            .when(!menu, |d| d.tooltip(tip("Shows the background work that runs now and what ended in the last hour.")))
+            .when(!menu, |d| d.tooltip(tip(match running.len() {
+                0 => "Background work: what ended in the last hour.".to_string(),
+                n => format!("Background work: {n} running. Shows them and what ended in the last hour."),
+            })))
             .map(|d| match (running.len(), unseen) {
-                (0, 0) => d.child(icon(Glyph::Console, theme::ICON_SM, theme::muted())).child("Recent work"),
+                // The mark alone, idle or at work: it turns while something runs, and its tooltip
+                // and its list say what.
+                (0, 0) => d.child(icon(Glyph::Background, theme::ICON_SM, theme::muted())),
                 (0, _) => d.child(icon(Glyph::Failed, theme::ICON_SM, theme::danger())),
-                (n, _) => d.child(self.spinner(theme::ICON_SM)).text_color(theme::body()).child(format!("{n} running")),
+                (_, _) => d.child(div().size(px(theme::ICON_SM)).flex_none().child(crate::charts::heartbeat(theme::working()).size_full())),
             })
             .when(unseen > 0, |d| {
                 d.when(!running.is_empty(), |d| d.child(dot_sep())).child(div().text_color(theme::danger()).child(format!("{unseen} failed")))
@@ -3864,49 +3959,78 @@ impl Shell {
         let row = |i: usize, row: &WorkRow, first: bool, cx: &mut Context<Self>| {
             let project = project_of(row);
             let took = row.ended.unwrap_or_else(std::time::SystemTime::now).duration_since(row.started).unwrap_or_default().as_secs();
-            let (mark, word, tint) = match row.exit {
-                None => (self.spinner(theme::ICON_SM).into_any_element(), "Running", theme::muted()),
-                Some(0) => (icon(Glyph::Passed, theme::ICON_SM, theme::success()).into_any_element(), "Finished", theme::success()),
-                Some(_) => (icon(Glyph::Failed, theme::ICON_SM, theme::danger()).into_any_element(), "Failed", theme::danger()),
+            let mark = match row.exit {
+                None => self.spinner(theme::ICON_SM).into_any_element(),
+                Some(0) => icon(Glyph::Passed, theme::ICON_SM, theme::success()).into_any_element(),
+                Some(_) => icon(Glyph::Failed, theme::ICON_SM, theme::danger()).into_any_element(),
+            };
+            // How it stands, in the quiet line: only a failure and a run in progress get a word
+            // and a color, since the mark already says a finished one passed.
+            let stands = match row.exit {
+                None => Some((format!("Running {}", fmt_dur(took)), theme::working())),
+                Some(0) => None,
+                Some(_) => Some((format!("Failed after {}", fmt_dur(took)), theme::danger())),
             };
             let work = row.work.clone();
-            let base = menu_row(("strip-work-row", i), Some(mark), what(row, &project), project, false);
+            // Two lines: what it is, in full, with when it ended at the right; under it the
+            // project and how long it took.
+            let base = action(("strip-work-row", i))
+                .px(px(theme::SPACE_8))
+                .py(px(theme::SPACE_6))
+                .flex()
+                .flex_none()
+                .gap(px(theme::SPACE_8))
+                .rounded(px(theme::RADIUS_6))
+                .hover(|s| s.bg(theme::wash_control_hover()))
+                .child(div().flex_none().h(px(theme::LINE_MD)).flex().items_center().child(mark))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(theme::SPACE_2))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(theme::SPACE_12))
+                                .child(div().flex_1().min_w_0().text_size(px(theme::TEXT_MD)).text_color(theme::text()).clipped(what(row, &project)))
+                                .children(row.ended.map(|at| {
+                                    ago(("strip-work-ago", i), at).flex_none().text_size(px(theme::TEXT_SM)).text_color(theme::muted())
+                                })),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(theme::SPACE_6))
+                                .text_size(px(theme::TEXT_SM))
+                                .text_color(theme::muted())
+                                .when_some(project.clone(), |d, project| d.child(div().min_w_0().clipped(project)).child(dot_sep()))
+                                .child(match stands {
+                                    Some((words, tint)) => num(words).flex_none().text_color(tint),
+                                    None => num(fmt_dur(took)).flex_none(),
+                                }),
+                        ),
+                );
             if first { crate::controls::probe(base, || format!("work row {}", row.label)) } else { base }
-            .child(
-                div()
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .gap(px(theme::SPACE_6))
-                    .text_size(px(theme::TEXT_SM))
-                    .text_color(theme::muted())
-                    .child(div().text_color(tint).child(word))
-                    .child(dot_sep())
-                    .child(num(fmt_dur(took)))
-                    .when_some(row.ended, |d, at| d.child(dot_sep()).child(ago(("strip-work-ago", i), at))),
-            )
-            .tooltip(tip("Shows its output"))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                cx.stop_propagation();
-                this.run_menu = None;
-                work.open(this, cx);
-            }))
+                .tooltip(tip("Shows its output"))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.run_menu = None;
+                    work.open(this, cx);
+                }))
         };
         let mut card = crate::pieces::menu_card("menu-strip-work", theme::MENU_WIDE, cx).bottom(relative(1.)).right(px(8.)).above_gap(6.);
-        if running.is_empty() && done.is_empty() {
-            card = card.child(crate::pieces::menu_head("No background work in the last hour"));
-        }
-        if !running.is_empty() {
-            card = card.child(crate::pieces::menu_head("Running"));
-            for (i, r) in running.iter().enumerate() {
-                card = card.child(row(i, r, named.insert(r.label.clone()), cx));
-            }
-        }
-        if !done.is_empty() {
-            card = card.child(crate::pieces::menu_head("Recently finished"));
-            for (i, r) in done.iter().enumerate() {
-                card = card.child(row(running.len() + i, r, named.insert(r.label.clone()), cx));
-            }
+        card = card.child(crate::pieces::menu_head(if running.is_empty() && done.is_empty() {
+            "No background work in the last hour"
+        } else {
+            "Background work"
+        }));
+        // Running first, then what ended, newest first: each row's own word says which it is.
+        for (i, r) in running.iter().chain(done.iter()).enumerate() {
+            card = card.child(row(i, r, named.insert(r.label.clone()), cx));
         }
         control.child(gpui::deferred(card))
     }
@@ -4180,16 +4304,23 @@ impl Shell {
         // that replied and was not read yet: a way back to it. Its conversation stays where it is, in the task's panel or the fork's review.
         let mut talks: Vec<(String, String, StripTab, &Arc<crate::acp::Thread>, bool)> = Vec::new();
         let alive = |t: &Arc<crate::acp::Thread>| !t.is_away() && (t.busy() || t.unread() || t.state() == crate::acp::State::Waiting);
+        // One tab is lit at a time. While the drawer shows the Super Agent or a console, that is
+        // the lit one; an agent's own tab is lit for its page only while the drawer shows nothing
+        // else, or shows that agent's startup log.
+        let drawer_free = |t: &Arc<crate::acp::Thread>| {
+            self.agent_open.is_none() && self.console.as_ref().is_none_or(|c| Arc::ptr_eq(&c.text, &t.startup_output))
+        };
         for ((project, id), thread) in self.threads.iter().filter(|(_, t)| alive(t)) {
             let title = w.project(project).and_then(|p| p.find_task(id)).map(|t| t.title.clone()).unwrap_or_else(|| id.clone());
-            let open = self.page == Page::Tasks && self.task.as_ref() == Some(&(project.clone(), id.clone()));
+            let open = self.page == Page::Tasks && self.task.as_ref() == Some(&(project.clone(), id.clone())) && drawer_free(thread);
             talks.push((title, project.clone(), StripTab::Task(id.clone()), thread, open));
         }
         for ((project, name), thread) in
             self.fork_threads.iter().filter(|(_, t)| alive(t) && !self.threads.values().any(|task| Arc::ptr_eq(task, t)))
         {
-            let open =
-                self.page == Page::Review && self.landing.as_ref() == Some(&Landing::Fork { project: project.clone(), name: name.clone() });
+            let open = self.page == Page::Review
+                && self.landing.as_ref() == Some(&Landing::Fork { project: project.clone(), name: name.clone() })
+                && drawer_free(thread);
             talks.push((name.clone(), project.clone(), StripTab::Fork(name.clone()), thread, open));
         }
         talks.sort_by(|a, b| (&a.1, &a.0).cmp(&(&b.1, &b.0)));
@@ -4708,9 +4839,30 @@ impl Shell {
                                     .on_click(cx.listener(|this, _, _, cx| this.stop_console_loop(cx))),
                             )
                         })
+                        .child({
+                            let command = console.clone();
+                            icon_button("copy-console", Glyph::Copy, "Copies this console's output.").on_click(cx.listener(move |this, _, _, cx| {
+                                let all = {
+                                    let text = command.text.lock().unwrap_or_else(|e| e.into_inner());
+                                    let mut all = text.lines.join("\n");
+                                    if !text.partial.is_empty() {
+                                        all.push('\n');
+                                        all.push_str(&text.partial);
+                                    }
+                                    all
+                                };
+                                cx.write_to_clipboard(ClipboardItem::new_string(all));
+                                this.say("Copied the output", cx);
+                            }))
+                        })
                         .child(self.dock_toggle(cx))
                         .child(
-                            icon_button("collapse-console", Glyph::OpensBelow, "Collapses the console. Its tab stays below.")
+                            // A log with no tab of its own is closed, not folded: nothing stays below.
+                            if console.work.tab.load(Ordering::Relaxed) {
+                                icon_button("collapse-console", Glyph::OpensBelow, "Collapses the console. Its tab stays below.")
+                            } else {
+                                icon_button("collapse-console", Glyph::Close, "Closes this log. Background work opens it again.")
+                            }
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.console = None;
                                     cx.notify();
@@ -6830,8 +6982,7 @@ impl Shell {
                                             }),
                                         )
                                     });
-                                    let says = "The agent that answers in this conversation.";
-                                    crate::pieces::agent_row(self, w, 1, dir, says, meter, stop, cx).w_full().max_w(px(900.)).mx_auto()
+                                    crate::pieces::agent_row(self, w, 1, dir, meter, stop, cx).w_full().max_w(px(900.)).mx_auto()
                                 }))
                                 .child(div().flex_none().px(px(theme::PAGE_GUTTER)).pb(px(theme::SPACE_12)).pt(px(theme::SPACE_6)).child(
                                     div().w_full().max_w(px(900.)).mx_auto().children(views::tasks::queued(self, to, cx)).child({
@@ -6935,7 +7086,7 @@ impl Shell {
                     .child(div().flex().items_center().gap(px(theme::SPACE_8)).text_size(px(theme::TEXT_BASE)).child(views::overview::facts(50_000 + ix, run)))
                     .children(bar)
                     .map(|d| {
-                        let (doing, action) = views::overview::run_doing(w, run);
+                        let (doing, action) = self.run_doing(w, run);
                         d.when(!doing.is_empty(), |d| {
                             d.child(
                                 div()
@@ -8987,7 +9138,7 @@ impl Shell {
             self.lightbox_change(by, window, cx)
         } else if self.run_menu.is_some() {
             self.tab(by > 0, window, cx)
-        } else if self.sheet.is_none() && self.confirm_was_open == (false, false, false, false, false, false, false, false, false) {
+        } else if self.sheet.is_none() && self.confirm_was_open == (false, false, false, false, false, false, false, false) {
             let rail = self.rail_focus.is_focused(window);
             let steps: Vec<_> = self.steps.borrow().iter().filter(|(s, ..)| matches!(s, ListStep::Scope(..)) == rail).cloned().collect();
             let at = steps.iter().position(|(s, ..)| self.step_on(s));
@@ -9153,11 +9304,10 @@ impl Shell {
             }
         } else if self.page == Page::Review && (self.composing.is_some() || self.replying.is_some() || self.note_replying.is_some()) {
             self.cancel_comment(cx)
-        } else if self.page == Page::Review && (self.confirm_discard || self.confirm_merge || self.confirm_push.is_some() || self.confirm_sync) {
+        } else if self.page == Page::Review && (self.confirm_discard || self.confirm_merge || self.confirm_push.is_some()) {
             self.confirm_discard = false;
             self.confirm_merge = false;
             self.confirm_push = None;
-            self.confirm_sync = false;
             cx.notify();
         } else if self.showing_activity() {
             if !self.activity.escape(cx) {
@@ -9273,7 +9423,7 @@ impl Shell {
             self.pick_scope = key.clone();
         }
         // The accounts may have been read, or one signed out, since this place was last used.
-        let Some(agent) = self.usable_agent(&self.run_target, dir) else { return };
+        let Some(agent) = self.usable_agent(&self.run_target, dir) else { return self.name_run_choices(dir) };
         // Only a choice the person made is worth a sentence: the built-in start is not theirs.
         if self.picks.contains_key(&key) || self.pick_saved {
             let (was, now) = (crate::setup::agent_name(&self.run_target), crate::setup::agent_name(&agent));
@@ -9281,6 +9431,26 @@ impl Shell {
         }
         (self.run_account, self.run_model, self.run_effort, self.run_speed) = read_run_choices().1.remove(&agent).unwrap_or_default();
         self.run_target = agent;
+        self.name_run_choices(dir);
+    }
+
+    /// The effort a place starts with when the person picked none. No agent says what its own is.
+    pub const EFFORT_UNPICKED: &'static str = "medium";
+
+    /// Fills the model and the effort nobody picked, so what starts is always named: the picker
+    /// shows it and coop is told it, and no agent chooses for itself. A preset names its own, and
+    /// a check that names its agent keeps exactly what it named.
+    fn named_choices(&self, target: &str, dir: &str, (account, model, effort, speed): RunChoices) -> RunChoices {
+        if self.pick_forced || self.is_preset(dir, target) {
+            return (account, model, effort, speed);
+        }
+        let model = model.or_else(|| self.models.get(target).and_then(|m| m.first_explicit()));
+        (account, model, effort.or_else(|| Some(Self::EFFORT_UNPICKED.to_string())), speed)
+    }
+
+    fn name_run_choices(&mut self, dir: &str) {
+        let picked = (self.run_account.take(), self.run_model.take(), self.run_effort.take(), self.run_speed);
+        (self.run_account, self.run_model, self.run_effort, self.run_speed) = self.named_choices(&self.run_target.clone(), dir, picked);
     }
 
     /// The agent to use in place of `target` when `target` cannot run: an agent with no account
@@ -9331,13 +9501,15 @@ impl Shell {
             self.picks.get(&key).filter(|_| !self.pick_forced).cloned().unwrap_or_else(|| self.pick_default.clone())
         };
         // Shown as it will start: `use_picks` makes the same change when this place is used.
-        match self.usable_agent(&pick.0, dir) {
+        let (agent, choices) = match self.usable_agent(&pick.0, dir) {
             Some(agent) => {
                 let choices = read_run_choices().1.remove(&agent).unwrap_or_default();
                 (agent, choices)
             }
             None => pick,
-        }
+        };
+        let choices = self.named_choices(&agent, dir, choices);
+        (agent, choices)
     }
 
     /// A press landed outside the automatic review's card: it closes, unless the press was in
@@ -9729,17 +9901,7 @@ impl Shell {
                             .font_weight(FontWeight::MEDIUM)
                             .clipped_as(shown, p.name.clone()),
                     )
-                    .when(needs > 0, |d| {
-                        d.child(
-                            div()
-                                .flex_none()
-                                .text_size(px(theme::TEXT_SM))
-                                .font_features(tnum())
-                                .text_color(theme::attention())
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(format!("{needs} waiting")),
-                        )
-                    })
+                    .when(needs > 0, |d| d.child(waiting_count(needs as usize)))
                     .when(needs == 0 && open > 0, |d| {
                         d.child(
                             div()
@@ -10083,7 +10245,6 @@ impl Shell {
                             .when(detail.is_some() && !(self.diagnostics.open && self.bare(w)), |d| {
                                 d.child(
                                     crate::controls::probe(action("page-root"), || "page root")
-                                        .self_center()
                                         // Center Inter's 17px capitals between the two chevrons.
                                         .relative()
                                         .top(px(0.5))
@@ -10109,7 +10270,7 @@ impl Shell {
                             })
                             .child(
                                 div()
-                                    .ml(px(theme::SPACE_8))
+                                    .ml(px(theme::SPACE_2))
                                     .font_family(DISPLAY)
                                     .text_size(px(TITLE_SIZE))
                                     .line_height(px(TITLE_HEIGHT))
@@ -10129,9 +10290,9 @@ impl Shell {
                         d.child(
                             icon_button("nav-list", Glyph::Sidebar, if self.wide_diff { "Shows the list  ⌘\\" } else { "Hides the list  ⌘\\" })
                                 // The arrows' narrow glyphs leave 11.5 points clear in their boxes and
-                                // this one's wide glyph 7.5: 4 more here gives the same clear space on
-                                // each side of the title.
-                                .ml(px(theme::SPACE_12))
+                                // this one's wide glyph 7.5: 4 more than the title's own gap gives the
+                                // same clear space on each side of the title.
+                                .ml(px(theme::SPACE_6))
                                 // Pressed in while the list is hidden, so the button shows which way it is.
                                 .when(self.wide_diff, |d| d.bg(theme::wash_selected()).border_1().border_color(theme::border_selected()))
                                 .on_click(cx.listener(|this, _, _, cx| this.toggle_list(cx))),
@@ -10151,10 +10312,11 @@ impl Shell {
             })
             // One project's preview, on its Overview.
             .when(self.page == Page::Overview && side == 0., |d| {
-                d.children(self.scope.project.as_deref().and_then(|name| w.project(name)).map(|p| views::preview::control(self, w, p, None, cx)))
+                d.children(self.scope.project.as_deref().and_then(|name| w.project(name)).filter(|p| p.dev_server).map(|p| views::preview::control(self, w, p, None, cx)))
             })
     }
 }
+
 
 const TITLE_SIZE: f32 = theme::TEXT_TITLE;
 const TITLE_HEIGHT: f32 = 28.;
@@ -10235,14 +10397,13 @@ impl Render for Shell {
             self.confirm_merge,
             self.confirm_discard,
             self.confirm_push.is_some(),
-            self.confirm_sync,
             !self.confirm_delete.is_empty(),
             self.discard_asking,
             self.draft_asking.is_some(),
             self.lightbox.as_ref().is_some_and(|v| v.asking.is_some()),
             self.asking_file_discard(),
         );
-        let closed = (false, false, false, false, false, false, false, false, false);
+        let closed = (false, false, false, false, false, false, false, false);
         if confirming != self.confirm_was_open {
             if confirming != closed {
                 if self.confirm_was_open == closed {
@@ -10512,7 +10673,11 @@ impl Render for Shell {
             // Tab on a control that cannot be pressed: its reason under it, as the pointer's tooltip
             // shows it; above it when the room below is too small, so it never covers the control.
             .when_some(crate::controls::focused_why(window), |d, (why, at)| {
-                let card = tip_frame().when(wraps(window, &why, FontWeight::NORMAL, TIP - TIP_INSIDE), |d| d.w(px(TIP))).child(why);
+                // A `detailed` control's lines draw as its hover card does.
+                let card = match why.contains('\n') {
+                    true => fact_card(&Facts::from_lines(&why), window),
+                    false => tip_frame().when(wraps(window, &why, FontWeight::NORMAL, TIP - TIP_INSIDE), |d| d.w(px(TIP))).child(why),
+                };
                 let card = gpui::anchored()
                     .attach(at, gpui::Anchor::BottomLeft)
                     .offset(point(px(0.), px(theme::SPACE_4)))
@@ -10716,7 +10881,7 @@ fn toast_copy(toast: &Toast) -> String {
     if let Some(report) = &toast.report {
         return report.clone();
     }
-    if toast.output.is_empty() { toast.text.to_string() } else { format!("{}\n\n{}", toast.text, toast.output) }
+    if toast.output.is_empty() { toast.text.to_string() } else { format!("{}\n\nWhat the command printed:\n{}", toast.text, toast.output) }
 }
 
 #[cfg(test)]
@@ -11590,15 +11755,13 @@ pub fn account_name_ok(name: &str) -> bool {
 /// The address of the storage page in the Mac's System Settings.
 pub const STORAGE_SETTINGS: &str = "x-apple.systempreferences:com.apple.settings.Storage";
 
-/// A need's icon, one per kind, and its color: each waits for the person, and a blocked host
-/// is red as on the Network page.
+/// A need's icon, one per kind, and its color: each waits for the person.
 pub fn need_look(kind: NeedKind) -> (Glyph, Hsla) {
     match kind {
         NeedKind::Decision => (Glyph::Asks, theme::attention()),
         NeedKind::Host => (Glyph::Console, theme::attention()),
         NeedKind::Review => (Glyph::Fork, theme::attention()),
         NeedKind::SignIn => (Glyph::SignIn, theme::attention()),
-        NeedKind::Blocked => (Glyph::Blocked, theme::attention()),
         NeedKind::Build => (Glyph::Boxes, theme::attention()),
         NeedKind::Approval => (Glyph::ApprovalWaits, theme::attention()),
         NeedKind::Unsigned => (Glyph::Commit, theme::attention()),
@@ -11636,8 +11799,6 @@ pub fn filed_task(w: &World, project: &str, title: &str) -> Option<String> {
 pub enum NeedRoute {
     /// A task's conversation, by the task's id, scrolled to its newest message.
     Conversation(String),
-    /// Why a host was blocked, and the rule that allows it.
-    Blocked,
     /// A fork's conversation, by the fork's name.
     ForkConversation(String),
     Task(String),
@@ -11669,7 +11830,6 @@ pub fn login_target(argv: &[String]) -> Option<String> {
 pub fn need_route(n: &Need, running: bool) -> NeedRoute {
     match (&n.task, &n.fork, n.kind) {
         (Some(id), _, NeedKind::Reply) => NeedRoute::Conversation(id.clone()),
-        (_, _, NeedKind::Blocked) => NeedRoute::Blocked,
         (_, Some(name), NeedKind::Reply) => NeedRoute::ForkConversation(name.clone()),
         (Some(id), _, _) => NeedRoute::Task(id.clone()),
         (_, Some(name), _) => NeedRoute::Fork(name.clone()),
@@ -11732,7 +11892,6 @@ pub fn need_row_in(
     let project = need_project(w, &shell.scope, n);
     let route = need_route(n, running.is_some());
     let does = match &route {
-        NeedRoute::Blocked => "Opens why it was blocked and how to allow it.".to_string(),
         NeedRoute::Conversation(_) | NeedRoute::ForkConversation(_) => "Opens the conversation.".to_string(),
         NeedRoute::Task(_) if n.kind == NeedKind::Host => "Opens the task and why it must run outside a box.".to_string(),
         NeedRoute::Task(_) => "Opens the task. You answer it there.".to_string(),
@@ -11751,13 +11910,12 @@ pub fn need_row_in(
         NeedRoute::Page(page) => format!("Opens the {} page.", page.title()),
     };
     let action = {
-        let (project, argv, fork) = (n.project.clone(), n.argv.clone(), n.fork.clone());
+        let (project, argv) = (n.project.clone(), n.argv.clone());
         Rc::new(move |this: &mut Shell, cx: &mut Context<Shell>| match &route {
             NeedRoute::Conversation(id) => {
                 this.open_task(&project, id, cx);
                 this.thread_follow.set(true);
             }
-            NeedRoute::Blocked => this.open_blocked(&project, argv.last().map(String::as_str).unwrap_or(""), fork.as_deref(), cx),
             NeedRoute::ForkConversation(name) => {
                 this.open_fork(&project, name, cx);
                 this.tab = Tab::Activity;
@@ -12338,7 +12496,14 @@ fn worktree_tree(projects: &[Project]) -> (Vec<Option<usize>>, Vec<Vec<usize>>) 
     // Built from the end, so a path listed twice keeps its first project, as a search would.
     let at: HashMap<&str, usize> = projects.iter().enumerate().rev().map(|(i, p)| (p.path.as_str(), i)).collect();
     let main_of: Vec<Option<usize>> =
-        projects.iter().map(|p| if p.worktree_of.is_empty() { None } else { at.get(p.worktree_of.as_str()).copied() }).collect();
+        projects
+            .iter()
+            .map(|p| {
+                // A clone that borrows a listed repository's objects is listed under it, as a worktree is.
+                let main = if p.worktree_of.is_empty() { &p.copy_of } else { &p.worktree_of };
+                if main.is_empty() { None } else { at.get(main.as_str()).copied() }
+            })
+            .collect();
     let mut under = vec![Vec::new(); projects.len()];
     for (k, main) in main_of.iter().enumerate() {
         if let Some(m) = main {
@@ -12412,11 +12577,11 @@ mod need_look_tests {
     use crate::model::NeedKind;
 
     /// Each kind of need has its own icon, and every one is in the attention color: each row on
-    /// Needs you waits for the person, a blocked host for an approval too.
+    /// Needs you waits for the person.
     #[test]
     fn every_need_kind_has_its_own_icon_and_one_color() {
         use NeedKind::*;
-        let kinds = [Decision, Host, Review, SignIn, Blocked, Build, Approval, Unsigned, Files, Reply, Disk];
+        let kinds = [Decision, Host, Review, SignIn, Build, Approval, Unsigned, Files, Reply, Disk];
         let mut glyphs: Vec<&str> = kinds.iter().map(|k| super::need_look(*k).0.file()).collect();
         glyphs.sort();
         glyphs.dedup();

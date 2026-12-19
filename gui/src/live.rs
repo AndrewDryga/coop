@@ -130,7 +130,7 @@ pub fn pull_rebase(dir: &str) -> Result<(), (String, String)> {
 /// worked, else the toast's one line and all that git printed.
 pub fn fetch_or_pull(dir: &str, project: &str, pull: bool) -> Result<String, (String, String)> {
     let (args, verb, done): (&[&str], _, _) =
-        if pull { (&["pull", "--ff-only"], "get the latest for", "Got the latest.") } else { (&["fetch"], "check the remote for", "Checked the remote.") };
+        if pull { (&["pull", "--ff-only", "--no-rebase"], "get the latest for", "Got the latest.") } else { (&["fetch"], "check the remote for", "Checked the remote.") };
     remote_git(dir, args)
         .map(|()| done.to_string())
         .map_err(|(why, all)| (format!("Could not {verb} {project}: {}.", why.trim_end_matches('.')), all))
@@ -1252,45 +1252,6 @@ fn publish(parts: &mut Parts, w: &mut World, change: Change) {
             });
         }
     }
-    // A blocked host waits for a person only while its box still runs. After
-    // that it is history, and the Network page keeps it.
-    for id in &parts.focus {
-        let Some(r) = parts.records.get(id).filter(|r| r.live) else { continue };
-        let mut hosts: Vec<(&str, usize, Option<SystemTime>)> = Vec::new();
-        let mut indices = HashMap::new();
-        for d in r.refusals.events.iter().filter(|d| d.reason == "unapproved_name" && !d.name.is_empty()) {
-            let i = *indices.entry(d.name.as_str()).or_insert_with(|| {
-                hosts.push((&d.name, 0, None));
-                hosts.len() - 1
-            });
-            hosts[i].1 += 1;
-            hosts[i].2 = hosts[i].2.max(d.at);
-        }
-        // A fork's record is filed under the fork's folder. The box that the record names says
-        // which project and which fork it is, and the rule goes in that fork's own file.
-        let owner = parts.projects.iter().find_map(|p| {
-            let named = p.running.iter().find(|b| parts.net_box.get(&r.id) == Some(&b.id))?;
-            Some((p, named))
-        });
-        let project = owner.map_or_else(|| r.project.clone(), |(p, _)| p.project.name.clone());
-        let fork = owner.and_then(|(_, b)| (!b.fork.is_empty()).then(|| b.fork.clone()));
-        // Only the execution explicitly named on the network record identifies a task.
-        let task = owner.and_then(|(p, b)| p.project.find_task(&b.task));
-        let (task, title) = (task.map(|t| t.id.clone()), task.map(|t| t.title.clone()));
-        for (host, count, at) in hosts {
-            needs.push(Need {
-                kind: NeedKind::Blocked,
-                title: blocked_title(host, fork.as_deref(), title.as_deref()),
-                project: project.clone(),
-                detail: blocked_detail(host, count, r.totals.incomplete),
-                since: at,
-                action: "See how to allow",
-                argv: vec!["coop".into(), "net".into(), "blocked".into(), host.to_string()],
-                task: task.clone(),
-                fork: fork.clone(),
-            });
-        }
-    }
     w.needs = needs;
 
     // What is running: live boxes, running forks and claimed tasks.
@@ -1618,6 +1579,7 @@ fn publish(parts: &mut Parts, w: &mut World, change: Change) {
                     verdict,
                     bytes: Some(c.sent + c.recv).filter(|b| *b > 0),
                     note: String::new(),
+                    unnamed: false,
                 });
             }
         }
@@ -1643,6 +1605,7 @@ fn publish(parts: &mut Parts, w: &mut World, change: Change) {
                     verdict: Verdict::Blocked,
                     bytes: None,
                     note: reason,
+                    unnamed: d.unnamed,
                 });
             }
         }
@@ -2536,6 +2499,13 @@ fn worktree_of(path: &str) -> String {
         .unwrap_or_default()
 }
 
+/// A clone that borrows another repository's objects names them in `objects/info/alternates`.
+/// This is that repository's folder, when the objects are a checkout's own `.git/objects`.
+fn copy_of(path: &str) -> String {
+    let Ok(text) = std::fs::read_to_string(Path::new(path).join(".git/objects/info/alternates")) else { return String::new() };
+    text.lines().next().and_then(|line| line.trim().strip_suffix("/.git/objects")).map(str::to_string).unwrap_or_default()
+}
+
 // Keep git cherry's patch equivalence, but read the row metadata in the
 // same walk. Signature presence, like the branch list, needs no verifier.
 fn worktree_changes(path: &str, main: &str) -> Option<Vec<Ahead>> {
@@ -2812,16 +2782,17 @@ fn projects_loop(live: Arc<Live>) {
             // Reading a linked checkout's .git file must not hold up every other reader.
             let current: HashSet<_> = current.into_iter().collect();
             let mut fresh: Vec<_> = wanted.iter().filter(|p| !current.contains(*p)).cloned().collect();
-            let worktrees: Vec<_> = fresh.iter().map(|path| worktree_of(path)).collect();
+            let worktrees: Vec<_> = fresh.iter().map(|path| (worktree_of(path), copy_of(path))).collect();
             live.update(|parts| {
                 let listed: HashSet<&String> = wanted.iter().collect();
                 parts.projects.retain(|p| listed.contains(&p.project.path));
-                for (path, worktree_of) in fresh.iter().zip(worktrees) {
+                for (path, (worktree_of, copy_of)) in fresh.iter().zip(worktrees) {
                     parts.projects.push(ProjectPart {
                         project: Project {
                             name: project_name(path),
                             path: path.clone(),
                             worktree_of,
+                            copy_of,
                             history_unread: true,
                             ..Default::default()
                         },
@@ -5327,6 +5298,18 @@ impl HistoryReader {
         let refs = history_refs(path);
         let head = refs.as_deref().and_then(|r| r.lines().next()).map(|h| h.trim().to_string());
         let branch = refs.as_deref().and_then(|r| r.lines().last()).map(|b| b.trim().to_string());
+        // The releases come before the commits are counted: they cost a few quick reads, and the
+        // Tasks page's Release menu waits for them, while a count of a large history takes a minute.
+        // The tags and HEAD are among the refs, so they can only have changed when the refs moved.
+        let moved = refs.is_some() && refs != self.refs_seen;
+        let tags = if moved { self.releases.read(path, head.as_deref()) } else { None };
+        if let Some((tags, unreleased)) = &tags {
+            live.update(|parts| {
+                if let Some(p) = parts.projects.iter_mut().find(|p| active.load(Ordering::Acquire) && p.project.path == path) {
+                    (p.project.releases, p.project.unreleased) = (tags.clone(), unreleased.clone());
+                }
+            });
+        }
         // Still read periodically for the moving date cutoff and deepened shallow clones.
         let reload = !self.last.as_ref().is_some_and(|(sha, at)| Some(sha) == head.as_ref() && at.elapsed() < Duration::from_secs(300));
         let mut commits = if reload { head.as_ref().and_then(|sha| task_headers(path, sha)) } else { None };
@@ -5372,9 +5355,6 @@ impl HistoryReader {
         if !active.load(Ordering::Acquire) {
             return;
         }
-        let moved = refs.is_some() && refs != self.refs_seen;
-        // The tags and HEAD are among the refs, so they can only have changed when the refs moved.
-        let tags = if moved { self.releases.read(path, head.as_deref()) } else { None };
         let landed = self.landings.read(path);
         if (reload || moved || landed) && let (Some(head), Some(branch)) = (&head, &branch) {
             let listed: Vec<(String, SystemTime)> = match &commits {
@@ -7219,11 +7199,11 @@ mod tests {
         let (tags, unreleased) = releases.read(&path, Some(&head)).unwrap();
         assert_eq!(read(&tags)[2], ("v1.2.0".to_string(), Some((2, ids(&["t4", "t5"])))));
         assert_eq!(unreleased.map(|u| u.len()), Some(0));
-        assert!(tags[1].says().starts_with("v1.1.0 · ") && tags[1].says().ends_with(" · 3 commits, 2 tasks"), "{}", tags[1].says());
+        assert_eq!((tags[1].name.as_str(), tags[1].holds().as_deref()), ("v1.1.0", Some("3 commits, 2 tasks")));
         commit("Eight", Some("t6"));
         git(&["tag", "v1.3.0"]);
         let (tags, _) = releases.read(&path, Some(&head)).unwrap();
-        assert!(tags[3].says().ends_with(" · 1 commit, 1 task"));
+        assert_eq!(tags[3].holds().as_deref(), Some("1 commit, 1 task"));
         // A repository without a release tag has released nothing: each task it closed is unreleased.
         let (bare, bare_git) = scratch_repo("releases-none");
         bare_git(&["commit", "-q", "--allow-empty", "-m", "One", "-m", "Coop-Task: t1"]);

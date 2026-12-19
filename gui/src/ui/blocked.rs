@@ -102,6 +102,11 @@ fn diagnose(dir: &str, host: &str, target: Option<&RuleTarget>) -> Result<Blocke
     Ok(info)
 }
 
+/// A host name or an address that `coop net blocked` can be asked about.
+fn is_site(host: &str) -> bool {
+    !host.is_empty() && host.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | ':' | '[' | ']'))
+}
+
 /// A simulated address its box tried on several ports: opened with no port chosen, coop's draft
 /// lists all of them.
 pub const DEMO_TRIED_SEVERAL: &str = "203.0.113.7";
@@ -162,6 +167,11 @@ impl Shell {
     /// opens beside the Network map, which changes the sidebar selection only when another
     /// project was selected: All projects stays as it was.
     fn inspect_blocked(&mut self, project: &str, host: &str, fork: Option<&str>, target: Option<RuleTarget>, cx: &mut Context<Self>) {
+        // coop is asked about a site name or an address only: a label such as "Unknown site",
+        // shown for a try coop could not read, is neither.
+        if !is_site(host) {
+            return;
+        }
         if self.showing_activity() {
             if self.record.take().is_some() {
                 live::pin_record(None);

@@ -553,7 +553,9 @@ fn section_title(
             Some(true) => d.border_b_1(),
         })
         // Pinned, the whole row goes to its section. No arrow: none of the sections folds.
-        .when(edge.is_some(), |d| interactive(d).bg(theme::rail()).hover(|s| s.bg(theme::surface())).tooltip(tip(format!("Go to {title}"))))
+        // It lies over the scrolled text, so it stays solid while pressed too: the shared pressed
+        // wash lets the text under it show through.
+        .when(edge.is_some(), |d| interactive(d).bg(theme::rail()).hover(|s| s.bg(theme::surface())).active(|s| s.bg(theme::raised())).tooltip(tip(format!("Go to {title}"))))
         .child(section_label(title, None))
         .child(div().flex_1())
         .children(right)
@@ -630,6 +632,7 @@ fn sections(
     shell.question_used.set(used);
     shell.question_tops.borrow_mut().clear();
     let titles: Vec<&'static str> = parts.iter().map(|p| p.0).collect();
+    let waiting = counts.iter().find(|c| c.0 == "Decision" && c.1 > 0).map(|c| c.1);
     // How far the subtasks are, on the right of their title.
     // How many things a section lists, for those that list files.
     let listed = move |title: &str| {
@@ -651,6 +654,8 @@ fn sections(
     let startup = shell.open_thread().map(|th| (th.key(), th.startup_breakdown()));
     let right = |title: &str| match title {
         "Subtasks" => count(),
+        // Where the person's attention is needed: the questions still open, in yellow.
+        "Decision" => waiting.map(waiting_count),
         "Conversation" => startup.as_ref().and_then(|(key, timing)| shell.startup_line(*key, timing)),
         _ => listed(title),
     };
@@ -932,6 +937,8 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
         )
         .child({
             let blocked = !decision_text.trim().is_empty() && t.state == TaskState::Blocked;
+            // The questions still open: a task with one asks one.
+            let open_questions = if blocked { decision.map_or(1, |d| d.total.max(1).saturating_sub(d.answered)) } else { 0 };
             let mut parts: Vec<(&'static str, gpui::AnyElement)> = Vec::new();
             // Parsed once for each version of a file, not on every frame.
             let task_doc = Doc::of_task(shell, &project.name, &t.id, "task");
@@ -1127,7 +1134,7 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                 shell,
                 parts,
                 (t.total > 0).then_some((t.done, t.total, color)),
-                vec![("Artifacts", docs.files.len()), ("Screenshots", docs.shots.len())],
+                vec![("Artifacts", docs.files.len()), ("Screenshots", docs.shots.len()), ("Decision", open_questions)],
                 cx,
             )
         })
@@ -1153,6 +1160,19 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                     d.relative().child(gpui::canvas(move |bounds, _, _| top.set(f32::from(bounds.top())), |_, _, _, _| {}).absolute().top_0().size(px(1.)))
                 })
                 .when(shell.confirm_delete.iter().any(|(p, id, _)| *p == project.name && *id == t.id), |d| d.child(delete_card(shell, cx)))
+                // "Undo this change…" from this panel's menu asks here.
+                .children(
+                    shell
+                        .undo_ask
+                        .as_ref()
+                        .filter(|(p, sha)| *p == project.name && w.shipped.iter().any(|c| c.project == *p && c.sha == *sha && c.task == t.id))
+                        .and_then(|(p, sha)| super::review::undo::card(shell, w, p, sha, cx)),
+                )
+                // While a question is open the row over the box chooses what it does, with the
+                // task's other actions at its right.
+                .when(question_open, |d| {
+                    d.child(div().flex().items_center().gap(px(theme::SPACE_8)).child(box_switch(answering, cx)).child(div().flex_1()).children(run_bar(shell, w, project, t, cx)))
+                })
                 // Who works on the task and who answers, with the button that starts the work. While
                 // the person answers a question, no agent control stands in the answer area.
                 .when(!answering, |d| {
@@ -1162,36 +1182,31 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                             agent_stop("agent-end", "Stops this task's agent. It stops by itself after ten quiet minutes.")
                                 .on_click(cx.listener(|this, _, _, cx| this.end_thread(cx)))
                         });
-                        let says = "The agent that answers in this conversation, and the one Run starts.";
-                        agent_row(shell, w, 0, project.path.clone(), says, meter, stop, cx)
+                        agent_row(shell, w, 0, project.path.clone(), meter, stop, cx)
                             .child(div().flex_1())
                             .children((!question_open).then(|| run_bar(shell, w, project, t, cx)).flatten())
                     })
                 })
                 .when(answering, |d| {
-                    d.child(section_label("Your answer", None))
-                        .when_some(shell.answer_refused(), |d, why| d.child(notice(Tone::Fail, "co:op did not take the answer", why.to_string())))
+                    d.when_some(shell.answer_refused(), |d, why| d.child(notice(Tone::Fail, "co:op did not take the answer", why.to_string())))
                 })
-                .child(if answering { answer_box(shell, cx) } else { composer_box(shell, thread.as_ref(), cx) })
-                // The switch between answering and asking the agent, in the same place in both,
-                // with the task's other actions.
-                .when(question_open, |d| {
-                    d.child(div().flex().items_center().gap(px(theme::SPACE_8)).child(box_switch(answering, cx)).child(div().flex_1()).children(run_bar(shell, w, project, t, cx)))
-                }),
+                .child(if answering { answer_box(shell, cx) } else { composer_box(shell, thread.as_ref(), cx) }),
         )
 }
 
-/// The button under a blocked task's one text box that switches it: from answering the question
-/// to writing to the task's agent, which leaves the task blocked, and back.
-fn box_switch(answering: bool, cx: &mut Context<Shell>) -> gpui::Stateful<Div> {
-    let (says, does) = if answering {
-        ("Ask an agent instead", "Writes to the task's agent instead. The task stays blocked, and your answer is kept.")
-    } else {
-        ("Answer the question", "Shows your answer to the question again.")
+/// The two tabs over a blocked task's one text box: it answers the question, or it writes to the
+/// task's agent, which leaves the task blocked and keeps the answer typed so far.
+fn box_switch(answering: bool, cx: &mut Context<Shell>) -> Div {
+    let choice = |id: &'static str, label: &'static str, on: bool, does: &'static str, ask: bool| {
+        crate::controls::tab_button(id, on).child(label).when(!on, |d| {
+            d.tooltip(tip(does)).on_click(cx.listener(move |this, _, window, cx| this.ask_agent_instead(ask, window, cx)))
+        })
     };
-    button("box-switch", says, false)
-        .tooltip(tip(does))
-        .on_click(cx.listener(move |this, _, window, cx| this.ask_agent_instead(answering, window, cx)))
+    div()
+        .flex()
+        .items_center()
+        .child(choice("box-answer", "Answer", answering, "Shows your answer to the question again.", false))
+        .child(choice("box-ask-agent", "Ask an agent", !answering, "Writes to the task's agent. The task stays blocked, and your answer is kept.", true))
 }
 
 /// A blocked task's answer box, pinned where the message box is: Return or Send answer sends the
@@ -1323,7 +1338,7 @@ fn screens_chip(key: &str, total: usize, new: usize) -> gpui::Stateful<Div> {
         .id(SharedString::from(format!("screens-{key}")))
         .gap(px(theme::SPACE_4))
         .child(icon(Glyph::Picture, theme::ICON_XS, theme::cyan()))
-        .child(format!("{new} new"))
+        .child(format!("{}/{total}", total - new.min(total)))
         .tooltip(tip(format!("{new} of {total} screenshots not opened yet")))
 }
 
@@ -1544,6 +1559,32 @@ fn screens_feed(
 pub(super) fn waits_line(p: &Project, t: &Task) -> Option<String> {
     let on = t.more.waits_on.as_deref().filter(|_| t.more.not_before.is_none()).and_then(|on| p.find_task(on));
     on.map(|b| format!("Waits for {}", b.title)).or_else(|| t.waits.as_ref().map(|w| format!("Waits {w}")))
+}
+
+/// A project as a card names it: a worktree is named after the project it belongs to, "coop ·
+/// node-cve", so cards of one project read alike.
+fn project_place(w: &World, p: &Project) -> String {
+    if p.worktree_of.is_empty() {
+        return p.name.clone();
+    }
+    let main = match w.projects.iter().find(|m| m.path == p.worktree_of) {
+        Some(m) => m.name.clone(),
+        None => p.worktree_of.trim_end_matches('/').rsplit('/').next().unwrap_or_default().to_string(),
+    };
+    if main.is_empty() {
+        return p.name.clone();
+    }
+    format!("{main} · {}", p.name.strip_prefix(&format!("{main}-")).unwrap_or(&p.name))
+}
+
+/// What a task's commits changed together: how many commits, lines added and lines removed.
+fn task_delta(w: &World, project: &str, id: &str) -> (usize, u32, u32) {
+    let mut seen = std::collections::HashSet::new();
+    w.shipped
+        .iter()
+        .chain(&w.history)
+        .filter(|c| c.project == project && c.task == id && seen.insert(c.sha.as_str()))
+        .fold((0, 0, 0), |(n, added, removed), c| (n + 1, added + c.added, removed + c.removed))
 }
 
 /// The commit that closed a task, when one carries its id.
@@ -1794,8 +1835,14 @@ fn task_when(id: SharedString, t: &Task) -> gpui::Stateful<Div> {
     let text = num(t.when_from(std::time::SystemTime::now())).id(id);
     match t.more.changed {
         Some(at) => {
-            let filed = (!t.date().is_empty()).then(|| format!("\nFiled {}", fmt_day(t.date()))).unwrap_or_default();
-            text.tooltip(tip(format!("Changed {}{filed}", weekday_time(at))))
+            let filed = (!t.date().is_empty()).then(|| fmt_day(t.date()));
+            text.tooltip(fact_tip(move || {
+                let facts = Facts::default().pair("Changed", vec![FactText::Ago(at)]);
+                match &filed {
+                    Some(day) => facts.pair("Filed", vec![FactText::Text(day.clone())]),
+                    None => facts,
+                }
+            }))
         }
         None => text,
     }
@@ -1803,67 +1850,52 @@ fn task_when(id: SharedString, t: &Task) -> gpui::Stateful<Div> {
 
 /// The meta lines under a card's title, laid out the same way in every column: the project on
 /// the left and the day on the right; under them, only when there is one, the cost on the left
-/// and the commit that closed the task on the right.
+/// and the commit that closed the task on the right. A card that names neither its state nor its
+/// project has one line: the day and the cost on the left, the commit on the right.
 fn card_meta(
+    w: &World,
     key: &str,
     p: &Project,
     t: &Task,
-    (show_state, labeled, has_talk): (bool, bool, bool),
-    shipped: Option<&Shipped>,
-    cx: Option<&mut Context<Shell>>,
+    (show_state, labeled): (bool, bool),
+    delta: Option<(usize, u32, u32)>,
+    // The count of screenshots, on a card that names its project: it goes on that line.
+    screens: Option<gpui::Stateful<Div>>,
 ) -> Div {
     let row = || div().flex().items_center().gap(px(theme::SPACE_6)).text_size(px(theme::TEXT_SM)).text_color(theme::muted());
+    let when = task_when(SharedString::from(format!("when-{key}")), t).flex_none();
+    let cost = t.more.cost.map(|cost| num(format!("${cost:.2}")).flex_none().text_color(theme::body()));
+    // What it delivered: the lines all of its commits changed. The card opens the task, whose
+    // panel lists each commit.
+    let commit = delta.map(|(commits, added, removed)| {
+        div()
+            .id(SharedString::from(format!("proof-{key}")))
+            .flex()
+            .min_w_0()
+            .items_center()
+            .gap(px(theme::SPACE_4))
+            .tooltip(tip(format!("{} · +{added} −{removed}", crate::setup::count(commits, "commit"))))
+            .child(icon(Glyph::Commit, theme::ICON_SM, theme::muted()))
+            .child(card_delta("+", added, theme::success()))
+            .child(card_delta("−", removed, theme::danger()))
+    });
+    // The day and the cost sit at the bottom left of every card, the lines changed at the right.
+    // In a narrow card with a long count the lines move under the day, still on the right.
+    let left = row().flex_none().child(when).when_some(cost, |d, cost| d.child(dot_sep()).child(cost));
+    let last = row().flex_wrap().gap_y(px(theme::SPACE_6)).child(left).children(commit.map(|c| c.flex_none().ml_auto()));
+    if !show_state && !labeled {
+        return last;
+    }
     let first = row()
         .when(show_state, |d| {
             d.child(div().size(px(theme::SPACE_6)).flex_none().rounded_full().bg(state_color(t.state)))
                 .child(div().flex_none().child(t.state.label()))
                 .when(labeled, |d| d.child(dot_sep()))
         })
-        .when(labeled, |d| d.child(div().min_w_0().text_color(theme::body()).clipped(p.name.clone())))
+        .when(labeled, |d| d.child(div().min_w_0().text_color(theme::body()).clipped(project_place(w, p))))
         .child(div().flex_1())
-        .when(has_talk, |d| {
-            d.child(
-                div()
-                    .id(SharedString::from(format!("talk-{key}")))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .child(icon(Glyph::Comment, theme::ICON_SM, theme::muted()))
-                    .tooltip(tip("This task has a conversation")),
-            )
-        })
-        .child(task_when(SharedString::from(format!("when-{key}")), t).flex_none());
-    let second = (t.more.cost.is_some() || shipped.is_some()).then(|| {
-        row()
-            .when_some(t.more.cost, |d, cost| d.child(num(format!("${cost:.2}")).flex_none().text_color(theme::body())))
-            .child(div().flex_1())
-            // What it delivered: the commit that closed it.
-            .when_some(shipped, |d, c| {
-                let (project, sha) = (p.name.clone(), c.sha.clone());
-                d.child(
-                    action_if(SharedString::from(format!("proof-{key}")), cx.is_some())
-                        .flex()
-                        .min_w_0()
-                        .items_center()
-                        .gap(px(theme::SPACE_4))
-                        .rounded(px(theme::RADIUS_6))
-                        .hover(|s| s.bg(theme::wash_hover()))
-                        .tooltip(tip(format!("Opens commit {} · +{} −{}", c.sha, c.added, c.removed)))
-                        .map(|d| match cx {
-                            Some(cx) => d.on_click(cx.listener(move |this, _, _, cx| {
-                                cx.stop_propagation();
-                                this.open_commit(&project, &sha, cx)
-                            })),
-                            None => d,
-                        })
-                        .child(icon(Glyph::Commit, theme::ICON_SM, theme::muted()))
-                        .child(mono(c.sha.chars().take(7).collect::<String>()).flex_none().text_size(px(theme::TEXT_XS)).text_color(theme::body()))
-                        .child(card_delta("+", c.added, theme::success()))
-                        .child(card_delta("−", c.removed, theme::danger())),
-                )
-            })
-    });
-    div().flex().flex_col().gap(px(theme::SPACE_6)).child(first).children(second)
+        .children(screens);
+    div().flex().flex_col().gap(px(theme::SPACE_6)).child(first).child(last)
 }
 
 fn card(
@@ -1890,8 +1922,6 @@ fn card(
         .and_then(|s| screens_of(s, t))
         .filter(|(_, new)| *new > 0)
         .map(|(shown, new)| (shown.iter().filter(|s| s.key.is_some()).count(), new));
-    let has_talk = talk.as_ref().is_some_and(|th| !th.is_empty() && th.state() == crate::acp::State::Off && !th.unread())
-        || talk.is_none() && shell.is_some_and(|s| s.talks_let_go.contains(&(p.name.clone(), t.id.clone())));
     let accent = if stuck.is_some() || t.needs_answer { Some(theme::attention()) } else { None };
     crate::controls::probe(action_if(SharedString::from(format!("task-{key}")), shell.is_some()), || format!("task card {}", t.title))
         // An idea can be dragged to Todo, and a todo or blocked task to the backlog. A task an
@@ -1998,7 +2028,7 @@ fn card(
                 })
                 // The first labels, each cut to a chip's width, and a count of the rest. The
                 // tooltips hold the whole names.
-                .when(!t.more.labels.is_empty() || screens.is_some(), |d| {
+                .when(!t.more.labels.is_empty() || (screens.is_some() && !(show_state || labeled)), |d| {
                     let (first, more) = card_labels(&t.more.labels);
                     let chip = |at: usize, text: String, full: String| {
                         tag_sized(PillSize::Small)
@@ -2014,10 +2044,10 @@ fn card(
                             .gap(px(theme::SPACE_6))
                             .children(first.iter().enumerate().map(|(i, l)| chip(i, l.clone(), l.clone())))
                             .when_some(more, |d, (count, names)| d.child(chip(first.len(), count, names)))
-                            .when_some(screens, |d, (total, new)| d.child(screens_chip(&key, total, new))),
+                            .when_some(screens.filter(|_| !(show_state || labeled)), |d, (total, new)| d.child(screens_chip(&key, total, new).ml_auto())),
                     )
                 })
-                .child(card_meta(&key, p, t, (show_state, labeled, has_talk), shipped, cx)),
+                .child(card_meta(w, &key, p, t, (show_state, labeled), shipped.map(|_| task_delta(w, &p.name, &t.id)), screens.filter(|_| show_state || labeled).map(|(total, new)| screens_chip(&key, total, new).flex_none()))),
         )
         // What it needs from the owner: the card's bottom edge, as the working state below is.
         .when(open && (t.needs_answer || stuck.is_some()), |d| {
@@ -2408,8 +2438,11 @@ fn release_choices(projects: &[&Project]) -> Option<Vec<ReleaseChoice>> {
         return None;
     }
     let named = releasing(projects) > 1;
+    // A worktree has its repository's tags and none of its tasks: with the repository in view
+    // its releases are the repository's, listed once.
     let mut tags: Vec<ReleaseChoice> = projects
         .iter()
+        .filter(|p| !repository_in_view(projects, p))
         .flat_map(|p| {
             p.releases.iter().filter_map(move |t| {
                 let name = if named { format!("{} {}", p.name, t.name) } else { t.name.clone() };
@@ -2420,7 +2453,7 @@ fn release_choices(projects: &[&Project]) -> Option<Vec<ReleaseChoice>> {
         .collect();
     tags.sort_by_key(|tag| std::cmp::Reverse(tag.at));
     // Each project's own since its newest tag.
-    let count = projects.iter().filter_map(|p| p.unreleased.as_ref()).map(|ids| ids.len()).sum();
+    let count = projects.iter().filter(|p| !repository_in_view(projects, p)).filter_map(|p| p.unreleased.as_ref()).map(|ids| ids.len()).sum();
     let unreleased = ReleaseChoice { pick: ReleasePick::Unreleased, name: "Unreleased".into(), count, at: None };
     Some([unreleased].into_iter().chain(tags).collect())
 }
@@ -2428,8 +2461,12 @@ fn release_choices(projects: &[&Project]) -> Option<Vec<ReleaseChoice>> {
 /// How many repositories in view have release tags. A worktree whose repository is in view counts
 /// with it, so a chosen project with worktrees names no project in its release names.
 fn releasing(projects: &[&Project]) -> usize {
-    let repository_in_view = |p: &Project| !p.worktree_of.is_empty() && projects.iter().any(|m| m.path == p.worktree_of);
-    projects.iter().filter(|p| !p.releases.is_empty() && !repository_in_view(p)).count()
+    projects.iter().filter(|p| !p.releases.is_empty() && !repository_in_view(projects, p)).count()
+}
+
+/// Whether `p` is a worktree of a repository that is in view too.
+fn repository_in_view(projects: &[&Project], p: &Project) -> bool {
+    !p.worktree_of.is_empty() && projects.iter().any(|m| m.path == p.worktree_of)
 }
 
 /// A picked release's words when the menu no longer lists it.
@@ -2818,55 +2855,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                             )
                         })
                         .when(by_state_group && !backlog_down, |d| d.child(backlog_chip(cx)))
-                        .when(shell.task_group == TaskGroup::Timeline, |d| {
-                            d.child(div().flex().flex_none().gap(px(if total < 480. { 4. } else { 8. })).children(
-                                super::timeline::RANGES.iter().map(|(label, days)| {
-                                    let days = *days;
-                                    toggle_chip(
-                                        super::timeline::range_id(days),
-                                        *label,
-                                        None,
-                                        shell.timeline_days == days && shell.timeline_scale == 1.0,
-                                        theme::cyan(),
-                                    )
-                                    .when(total < 480., |d| d.px(px(theme::SPACE_6)))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.timeline_days = days;
-                                        (this.timeline_scale, this.timeline_pan) = (1.0, 0.0);
-                                        // Another range: each project lists its newest finished tasks again.
-                                        this.timeline_all_done.clear();
-                                        cx.notify();
-                                    }))
-                                }),
-                            ))
-                            .child({
-                                // Zoom beside the ranges; Fit is lit while the chart is zoomed and goes back to the range.
-                                let (more, less) = super::timeline::can_zoom(shell);
-                                let zoomed = shell.timeline_scale != 1.0;
-                                div()
-                                    .flex()
-                                    .flex_none()
-                                    .items_center()
-                                    .gap(px(theme::SPACE_2))
-                                    .child(
-                                        icon_button_if("timeline-zoom-out", Glyph::Less, "Zooms out  ⌘ scroll or pinch", less, "Zoomed out as far as the chart goes")
-                                            .when(less, |d| d.on_click(cx.listener(|this, _, _, cx| this.timeline_zoom(1.0 / 1.5, cx)))),
-                                    )
-                                    .child(
-                                        icon_button_if("timeline-zoom-in", Glyph::Add, "Zooms in  ⌘ scroll or pinch", more, "Zoomed in as far as the chart goes")
-                                            .when(more, |d| d.on_click(cx.listener(|this, _, _, cx| this.timeline_zoom(1.5, cx)))),
-                                    )
-                                    .child(
-                                        toggle_chip("timeline-fit", "Fit", None, zoomed, theme::cyan())
-                                            .ml(px(theme::SPACE_2))
-                                            .tooltip(tip(if zoomed { "Shows the whole range" } else { "The chart already shows the whole range" }))
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                (this.timeline_scale, this.timeline_pan) = (1.0, 0.0);
-                                                cx.notify();
-                                            })),
-                                    )
-                            })
-                        }),
+                        .when(shell.task_group == TaskGroup::Timeline, |d| d.child(super::timeline::range_controls(shell, cx)))
                 )
                 .child(div().flex_1())
                 // Search and New task keep the row's right end at every width.
@@ -3192,8 +3181,15 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                         // An empty queue offers the way to fill it.
                         // So does a board whose only column is empty: no task is open in this scope.
                         let fill = !filtering && (col.key == format!("s{}", TaskState::Todo.index()) || count == 1);
+                        // A new project, with no task yet and no dev server, is offered its preview here.
+                        let blank = match projects.as_slice() {
+                            [p] if fill && p.tasks.is_empty() && !p.dev_server => Some(p.name.clone()),
+                            _ => None,
+                        };
                         d.child(div().min_h(px(64.)).flex_none().flex().flex_col().items_center().justify_center().gap(px(theme::SPACE_8)).py(px(theme::SPACE_12)).rounded(px(theme::RADIUS_10)).border_1().border_dashed().border_color(theme::border_outline()).text_size(px(theme::TEXT_BASE)).text_color(theme::muted()).child(if filtering { "Nothing matches" } else { col.empty })
-                            .when(fill, |d| d.child(crate::controls::ButtonSize::SMALL.button("tasks-empty-new", "New task", false).on_click(cx.listener(|this, _, window, cx| this.start_task(window, cx))))))
+                            .when(fill, |d| d.child(div().flex().items_center().gap(px(theme::SPACE_8))
+                                .child(crate::controls::ButtonSize::SMALL.button("tasks-empty-new", "New task", false).on_click(cx.listener(|this, _, window, cx| this.start_task(window, cx))))
+                                .when_some(blank, |d, name| d.child(super::preview::set_up_button(crate::controls::ButtonSize::SMALL, &name, cx))))))
                     })
                     .scrolled(&shell.scroll(&format!("column-{}",col.key))),
             ))
@@ -3710,9 +3706,8 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
         .border_color(theme::rule())
         .child(side_panel_head(
             None,
-            // Where the new task goes stands where an open task's state does.
-            Some(kind),
-            "New task",
+            None,
+            if shell.create_backlog { "New idea" } else { "New task" },
             icon_button("create-close", Glyph::Close, "Closes the form. The draft stays on the board.").on_click(cx.listener(|this, _, _, cx| this.hide_create(cx))),
         ))
         .child(
@@ -3727,6 +3722,8 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
                 .flex()
                 .flex_col()
                 .gap(px(theme::SPACE_16))
+                // Where it goes, as the first choice of the form, in the shape Priority has.
+                .child(div().flex().items_center().child(form_head("Goes to").flex_1()).child(kind))
                 .when((projects.len() > 1 || project.is_none()) && projects.len() > PROJECT_CHIPS, |d| {
                     d.child(form_part("Project", project_picker(shell, &projects, &chosen, cx)))
                 })
@@ -3772,6 +3769,100 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
                 // One question first: what it says becomes the task's Context. The rest an agent
                 // can write; it waits under Details.
                 .child(form_part("What do you want?", shell.create_inputs[1].clone()))
+                // How it is filed is the person's call, so it is always in sight: the priority and
+                // the labels. What an agent writes when it is left empty waits under Details, last.
+                .when(!shell.create_backlog, |d| {
+                    d.child(div().flex().items_center().child(form_head("Priority").flex_1()).child(priority))
+                })
+                .child(form_part("Labels", label_field(shell, w, &shell.create_labels, true, window, cx)))
+                .child(form_part(
+                    "Attachments",
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(theme::SPACE_12))
+                        .when(!pictures.is_empty(), |d| {
+                            d.child(div().flex().flex_wrap().gap(px(theme::SPACE_8)).children(pictures.iter().enumerate().map(|(i, path)| {
+                                let (all, drop) = (pictures.clone(), path.clone());
+                                div()
+                                    .relative()
+                                    .child(thumb(SharedString::from(format!("attached-{i}")), path, 84.).on_click(cx.listener(
+                                        move |this, _, _, cx| {
+                                            this.open_lightbox(all.clone(), i, cx);
+                                        },
+                                    )))
+                                    .child(
+                                        interactive(remove_button_on(("attached-drop", i), 16., Some(alpha(theme::bg(), 0.85))))
+                                            .absolute()
+                                            .top(px(3.))
+                                            .right(px(3.))
+                                            .tooltip(tip("Removes this picture from the task"))
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                cx.stop_propagation();
+                                                this.create_files.retain(|f| f.to_string_lossy() != drop);
+                                                cx.notify();
+                                            }))
+                                            .child(icon(Glyph::Close, theme::ICON_XS, theme::text())),
+                                    )
+                            })))
+                        })
+                        .children(files.iter().filter(|f| !is_image(f)).enumerate().map(|(i, path)| {
+                            let drop = path.clone();
+                            let size = std::fs::metadata(path).map(|m| fmt_bytes(m.len() as f64)).unwrap_or_default();
+                            div()
+                                .h(px(34.))
+                                .px(px(theme::SPACE_12))
+                                .flex()
+                                .items_center()
+                                .gap(px(theme::SPACE_8))
+                                .rounded(px(theme::RADIUS_8))
+                                .bg(theme::inset())
+                                .border_1()
+                                .border_color(theme::ring())
+                                .child(icon(Glyph::File, theme::ICON_SM, theme::muted()))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .text_size(px(theme::TEXT_BASE))
+                                        .text_color(theme::text())
+                                        .clipped_as(path.rsplit('/').next().unwrap_or(path).to_string(), path.to_string()),
+                                )
+                                .child(num(size).text_size(px(theme::TEXT_XS)).text_color(theme::muted()))
+                                .child(
+                                    remove_x(("file-drop", i))
+                                        .tooltip(tip("Removes this file from the task"))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.create_files.retain(|f| f.to_string_lossy() != drop);
+                                            cx.notify();
+                                        })),
+                                )
+                        }))
+                        .child(
+                            action("drop-zone")
+                                .h(px(if files.is_empty() { 86. } else { 44. }))
+                                .flex()
+                                .flex_col()
+                                .items_center()
+                                .justify_center()
+                                .gap(px(theme::SPACE_6))
+                                .rounded(px(theme::RADIUS_10))
+                                .border_1()
+                                .border_dashed()
+                                .border_color(theme::border_outline())
+                                .hover(|s| s.bg(theme::wash_hover()).border_color(theme::border_hover()))
+                                .drag_over::<gpui::ExternalPaths>(|s, _, _, _| {
+                                    s.bg(alpha(theme::cyan(), 0.08)).border_color(alpha(theme::cyan(), 0.7))
+                                })
+                                .on_click(cx.listener(|this, _, _, cx| this.choose_files(cx)))
+                                .when(files.is_empty(), |d| d.child(icon(Glyph::Picture, theme::ICON_LG, theme::muted())))
+                                .child(div().text_size(px(theme::TEXT_BASE)).text_color(theme::body()).child(if files.is_empty() {
+                                    "Drop screenshots or files here, or choose them"
+                                } else {
+                                    "Drop or choose more"
+                                })),
+                        ),
+                ))
                 .child(probe(details_toggle(shell, cx), || "create details"))
                 .when(details, |d| d.child(form_part("Acceptance", shell.create_inputs[2].clone())))
                 .when(details, |d| d.child(form_part("Approach", shell.create_inputs[3].clone())))
@@ -3871,116 +3962,8 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
                             })
                         }),
                 )))
-                .when(details, |d| d.child(form_part("Labels", label_field(shell, w, &shell.create_labels, true, window, cx))))
-                .when(details && !shell.create_backlog, |d| {
-                    d.child(div().flex().items_center().child(form_head("Priority").flex_1()).child(priority))
-                })
-                .child(form_part(
-                    "Attachments",
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(theme::SPACE_12))
-                        .when(!pictures.is_empty(), |d| {
-                            d.child(div().flex().flex_wrap().gap(px(theme::SPACE_8)).children(pictures.iter().enumerate().map(|(i, path)| {
-                                let (all, drop) = (pictures.clone(), path.clone());
-                                div()
-                                    .relative()
-                                    .child(thumb(SharedString::from(format!("attached-{i}")), path, 84.).on_click(cx.listener(
-                                        move |this, _, _, cx| {
-                                            this.open_lightbox(all.clone(), i, cx);
-                                        },
-                                    )))
-                                    .child(
-                                        interactive(remove_button_on(("attached-drop", i), 16., Some(alpha(theme::bg(), 0.85))))
-                                            .absolute()
-                                            .top(px(3.))
-                                            .right(px(3.))
-                                            .tooltip(tip("Removes this picture from the task"))
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                cx.stop_propagation();
-                                                this.create_files.retain(|f| f.to_string_lossy() != drop);
-                                                cx.notify();
-                                            }))
-                                            .child(icon(Glyph::Close, theme::ICON_XS, theme::text())),
-                                    )
-                            })))
-                        })
-                        .children(files.iter().filter(|f| !is_image(f)).enumerate().map(|(i, path)| {
-                            let drop = path.clone();
-                            let size = std::fs::metadata(path).map(|m| fmt_bytes(m.len() as f64)).unwrap_or_default();
-                            div()
-                                .h(px(34.))
-                                .px(px(theme::SPACE_12))
-                                .flex()
-                                .items_center()
-                                .gap(px(theme::SPACE_8))
-                                .rounded(px(theme::RADIUS_8))
-                                .bg(theme::inset())
-                                .border_1()
-                                .border_color(theme::ring())
-                                .child(icon(Glyph::File, theme::ICON_SM, theme::muted()))
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .text_size(px(theme::TEXT_BASE))
-                                        .text_color(theme::text())
-                                        .clipped_as(path.rsplit('/').next().unwrap_or(path).to_string(), path.to_string()),
-                                )
-                                .child(num(size).text_size(px(theme::TEXT_XS)).text_color(theme::muted()))
-                                .child(
-                                    remove_x(("file-drop", i))
-                                        .tooltip(tip("Removes this file from the task"))
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.create_files.retain(|f| f.to_string_lossy() != drop);
-                                            cx.notify();
-                                        })),
-                                )
-                        }))
-                        .child(
-                            action("drop-zone")
-                                .h(px(if files.is_empty() { 86. } else { 44. }))
-                                .flex()
-                                .flex_col()
-                                .items_center()
-                                .justify_center()
-                                .gap(px(theme::SPACE_6))
-                                .rounded(px(theme::RADIUS_10))
-                                .border_1()
-                                .border_dashed()
-                                .border_color(theme::border_outline())
-                                .hover(|s| s.bg(theme::wash_hover()).border_color(theme::border_hover()))
-                                .drag_over::<gpui::ExternalPaths>(|s, _, _, _| {
-                                    s.bg(alpha(theme::cyan(), 0.08)).border_color(alpha(theme::cyan(), 0.7))
-                                })
-                                .on_click(cx.listener(|this, _, _, cx| this.choose_files(cx)))
-                                .when(files.is_empty(), |d| d.child(icon(Glyph::Picture, theme::ICON_LG, theme::muted())))
-                                .child(div().text_size(px(theme::TEXT_BASE)).text_color(theme::body()).child(if files.is_empty() {
-                                    "Drop screenshots or files here, or choose them"
-                                } else {
-                                    "Drop or choose more"
-                                })),
-                        ),
-                ))
                 .scrolled(&shell.scroll("create-body")),
         )
-        // What the main button does now, over it, so its words and width stay while the person types.
-        .when(!shell.discard_asking, |d| {
-            d.child(
-                div()
-                    .flex_none()
-                    .px(px(theme::SPACE_20))
-                    .pt(px(theme::SPACE_12))
-                    .border_t_1()
-                    .border_color(theme::rule())
-                    .flex()
-                    .justify_end()
-                    .text_size(px(theme::TEXT_SM))
-                    .text_color(theme::muted())
-                    .child(create_does(shell, cx)),
-            )
-        })
         .child(
             div()
                 .flex_none()
@@ -3989,8 +3972,8 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
                 .flex()
                 .items_center()
                 .gap(px(theme::SPACE_8))
-                .when(shell.discard_asking, |d| d.border_t_1().border_color(theme::rule()))
-                .when(!shell.discard_asking, |d| d.pt(px(theme::SPACE_8)))
+                .border_t_1()
+                .border_color(theme::rule())
                 .map(|d| if let Some(draft) = shell.discard_asking.then(|| shell.draft_cards(cx).into_iter().find(|d| d.open)).flatten() {
                     d.child(discard_draft_card(shell, &draft, None, cx).flex_1())
                 } else {
@@ -4004,14 +3987,12 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
         )
 }
 
-/// The New task form's Details fold: Acceptance, Approach, subtasks, labels and priority, which
-/// an agent writes when they are left empty. Closed, it counts the ones already written.
+/// The New task form's Details fold: Acceptance, Approach and subtasks, which an agent writes
+/// when they are left empty. Closed, it counts the ones already written.
 fn details_toggle(shell: &Shell, cx: &mut Context<Shell>) -> gpui::Stateful<Div> {
     let open = shell.create_details;
     let written = (2..4).filter(|&i| !shell.create_inputs[i].read(cx).content.trim().is_empty()).count()
-        + usize::from(!shell.create_subtasks.is_empty())
-        + usize::from(!shell.create_labels.is_empty())
-        + usize::from(!shell.create_backlog && !shell.create_priority.is_empty());
+        + usize::from(!shell.create_subtasks.is_empty());
     action("create-details")
         .flex()
         .items_center()
@@ -4021,9 +4002,10 @@ fn details_toggle(shell: &Shell, cx: &mut Context<Shell>) -> gpui::Stateful<Div>
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(theme::body())
         .hover(|s| s.text_color(theme::text()))
-        .tooltip(tip(if open { "Hides Acceptance, Approach, subtasks, labels and priority." } else { "Shows Acceptance, Approach, subtasks, labels and priority." }))
+        .tooltip(tip(if open { "Hides Acceptance, Approach and subtasks." } else { "Acceptance, Approach and subtasks. An agent writes the ones you leave empty." }))
         .child(icon(if open { Glyph::OpensBelow } else { Glyph::Right }, theme::ICON_SM, theme::muted()))
         .child("Details")
+        .when(!open && written == 0, |d| d.child(div().font_weight(FontWeight::NORMAL).text_color(theme::muted()).child("an agent writes them")))
         .when(!open && written > 0, |d| d.child(div().font_weight(FontWeight::NORMAL).text_color(theme::muted()).child(format!("{written} written"))))
         .on_click(cx.listener(|this, _, _, cx| {
             this.create_details = !this.create_details;
@@ -4101,7 +4083,11 @@ fn create_button(shell: &Shell, placed: bool, titled: bool, cx: &mut Context<She
         return split_button(crate::controls::probe(idle_button("create-go", main, why), || "create go"), ButtonSize::REGULAR.arrow_idle("create-more", why));
     }
     split_button(
-        crate::controls::probe(button("create-go", main, true).on_click(cx.listener(move |this, _, _, cx| file(this, investigate, cx))), || "create go"),
+        // What the button does now is on its hover, so its words and width stay while the person types.
+        crate::controls::probe(
+            button("create-go", main, true).tooltip(tip(create_does(shell, cx))).on_click(cx.listener(move |this, _, _, cx| file(this, investigate, cx))),
+            || "create go",
+        ),
         ButtonSize::REGULAR.arrow("create-more", true, open).on_click(cx.listener(|this, _, _, cx| this.toggle_run_menu("create", "", cx))),
     )
         .when(open, |d| {
@@ -4117,7 +4103,7 @@ fn create_button(shell: &Shell, placed: bool, titled: bool, cx: &mut Context<She
         })
 }
 
-/// What the form's main button does now, in the line over it.
+/// What the form's main button does now, on its hover.
 fn create_does(shell: &Shell, cx: &gpui::App) -> &'static str {
     match (shell.investigates_by_default(cx), shell.create_backlog) {
         (true, _) => "An agent reads the code and writes the details first.",
@@ -4923,7 +4909,7 @@ fn run_bar(shell: &Shell, w: &World, p: &Project, t: &Task, cx: &mut Context<She
         let (name_b, id_b) = (p.name.clone(), t.id.clone());
         let (name_c, id_c, title_c) = (p.name.clone(), t.id.clone(), t.title.clone());
         let (blocked, done) = (t.state == TaskState::Blocked, t.state == TaskState::Done);
-        // A done task's newest commit, which the undo card on Review starts from.
+        // A done task's newest commit, which the undo card starts from.
         let undo = done.then(|| w.shipped.iter().filter(|c| c.project == p.name && c.task == t.id).max_by_key(|c| c.at)).flatten();
         let undo = undo.map(|c| (p.name.clone(), c.sha.clone()));
         let has_undo = undo.is_some();
@@ -4964,8 +4950,10 @@ fn run_bar(shell: &Shell, w: &World, p: &Project, t: &Task, cx: &mut Context<She
                                 .when_some(undo, |d, (project, sha)| {
                                     d.child(menu_row("more-undo", None, "Undo this change…".into(), None, false).on_click(cx.listener(
                                         move |this, _, _, cx| {
+                                            // Asked here, in the task's own panel: the page stays.
                                             this.run_menu = None;
-                                            this.ask_undo(&project, &sha, cx)
+                                            this.undo_ask = Some((project.clone(), sha.clone()));
+                                            cx.notify()
                                         },
                                     )))
                                 })
@@ -6590,14 +6578,15 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
                                 .items_start()
                                 .gap(px(theme::SPACE_6))
                                 .child(div().pt(px(theme::SPACE_4)).child(icon(Glyph::Ticked, theme::ICON_XS, theme::faint())))
-                                // In full, a long step shows all of its text.
+                                // In full, a long step shows all of its text. One whose detail is
+                                // open stays one line: the detail under it has the text in full.
                                 .child(
                                     div()
                                         .min_w_0()
                                         .font_family(MONO)
                                         .text_size(px(theme::TEXT_SM))
                                         .text_color(if shown { theme::body() } else { theme::muted() })
-                                        .clipped_when(!opened && !shown, title.clone()),
+                                        .clipped_when(!opened || shown, title.clone()),
                                 )
                                 .when(more, |d| {
                                     d.hover(|s| s.text_color(theme::body()))
@@ -6614,9 +6603,13 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
                             let blocks = shell.blocks(dkey, version, &detail, &thread.spec.dir);
                             run = run.child(
                                 div()
-                                    .ml(px(theme::ICON_XS + theme::SPACE_6))
+                                    // The line drops from the middle of the step's mark, and the
+                                    // detail starts where the step's own text does.
+                                    .ml(px(theme::ICON_XS / 2. - 0.5))
+                                    // Up to the mark: no gap between the step's line and its detail.
+                                    .mt(px(-theme::SPACE_2))
                                     .mb(px(theme::SPACE_6))
-                                    .pl(px(theme::SPACE_12))
+                                    .pl(px(theme::ICON_XS / 2. + theme::SPACE_6 - 0.5))
                                     .border_l_1()
                                     .border_color(theme::white(0.10)) // wash: the line that ties a step's detail to it
                                     .text_size(px(theme::TEXT_BASE))
@@ -8945,11 +8938,15 @@ impl Shell {
                     if out.status.success() {
                         return Ok(());
                     }
-                    Err(String::from_utf8_lossy(&out.stderr)
+                    // What failed and why: coop says them on two lines, the first behind a mark.
+                    let said: Vec<String> = String::from_utf8_lossy(&out.stderr)
                         .lines()
                         .map(plain_line)
-                        .find(|l| !l.is_empty())
-                        .unwrap_or_else(|| "co:op could not edit the task".into()))
+                        .map(|l| l.trim_start_matches(['×', '✗', ' ']).trim().to_string())
+                        .filter(|l| !l.is_empty())
+                        .take(2)
+                        .collect();
+                    Err(if said.is_empty() { "co:op could not edit the task".into() } else { said.join(". ").replace("..", ".") })
                 })
                 .await
                 .err();

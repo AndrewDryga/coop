@@ -151,7 +151,7 @@ pub fn confirm_card(tone: Tone, question: impl Into<SharedString>, detail: Div, 
         .child(div().flex_none().flex().items_center().gap(px(theme::SPACE_12)).child(cancel).child(act))
 }
 
-struct Tip(SharedString, Option<&'static str>);
+struct Tip(SharedString);
 
 /// How wide a tooltip can be.
 pub(crate) const TIP: f32 = 340.;
@@ -201,23 +201,19 @@ impl Render for Tip {
         let frame = tip_frame().when(wide, |d| d.w(px(TIP)));
         #[cfg(all(test, feature = "shots", debug_assertions))]
         let frame = frame.debug_selector(|| format!("tip-{}", self.0));
-        frame
-            .child(self.0.clone())
-            .when_some(self.1, |d, command| {
-                d.flex().flex_col().gap(px(theme::SPACE_2)).child(div().font_family(MONO).text_size(px(theme::TEXT_XS)).text_color(theme::muted()).child(command))
-            })
-            .map(pointer_gap)
+        frame.child(self.0.clone()).map(pointer_gap)
     }
 }
 
 /// What to pass to `.tooltip(..)` for a line of plain text.
 pub fn tip(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
     let text: SharedString = text.into();
-    move |_, cx| cx.new(|_| Tip(text.clone(), None)).into()
+    move |_, cx| cx.new(|_| Tip(text.clone())).into()
 }
 
+/// What to pass to `.tooltip(..)` for what a control does and the command it runs.
 pub fn command_tip(label: &'static str, command: &'static str) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
-    move |_, cx| cx.new(|_| Tip(label.into(), Some(command))).into()
+    fact_tip(move || Facts::default().line(vec![FactText::Text(label.into())]).line(vec![FactText::Mono(command.into())]))
 }
 
 /// Whether `text` at a tooltip's size, in `weight`, is wider than `room`. GPUI lays a tooltip out at
@@ -235,94 +231,295 @@ pub(crate) fn wraps(window: &mut Window, text: &SharedString, weight: FontWeight
     window.text_system().shape_line(text.clone(), px(theme::TEXT_BASE), &[run], None).width > px(room)
 }
 
-/// Whether one of a commit card's plain lines wraps in a commit tooltip: the last line, where the
-/// commit went, is the longest and wrapped below the card when only the subject was measured.
-fn card_wraps(window: &mut Window, card: &CommitCard) -> bool {
-    let lines = [Some(card.written.clone()), card.files.clone(), card.more.clone(), card.who.clone(), Some(card.shipped.join(" · "))];
-    lines.into_iter().flatten().any(|text| wraps(window, &text.into(), FontWeight::NORMAL, COMMIT_TIP_ROOM))
+/// A piece of a fact tooltip's line, each drawn in its own color.
+#[derive(Clone, Debug, PartialEq)]
+pub enum FactText {
+    /// A value, in the body color.
+    Text(String),
+    /// A quiet word, in the muted color.
+    Quiet(String),
+    /// A short commit id or a path, in mono.
+    Mono(String),
+    /// Lines added, in green, and lines removed, in red, as diff counts read everywhere.
+    Added(u32),
+    Removed(u32),
+    /// A time: how long ago, then its full date quietly.
+    Ago(std::time::SystemTime),
+    /// The dot between two facts on one line.
+    Dot,
 }
 
-/// How wide a commit's tooltip can be, and the room for text inside its padding and border.
-const COMMIT_TIP: f32 = 380.;
-
-const COMMIT_TIP_ROOM: f32 = COMMIT_TIP - TIP_INSIDE;
-
-struct CommitTip(SharedString, CommitCard);
-
-impl Render for CommitTip {
-    fn render(&mut self, window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        let CommitTip(subject, card) = self;
-        let line = |text: String| div().text_color(theme::muted()).child(text);
-        // Paths inside this tooltip must be readable without a second hover.
-        let wide = !card.rows.is_empty() || wraps(window, subject, FontWeight::NORMAL, COMMIT_TIP_ROOM) || card_wraps(window, card);
-        tip_frame()
-            .max_w(px(COMMIT_TIP))
-            .when(wide, |d| d.w(px(COMMIT_TIP)))
-            .flex()
-            .flex_col()
-            .gap(px(theme::SPACE_2))
-            .child(div().pb(px(theme::SPACE_2)).child(subject.clone()))
-            .child(line(card.written.clone()))
-            .children(card.files.clone().map(line))
-            .children(card.rows.iter().map(|(path_text, counts)| {
-                let path = div().flex_1().min_w_0().font_family(MONO).text_size(px(theme::TEXT_XS)).text_color(theme::body());
-                div()
-                    .flex()
-                    .gap(px(theme::SPACE_12))
-                    .text_color(theme::muted())
-                    .child(path.child(path_text.clone()))
-                    .child(div().flex_none().font_features(tnum()).child(counts.clone()))
-            }))
-            .children(card.more.clone().map(line))
-            .children(card.who.clone().map(line))
-            .when(!card.shipped.is_empty(), |d| d.child(line(card.shipped.join(" · "))))
-            .map(pointer_gap)
+impl FactText {
+    fn plain(&self) -> String {
+        match self {
+            FactText::Text(t) | FactText::Quiet(t) | FactText::Mono(t) => t.clone(),
+            FactText::Added(n) => format!("+{n}"),
+            FactText::Removed(n) => format!("−{n}"),
+            FactText::Ago(at) => format!("{} {}", fmt_ago(*at), weekday_time(*at)),
+            FactText::Dot => "·".into(),
+        }
     }
 }
 
-/// What to pass to `.tooltip(..)` for a commit: its subject over the facts of `Shipped::card`,
-/// read when the pointer arrives. `seen` keeps the card for the window's self-test.
-pub fn commit_tip(c: &Shipped, seen: Rc<RefCell<Option<CommitCard>>>) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
-    let (subject, c) = (SharedString::from(c.subject.clone()), c.clone());
+/// One row of a fact tooltip.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Fact {
+    /// A muted label in the label column, then its value: every pair of a card on one grid.
+    Pair(String, Vec<FactText>),
+    /// A thing in a list: its title bright, then quiet lines under it.
+    Item(String, Vec<Vec<FactText>>),
+    /// A quiet line across the card.
+    Line(Vec<FactText>),
+    /// A line with its left part growing, such as a path, and its right part kept whole.
+    Spread(Vec<FactText>, Vec<FactText>),
+    /// A thin rule between the parts of a card.
+    Rule,
+}
+
+/// What a tooltip with more than one fact says: an optional small muted heading, an optional
+/// bright title, then its rows. Drawn by `fact_tip`, so every such tooltip has one look.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Facts {
+    pub heading: Option<String>,
+    pub title: Option<String>,
+    pub rows: Vec<Fact>,
+}
+
+impl Facts {
+    pub fn titled(title: impl Into<String>) -> Self {
+        Facts { title: Some(title.into()), ..Facts::default() }
+    }
+
+    pub fn pair(mut self, label: impl Into<String>, value: Vec<FactText>) -> Self {
+        self.rows.push(Fact::Pair(label.into(), value));
+        self
+    }
+
+    pub fn line(mut self, line: Vec<FactText>) -> Self {
+        self.rows.push(Fact::Line(line));
+        self
+    }
+
+    /// Lines of "label · value" as pairs, and any other line as a quiet line: the startup steps
+    /// and their times, which travel as text to the keyboard's hover card.
+    pub fn from_lines(text: &str) -> Self {
+        let rows = text
+            .lines()
+            .map(|l| match l.rsplit_once(" · ") {
+                Some((label, value)) => Fact::Pair(label.into(), vec![FactText::Text(value.into())]),
+                None => Fact::Line(vec![FactText::Quiet(l.into())]),
+            })
+            .collect();
+        Facts { rows, ..Facts::default() }
+    }
+
+    /// Each line as plain text, for the window's self-test.
+    pub fn lines(&self) -> Vec<String> {
+        let join = |runs: &[FactText]| runs.iter().map(FactText::plain).collect::<Vec<_>>().join(" ");
+        let mut out: Vec<String> = self.heading.iter().chain(&self.title).cloned().collect();
+        for row in &self.rows {
+            match row {
+                Fact::Pair(label, value) => out.push(format!("{label} {}", join(value))),
+                Fact::Item(title, lines) => {
+                    out.push(title.clone());
+                    out.extend(lines.iter().map(|l| join(l)));
+                }
+                Fact::Line(line) => out.push(join(line)),
+                Fact::Spread(left, right) => out.push(format!("{} {}", join(left), join(right))),
+                Fact::Rule => {}
+            }
+        }
+        out
+    }
+}
+
+/// How wide a fact tooltip can be, and the room for text inside its padding and border.
+const FACT_TIP: f32 = 380.;
+
+const FACT_ROOM: f32 = FACT_TIP - TIP_INSIDE;
+
+/// The gap between the label column and the values, and between the items of a list.
+const FACT_COLUMN: f32 = theme::SPACE_12;
+
+fn text_width(window: &mut Window, text: &str, size: f32, weight: FontWeight, family: &'static str) -> f32 {
+    let text = SharedString::from(text.to_string());
+    let font = gpui::Font { weight, ..gpui::font(family) };
+    let run = gpui::TextRun { len: text.len(), font, color: theme::text(), background_color: None, underline: None, strikethrough: None };
+    f32::from(window.text_system().shape_line(text, px(size), &[run], None).width)
+}
+
+/// One line of runs, each in its own color. It wraps only in a card given its whole width: at
+/// its smallest, where GPUI measures a tooltip, it would break after every run.
+fn fact_runs(runs: &[FactText], wrap: bool) -> Div {
+    let piece = |t: String, color: Hsla| div().text_color(color).child(t);
+    div().flex().when(wrap, |d| d.flex_wrap()).items_baseline().gap_x(px(theme::SPACE_4)).children(runs.iter().map(|r| match r {
+        FactText::Text(t) => piece(t.clone(), theme::body()),
+        FactText::Quiet(t) => piece(t.clone(), theme::muted()),
+        FactText::Mono(t) => piece(t.clone(), theme::body()).font_family(MONO).text_size(px(theme::TEXT_XS)),
+        FactText::Added(n) => piece(format!("+{n}"), theme::success()).font_features(tnum()),
+        FactText::Removed(n) => piece(format!("−{n}"), theme::danger()).font_features(tnum()),
+        FactText::Ago(at) => div()
+            .flex()
+            .gap(px(theme::SPACE_4))
+            .child(piece(fmt_ago(*at), theme::body()))
+            .child(piece(weekday_time(*at), theme::muted())),
+        FactText::Dot => piece("·".into(), theme::faint()),
+    }))
+}
+
+/// The card of a fact tooltip, without the gap to the pointer: also drawn beside a control the
+/// keyboard reached.
+pub fn fact_card(facts: &Facts, window: &mut Window) -> Div {
+    let label_w = facts
+        .rows
+        .iter()
+        .filter_map(|r| if let Fact::Pair(label, _) = r { Some(label) } else { None })
+        .map(|l| text_width(window, l, theme::TEXT_SM, FontWeight::NORMAL, SANS))
+        .fold(0., f32::max)
+        .ceil();
+    // GPUI measures a tooltip at its smallest, where a text is one line however long: a card
+    // whose text would wrap is given its whole width, so it wraps where it is measured.
+    let plain = |runs: &[FactText]| runs.iter().map(FactText::plain).collect::<Vec<_>>().join("  ");
+    let wide = facts.title.iter().any(|t| text_width(window, t, theme::TEXT_BASE, FontWeight::MEDIUM, SANS) > FACT_ROOM)
+        || facts.rows.iter().any(|r| match r {
+            Fact::Pair(_, value) => label_w + FACT_COLUMN + text_width(window, &plain(value), theme::TEXT_SM, FontWeight::NORMAL, SANS) > FACT_ROOM,
+            Fact::Item(title, lines) => {
+                text_width(window, title, theme::TEXT_BASE, FontWeight::MEDIUM, SANS) > FACT_ROOM
+                    || lines.iter().any(|l| text_width(window, &plain(l), theme::TEXT_SM, FontWeight::NORMAL, SANS) > FACT_ROOM)
+            }
+            Fact::Line(l) => text_width(window, &plain(l), theme::TEXT_SM, FontWeight::NORMAL, SANS) > FACT_ROOM,
+            Fact::Spread(..) => true,
+            Fact::Rule => false,
+        });
+    // The added and removed counts of every spread row stand in two columns, each as wide as
+    // its longest count, so the counts of a list line up under each other.
+    let count_w = |pick: fn(&FactText) -> Option<String>, window: &mut Window| {
+        facts
+            .rows
+            .iter()
+            .filter_map(|r| if let Fact::Spread(_, right) = r { Some(right) } else { None })
+            .flat_map(|right| right.iter().filter_map(pick))
+            .map(|t| text_width(window, &t, theme::TEXT_SM, FontWeight::NORMAL, SANS))
+            .fold(0., f32::max)
+            .ceil()
+    };
+    let added_w = count_w(|r| if let FactText::Added(n) = r { Some(format!("+{n}")) } else { None }, window);
+    let removed_w = count_w(|r| if let FactText::Removed(n) = r { Some(format!("−{n}")) } else { None }, window);
+    let quiet = || div().text_size(px(theme::TEXT_SM)).line_height(px(theme::LINE_SM));
+    let title = |t: &String| div().font_weight(FontWeight::MEDIUM).text_color(theme::text()).line_height(px(theme::LINE_BASE)).child(t.clone());
+    tip_frame()
+        .max_w(px(FACT_TIP))
+        .when(wide, |d| d.w(px(FACT_TIP)))
+        .py(px(theme::SPACE_8))
+        .flex()
+        .flex_col()
+        .gap(px(theme::SPACE_4))
+        .when_some(facts.heading.as_ref(), |d, h| d.child(quiet().font_weight(FontWeight::MEDIUM).text_color(theme::muted()).child(h.clone())))
+        .children(facts.title.as_ref().map(title))
+        .children(facts.rows.iter().enumerate().map(|(k, row)| match row {
+            Fact::Pair(label, value) => quiet()
+                .flex()
+                .gap(px(FACT_COLUMN))
+                .child(div().w(px(label_w)).flex_none().text_color(theme::muted()).child(label.clone()))
+                .child(fact_runs(value, wide).flex_1().min_w_0()),
+            // A list's items stand apart from each other; the first sits under the heading.
+            Fact::Item(name, lines) => div()
+                .when(k > 0, |d| d.pt(px(theme::SPACE_4)))
+                .flex()
+                .flex_col()
+                .gap(px(theme::SPACE_2))
+                .child(title(name))
+                .children(lines.iter().map(|l| quiet().child(fact_runs(l, wide)))),
+            Fact::Line(line) => quiet().child(fact_runs(line, wide)),
+            Fact::Spread(left, right) => quiet()
+                .flex()
+                .gap(px(FACT_COLUMN))
+                .child(fact_runs(left, wide).flex_1().min_w_0())
+                .child(match right.as_slice() {
+                    [FactText::Added(a), FactText::Removed(r)] => div()
+                        .flex()
+                        .flex_none()
+                        .gap(px(theme::SPACE_8))
+                        .font_features(tnum())
+                        .child(div().w(px(added_w)).flex().justify_end().text_color(theme::success()).child(format!("+{a}")))
+                        .child(div().w(px(removed_w)).flex().justify_end().text_color(theme::danger()).child(format!("−{r}"))),
+                    _ => fact_runs(right, false).flex_none(),
+                }),
+            Fact::Rule => div().h(px(1.)).my(px(theme::SPACE_2)).bg(theme::rule()),
+        }))
+}
+
+struct FactsTip(Facts);
+
+impl Render for FactsTip {
+    fn render(&mut self, window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        fact_card(&self.0, window).map(pointer_gap)
+    }
+}
+
+/// What to pass to `.tooltip(..)` for a tooltip with more than one fact. `facts` is read when
+/// the pointer arrives, so a time ago is current, and a caller can keep what it showed for the
+/// window's self-test.
+pub fn fact_tip(facts: impl Fn() -> Facts + 'static) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
     move |_, cx| {
+        let facts = facts();
+        cx.new(|_| FactsTip(facts)).into()
+    }
+}
+
+/// A commit's quiet lines: its short id and when it was written, then what it changed.
+fn commit_lines(c: &Shipped) -> Vec<Vec<FactText>> {
+    let short: String = c.sha.chars().take(7).collect();
+    let mut first = vec![FactText::Mono(short), FactText::Dot, FactText::Ago(c.authored)];
+    if c.files > 0 {
+        let files = if c.files == 1 { "1 file".to_string() } else { format!("{} files", c.files) };
+        first.extend([FactText::Dot, FactText::Quiet(files), FactText::Added(c.added), FactText::Removed(c.removed)]);
+    }
+    vec![first]
+}
+
+/// What to pass to `.tooltip(..)` for a commit: its subject, when it was written and what it
+/// changed, its busiest files, who wrote it and where it went. `seen` keeps its card for the
+/// window's self-test.
+pub fn commit_tip(c: &Shipped, seen: Rc<RefCell<Option<CommitCard>>>) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    let c = c.clone();
+    fact_tip(move || {
         let card = c.card();
         *seen.borrow_mut() = Some(card.clone());
-        cx.new(|_| CommitTip(subject.clone(), card)).into()
-    }
+        let mut facts = Facts::titled(c.subject.clone());
+        let short: String = c.sha.chars().take(7).collect();
+        // The total stands on the commit's own line, in the columns the files' counts use.
+        let mut first = vec![FactText::Mono(short), FactText::Dot, FactText::Ago(c.authored)];
+        if c.files > 0 {
+            let files = if c.files == 1 { "1 file".to_string() } else { format!("{} files", c.files) };
+            first.extend([FactText::Dot, FactText::Quiet(files)]);
+            facts.rows.push(Fact::Spread(first, vec![FactText::Added(c.added), FactText::Removed(c.removed)]));
+            facts.rows.push(Fact::Rule);
+        } else {
+            facts.rows.push(Fact::Line(first));
+        }
+        // Paths inside this tooltip must be readable without a second hover.
+        facts.rows.extend(c.top.iter().map(|f| {
+            let counts = match f.counts {
+                Some((a, r)) => vec![FactText::Added(a), FactText::Removed(r)],
+                None => vec![FactText::Quiet("binary".into())],
+            };
+            Fact::Spread(vec![FactText::Mono(f.path.clone())], counts)
+        }));
+        facts.rows.extend(card.more.into_iter().map(|t| Fact::Line(vec![FactText::Quiet(t)])));
+        if card.who.is_some() || !card.shipped.is_empty() {
+            facts.rows.push(Fact::Rule);
+        }
+        facts.rows.extend(card.who.into_iter().map(|t| Fact::Line(vec![FactText::Quiet(t)])));
+        if !card.shipped.is_empty() {
+            facts.rows.push(Fact::Line(vec![FactText::Quiet(card.shipped.join(" · "))]));
+        }
+        facts
+    })
 }
 
 /// The most commits a tooltip for marks too close to tell apart lists.
 const STACK_LISTED: usize = 8;
-
-struct CommitsTip(Vec<(SharedString, CommitCard)>);
-
-impl Render for CommitsTip {
-    fn render(&mut self, window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        let wide = self.0.iter().take(STACK_LISTED).any(|(subject, card)| {
-            wraps(window, subject, FontWeight::MEDIUM, COMMIT_TIP_ROOM) || card_wraps(window, card)
-        });
-        let line = |text: String| div().text_color(theme::muted()).child(text);
-        let more = self.0.len().saturating_sub(STACK_LISTED);
-        tip_frame()
-            .max_w(px(COMMIT_TIP))
-            .when(wide, |d| d.w(px(COMMIT_TIP)))
-            .flex()
-            .flex_col()
-            .gap(px(theme::SPACE_6))
-            .child(line(format!("{} commits", self.0.len())))
-            .children(self.0.iter().take(STACK_LISTED).map(|(subject, card)| {
-                let facts: Vec<&str> = [Some(card.written.as_str()), card.files.as_deref()].into_iter().flatten().collect();
-                div()
-                    .flex()
-                    .flex_col()
-                    .child(div().font_weight(FontWeight::MEDIUM).child(subject.clone()))
-                    .child(line(facts.join(" · ")))
-                    .when(!card.shipped.is_empty(), |d| d.child(line(card.shipped.join(" · "))))
-            }))
-            .when(more > 0, |d| d.child(line(format!("and {more} more"))))
-            .map(pointer_gap)
-    }
-}
 
 /// What to pass to `.tooltip(..)` for commit marks drawn too close to point at one: each commit's
 /// subject over when it was written, what it changed and where it went, newest first. `seen` keeps
@@ -333,33 +530,23 @@ pub fn commits_tip(
 ) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
     let mut commits: Vec<Shipped> = commits.iter().map(|c| (*c).clone()).collect();
     commits.sort_by_key(|c| std::cmp::Reverse(c.at));
-    move |_, cx| {
-        let cards: Vec<(SharedString, CommitCard)> = commits.iter().map(|c| (SharedString::from(c.subject.clone()), c.card())).collect();
-        *seen.borrow_mut() = Some(cards.iter().map(|c| c.1.clone()).collect());
-        cx.new(|_| CommitsTip(cards)).into()
-    }
-}
-
-struct LinesTip(Vec<String>);
-
-impl Render for LinesTip {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        tip_frame()
-            .max_w(px(420.))
-            .flex()
-            .flex_col()
-            .children(self.0.iter().map(|l| div().whitespace_nowrap().child(l.clone())))
-            .map(pointer_gap)
-    }
-}
-
-/// What to pass to `.tooltip(..)` for a few lines of plain text. `seen` keeps them for the
-/// window's self-test.
-pub fn lines_tip(lines: Vec<String>, seen: Rc<RefCell<Option<Vec<String>>>>) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
-    move |_, cx| {
-        *seen.borrow_mut() = Some(lines.clone());
-        cx.new(|_| LinesTip(lines.clone())).into()
-    }
+    fact_tip(move || {
+        *seen.borrow_mut() = Some(commits.iter().map(Shipped::card).collect());
+        let mut facts = Facts { heading: Some(format!("{} commits", commits.len())), ..Facts::default() };
+        facts.rows.extend(commits.iter().take(STACK_LISTED).map(|c| {
+            let mut lines = commit_lines(c);
+            let shipped = c.card().shipped;
+            if !shipped.is_empty() {
+                lines.push(vec![FactText::Quiet(shipped.join(" · "))]);
+            }
+            Fact::Item(c.subject.clone(), lines)
+        }));
+        let more = commits.len().saturating_sub(STACK_LISTED);
+        if more > 0 {
+            facts.rows.push(Fact::Line(vec![FactText::Quiet(format!("and {more} more"))]));
+        }
+        facts
+    })
 }
 
 /// One pill made of sections. Facts that belong together share one outline
@@ -557,6 +744,11 @@ pub fn big_num(id: impl Into<ElementId>, prefix: &str, n: u64) -> Stateful<Div> 
 /// The count beside a title, a tab or a section: tabular figures, medium, muted.
 pub fn count_num(text: impl Into<SharedString>) -> Div {
     num(text).flex_none().font_weight(FontWeight::MEDIUM).text_color(theme::muted())
+}
+
+/// How many things wait for the person, in the waits-for-you yellow: "2 waiting".
+pub fn waiting_count(n: usize) -> Div {
+    div().flex_none().text_size(px(theme::TEXT_SM)).font_features(tnum()).text_color(theme::attention()).font_weight(FontWeight::SEMIBOLD).child(format!("{n} waiting"))
 }
 
 /// A key as a small cap, for the place that says what the key does.
@@ -989,14 +1181,13 @@ pub(crate) fn model_row(
 }
 
 /// The row over a message box, the same in a task's panel and the Super Agent drawer: who
-/// answers, how full its context is, and, while it idles, the button that stops it. The caller
+/// answers (the box's own words say what the pickers are for, so they carry no label), how full its context is, and, while it idles, the button that stops it. The caller
 /// adds what only its place has after it, and the scroll steps float over the conversation.
 pub fn agent_row(
     shell: &Shell,
     w: &World,
     at: u8,
     dir: String,
-    says: &'static str,
     meter: Option<Div>,
     stop: Option<gpui::Stateful<Div>>,
     cx: &mut Context<Shell>,
@@ -1006,7 +1197,6 @@ pub fn agent_row(
         .items_center()
         .gap(px(theme::SPACE_8))
         .min_w_0()
-        .child(pickers_label("Agent", says))
         .child(run_pickers(shell, w, at, dir, cx))
         .children(meter)
         .children(stop)
@@ -1066,7 +1256,8 @@ pub fn run_pickers(shell: &Shell, w: &World, at: u8, dir: String, cx: &mut Conte
     let chevron = || icon(Glyph::OpensBelow, theme::ICON_SM, theme::muted());
     // Automatic review and the drawer both use the project's live ACP session.
     let speed = !preset && matches!(at, 1 | 4) && matches!(target.as_str(), "codex" | "claude");
-    let changed = run_account.is_some() || run_effort.is_some() || (speed && run_speed != Speed::Standard);
+    // The effort is always named, so only an account or a speed other than the usual one lights the icon.
+    let changed = run_account.is_some() || (speed && run_speed != Speed::Standard);
 
     let agent = div()
         .relative()
@@ -1211,26 +1402,14 @@ pub fn run_pickers(shell: &Shell, w: &World, at: u8, dir: String, cx: &mut Conte
                     menu_left("menu-options", theme::MENU_PICKER, cx)
                         .when(speed, |d| d.max_h(px(412.)))
                         .child(menu_head("Account"))
-                        .child(
-                            menu_row(
-                                "account-default",
-                                None,
-                                "Default".into(),
-                                accounts.iter().find(|a| a.default).map(|a| a.name.clone()),
-                                run_account.is_none(),
-                            )
-                            .on_click({
-                                let value: Option<String> = None;
-                                cx.listener(move |this, _, _, cx| this.pick_run("account", value.clone(), cx))
-                            }),
-                        )
                         .children(accounts.iter().enumerate().map(|(i, a)| {
                             let row = menu_row(
                                 ("account", i),
                                 None,
                                 a.name.clone(),
-                                (!a.ok).then(|| "signed out".to_string()),
-                                run_account.as_deref() == Some(a.name.as_str()),
+                                // The account coop uses when none is picked says so, quietly.
+                                if !a.ok { Some("signed out".to_string()) } else { a.default.then(|| "default".to_string()) },
+                                run_account.as_deref() == Some(a.name.as_str()) || (run_account.is_none() && a.default),
                             );
                             // A signed-out account would only fail at start: it leads to Accounts,
                             // as a preset that needs a sign-in does.
@@ -1242,7 +1421,8 @@ pub fn run_pickers(shell: &Shell, w: &World, at: u8, dir: String, cx: &mut Conte
                                 }));
                             }
                             row.on_click({
-                                let value: Option<String> = Some(a.name.clone());
+                                // The default account is picked as "none picked": it follows the default.
+                                let value: Option<String> = (!a.default).then(|| a.name.clone());
                                 cx.listener(move |this, _, _, cx| this.pick_run("account", value.clone(), cx))
                             })
                         }))
@@ -1259,10 +1439,6 @@ pub fn run_pickers(shell: &Shell, w: &World, at: u8, dir: String, cx: &mut Conte
                                 .child(div().my(px(theme::SPACE_4)).h(px(1.)).flex_none().bg(theme::rule()))
                         })
                         .child(menu_head("Effort"))
-                        .child(menu_row("effort-default", None, "Default".into(), None, run_effort.is_none()).on_click({
-                            let value: Option<String> = None;
-                            cx.listener(move |this, _, _, cx| this.pick_run("effort", value.clone(), cx))
-                        }))
                         .children(["low", "medium", "high", "xhigh", "max"].into_iter().enumerate().map(|(i, e)| {
                             // A menu row starts with a capital: "Extra high".
                             let name = crate::model::effort_name(e);

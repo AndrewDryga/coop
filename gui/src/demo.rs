@@ -662,17 +662,6 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
             task: Some(key_id),
             fork: None,
         },
-        Need {
-            kind: NeedKind::Blocked,
-            title: "A box asked for registry.yarnpkg.com".into(),
-            project: "orbit-web".into(),
-            detail: String::new(),
-            since: Some(ago(9 * 60)),
-            action: "See how to allow",
-            argv: words("coop net blocked registry.yarnpkg.com"),
-            task: None,
-            fork: None,
-        },
         // The task that asks three things: a row for each of the two still open.
         Need {
             kind: NeedKind::Decision,
@@ -1074,7 +1063,6 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
             }
         }
     }
-    refresh_blocked(&mut w);
     unsigned_needs(&mut w, SystemTime::now());
     // Tests see the simulation as it is, whatever the shell running them has set.
     grow(&mut w, if cfg!(test) { None } else { std::env::var("COOP_GUI_GROW").ok() }.as_deref());
@@ -1179,7 +1167,6 @@ fn grow(w: &mut World, spec: Option<&str>) {
                     NeedKind::Host,
                     NeedKind::Review,
                     NeedKind::SignIn,
-                    NeedKind::Blocked,
                     NeedKind::Approval,
                     NeedKind::Unsigned,
                     NeedKind::Files,
@@ -1196,23 +1183,6 @@ fn grow(w: &mut World, spec: Option<&str>) {
             _ => {}
         }
     }
-}
-
-/// A project's attempts at one host, counted as the map and Blocked activity count them.
-pub fn attempts(net: &Net, project: &str, host: &str) -> u64 {
-    Refusals::attempts_at(net.sources.iter().filter(|s| !s.aside && s.project == project), host) as u64
-}
-
-fn refresh_blocked(w: &mut World) {
-    w.needs.retain_mut(|need| {
-        if need.kind != NeedKind::Blocked {
-            return true;
-        }
-        let host = need.argv.last().map(String::as_str).unwrap_or_default();
-        let n = attempts(&w.net, &need.project, host);
-        need.detail = blocked_detail(host, n as usize, false);
-        n > 0
-    });
 }
 
 impl Sim {
@@ -1238,6 +1208,7 @@ impl Sim {
             verdict,
             bytes,
             note: if verdict == Verdict::Blocked { d.reason.clone() } else { String::new() },
+            unnamed: false,
         };
         let mut src_rate = vec![0.0f32; sources.len()];
         for (wire, link) in self.links.iter_mut().zip(links.iter_mut()) {
@@ -1270,7 +1241,6 @@ impl Sim {
             }
         }
         self.block_in -= dt;
-        let mut newly_blocked = false;
         if self.block_in <= 0.0 {
             self.block_in = rng.range(3.5, 9.0);
             let refused: Vec<usize> =
@@ -1290,7 +1260,6 @@ impl Sim {
                 blocks.push_front(blocked.clone());
                 blocks.truncate(300);
                 push_event(Arc::make_mut(log), blocked);
-                newly_blocked = true;
             }
         }
         let (mut rx, mut tx) = (0.0f32, 0.0f32);
@@ -1353,9 +1322,6 @@ impl Sim {
             }
         }
 
-        if newly_blocked {
-            refresh_blocked(w);
-        }
         // Backfill charts without finishing people's example tasks before the first frame.
         if history {
             return;
@@ -2539,7 +2505,6 @@ pub fn stop_run(w: &mut World, project: &str, name: &str) {
     for source in w.net.sources.iter_mut().filter(|s| s.run == run.id) {
         source.live = false;
     }
-    refresh_blocked(w);
 }
 
 // The demo gives each running fork one last assignment. Finishing it leaves
@@ -3325,6 +3290,25 @@ pub fn unread_destination(w: &mut World, project: &str) {
     });
     w.net.dests.push(Dest { host: host.into(), port: 0, proto: "TCP".into(), verdict: Verdict::Blocked, group: "Blocked", reason: String::new() });
     w.net.links.push(Link { src, dst: w.net.dests.len() - 1, conns: 1, seen: f64::MIN, ..Default::default() });
+    // The connection list shows the try too, as live.rs lists it: its label, never a site.
+    let s = &w.net.sources[src];
+    let e = NetEvent {
+        aside: false,
+        record: s.run.clone(),
+        t: now(),
+        at: SystemTime::now(),
+        project: s.project.clone(),
+        run: s.run.clone(),
+        source: format!("{} · {}", s.name, s.detail.split(" · ").next().unwrap_or("")),
+        host: host.into(),
+        port: 0,
+        proto: "TCP".into(),
+        verdict: Verdict::Blocked,
+        bytes: None,
+        note: "direct tcp attempt".into(),
+        unnamed: true,
+    };
+    push_event(Arc::make_mut(&mut w.net.log), e);
 }
 
 /// Nothing runs, so nothing is sent: each session is set aside and quiet (they stay, because the
@@ -3493,9 +3477,8 @@ fn blocked_counts_agree_on_the_strip_the_map_blocked_activity_and_the_panel() {
         for (host, n) in &by_host {
             assert_eq!(map.iter().find(|(h, _)| h == host).map(|r| r.1 as usize), Some(*n), "{host}");
             if let Some(project) = &scope.project {
-                // The blocked panel's count, and the Needs you item's.
+                // The blocked panel's count.
                 assert_eq!(network::blocked_attempts(&w, &scope, project, host), *n, "{host}");
-                assert_eq!(attempts(&w.net, project, host), *n as u64, "{host}");
             }
         }
     }

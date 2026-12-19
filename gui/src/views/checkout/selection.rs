@@ -334,12 +334,12 @@ pub(super) fn hunk(
         .ml(px(theme::SPACE_8))
         .mr(px(theme::SPACE_12))
         .px(px(theme::SPACE_2))
-        .rounded_b(px(theme::RADIUS_6))
+        // A tab that stands on the diff's first line: round at the top, open at the bottom.
+        .rounded_t(px(theme::RADIUS_6))
         .bg(theme::raised())
         .border_x_1()
-        .border_b_1()
+        .border_t_1()
         .border_color(theme::border_control())
-        .shadow_sm()
         .font_family(theme::SANS)
         .text_size(px(theme::TEXT_SM))
         .line_height(px(theme::LINE_XS)) // tighter: a compact menu under the selection

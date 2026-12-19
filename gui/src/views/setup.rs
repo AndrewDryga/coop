@@ -1198,7 +1198,13 @@ fn sandbox_part(shell: &Shell, s: &Setup, w: &World, cx: &mut Context<Shell>) ->
         return part(Mark::Problem, lines.join("\n"), vec![show.into_any_element()]);
     }
     if s.sandbox_ready() {
-        return tool_check_part(s, w, cx).unwrap_or_else(|| part(Mark::Done, ready_says(s), Vec::new()));
+        // A project with no dev server command is offered its preview once its sandbox is ready.
+        let preview = w
+            .projects
+            .iter()
+            .find(|p| p.path == s.dir && !p.dev_server)
+            .map(|p| super::preview::set_up_button(crate::controls::ButtonSize::REGULAR, &p.name, cx).into_any_element());
+        return tool_check_part(s, w, cx).unwrap_or_else(|| part(Mark::Done, ready_says(s), preview.into_iter().collect()));
     }
     if s.reviewed_build.is_some() && !s.prepare_failed {
         return part(Mark::Busy, "Sandbox: co:op builds the reviewed toolchain as soon as the runtime is ready.", Vec::new());

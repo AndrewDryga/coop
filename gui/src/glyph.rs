@@ -58,6 +58,7 @@ glyphs! {
     LowPriority => "snowflake", "Low priority, the cold side of `flame`.";
     Comment => "comment", "A comment or a conversation.";
     Console => "terminal", "The console, a command.";
+    Background => "activity", "Background work: what the app runs on its own.";
     Loop => "loop", "A loop run.";
     Run => "container", "A plain run in a box: `coop run`, or a task's run.";
     Editor => "editor", "An editor session.";

@@ -4,7 +4,7 @@
 
 pub(crate) mod actions;
 mod uncommit;
-mod undo;
+pub(in crate::views) mod undo;
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -51,6 +51,18 @@ fn numbers(added: u32, removed: u32) -> Div {
         .font_features(theme::tnum())
         .child(big_num("lines-added", "+", added.into()).text_color(theme::success()))
         .child(big_num("lines-removed", "−", removed.into()).text_color(theme::danger()))
+}
+
+/// The widths of a commit table's columns in the detail pane: a time such as "12h ago" or
+/// "Dec 12", "Unsigned" with its dot, and two counts of up to five figures with their squares.
+const COMMIT_TIME_W: f32 = 50.;
+const COMMIT_SIGN_W: f32 = 76.;
+const COMMIT_COUNT_W: f32 = 150.;
+
+/// A commit's size in a table: the counts and the squares as one column, right-aligned, as
+/// wide in every row.
+fn column_counts(added: u32, removed: u32) -> Div {
+    div().w(px(COMMIT_COUNT_W)).flex_none().flex().justify_end().child(counts(added, removed))
 }
 
 /// The most characters both counts of a list row may show and still keep their squares.
@@ -314,11 +326,10 @@ fn file_heading_frame(base: Stateful<Div>, folded: bool) -> Stateful<Div> {
 
 pub(super) fn review_button(open: bool, count: usize) -> Stateful<Div> {
     // Neutral even with comments waiting: the page header holds the one filled button. The count
-    // sits between the word and the chevron, so the chevron is added here. The button is as wide
-    // with a two-digit count as without one, so the first comment moves nothing beside it.
-    ButtonSize::REGULAR
+    // sits between the word and the chevron, so the chevron is added here. It is the size of
+    // the other buttons of the diff's bar.
+    ButtonSize::SMALL
         .button("review-open", "Review", false)
-        .min_w(px(REVIEW_W))
         .gap(px(theme::SPACE_6))
         .when(open, |d| d.bg(theme::wash_control_hover()))
         .when(count > 0, |d| d.child(count_badge(count, false)))
@@ -332,8 +343,6 @@ fn viewed_w(files: usize) -> f32 {
     52. + 14. * digits
 }
 
-/// The Review button's width with a two-digit count.
-const REVIEW_W: f32 = 116.;
 /// The Auto review button's one width in all of its states, the widest being "Reviewing…" with
 /// its spinner and chevron. The faces stay short so the bar keeps one row at the smallest window.
 const AUTO_REVIEW_W: f32 = 124.;
@@ -1543,7 +1552,7 @@ pub(crate) fn discard_question(comments: usize, note: bool) -> String {
     }
 }
 
-/// What a review about to be sent holds, for the line over the Review menu's buttons: each kind
+/// What a review about to be sent holds, for the Review menu's row beside its buttons: each kind
 /// of comment as (count, one, many), then the typed note.
 pub(crate) fn review_summary(kinds: &[(usize, &str, &str)], note: bool) -> String {
     let mut parts: Vec<String> =
@@ -1569,9 +1578,12 @@ pub(crate) fn discarded(comments: usize, note: bool) -> String {
     }
 }
 
-/// The menu a review is sent from, on a fork or commit and on Uncommitted changes. Discard sits
-/// apart at the left and asks before `discard` drops the unsent `drops` (comments, note); `None`
-/// when there is nothing it may drop.
+/// The Review menu is wider than the file list: what it sends and up to four buttons share one row.
+const REVIEW_MENU_W: f32 = 640.;
+
+/// The menu a review is sent from, on a fork or commit and on Uncommitted changes. One row under
+/// the note: what will be sent, then Discard and the send buttons. Discard asks before `discard`
+/// drops the unsent `drops` (comments, note); `None` when there is nothing it may drop.
 pub(super) fn review_menu(
     input: &gpui::Entity<crate::input::TextInput>,
     count: String,
@@ -1601,19 +1613,18 @@ pub(super) fn review_menu(
             discard(this, cx);
         })))
     } else {
-        row.child(if drops.is_some() {
+        // What will be sent at the left, both buttons after it, on one row.
+        row.child(div().flex_1().min_w_0().text_size(px(theme::TEXT_SM)).font_features(theme::tnum()).text_color(theme::muted()).clipped(count))
+            .child(if drops.is_some() {
             button("review-discard", "Discard", false)
                 .tooltip(tip("Deletes every comment in this review that was not sent"))
                 .on_click(cx.listener(|this, _, _, cx| this.ask_discard_review(cx)))
         } else {
             idle_button("review-discard", "Discard", "No comments to discard")
         })
-        .child(div().flex_1())
         .child(actions.flex().flex_none().items_center().gap(px(theme::SPACE_8)))
     };
-    // What will be sent, in full on its own line over the buttons.
-    let summary = div().text_size(px(theme::TEXT_SM)).font_features(theme::tnum()).text_color(theme::muted()).child(count);
-    crate::pieces::menu_card("menu-review", theme::MENU_WIDE, cx)
+    crate::pieces::menu_card("menu-review", REVIEW_MENU_W, cx)
         .top(relative(1.))
         .right_0()
         .below_gap(theme::SPACE_6)
@@ -1621,7 +1632,6 @@ pub(super) fn review_menu(
         .p(px(theme::SPACE_12))
         .gap(px(theme::SPACE_12))
         .child(input.clone())
-        .child(summary)
         .child(row)
 }
 
@@ -2080,16 +2090,16 @@ fn for_users(shell: &Shell, project: &str, f: &Fork, r: &ForkReview, cx: &mut Co
     if r.commits.is_empty() {
         return None;
     }
-    let answer = shell.users_answer(project, &f.name);
+    // Nothing said in the fork's conversation: no notice. The pictures and the diff show the change.
+    let answer = shell.users_answer(project, &f.name)?;
     let title = match &answer {
-        Some(UsersAnswer::Given { for_users, try_it }) => return Some(said(for_users, try_it)),
-        Some(UsersAnswer::Writing) => "The agent is writing what changes for your users",
-        Some(UsersAnswer::Missing) => "The agent's answer did not say what changes for your users",
-        None => "The agent has not said what changes for your users",
+        UsersAnswer::Given { for_users, try_it } => return Some(said(for_users, try_it)),
+        UsersAnswer::Writing => "The agent is writing what changes for your users",
+        UsersAnswer::Missing => "The agent's answer did not say what changes for your users",
     };
     let (label, id) = ("Ask the agent", "ask-for-users");
     let ask = match agent_held(shell, f) {
-        _ if answer == Some(UsersAnswer::Writing) => ButtonSize::SMALL.idle(id, label, "The agent is writing its answer. Wait for it to finish."),
+        _ if answer == UsersAnswer::Writing => ButtonSize::SMALL.idle(id, label, "The agent is writing its answer. Wait for it to finish."),
         Some(why) => ButtonSize::SMALL.idle(id, label, why),
         None => {
             let (project, name) = (project.to_owned(), f.name.clone());
@@ -2099,7 +2109,7 @@ fn for_users(shell: &Shell, project: &str, f: &Fork, r: &ForkReview, cx: &mut Co
                 .on_click(cx.listener(move |this, _, _, cx| this.ask_for_users(&project, &name, cx)))
         }
     };
-    let writing = answer == Some(UsersAnswer::Writing);
+    let writing = answer == UsersAnswer::Writing;
     Some(
         notice(Tone::Info, title, "")
             .items_center()
@@ -2245,7 +2255,9 @@ fn tasks_block(project: &Project, f: &Fork, cx: &mut Context<Shell>) -> Option<D
             },
         )
     });
-    Some(block("Tasks", Some(format!("{done} of {total} done")), div().flex().flex_col().children(rows)))
+    // The fork's header already counts them, "3 of 3 tasks done": the heading does not repeat it.
+    let _ = (done, total);
+    Some(block("Tasks", None, div().flex().flex_col().children(rows)))
 }
 
 fn step_mark(state: StepState, phase: f32) -> AnyElement {
@@ -2694,6 +2706,7 @@ fn checks_tab(
         let failed = checks.iter().position(|c| c.state == StepState::Failed);
         failed.or_else(|| checks.iter().rposition(&printed)).map(|i| format!("check:{i}")).unwrap_or_else(|| "rebase".into())
     });
+    let changed_since = stale && !conflict;
     let row = |key: String, state: StepState, name: String, chip: Option<String>, says: String, action: Option<Stateful<Div>>, has_output: bool| {
         // A failed step is picked even when no output of it was kept.
         let on = picked == key && (has_output || state == StepState::Failed);
@@ -2745,7 +2758,10 @@ fn checks_tab(
                     .child(
                         div()
                             .text_size(px(theme::TEXT_BASE))
-                            .text_color(if matches!(state, StepState::Failed | StepState::Attention) {
+                            .text_color(if first && changed_since {
+                                // Out of date: it waits for the person to run the checks again.
+                                theme::attention()
+                            } else if matches!(state, StepState::Failed | StepState::Attention) {
                                 step_color(state)
                             } else {
                                 theme::muted()
@@ -2770,18 +2786,35 @@ fn checks_tab(
             Some(_) => None,
         }
     };
-    let run_checks = match held {
+    let mut run_checks = Some(match held {
         Some(why) => idle_button("fork-checks", "Run checks", why),
         // The header holds the page's one filled button; this one repeats it beside the results.
         None => checks_button("fork-checks", false, cx),
+    });
+    // Results that no longer match the fork get no notice: the first row says so in its line.
+    // When the rows' results are from, said at the end of the first row's line.
+    let short = |id: &str| id.chars().take(8).collect::<String>();
+    let on = |id: &str| if id.is_empty() { String::new() } else { format!(" on {}", short(id)) };
+    let when = match (&run, last) {
+        (Some(op), _) => Some(format!("{} {}{}.", if exit.is_none() { "Started" } else { "Checked" }, fmt_ago(op.started), on(&op.basis))),
+        (None, Some(l)) => l.at.map(|at| format!("Checked {}{}{}.", if l.kind == "merge" { "in a merge " } else { "" }, fmt_ago(at), on(&l.commit))),
+        (None, None) => None,
     };
+    let rebase_says = match when {
+        Some(when) if changed_since => format!("Not run since the fork changed. Last {}", when.replacen("Checked", "checked", 1)),
+        None if changed_since => "Not run since the fork changed.".to_string(),
+        Some(when) => format!("{rebase_says} {when}"),
+        None => rebase_says,
+    };
+    // The button sits in the checks' own row, or in the first row of a project with no check.
+    let in_row = |b: Stateful<Div>| b.h(px(26.)).flex_none();
     let mut steps = panel().mx(px(theme::SPACE_20)).flex_none().flex().flex_col().overflow_hidden().child(row(
         "rebase".into(),
         rebase,
         fits_on(into),
         None,
         rebase_says,
-        None,
+        if checks.is_empty() { run_checks.take().map(in_row) } else { None },
         ran,
     ));
     if exit.is_none()
@@ -2831,7 +2864,10 @@ fn checks_tab(
             c.title(),
             Some(c.command.clone()).filter(|c| !c.is_empty()),
             check_says(c),
-            failed.map(|failed| fix_button("check-fix", shell, &project.name, f, failed, false, cx)),
+            match (failed.map(|failed| fix_button("check-fix", shell, &project.name, f, failed, false, cx)), run_checks.take().map(in_row)) {
+                (Some(fix), Some(run)) => Some(div().id(("check-actions", i)).flex().items_center().gap(px(theme::SPACE_8)).child(fix).child(run)),
+                (fix, run) => fix.or(run),
+            },
             printed(c),
         ));
     }
@@ -2840,63 +2876,6 @@ fn checks_tab(
             row("left".into(), left_state, format!("{UNSAVED_EDITS} in this fork"), None, left_says.to_string(), None, false)
                 .when(uncommitted, |d| d.child(look_buttons("left", project, f, cx))),
         );
-
-    // One sentence above the steps: when they last ran, and on what.
-    let lead = match (&run, last) {
-        (None, Some(l)) => div()
-            .flex()
-            .items_center()
-            .gap(px(theme::SPACE_8))
-            .child(icon(if l.passed { Glyph::Passed } else { Glyph::Failed }, theme::ICON_SM, if l.passed { theme::success() } else { theme::danger() }))
-            .child(div().flex_none().text_color(theme::body()).child(format!(
-                "The checks {} in a {}",
-                if l.passed {
-                    "passed"
-                } else if l.conflict {
-                    "did not run"
-                } else {
-                    "failed"
-                },
-                if l.kind == "merge" { "merge" } else { "review" },
-            )))
-            .when_some(l.at, |d, at| d.child(ago("last-checks-at", at).flex_none().text_color(theme::body())))
-            .when(!l.commit.is_empty(), |d| {
-                d.child(div().flex_none().text_color(theme::muted()).child("on"))
-                    .child(short_id(&l.commit, 8).flex_none().text_color(theme::body()))
-            }),
-        // Never run: this line, the steps as not run, and no output box under them.
-        (None, None) => div().flex().items_center().child(div().flex_none().text_color(theme::body()).child("The checks have not run yet.")),
-        (Some(op), _) => div()
-            .flex()
-            .items_center()
-            .gap(px(theme::SPACE_8))
-            .child(div().flex_none().text_color(theme::body()).child(format!(
-                "{} {}",
-                if merge { "The merge" } else { "The checks" },
-                if exit.is_none() { "started" } else { "ran" },
-            )))
-            .child(ago("checks-started", op.started).flex_none().text_color(theme::body()))
-            .when(!op.basis.is_empty(), |d| {
-                d.child(div().flex_none().text_color(theme::muted()).child("on"))
-                    .child(short_id(&op.basis, 8).flex_none().text_color(theme::body()))
-            }),
-    }
-    .flex_wrap();
-    // Results that no longer match the fork: the notice holds the button that runs them again.
-    let out_of_date = if conflict && !read.conflict {
-        Some(format!("The fork conflicts with {into} now."))
-    } else {
-        (stale && !conflict).then(|| "The fork changed after they ran.".to_string())
-    };
-    let (out_of_date, run_checks) = match out_of_date {
-        Some(why) => (
-            Some(div().mx(px(theme::SPACE_20)).mb(px(theme::SPACE_12)).flex().flex_col().child(
-                notice(Tone::Warn, "Checks are out of date", why).items_center().child(run_checks.flex_none()),
-            )),
-            None,
-        ),
-        None => (None, Some(run_checks)),
-    };
 
     let output = if output_not_kept(ran, last) {
         // coop kept no output of that run: one line, not an empty frame.
@@ -2948,8 +2927,11 @@ fn checks_tab(
                         d.child(num(format!("exit {code}")).text_size(px(theme::TEXT_SM)).text_color(theme::muted()))
                     }),
             )
-            .child(if shown.is_empty() {
-                blank("This step printed nothing", "").into_any_element()
+            .child(if shown.is_empty() && check.is_none() && conflicted {
+                // coop reports the conflict and not its files.
+                blank(&format!("The fork's commits do not apply on {into}"), "co:op does not report which files conflict.").into_any_element()
+            } else if shown.is_empty() {
+                blank(if ran && exit.is_none() { "No output yet" } else { "This step printed nothing" }, "").into_any_element()
             } else {
                 let count = shown.len();
                 console(shell, cx, "check-log", &scroll, shown.into_iter(), count, source(&picked)).into_any_element()
@@ -2967,18 +2949,7 @@ fn checks_tab(
                 .max_h(relative(0.67))
                 .overflow_y_scroll()
                 .children(refusal)
-                .children(out_of_date)
-                .child(
-                    div()
-                        .px(px(theme::SPACE_20))
-                        .pb(px(theme::SPACE_12))
-                        .flex()
-                        .items_center()
-                        .gap(px(theme::SPACE_8))
-                        .text_size(px(theme::TEXT_BASE))
-                        .child(lead.flex_1().min_w_0())
-                        .children(run_checks),
-                )
+                // Room above the rows, which the line that stood here gave.
                 .child(steps)
                 .when_some(review.filter(|r| r.reviewed.len() > 1), |d, r| {
                     d.child(
@@ -3474,7 +3445,7 @@ fn removal_row(id: &'static str, label: &'static str, held: Option<&'static str>
 }
 
 fn checks_button(id: &'static str, primary: bool, cx: &Context<Shell>) -> Stateful<Div> {
-    button(id, "Run checks", primary).tooltip(tip("Tests the fork on a temporary copy of your branch. It changes nothing.")).on_click(
+    button(id, "Run checks", primary).tooltip(tip("Tests the fork on a temporary copy of your branch. It changes nothing.\nRuns coop fork review --gate.")).on_click(
         cx.listener(|this, _, _, cx| {
             cx.stop_propagation();
             this.run_menu = None;
@@ -3659,7 +3630,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                     .child(probe(
                         match checks_why {
                             Some(why) => disabled_menu_row("merge-checks", "Run checks", why),
-                            None => menu_row("merge-checks", None, "Run checks".into(), None, false).on_click(cx.listener(|this, _, _, cx| {
+                            None => menu_row("merge-checks", None, "Run checks".into(), Some("coop fork review --gate".into()), false).on_click(cx.listener(|this, _, _, cx| {
                                 this.run_menu = None;
                                 this.start_op(OpKind::Checks, cx)
                             })),
@@ -3683,7 +3654,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                         match merge_why {
                             Some(why) => d.child(crate::controls::probe(disabled_menu_row("merge-anyway", label, why), || "fork menu merge")),
                             None if merge => d.child(crate::controls::probe(
-                                menu_row("merge-anyway", None, label.into(), None, false)
+                                menu_row("merge-anyway", None, label.into(), Some("coop fork merge".into()), false)
                                     .tooltip(tip("Asks before it runs checks and merges into your local branch."))
                                     .on_click(cx.listener(|this, _, _, cx| confirm_merge(this, cx))),
                                 || "fork menu merge",
@@ -3694,7 +3665,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                     .child(if f.detached {
                         // coop fork stop keeps the fork's work and its task.
                         let (project, name) = (project.name.clone(), f.name.clone());
-                        menu_row("fork-stop-row", None, "Stop loop".into(), None, false).on_click(cx.listener(move |this, _, _, cx| {
+                        menu_row("fork-stop-row", None, "Stop loop".into(), Some("coop fork stop".into()), false).on_click(cx.listener(move |this, _, _, cx| {
                             this.run_menu = None;
                             this.stop_fork(&project, &name, cx)
                         }))
@@ -4507,12 +4478,12 @@ fn branch_summary(w: &World, project: &Project, b: &Branch) -> String {
             .filter(|c| !c.task.is_empty())
             .map(|c| c.task.as_str())
             .collect();
-        let mut said =
-            format!("{} {} not on the remote yet", b.ahead.len(), if b.ahead.len() == 1 { "commit is" } else { "commits are" });
-        if !tasks.is_empty() {
-            said.push_str(&format!(" · {} {}", tasks.len(), if tasks.len() == 1 { "task" } else { "tasks" }));
+        // The count to push is beside the title: this line adds only the tasks they close.
+        match tasks.len() {
+            0 => String::new(),
+            1 => "These commits close 1 task".to_string(),
+            n => format!("These commits close {n} tasks"),
         }
-        said
     }
 }
 
@@ -4641,17 +4612,23 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
             let pull = project.name.clone();
             crate::controls::probe(button("branch-update", "Update from the remote", !offers_push), || "branch update")
                 .tooltip(tip(
-                    "Fetches the remote and rebases this branch onto it. On a conflict the update is undone. Push is in the menu beside this button.",
+                    "Fetches the remote and rebases this branch onto it. On a conflict the update is undone. Push is in the menu beside this button.\nRuns git pull --rebase.",
                 ))
                 .on_click(cx.listener(move |this, _, _, cx| this.update_project(&pull, cx)))
         } else if unsigned > 0 {
             crate::controls::probe(button("branch-sign", "Sign", !offers_push), || "branch sign")
-                .tooltip(tip("Signs unsigned commits and their descendants with your key. Their IDs change. Nothing is pushed."))
+                .tooltip(tip("Signs unsigned commits and their descendants with your key. Their IDs change. Nothing is pushed.\nRuns coop sign."))
                 .on_click(cx.listener(|this, _, _, cx| this.start_op(OpKind::Sign, cx)))
         } else {
             let publish = crate::git::publish_remote(&b.remotes, &b.name).ok().filter(|_| b.upstream.is_empty());
             crate::controls::probe(button("branch-push", "Push", !offers_push), || "branch push")
-                .when_some(publish, |d, remote| d.tooltip(tip(format!("Publishes this branch to {remote} and sets it to follow {remote}/{}.", b.name))))
+                .map(|d| match publish {
+                    Some(remote) => d.tooltip(tip(format!(
+                        "Publishes this branch to {remote} and sets it to follow {remote}/{0}.\nRuns git push {remote} {0}.",
+                        b.name
+                    ))),
+                    None => d.tooltip(tip("Sends this branch's commits to its remote. Never forced.\nRuns git push.")),
+                })
                 .on_click(cx.listener(move |this, _, _, cx| this.ask_push(vec![name.clone()], false, cx)))
         };
         let choices = (shell.run_menu == Some("push")).then(|| {
@@ -4669,7 +4646,7 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
                     };
                     d.child(match why {
                         Some(why) => disabled_menu_row("branch-all-signed", "Sign", why).into_any_element(),
-                        None => menu_row("branch-sign-row", None, "Sign".into(), None, false)
+                        None => menu_row("branch-sign-row", None, "Sign".into(), Some("coop sign".into()), false)
                             .tooltip(tip("Signs these commits with your key. Their IDs change. Nothing is pushed."))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.run_menu = None;
@@ -4685,7 +4662,7 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
                 .when(unsigned > 0, |d| {
                     let row = match held {
                         Some(why) => disabled_menu_row("branch-sign-push", "Sign and push", why),
-                        None => menu_row("branch-sign-push", None, "Sign and push".into(), None, false).on_click(cx.listener(
+                        None => menu_row("branch-sign-push", None, "Sign and push".into(), Some("coop sign, git push".into()), false).on_click(cx.listener(
                             move |this, _, _, cx| {
                                 this.run_menu = None;
                                 this.ask_push(vec![push.clone()], false, cx);
@@ -4701,7 +4678,7 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
                     let push = project.name.clone();
                     let row = match held {
                         Some(why) => disabled_menu_row("push-again", "Push", why),
-                        None => menu_row("push-again", None, "Push".into(), None, false).on_click(cx.listener(move |this, _, _, cx| {
+                        None => menu_row("push-again", None, "Push".into(), Some("git push".into()), false).on_click(cx.listener(move |this, _, _, cx| {
                             this.run_menu = None;
                             this.ask_push(vec![push.clone()], false, cx);
                         })),
@@ -4710,11 +4687,14 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
                 })
                 .child(uncommit::menu_entry(shell, project, cx))
                 .child(
-                    menu_row("push-fetch", None, "Check the remote".into(), None, false)
+                    // Each names its Git command, so someone who knows Git knows what runs.
+                    menu_row("push-fetch", None, "Check the remote".into(), Some("git fetch".into()), false)
+                        .tooltip(tip("Reads what the remote has. Your branch and your files do not change."))
                         .on_click(cx.listener(move |this, _, _, cx| this.sync_branch(&fetch, false, cx))),
                 )
                 .child(
-                    menu_row("push-pull", None, "Get the latest".into(), Some("if nothing conflicts".into()), false)
+                    menu_row("push-pull", None, "Get the latest".into(), Some("git pull --ff-only".into()), false)
+                        .tooltip(tip("Moves your branch forward to the remote's commits. It does nothing when your branch has commits the remote lacks."))
                         .on_click(cx.listener(move |this, _, _, cx| this.sync_branch(&pull, true, cx))),
                 )
                 .when(worktree && cleanup.is_none(), |d| {
@@ -4784,7 +4764,10 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
         )
     };
     // Row 2, the facts, under the title as on a fork and a commit.
-    let facts = (!worktree).then(|| div().text_size(px(theme::TEXT_BASE)).text_color(theme::muted()).clipped(branch_summary(w, project, b)));
+    let facts = (!worktree)
+        .then(|| branch_summary(w, project, b))
+        .filter(|said| !said.is_empty())
+        .map(|said| div().text_size(px(theme::TEXT_BASE)).text_color(theme::muted()).clipped(said));
     // Once everything is pushed, compare the worktree to the default branch.
     let commits = if b.ahead.is_empty() { project.worktree.as_ref().map_or(&[][..], |w| w.missing.as_slice()) } else { &b.ahead };
     let total = commits.len();
@@ -5025,8 +5008,10 @@ pub(super) fn commit_line(id: impl Into<SharedString>, f: CommitFacts, density: 
             d.child(crate::controls::probe(shown, || format!("{id} name"))).child(dot_sep())
         })
         .child(short_id(&f.sha, 7))
-        .when_some(f.time, |d, time| d.child(dot_sep()).child(time))
-        .when_some(sign_in_facts, |d, sign| d.child(sign.ml(px(theme::SPACE_4))));
+        // In the detail pane's table each fact is a column: as wide in every row, so the ids,
+        // the times, the signing and the counts stand under each other.
+        .when_some(f.time, |d, time| d.child(dot_sep()).child(if list { time } else { div().w(px(COMMIT_TIME_W)).flex_none().child(time).into_any_element() }))
+        .when_some(sign_in_facts, |d, sign| d.child(div().w(px(COMMIT_SIGN_W)).flex_none().flex().child(sign)));
     let end = div()
         .flex()
         .flex_none()
@@ -5034,7 +5019,15 @@ pub(super) fn commit_line(id: impl Into<SharedString>, f: CommitFacts, density: 
         .gap(px(theme::SPACE_8))
         .children(f.actions)
         .children(sign_at_end.map(|sign| crate::controls::probe(sign, || format!("{id} sign"))))
-        .when_some(f.size, |d, (added, removed)| d.child(if crowded { numbers(added, removed) } else { row_counts(added, removed) }));
+        .when_some(f.size, |d, (added, removed)| {
+            d.child(if !list {
+                column_counts(added, removed)
+            } else if crowded {
+                numbers(added, removed)
+            } else {
+                row_counts(added, removed)
+            })
+        });
     let subject = div().min_w_0().text_color(if lit || density != Density::Nested { theme::text() } else { theme::body() });
     let row = div().flex_1().min_w_0().flex().items_center().gap(px(theme::SPACE_12));
     match density {
@@ -5231,11 +5224,13 @@ fn commit_detail(shell: &Shell, w: &World, project: &str, sha: &str, cx: &mut Co
                 })
                 .child({
                     // The main place holds Uncommit (the newest commit not pushed) or Undo this change… (a shipped one).
+                    // One of the two, never both: a commit that can be taken off needs no second commit
+                    // that undoes it.
                     let main: Vec<_> = w
                         .project(project)
                         .and_then(|p| uncommit::header_button(shell, p, sha, cx))
+                        .or_else(|| undo::header_button(w, project, sha, cx))
                         .into_iter()
-                        .chain(undo::header_button(w, project, sha, cx))
                         .collect();
                     let actions = (!main.is_empty()).then(|| div().flex().flex_none().items_center().gap(px(theme::SPACE_8)).children(main));
                     review_heading(icon(Glyph::Commit, theme::ICON_LG, theme::text()), title.min_w_0(), actions)
@@ -5401,6 +5396,8 @@ const BODY_LINES: usize = 4;
 
 /// How many of a branch's unpushed commits the list shows before "Show more".
 const BRANCH_ROWS: usize = 6;
+/// How many shipped commits a repository's group reads ahead before anyone asks for more.
+const SHIPPED_PRELOAD: usize = 40;
 
 /// How many rows of a fork's commits and files, or of a branch's commits, are drawn at first; one
 /// more page each time the list is scrolled near its end.
@@ -5410,6 +5407,44 @@ const ROWS_PAGE: usize = 100;
 fn unpushed(p: &Project) -> Option<&Branch> {
     p.branch.as_ref().filter(|b| !b.ahead.is_empty() && !b.upstream.is_empty())
 }
+
+/// A branch row's update from its remote, as an icon: `git pull --rebase` for that project alone.
+/// None for a branch that follows no remote.
+fn update_icon(shell: &Shell, p: &Project, id: SharedString, cx: &mut Context<Shell>) -> Option<Stateful<Div>> {
+    p.branch.as_ref().filter(|b| !b.upstream.is_empty())?;
+    let pushing = shell.op.as_ref().is_some_and(|op| matches!(op.kind, OpKind::Push | OpKind::Sign)) && shell.op_running();
+    let why = if shell.pulling.contains(&p.name) {
+        Some("An update from the remote is running. Wait for it to finish.")
+    } else if pushing {
+        Some("A push is running. Wait for it to finish.")
+    } else if p.background_loop == Some(true) {
+        Some("This project's loop is running: its agent commits on this branch.")
+    } else {
+        None
+    };
+    let name = p.name.clone();
+    Some(
+        IconSize::SMALL
+            .button_if(
+                id,
+                Glyph::Fetch,
+                "Updates this branch from its remote. On a conflict the update is undone.\nRuns git pull --rebase.",
+                why.is_none(),
+                why.unwrap_or_default(),
+            )
+            .when(why.is_none(), |d| {
+                d.on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.update_project(&name, cx)
+                }))
+            }),
+    )
+}
+
+/// How many of a project's shipped commits its group lists at first, and how many more each
+/// press of "Show more" adds.
+const SHIPPED_ROWS: usize = 5;
+const SHIPPED_MORE: usize = 20;
 
 /// A repository's git worktree, listed when the repository is on the list too.
 fn listed_worktree(w: &World, p: &Project) -> bool {
@@ -5665,9 +5700,70 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
         .filter(|project| !branches.iter().any(|(p, _, _)| p.name == *project))
         .and_then(|project| entries.iter().position(|p| p.name == project));
     let roots = entries.partition_point(|p| p.worktree_of.is_empty());
+    // The list is one group per repository in view: its branch, what it has not pushed, its
+    // worktrees, then what it shipped, folded. A search lists by kind.
+    let mut names: Vec<String> = Vec::new();
+    if q.is_empty() {
+        for name in projects.iter().map(|p| repo_name(w, &p.name)).chain(commits.iter().map(|c| repo_name(w, &c.project))) {
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+        // What waits for a push first, then by the newest commit shipped.
+        names.sort_by_key(|name| {
+            let waits = branches.iter().any(|(p, ..)| repo_name(w, &p.name) == *name);
+            (!waits, commits.iter().position(|c| repo_name(w, &c.project) == *name).unwrap_or(usize::MAX))
+        });
+    }
+    let grouped = !names.is_empty();
+    let groups: Vec<Option<&str>> = if grouped { names.iter().map(|n| Some(n.as_str())).collect() } else { vec![None] };
+    if grouped && poll {
+        shell.sync_actions(w, &[], 0, cx);
+    }
+    if names.len() > 1 {
+        list.push(section("Projects", names.len()).into_any_element());
+    }
+    for (gi, group) in groups.into_iter().enumerate() {
+    let in_group = |project: &str| group.is_none_or(|g| repo_name(w, project) == g);
+    // Room between one repository's rows and the next.
+    if grouped && gi > 0 {
+        list.push(div().flex_none().h(px(theme::SPACE_8)).into_any_element());
+    }
+    // A repository with nothing to push still has its row, so it can be opened and updated.
+    if let Some(g) = group
+        && !branches.iter().any(|(p, ..)| p.name == g)
+    {
+        match w.project(g).and_then(|p| p.branch.as_ref().map(|b| (p, b))) {
+            Some((p, b)) => {
+                let on = shell.landing == Some(Landing::Branch { project: p.name.clone() });
+                let project = p.name.clone();
+                shell.step_row(ListStep::Landing(Landing::Branch { project: project.clone() }), "landing", list.len());
+                let word = if b.upstream.is_empty() { "Follows no remote" } else { "Nothing to push" };
+                list.push(
+                    item(SharedString::from(format!("group-{gi}")), on)
+                        .on_click(cx.listener(move |this, _, _, cx| this.open_branch(&project, cx)))
+                        .child(list_box(30.).child(icon(Glyph::Branch, theme::ICON_MD, theme::text())))
+                        .child(branch_info(w, p, b, status(word, theme::muted())))
+                        .children(update_icon(shell, p, SharedString::from(format!("group-update-{gi}")), cx))
+                        .into_any_element(),
+                );
+            }
+            None => list.push(section(g, "").into_any_element()),
+        }
+    }
+    for phase in if grouped { [1, 0] } else { [0, 1] } {
+    if phase == 0 {
+    if grouped && poll {
+        let mine: Vec<&Project> = entries.iter().copied().filter(|p| !p.worktree_of.is_empty() && in_group(&p.name)).collect();
+        shell.sync_worktree_rows(&mine, list.len(), cx);
+    }
     for (i, p) in entries.iter().enumerate() {
         let root = p.worktree_of.is_empty();
-        if root {
+        if grouped {
+            if root || !in_group(&p.name) {
+                continue;
+            }
+        } else if root {
             list.push(section("Branch", roots).into_any_element());
         } else if i == roots {
             list.push(section("Worktrees", entries.len() - roots).into_any_element());
@@ -5705,49 +5801,19 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
                 .into_any_element(),
         );
     }
-    if !branches.is_empty() {
-        // Every branch here has somewhere to push to: one button lands them all.
-        let pushable: Vec<String> = unpushed_all.iter().map(|(p, _)| p.name.clone()).collect();
-        let unsigned: usize = unpushed_all.iter().map(|(_, b)| b.unsigned()).sum();
+    } else {
+    if !grouped && !branches.is_empty() {
+        // No button pushes them all: each branch has its own in its row, so one click pushes one
+        // project.
         let shown: usize = branches.iter().map(|(_, b, found)| found.as_ref().map_or(b.ahead.len(), Vec::len)).sum();
-        let label = match (unsigned > 0, pushable.len() > 1) {
-            (true, true) => "Sign and push all",
-            (true, false) => "Sign and push",
-            (false, true) => "Push all",
-            (false, false) => "Push",
-        };
-        list.push(
-            section("Not pushed", shown_of(shown, unpushed_all.iter().map(|(_, b)| b.ahead.len()).sum()))
-                .child(div().flex_1())
-                .when(!pushable.is_empty(), |d| {
-                    d.child(if pushable.iter().any(|p| shell.running_on(OpKind::Push, p)) {
-                        ButtonSize::SMALL.busy("push-all", push_busy(shell))
-                    } else if pushable.iter().any(|p| shell.pulling.contains(p)) {
-                        ButtonSize::SMALL.idle("push-all", label, "An update from the remote is running. Wait for it to finish.")
-                    } else if shell.op_running() {
-                        ButtonSize::SMALL.idle("push-all", label, "Another command is running. Wait for it to finish.")
-                    } else if shell.confirm_push.as_ref().is_some_and(|(p, _)| p.len() > 1) {
-                        ButtonSize::SMALL.idle("push-all", label, CONFIRM_BELOW)
-                    } else {
-                        let projects = pushable.clone();
-                        ButtonSize::SMALL.button("push-all", label, false)
-                            .tooltip(tip(if unsigned > 0 {
-                                "Signs unsigned commits and their descendants, then pushes each branch to its upstream."
-                            } else {
-                                "Pushes each branch to its upstream."
-                            }))
-                            .on_click(cx.listener(move |this, _, _, cx| this.ask_push(projects.clone(), true, cx)))
-                    }
-                    .track_focus(&shell.confirm_opener[1]))
-                })
-                .into_any_element(),
-        );
+        list.push(section("Not pushed", shown_of(shown, unpushed_all.iter().map(|(_, b)| b.ahead.len()).sum())).into_any_element());
         // More than one branch waits for this card: it names each before anything is pushed.
         if let Some((asked, _)) = shell.confirm_push.as_ref().filter(|(p, _)| p.len() > 1) {
             let named: Vec<String> =
                 unpushed_all.iter().filter(|(p, _)| asked.contains(&p.name)).map(|(p, b)| format!("{} {}", p.name, b.name)).collect();
             let signs: usize = unpushed_all.iter().filter(|(p, _)| asked.contains(&p.name)).map(|(_, b)| b.unsigned()).sum();
             let branches = format!("{} branches", asked.len());
+            let label = if signs > 0 { "Sign and push all" } else { "Push all" };
             let question = if signs > 0 {
                 format!("Sign {signs} {} and push {branches}?", if signs == 1 { "commit" } else { "commits" })
             } else {
@@ -5778,6 +5844,9 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
         }
     }
     for (i, (p, b, found)) in branches.iter().enumerate() {
+        if !in_group(&p.name) {
+            continue;
+        }
         let on = shell.landing == Some(Landing::Branch { project: p.name.clone() });
         let project = p.name.clone();
         // The commit that is open is listed even past the first few.
@@ -5807,6 +5876,35 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
                     branch_word(shell, &p.name, b),
                 ))
                 .child(uncommit::row_button(shell, p, cx))
+                // This branch's own update and push, as icons: one click acts on one project.
+                .children(update_icon(shell, p, SharedString::from(format!("branch-update-{i}")), cx))
+                .when(unpushed_all.iter().any(|(q, _)| q.name == p.name), |d| {
+                    let why = if shell.running_on(OpKind::Push, &p.name) {
+                        Some("This branch is being pushed.")
+                    } else if shell.pulling.contains(&p.name) {
+                        Some("An update from the remote is running. Wait for it to finish.")
+                    } else if shell.op_running() {
+                        Some("Another command is running. Wait for it to finish.")
+                    } else {
+                        None
+                    };
+                    let says = if b.unsigned() > 0 {
+                        "Signs unsigned commits and their descendants, then pushes this branch to its upstream.\nRuns coop sign, then git push."
+                    } else {
+                        "Pushes this branch to its upstream.\nRuns git push."
+                    };
+                    let name = p.name.clone();
+                    d.child(
+                        IconSize::SMALL
+                            .button_if(SharedString::from(format!("branch-push-{i}")), Glyph::Push, says, why.is_none(), why.unwrap_or_default())
+                            .when(why.is_none(), |d| {
+                                d.on_click(cx.listener(move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.ask_push(vec![name.clone()], false, cx)
+                                }))
+                            }),
+                    )
+                })
                 .when(!b.ahead.is_empty() && found.is_none(), |d| {
                     d.child(crate::controls::probe(
                         small_icon_button(("branch-fold", i))
@@ -5876,66 +5974,121 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
                     .into_any_element(),
             );
         }
-    }
-    if !commits.is_empty() {
-        // The same Small button as "Sign and push all" above, with the same busy and waiting forms.
-        let sync = if shell.pulling.iter().any(|n| shell.scope.has_project(n)) {
-            ButtonSize::SMALL.busy("shipped-sync", "Updating from the remote…")
-        } else if shell.op.as_ref().is_some_and(|op| matches!(op.kind, OpKind::Push | OpKind::Sign)) && shell.op_running() {
-            ButtonSize::SMALL.idle("shipped-sync", "Update from the remote", "A push is running. Wait for it to finish.")
-        } else if shell.confirm_sync {
-            ButtonSize::SMALL.idle("shipped-sync", "Update from the remote", CONFIRM_BELOW)
-        } else {
-            ButtonSize::SMALL
-                .button("shipped-sync", "Update from the remote", false)
-                .tooltip(tip(
-                    "Fetches and rebases each branch here that follows a remote. Projects with a running loop are skipped.",
-                ))
-                .on_click(cx.listener(|this, _, _, cx| this.ask_sync(cx)))
-        }
-        .track_focus(&shell.confirm_opener[2]);
-        let count = if older.is_empty() { commits.len().to_string() } else { format!("{}+", commits.len()) };
-        list.push(
-            section(&shipped_title(w, &shell.scope, &commits), count).child(div().flex_1()).child(sync.flex_none()).into_any_element(),
-        );
-        // More than one project waits for this card: a rebase moves each of their branches.
-        if shell.confirm_sync {
-            let named: Vec<String> = w.projects.iter().filter(|p| shell.rebases(p) && p.background_loop != Some(true)).map(|p| p.name.clone()).collect();
+        // Every commit shown after a press on Show more: the same place takes the list back.
+        if found.is_none() && !folded && rows > BRANCH_ROWS && rows == b.ahead.len() && open_at.is_none_or(|at| at < BRANCH_ROWS) {
+            let fewer = p.name.clone();
             list.push(
-                div()
-                    .px(px(theme::SPACE_12))
-                    .pb(px(theme::SPACE_12))
-                    .flex()
-                    .flex_col()
-                    .child(
-                        confirm_card(
-                            Tone::Info,
-                            format!("Update {} projects from the remote?", named.len()),
-                            div().child(format!("Each branch gets the latest from its remote: {}.", crate::setup::list(&named))),
-                            ButtonSize::SMALL.button("sync-cancel", "Cancel", false).track_focus(&shell.confirm_focus).on_click(cx.listener(|this, _, _, cx| {
-                                this.confirm_sync = false;
-                                cx.notify();
-                            })),
-                            ButtonSize::SMALL.button("sync-go", "Update from the remote", true).on_click(cx.listener(|this, _, _, cx| this.fetch_and_rebase(cx))),
-                        ),
-                    )
+                ghost_button(("branch-fewer", i), "Show fewer", false)
+                    .justify_start()
+                    .ml(px(theme::SPACE_12))
+                    .pl(px(theme::SPACE_12 + 20. + theme::SPACE_12))
+                    .on_click(cx.listener(move |this, _, _, cx| this.show_branch_rows(&fewer, None, cx)))
                     .into_any_element(),
             );
         }
     }
-    if poll {
+    }
+    }
+    if !grouped && !commits.is_empty() {
+        // Update from the remote is each branch's own icon in its row above.
+        let count = if older.is_empty() { commits.len().to_string() } else { format!("{}+", commits.len()) };
+        list.push(
+            section(&shipped_title(w, &shell.scope, &commits), count).into_any_element(),
+        );
+    }
+    // A group's shipped commits: folded until its row is pressed, or one of them is open.
+    let mine: Vec<usize> = if grouped { (0..commits.len()).filter(|&i| in_group(&commits[i].project)).collect() } else { Vec::new() };
+    let open_at = match &shell.landing {
+        Some(Landing::Commit { project, sha }) => mine.iter().position(|&i| commits[i].project == *project && commits[i].sha == *sha),
+        _ => None,
+    };
+    let key = group.unwrap_or_default().to_string();
+    // A repository folded at its branch row hides everything under it, its shipped commits too.
+    let group_folded = grouped && shell.branch_rows.get(&key) == Some(&0) && open_at.is_none();
+    let unfolded = !group_folded && (shell.shipped_open.contains(&key) || open_at.is_some());
+    let rows = shell.shipped_rows.get(&key).copied().unwrap_or(SHIPPED_ROWS).max(open_at.map_or(0, |at| at + 1)).min(mine.len());
+    // The group's projects whose history has older commits not read yet.
+    let more_history: Vec<String> =
+        older.iter().filter(|name| grouped && in_group(name)).filter_map(|name| w.project(name)).map(|p| p.path.clone()).collect();
+    // A branch far ahead of its remote fills the first pages with commits not pushed yet, so
+    // older pages are read until the group has a useful number of shipped commits.
+    if poll && grouped && !group_folded && mine.len() < SHIPPED_PRELOAD {
+        for path in &more_history {
+            live::more_history(path);
+        }
+    }
+    if grouped && !group_folded && (!mine.is_empty() || !more_history.is_empty()) {
+        let fold = key.clone();
+        // The checks of the newest shipped commit: whether the remote branch is green, read
+        // while this row is in view.
+        let newest = mine.first().map(|&i| commits[i]);
+        if poll && !unfolded && let Some(c) = newest {
+            shell.sync_actions(w, &[c], list.len(), cx);
+        }
+        let checks = newest.and_then(|c| w.project(&c.project).and_then(|p| shell.actions.commit(p, &c.sha))).map(|summary| {
+            actions::badge(shell, SharedString::from(format!("shipped-fold-actions-{gi}")), summary, true, cx)
+        });
+        // None read yet, with older history to read: no count, and opening the row reads them.
+        let count = match (mine.len(), more_history.is_empty()) {
+            (0, _) => None,
+            (n, true) => Some(n.to_string()),
+            (n, false) => Some(format!("{n}+")),
+        };
+        let unread = if mine.is_empty() { more_history.clone() } else { Vec::new() };
+        list.push(
+            crate::controls::probe(action(SharedString::from(format!("shipped-fold-{gi}"))), move || format!("landing fold {gi}"))
+                .flex_none()
+                .ml(px(theme::SPACE_12))
+                .pl(px(ROW_INSET + 30. - 20. - theme::SPACE_12))
+                .pr(px(ROW_INSET))
+                .h(px(theme::HEIGHT_SMALL))
+                .flex()
+                .items_center()
+                .gap(px(theme::SPACE_8))
+                .rounded(px(theme::RADIUS_8))
+                .text_size(px(theme::TEXT_SM))
+                .text_color(theme::muted())
+                .hover(|s| s.bg(theme::wash_hover()).text_color(theme::text()))
+                .child(div().w(px(20.)).flex().flex_none().justify_center().child(icon(if unfolded { Glyph::OpensBelow } else { Glyph::Right }, theme::ICON_SM, theme::muted())))
+                .child(div().font_weight(FontWeight::MEDIUM).child("Shipped"))
+                .children(count.map(num))
+                .child(div().flex_1())
+                .children(checks)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if !this.shipped_open.remove(&fold) {
+                        this.shipped_open.insert(fold.clone());
+                        for path in &unread {
+                            live::more_history(path);
+                        }
+                    }
+                    cx.notify();
+                }))
+                .into_any_element(),
+        );
+    }
+    let picks: Vec<usize> = if !grouped {
+        (0..shown.min(commits.len())).collect()
+    } else if unfolded {
+        mine[..rows].to_vec()
+    } else {
+        Vec::new()
+    };
+    if poll && !grouped {
         shell.sync_actions(w, &commits[..shown.min(commits.len())], list.len(), cx);
+    } else if poll && !picks.is_empty() {
+        let drawn: Vec<&Shipped> = picks.iter().map(|&i| commits[i]).collect();
+        shell.sync_actions(w, &drawn, list.len(), cx);
     }
     // A list the wide diff hides keeps its last place, which may be its end.
     // Under a search the end of the list is always in view, so older commits are read on a press.
-    if q.is_empty() && shown >= commits.len() && shell.near_end("landing") {
+    if !grouped && q.is_empty() && shown >= commits.len() && shell.near_end("landing") {
         for name in &older {
             if let Some(p) = w.project(name) {
                 live::more_history(&p.path);
             }
         }
     }
-    for (i, c) in commits.iter().take(shown).enumerate() {
+    for (i, c) in picks.iter().map(|&i| (i, &commits[i])) {
         let on = shell.landing == Some(Landing::Commit { project: c.project.clone(), sha: c.sha.clone() });
         let (project, sha) = (c.project.clone(), c.sha.clone());
         shell.step_row(ListStep::Landing(Landing::Commit { project: project.clone(), sha: sha.clone() }), "landing", list.len());
@@ -5950,7 +6103,8 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
             signed: None,
             task,
             // The name gives way first, so the id, age and counts stay whole.
-            project: shown_label(w, &shell.scope, repo_name(w, &c.project)),
+            // A group's rows are all its repository's: none repeats the name.
+            project: if grouped { None } else { shown_label(w, &shell.scope, repo_name(w, &c.project)) },
             actions: w
                 .project(&c.project)
                 .and_then(|p| shell.actions.commit(p, &c.sha))
@@ -5962,6 +6116,47 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
                 .child(commit_line(format!("commit-{i}"), facts, Density::List, on))
                 .into_any_element(),
         );
+    }
+    // The rest of the group's shipped commits, or older ones its history has not read yet.
+    if grouped && unfolded {
+        let (name, left) = (key.clone(), mine.len() - rows);
+        let more = |id: String, words: String| {
+            ghost_button(SharedString::from(id), words, false).justify_start().ml(px(theme::SPACE_12)).pl(px(theme::SPACE_12 + 20. + theme::SPACE_12))
+        };
+        if left > 0 {
+            list.push(
+                more(format!("shipped-more-{gi}"), format!("Show {} more", left.min(SHIPPED_MORE)))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.shipped_rows.insert(name.clone(), rows + SHIPPED_MORE);
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+            );
+        } else if !more_history.is_empty() {
+            list.push(
+                more(format!("shipped-older-{gi}"), "Read older commits".into())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        for path in &more_history {
+                            live::more_history(path);
+                        }
+                        this.shipped_rows.insert(name.clone(), rows + SHIPPED_MORE);
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+            );
+        }
+        if rows > SHIPPED_ROWS && open_at.is_none_or(|at| at < SHIPPED_ROWS) {
+            let name = key.clone();
+            list.push(
+                more(format!("shipped-fewer-{gi}"), "Show fewer".into())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.shipped_rows.remove(&name);
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+            );
+        }
+    }
     }
     // More commits are coming: a row of changing characters where the next one will be, so the
     // end of what is read so far does not look like the end of the history.
@@ -5982,7 +6177,7 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
                 }))
                 .into_any_element(),
         );
-    } else if !commits.is_empty() && (shown < commits.len() || !older.is_empty()) {
+    } else if !grouped && !commits.is_empty() && (shown < commits.len() || !older.is_empty()) {
         list.push(commit_placeholder().into_any_element());
     }
 
@@ -7258,7 +7453,13 @@ impl Shell {
             world.project(&project).and_then(|p| p.forks.iter().find(|f| f.name == name)).map(fork_sig)
         };
         if now_sig.is_some() && self.review_sig != now_sig {
+            // What is shown stays until the new review is read: the page does not go blank and
+            // draw again each time the fork's agent commits.
+            let shown = self.review.clone();
             self.load_review(&project, &name, cx);
+            if self.review.is_none() {
+                self.review = shown;
+            }
         }
     }
 
@@ -7574,6 +7775,11 @@ impl Shell {
         self.op_settled = true;
         match (op.kind, exit) {
             (OpKind::Checks, 0) => self.say("The checks passed.", cx),
+            // A run that printed nothing stopped before the checks, as on a conflict: there is
+            // no output to offer, and the Checks tab's rows say what stopped it.
+            (OpKind::Checks, _) if op.state.lock().map(|s| s.lines.is_empty()).unwrap_or(false) => {
+                self.warn_as("Checks", "The checks did not run. The Checks tab says why.", cx);
+            }
             (OpKind::Checks, _) => {
                 self.warn_as("Checks", "The checks failed. Their output is on the Checks tab.", cx);
                 self.offer_output(Work::Op(op.clone()));
@@ -7663,7 +7869,6 @@ impl Shell {
         }
         self.confirm_merge = false;
         self.confirm_discard = false;
-        self.confirm_sync = false;
         let several = projects.len() > 1;
         self.confirm_push = Some((projects, listed));
         if several {
@@ -7770,22 +7975,6 @@ impl Shell {
             && (self.mode == Mode::Demo || std::path::Path::new(&p.path).is_dir())
     }
 
-    /// Update from the remote: at once for one project, after the card that lists them for more.
-    pub fn ask_sync(&mut self, cx: &mut Context<Self>) {
-        let several = {
-            let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
-            world.projects.iter().filter(|p| self.rebases(p) && p.background_loop != Some(true)).count() > 1
-        };
-        if several {
-            self.confirm_merge = false;
-            self.confirm_discard = false;
-            self.confirm_push = None;
-            self.confirm_sync = true;
-            return cx.notify();
-        }
-        self.fetch_and_rebase(cx);
-    }
-
     /// Fetches a project's remote, or with `pull` also moves the branch forward to it. A pull
     /// only fast-forwards: it never merges or rebases, so it cannot rewrite anything here.
     pub fn sync_branch(&mut self, project: &str, pull: bool, cx: &mut Context<Self>) {
@@ -7834,7 +8023,6 @@ impl Shell {
         if self.op.as_ref().is_some_and(|op| matches!(op.kind, OpKind::Push | OpKind::Sign)) && self.op_running() {
             return self.say(crate::model::UPDATE_HELD_BY_PUSH, cx);
         }
-        self.confirm_sync = false;
         let demo = self.mode == Mode::Demo;
         let (mut run, mut skipped) = (Vec::new(), Vec::new());
         {

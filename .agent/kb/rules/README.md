@@ -225,3 +225,6 @@ updated: <YYYY-MM-DD>                # last edit
 - [desktop-selection-scope](desktop-selection-scope.md) — keep Git actions and commit drafts within the reviewed selection
 - [desktop-starts-selected-project](desktop-starts-selected-project.md) — start the selected dev server even when a dependency is already running, and group published ports by owner
 - [desktop-approvals-are-native](desktop-approvals-are-native.md) — the desktop app answers every approval in its own panel from coop's JSON review and digest, never in its console
+- [gui-say-each-fact-once](gui-say-each-fact-once.md) — the desktop app shows a fact once on a page: no notice, count or line that repeats what a row next to it already says
+- [gui-git-controls-name-their-command](gui-git-controls-name-their-command.md) — a desktop control that runs Git or coop on the repository says in plain words what it does and names the command it runs
+- [gui-a-fix-covers-every-state](gui-a-fix-covers-every-state.md) — a design fix agreed for one state of a desktop view is applied in every state of that view in the same change

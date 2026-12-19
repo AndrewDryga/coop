@@ -196,7 +196,8 @@ fn ownership(shell: &Shell, w: &World, b: &BoxStat, place: Place) -> Option<Stri
         return Some(if projects.is_empty() { "Project dev server".into() } else { format!("Dependency of {}", projects.join(", ")) });
     }
     if top && b.is_service() {
-        return Some(if b.dir.is_empty() { "Session service".into() } else { "Persistent project service".into() });
+        // A project's own service says so in the Role column: only a session's is named here.
+        return b.dir.is_empty().then(|| "Session service".into());
     }
     if top && b.session.is_some() {
         if let Some(expiry) = session_idle(shell, w, b) {

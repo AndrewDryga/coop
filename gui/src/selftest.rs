@@ -2952,7 +2952,9 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         key(cx, "shift-tab");
         send(cx, Vec::new());
         let revealed = landing.offset().y;
-        let shown = revealed < px(0.) && inside(last("landing commit "), landing.bounds());
+        // The last row of the list is its last repository's folded Shipped row.
+        let shown = revealed < px(0.) && inside(last("landing fold "), landing.bounds());
+        if !shown { println!("      offset {revealed:?}, view {:?}", landing.bounds()); }
         let wheel = PlatformInput::Scroll(gpui::ScrollEvent {
             position: landing.bounds().center(),
             delta: gpui::ScrollDelta::Pixels(point(px(0.), px(200.))),
@@ -3685,22 +3687,10 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         println!("      at {at:?}");
     }
 
-    // The blocked-host item's button opens why it was blocked, and the rule, beside the Network page.
+    // A blocked host on the map opens why it was blocked, and the rule, beside the Network page.
+    // A blocked try waits for nobody, so Needs you lists none.
     let before = cx.update(|cx| cx.read_from_clipboard());
-    let row = window
-        .update(cx, |shell, _, _| {
-            let found = shell.shared().world.lock().ok().and_then(|w| {
-                w.needs.iter().find(|n| n.kind == model::NeedKind::Blocked).map(|n| (n.title.clone(), n.project.clone()))
-            });
-            // The host's project also waits for an approval, so both are one row: open it, as a
-            // person does, so the host's own row is drawn.
-            let (title, project) = found.unwrap_or_default();
-            shell.open_needs.insert(format!("Network access-{:?}", (&project, None::<&str>)));
-            title
-        })
-        .unwrap_or_default();
-    snap(cx, "needs");
-    press_drawn(cx, &format!("need {row}")).await;
+    let _ = window.update(cx, |shell, _, cx| shell.open_blocked("orbit-web", "registry.yarnpkg.com", None, cx));
     let opened = window
         .update(cx, |shell, _, _| {
             let said = shell.blocked_info.as_ref().is_some_and(|(_, _, b)| b.fix.is_some() && !b.how.is_empty());
@@ -3708,7 +3698,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         })
         .ok();
     check(
-        "the blocked-host button opens the host and its rule beside the Network page",
+        "a blocked host opens the host and its rule beside the Network page",
         opened
             .is_some_and(|(page, open, fix)| page == Page::Network && open.is_some_and(|(_, host)| host == "registry.yarnpkg.com") && fix),
     );
@@ -4089,7 +4079,9 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     });
     send(cx, Vec::new());
     {
-        let (position, modifiers) = (point(px(930.), px(270.)), Modifiers::default());
+        // Inside "beta", from where the field itself was drawn: the menu moves with its button.
+        let field = window.update(cx, |shell, _, cx| shell.review_note.read(cx).drawn().map(|(bounds, _)| bounds)).ok().flatten().unwrap_or_default();
+        let (position, modifiers) = (point(field.left() + px(50.), field.top() + px(10.)), Modifiers::default());
         let press = |count| {
             vec![
                 PlatformInput::MouseDown(MouseDownEvent {
@@ -4673,7 +4665,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         stack.as_ref().is_some_and(|cards| cards.len() >= 3 && cards.iter().all(|c| !c.written.is_empty())),
     );
     if stack.is_none() { println!("      at {stack_at:?}"); }
-    // The demo's two releases, hours apart, are two lines under one label in their project's header row.
+    // The demo's two releases, hours apart, are two lines under one label below the dates.
     let _ = window.update(cx, |shell, _, cx| {
         shell.scroll("timeline").handle.set_offset(point(px(0.), px(0.)));
         shell.release_card.replace(None);
@@ -4682,24 +4674,33 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     let label = point_until(
         window,
         cx,
-        "the first release label, and its card",
+        "the first release label",
         |shell| {
-            let (row, x, ..) = shell.timeline_releases.borrow().first().cloned()?;
-            in_view(shell, row, x + 14.)
+            let (x, ..) = shell.timeline_releases.borrow().first().cloned()?;
+            let area = shell.timeline_box.get();
+            Some(point(area.origin.x + px(x + 14.), area.origin.y + px(42.)))
         },
-        |shell| shell.release_card.borrow().is_some(),
+        |shell| !shell.timeline_releases.borrow().is_empty(),
     )
     .await;
-    snap(cx, "release-tip");
-    let merged = window.update(cx, |shell, _, _| shell.timeline_releases.borrow().iter().any(|r| r.2 == "v2.3.0" && r.3 == 1));
-    let released = window.update(cx, |shell, _, _| shell.release_card.borrow().clone()).ok().flatten();
-    // A click on the merged label shows the tasks of its newest tag.
+    let merged = window.update(cx, |shell, _, _| shell.timeline_releases.borrow().iter().any(|r| r.1 == "v2.3.0" && r.2 == 1));
+    // A click on the merged label lists its releases, newest first, and a click on a row shows
+    // that release's tasks.
     if let Some(at) = label {
         click(cx, f32::from(at.x), f32::from(at.y));
+    }
+    let _ = crate::controls::take_places("release group row ");
+    send(cx, Vec::new());
+    snap(cx, "release-list");
+    let listed = window.update(cx, |shell, _, _| shell.run_menu == Some("release-group") && shell.release_group == "v2.3.0").unwrap_or(false);
+    let rows = crate::controls::take_places("release group row ");
+    if let Some((_, row)) = rows.iter().find(|(i, _)| i == "0") {
+        click(cx, f32::from(row.center().x), f32::from(row.center().y));
     }
     let picked = window.update(cx, |shell, _, _| shell.task_release.clone()).ok().flatten();
     let _ = window.update(cx, |shell, _, cx| {
         shell.task_release = None;
+        shell.run_menu = None;
         shell.task_group = model::TaskGroup::State;
         (shell.page, shell.scope) = (page, scope.clone());
         cx.notify();
@@ -4719,11 +4720,10 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     );
     if waits.is_none() { println!("      at {ring:?}"); }
     check(
-        "close releases are lines under one label whose tooltip lists each tag, newest first",
-        merged.unwrap_or(false)
-            && released.as_ref().is_some_and(|l| l.len() == 2 && l[0].starts_with("v2.3.0 · ") && l[1].starts_with("v2.2.1 · ")),
+        "close releases are lines under one label, and a click on it lists each tag",
+        merged.unwrap_or(false) && listed && rows.len() == 2,
     );
-    if released.is_none() { println!("      at {label:?}"); }
+    if !listed { println!("      at {label:?}, {} rows", rows.len()); }
     // A reopen coop refused offers a follow-up task: Cancel puts it away, and two presses file one task.
     let followup = window.update(cx, |shell, _, cx| {
         let key = (usize::MAX, 0, 0);
@@ -4757,7 +4757,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         followup.is_ok_and(|(cancelled, made, added)| cancelled && made && added == 1),
     );
     check(
-        "a click on a merged release label shows the tasks of its newest tag",
+        "a click on the first row of a merged release label's list shows the tasks of its newest tag",
         picked == Some(model::ReleasePick::Tag("atlas-api".into(), "v2.3.0".into())),
     );
     // Escape lets go of the agent drawer's field; a second Escape closes the drawer.
@@ -6532,14 +6532,18 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     press_drawn(cx, "pr close").await;
     let closed = window.update(cx, |s, _, _| s.pull_request.is_none()).unwrap_or(false);
     check("the pull request panel's close at the top right closes it while the preview is prepared", staged && closed);
-    // A fork whose agent has not said what changes for the person's users offers to ask it, in the
-    // fork's conversation, which opens.
+    // A fork whose agent has said nothing about the person's users shows no notice for it. The
+    // question goes to the fork's conversation, which opens.
     let _ = window.update(cx, |s, _, cx| s.open_fork("ledger", "csv-export", cx));
-    press_drawn(cx, "ask for users").await;
+    let _ = crate::controls::take_place("ask for users");
+    send(cx, vec![]);
+    send(cx, vec![]);
+    check("a fork whose agent said nothing about its users shows no notice that asks for it", crate::controls::take_place("ask for users").is_none());
+    let _ = window.update(cx, |s, _, cx| s.ask_for_users("ledger", "csv-export", cx));
     let asked = window
         .update(cx, |s, _, _| s.tab == ui::Tab::Activity && s.fork_threads.contains_key(&("ledger".to_string(), "csv-export".to_string())))
         .unwrap_or(false);
-    check("Ask the agent to describe it sends the question to the fork's conversation and opens it", asked);
+    check("asking what changes for the users sends the question to the fork's conversation and opens it", asked);
     // Its answer then leads the Summary in place of the notice, with no restart.
     let _ = window.update(cx, |s, _, cx| {
         s.tab = ui::Tab::Summary;

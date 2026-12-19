@@ -204,7 +204,8 @@ struct Origin {
     agent: String,
     pub setup: bool,
     record: String,
-    details: String,
+    /// The run's facts, its tooltip under "Show only this run".
+    details: Facts,
 }
 
 struct Row {
@@ -271,25 +272,30 @@ impl Results {
             let agent = if !s.agent.is_empty() { &s.agent } else { stored.map(|p| &p.agent).unwrap_or(&s.agent) };
             let path =
                 [Some(s), stored].into_iter().flatten().find(|s| s.detail.starts_with('/')).map(|s| s.detail.clone()).unwrap_or_default();
-            let mut details = vec![if path.is_empty() { s.project.clone() } else { path.clone() }];
+            let mut details = Facts::titled(if path.is_empty() { s.project.clone() } else { path.clone() });
+            details.heading = Some("Show only this run".into());
             if !session.is_empty() && session != s.record {
-                details.push(format!("Session {session}"))
+                details = details.pair("Session", vec![FactText::Mono(session.to_string())]);
             }
-            details.push(format!("Run {}", s.record));
+            details = details.pair("Run", vec![FactText::Mono(s.record.clone())]);
             if let Some(at) = r.started {
-                details.push(format!("Started {}", fmt_when(at)))
+                details = details.pair("Started", vec![FactText::Ago(at)]);
             }
             if let Some(at) = r.through {
-                details.push(format!("Through {}", fmt_when(at)))
+                details = details.pair("Through", vec![FactText::Ago(at)]);
             }
             let counter = |n: Option<u64>, lower| recorded(n.unwrap_or_default(), n.is_some(), lower);
             if r.dns.is_some() || r.tls.is_some() || r.packets.is_some() {
-                details.push(format!(
-                    "Run totals: {} DNS requests · {} TLS connections · {} packets",
-                    counter(r.dns, r.guard_lower),
-                    counter(r.tls, r.guard_lower),
-                    counter(r.packets, r.packets_lower)
-                ));
+                details = details.pair(
+                    "Run totals",
+                    vec![
+                        FactText::Text(format!("{} DNS requests", counter(r.dns, r.guard_lower))),
+                        FactText::Dot,
+                        FactText::Text(format!("{} TLS connections", counter(r.tls, r.guard_lower))),
+                        FactText::Dot,
+                        FactText::Text(format!("{} packets", counter(r.packets, r.packets_lower))),
+                    ],
+                );
             }
             let setup = r.setup || stored.is_some_and(|p| p.refusals.setup);
             if setup && !with_setup {
@@ -304,7 +310,7 @@ impl Results {
                 setup,
                 agent: agent.clone(),
                 record: s.record.clone(),
-                details: details.join("\n"),
+                details,
             });
             for e in &r.events {
                 // The chart draws every bar a time filter could pick, so it ignores that filter.
@@ -616,7 +622,13 @@ fn table_row(i: usize, results: &Results, hosts: bool, cx: &mut Context<Shell>) 
         .border_t_1()
         .border_color(theme::rule())
         .hover(|s| s.bg(theme::wash_hover()))
-        .tooltip(tip(if hosts { format!("Shows every try to reach {}", e.host) } else { format!("Show only this run\n{}", run.details) }))
+        .map(|d| match hosts {
+            true => d.tooltip(tip(format!("Shows every try to reach {}", e.host))),
+            false => {
+                let details = run.details.clone();
+                d.tooltip(fact_tip(move || details.clone()))
+            }
+        })
         .on_click(cx.listener(move |this, _, _, cx| {
             let a = &mut this.activity;
             if !hosts || !a.filters.contains(&filter) {

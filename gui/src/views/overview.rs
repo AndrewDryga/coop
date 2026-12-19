@@ -644,7 +644,11 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
                     .into_any_element(),
             ]
         } else {
-            runs.into_iter().take(5).enumerate().map(|(i, (r, trouble))| run_row(i, r, trouble, run_doing(w, r)).into_any_element()).collect()
+            runs.into_iter().take(5).enumerate().map(|(i, (r, trouble))| {
+                let mut shown = r.clone();
+                shown.cost = shell.run_cost(w, r);
+                run_row(i, &shown, trouble, shell.run_doing(w, r)).into_any_element()
+            }).collect()
         });
 
     // What may need the person first: approvals that hold work back, then the sites that were

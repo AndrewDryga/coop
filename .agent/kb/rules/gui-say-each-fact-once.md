@@ -1,0 +1,36 @@
+---
+name: gui-say-each-fact-once
+description: the desktop app shows a fact once on a page: no notice, count or line that repeats what a row next to it already says
+scope: architecture
+sources: [gui/src/views/review.rs, gui/src/views/timeline.rs, gui/src/views/accounts.rs, gui/src/views/boxes.rs]
+check: none
+updated: 2026-12-19
+---
+
+# Say each fact once on a page
+
+A page of the desktop app (`gui/`) states a fact in one place. A row that says the checks
+failed needs no warning notice above it that says the same. A count beside a heading is not
+repeated in the sentence under it. A legend is left out when hovering the mark already names it.
+
+Put the fact on the thing it describes (the row, the label, the button's tooltip), and remove the
+second copy. When a state needs emphasis, color the row's own words (yellow for what waits for the
+person) instead of adding a notice.
+
+**Why:** the owner, 2026-12-19, on the fork Checks tab and the Review list: "why we show that
+warning duping the error below? make sure we don't do that in any state", "can we show it better
+than add ugly warnings?", "1 to push already says the text below, can you fix it and find other
+cases where we dupe info like this polluting the clean ui?". On the timeline: "do we even need
+legend if now is obvious and others you can hover and quickly get it?".
+
+**How to apply:** before adding a notice, a summary line or a count, read the rows it sits beside
+in every state of the view (never run, running, failed, out of date, conflict). If a row already
+says it, extend that row. Text buttons in a row that repeat on every row become icons with a tooltip.
+
+## Changelog
+- 2026-12-19 — written after the polish round. Swept Overview, Review, Network, Boxes, Accounts
+  and the Tasks timeline in demo renders. Removed: the Checks tab's lead line and its out-of-date and
+  conflict notices, the branch summary that repeated "N to push", the timeline legend and two
+  figures, the Tasks heading count on a fork's Summary, the service rows' second owner line on
+  Boxes, and the second sentence of the signed-out account notice. Left for the owner: the counts
+  in Overview's panel links and the captions under Network's tiles.

@@ -145,9 +145,6 @@ pub(super) fn row_button(shell: &Shell, p: &Project, cx: &Context<Shell>) -> Div
     let undo = IconSize::SMALL
         .button(SharedString::from(format!("branch-uncommit-{}", p.name)), Glyph::Undo, "Undo last commit. Its changes are kept.")
         // Drawn clear instead of hidden, so Tab can stop on it and show it.
-        .opacity(0.)
-        .group_hover(BRANCH_ROW, |s| s.opacity(1.))
-        .in_focus(|s| s.opacity(1.))
         .on_click(cx.listener(move |shell, _, _, cx| {
             cx.stop_propagation();
             target.clone().apply(shell, cx);

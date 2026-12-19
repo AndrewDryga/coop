@@ -73,6 +73,16 @@ pub fn stop_key(project: &str, fork: Option<&str>) -> String {
     format!("preview:{project}:{}", fork.unwrap_or(""))
 }
 
+/// Set up preview, for a new project with no dev server command: it files a task for the project's
+/// agent. Offered on the Setup page and on an empty Tasks board, never in a title row.
+pub fn set_up_button(size: ButtonSize, project: &str, cx: &mut Context<Shell>) -> gpui::Stateful<Div> {
+    let project = project.to_string();
+    size
+        .button("preview-set-up", "Set up preview", false)
+        .tooltip(tip("Files a task for the project's agent: add the command that starts its dev server."))
+        .on_click(cx.listener(move |this, _, _, cx| this.set_up_preview(&project, cx)))
+}
+
 pub fn state(shell: &Shell, w: &World, p: &Project, fork: Option<&str>) -> State {
     if !p.dev_server {
         return State::NotSetUp;
@@ -131,7 +141,8 @@ fn what(project: &str, fork: Option<&str>) -> String {
 
 /// The preview's buttons, for a page's title row or a fork's header: Start preview, a busy state
 /// while it starts, then Open preview (with a menu when it has several addresses) and Stop preview.
-/// A project with no dev server command offers Set up preview instead.
+/// A project with no dev server command shows none: Set up preview is offered only where a project
+/// is new (its Setup page and an empty Tasks board), never in a title row.
 pub fn control(shell: &Shell, w: &World, p: &Project, fork: Option<&str>, cx: &mut Context<Shell>) -> Div {
     let row = div().flex().flex_none().items_center().gap(px(theme::SPACE_8));
     let (project, owned) = (p.name.clone(), fork.map(String::from));
@@ -142,11 +153,7 @@ pub fn control(shell: &Shell, w: &World, p: &Project, fork: Option<&str>, cx: &m
             "Start preview",
             format!("{} has no dev server command, so there is nothing to preview", p.name),
         )),
-        State::NotSetUp => row.child(
-            ButtonSize::REGULAR.button("preview-set-up", "Set up preview", false)
-                .tooltip(tip("Files a task for the project's agent: add the command that starts its dev server."))
-                .on_click(cx.listener(move |this, _, _, cx| this.set_up_preview(&project, cx))),
-        ),
+        State::NotSetUp => row,
         State::Starting => row.child(ButtonSize::REGULAR.busy("preview-start", "Starting…")),
         State::Stopped | State::Failed(..) => row.child(
             ButtonSize::REGULAR.button("preview-start", "Start preview", false)

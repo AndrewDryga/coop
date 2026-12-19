@@ -248,9 +248,9 @@ impl Standing {
         if self.section != "stopped" {
             return None;
         }
-        let idle = || self.since.map(|at| format!(" · idle for {}", fmt_dur(elapsed(at)))).unwrap_or_default();
+        let idle = || self.since.map(|at| format!(" · idle {}", fmt_dur(elapsed(at)))).unwrap_or_default();
         Some(match self.reason.as_str() {
-            "claim_ended" => format!("Claimed by a session that has ended{}", idle()),
+            "claim_ended" => format!("Its session ended{}", idle()),
             "worker_gone" => format!("Its worker is gone{}", idle()),
             "stopped_by_you" => "Its loop was stopped".into(),
             "network_not_approved" => "Network access not approved".into(),
@@ -1074,6 +1074,9 @@ pub struct Project {
     pub path: String,
     /// The folder of the repository this one is a git worktree of, or empty.
     pub worktree_of: String,
+    /// The folder of the repository this one is a clone of that borrows its objects
+    /// (`git clone --reference` or `--shared`), or empty. The sidebar lists it under that one.
+    pub copy_of: String,
     /// "owner/repo" when its origin is on GitHub, else empty.
     pub github: String,
     /// For a worktree, once it has been read.
@@ -1196,7 +1199,6 @@ pub enum NeedKind {
     Host,
     Review,
     SignIn,
-    Blocked,
     Build,
     Approval,
     Unsigned,
@@ -1396,21 +1398,6 @@ pub fn site_words(host: &str) -> String {
 
 pub const UNKNOWN_SITE: &str = "Unknown site. Allow it only if you expected it.";
 
-/// A blocked host's item under Needs you: who asked, when the app knows it, and what the site is.
-pub fn blocked_title(host: &str, fork: Option<&str>, task: Option<&str>) -> String {
-    match (fork, task) {
-        (Some(fork), Some(task)) => format!("A box in fork {fork}, working on \"{task}\", asked for {host}"),
-        (Some(fork), None) => format!("A box in fork {fork} asked for {host}"),
-        (None, Some(task)) => format!("A box working on \"{task}\" asked for {host}"),
-        (None, None) => format!("A box asked for {host}"),
-    }
-}
-
-pub fn blocked_detail(host: &str, attempts: usize, recorded: bool) -> String {
-    let attempts = format!("{attempts} {}{}", if recorded { "recorded " } else { "" }, if attempts == 1 { "try" } else { "tries" });
-    format!("{} · {attempts}", site_words(host).trim_end_matches('.'))
-}
-
 /// Counts from retained details, shared by Overview and Network.
 pub struct NetworkCounts {
     pub allowed: String,
@@ -1497,6 +1484,8 @@ pub struct NetEvent {
     pub verdict: Verdict,
     pub bytes: Option<u64>,
     pub note: String,
+    /// A blocked try whose destination coop could not read: `host` is a label, not a site.
+    pub unnamed: bool,
 }
 
 #[derive(Clone)]
@@ -1900,15 +1889,12 @@ pub struct Tag {
 }
 
 impl Tag {
-    /// "v17.1.0 · Sat Dec 13, 22:29 · 23 commits, 14 tasks".
-    pub fn says(&self) -> String {
-        let mut line = format!("{} · {}", self.name, weekday_time(self.at));
-        if let Some((commits, ids)) = &self.counts {
-            let (commits, tasks) = (*commits as usize, ids.len());
-            let s = |n: usize| if n == 1 { "" } else { "s" };
-            line += &format!(" · {commits} commit{}, {tasks} task{}", s(commits), s(tasks));
-        }
-        line
+    /// "23 commits, 14 tasks": what it holds since the release tag before it, once counted.
+    pub fn holds(&self) -> Option<String> {
+        let (commits, ids) = self.counts.as_ref()?;
+        let (commits, tasks) = (*commits as usize, ids.len());
+        let s = |n: usize| if n == 1 { "" } else { "s" };
+        Some(format!("{commits} commit{}, {tasks} task{}", s(commits), s(tasks)))
     }
 }
 
@@ -4737,6 +4723,15 @@ pub fn git_failure(output: &str) -> String {
             None => "the remote no longer has the branch this one follows".into(),
         };
     }
+    // Git's own wording for the common cases is two or three clipped lines: one plain sentence
+    // with what to do stands for them.
+    let has = |terms: &[&str]| terms.iter().any(|term| output.contains(term));
+    if has(&["You have unstaged changes", "Your index contains uncommitted changes", "would be overwritten by merge", "would be overwritten by checkout"]) {
+        return "you have uncommitted changes. Commit or discard them first".into();
+    }
+    if has(&["Not possible to fast-forward", "Need to specify how to reconcile divergent branches"]) {
+        return "your branch and the remote both have new commits. Use Update from the remote".into();
+    }
     let lines: Vec<&str> = output.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
     let marked = |l: &&str| l.starts_with("fatal: ") || l.starts_with("error: ");
     if let Some(at) = lines.iter().position(marked) {
@@ -5631,8 +5626,16 @@ impl ModelList {
     }
 
     pub fn choices(&self) -> impl Iterator<Item = Option<&str>> {
+        // The configured model is the first row, marked as the default. With none configured
+        // every row names a model: nothing is left for the agent to choose.
         let configured = self.configured.as_deref();
-        std::iter::once(None).chain(self.names.iter().map(String::as_str).filter(move |&m| Some(m) != configured).map(Some))
+        configured.map(|_| None).into_iter().chain(self.names.iter().map(String::as_str).filter(move |&m| Some(m) != configured).map(Some))
+    }
+
+    /// The model a place starts with when the person picked none and none is configured: the
+    /// first the agent lists. None while a configured model stands, and before the list is read.
+    pub fn first_explicit(&self) -> Option<String> {
+        if self.configured.is_some() { None } else { self.names.first().cloned() }
     }
 
     pub fn selected(&self, choice: Option<&str>, row: Option<&str>) -> bool {
@@ -5691,7 +5694,8 @@ fn model_choices_show_the_configured_name_once_and_keep_the_follow_value_empty()
     assert_eq!(claude.label(Some("pinned")), "pinned");
     assert_eq!(lists["codex"].label(None), "custom");
     assert_eq!(lists["antigravity"].label(None), "Auto");
-    assert_eq!(lists["antigravity"].choices().collect::<Vec<_>>(), [None, Some("gemini")]);
+    // No configured name: every choice is a model by name, and none follows a default.
+    assert_eq!(lists["antigravity"].choices().collect::<Vec<_>>(), [Some("gemini")]);
     assert_eq!(lists["grok"].label(None), "Auto");
     assert_eq!(ModelList::default().label(None), "Auto");
 }
@@ -6555,7 +6559,9 @@ mod preset_tests {
         let ssh = "git@github.com: Permission denied (publickey).\nfatal: Could not read from remote repository.\n\nPlease make sure you have the correct access rights\nand the repository exists.\n";
         assert_eq!(super::git_failure(ssh), "git@github.com: Permission denied (publickey).");
         let dirty = "error: cannot pull with rebase: You have unstaged changes.\nerror: Please commit or stash them.\n";
-        assert_eq!(super::git_failure(dirty), "cannot pull with rebase: You have unstaged changes.");
+        assert_eq!(super::git_failure(dirty), "you have uncommitted changes. Commit or discard them first");
+        let diverged = "hint: Diverging branches can't be fast-forwarded.\nfatal: Not possible to fast-forward, aborting.\n";
+        assert_eq!(super::git_failure(diverged), "your branch and the remote both have new commits. Use Update from the remote");
         // A reason git does not mark is its last line that is not a fetch's progress or advice.
         let unmarked = "From https://github.com/acme/infra\n * branch main -> FETCH_HEAD\nThe remote hung up.\nhint: Try again.\n";
         assert_eq!(super::git_failure(unmarked), "The remote hung up.");

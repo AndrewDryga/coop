@@ -548,7 +548,8 @@ impl Feed {
         if let Some(preview) = &self.slots[i].preview {
             self.jump.set(Some(Jump::File(i)));
             if let Some(h) = preview.hunks.get(n.min(preview.hunks.len().saturating_sub(1))) {
-                row += 1 + h.row;
+                // The line above the hunk's first change, where its buttons stand, stays in view.
+                row += 1 + h.row.saturating_sub(1).max(h.start);
                 offset = -FILE_ROW;
             }
         } else {
@@ -711,15 +712,31 @@ fn line(
     let shift = shell.diff_sideways.shift("checkout", path, rows, 0..rows.len(), n, window);
     let content = review::diff_row(n, rows, marked, false, shell.wrap_diff, None, Some(line), Some(shift));
     // The hunk's header rows were taken out of the rows, which selection and comments count by;
-    // the header is drawn above the hunk's first row instead. Its Stage, Discard and arrows sit on
-    // the header's right, where they cover no code.
-    let content = match preview.hunks.iter().position(|h| h.start == n) {
+    // the header is drawn above the hunk's first row instead.
+    let header = preview.hunks.iter().position(|h| h.start == n);
+    // The hunk's Stage, Discard and arrows stand at the right of the line just above its first
+    // changed line, or in its header when it begins with a change.
+    let changed = |row: &crate::model::DiffRow| matches!(row.kind, crate::model::RowKind::Add | crate::model::RowKind::Del);
+    let above = |k: usize| {
+        let start = preview.hunks[k].start;
+        let change = rows[start..].iter().position(changed).map(|at| start + at)?;
+        (change > start).then(|| change - 1)
+    };
+    let owner = preview.hunks.partition_point(|h| h.start <= n).checked_sub(1);
+    let tools_of = |k: usize, shell: &Shell, cx: &mut Context<Shell>| {
+        let staged = preview.line_state(preview.hunks[k].row, r.checked.get(&i)).1;
+        selection::hunk(shell, i, preview, k, staged, cx).map(|tools| crate::controls::probe(div().flex_none(), || format!("checkout hunk {i}:{k}")).child(tools))
+    };
+    let content = match owner.filter(|k| above(*k) == Some(n)) {
+        Some(k) => div().w_full().relative().child(content).children(tools_of(k, shell, cx).map(|t| t.absolute().right_0().bottom_0())).into_any_element(),
+        None => content,
+    };
+    let content = match header {
         Some(k) => {
             let h = &preview.hunks[k];
-            let staged = preview.line_state(h.row, r.checked.get(&i)).1;
-            let tools = selection::hunk(shell, i, preview, k, staged, cx);
+            let tools = if above(k).is_none() { tools_of(k, shell, cx) } else { None };
             let header = review::hunk_row(review::row_frame(("checkout-hunk", n), shell.wrap_diff), &h.range, shell.wrap_diff)
-                .children(tools.map(|tools| crate::controls::probe(div().ml_auto().flex_none(), || format!("checkout hunk {i}:{k}")).child(tools)));
+                .children(tools.map(|t| t.ml_auto()));
             div().w_full().flex().flex_col().child(header).child(content).into_any_element()
         }
         None => content,
