@@ -3,7 +3,7 @@ name: trusted-git-view
 description: host git runs under a coop-owned GIT_DIR view with an allowlisted config, so a repository's filter/textconv/merge drivers never execute on the host; what the view carries, what must run on the real git dir, and the recovery consequences
 subsystem: forkspace
 sources: [gui/src/git.rs, gui/src/git/pull_request/publish.rs, gui/src/git/pull_request/sync.rs, internal/forkctl/desktop.go, gui/src/git/pull_request/evidence.rs, internal/forkspace/gitcommand.go, internal/forkspace/gitindex.go, internal/cli/init_commit.go, internal/forkspace/gitview_redirect_test.go, internal/forkspace/gitcommand_source_test.go, internal/forkspace/gitcommand_alias_test.go, tools/releasenotes/main.go, internal/forkctl/landed_cleanup_test.go, internal/sessionsvc/tracked_snapshot.go, internal/sessionsvc/storage.go, internal/forkspace/gitview.go, internal/forkspace/gitview_sweep.go, internal/box/authority_mounts.go, internal/cli/tempreap.go, internal/forkspace/gitview_config.go, internal/forkspace/gitfsck.go, internal/forkspace/git.go, internal/cli/util.go, internal/forkctl/git.go, internal/forkctl/merge.go, internal/forkctl/worktree_clean.go, internal/forkctl/rm.go, internal/cli/fork_cmd.go, internal/forkctl/land.go, internal/cli/sign.go, internal/sessionsvc/workspace.go, internal/sessionsvc/companion.go, internal/tasks/git.go, internal/tasks/audit.go, internal/tasks/pending_review_test.go, internal/loop/changes.go, internal/loop/review_packet.go, internal/loop/git_test.go, internal/loop/changes_submodule_test.go, internal/box/repo.go, internal/cli/net_cmd.go, internal/forkspace/exclude_unix.go, internal/forkspace/gitobserve.go, internal/forkspace/gitview_metadata_test.go, internal/shadowpath/shadowpath.go, internal/testutil/teststate/teststate.go, internal/forkspace/independent_tree.go, internal/forkspace/gitview_headwrite_test.go, internal/forkctl/candidate_drift.go, internal/forkctl/land_check.go, internal/loop/headcause.go]
-updated: 2026-12-18
+updated: 2026-12-19
 ---
 
 Every repository coop touches on the host is agent-writable (the box binds `.git` read-write), and
@@ -443,7 +443,23 @@ the fork's object store. Only the checked fast-forward runs in the fork's
 write view. Pull and checkout edits keep the companion CLI's stdin open
 to hold the fork lifecycle lock for the duration of the write.
 
+**The desktop app's view hides the state git's own refusals read.** A command under
+`gui/src/git.rs`'s `OpView` sees a git dir with no `worktrees/`, no `MERGE_HEAD`, `rebase-merge`,
+`rebase-apply`, `CHERRY_PICK_HEAD`, `sequencer` or `BISECT_LOG`, and with the repository's config
+filtered. So git under the view does not refuse what plain git refuses: a switch during an
+unfinished merge or rebase, a switch to or delete of a branch another worktree has checked out
+or is rebasing. A new command that moves HEAD or refs must make those refusals itself from the
+real files, as `branch_op` does (`checkout::ensure_no_operation`, `checked_out_elsewhere`). Two
+more consequences seen with `git switch` and `git branch -d`: what git writes to the view's own
+files is lost (the `branch.<name>.*` config removal, the reflog removal, the "moving from" line
+of `logs/HEAD`), and on macOS a ref in `packed-refs` whose name differs from a loose ref only in
+case names the same file, so a delete of `Main` removes `main` (`same_file_name` refuses such a
+pair). `finish` carries HEAD back only when the real HEAD did not move, so a caller that needs
+the switch to have happened reads HEAD afterwards.
+
 ## Changelog
+- 2026-12-19 — the desktop branch menu (`branch_op`): what the view hides from git's own
+  refusals, found by its security review and covered in `gui/src/git/tests.rs`.
 - 2026-12-17 — Checked setup and Review commit creation, host signing settings, failure handling and retry commands.
 - 2026-12-16 — Traced PR tracking, isolated fetch and the host lock shared
   by Pull and fork checkout edits.
