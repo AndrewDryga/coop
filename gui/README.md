@@ -1009,6 +1009,9 @@ A `gate:` that names its checks (`lint: make lint`) gets one line per name. A on
 gets one line, "Project checks". A project with no `gate:` shows that line as a caution with
 **Ask for checks**, which adds a self-contained task to the project's queue once.
 
+When the fork's commits conflict with the branch, the first step's output lists the files they
+conflict in, from `checks.conflict_files` of the review or of the fork's last check run.
+
 Click **Fits on the latest <branch>** or a check to read that step's output. **Run checks** runs
 `coop fork review <name> --stat --gate --json`: each check's result and time come from its
 `checks.list`, and its output from what coop prints on stderr as it runs. A merge has no JSON

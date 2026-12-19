@@ -157,10 +157,12 @@ type reviewJSONFinding struct {
 // not given), not_configured, passed, failed, changed_files (they passed and changed files they
 // should only read) or conflict (the fork does not rebase onto the branch, so they did not run; an
 // isolated fork's review rebases a private copy even without --gate, so it can say so then too).
+// ConflictFiles is the paths that rebase stopped on.
 type reviewJSONChecks struct {
-	Configured   bool     `json:"configured"`
-	State        string   `json:"state"`
-	ChangedFiles []string `json:"changed_files,omitempty"`
+	Configured    bool     `json:"configured"`
+	State         string   `json:"state"`
+	ChangedFiles  []string `json:"changed_files,omitempty"`
+	ConflictFiles []string `json:"conflict_files,omitempty"`
 	// List is each check as coop resolves them (COOP_GATE, else gate: in project.yaml), in run
 	// order, with how it ended and what it printed when it ran. A long output keeps its end.
 	List []checkJSON `json:"list"`
@@ -245,7 +247,8 @@ func printReviewJSON(b forkBrief, out reviewJSONOut) error {
 		Commits: []reviewJSONCommit{}, Insertions: b.ins, Deletions: b.del, Files: []reviewJSONFile{},
 		Uncommitted: out.uncommitted != "", Cost: out.cost,
 		Checks: reviewJSONChecks{Configured: b.gate.configured, State: b.gate.outcome.jsonState(), ChangedFiles: b.gate.changed,
-			List: checksJSON(b.gate.checks, b.gate.results)},
+			ConflictFiles: b.gate.conflictFiles,
+			List:          checksJSON(b.gate.checks, b.gate.results)},
 	}
 	doc.UncommittedFiles, doc.UncommittedTruncated = uncommittedFiles(out.uncommitted)
 	for _, commit := range b.commits {

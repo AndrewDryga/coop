@@ -263,7 +263,8 @@ your repo's Git refs stay unchanged, so you can review while your checkout has u
 The summary lists the fork's own commits, not the rebased copies. When that rebase conflicts, the
 review still prints the summary, exits 1 and names the two options in
 [When an isolated fork conflicts](#when-an-isolated-fork-conflicts). `--json` prints it with
-`checks.state` set to `conflict`, with or without `--gate`. With `--open` the review prints only
+`checks.state` set to `conflict` and the conflicting paths in `checks.conflict_files`, with or
+without `--gate`. With `--open` the review prints only
 the two options. If the conflict is of the fork's reviewed commits, `coop fork ls` then shows the
 fork as `conflicts with your branch`, as after a refused merge. When the rebase has no conflict, the
 review closes a conflict that an earlier merge or review recorded for those commits, and

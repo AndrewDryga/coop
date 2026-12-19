@@ -4356,7 +4356,14 @@ pub struct LastChecks {
     pub passed: bool,
     /// The fork's commits did not rebase onto the branch, so no check ran.
     pub conflict: bool,
+    /// The paths that rebase stopped on, as coop lists them.
+    pub conflict_files: Vec<String>,
     pub list: Vec<Check>,
+}
+
+/// The paths a rebase stopped on, from `conflict_files` of coop's checks JSON.
+fn conflict_files(v: &serde_json::Value) -> Vec<String> {
+    v.get("conflict_files").and_then(serde_json::Value::as_array).map(|l| l.iter().filter_map(|p| p.as_str().map(str::to_string)).collect()).unwrap_or_default()
 }
 
 impl LastChecks {
@@ -4367,7 +4374,7 @@ impl LastChecks {
         let s = |k: &str| v.get(k).and_then(serde_json::Value::as_str).unwrap_or("").to_string();
         let at = v.get("at").and_then(serde_json::Value::as_str).and_then(parse_time);
         let state = s("state");
-        Some(LastChecks { at, kind: s("kind"), commit: s("commit"), passed: state == "passed", conflict: state == "conflict", list: Check::list(v) })
+        Some(LastChecks { at, kind: s("kind"), commit: s("commit"), passed: state == "passed", conflict: state == "conflict", conflict_files: conflict_files(v), list: Check::list(v) })
     }
 }
 
@@ -4383,12 +4390,14 @@ pub struct CheckRead {
     pub gate_lines: std::ops::Range<usize>,
     /// coop said the fork conflicts with the branch.
     pub conflict: bool,
+    /// The paths the rebase stopped on, when coop's JSON lists them.
+    pub conflict_files: Vec<String>,
 }
 
 impl CheckRead {
     /// Nothing has run.
     pub fn not_run() -> CheckRead {
-        CheckRead { rebase: StepState::NotRun, gate: StepState::NotRun, checks: Vec::new(), gate_lines: 0..0, conflict: false }
+        CheckRead { rebase: StepState::NotRun, gate: StepState::NotRun, checks: Vec::new(), gate_lines: 0..0, conflict: false, conflict_files: Vec::new() }
     }
 }
 
@@ -4495,7 +4504,7 @@ pub fn read_checks(lines: &[String], exit: Option<i32>) -> CheckRead {
             check.state = if k + 1 == count { gate } else { StepState::Passed };
         }
     }
-    CheckRead { rebase, gate, checks, gate_lines: first.min(end)..end, conflict: conflict.is_some() }
+    CheckRead { rebase, gate, checks, gate_lines: first.min(end)..end, conflict: conflict.is_some(), conflict_files: Vec::new() }
 }
 
 /// The arguments that open a file at a line in an editor, and whether the
@@ -4537,6 +4546,8 @@ pub struct ReviewChecks {
     pub list: Vec<Check>,
     /// not_run, not_configured, passed, failed, changed_files or conflict.
     pub state: String,
+    /// The paths the fork's commits conflict in, for a conflict.
+    pub conflict_files: Vec<String>,
 }
 
 impl ReviewChecks {
@@ -4546,6 +4557,7 @@ impl ReviewChecks {
             configured: v.get("configured").and_then(serde_json::Value::as_bool).unwrap_or(false),
             list: Check::list(v),
             state: s("state"),
+            conflict_files: conflict_files(v),
         }
     }
 }
@@ -4880,6 +4892,7 @@ pub fn read_check_run(lines: &[String], exit: Option<i32>, json: Option<&str>) -
         })
         .collect();
     read.conflict = checks.state == "conflict";
+    read.conflict_files = checks.conflict_files;
     read.rebase = if read.conflict { StepState::Failed } else { StepState::Passed };
     read.gate = match checks.state.as_str() {
         "passed" => StepState::Passed,
@@ -6434,10 +6447,14 @@ mod preset_tests {
                 "commits":[{"id":"c2b21a59d6a46a18a7b3b20c23641c31bdf28467","subject":"implement canonical task"}],
                 "insertions":1,"deletions":0,"files":[{"status":"A","path":"feature.txt","group":"code","insertions":1,"deletions":0}],
                 "reviewed":{"round":1,"commit":"c2b21a59d6a46a18a7b3b20c23641c31bdf28467"},
-                "checks":{"configured":false,"state":"conflict","list":[]}}"#,
+                "checks":{"configured":false,"state":"conflict","conflict_files":["a.txt","docs/b.md"],"list":[]}}"#,
         )
         .expect("a conflict's review");
         assert_eq!((conflict.commits.len(), conflict.reviewed[0].as_str()), (1, "c2b21a5 passed review round 1"));
+        assert_eq!(conflict.checks.as_ref().map(|c| c.conflict_files.join(" ")), Some("a.txt docs/b.md".to_string()));
+        // A regular fork's run says the same in the JSON kept beside its output.
+        let run = super::read_check_run(&[], Some(1), Some(r#"{"checks":{"configured":true,"state":"conflict","conflict_files":["a.txt"],"list":[]}}"#));
+        assert_eq!((run.conflict, run.conflict_files), (true, vec!["a.txt".to_string()]));
         assert!(super::conflict_review_json(r#"{"checks":{"state":"failed"}}"#).is_none());
         assert!(super::conflict_review_json("✗ not a review").is_none());
         let none = super::parse_review_json(

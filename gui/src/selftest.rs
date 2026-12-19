@@ -3052,7 +3052,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         .update(cx, |s, _, cx| {
             let shared = s.shared().clone();
             let last = serde_json::json!({"at": "2026-12-18T20:00:00Z", "kind": "review", "commit": "9ca2da24fd8a", "base": "4f1c2a",
-                "state": "conflict", "list": [{"command": "./check", "state": "not_run"}]});
+                "state": "conflict", "conflict_files": ["src/calendar.rs", "README.md"], "list": [{"command": "./check", "state": "not_run"}]});
             let f = model::Fork { name: "conflict-run".into(), state: "idle".into(), last_checks: model::LastChecks::from_json(&last), ..Default::default() };
             shared.world.lock().unwrap_or_else(|e| e.into_inner()).projects.iter_mut().find(|p| p.name == "ledger")?.forks.push(f.clone());
             s.open_fork("ledger", "conflict-run", cx);
@@ -3062,6 +3062,8 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         .ok()
         .flatten();
     send(cx, vec![]);
+    let files_listed = drawn_at(any, cx, "conflict files").await.is_some();
+    check("a recorded conflict lists the files coop says conflict", files_listed);
     snap(cx, "fork-checks-recorded-conflict");
     if let Ok(shared) = window.update(cx, |s, _, _| s.shared().clone()) {
         if let Some(p) = shared.world.lock().unwrap_or_else(|e| e.into_inner()).projects.iter_mut().find(|p| p.name == "ledger") {

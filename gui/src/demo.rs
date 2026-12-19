@@ -403,6 +403,7 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
             commit: fork_sha(&f.name, f.done.saturating_sub(1) as usize, false),
             passed: !failed,
             conflict: false,
+            conflict_files: Vec::new(),
             list,
         })
     };

@@ -1033,7 +1033,7 @@ checks on the fork: passed, failed, or not run because the fork&#39;s commits co
 branch. It has <code>at</code> (UTC), <code>kind</code> (<code>review</code> or <code>merge</code>), <code>commit</code>
 (the fork&#39;s commit whose changes were checked, read before the first check; a merge of a fork&#39;s
 ready tasks puts the fork back as it was when a check fails, so its rebased commit may no longer be
-on a branch), <code>base</code> (the commit of your branch they were rebased onto), <code>state</code> (<code>passed</code> when every check passed, <code>conflict</code> when the fork&#39;s commits did not rebase onto <code>base</code> and no check ran, else <code>failed</code>) and <code>list</code>: each check in run
+on a branch), <code>base</code> (the commit of your branch they were rebased onto), <code>state</code> (<code>passed</code> when every check passed, <code>conflict</code> when the fork&#39;s commits did not rebase onto <code>base</code> and no check ran, else <code>failed</code>), <code>conflict_files</code> (for a conflict, the paths the rebase stopped on) and <code>list</code>: each check in run
 order, with <code>name</code> (absent for a one-command <code>gate:</code>), <code>command</code>, <code>state</code> (<code>passed</code>, <code>failed</code> or
 <code>not_run</code>) and, when it ran, <code>exit_code</code> and <code>duration_ms</code>. It holds no output. co:op keeps it in
 its own state folder, outside the fork, and removes it with the fork.</p>
@@ -1092,7 +1092,7 @@ its own state folder, outside the fork, and removes it with the fork.</p>
 </tr>
 <tr>
 <td><code>checks</code></td>
-<td><code>configured</code>; <code>state</code>: <code>not_<wbr/>run</code>, <code>not_<wbr/>configured</code>, <code>passed</code>, <code>failed</code>, <code>changed_<wbr/>files</code> or <code>conflict</code>; <code>changed_<wbr/>files</code> for <code>changed_<wbr/>files</code>; and <code>list</code>, each check as co:op resolves them (<code>COOP_<wbr/>GATE</code>, else <code>gate:</code>) in run order, as in <code>last_<wbr/>checks</code>, with <code>output</code>, what the check printed, when it ran.</td>
+<td><code>configured</code>; <code>state</code>: <code>not_<wbr/>run</code>, <code>not_<wbr/>configured</code>, <code>passed</code>, <code>failed</code>, <code>changed_<wbr/>files</code> or <code>conflict</code>; <code>changed_<wbr/>files</code> for <code>changed_<wbr/>files</code>; <code>conflict_<wbr/>files</code>, the paths the fork&#39;s commits conflict in, for <code>conflict</code>; and <code>list</code>, each check as co:op resolves them (<code>COOP_<wbr/>GATE</code>, else <code>gate:</code>) in run order, as in <code>last_<wbr/>checks</code>, with <code>output</code>, what the check printed, when it ran.</td>
 </tr>
 <tr>
 <td><code>diff</code></td>

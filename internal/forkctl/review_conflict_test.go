@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -81,7 +82,7 @@ func TestGatedReviewConflictStopsTheListingSayingReady(t *testing.T) {
 		t.Fatalf("ForkReview = (%d, %v), want (1, nil)\n%s", code, err, out)
 	}
 	for _, want := range []string{
-		"✗ Fork " + name + " conflicts with main", "Project checks did not run.",
+		"✗ Fork " + name + " conflicts with main", "Its commits conflict in feature.txt. Project checks did not run.",
 		"Rebase and review: coop fork " + name + " --loop", "Then merge it:", "coop fork merge " + name,
 	} {
 		if !strings.Contains(out, want) {
@@ -110,9 +111,15 @@ func TestGatedReviewConflictStopsTheListingSayingReady(t *testing.T) {
 
 	// The same review as JSON says the same, and leaves the request as it is.
 	jsonOut, code, err := reviewCommandOutput(t, c, name, "--gate", "--stat", "--json")
-	var doc struct{ Checks struct{ State string } }
-	if err != nil || code != 1 || json.Unmarshal([]byte(jsonOut), &doc) != nil || doc.Checks.State != "conflict" {
-		t.Fatalf("ForkReview --json = (%d, %v), checks %q\n%s", code, err, doc.Checks.State, jsonOut)
+	var doc struct {
+		Checks struct {
+			State         string
+			ConflictFiles []string `json:"conflict_files"`
+		}
+	}
+	if err != nil || code != 1 || json.Unmarshal([]byte(jsonOut), &doc) != nil || doc.Checks.State != "conflict" ||
+		!slices.Equal(doc.Checks.ConflictFiles, []string{"feature.txt"}) {
+		t.Fatalf("ForkReview --json = (%d, %v), checks %+v\n%s", code, err, doc.Checks, jsonOut)
 	}
 	if again, ok, err := tasks.ReadForkCandidateRebase(repo, identity); err != nil || !ok || again != request {
 		t.Fatalf("rebase request after a second review = %+v, %v, %v; want %+v", again, ok, err, request)
@@ -323,7 +330,7 @@ func TestGatedReviewConflictIsTheLastCheckRun(t *testing.T) {
 	}
 	record := last()
 	tip := forkspace.GitOut(ws, "rev-parse", "HEAD")
-	if record.State != "conflict" || record.Kind != "review" || record.Commit != tip || record.Base != parent ||
+	if record.State != "conflict" || record.Kind != "review" || record.Commit != tip || record.Base != parent || !slices.Equal(record.ConflictFiles, []string{"feature.txt"}) ||
 		len(record.List) != 1 || record.List[0].Command != "make check" || record.List[0].State != "not_run" || record.List[0].ExitCode != nil {
 		t.Fatalf("last check run after a conflict = %+v, want conflict of %s on %s with make check not run", record, tip, parent)
 	}

@@ -2427,6 +2427,22 @@ fn recorded_conflict(f: &Fork, head: &str) -> bool {
 /// Whether the Checks tab says the last recorded run's output was not kept: no run of this window
 /// to show, and a recorded run whose checks ran. A run that stopped at a conflict ran no check, so
 /// it has no output to name.
+/// The files a fork's commits conflict in, in the output box of the conflict step: coop's paths as
+/// plain text, one a line.
+fn conflict_files_list(into: &str, files: &[String]) -> gpui::Stateful<Div> {
+    let title = if files.len() == 1 { format!("1 file conflicts with {into}") } else { format!("{} files conflict with {into}", files.len()) };
+    crate::controls::probe(div().id("conflict-files"), || "conflict files")
+        .flex_1()
+        .min_h_0()
+        .overflow_y_scroll()
+        .p(px(theme::SPACE_12))
+        .flex()
+        .flex_col()
+        .gap(px(theme::SPACE_4))
+        .child(div().text_size(px(theme::TEXT_SM)).text_color(theme::muted()).child(title))
+        .children(files.iter().map(|path| div().font_family(MONO).text_size(px(theme::TEXT_SM)).text_color(theme::text()).clipped(path.clone())))
+}
+
 fn output_not_kept(ran: bool, last: Option<&LastChecks>) -> bool {
     !ran && last.is_some_and(|l| !l.conflict)
 }
@@ -2661,6 +2677,12 @@ fn checks_tab(
         }) || read.gate == StepState::Attention);
     // coop recorded the fork's last run as a conflict, and the fork is still what it ran on.
     let conflicted = read.conflict || (last.is_some() && recorded_conflict(f, head));
+    // Where they conflict: this window's run says, else the recorded run it still stands for.
+    let conflict_files: Vec<String> = if read.conflict {
+        read.conflict_files.clone()
+    } else {
+        last.filter(|l| l.conflict && conflicted).map(|l| l.conflict_files.clone()).unwrap_or_default()
+    };
     // How long a check took: coop's own figure, else the time between the lines around it.
     let took = |c: &Check| check_took(c, at, ended);
     let check_says = |c: &Check| match c.state {
@@ -2880,6 +2902,9 @@ fn checks_tab(
     let output = if output_not_kept(ran, last) {
         // coop kept no output of that run: one line, not an empty frame.
         div().mx(px(theme::SPACE_20)).mt(px(theme::SPACE_12)).text_size(px(theme::TEXT_BASE)).text_color(theme::muted()).child("This run's output was not kept. Run checks to see it again.")
+    } else if !ran && !conflict_files.is_empty() {
+        // The recorded run stopped at a conflict: its files are what there is to show.
+        well().mt(px(theme::SPACE_12)).child(conflict_files_list(into, &conflict_files))
     } else if !ran {
         div()
     } else {
@@ -2927,8 +2952,10 @@ fn checks_tab(
                         d.child(num(format!("exit {code}")).text_size(px(theme::TEXT_SM)).text_color(theme::muted()))
                     }),
             )
-            .child(if shown.is_empty() && check.is_none() && conflicted {
-                // coop reports the conflict and not its files.
+            .child(if shown.is_empty() && check.is_none() && conflicted && !conflict_files.is_empty() {
+                conflict_files_list(into, &conflict_files).into_any_element()
+            } else if shown.is_empty() && check.is_none() && conflicted {
+                // A coop from before it listed the files.
                 blank(&format!("The fork's commits do not apply on {into}"), "co:op does not report which files conflict.").into_any_element()
             } else if shown.is_empty() {
                 blank(if ran && exit.is_none() { "No output yet" } else { "This step printed nothing" }, "").into_any_element()

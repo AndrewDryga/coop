@@ -59,6 +59,17 @@ type forkReviewCandidate struct {
 	name     string
 	tip      string // the fork's own tip, before the rebase gave its commits ids that exist only here
 	conflict bool
+	// conflictFiles is the paths the rebase stopped on, read before it was aborted.
+	conflictFiles []string
+}
+
+// conflictCause says where the fork's commits conflict, when the rebase named files, and that no
+// check ran.
+func (g forkReviewGate) conflictCause() string {
+	if len(g.conflictFiles) == 0 {
+		return "Project checks did not run."
+	}
+	return "Its commits conflict in " + conflictFilesWords(g.conflictFiles) + ". Project checks did not run."
 }
 
 type forkReviewGateOutcome uint8
@@ -92,7 +103,7 @@ type forkReviewGate struct {
 	// reviews the result (recordReviewConflict).
 	rebase bool
 	// isolated says the fork is an isolated one, whose conflict no loop rebases; conflictFiles is the
-	// files its private rebase stopped on.
+	// files the rebase in the review's copy stopped on, for any fork.
 	isolated      bool
 	conflictFiles []string
 }
@@ -165,6 +176,8 @@ func prepareForkReviewCandidate(repo, ws, name string) (c forkReviewCandidate, e
 		return c, errors.New("review scratch has no fork tip")
 	}
 	if err = forkspace.GitRun(c.dir, "rebase", c.base, name); err != nil {
+		// The abort forgets which paths did not merge, so they are read first.
+		c.conflictFiles = isolatedConflictFiles(context.Background(), c.dir)
 		if abortErr := forkspace.GitRun(c.dir, "rebase", "--abort"); abortErr != nil {
 			return c, fmt.Errorf("rebase review scratch failed and abort failed: %v; %w", err, abortErr)
 		}
@@ -278,7 +291,7 @@ func (c *Control) ForkReview(args []string) (int, error) {
 	reviewRepo, ref := repo, "review/"+name
 	commits := "HEAD.." + ref // the fork's own commits, which a person can look up afterwards
 	outcome := forkReviewGateUnchecked
-	var changed []string
+	var changed, conflictFiles []string
 	var results []checkResult
 	loopRebases := false
 	if gate {
@@ -294,8 +307,9 @@ func (c *Control) ForkReview(args []string) (int, error) {
 		pinnedCandidateHead := ""
 		if candidate.conflict {
 			outcome = forkReviewGateConflict
+			conflictFiles = candidate.conflictFiles
 			loopRebases = recordReviewConflict(repo, ws, name, candidate)
-			recordConflictRun(repo, candidate.base, checkSubject{fork: name, commit: candidate.tip}, checks)
+			recordConflictRun(repo, candidate.base, checkSubject{fork: name, commit: candidate.tip}, checks, conflictFiles)
 		} else {
 			closeReviewedConflict(repo, name, candidate)
 			candidateHead, candidateTree, identityErr := sessionsvc.ReviewGitIdentity(candidate.dir, candidate.name)
@@ -357,7 +371,7 @@ func (c *Control) ForkReview(args []string) (int, error) {
 	if err != nil {
 		return -1, fmt.Errorf("inspect fork worktree: %w", err)
 	}
-	gateState := forkReviewGate{outcome: outcome, configured: len(checks) > 0, checks: checks, results: results, changed: changed, rebase: loopRebases}
+	gateState := forkReviewGate{outcome: outcome, configured: len(checks) > 0, checks: checks, results: results, changed: changed, rebase: loopRebases, conflictFiles: conflictFiles}
 	if asJSON {
 		brief, err := readForkBrief(reviewRepo, repo, gitBranch(repo), commits, name, ref, gateState)
 		if err != nil {
@@ -754,17 +768,17 @@ func (b forkBrief) print() {
 	case gate.outcome == forkReviewGateConflict && gate.isolated:
 		// No agent may rebase an isolated fork, so the ways on are the two its refused merge names.
 		say("%s", ui.FailureBlock(p, "Fork "+name+" conflicts with "+into,
-			"Its commits conflict in "+conflictFilesWords(gate.conflictFiles)+". Project checks did not run.",
+			gate.conflictCause(),
 			[2]string{"Change " + into + " until the fork's commits apply, then merge:", "coop fork merge " + name},
 			[2]string{"Or discard its work and start a new isolated fork from " + into + ":", "coop fork rm " + name + " --force"}))
 	case gate.outcome == forkReviewGateConflict && gate.rebase:
 		say("%s", ui.FailureBlock(p, "Fork "+name+" conflicts with "+into,
-			"Project checks did not run.",
+			gate.conflictCause(),
 			[2]string{"Rebase and review:", "coop fork " + name + " --loop"},
 			[2]string{"Then merge it:", "coop fork merge " + name}))
 	case gate.outcome == forkReviewGateConflict:
 		say("%s", ui.FailureBlock(p, "Fork "+name+" conflicts with "+into,
-			"Project checks did not run.",
+			gate.conflictCause(),
 			[2]string{"Open the fork:", "coop fork open " + name}))
 	}
 }

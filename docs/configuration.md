@@ -467,7 +467,7 @@ checks on the fork: passed, failed, or not run because the fork's commits confli
 branch. It has `at` (UTC), `kind` (`review` or `merge`), `commit`
 (the fork's commit whose changes were checked, read before the first check; a merge of a fork's
 ready tasks puts the fork back as it was when a check fails, so its rebased commit may no longer be
-on a branch), `base` (the commit of your branch they were rebased onto), `state` (`passed` when every check passed, `conflict` when the fork's commits did not rebase onto `base` and no check ran, else `failed`) and `list`: each check in run
+on a branch), `base` (the commit of your branch they were rebased onto), `state` (`passed` when every check passed, `conflict` when the fork's commits did not rebase onto `base` and no check ran, else `failed`), `conflict_files` (for a conflict, the paths the rebase stopped on) and `list`: each check in run
 order, with `name` (absent for a one-command `gate:`), `command`, `state` (`passed`, `failed` or
 `not_run`) and, when it ran, `exit_code` and `duration_ms`. It holds no output. co:op keeps it in
 its own state folder, outside the fork, and removes it with the fork.
@@ -487,7 +487,7 @@ its own state folder, outside the fork, and removes it with the fork.
 | `uncommitted` | The fork has work its commits leave out. |
 | `uncommitted_files` | That work as `git status` lists it, each with `status` (`M`, `A`, `D`, `??` for a new file…) and `path`. At most 200; `uncommitted_truncated` is true when there are more. |
 | `reported_cost_usd` | What its loops reported spending, when they reported it. |
-| `checks` | `configured`; `state`: `not_run`, `not_configured`, `passed`, `failed`, `changed_files` or `conflict`; `changed_files` for `changed_files`; and `list`, each check as co:op resolves them (`COOP_GATE`, else `gate:`) in run order, as in `last_checks`, with `output`, what the check printed, when it ran. |
+| `checks` | `configured`; `state`: `not_run`, `not_configured`, `passed`, `failed`, `changed_files` or `conflict`; `changed_files` for `changed_files`; `conflict_files`, the paths the fork's commits conflict in, for `conflict`; and `list`, each check as co:op resolves them (`COOP_GATE`, else `gate:`) in run order, as in `last_checks`, with `output`, what the check printed, when it ran. |
 | `diff` | The unified diff. `--stat` leaves it out. |
 
 With `--gate`, the checks' output also goes to stderr as it is printed. Only the last 256 KiB of
