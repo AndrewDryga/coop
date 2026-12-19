@@ -1112,7 +1112,13 @@ keeps the newest 1 MB, so after a restart an older step shows its title alone.
   (see below). A transfer that stalls gives up, and any run is stopped after five
   minutes. A failure reads as one line with Git's reason, and the toast's copy button adds the
   last 64 KB that Git printed. An **Update from the remote** that stops on a conflict is undone, so the
-  checkout is left as it was; rebase in a terminal to resolve it.
+  checkout is left as it was. The branch's row on Review then lists the files Git said conflict,
+  and **Ask the agent to resolve** opens the project's Super Agent conversation with a fixed
+  request: rebase the branch onto its remote, resolve the conflicts, run the checks, report each
+  file, and push nothing. The request holds the two branch names and no file name. While the agent
+  works the row reads "Update waits on the agent". Its commits show on the branch for your review,
+  co:op signs them after the run as after any other, and the next update that works removes the
+  note.
 - **Reopen**, offered by a project's agent, runs `coop tasks reopen` with your feedback. When more
   than one commit carries the task's `Coop-Task` trailer, coop refuses with exit code 3, and the
   offer shows why with **Create follow-up task** and **Cancel**. Create runs `coop tasks add` in the

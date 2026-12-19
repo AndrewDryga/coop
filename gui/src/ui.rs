@@ -278,6 +278,16 @@ pub enum ServiceAction {
 }
 
 pub mod blocked;
+
+/// An update from the remote that stopped on a conflict and was undone.
+pub struct BranchConflict {
+    pub branch: String,
+    pub upstream: String,
+    /// The files git named, for display only.
+    pub files: Vec<String>,
+    /// The agent was asked to rebase and resolve.
+    pub asked: bool,
+}
 mod settings;
 mod shortcuts;
 pub use settings::{Preferences, Sheet, runtime_notice};
@@ -1315,6 +1325,8 @@ pub struct Shell {
     pub just_merged: Option<(String, String)>,
     /// The projects Update from the remote is pulling now. Its button says so until their pulls end.
     pub pulling: Vec<String>,
+    /// The project branches whose last update from the remote stopped on a conflict.
+    pub branch_conflicts: HashMap<String, BranchConflict>,
     /// The last check or merge run on each fork, by (simulated, project, fork).
     pub check_runs: HashMap<(bool, String, String), Arc<Op>>,
     /// The newest Fetch the full history from setup, running or ended.
@@ -2025,6 +2037,7 @@ impl Shell {
             confirm_delete: Vec::new(),
             just_merged: None,
             pulling: Vec::new(),
+            branch_conflicts: HashMap::new(),
             check_runs: HashMap::new(),
             history_fetch: None,
             step: None,
@@ -2841,7 +2854,7 @@ impl Shell {
         }
     }
 
-    fn switch_agent(&mut self, project: Option<String>, cx: &mut Context<Self>) {
+    pub(crate) fn switch_agent(&mut self, project: Option<String>, cx: &mut Context<Self>) {
         if self.agent_open == project {
             return;
         }
@@ -8283,7 +8296,30 @@ impl Shell {
 
     /// A project's branch was updated from the remote, so a push the remote refused for its new
     /// commits no longer stands, and Push is its main button again.
+    /// Asks the project's agent to rebase the branch and resolve the conflict its update stopped
+    /// on, in the project's conversation, which opens.
+    pub fn ask_agent_to_rebase(&mut self, project: &str, cx: &mut Context<Self>) {
+        let Some(conflict) = self.branch_conflicts.get(project).filter(|c| !c.asked) else { return };
+        let text = crate::model::rebase_ask(&conflict.branch, &conflict.upstream);
+        let dir = match self.project_path(project) {
+            Some(dir) => dir,
+            None if self.mode == Mode::Demo => String::new(),
+            None => return self.warn("That project's folder is not here any more.", cx),
+        };
+        if self.send_review_message(project, &dir, text, cx)
+            && let Some(conflict) = self.branch_conflicts.get_mut(project)
+        {
+            conflict.asked = true;
+        }
+    }
+
+    /// Whether the project's agent is at work or has a message waiting.
+    pub fn agent_at_work(&self, project: &str) -> bool {
+        self.project_threads.get(project).is_some_and(|t| t.busy()) || self.queues.waits(&crate::queue::To::Agent(project.to_string()))
+    }
+
     pub(crate) fn updated(&mut self, project: &str) {
+        self.branch_conflicts.remove(project);
         if let Some(op) = self.op.as_ref().filter(|op| op.kind == OpKind::Push) {
             op.state.lock().unwrap_or_else(|e| e.into_inner()).updated(project);
         }

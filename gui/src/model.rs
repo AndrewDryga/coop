@@ -4720,6 +4720,37 @@ pub fn push_reason(lines: &[String]) -> &'static str {
 
 /// git's reason from a failed command, in one line. A pull prints its fetch first, a line per
 /// branch that moved, so the reason is the line git marks, not the first one.
+/// The paths a rebase said it could not merge, from git's CONFLICT lines, each once and in git's
+/// order. They are read for display only.
+pub fn conflict_paths(output: &str) -> Vec<String> {
+    let mut paths: Vec<String> = Vec::new();
+    for line in output.lines() {
+        let Some(rest) = line.strip_prefix("CONFLICT (").and_then(|l| l.split_once("): ")).map(|(_, rest)| rest) else { continue };
+        let path = match rest.strip_prefix("Merge conflict in ") {
+            Some(path) => path,
+            None => match rest.split_once(" deleted in ") {
+                Some((path, _)) => path,
+                None => continue,
+            },
+        };
+        if !path.is_empty() && !paths.iter().any(|p| p == path) {
+            paths.push(path.to_string());
+        }
+    }
+    paths
+}
+
+/// What the app asks a project's agent after an update from the remote stopped on a conflict:
+/// fixed words and the two branch names. The agent finds the conflicting files itself.
+pub fn rebase_ask(branch: &str, upstream: &str) -> String {
+    format!(
+        "Updating the branch {branch} from {upstream} stopped on a conflict, and the update was undone. \
+         Rebase {branch} onto {upstream} in this checkout and resolve the conflicts so that the work of both sides is kept. \
+         Then run the project's checks and tell me, file by file, how you resolved each conflict. \
+         Do not push: I review the result first."
+    )
+}
+
 pub fn git_failure(output: &str) -> String {
     // The branch a pull follows was deleted on the remote: git says so over two lines.
     if output.contains("but no such ref was fetched") {
@@ -6563,6 +6594,17 @@ mod preset_tests {
         // As git 2.x prints it, on a worktree whose branch GitHub deleted after its pull request merged.
         let gone = "From https://github.com/acme/infra\n + 66f01697...49fbb6c6 cd/web-dev -> origin/cd/web-dev  (forced update)\n   c6c1cb3d..0d2b5201  feat/x -> origin/feat/x\nYour configuration specifies to merge with the ref 'refs/heads/deploy/va1-0.13.7-c'\nfrom the remote, but no such ref was fetched.\n";
         assert_eq!(super::git_failure(gone), "the remote no longer has deploy/va1-0.13.7-c");
+        assert_eq!(
+            super::conflict_paths(
+                "Auto-merging a.txt\nCONFLICT (content): Merge conflict in a.txt\nCONFLICT (add/add): Merge conflict in docs/b c.md\n\
+                 CONFLICT (modify/delete): gone.rs deleted in HEAD and modified in 1a2b3c4 (Change a).  Version 1a2b3c4 of gone.rs left in tree.\n\
+                 CONFLICT (content): Merge conflict in a.txt\nCONFLICT (rename/rename): odd\nerror: could not apply 1a2b3c4... Change a\n"
+            ),
+            vec!["a.txt".to_string(), "docs/b c.md".to_string(), "gone.rs".to_string()]
+        );
+        assert!(super::conflict_paths("error: cannot pull with rebase: You have unstaged changes.").is_empty());
+        let ask = super::rebase_ask("main", "origin/main");
+        assert!(ask.contains("Rebase main onto origin/main") && ask.contains("Do not push"));
         let conflict = "Auto-merging a.txt\nCONFLICT (content): Merge conflict in a.txt\nerror: could not apply 1a2b3c4... Change a\nhint: Resolve all conflicts manually, mark them as resolved with\nhint: \"git add/rm <conflicted_files>\", then run \"git rebase --continue\".\nCould not apply 1a2b3c4... Change a\n";
         assert_eq!(super::git_failure(conflict), "could not apply 1a2b3c4... Change a");
         let offline = "fatal: unable to access 'https://github.com/acme/infra/': Could not resolve host: github.com\n";

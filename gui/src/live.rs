@@ -121,6 +121,9 @@ fn run(program: &Path, args: &[&str], cwd: Option<&str>) -> Option<String> {
     (out.status.success() || usage_error).then(|| output_text(out.stdout))
 }
 
+/// The line added to a pull's output when its rebase stopped and was undone.
+pub const REBASE_UNDONE: &str = "The rebase stopped and was undone";
+
 /// Runs `git pull --rebase` in a checkout.
 pub fn pull_rebase(dir: &str) -> Result<(), (String, String)> {
     remote_git(dir, &["pull", "--rebase"])
@@ -210,9 +213,9 @@ fn remote_git_within(dir: &str, args: &[&str], limit: Duration) -> Result<(), (S
     };
     let mut all = format!("{}\n{}", out.join().unwrap_or_default(), err.join().unwrap_or_default());
     // A rebase that stopped on a conflict is undone when `run` goes, so the checkout is never left
-    // halfway: the person rebases in a terminal to resolve it.
+    // halfway: the branch's row on Review then offers the project's agent to resolve it.
     if run.unfinished() {
-        all.push_str("\nThe rebase stopped and was undone: the checkout is as it was before.\n");
+        all.push_str(&format!("\n{REBASE_UNDONE}: the checkout is as it was before.\n"));
     }
     let why = match status {
         Some(status) if status.success() => return Ok(()),

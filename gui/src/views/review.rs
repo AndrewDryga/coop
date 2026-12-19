@@ -232,7 +232,59 @@ fn standing_status(standing: &'static str, phase: f32) -> Div {
 /// What a branch that waits to be pushed reads, in the list and in its header alike: the push at
 /// work on it or waiting for it, why its last push stopped, the commits to sign, or the commits
 /// to push.
+/// Under a branch's row after its update stopped on a conflict: the files, and the button that
+/// asks the project's agent to rebase and resolve. File names are git's, drawn as plain text.
+fn branch_conflict_note(shell: &Shell, project: &str, c: &crate::ui::BranchConflict, i: usize, cx: &mut Context<Shell>) -> Div {
+    const SHOWN: usize = 5;
+    let working = c.asked && shell.agent_at_work(project);
+    let title = match (c.asked, c.files.len()) {
+        (true, _) if working => format!("The agent is rebasing {} onto {}", c.branch, c.upstream),
+        (true, _) => "The agent answered. Read its answer, then update again.".to_string(),
+        (false, 0) => format!("Update stopped on a conflict with {}", c.upstream),
+        (false, 1) => format!("Update stopped: 1 file conflicts with {}", c.upstream),
+        (false, n) => format!("Update stopped: {n} files conflict with {}", c.upstream),
+    };
+    let name = project.to_string();
+    let button = if c.asked {
+        ButtonSize::SMALL.button(("branch-conflict-open", i), "Open the conversation", false).on_click(cx.listener(move |this, _, _, cx| {
+            cx.stop_propagation();
+            this.show_agent(&name, cx)
+        }))
+    } else {
+        ButtonSize::SMALL
+            .button(("branch-conflict-ask", i), "Ask the agent to resolve", true)
+            .tooltip(tip("Asks this project's agent to rebase the branch onto its remote and resolve the conflicts.\nNothing is pushed."))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.ask_agent_to_rebase(&name, cx)
+            }))
+    };
+    crate::controls::probe(panel(), || format!("branch conflict {project}"))
+        .mx(px(theme::SPACE_12))
+        .mb(px(theme::SPACE_8))
+        .p(px(theme::SPACE_12))
+        .bg(theme::inset())
+        .flex()
+        .flex_col()
+        .gap(px(theme::SPACE_4))
+        .child(div().text_size(px(theme::TEXT_SM)).text_color(theme::warning()).child(title))
+        .children(
+            c.files
+                .iter()
+                .take(SHOWN)
+                .filter(|_| !c.asked)
+                .map(|path| div().font_family(MONO).text_size(px(theme::TEXT_SM)).text_color(theme::muted()).clipped(path.clone())),
+        )
+        .children((!c.asked && c.files.len() > SHOWN).then(|| {
+            div().text_size(px(theme::TEXT_SM)).text_color(theme::muted()).child(format!("and {} more", c.files.len() - SHOWN))
+        }))
+        .child(div().flex().mt(px(theme::SPACE_8)).child(crate::controls::probe(button, || format!("branch conflict button {project}"))))
+}
+
 fn branch_word(shell: &Shell, project: &str, b: &Branch) -> Div {
+    if shell.branch_conflicts.get(project).is_some_and(|c| c.asked) && shell.agent_at_work(project) {
+        return status("Update waits on the agent", theme::warning());
+    }
     if let Some(at) = shell.op.as_ref().filter(|op| shell.running_on(OpKind::Push, project) && op.covers(project)).map(|op| op.push_at()) {
         return match at {
             Some((now, signing)) if now == project => busy_or(if signing { "Signing…" } else { "Pushing…" }, theme::cyan(), true, 0.),
@@ -5973,6 +6025,9 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
                 })
                 .into_any_element(),
         );
+        if let Some(conflict) = shell.branch_conflicts.get(&p.name) {
+            list.push(branch_conflict_note(shell, &p.name, conflict, i, cx).into_any_element());
+        }
         // Under a search, every commit it found and nothing else.
         let listed: Vec<usize> = found.clone().unwrap_or_else(|| (0..rows).collect());
         for n in listed {
@@ -8151,6 +8206,14 @@ impl Shell {
                     let names: Vec<String> = failures.iter().map(|(name, _, _)| name.clone()).collect();
                     said.push(format!("Could not update {}.", crate::setup::list_few(&names)));
                 }
+                // A rebase that stopped on a conflict stays on the branch's row, with a way on.
+                for (name, _, all) in &failures {
+                    if all.contains(live::REBASE_UNDONE) {
+                        this.note_branch_conflict(name, crate::model::conflict_paths(all));
+                    } else {
+                        this.branch_conflicts.remove(name);
+                    }
+                }
                 let failed = pulled.iter().find_map(|((dir, _), r)| r.as_ref().err().map(|(_, all)| (dir.clone(), all.clone())));
                 said.extend(skipped);
                 match failed {
@@ -8163,6 +8226,17 @@ impl Shell {
             });
         })
         .detach();
+    }
+
+    /// Keeps a project branch's conflict with its remote for the branch's row.
+    pub(crate) fn note_branch_conflict(&mut self, project: &str, files: Vec<String>) {
+        let names = {
+            let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+            world.project(project).and_then(|p| p.branch.as_ref()).map(|b| (b.name.clone(), b.upstream.clone()))
+        };
+        if let Some((branch, upstream)) = names {
+            self.branch_conflicts.insert(project.to_string(), crate::ui::BranchConflict { branch, upstream, files, asked: false });
+        }
     }
 
     /// Runs `git push` in a terminal, offered only after a push failed because Git needed a

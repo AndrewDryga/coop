@@ -3079,6 +3079,40 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
                 && failed.is_none()
         }),
     );
+    // A project branch whose update from the remote stopped on a conflict: its row lists the files
+    // and offers the project's agent, whose conversation opens with the app's fixed request.
+    let _ = window.update(cx, |s, _, cx| {
+        s.go(Page::Review, cx);
+        s.note_branch_conflict("atlas-api", vec!["src/quota.rs".into(), "README.md".into()]);
+        cx.notify();
+    });
+    send(cx, vec![]);
+    let noted = drawn_at(any, cx, "branch conflict atlas-api").await.is_some();
+    snap(cx, "branch-conflict");
+    press_drawn(cx, "branch conflict button atlas-api").await;
+    send(cx, vec![]);
+    let asked = window
+        .update(cx, |s, _, _| {
+            let asked = s.branch_conflicts.get("atlas-api").is_some_and(|c| c.asked);
+            let said = s.project_threads.get("atlas-api").is_some_and(|t| {
+                t.items().iter().any(|i| matches!(i, crate::acp::Item::You(text) if text.contains("Rebase main onto origin/main") && !text.contains("quota.rs")))
+            });
+            asked && said && s.agent_open.as_deref() == Some("atlas-api")
+        })
+        .unwrap_or(false);
+    snap(cx, "branch-conflict-asked");
+    let cleared = window
+        .update(cx, |s, _, cx| {
+            s.updated("atlas-api");
+            let cleared = !s.branch_conflicts.contains_key("atlas-api");
+            s.switch_agent(None, cx);
+            cleared
+        })
+        .unwrap_or(false);
+    check(
+        "a branch whose update stopped on a conflict lists the files, asks the project's agent with fixed words, and clears after an update",
+        noted && asked && cleared,
+    );
     // Discard a fork: the first press only asks, the second deletes it.
     let has_fork = |cx: &mut gpui::AsyncApp| {
         window
