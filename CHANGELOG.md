@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- **Decline takes back a rule you just added.** In the desktop app, Decline on the review that a blocked site's Allow opened now removes the rule Allow wrote into `.agent/project.yaml`, so the project no longer waits for approval because of it. The new `coop net settings --json --remove-rule <host> <yaml>` previews that removal and `--apply <digest>` saves it. It removes only a rule with the same destination, protocol and port.
 - **A blocked site's panel is built around the request.** Its title is the destination as an address, such as `tls://example.com:443`, it lists the project's tries of that site with the agent and the time of each, and one line at the foot allows it. A row on Blocked activity opens this panel instead of filtering the list, and Escape closes the panel only. Pages and approval reviews say TLS and TCP instead of "secure web" and "other".
 - **A blocked task's question has its own answer field.** The answer field sits in the question's card, and the message box to the agent stays at the foot of the panel with Actions. The Answer and Ask an agent switch is gone.
 - Review's long lists fold both ways: **Show N more** and **Show N fewer** share one row. The Shipped row reads enough history to list 40 commits and shows the result of the newest shipped commit's GitHub checks. Network settings explain Filtered, Open and Offline on hover.

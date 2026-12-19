@@ -42,7 +42,9 @@ var (
 
 // ProjectNetworkSettings reads the current settings when mode is empty, previews
 // a choice otherwise, and writes only a choice whose preview digest matches.
-func ProjectNetworkSettings(repo string, inherited func() (egress.Mode, error), mode egress.Mode, services bool, digest string, rule *egress.Rule) (NetworkSettings, error) {
+// rule is one rule to add. unrule is one rule to take out again: only entries that
+// say exactly that rule are removed, never a wider rule that also covers it.
+func ProjectNetworkSettings(repo string, inherited func() (egress.Mode, error), mode egress.Mode, services bool, digest string, rule, unrule *egress.Rule) (NetworkSettings, error) {
 	var plan NetworkSettings
 	path, err := filepath.EvalSymlinks(repo)
 	if err != nil {
@@ -121,13 +123,44 @@ func ProjectNetworkSettings(repo string, inherited func() (egress.Mode, error), 
 			}
 		}
 	}
-	if current == mode && on == services && rule == nil {
+	// same reports whether one entry of the file is exactly the rule to take out.
+	var same func(egress.Rule) bool
+	if unrule != nil {
+		if current != egress.Filtered || mode != current || services != on {
+			return plan, ErrRulesNeedFiltered
+		}
+		target, err := egress.NormalizeRules([]egress.Rule{*unrule})
+		if err != nil || len(target) != 1 {
+			return plan, ErrNetworkLayout
+		}
+		same = func(r egress.Rule) bool {
+			one, err := egress.NormalizeRules([]egress.Rule{r})
+			return err == nil && len(one) == 1 && reflect.DeepEqual(one[0], target[0])
+		}
+		var keep []egress.Rule
+		for _, r := range b.EgressRules {
+			if same(r) {
+				plan.Removed = append(plan.Removed, r)
+			} else {
+				keep = append(keep, r)
+			}
+		}
+		if len(plan.Removed) > 0 {
+			b.EgressRules = keep
+			// Rules implicitly select filtered. Removing the last one must never
+			// fall back to a previously saved Open preference.
+			if b.Egress == "" && len(keep) == 0 {
+				b.Egress = string(egress.Filtered)
+			}
+		}
+	}
+	if current == mode && on == services && rule == nil && len(plan.Removed) == 0 {
 		if digest != "" {
 			return plan, ErrSettingsChanged
 		}
 		return plan, nil
 	}
-	if rule == nil {
+	if rule == nil && unrule == nil {
 		if services != network {
 			b.Network = &services
 		}
@@ -141,6 +174,9 @@ func ProjectNetworkSettings(repo string, inherited func() (egress.Mode, error), 
 		}
 		if len(plan.Removed) > 0 {
 			b.EgressRules = keep
+			// A mode or services change keeps only the host rules of a filtered project.
+			filtered := len(keep) > 0
+			same = func(r egress.Rule) bool { return !filtered || r.To.Service != "" }
 		}
 		// Rules implicitly select filtered. Removing the last one must never
 		// fall back to a previously saved Open preference.
@@ -148,7 +184,7 @@ func ProjectNetworkSettings(repo string, inherited func() (egress.Mode, error), 
 			b.Egress = string(mode)
 		}
 	}
-	next, err := editNetworkYAML(before.data, p, len(plan.Removed) > 0, rule)
+	next, err := editNetworkYAML(before.data, p, same, rule)
 	if err != nil {
 		return plan, err
 	}
@@ -201,7 +237,8 @@ func ProjectNetworkSettings(repo string, inherited func() (egress.Mode, error), 
 
 // Keep comments, spacing and unrelated configuration in the project's own
 // format. Use YAML positions rather than matching keys in comments or scripts.
-func editNetworkYAML(data []byte, want *project.Project, remove bool, rule *egress.Rule) ([]byte, error) {
+// remove, when set, says which entries of egress_rules leave the file.
+func editNetworkYAML(data []byte, want *project.Project, remove func(egress.Rule) bool, rule *egress.Rule) ([]byte, error) {
 	// yaml.v3 counts these as newlines too. Do not use such line numbers
 	// as indexes into an LF-delimited document.
 	if strings.ContainsAny(strings.ReplaceAll(string(data), "\r\n", ""), "\r\u0085\u2028\u2029") {
@@ -325,7 +362,7 @@ func editNetworkYAML(data []byte, want *project.Project, remove bool, rule *egre
 		}
 	}
 	drop := make(map[int]bool)
-	if remove {
+	if remove != nil {
 		for i := 0; i < len(box.Content); i += 2 {
 			k, v := box.Content[i], box.Content[i+1]
 			if k.Value != "egress_rules" {
@@ -340,7 +377,7 @@ func editNetworkYAML(data []byte, want *project.Project, remove bool, rule *egre
 				if err := item.Decode(&rule); err != nil {
 					return nil, ErrNetworkLayout
 				}
-				if len(want.Box.EgressRules) > 0 && rule.To.Service == "" {
+				if !remove(rule) {
 					kept = append(kept, item)
 					continue
 				}

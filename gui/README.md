@@ -547,7 +547,10 @@ rule in the checkout's `.agent/project.yaml` by the preview's digest and opens t
 review; it approves nothing. When the file already holds the rule, the foot says access is
 pending approval and **Review access** opens the review. When the file asks for more than the
 request, the panel lists every covering rule and warns. When coop offers no rule, the panel
-says coop's reason. Declining the review approves nothing and leaves the rule in the file.
+says coop's reason. **Decline** on the review that **Allow** opened approves nothing and takes
+the rule **Allow** just added out of the file again, with
+`coop net settings --remove-rule` and its preview's digest. A Decline of any other review leaves
+the project's files as they are.
 Only approval allows future runs to use it. A removed checkout's history stays
 readable even when you can no longer add a rule there.
 

@@ -66,7 +66,7 @@ func (a *app) cmdNetSettings(args []string) (int, error) {
 	var mode egress.Mode
 	var services bool
 	var digest string
-	var rule *egress.Rule
+	var rule, unrule *egress.Rule
 	switch {
 	case (len(args) == 4 || len(args) == 5) && args[0] == "--apply" && validApproveDigest(args[1]):
 		digest, args = args[1], args[2:]
@@ -76,14 +76,20 @@ func (a *app) cmdNetSettings(args []string) (int, error) {
 		return 2, invalid("Preview the change with --json or save it with --apply <digest>.")
 	}
 	if len(args) == 3 {
-		if args[0] != "--add-rule" {
+		if args[0] != "--add-rule" && args[0] != "--remove-rule" {
 			return 2, invalid(netAddRuleShape)
 		}
-		added, cause := netAddRule(args[1], args[2])
+		// --remove-rule takes the same one rule --add-rule takes, so it can take back only what
+		// this command could have added.
+		one, cause := netAddRule(args[1], args[2])
 		if cause != "" {
 			return 2, invalid(cause)
 		}
-		rule = &added
+		if args[0] == "--add-rule" {
+			rule = &one
+		} else {
+			unrule = &one
+		}
 	} else if len(args) > 0 {
 		m, err := egress.ParseWord(args[0])
 		if err != nil {
@@ -108,7 +114,7 @@ func (a *app) cmdNetSettings(args []string) (int, error) {
 		// both preview and save. The write rechecks the exact file digest.
 		save = ""
 	}
-	plan, err := scaffold.ProjectNetworkSettings(repo, inherited, mode, services, save, rule)
+	plan, err := scaffold.ProjectNetworkSettings(repo, inherited, mode, services, save, rule, unrule)
 	if err != nil {
 		return 1, netSettingsRefusal(err)
 	}
@@ -118,12 +124,15 @@ func (a *app) cmdNetSettings(args []string) (int, error) {
 		}
 	}
 	if rule != nil && digest != "" {
-		plan, err = scaffold.ProjectNetworkSettings(repo, inherited, mode, services, digest, rule)
+		plan, err = scaffold.ProjectNetworkSettings(repo, inherited, mode, services, digest, rule, nil)
 		if err != nil {
 			return 1, netSettingsRefusal(err)
 		}
 	}
 	doc := networkSettingsJSON{NetworkSettings: plan}
+	if unrule != nil {
+		doc.Project = repo
+	}
 	if rule != nil {
 		doc.Project = repo
 		if plan.Digest != "" { // an existing rule that covers it leaves the file as it is

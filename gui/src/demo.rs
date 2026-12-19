@@ -3214,6 +3214,48 @@ pub fn planted_range(w: &mut World, project: &str) {
 
 /// The request is approved: what it asked for is now the project's access, and Needs you lists
 /// the project's request no more, as coop's next read after a real answer does.
+/// Allow on a blocked site's panel in the simulation: the rule joins the project's waiting request,
+/// as the project file would hold it after `coop net settings --add-rule`. With `add` false it is
+/// taken out again, as a Decline of that review does, and a request left empty is gone.
+pub fn pending_rule(w: &mut World, project: &str, request: &crate::net_rule::Rule, add: bool) {
+    use crate::net_rule::To;
+    let host = match &request.to {
+        To::Name(name) => name.clone(),
+        To::Range(address, bits) => format!("{address}/{bits}"),
+        To::Service(label) => format!("service {label}"),
+        To::Other(text) => text.clone(),
+    };
+    let ports: Vec<u16> = request.ports.iter().filter_map(|p| u16::try_from(*p).ok()).collect();
+    let Some(policy) = w.projects.iter_mut().find(|p| p.name == project).and_then(|p| p.policy.as_mut()) else { return };
+    let same = |r: &Rule| r.pending && r.host == host && r.ports == ports;
+    if add {
+        let rule = Rule { host: host.clone(), ports: ports.clone(), proto: request.protocol.to_uppercase(), agent: String::new(), pending: true };
+        policy.rules.push(rule.clone());
+        policy.attention = "New runs need your approval. Network rules changed since your last approval.".into();
+        policy
+            .pending
+            .get_or_insert_with(|| Pending {
+                headline: "New runs need your approval".into(),
+                reason: "Network rules changed since your last approval.".into(),
+                mode: "filtered".into(),
+                requested_mode: "filtered".into(),
+                ..Default::default()
+            })
+            .add
+            .push(rule);
+    } else {
+        policy.rules.retain(|r| !same(r));
+        if let Some(pending) = policy.pending.as_mut() {
+            pending.add.retain(|r| !same(r));
+            if pending.add.is_empty() && pending.remove.is_empty() && pending.mode == pending.requested_mode && !pending.refused {
+                policy.pending = None;
+                policy.attention.clear();
+            }
+        }
+    }
+    approval_needs(w);
+}
+
 pub fn approve(w: &mut World, project: &str) {
     grant(w, project);
     approval_needs(w);

@@ -543,3 +543,105 @@ func TestNetSettingsNamesTheRuleThatCoversARequest(t *testing.T) {
 		})
 	}
 }
+
+// --remove-rule takes back exactly the rule --add-rule wrote: the file returns to what it was, a
+// wider rule that also covers the host stays, and a preview's digest does not save a changed file.
+func TestNetSettingsRemovesOnlyTheExactRule(t *testing.T) {
+	const host = "repo.hex.pm"
+	rule := netRuleYAML(egress.Rule{To: egress.Destination{Domain: host}, Protocol: "tls", Ports: []int{443}})
+	for _, original := range []string{
+		"# top\nbox:\n  egress: filtered # keep me\n  egress_rules:\n    # other first\n    - to: {domain: other.example}\n      protocol: tls\n      ports: [8443]\n",
+		"box: {egress: filtered, egress_rules: [{to: {domain: other.example}, protocol: tls, ports: [8443]}]}\n",
+		"box:\n  egress: filtered\n  network: false\n",
+	} {
+		a, repo := servicesProject(t, original, "")
+		path := filepath.Join(repo, project.File)
+		if none := settingsRun(t, a, "--json", "--remove-rule", host, rule); none.Digest != "" || len(none.Removed) != 0 {
+			t.Fatalf("nothing to remove, got %+v", none)
+		}
+		add := settingsRun(t, a, "--json", "--add-rule", host, rule)
+		settingsRun(t, a, "--apply", add.Digest, "--add-rule", host, rule)
+		added, _ := os.ReadFile(path)
+		plan := settingsRun(t, a, "--json", "--remove-rule", host, rule)
+		want := []egress.Rule{{To: egress.Destination{Domain: host}, Protocol: "tls", Ports: []int{443}}}
+		if !validApproveDigest(plan.Digest) || !reflect.DeepEqual(plan.Removed, want) || plan.Added != nil || plan.ApprovalDigest != "" {
+			t.Fatalf("preview %+v", plan)
+		}
+		if data, _ := os.ReadFile(path); string(data) != string(added) {
+			t.Fatal("preview wrote the file")
+		}
+		settingsRun(t, a, "--apply", plan.Digest, "--remove-rule", host, rule)
+		data, _ := os.ReadFile(path)
+		got, err := project.Parse(data)
+		before, _ := project.Parse([]byte(original))
+		if err != nil || !reflect.DeepEqual(got.Box.EgressRules, before.Box.EgressRules) || egress.Mode(got.Box.Egress) != egress.Filtered {
+			t.Fatalf("after removal:\n%s", data)
+		}
+		for _, keep := range []string{"# top", "# keep me", "# other first", "other.example", "network: false"} {
+			if strings.Contains(original, keep) && !strings.Contains(string(data), keep) {
+				t.Fatalf("lost %q in\n%s", keep, data)
+			}
+		}
+		if strings.Contains(string(data), host) {
+			t.Fatalf("rule stayed:\n%s", data)
+		}
+		// The same digest does not save twice.
+		if _, err := a.cmdNetSettings([]string{"--apply", plan.Digest, "--remove-rule", host, rule}); err == nil {
+			t.Fatal("removed twice")
+		}
+	}
+
+	// A wider rule and another port of the same host are not this rule.
+	const wide = "box:\n  egress: filtered\n  egress_rules:\n    - to: {domain: \"*.hex.pm\"}\n      protocol: tls\n      ports: [443]\n    - to: {domain: repo.hex.pm}\n      protocol: tls\n      ports: [443, 8443]\n    - to: {domain: repo.hex.pm}\n      protocol: tls\n      ports: [8443]\n"
+	a, repo := servicesProject(t, wide, "")
+	if plan := settingsRun(t, a, "--json", "--remove-rule", host, rule); plan.Digest != "" || len(plan.Removed) != 0 {
+		t.Fatalf("a wider rule was offered for removal: %+v", plan)
+	}
+	if data, _ := os.ReadFile(filepath.Join(repo, project.File)); string(data) != wide {
+		t.Fatal("file changed")
+	}
+
+	// A file edited after the preview is refused and left as the edit made it.
+	const original = "box:\n  egress: filtered\n  egress_rules:\n    - to: {domain: repo.hex.pm}\n      protocol: tls\n      ports: [443]\n"
+	a, repo = servicesProject(t, original, "")
+	path := filepath.Join(repo, project.File)
+	plan := settingsRun(t, a, "--json", "--remove-rule", host, rule)
+	edited := original + "# edited since\n"
+	if err := os.WriteFile(path, []byte(edited), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if code, msg := netSettingsRefused(t, a, repo, "--apply", plan.Digest, "--remove-rule", host, rule); code != 1 || !strings.Contains(msg, "Project settings changed since the preview") {
+		t.Fatalf("changed file: %d %q", code, msg)
+	}
+	// The last rule's removal keeps the project filtered in the file's own words.
+	if err := os.WriteFile(path, []byte("box:\n  egress_rules:\n    - to: {domain: repo.hex.pm}\n      protocol: tls\n      ports: [443]\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	plan = settingsRun(t, a, "--json", "--remove-rule", host, rule)
+	settingsRun(t, a, "--apply", plan.Digest, "--remove-rule", host, rule)
+	data, _ := os.ReadFile(path)
+	if got, err := project.Parse(data); err != nil || egress.Mode(got.Box.Egress) != egress.Filtered || len(got.Box.EgressRules) != 0 {
+		t.Fatalf("last rule:\n%s", data)
+	}
+	// A file that says the rule twice loses both entries and nothing else.
+	const twice = "box:\n  egress: filtered\n  egress_rules:\n    - to: {domain: repo.hex.pm}\n      protocol: tls\n      ports: [443]\n    - to: {domain: other.example}\n      protocol: tls\n      ports: [443]\n    - {to: {domain: repo.hex.pm}, protocol: tls, ports: [443]}\n  network: false\n"
+	if err := os.WriteFile(path, []byte(twice), 0644); err != nil {
+		t.Fatal(err)
+	}
+	plan = settingsRun(t, a, "--json", "--remove-rule", host, rule)
+	if len(plan.Removed) != 1 { // the parsed file holds the rule once
+		t.Fatalf("removed %+v", plan.Removed)
+	}
+	settingsRun(t, a, "--apply", plan.Digest, "--remove-rule", host, rule)
+	if data, _ := os.ReadFile(path); string(data) != "box:\n  egress: filtered\n  egress_rules:\n    - to: {domain: other.example}\n      protocol: tls\n      ports: [443]\n  network: false\n" {
+		t.Fatalf("twice:\n%s", data)
+	}
+	// Only the shapes --add-rule takes, and only in a filtered project.
+	if code, msg := netSettingsRefused(t, a, repo, "--json", "--remove-rule", host, strings.ReplaceAll(rule, host, "*.hex.pm")); code != 2 || !strings.Contains(msg, netAddRuleShape) {
+		t.Fatalf("wildcard: %d %q", code, msg)
+	}
+	open, openRepo := servicesProject(t, "box: {egress: open}\n", "")
+	if code, msg := netSettingsRefused(t, open, openRepo, "--json", "--remove-rule", host, rule); code != 1 || !strings.Contains(msg, "Only filtered access uses host rules") {
+		t.Fatalf("open project: %d %q", code, msg)
+	}
+}

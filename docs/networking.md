@@ -1017,6 +1017,11 @@ the request, approved or not, nothing is added and there is no digest. `covered_
 every rule that covers it, and these can allow more than you asked for. Nothing is allowed until
 `coop approve`.
 
+`coop net settings --json --remove-rule <host> <yaml>` previews taking that rule out of the file
+again, with the rule in `removed` and a digest, and `--apply <digest>` saves it. It removes only a
+rule with the same destination, protocol and port. A wider rule that also covers the host stays,
+and then there is no digest. The desktop app uses it when you decline a rule you just added there.
+
 With `--run`, you can supply an exact event ID instead of a host. When no recorded block matches,
 the command says so and exits `1`, as `grep` does. With `--json`, the entry it shows is in `fix`:
 `file`, `key` (`box.egress_rules` or `box.ssh`), `yaml`, `likely` (true when the record shows

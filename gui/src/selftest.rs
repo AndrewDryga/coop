@@ -3751,6 +3751,31 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     check("a typed port is previewed again and only the port changes", changed);
     let opened = press_named(cx, "blocked-save") && window.update(cx, |s, _, _| s.blocked.is_none() && s.approval.as_deref() == Some("orbit-web")).unwrap_or(false);
     check("Allow on the address rule opens the approval and approves nothing", opened);
+    // Decline of that review takes the rule Allow wrote out again; a Decline of a review opened
+    // any other way removes nothing.
+    let undone = |cx: &mut gpui::AsyncApp| {
+        window
+            .update(cx, |s, _, cx| {
+                let kept = s.added_rule.as_ref().map(|r| r.undo == crate::ui::blocked::Undo::Kept);
+                s.answer_approval(false, cx);
+                (kept, s.added_rule.as_ref().map(|r| r.undo == crate::ui::blocked::Undo::Removed))
+            })
+            .unwrap_or_default()
+    };
+    let after_allow = undone(cx);
+    send(cx, vec![]);
+    snap(cx, "declined-added-rule");
+    let project = window.update(cx, |s, _, cx| {
+        let project = s.approval.clone().unwrap_or_default();
+        s.close_approval(cx);
+        s.open_approval(&project, cx);
+        project
+    });
+    let other = undone(cx);
+    check(
+        "Decline after Allow removes the rule Allow added, and a Decline of another review removes nothing",
+        project.is_ok() && after_allow == (Some(true), Some(true)) && other == (None, None),
+    );
     // A request the file already covers with a wider planted range names every covering rule.
     let _ = window.update(cx, |shell, _, cx| {
         shell.close_approval(cx);

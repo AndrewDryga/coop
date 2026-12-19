@@ -2145,6 +2145,8 @@ Usage: coop net settings --json [<mode> <services>]
        coop net settings --apply <digest> <mode> <services>
        coop net settings --json --add-rule <host> <yaml>
        coop net settings --apply <digest> --add-rule <host> <yaml>
+       coop net settings --json --remove-rule <host> <yaml>
+       coop net settings --apply <digest> --remove-rule <host> <yaml>
 
   Choose filtered, open or offline. Set services to on or off. Offline
   boxes have no network, even with services on. Switching away from
@@ -2157,6 +2159,11 @@ Usage: coop net settings --json [<mode> <services>]
   or a project service. A rule for a service needs services on. The
   preview shows the rule it adds in added. When rules in the file
   already cover it, nothing is added, and covered_by lists them all.
+
+  --remove-rule takes the same host and rule and takes that rule out of
+  the file again. It removes only a rule with the same destination,
+  protocol and port, and never a wider rule. The preview shows it in
+  removed. When the file has no such rule, there is no digest.
 
   Without a choice, --json shows the current project settings. With a
   choice, it previews the edit, including removed rules and a digest.

@@ -711,6 +711,8 @@ pub struct Shell {
     pub blocked_info: Option<(String, String, Arc<Blocked>)>,
     blocked_revision: u64,
     pub blocked_saving: bool,
+    /// The rule the blocked site's panel just wrote, while the review it opened is open.
+    pub added_rule: Option<blocked::AddedRule>,
     /// The blocked host's file change is shown under its rule.
     pub blocked_all: bool,
     /// The try in the blocked site's panel whose details are open, by its place in the list.
@@ -1905,6 +1907,7 @@ impl Shell {
             blocked_info: None,
             blocked_revision: 0,
             blocked_saving: false,
+            added_rule: None,
             blocked_all: false,
             blocked_try: None,
             blocked_port,
@@ -8576,6 +8579,8 @@ impl Shell {
     /// Reads the open request with `coop approve --json`, so the panel shows coop's own review of
     /// it. Nothing is approved until the person answers; see `approve.rs`.
     pub fn review_approval(&mut self, cx: &mut Context<Self>) {
+        // A new review is not the one the blocked site's Allow opened, until Allow says so.
+        self.added_rule = None;
         self.approve = None;
         let Some(project) = self.approval.clone() else { return };
         self.approve = Some(match self.mode {

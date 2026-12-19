@@ -4,6 +4,61 @@ use super::*;
 use crate::net_rule::Draft;
 use views::activity::RuleTarget;
 
+/// The rule Allow on a blocked site's panel just wrote into a checkout's project file, kept with the
+/// review it opened. A Decline of that review asks coop to take exactly this rule out again.
+pub struct AddedRule {
+    pub project: String,
+    pub fork: Option<String>,
+    /// The checkout's folder; empty in the simulation, which runs nothing.
+    dir: String,
+    host: String,
+    /// The rule text coop saved, sent again to remove it.
+    yaml: String,
+    request: crate::net_rule::Rule,
+    pub undo: Undo,
+}
+
+/// What became of the added rule after a Decline.
+#[derive(Clone, PartialEq)]
+pub enum Undo {
+    /// Not declined: the rule is in the file.
+    Kept,
+    Removing,
+    Removed,
+    /// coop's reason the rule is still in the file.
+    Failed(String),
+}
+
+/// Asks coop to take the rule out of the checkout's project file: the preview must remove exactly
+/// this rule from exactly this checkout, and the save sends that preview's digest.
+fn remove_rule(dir: &str, host: &str, yaml: &str, request: &crate::net_rule::Rule) -> Result<(), String> {
+    let run = |digest: Option<&str>| -> Result<serde_json::Value, String> {
+        let mut args = words("coop net settings");
+        match digest {
+            Some(value) => args.extend(["--apply".into(), value.into()]),
+            None => args.push("--json".into()),
+        }
+        args.extend(["--remove-rule".into(), host.into(), yaml.into()]);
+        serde_json::from_str(&output(dir, &args)?).map_err(|_| "Invalid settings response.".into())
+    };
+    let doc = run(None)?;
+    let root = std::fs::canonicalize(dir).map_err(|_| "That project's folder is not here any more.")?;
+    if doc["project"].as_str().and_then(|p| std::fs::canonicalize(p).ok()).as_ref() != Some(&root) {
+        return Err("The recorded checkout and the project folder differ.".into());
+    }
+    let removed: Vec<Option<crate::net_rule::Rule>> =
+        doc["removed"].as_array().map(|list| list.iter().map(crate::net_rule::Rule::from_json).collect()).unwrap_or_default();
+    let digest = doc["digest"].as_str().unwrap_or_default();
+    if removed.is_empty() && digest.is_empty() {
+        return Err("The project file no longer holds the rule as it was added.".into());
+    }
+    // Every entry it removes is this rule: a file can say the same rule twice.
+    if digest.is_empty() || removed.is_empty() || removed.iter().any(|r| r.as_ref() != Some(request)) {
+        return Err("co:op's preview does not match the rule that was added.".into());
+    }
+    run(Some(digest)).map(|_| ())
+}
+
 fn output(dir: &str, args: &[String]) -> Result<String, String> {
     let out = run_coop(args, dir).map_err(|e| format!("Could not run coop: {e}"))?;
     if !out.status.success() {
@@ -329,8 +384,26 @@ impl Shell {
         if draft.text(&typed).as_deref() != Some(edit.yaml.as_str()) {
             return;
         }
+        // What a Decline of the review takes out again: only a rule this press writes.
+        let added = draft.request(&typed).filter(|_| edit.added.is_some() && !edit.digest.is_empty()).map(|request| AddedRule {
+            project: project.clone(),
+            fork: self.blocked_fork.clone(),
+            dir: if self.mode == Mode::Demo { String::new() } else { edit.dir.clone() },
+            host: draft.host(),
+            yaml: edit.yaml.clone(),
+            request,
+            undo: Undo::Kept,
+        });
         if self.mode == Mode::Demo || edit.digest.is_empty() {
-            return self.review_blocked_rule(&project, &edit.dir, cx);
+            // The simulated project file gains the rule before its review is read.
+            if let Some(rule) = added.as_ref().filter(|r| self.mode == Mode::Demo && r.fork.is_none()) {
+                self.demo.update(|w| demo::pending_rule(w, &project, &rule.request, true));
+            }
+            self.review_blocked_rule(&project, &edit.dir, cx);
+            if self.blocked.is_none() {
+                self.added_rule = added;
+            }
+            return;
         }
         if self.blocked_dir().as_ref() != Some(&edit.dir) {
             return self.warn("Checkout changed. Open the site again.", cx);
@@ -347,7 +420,12 @@ impl Shell {
                 }
                 this.blocked_saving = false;
                 match result {
-                    Ok(saved) => this.review_blocked_rule(&project, &saved.dir, cx),
+                    Ok(saved) => {
+                        this.review_blocked_rule(&project, &saved.dir, cx);
+                        if this.blocked.is_none() {
+                            this.added_rule = added;
+                        }
+                    }
                     Err(err) => this.blocked_refused(revision, err, cx),
                 }
             });
@@ -430,11 +508,51 @@ impl Shell {
         }
         let fork = self.blocked_fork.clone();
         self.close_blocked(cx);
+        // A review read before the rule was saved does not list it: read a new one.
+        self.approve = None;
         if let Some(fork) = fork {
             self.open_fork_approval(project, &fork, dir, cx);
         } else {
             self.open_approval(project, cx);
         }
+    }
+
+    /// After a Decline of the review that Allow opened: asks coop to take the added rule out of the
+    /// project file, once. A review of anything else removes nothing.
+    pub(crate) fn undo_added_rule(&mut self, cx: &mut Context<Self>) {
+        let fork = self.approval_fork.as_ref().map(|(name, _)| name.clone());
+        let Some(rule) = self.added_rule.as_mut().filter(|r| r.undo == Undo::Kept) else { return };
+        if self.approval.as_deref() != Some(rule.project.as_str()) || fork != rule.fork {
+            return;
+        }
+        if rule.dir.is_empty() {
+            rule.undo = Undo::Removed;
+            let (project, request, fork) = (rule.project.clone(), rule.request.clone(), rule.fork.is_some());
+            if !fork {
+                self.demo.update(|w| demo::pending_rule(w, &project, &request, false));
+            }
+            return cx.notify();
+        }
+        rule.undo = Undo::Removing;
+        let (dir, host, yaml, request) = (rule.dir.clone(), rule.host.clone(), rule.yaml.clone(), rule.request.clone());
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let at = dir.clone();
+            let result = cx.background_executor().spawn(async move { remove_rule(&at, &host, &yaml, &request) }).await;
+            let _ = this.update(cx, |this, cx| {
+                // Another Allow since then has its own rule.
+                if let Some(rule) = this.added_rule.as_mut().filter(|r| r.dir == dir && r.undo == Undo::Removing) {
+                    rule.undo = match result {
+                        Ok(()) => Undo::Removed,
+                        Err(why) => Undo::Failed(why),
+                    };
+                    // The project's waiting approval goes with the rule.
+                    this.live.poke.store(true, Ordering::Relaxed);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// The folder of the checkout the open blocked host was asked from: the fork's, or the project's.

@@ -1809,7 +1809,15 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
                             .map(|l| l.trim_start_matches('✗').trim())
                             .collect();
                         if declined {
-                            notice(Tone::Info, "Nothing was approved", "What you reviewed is still in the project's files and still waits for approval.")
+                            use crate::ui::blocked::Undo;
+                            match shell.added_rule.as_ref().map(|r| &r.undo) {
+                                Some(Undo::Removing) => notice(Tone::Info, "Nothing was approved", "Removing the rule you added from the project file…"),
+                                Some(Undo::Removed) => notice(Tone::Info, "Nothing was approved", "The rule you added was removed from the project file."),
+                                Some(Undo::Failed(why)) => {
+                                    notice(Tone::Warn, "Nothing was approved", format!("The rule you added is still in the project file. {why}"))
+                                }
+                                _ => notice(Tone::Info, "Nothing was approved", "What you reviewed is still in the project's files and still waits for approval."),
+                            }
                         } else {
                             notice(Tone::Fail, "co:op saved nothing", lines.join("\n"))
                         }
@@ -2636,6 +2644,7 @@ impl Shell {
     pub fn close_approval(&mut self, cx: &mut Context<Self>) {
         // A start that waited for this approval starts nothing.
         self.start_after_access = None;
+        self.added_rule = None;
         self.approval = None;
         self.approval_fork = None;
         self.approve = None;
@@ -2660,6 +2669,9 @@ impl Shell {
         let answer = self.start_after_access.as_ref().map(|(after, _, _)| after.on_answer(&project, fork.as_deref(), session.done(), session.declined()));
         if answer == Some(crate::start::AccessAnswer::Drop) {
             self.start_after_access = None;
+        }
+        if session.declined() {
+            self.undo_added_rule(cx);
         }
         if session.done().is_none() || session.told.swap(true, Ordering::Relaxed) {
             return;
