@@ -1117,7 +1117,7 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                         .occlude()
                         .shadow(theme::shadow_float())
                         .rounded(px(theme::RADIUS_12))
-                        .child(super::tasks::note_box(
+                        .child(crate::pieces::note_box(
                             shell.shot_input.clone(),
                             typed,
                             "Write what should change in the box first.",
@@ -1229,6 +1229,195 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                     .child(arrow("lightbox-next", Glyph::Right, 1, cx).right(px(EDGE + 12.)))
             }),
     )
+}
+
+impl Shell {
+    /// Adds the comment on the box drawn on a screenshot to the message being written for the
+    /// conversation the picture belongs to: the file, the box in the picture's pixels, and what
+    /// was written. Nothing goes out until the message is sent, so several can be added.
+    pub fn send_shot_note(&mut self, cx: &mut Context<Self>) {
+        let note = self.shot_input.read(cx).text().trim().replace('\n', " ");
+        let Some(view) = self.lightbox.as_ref() else { return };
+        let (Some((fork, project, _)), Some((l, t, r, b)), Some(path)) =
+            (view.about.clone(), view.marked(), view.shots.get(view.at).cloned())
+        else {
+            return;
+        };
+        // In a comparison the box is on both pictures.
+        let beside = view.other.and_then(|o| view.shots.get(o).cloned());
+        let task = view.task.clone();
+        if note.is_empty() {
+            return;
+        }
+        let (w, h) = view.shown_size();
+        // The agent's box has the project at another place: the file is named from the
+        // project folder, or from its `.agent` folder.
+        let dir = self.project_path(&project).unwrap_or_default();
+        let named = |path: &str| {
+            let file = match (path.strip_prefix(&format!("{dir}/")), path.find("/.agent/")) {
+                (Some(rest), _) if !dir.is_empty() => rest.to_string(),
+                (_, Some(at)) => path[at + 1..].to_string(),
+                _ => path.to_string(),
+            };
+            (file.rsplit('/').next().unwrap_or(&file).replace(['[', ']'], ""), file)
+        };
+        let files: Vec<(String, String, String)> = std::iter::once(path.clone())
+            .chain(beside)
+            .map(|path| {
+                let (tag, file) = named(&path);
+                (tag, file, path)
+            })
+            .collect();
+        let about =
+            format!("the area from ({l}, {t}) to ({r}, {b}) of {} {w}x{h} pixels: {note}", if files.len() > 1 { "their" } else { "its" });
+        // No task or fork named: the pictures are the project conversation's.
+        let to_agent = !fork && view.about.as_ref().is_some_and(|a| a.2.is_empty());
+        // From the Screens view the note goes to the Super agent of the task's project.
+        if to_agent && task.is_some() && self.agent_open.as_deref() != Some(project.as_str()) {
+            self.show_agent(&project, cx);
+            // The project is gone: its warning stays, and no other project's message gets the note.
+            if self.agent_open.as_deref() != Some(project.as_str()) {
+                return;
+            }
+        }
+        self.prune_tags(if to_agent { 1 } else { 0 }, cx);
+        let (field, line) = if fork {
+            (
+                self.fork_input.clone(),
+                format!("{} {about}", files.iter().map(|(tag, file, _)| format!("[@{tag}]({file})")).collect::<Vec<_>>().join(" and ")),
+            )
+        } else {
+            // Each file goes by one name in the message; one named like another gets a number.
+            let held = if to_agent { &mut self.agent_files } else { &mut self.message_files };
+            let tags: Vec<String> = files
+                .iter()
+                .map(|(tag, _, path)| {
+                    let name = free_tag(held, tag, path);
+                    if !held.iter().any(|(taken, _)| *taken == name) {
+                        held.push((name.clone(), path.clone()));
+                    }
+                    format!("[@{name}]")
+                })
+                .collect();
+            let of = task.as_ref().map(|id| format!(" of task {id}:")).unwrap_or_default();
+            (if to_agent { self.agent_input.clone() } else { self.thread_input.clone() }, format!("{}{of} {about}", tags.join(" and ")))
+        };
+        field.update(cx, |i, cx| {
+            let held = i.text().trim_end().to_string();
+            i.set_text(&if held.is_empty() { format!("{line}\n") } else { format!("{held}\n{line}\n") }, cx);
+        });
+        // The viewer stays open for the next box.
+        self.shot_input.update(cx, |i, cx| i.set_text("", cx));
+        // A line under the viewer's bar counts the comments added and says where they wait.
+        if let Some(view) = self.lightbox.as_mut() {
+            view.mark = None;
+            view.boxing = None;
+            view.notes += 1;
+        }
+        cx.notify();
+    }
+
+    /// A comment written in the viewer's box and not added yet: closing the viewer loses it.
+    fn shot_note_typed(&self, cx: &Context<Self>) -> bool {
+        self.lightbox.as_ref().is_some_and(|v| v.noting && !v.picking && v.mark.is_some())
+            && !self.shot_input.read(cx).content.trim().is_empty()
+    }
+
+    /// Escape in the viewer closes its front layer (`Lightbox::dismiss`), and the viewer last.
+    pub(crate) fn dismiss_lightbox(&mut self, cx: &mut Context<Self>) {
+        let typed = self.shot_note_typed(cx);
+        if self.lightbox.as_mut().is_some_and(|v| v.dismiss(typed)) {
+            cx.notify();
+        } else {
+            self.close_lightbox(cx);
+        }
+    }
+
+    /// The close button closes the viewer at once, unless a typed comment would be lost: then it asks.
+    pub fn press_lightbox_close(&mut self, cx: &mut Context<Self>) {
+        if self.shot_note_typed(cx) {
+            if let Some(view) = self.lightbox.as_mut() {
+                view.asking = Some(true);
+            }
+            cx.notify();
+        } else {
+            self.close_lightbox(cx);
+        }
+    }
+
+    /// Discards the typed comment and its box, and closes the viewer when its close button asked.
+    pub fn discard_shot_note(&mut self, cx: &mut Context<Self>) {
+        self.shot_input.update(cx, |i, cx| i.set_text("", cx));
+        // The field goes with its box: the keyboard does not go back into it.
+        self.confirm_return = None;
+        let close = self.lightbox.as_mut().and_then(|v| {
+            v.mark = None;
+            v.boxing = None;
+            v.asking.take()
+        });
+        if close == Some(true) {
+            self.close_lightbox(cx);
+        }
+        cx.notify();
+    }
+
+    pub fn lightbox_zoom(&mut self, by: f32, cx: &mut Context<Self>) {
+        if let Some(view) = self.lightbox.as_mut() {
+            view.zoom_at(by, (0.0, 0.0));
+        }
+        cx.notify();
+    }
+
+    pub fn lightbox_fit(&mut self, cx: &mut Context<Self>) {
+        if let Some(view) = self.lightbox.as_mut() {
+            view.fit();
+        }
+        cx.notify();
+    }
+
+    pub fn lightbox_actual(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(view) = self.lightbox.as_mut() {
+            view.actual(window.scale_factor());
+        }
+        cx.notify();
+    }
+
+    pub fn lightbox_step(&mut self, right_side: bool, by: isize, cx: &mut Context<Self>) {
+        if let Some(view) = self.lightbox.as_mut() {
+            view.step(right_side, by);
+        }
+        self.lightbox_compared(cx);
+    }
+
+    pub fn lightbox_pick(&mut self, other: usize, cx: &mut Context<Self>) {
+        if let Some(view) = self.lightbox.as_mut() {
+            view.pick(other);
+        }
+        self.lightbox_compared(cx);
+    }
+
+    pub fn lightbox_change(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
+        let sf = window.scale_factor();
+        if let Some(view) = self.lightbox.as_mut() {
+            view.go_change(by, sf);
+        }
+        cx.notify();
+    }
+
+    pub fn lightbox_swipe(&mut self, on: bool, cx: &mut Context<Self>) {
+        if let Some(view) = self.lightbox.as_mut() {
+            view.set_swipe(on);
+        }
+        cx.notify();
+    }
+
+    pub fn lightbox_marks(&mut self, cx: &mut Context<Self>) {
+        if let Some(view) = self.lightbox.as_mut() {
+            view.marks = !view.marks;
+            view.change = None;
+        }
+        self.lightbox_compared(cx);
+    }
 }
 
 #[cfg(test)]

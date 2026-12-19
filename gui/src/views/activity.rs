@@ -8,7 +8,6 @@ use std::time::{Duration, SystemTime};
 
 use gpui::{Context, Div, Entity, FontWeight, IntoElement, UniformListScrollHandle, div, prelude::*, px, relative, uniform_list};
 
-use crate::views::tasks::MenuGap as _;
 use crate::input::TextInput;
 use crate::live::{self, BlockedHistory};
 use crate::model::*;
@@ -752,7 +751,7 @@ fn rule_action(shell: &Shell, rows: &Results, w: &World, cx: &mut Context<Shell>
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_run_menu(MENU, "", cx))),
             )
             .when(shell.run_menu == Some(MENU), |d| {
-                let menu = super::tasks::menu_card("menu-blocked-rule", theme::MENU_LIST, cx);
+                let menu = crate::pieces::menu_card("menu-blocked-rule", theme::MENU_LIST, cx);
                 let items = targets.into_iter().enumerate().map(|(i, target)| {
                     let host = name.clone();
                     menu_row(("rule-checkout", i), None, target.checkout(), None, false)

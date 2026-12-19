@@ -2,7 +2,7 @@
 name: gui-problems-use-the-notice
 description: in the desktop app a caution or an error is shown with the notice component, never as a bare sentence placed between other elements
 scope: architecture
-sources: [gui/src/ui.rs, gui/src/ui/settings.rs, gui/src/views/setup.rs, gui/src/views/network.rs, gui/src/views/tasks.rs, gui/src/views/overview.rs, gui/src/views/accounts.rs, gui/src/views/review.rs, gui/src/views/checkout/history.rs]
+sources: [gui/src/pieces.rs, gui/src/ui.rs, gui/src/ui/settings.rs, gui/src/views/setup.rs, gui/src/views/network.rs, gui/src/views/tasks.rs, gui/src/views/overview.rs, gui/src/views/accounts.rs, gui/src/views/review.rs, gui/src/views/checkout/history.rs]
 check: none
 updated: 2026-12-18
 ---
@@ -10,7 +10,7 @@ updated: 2026-12-18
 # Show a problem in the desktop app with the notice, not a loose sentence
 
 When a page of the desktop app (`gui/`) has to say that something failed, is out of date or is
-not complete, use `notice(Tone::Warn | Tone::Fail, title, detail)` from `gui/src/ui.rs`: a tinted
+not complete, use `notice(Tone::Warn | Tone::Fail, title, detail)` from `gui/src/pieces.rs`: a tinted
 box with an icon, a short title and one line under it. Do not put a coloured sentence between
 other elements, and do not add one as a paragraph of small print.
 
@@ -63,3 +63,4 @@ selection before saving it and explain when a restart takes effect.
   a project whose tasks could not be read, the notes at the foot of five pages, a signed-out
   account, an agent that stopped in a conversation, and the unanswered-review line in the merge
   question (now a row with an icon inside that designed box).
+- 2026-12-18 — the file split: the shared display pieces moved from `ui.rs` and `views/tasks.rs` to `pieces.rs`, the scroll helpers to `scroll.rs`.

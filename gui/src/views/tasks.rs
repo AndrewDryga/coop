@@ -4,12 +4,17 @@ use std::sync::Arc;
 use gpui::Focusable;
 use gpui::{Context, Div, FontWeight, IntoElement, SharedString, Window, div, prelude::*, px, relative};
 
-use crate::acp::{Speed, Speeds};
 use crate::charts;
 use crate::markdown::Rich;
 use crate::model::*;
 use crate::theme::{self, MONO, alpha};
 use crate::ui::*;
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::sync::atomic::Ordering;
+use gpui::{App, point};
+use crate::acp::Speed;
+use crate::{demo, live, views};
 
 /// The labels a card shows before a "+N" chip stands for the rest.
 const CARD_LABELS: usize = 3;
@@ -4710,524 +4715,6 @@ fn delivery(shell: &Shell, w: &World, p: &Project, t: &Task, cx: &mut Context<Sh
     )
 }
 
-/// How far below its place a menu starts as it opens: it rises into place as it fades in.
-fn menu_rise(id: &'static str) -> f32 {
-    theme::SPACE_4 * (1. - opening(id, OPEN_QUICK))
-}
-
-/// A menu that opens above the control it belongs to and closes on a click anywhere else.
-fn menu(id: &'static str, width: f32, cx: &mut Context<Shell>) -> gpui::Stateful<Div> {
-    menu_card(id, width, cx).bottom(relative(1.)).left_0().above_gap(6. - menu_rise(id))
-}
-
-/// A menu that opens above the control it belongs to and grows to the left from the control's
-/// right edge: for a control near the window's right edge, such as one in a side panel's footer.
-fn menu_left(id: &'static str, width: f32, cx: &mut Context<Shell>) -> gpui::Stateful<Div> {
-    menu_card(id, width, cx).bottom(relative(1.)).right_0().above_gap(6. - menu_rise(id))
-}
-
-/// How far a menu keeps from every edge of the window.
-const MENU_EDGE: f32 = theme::SPACE_8;
-
-thread_local! {
-    /// How far left each open menu was moved to stay inside the window, by its id.
-    static MENU_SHIFT: std::cell::RefCell<std::collections::HashMap<&'static str, f32>> = Default::default();
-    /// How far up each open menu was moved to stay above the window's bottom edge, by its id.
-    static MENU_LIFT: std::cell::RefCell<std::collections::HashMap<&'static str, f32>> = Default::default();
-    /// Where each open menu's rows are scrolled, by id, and the frame they were last drawn in.
-    static MENU_SCROLL: std::cell::RefCell<std::collections::HashMap<&'static str, (Scroll, u64)>> = Default::default();
-}
-
-/// The scroll place of a menu's rows. A menu opened again starts at its first row.
-fn menu_scroll(key: &'static str) -> Scroll {
-    let frame = crate::controls::frame();
-    MENU_SCROLL.with_borrow_mut(|m| {
-        let (scroll, last) = m.entry(key).or_default();
-        if *last + 1 < frame {
-            *scroll = Scroll::default();
-        }
-        *last = frame;
-        scroll.clone()
-    })
-}
-
-/// Gives menu rows that scroll the shared scrollbar, with a strip on the right kept clear for it
-/// while there are more rows than fit, so a press on the bar never lands on a row. A menu that
-/// fits looks as it did. Whether the rows overflow is read from the frame before; when that
-/// changes, one more frame is drawn.
-fn menu_scrolled(area: gpui::Stateful<Div>, key: &'static str) -> gpui::Stateful<Div> {
-    menu_scrolled_with(area, &menu_scroll(key))
-}
-
-/// `menu_scrolled` for rows whose owner keeps their scroll place, such as the switcher's, which
-/// scrolls the row Up or Down reached into view.
-pub fn menu_scrolled_with(area: gpui::Stateful<Div>, scroll: &Scroll) -> gpui::Stateful<Div> {
-    let (long, check) = menu_overflow(&scroll.handle);
-    area.overflow_y_scroll().when(long, |d| d.pr(px(MENU_BAR_STRIP))).child(check).scrolled(scroll)
-}
-
-/// How wide a strip on the right menu rows keep clear for the shared scrollbar while they overflow.
-pub const MENU_BAR_STRIP: f32 = theme::SPACE_12;
-
-/// Whether the rows `handle` scrolls run past their area, as the frame before measured them, and
-/// a child for that area that draws one more frame when that changes. While they do, the rows
-/// keep `MENU_BAR_STRIP` clear, so a press on the bar never lands on a row. A list that is not a
-/// `Div`, such as a `uniform_list`, uses this with its base handle.
-pub fn menu_overflow(handle: &gpui::ScrollHandle) -> (bool, gpui::Canvas<()>) {
-    let long = handle.max_offset().y > px(0.);
-    let handle = handle.clone();
-    let check = move |_: gpui::Bounds<gpui::Pixels>, window: &mut Window, _: &mut gpui::App| {
-        if (handle.max_offset().y > px(0.)) != long {
-            window.on_next_frame(|window, _| window.refresh());
-        }
-    };
-    (long, gpui::canvas(check, |_, _, _, _| {}).absolute().size_0())
-}
-
-/// How far a menu's rows are scrolled down, for the self-test.
-pub fn menu_scrolled_by(key: &'static str) -> f32 {
-    MENU_SCROLL.with_borrow(|m| m.get(key).map_or(0., |(s, _)| -f32::from(s.handle.offset().y)))
-}
-
-/// The rows of a menu under a head that stays in view, such as its filter field: they scroll
-/// on their own, with the shared scrollbar. `key` names the list.
-pub fn menu_rows(key: &'static str) -> gpui::Stateful<Div> {
-    menu_scrolled(div().id(key).min_h_0().flex().flex_col(), key)
-}
-
-/// How far up a menu drawn from `top` to `bottom` with `lift` already applied must move so it
-/// stays `MENU_EDGE` above the bottom of a window `height` tall, and never so far that it leaves
-/// the top edge. It never moves down: a menu that opens upward keeps its place.
-fn menu_lift(top: f32, bottom: f32, lift: f32, height: f32) -> f32 {
-    menu_shift(top, bottom, lift, height).max(0.)
-}
-
-/// The gap between a menu's card and its control, kept together with how far the card was moved
-/// up to stay inside the window's bottom edge. An owner sets these in place of `mt` and `mb`, which
-/// would undo the move: the card would then be measured as moved and moved again on every frame.
-pub trait MenuGap {
-    /// The gap above a menu that opens below its control.
-    fn below_gap(self, gap: f32) -> Self;
-    /// The gap under a menu that opens above its control.
-    fn above_gap(self, gap: f32) -> Self;
-}
-
-impl MenuGap for gpui::Stateful<Div> {
-    fn below_gap(mut self, gap: f32) -> Self {
-        let lift = lift_of(&mut self);
-        self.mt(px(gap - lift))
-    }
-
-    fn above_gap(mut self, gap: f32) -> Self {
-        let lift = lift_of(&mut self);
-        self.mb(px(gap + lift))
-    }
-}
-
-fn lift_of(card: &mut gpui::Stateful<Div>) -> f32 {
-    match &card.interactivity().element_id {
-        Some(gpui::ElementId::Name(id)) => MENU_LIFT.with_borrow(|m| m.get(id.as_ref()).copied()).unwrap_or(0.),
-        _ => 0.,
-    }
-}
-
-/// How far left a menu drawn from `left` to `right` with `shift` already applied must move so it
-/// stays `MENU_EDGE` inside a window `width` wide: past the right edge it moves left, and never so
-/// far that it leaves the left edge.
-fn menu_shift(left: f32, right: f32, shift: f32, width: f32) -> f32 {
-    let (left, right) = (left + shift, right + shift);
-    let over = (right - (width - MENU_EDGE)).max(0.);
-    over.min((left - MENU_EDGE).max(0.)) - (MENU_EDGE - left).max(0.)
-}
-
-/// A menu's card, for its owner to place. Wherever it is placed, it moves left and up to stay
-/// inside the window, as measured on the frame before, so a menu near the right or the bottom
-/// edge is never cut. An owner that sets the gap above the card uses `below_gap`, not `mt`.
-pub fn menu_card(id: &'static str, width: f32, cx: &mut Context<Shell>) -> gpui::Stateful<Div> {
-    let shift = MENU_SHIFT.with_borrow(|m| m.get(id).copied().unwrap_or(0.));
-    let lift = MENU_LIFT.with_borrow(|m| m.get(id).copied().unwrap_or(0.));
-    // The card's place, as its scroll handle took it this frame. A measuring child stretched over
-    // the card would count as content and make every menu scroll by its padding.
-    let card = menu_scroll(id).handle;
-    let fit = move |_: gpui::Bounds<gpui::Pixels>, window: &mut Window, _: &mut gpui::App| {
-        let bounds = card.bounds();
-        let room = window.viewport_size();
-        let next = menu_shift(f32::from(bounds.left()), f32::from(bounds.right()), shift, f32::from(room.width));
-        let up = menu_lift(f32::from(bounds.top()), f32::from(bounds.bottom()), lift, f32::from(room.height));
-        if (next - shift).abs() > 0.5 || (up - lift).abs() > 0.5 {
-            MENU_SHIFT.with_borrow_mut(|m| m.insert(id, next));
-            MENU_LIFT.with_borrow_mut(|m| m.insert(id, up));
-            // A refresh while drawing is dropped: draw the moved card on the next frame.
-            window.on_next_frame(|window, _| window.refresh());
-        }
-    };
-    float_card()
-        .id(id)
-        .when_some(trap_focus(Trap::Menu), |d, focus| d.track_focus(&focus))
-        .absolute()
-        // A margin moves an absolute card whether its owner pins its left or its right edge.
-        .ml(px(-shift))
-        .mr(px(shift))
-        .mt(px(-lift))
-        .mb(px(lift))
-        .w(px(width))
-        .max_h(px(340.))
-        .p(px(theme::SPACE_4))
-        .flex()
-        .flex_col()
-        // A menu with a head that stays in view scrolls its `menu_rows`; this card then fits.
-        .map(|d| menu_scrolled(d, id))
-        .child(gpui::canvas(fit, |_, _, _, _| {}).absolute().size_0())
-        // It fades in as it opens; `menu` and `menu_left` also lift it into place.
-        .opacity(opening(id, OPEN_QUICK)) // opacity: a menu fades in as it opens
-        .child(opening_frames().absolute())
-        .occlude()
-        .on_mouse_down_out(cx.listener(|this, _, _, cx| this.shut_run_menu(cx)))
-        // Up and Down in the menu's filter field move to its rows, as they do from a row. Any other
-        // field in a menu, such as a review's note, keeps them for its caret.
-        .capture_action(cx.listener(|this, _: &crate::input::Up, window, cx| {
-            if this.menu_filter.read(cx).focus_handle(cx).is_focused(window) {
-                cx.stop_propagation();
-                this.tab(false, window, cx)
-            }
-        }))
-        .capture_action(cx.listener(|this, _: &crate::input::Down, window, cx| {
-            if this.menu_filter.read(cx).focus_handle(cx).is_focused(window) {
-                cx.stop_propagation();
-                this.tab(true, window, cx)
-            }
-        }))
-}
-
-pub(crate) fn menu_head(text: impl Into<SharedString>) -> Div {
-    div()
-        .h(px(26.))
-        .px(px(theme::SPACE_8))
-        .flex()
-        .flex_none()
-        .items_center()
-        .text_size(px(theme::TEXT_XS))
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(theme::muted())
-        .child(text.into())
-}
-
-/// A control that opens a menu: quiet until hovered, lit while its menu is open.
-pub(super) fn picker(id: &'static str, open: bool) -> gpui::Stateful<Div> {
-    // A toolbar of several pickers: the tighter side padding keeps them on one line.
-    ButtonSize::REGULAR.ghost_frame(id, open).justify_start().px(px(theme::SPACE_8))
-}
-
-/// The closed model picker names the model only: the menu says which one is the default.
-fn model_label(models: &ModelList, choice: Option<&str>) -> Div {
-    div().min_w_0().clipped(models.label(choice).to_owned())
-}
-
-pub(super) fn model_row(
-    id: impl Into<gpui::ElementId>,
-    icon: Option<gpui::AnyElement>,
-    provider: &str,
-    models: &ModelList,
-    model: Option<&str>,
-    selected: bool,
-) -> gpui::Stateful<Div> {
-    let default = (model.is_none() && models.configured.is_some()).then(|| "· default".into());
-    menu_row(id, icon, models.label(model).to_owned(), default, selected).when(model.is_none(), |d| d.tooltip(tip(models.hint(provider))))
-}
-
-/// The row over a message box, the same in a task's panel and the Super Agent drawer: who
-/// answers, how full its context is, and, while it idles, the button that stops it. The caller
-/// adds what only its place has after it, and the scroll steps float over the conversation.
-pub fn agent_row(
-    shell: &Shell,
-    w: &World,
-    at: u8,
-    dir: String,
-    says: &'static str,
-    meter: Option<Div>,
-    stop: Option<gpui::Stateful<Div>>,
-    cx: &mut Context<Shell>,
-) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .gap(px(theme::SPACE_8))
-        .min_w_0()
-        .child(pickers_label("Agent", says))
-        .child(run_pickers(shell, w, at, dir, cx))
-        .children(meter)
-        .children(stop)
-}
-
-/// The button in `agent_row` that stops an idle agent; the caller says what stops and how.
-pub fn agent_stop(id: &'static str, says: &'static str) -> gpui::Stateful<Div> {
-    IconSize::SMALL.button(id, Glyph::Stop, says)
-}
-
-/// What a row of agent pickers is for, in front of it: without it the row reads as loose settings.
-fn pickers_label(text: &'static str, says: &'static str) -> gpui::Stateful<Div> {
-    div().id(text).flex_none().text_size(px(theme::TEXT_SM)).text_color(theme::muted()).tooltip(tip(says)).child(text)
-}
-
-fn speed_picker(codex: bool, chosen: Speed, offered: Option<Speeds>, cx: &mut Context<Shell>) -> Div {
-    let choices = [Speed::Standard, Speed::Fast, Speed::Ultrafast];
-    let row = segmented_small(choices.into_iter().take(if codex { 3 } else { 2 }).enumerate().map(|(i, speed)| {
-        let able = !offered.is_some_and(|s| !s.supports(speed));
-        segment_if(("agent-speed", i), speed.name(), chosen == speed, able, "Unavailable for this model and account")
-            .when(able, |d| {
-                d.tooltip(tip(match speed {
-                    Speed::Standard => "Standard speed and usage",
-                    Speed::Fast => "Faster responses with higher usage",
-                    Speed::Ultrafast => "Fastest responses with the highest usage. Requires an eligible model and account.",
-                }))
-                .on_click(cx.listener(move |this, _, _, cx| this.pick_run("speed", Some(speed.name().into()), cx)))
-            })
-            .flex_1()
-            .justify_center()
-    }));
-    div().flex_none().px(px(theme::SPACE_4)).pb(px(theme::SPACE_4)).child(row)
-}
-
-/// What a run starts with, as three quiet controls: the agent or preset, its model, and a menu
-/// for the account, speed and effort. Each opens a menu above it.
-/// `at` says which row this is, so a menu opens in the row that was pressed: 0 a task's,
-/// 1 the drawer's, 2 a fork's, 3 a selection's, 4 an automatic review's.
-pub fn run_pickers(shell: &Shell, w: &World, at: u8, dir: String, cx: &mut Context<Shell>) -> Div {
-    let on = |menu: &'static str| shell.run_menu == Some(menu) && shell.picker_at.get() == at;
-    // The agents a run can start with: the ones that have an account signed in here.
-    let mut agents: Vec<String> =
-        w.providers.iter().filter(|pr| pr.accounts.iter().any(|a| a.ok)).map(|pr| pr.name.to_lowercase()).collect();
-    let signed_in = agents.clone();
-    // Before the accounts are read the two common ones stand in. With none signed in the menu
-    // offers no agent: it leads to the page where one is signed in.
-    if agents.is_empty() && !w.signed_out() {
-        agents = vec!["claude".into(), "codex".into()];
-    }
-    // This row's own picks: another row's are not shown here.
-    let (target, (run_account, run_model, run_effort, run_speed)) = shell.pick_of(at, &dir);
-    let preset = shell.is_preset(&dir, &target);
-    let accounts: Vec<&Account> =
-        w.providers.iter().filter(|pr| pr.name.to_lowercase() == target).flat_map(|pr| pr.accounts.iter()).collect();
-    let empty = ModelList::default();
-    let models = shell.models.get(&target).unwrap_or(&empty);
-    let chevron = || icon(Glyph::OpensBelow, theme::ICON_SM, theme::muted());
-    // Automatic review and the drawer both use the project's live ACP session.
-    let speed = !preset && matches!(at, 1 | 4) && matches!(target.as_str(), "codex" | "claude");
-    let changed = run_account.is_some() || run_effort.is_some() || (speed && run_speed != Speed::Standard);
-
-    let agent = div()
-        .relative()
-        .flex_none()
-        .child(
-            picker("pick-agent", on("agent"))
-                .child(if preset { icon(Glyph::AllProjects, theme::ICON_SM, theme::text()) } else { agent_icon(&target, RunKind::Run, theme::ICON_SM, theme::text()) })
-                .child(target.clone())
-                .child(chevron())
-                .on_click({
-                    let dir = dir.clone();
-                    cx.listener(move |this, _, _, cx| this.toggle_picker(at, "agent", &dir, cx))
-                }),
-        )
-        .when(on("agent"), |d| {
-            d.child(
-                gpui::deferred(
-                    menu("menu-agent", theme::MENU_PICKER, cx)
-                        .child(menu_head("Agent"))
-                        .when(agents.is_empty(), |d| {
-                            d.child(
-                                menu_row(
-                                    "agent-sign-in",
-                                    Some(icon(Glyph::SignIn, theme::ICON_SM, theme::attention()).into_any_element()),
-                                    "Sign in to an account".into(),
-                                    None,
-                                    false,
-                                )
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                        this.run_menu = None;
-                                        this.go(Page::Accounts, cx);
-                                    })),
-                            )
-                        })
-                        .children(agents.iter().enumerate().map(|(i, a)| {
-                            menu_row(
-                                ("agent", i),
-                                Some(agent_icon(a, RunKind::Run, theme::ICON_SM, theme::text()).into_any_element()),
-                                a.clone(),
-                                None,
-                                *a == target,
-                            )
-                            .on_click({
-                                let value: Option<String> = Some(a.clone());
-                                cx.listener(move |this, _, _, cx| this.pick_run("agent", value.clone(), cx))
-                            })
-                        }))
-                        .when(!shell.run_presets.is_empty(), |d| {
-                            d.child(div().my(px(theme::SPACE_4)).h(px(1.)).flex_none().bg(theme::rule())).child(menu_head("Preset")).children(
-                                shell.run_presets.iter().enumerate().map(|(i, name)| {
-                                    // A preset runs every agent it names, so it needs an account
-                                    // of each. The marks say which, and which is not signed in.
-                                    let needs = shell.run_preset_agents.get(name).cloned().unwrap_or_default();
-                                    let missing: Vec<String> = if w.usage_loaded {
-                                        needs.iter().filter(|a| !signed_in.contains(a)).map(|a| crate::setup::agent_name(a)).collect()
-                                    } else {
-                                        Vec::new()
-                                    };
-                                    let marks = div().flex().flex_none().items_center().gap(px(theme::SPACE_6)).children(needs.iter().map(|a| {
-                                        let out = w.usage_loaded && !signed_in.contains(a);
-                                        agent_icon(a, RunKind::Run, theme::ICON_SM, if out { theme::attention() } else { theme::muted() })
-                                    }));
-                                    let usable = missing.is_empty();
-                                    let row = menu_row(
-                                        ("preset", i),
-                                        Some(icon(Glyph::AllProjects, theme::ICON_SM, if usable { theme::text() } else { theme::muted() }).into_any_element()),
-                                        name.clone(),
-                                        None,
-                                        *name == target,
-                                    )
-                                    .child(marks);
-                                    if !usable {
-                                        let who = crate::setup::list(&missing);
-                                        let why = format!("Sign in to {who} to use this preset. Opens Accounts.");
-                                        return row.text_color(theme::muted()).tooltip(tip(why)).on_click(cx.listener(|this, _, _, cx| {
-                                            this.run_menu = None;
-                                            this.go(Page::Accounts, cx);
-                                        }));
-                                    }
-                                    row.on_click({
-                                        let value: Option<String> = Some(name.clone());
-                                        cx.listener(move |this, _, _, cx| this.pick_run("agent", value.clone(), cx))
-                                    })
-                                }),
-                            )
-                        }),
-                )
-                .with_priority(2),
-            )
-        });
-    // A preset names its own models, accounts and efforts.
-    if preset {
-        return div().flex().items_center().gap(px(theme::SPACE_2)).min_w_0().child(agent);
-    }
-    let model = div()
-        .relative()
-        .min_w_0()
-        .child(
-            picker("pick-model", on("model"))
-                .flex_shrink(1.)
-                .min_w_0()
-                .child(model_label(models, run_model.as_deref()))
-                .when(run_model.is_none() && !on("model"), |d| d.tooltip(tip(models.hint(&target))))
-                .child(chevron())
-                .on_click({
-                    let dir = dir.clone();
-                    cx.listener(move |this, _, _, cx| this.toggle_picker(at, "model", &dir, cx))
-                }),
-        )
-        .when(on("model"), |d| {
-            d.child(
-                gpui::deferred(
-                    menu("menu-model", theme::MENU_PICKER, cx)
-                        .child(menu_head("Model"))
-                        .children(models.choices().enumerate().map(|(i, m)| {
-                            let selected = models.selected(run_model.as_deref(), m);
-                            let value = m.map(str::to_owned);
-                            model_row(("model", i), None, &target, models, m, selected)
-                                .on_click(cx.listener(move |this, _, _, cx| this.pick_run("model", value.clone(), cx)))
-                        })),
-                )
-                .with_priority(2),
-            )
-        });
-    let options = div()
-        .relative()
-        .flex_none()
-        .child(
-            picker("pick-options", on("options"))
-                .px(px(theme::SPACE_6))
-                .child(icon(Glyph::Options, theme::ICON_SM, if changed { theme::cyan() } else { theme::body() }))
-                .when(!on("options"), |d| d.tooltip(tip(if speed { "Account, speed and effort" } else { "Account and effort" })))
-                .on_click({
-                    let dir = dir.clone();
-                    cx.listener(move |this, _, _, cx| this.toggle_picker(at, "options", &dir, cx))
-                }),
-        )
-        .when(on("options"), |d| {
-            d.child(
-                gpui::deferred(
-                    // The last control of the row, which ends at a side panel's right edge.
-                    menu_left("menu-options", theme::MENU_PICKER, cx)
-                        .when(speed, |d| d.max_h(px(412.)))
-                        .child(menu_head("Account"))
-                        .child(
-                            menu_row(
-                                "account-default",
-                                None,
-                                "Default".into(),
-                                accounts.iter().find(|a| a.default).map(|a| a.name.clone()),
-                                run_account.is_none(),
-                            )
-                            .on_click({
-                                let value: Option<String> = None;
-                                cx.listener(move |this, _, _, cx| this.pick_run("account", value.clone(), cx))
-                            }),
-                        )
-                        .children(accounts.iter().enumerate().map(|(i, a)| {
-                            let row = menu_row(
-                                ("account", i),
-                                None,
-                                a.name.clone(),
-                                (!a.ok).then(|| "signed out".to_string()),
-                                run_account.as_deref() == Some(a.name.as_str()),
-                            );
-                            // A signed-out account would only fail at start: it leads to Accounts,
-                            // as a preset that needs a sign-in does.
-                            if !a.ok {
-                                let why = format!("Sign in to {} to use it. Opens Accounts.", a.name);
-                                return row.text_color(theme::muted()).tooltip(tip(why)).on_click(cx.listener(|this, _, _, cx| {
-                                    this.run_menu = None;
-                                    this.go(Page::Accounts, cx);
-                                }));
-                            }
-                            row.on_click({
-                                let value: Option<String> = Some(a.name.clone());
-                                cx.listener(move |this, _, _, cx| this.pick_run("account", value.clone(), cx))
-                            })
-                        }))
-                        .child(div().my(px(theme::SPACE_4)).h(px(1.)).flex_none().bg(theme::rule()))
-                        .when(speed, |d| {
-                            let spec = run_spec(&target, run_model.as_deref(), run_effort.as_deref(), run_account.as_deref());
-                            let offered = shell
-                                .project_threads
-                                .values()
-                                .find(|t| t.spec.dir == dir && t.current_spec().argv.last() == Some(&spec))
-                                .and_then(|t| t.speeds());
-                            d.child(menu_head("Speed"))
-                                .child(speed_picker(target == "codex", run_speed, offered, cx))
-                                .child(div().my(px(theme::SPACE_4)).h(px(1.)).flex_none().bg(theme::rule()))
-                        })
-                        .child(menu_head("Effort"))
-                        .child(menu_row("effort-default", None, "Default".into(), None, run_effort.is_none()).on_click({
-                            let value: Option<String> = None;
-                            cx.listener(move |this, _, _, cx| this.pick_run("effort", value.clone(), cx))
-                        }))
-                        .children(["low", "medium", "high", "xhigh", "max"].into_iter().enumerate().map(|(i, e)| {
-                            // A menu row starts with a capital: "Extra high".
-                            let name = crate::model::effort_name(e);
-                            let name = name[..1].to_uppercase() + &name[1..];
-                            menu_row(("effort", i), None, name, None, run_effort.as_deref() == Some(e)).on_click(
-                                {
-                                    let value: Option<String> = Some(e.to_string());
-                                    cx.listener(move |this, _, _, cx| this.pick_run("effort", value.clone(), cx))
-                                },
-                            )
-                        })),
-                )
-                .with_priority(2),
-            )
-        });
-    div().flex().items_center().gap(px(theme::SPACE_2)).min_w_0().child(agent).child(model).child(options)
-}
-
 /// The panel for several picked tasks: one row per task, and at the foot one run for all of them.
 fn picked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
     let tasks: Vec<(&Project, &Task)> = shell
@@ -5843,94 +5330,6 @@ pub fn queued(shell: &Shell, to: crate::queue::To, cx: &mut Context<Shell>) -> O
                 .children(rows),
         ),
     )
-}
-
-/// One card for writing to an agent: the message on top, and under it what the place adds
-/// (such as which agent answers) and the button that sends. Return sends too. While the agent
-/// works the button queues the message for after its answer, and a second button stops it.
-pub fn message_box(
-    input: gpui::Entity<crate::input::TextInput>,
-    editing: bool,
-    busy: bool,
-    ready: bool,
-    why: &'static str,
-    send: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
-    stop: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
-) -> Div {
-    let (id, glyph, hint) = if editing {
-        ("message-save", Glyph::Ticked, "Saves the changes to the queued message  ⏎")
-    } else if busy {
-        ("message-queue", Glyph::Waits, "Queue, sent after this answer  ⏎")
-    } else {
-        ("message-send", Glyph::Send, "Send  ⏎")
-    };
-    let submit = if ready {
-        compose_action(id, true)
-            .bg(theme::amber())
-            .hover(|s| s.bg(theme::amber_hover()))
-            .child(icon(glyph, theme::ICON_MD, theme::on_accent()))
-            .tooltip(tip(hint))
-            .on_click(send)
-    } else {
-        compose_idle(id, glyph, why)
-    };
-    let actions =
-        div().flex().gap(px(theme::SPACE_6)).child(submit).when(busy, |d| d.child(compose_stop("message-stop", "Stop the agent").on_click(stop)));
-    compose_card(input, None, actions, 12.)
-}
-
-pub(super) fn compose_stop(id: &'static str, hint: &'static str) -> gpui::Stateful<Div> {
-    compose_action(id, true)
-        .bg(theme::white(0.10)) // wash: the Stop button in a message field, filled enough to read on the field
-        .hover(|s| s.bg(theme::white(0.16))) // wash: the Stop button under the pointer
-        .child(div().size(px(9.)).rounded(px(theme::RADIUS_2)).bg(theme::text()))
-        .tooltip(tip(hint))
-}
-
-fn compose_action(id: &'static str, enabled: bool) -> gpui::Stateful<Div> {
-    action_if(id, enabled).size(px(theme::HEIGHT_REGULAR)).flex().flex_none().items_center().justify_center().rounded(px(theme::RADIUS_8))
-}
-
-/// A message card's button that cannot be pressed now: the shared disabled look, framed as
-/// `idle_button` is, so it never reads as a resting button.
-fn compose_idle(id: &'static str, glyph: Glyph, why: &'static str) -> gpui::Stateful<Div> {
-    disabled(compose_action(id, false).border_1().border_color(theme::ring()), why).child(icon(glyph, theme::ICON_MD, theme::text_disabled()))
-}
-
-pub(super) fn compose_card(input: gpui::Entity<crate::input::TextInput>, tools: Option<Div>, act: impl IntoElement, bottom: f32) -> Div {
-    let focus = input.clone();
-    div()
-        .rounded(px(theme::RADIUS_12))
-        .bg(theme::inset())
-        .border_1()
-        .map(|d| crate::input::framed(d, &input, theme::border_field()))
-        .cursor(gpui::CursorStyle::IBeam)
-        .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
-            window.focus(&focus.read(cx).focus_handle(cx), cx);
-        })
-        .child(div().px(px(theme::SPACE_16)).pt(px(theme::SPACE_12)).pb(px(bottom)).child(input))
-        .child(div().pl(px(theme::SPACE_8)).pr(px(theme::SPACE_6)).pb(px(theme::SPACE_6)).flex().items_center().gap(px(theme::SPACE_8)).children(tools).child(div().flex_1()).child(act))
-}
-
-/// The message card for a note that is added, not sent: a plus where the arrow is.
-pub fn note_box(
-    input: gpui::Entity<crate::input::TextInput>,
-    ready: bool,
-    why: &'static str,
-    does: &'static str,
-    add: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
-) -> Div {
-    let act = if ready {
-        compose_action("note-add", true)
-            .bg(theme::amber())
-            .hover(|s| s.bg(theme::amber_hover()))
-            .child(icon(Glyph::Add, theme::ICON_MD, theme::on_accent()))
-            .tooltip(tip(does))
-            .on_click(add)
-    } else {
-        compose_idle("note-add", Glyph::Add, why)
-    };
-    compose_card(input, None, act, 4.)
 }
 
 /// The messages of a conversation, oldest first. An agent's message is text to select and
@@ -7580,6 +6979,2416 @@ fn activity(w: &World, p: &Project, t: &Task, log: &[String], talking: bool, cx:
     }))
 }
 
+impl Shell {
+    /// Opens the task `create_task` asked for once the world lists it. Past `OPEN_LISTED_WAIT` its
+    /// panel says the task is filed but not listed, and the task still opens if it comes.
+    pub(crate) fn open_listed(&mut self, cx: &mut Context<Self>) {
+        let Some((project, path, asked)) = self.open_when_listed.clone() else { return };
+        let listed = {
+            let shared = self.shared().clone();
+            let world = shared.world.lock().unwrap_or_else(|e| e.into_inner());
+            let folder = path.strip_suffix("/task.md").unwrap_or(&path);
+            world.project(&project).and_then(|p| p.tasks.iter().chain(p.backlog.iter()).find(|t| t.path == folder)).map(|t| t.id.clone())
+        };
+        if let Some(id) = listed {
+            self.open_when_listed = None;
+            self.open_task(&project, &id, cx);
+        } else if now() - asked > OPEN_LISTED_WAIT && !self.opening_late {
+            // The task was filed; only the board has not read it. The panel says so and keeps
+            // waiting, so the task still opens if it is listed later.
+            self.opening_late = true;
+            cx.notify();
+        }
+    }
+
+    /// The code a note about `path:line` points at: that line and the two before it, each with
+    /// its number and whether the open fork added it. From the open fork's diff when the note is
+    /// in that fork's conversation (`thread`, its address) and the line is in the diff, which also
+    /// gives the diff's row to go to; else from the file in `dir`.
+    pub fn snippet(&self, thread: usize, dir: &str, place: &str) -> Option<Snippet> {
+        let (file, line) = place.rsplit_once(':')?;
+        let line: u32 = line.parse().ok()?;
+        let rows = self.open_rows().filter(|_| is_open_fork_thread(self.landing.as_ref(), &self.fork_threads, thread));
+        if let Some(rows) = rows {
+            // Indexed once per diff read: a conversation is drawn many times a second, with each note.
+            let mut index = self.snippet_rows.borrow_mut();
+            if !index.as_ref().is_some_and(|(indexed, _)| Arc::ptr_eq(indexed, &rows)) {
+                *index = Some((rows.clone(), row_index(&rows)));
+            }
+            let (_, index) = index.as_ref().expect("indexed above");
+            if let Some(&(ix, start)) = index.get(file).and_then(|lines| lines.get(&line)) {
+                let lines = rows[start.max(ix.saturating_sub(2))..=ix]
+                    .iter()
+                    .filter(|r| matches!(r.kind, RowKind::Add | RowKind::Context))
+                    .filter_map(|r| Some((r.new?, r.text.clone(), r.kind == RowKind::Add)))
+                    .collect();
+                return Some((lines, Some(ix)));
+            }
+        }
+        // Read once per file while the same work is open: a conversation is drawn many times a second.
+        let path = format!("{dir}/{file}");
+        let mut kept = self.snippets.borrow_mut();
+        if kept.0 != self.landing {
+            *kept = (self.landing.clone(), Vec::new());
+        }
+        let kept = &mut kept.1;
+        match kept.iter().position(|(p, _)| *p == path) {
+            Some(at) => {
+                let file = kept.remove(at);
+                kept.push(file);
+            }
+            None => {
+                let text = std::fs::metadata(&path)
+                    .ok()
+                    .filter(|m| m.is_file() && m.len() < 2_000_000)
+                    .and_then(|_| std::fs::read_to_string(&path).ok())
+                    .map(|t| t.lines().map(str::to_string).collect());
+                kept.push((path, text));
+                if kept.len() > SNIPPET_FILES {
+                    kept.remove(0);
+                }
+            }
+        }
+        let all = kept.last()?.1.as_ref()?;
+        let at = line as usize;
+        (at >= 1 && at <= all.len())
+            .then(|| ((at.saturating_sub(2).max(1)..=at).map(|n| (n as u32, all[n - 1].clone(), false)).collect(), None))
+    }
+
+    /// Goes to what a note points at: its line in the open fork's diff, or the file in the editor.
+    pub fn open_place(&mut self, dir: &str, place: &str, row: Option<usize>, cx: &mut Context<Self>) {
+        match row {
+            Some(row) => {
+                self.dismiss_transient_controls();
+                self.page = Page::Review;
+                views::review::show_row(self, row);
+                cx.notify();
+            }
+            None => self.open_link(&format!("file:{dir}/{place}"), cx),
+        }
+    }
+
+    fn action_project(&self, origin: &str, dir: &str) -> Option<String> {
+        let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+        action_project(&world, origin, dir).map(|p| p.name.clone())
+    }
+
+    /// Resolve the checkout again on click. A fork can disappear while a hint is visible.
+    /// Removes a checkout's network approval marker that coop can no longer check, because the
+    /// state it names is gone, and opens the review of the project's network access. coop leaves
+    /// the removal to a person, so this runs only on a press.
+    pub fn renew_network_approval(&mut self, origin: &str, dir: &str, cx: &mut Context<Self>) {
+        if self.mode == Mode::Demo {
+            return self.say("Simulated data. On this Mac it would remove the old approval and open the review", cx);
+        }
+        let marker = std::path::Path::new(dir).join(".coop-network-approval");
+        // Only the file coop writes there: a folder or a link in its place is not removed.
+        match std::fs::symlink_metadata(&marker) {
+            Ok(meta) if meta.is_file() => {
+                if let Err(err) = std::fs::remove_file(&marker) {
+                    return self.warn(format!("Could not remove {}: {err}", marker.display()), cx);
+                }
+            }
+            Ok(_) => return self.warn(format!("{} is not a file. Look at it before removing it.", marker.display()), cx),
+            Err(_) => {}
+        }
+        self.run_coop_fix(origin, dir, &["coop".to_string(), "approve".to_string()], cx);
+    }
+
+    pub fn run_coop_fix(&mut self, origin: &str, dir: &str, argv: &[String], cx: &mut Context<Self>) {
+        let Some(project) = self.action_project(origin, dir) else {
+            return self.warn("That checkout is no longer available.", cx);
+        };
+        let approve = argv.get(1).is_some_and(|a| a == "approve");
+        if approve && dir == origin {
+            return self.open_approval(&project, cx);
+        }
+        // A fork is reviewed by coop in that checkout, in the same panel.
+        if approve {
+            let fork = {
+                let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+                world.project(&project).and_then(|p| p.forks.iter().find(|f| f.path == dir)).map(|f| f.name.clone())
+            };
+            return match fork {
+                Some(fork) => self.open_fork_approval(&project, &fork, dir, cx),
+                None => self.warn("That checkout is no longer available.", cx),
+            };
+        }
+        self.console(&format!("Build · {project}"), dir, argv, false, cx);
+    }
+
+    /// Where a conversation's stops (the person's messages and open questions) are noted as it
+    /// is drawn, for the arrows that step between them: the open task's, or the project's in
+    /// the drawer. None for a conversation that has no such arrows.
+    pub fn tops_of(&self, thread: &Arc<crate::acp::Thread>) -> Option<Rc<RefCell<Vec<f32>>>> {
+        // A task that runs in a fork has one conversation, drawn in the task's panel and on the
+        // fork's review: the page says which of the two is drawing it.
+        if self.page == Page::Review
+            && let Some(Landing::Fork { project, name }) = &self.landing
+            && self.fork_thread(project, name).is_some_and(|open| Arc::ptr_eq(&open, thread))
+        {
+            return Some(self.fork_tops.clone());
+        }
+        if self.open_thread().is_some_and(|open| Arc::ptr_eq(&open, thread)) {
+            return Some(self.question_tops.clone());
+        }
+        let shown = self.agent_open.as_ref().and_then(|p| self.project_threads.get(p));
+        shown.is_some_and(|open| Arc::ptr_eq(open, thread)).then(|| self.agent_tops.clone())
+    }
+
+    /// The scrolling place a conversation is drawn in, as `tops_of` decides it, with where it
+    /// was last drawn there.
+    pub fn talk_place(&self, thread: &Arc<crate::acp::Thread>) -> Option<(gpui::ScrollHandle, TalkPlace)> {
+        let tops = self.tops_of(thread)?;
+        let place = if Rc::ptr_eq(&tops, &self.fork_tops) {
+            "fork-thread"
+        } else if Rc::ptr_eq(&tops, &self.question_tops) {
+            "task-body"
+        } else {
+            "agent-thread"
+        };
+        Some((self.scroll(place).handle, self.talk_places.borrow_mut().entry(place).or_default().clone()))
+    }
+
+    pub fn send_thread(&mut self, cx: &mut Context<Self>) {
+        let typed = self.thread_input.read(cx).text().trim().to_string();
+        let Some((project, id)) = self.task.clone() else { return };
+        if self.queue_if_busy(crate::queue::To::Task(project.clone(), id.clone()), self.open_thread(), &typed, cx) {
+            return;
+        }
+        let (mut text, asked) = self.outgoing(self.open_thread().as_ref(), &typed, cx);
+        if !self.link_files(&mut text, 0, &self.message_files) {
+            return self.warn("The file or its folder changed. Reattach the files before sending.", cx);
+        }
+        if text.is_empty() || !self.say_to_task(&project, &id, text, None, cx) {
+            return;
+        }
+        if let Some(thread) = self.open_thread() {
+            thread.bind_decision(&self.answer_key);
+        }
+        self.clear_asks(&asked, cx);
+        self.message_files.clear();
+        self.thread_input.update(cx, |i, cx| i.set_text("", cx));
+        cx.notify();
+    }
+
+    pub fn stop_thread(&mut self, cx: &mut Context<Self>) {
+        if let Some(t) = self.open_thread() {
+            t.cancel();
+        }
+        if let Some((project, id)) = self.task.clone() {
+            self.queues.pause(&crate::queue::To::Task(project, id), STOPPED);
+        }
+        cx.notify();
+    }
+
+    /// Puts a message from the conversation in the answer field of a blocked task.
+    /// The answers the open task's decision card offers to press.
+    pub fn open_choices(&self) -> crate::views::tasks::Choices {
+        let Some((project, id)) = self.task.clone() else { return Default::default() };
+        let task = {
+            let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+            world.project(&project).and_then(|p| p.tasks.iter().find(|t| t.id == id)).cloned()
+        };
+        task.map(|t| crate::views::tasks::choices(self, &project, &t)).unwrap_or_default()
+    }
+
+    pub fn use_as_answer(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.answer_input.update(cx, |i, cx| i.set_text(text.trim(), cx));
+        // The field then holds the whole answer: no option chosen before is added to it.
+        self.answer_choice = None;
+        // The answer box is the panel's only text box again, at its foot.
+        self.asking_agent = false;
+        let focus = self.answer_input.read(cx).focus_handle(cx);
+        window.focus(&focus, cx);
+        cx.notify();
+    }
+
+    /// Chooses one option of the open question, or clears it when it is the chosen one. It sends
+    /// nothing: a mis-press is seen before it goes.
+    pub fn choose_option(&mut self, option: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let again = self.chosen_option() == Some(option.trim());
+        self.answer_choice = (!again).then(|| (self.answer_key.clone(), option.trim().to_string()));
+        self.asking_agent = false;
+        let focus = self.answer_input.read(cx).focus_handle(cx);
+        window.focus(&focus, cx);
+        cx.notify();
+    }
+
+    /// For demo stages: coop's refusal of the open question's answer, shown as a real one is.
+    pub fn stage_answer_refused(&mut self, why: &str) {
+        self.answer_refused = Some((self.answer_key.clone(), why.to_string()));
+    }
+
+    /// A blocked task's panel: the box at its foot answers the question, or writes to its agent.
+    pub fn ask_agent_instead(&mut self, ask: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.asking_agent = ask;
+        let field = if ask { &self.thread_input } else { &self.answer_input };
+        window.focus(&field.read(cx).focus_handle(cx), cx);
+        cx.notify();
+    }
+
+    /// The investigation a backlog task is under.
+    fn investigation(&self, project: &str, t: &Task) -> Option<&Investigation> {
+        // Only an idea can be under one: a queue card looks at none of them.
+        if !t.more.backlog {
+            return None;
+        }
+        self.investigations.iter().find(|i| i.project == project && i.path == t.path)
+    }
+
+    /// A backlog task whose card stands in the Todo column: it was filed for the queue and
+    /// its investigation has not ended.
+    pub fn held_for_todo(&self, project: &str, t: &Task) -> bool {
+        self.investigation(project, t).is_some_and(|i| i.to_queue)
+    }
+
+    /// What the card of a task under investigation says, when it is under one.
+    pub fn investigating(&self, project: &str, t: &Task) -> Option<Investigating> {
+        let i = self.investigation(project, t)?;
+        Some(if !i.asked {
+            Investigating::Waits
+        } else if self.threads.get(&i.talk_key(&t.id)).is_some_and(|th| th.busy()) {
+            Investigating::Runs
+        } else {
+            Investigating::NeedsYou
+        })
+    }
+
+    /// The card of a task under investigation was dropped on the backlog: it stays there, and
+    /// nothing moves it to todo. False for any other task.
+    pub fn keep_in_backlog(&mut self, project: &str, id: &str, cx: &mut Context<Self>) -> bool {
+        let path = {
+            let shared = self.shared().clone();
+            let world = shared.world.lock().unwrap_or_else(|e| e.into_inner());
+            world.project(project).and_then(|p| p.backlog.iter().find(|t| t.id == id)).map(|t| t.path.clone())
+        };
+        let held = path.and_then(|path| self.investigations.iter().position(|i| i.project == project && i.path == path && i.to_queue));
+        let Some(at) = held else { return false };
+        self.investigations[at].to_queue = false;
+        // One the agent has answered waits for nothing else: it ends here.
+        let i = &self.investigations[at];
+        let said = self.threads.get(&i.talk_key(id)).filter(|t| i.asked && !t.busy());
+        if said.is_some_and(|t| !investigation_unanswered(&t.items())) {
+            self.investigations.remove(at);
+        }
+        cx.notify();
+        true
+    }
+
+    /// Each frame: starts the investigations that wait, a few at a time, and reads the reply of
+    /// each one whose agent has answered. A task filed for the queue moves to todo when that
+    /// reply offers the move for it and asks nothing; with a question it stays in the backlog
+    /// until a later reply does. One filed for the backlog is left there after the first reply.
+    pub fn sync_investigations(&mut self, cx: &mut Context<Self>) {
+        if self.investigations.is_empty() {
+            return;
+        }
+        // Each one's task as the board has it now, and whether the backlog was read without it.
+        let listed: Vec<(Option<String>, bool)> = {
+            let shared = self.shared().clone();
+            let world = shared.world.lock().unwrap_or_else(|e| e.into_inner());
+            self.investigations
+                .iter()
+                .map(|i| {
+                    let p = world.project(&i.project);
+                    (world.idea_at(&i.project, &i.path).map(|t| t.id.clone()), p.is_none_or(|p| p.loaded))
+                })
+                .collect()
+        };
+        let busy = |this: &Self, i: &Investigation, id: &str| this.threads.get(&i.talk_key(id)).is_some_and(|t| t.busy());
+        let mut running = self
+            .investigations
+            .iter()
+            .zip(&listed)
+            .filter(|(i, (id, _))| i.asked && id.as_ref().is_some_and(|id| busy(self, i, id)))
+            .count();
+        let mut ended = Vec::new();
+        for (at, (id, gone)) in listed.into_iter().enumerate() {
+            let mut i = self.investigations[at].clone();
+            let Some(id) = id else {
+                // It left the backlog some other way: promoted, deleted, or its project is gone.
+                // One reading can miss it, while its task.md is being written or before a new
+                // task is listed, so it ends only after a minute without it.
+                if !gone {
+                    self.investigations[at].missing = None;
+                } else if now() - *self.investigations[at].missing.get_or_insert_with(now) > 60.0 {
+                    ended.push(at);
+                }
+                continue;
+            };
+            self.investigations[at].missing = None;
+            // Another queue's task has the same id now, so the board names this one by its
+            // queue. Its conversation moves along, to where the task's panel looks for it.
+            if !i.talk.is_empty() && i.talk != id {
+                if let Some(thread) = self.threads.remove(&i.talk_key(&id)) {
+                    self.threads.insert((i.project.clone(), id.clone()), thread);
+                }
+                i.talk = id.clone();
+                self.investigations[at].talk = id.clone();
+            }
+            let key = i.talk_key(&id);
+            if !i.asked {
+                if running >= INVESTIGATIONS_AT_ONCE || busy(self, &i, &id) {
+                    continue;
+                }
+                let (said, shown) = i.message();
+                if self.mode == Mode::Demo {
+                    use crate::acp::{Item, State, Thread};
+                    let items = vec![Item::Coop(shown), Item::Tool("Read task.md".into())];
+                    self.threads.insert(key, Thread::shown(items, State::Working));
+                    self.thread_follow.set(true);
+                } else {
+                    // The window starts it, not a press: the place whose pickers are on screen
+                    // stays the one in use, so a choice made there is kept for that place.
+                    let place = self.pick_scope.clone();
+                    let sent = self.say_to_task(&i.project, &id, said, Some(&shown), cx);
+                    if let Some((kind, dir)) = place.split_once('\t')
+                        && let Ok(kind) = kind.parse::<u8>()
+                    {
+                        self.use_picks(kind, dir);
+                    }
+                    if !sent {
+                        ended.push(at);
+                        continue;
+                    }
+                }
+                running += 1;
+                let started = &mut self.investigations[at];
+                (started.asked, started.since, started.talk) = (true, now(), id.clone());
+                cx.notify();
+                continue;
+            }
+            // After a restart the conversation is read back from its file, once.
+            if !self.threads.contains_key(&key) && i.judged.is_none() {
+                self.kept_thread(&key.0, &key.1);
+            }
+            // With no conversation, or one the agent never answered in, it could not start. The
+            // card says it waits for the person, whose next message there carries the instruction.
+            let Some(thread) = self.threads.get(&key).cloned() else {
+                self.investigations[at].judged = Some((0, 0));
+                continue;
+            };
+            if thread.busy() {
+                // The simulated agent takes a few seconds, then describes the task.
+                if self.mode == Mode::Demo && now() - i.since > 5.0 {
+                    use crate::acp::Item;
+                    self.demo.update(|w| demo::describe(w, &i.project, &id));
+                    thread.push(Item::Tool("Search the code".into()));
+                    thread.push(Item::Tool("Edit task.md".into()));
+                    thread.push(Item::Agent(format!(
+                        "Simulated: I read the code this task concerns and described it in its task.md: where the change goes, what must be true when it is finished, and three steps. Nothing here needs your decision.\n\n```actions\npromote {id}\n```"
+                    )));
+                    cx.notify();
+                }
+                continue;
+            }
+            // Another agent that took the conversation over counts its changes from the start.
+            let rev = (thread.key(), thread.rev());
+            if i.judged == Some(rev) {
+                continue;
+            }
+            self.investigations[at].judged = Some(rev);
+            cx.notify();
+            let items = thread.items();
+            if investigation_unanswered(&items) {
+                continue;
+            }
+            let ready = investigation_report(&items, &id) == Report::Ready;
+            if ready && i.to_queue {
+                self.promote(&i.project, &id, cx);
+            }
+            if ready || !i.to_queue {
+                ended.push(at);
+            }
+        }
+        for at in ended.into_iter().rev() {
+            self.investigations.remove(at);
+        }
+    }
+
+    /// The normal composer owns paste, file drops, screenshot comments and undo.
+    /// Park its draft before loading the queued message, including its attachment tags.
+    pub fn edit_queued(&mut self, to: crate::queue::To, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        if self.composer_to(to.slot()).as_ref() != Some(&to) || self.queue_held(&to, id) {
+            return;
+        }
+        if let Some(open) = self.queues.editing(&to) {
+            if open != id {
+                return self.warn("Save or cancel the current edit first.", cx);
+            }
+        } else {
+            let Some(message) = self.queues.get(&to, id).cloned() else { return };
+            self.stash_drafts(cx);
+            self.queues.begin_edit(&to, id);
+            let (input, files) = self.composer_parts(to.slot());
+            *files = message.files;
+            input.update(cx, |i, cx| i.set_text(&message.text, cx));
+        }
+        let (input, _) = self.composer_parts(to.slot());
+        window.focus(&input.read(cx).focus_handle(cx), cx);
+        cx.notify();
+    }
+
+    /// Whether a queued message is on its way, or chosen to go once the answer stops: it cannot
+    /// be edited then.
+    pub fn queue_held(&self, to: &crate::queue::To, id: u64) -> bool {
+        self.on_its_way(to, id) || self.queues.line(to).and_then(|l| l.now.as_ref()).is_some_and(|now| now.contains(&id))
+    }
+
+    /// Says which task's documents are drawn, and drops the fields that held another task's.
+    pub fn keep_doc_readers(&self, project: &str, id: &str) {
+        let mut of = self.doc_readers_of.borrow_mut();
+        if of.0 != project || of.1 != id {
+            *of = (project.to_string(), id.to_string());
+            self.readers.borrow_mut().retain(|key, _| key.0 != DOC_READERS);
+        }
+    }
+
+    /// A person's message as it is read, with the files it names as tags. Kept per message.
+    pub fn said_rich(&self, key: (usize, usize), version: u64, text: &str, dir: &str) -> Rc<crate::markdown::Rich> {
+        let mut said = self.said.borrow_mut();
+        if let Some((saved, rich)) = said.get(&key)
+            && *saved == version
+        {
+            return rich.clone();
+        }
+        let rich = if !text.contains("[@") && !text.contains("\n\nAttached files:\n") {
+            Rc::new(crate::markdown::Rich::plain(text))
+        } else {
+            Rc::new(crate::markdown::mentions(text, (!dir.is_empty()).then(|| std::path::Path::new(dir))))
+        };
+        said.insert(key, (version, rich.clone()));
+        rich
+    }
+
+    /// Keeps what offers may name: each project's tasks, forks and running boxes, and what of
+    /// them is at work now.
+    pub(crate) fn note_offers(&self, w: &World) {
+        let mut facts = self.offer_facts.borrow_mut();
+        facts.revision = Some(w.revision);
+        facts.paths = w.projects.iter().map(|p| (p.path.clone(), p.name.clone())).collect();
+        facts.projects = w
+            .projects
+            .iter()
+            .map(|p| {
+                let known = ProjectFacts {
+                    tasks: p.tasks.clone(),
+                    backlog: p.backlog.clone(),
+                    forks: p.forks.iter().map(|f| (f.name.clone(), f.running)).collect(),
+                    serves: p.dev_server,
+                    boxes: w.runs.iter().filter(|r| r.project == p.name).map(|r| (r.id.clone(), r.agent.clone(), r.name.clone())).collect(),
+                    looping: w.runs.iter().any(|r| r.project == p.name && r.kind == RunKind::Loop),
+                    tagged: w.shipped.iter().filter(|c| c.project == p.name).fold(HashMap::new(), |mut n, c| {
+                        *n.entry(c.task.clone()).or_insert(0) += 1;
+                        n
+                    }),
+                };
+                (p.name.clone(), known)
+            })
+            .collect();
+    }
+
+    /// How one offer reads and whether it can be pressed: what it names by its title, why not
+    /// when what it names is not there, and what it has become when the thing it would start
+    /// is at work. `thread` is the conversation it is in; `taken`, that it was pressed.
+    pub fn offer_look(&self, thread: usize, dir: &str, kind: &str, about: &str, taken: bool) -> OfferLook {
+        let facts = self.offer_facts.borrow();
+        let own = facts.paths.get(dir).cloned().or_else(|| self.task.as_ref().map(|t| t.0.clone())).unwrap_or_default();
+        // As `offer_about`: `<project>/<name>`, or a project alone.
+        let (project, name) = match about.split_once('/').filter(|(p, rest)| !rest.is_empty() && facts.projects.contains_key(*p)) {
+            Some((p, rest)) => (p.to_string(), rest.to_string()),
+            None if facts.projects.contains_key(about) => (about.to_string(), String::new()),
+            None => (own.clone(), about.to_string()),
+        };
+        // A fork of this conversation's own project, by its exact name: Start preview's review for it.
+        if kind == "preview" {
+            let serves = facts.projects.get(&own).map(|k| k.serves);
+            let why_not = match serves {
+                _ if !self.offer_names_fork(dir, about) => Some(format!("{own} has no fork named {about}.")),
+                Some(false) => Some(format!("{own} has no dev server command, so there is nothing to preview.")),
+                _ => None,
+            };
+            return OfferLook { shown: about.to_string(), other: None, why_not, now: None, followup: false };
+        }
+        let wide = |text: String| if project == own { text } else { format!("{project}: {text}") };
+        let of = |text: &str| {
+            if project == own {
+                text.to_string()
+            } else {
+                format!("{project}'s {}", text.trim_start_matches("The ").trim_start_matches("the "))
+            }
+        };
+        let known = facts.projects.get(&project);
+        let looping = known.is_some_and(|k| k.looping);
+        let mut now = None;
+        let mut followup = false;
+        let (shown, why_not) = match kind {
+            "answer" => {
+                let task = self.open_thread().is_some_and(|open| open.key() == thread);
+                (
+                    about.to_string(),
+                    (!task).then(|| "Only the task's own conversation can answer its decision. Open the task to answer it.".to_string()),
+                )
+            }
+            "task" => (about.to_string(), None),
+            // A landed commit, by its id: the button opens its undo card, which says what it covers.
+            "undo" => (wide(name.chars().take(8).collect()), None),
+            // A name that is no project is shown as written, so the button says what was asked.
+            "queue" | "stop-queue" | "approve" | "push" if !name.is_empty() => {
+                return OfferLook {
+                    shown: name.clone(),
+                    other: Some(name.clone()),
+                    why_not: Some(format!("There is no project named {name}.")),
+                    now: None,
+                    followup: false,
+                };
+            }
+            "queue" => {
+                if looping {
+                    now = Some((of("The queue is running"), OfferPress::LoopOutput(project.clone()), "Shows the loop's output."));
+                }
+                (project.clone(), None)
+            }
+            "stop-queue" => {
+                match (taken, looping) {
+                    (true, true) => {
+                        now = Some((
+                            of("The queue stops after its task. Stop it now"),
+                            OfferPress::StopNow(project.clone()),
+                            "Stops the loop at once. The task it is on stays in progress.",
+                        ))
+                    }
+                    (true, false) => now = Some((of("The queue is stopped"), OfferPress::None, "")),
+                    _ => {}
+                }
+                (project.clone(), (!taken && !looping).then(|| format!("No loop is running in {project}.")))
+            }
+            "approve" | "push" => (project.clone(), None),
+            "run" => match known.and_then(|k| k.task(&name)) {
+                Some((title, _, at_work)) => {
+                    if at_work {
+                        now = Some((
+                            wide(format!("\"{title}\" is being worked on")),
+                            OfferPress::OpenTask(project.clone(), name.clone()),
+                            "Opens the task.",
+                        ));
+                    }
+                    (wide(format!("\"{title}\"")), None)
+                }
+                None => (name.clone(), Some(format!("{project} has no task with this id."))),
+            },
+            // A backlog task goes to todo. One that is there already says so.
+            "promote" => {
+                let id = task_target(&name).1;
+                // The task the offer names by its queue, before one with the same id in another.
+                let find = |list: &TaskList| {
+                    let named = list.iter().find(|t| t.id == name).or_else(|| list.iter().find(|t| task_target(&t.id).1 == id));
+                    named.map(|t| (t.id.clone(), t.title.clone()))
+                };
+                match (known.and_then(|k| find(&k.backlog)), known.and_then(|k| find(&k.tasks))) {
+                    (Some((_, title)), _) => (wide(format!("\"{title}\"")), None),
+                    (None, Some((key, title))) => {
+                        let open = self.task.as_ref().is_some_and(|(p, id)| *p == project && *id == key);
+                        let press = if open { OfferPress::None } else { OfferPress::OpenTask(project.clone(), key) };
+                        now = Some((wide(format!("\"{title}\" is in the queue")), press, "Opens the task."));
+                        (wide(format!("\"{title}\"")), None)
+                    }
+                    (None, None) => (name.clone(), Some(format!("{project} has no task with this id."))),
+                }
+            }
+            "decide" => {
+                let (id, answer) = name.split_once(' ').unwrap_or((&name, ""));
+                match known.and_then(|k| k.task(id)) {
+                    Some((title, true, _)) => (format!("{}: {}", wide(format!("\"{title}\"")), answer.trim()), None),
+                    Some((title, false, _)) => {
+                        (format!("\"{title}\": {}", answer.trim()), Some("That task is not waiting for an answer.".to_string()))
+                    }
+                    None => (format!("{id}: {}", answer.trim()), Some(format!("{project} has no task with this id."))),
+                }
+            }
+            // Tasks whose screenshots to show, any project's: "<id> <project>/<id> …".
+            "screens" => {
+                let named = Self::screens_named(&own, about, |p| facts.projects.contains_key(p));
+                let found: Vec<&Task> = named
+                    .iter()
+                    .filter_map(|(p, id)| {
+                        let k = facts.projects.get(p)?;
+                        k.tasks.iter().chain(k.backlog.iter()).find(|t| t.id == *id || task_target(&t.id).1 == id)
+                    })
+                    .collect();
+                let shown = match (named.len(), found.first()) {
+                    (1, Some(t)) => format!("\"{}\"", t.title),
+                    (n, _) => format!("{n} tasks"),
+                };
+                let why = if found.is_empty() {
+                    Some("No task here has these ids.".to_string())
+                } else if found.iter().all(|t| t.more.shots.is_empty()) {
+                    Some("None of these tasks has screenshots.".to_string())
+                } else {
+                    None
+                };
+                (shown, why)
+            }
+            // Several todo tasks for one new fork: "<fork> <id> <id> …".
+            "group" => {
+                let mut words = name.split_whitespace();
+                let fork = fork_name(words.next().unwrap_or_default());
+                let ids: Vec<&str> = words.collect();
+                let found: Vec<Option<&Task>> = ids.iter().map(|id| known.and_then(|k| k.tasks.iter().find(|t| t.id == *id || task_target(&t.id).1 == *id))).collect();
+                let titles: Vec<String> = found.iter().zip(&ids).map(|(t, id)| t.map(|t| format!("\"{}\"", t.title)).unwrap_or_else(|| id.to_string())).collect();
+                let why = if fork.is_empty() {
+                    Some("The fork needs a name of lowercase letters, digits and dashes.".to_string())
+                } else if known.is_some_and(|k| k.forks.contains_key(&fork)) {
+                    Some(format!("{project} already has a fork named {fork}."))
+                } else if let Some(at) = found.iter().position(Option::is_none) {
+                    Some(format!("{project} has no task with the id {}.", ids[at]))
+                } else if let Some(t) = found.iter().flatten().find(|t| t.state != TaskState::Todo || t.more.backlog) {
+                    Some(format!("\"{}\" is not in Todo.", t.title))
+                } else {
+                    found.iter().flatten().find(|t| t.worker.is_some() || t.fork.is_some()).map(|t| format!("\"{}\" is already being worked on.", t.title))
+                };
+                (wide(format!("{} tasks in fork {fork}: {}", ids.len(), titles.join(", "))), why.filter(|_| !taken))
+            }
+            // A done task goes back to todo with feedback.
+            "reopen" => {
+                let (id, feedback) = name.split_once(' ').unwrap_or((&name, ""));
+                match known.and_then(|k| k.tasks.iter().find(|t| t.id == id || task_target(&t.id).1 == id)) {
+                    Some(t) => {
+                        // coop refuses a reopen this many commits carry: the press files a follow-up instead.
+                        followup = t.state == TaskState::Done && reopen_cannot_take(known.map_or(0, |k| k.tagged(&t.id)));
+                        (
+                            format!("{}: {}", wide(format!("\"{}\"", t.title)), feedback.trim()),
+                            (t.state != TaskState::Done && !taken).then(|| "That task is not done. A blocked task takes an answer, and an open one can be changed in its conversation.".to_string()),
+                        )
+                    }
+                    None => (format!("{id}: {}", feedback.trim()), (!taken).then(|| format!("{project} has no task with this id among the ones this window lists."))),
+                }
+            }
+            // A fork's agent gets feedback and its loop starts on it.
+            "rework" => {
+                let (fork, feedback) = name.split_once(' ').unwrap_or((&name, ""));
+                let why = match known.and_then(|k| k.forks.get(fork)) {
+                    None => Some(format!("{project} has no fork named {fork}.")),
+                    Some(true) => Some("That fork's loop is running. Stop it or wait for it first.".to_string()),
+                    Some(false) => None,
+                };
+                (format!("{}: {}", wide(fork.to_string()), feedback.trim()), why.filter(|_| !taken))
+            }
+            "review" | "merge" => (
+                wide(name.clone()),
+                (!known.is_some_and(|k| k.forks.contains_key(&name))).then(|| format!("{project} has no fork named {name}.")),
+            ),
+            "stop" => match known.and_then(|k| k.forks.get(&name)) {
+                Some(running) => (wide(name.clone()), (!taken && !running).then(|| "That fork's loop is not running.".to_string())),
+                None => (wide(name.clone()), Some(format!("{project} has no fork named {name}."))),
+            },
+            "stop-box" => {
+                let found: Vec<(&String, &(String, String, String))> = facts
+                    .projects
+                    .iter()
+                    .flat_map(|(p, k)| k.boxes.iter().map(move |b| (p, b)))
+                    .filter(|(_, (id, _, _))| name.len() >= 4 && id.starts_with(&name))
+                    .collect();
+                match found.as_slice() {
+                    [(of, (id, agent, label))] => {
+                        // The box of the agent that wrote the offer says so: stopping it ends this conversation's agent.
+                        let who = if is_super_agent_label(label)
+                            && **of == own
+                            && self.agent_open.is_some()
+                        {
+                            "this agent".to_string()
+                        } else {
+                            agent.clone()
+                        };
+                        (format!("{}{}", &id[..id.len().min(8)], if who.is_empty() { String::new() } else { format!(" · {who}") }), None)
+                    }
+                    [] => (name.chars().take(8).collect(), (!taken).then(|| "No running box has this id.".to_string())),
+                    _ => (name.chars().take(8).collect(), Some("More than one running box starts with this id.".to_string())),
+                }
+            }
+            _ => (about.to_string(), None),
+        };
+        OfferLook { shown, other: (project != own).then_some(project), why_not, now, followup }
+    }
+
+    /// The offer's conversation's project has a fork of exactly this name. A preview offer that
+    /// names none draws no button.
+    pub fn offer_names_fork(&self, dir: &str, name: &str) -> bool {
+        let facts = self.offer_facts.borrow();
+        let own = facts.paths.get(dir).cloned().or_else(|| self.task.as_ref().map(|t| t.0.clone())).unwrap_or_default();
+        facts.projects.get(&own).is_some_and(|k| k.forks.contains_key(name))
+    }
+
+    /// What an offer that shows something at work does when it is pressed.
+    pub fn offer_press(&mut self, press: &OfferPress, cx: &mut Context<Self>) {
+        match press {
+            OfferPress::None => {}
+            OfferPress::OpenTask(project, id) => self.open_task(project, id, cx),
+            OfferPress::LoopOutput(project) => self.show_run_output(project, None, cx),
+            OfferPress::StopNow(project) if self.mode == Mode::Demo => self.say(format!("Simulated: stopped {project}'s loop"), cx),
+            OfferPress::StopNow(project) => {
+                if let Some(dir) = self.project_path(project) {
+                    self.run_quiet(
+                        dir,
+                        vec!["coop".into(), "loop".into(), "stop".into()],
+                        "The loop is stopped. Its task stays in progress.".into(),
+                        cx,
+                    );
+                }
+            }
+        }
+    }
+
+    /// Does one thing an agent offered, on the person's press: runs a task in a fork, or
+    /// files a task. Each offer is taken once.
+    pub fn take_offer(&mut self, key: (usize, usize, usize), dir: &str, kind: &str, about: &str, cx: &mut Context<Self>) {
+        let Some(project) = self.project_at(dir) else { return };
+        if self.offers_taken.contains(&key) || self.offer_look(key.0, dir, kind, about, false).why_not.is_some() {
+            return;
+        }
+        // Stopping takes two presses: the first arms the button, as on the Boxes page.
+        if matches!(kind, "stop" | "stop-queue" | "stop-box") {
+            let arm = Self::offer_arm(key);
+            if !self.delete_waits(&arm) {
+                return self.arm(arm, cx);
+            }
+            self.delete_armed = None;
+        }
+        self.offers_taken.insert(key);
+        match kind {
+            // The answer to the open task's decision, sent as if typed in its answer field.
+            "answer" => {
+                let waiting = self.task.as_ref().is_some_and(|(project, id)| {
+                    let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+                    world.project(project).and_then(|p| p.find_task(id)).is_some_and(|t| t.state == TaskState::Blocked)
+                });
+                if !waiting || self.sending {
+                    self.offers_taken.remove(&key);
+                    return self.warn("This task is not waiting for an answer.", cx);
+                }
+                if !self.answer_input.read(cx).content.is_empty() {
+                    self.offers_taken.remove(&key);
+                    return self.warn("You already have a draft answer. Clear it to use a suggestion.", cx);
+                }
+                self.answer_input.update(cx, |i, cx| i.set_text(about, cx));
+                if !self.open_thread().is_some_and(|thread| thread.answers(&self.answer_key, key.1)) {
+                    // Restored conversations and fork threads shared across tasks can
+                    // contain answers to an earlier question. Let the person check it.
+                    self.offers_taken.remove(&key);
+                    return self.say("Check this suggestion against the current question before sending.", cx);
+                }
+                self.answers_taken.push((key.0, key.1));
+                self.send_answer(cx);
+            }
+            "run" => {
+                let (project, id) = self.offer_about(&project, about);
+                self.run_task(&project, &id, true, cx)
+            }
+            "promote" => {
+                let (project, name) = self.offer_about(&project, about);
+                let idea = {
+                    let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+                    let id = task_target(&name).1;
+                    let ideas = world.project(&project).map(|p| &p.backlog);
+                    let named = ideas.and_then(|l| l.iter().find(|t| t.id == name).or_else(|| l.iter().find(|t| task_target(&t.id).1 == id)));
+                    named.map(|t| t.id.clone())
+                };
+                match idea {
+                    Some(idea) => self.promote(&project, &idea, cx),
+                    // It is in the queue already, which the button says from now on.
+                    None => {
+                        self.offers_taken.remove(&key);
+                    }
+                }
+            }
+            // It only opens the commit and its undo card, so it can be pressed again.
+            "undo" => {
+                self.offers_taken.remove(&key);
+                let (project, sha) = self.offer_about(&project, about);
+                self.ask_undo(&project, &sha, cx);
+            }
+            // It opens the fork and Start preview's review beside it, where the start is approved,
+            // so it can be pressed again.
+            "preview" => {
+                self.offers_taken.remove(&key);
+                self.open_fork(&project, about, cx);
+                self.start_preview(&project, Some(about), cx);
+            }
+            // It only opens a view, so it can be pressed again.
+            "screens" => {
+                self.offers_taken.remove(&key);
+                let pick = {
+                    let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+                    Self::screens_named(&project, about, |p| world.project(p).is_some())
+                };
+                self.show_screens(pick, cx);
+            }
+            "reopen" if self.mode != Mode::Demo || self.offer_look(key.0, dir, kind, about, false).followup => {
+                let followup = self.offer_look(key.0, dir, kind, about, false).followup;
+                let (project, name) = self.offer_about(&project, about);
+                match name.split_once(' ') {
+                    // Known to be refused: no reopen runs, the follow-up task is filed at once.
+                    Some((what, feedback)) if followup => {
+                        self.offers_taken.remove(&key);
+                        match self.reopen_followup(&project, what, feedback.trim()) {
+                            Some(f) => {
+                                self.followups.insert(key, f);
+                                self.create_followup(key, cx);
+                            }
+                            None => self.warn("That project's folder is not here any more.", cx),
+                        }
+                    }
+                    Some((what, feedback)) => self.reopen_offer(key, &project, what, feedback.trim(), cx),
+                    None => _ = self.offers_taken.remove(&key),
+                }
+            }
+            "queue" | "stop-queue" | "approve" | "review" | "merge" | "stop" | "decide" | "stop-box" | "push" | "group" | "reopen" | "rework" => {
+                if !self.take_wide_offer(&project, kind, about, cx) {
+                    self.offers_taken.remove(&key);
+                }
+            }
+            "task" => self.add_task(dir, about, cx),
+            _ => {}
+        }
+        cx.notify();
+    }
+
+    /// Reopens a finished task from an agent's offer, with its state shown at the button in this
+    /// conversation, never over the page: Reopening while coop runs (it waits out another co:op job
+    /// holding the project for a short time), Reopened when it went through. When coop refuses
+    /// because several commits carry the task's trailer, the offer becomes a follow-up task the
+    /// person can create. A busy project or another failure says why under the button, with the
+    /// details to copy, and leaves the offer to press again with the same feedback.
+    fn reopen_offer(&mut self, key: (usize, usize, usize), project: &str, what: &str, feedback: &str, cx: &mut Context<Self>) {
+        let Some(followup) = self.reopen_followup(project, what, feedback) else {
+            self.offers_taken.remove(&key);
+            self.reopening.insert(key, Reopening::Failed { said: "That project's folder is not here any more.".into(), output: String::new() });
+            return cx.notify();
+        };
+        let dir = followup.dir.clone();
+        self.followups.remove(&key);
+        self.reopening.insert(key, Reopening::Running);
+        // The id and the feedback are one argument each. No shell reads them.
+        let mut argv = task_command("reopen", what);
+        argv.insert(4, task_text_arg(feedback));
+        argv.push("--json".into());
+        let shared = self.live.clone();
+        cx.spawn(async move |this, cx| {
+            let at = dir.clone();
+            let result = cx.background_executor().spawn(async move { run_coop(&argv, &dir).ok() }).await;
+            shared.poke.store(true, Ordering::Relaxed);
+            let _ = this.update(cx, |this, cx| {
+                let end = match &result {
+                    Some(out) => reopen_end(out.status.code(), &out.stdout, &out.stderr),
+                    None => reopen_end(None, b"", b""),
+                };
+                this.reopening.remove(&key);
+                match end {
+                    ReopenEnd::Reopened => {}
+                    // coop's own refusal for this case, by its exit code: the feedback goes to a new task.
+                    ReopenEnd::SeveralCommits => {
+                        this.offers_taken.remove(&key);
+                        this.followups.insert(key, followup);
+                    }
+                    ReopenEnd::Not(state) => {
+                        this.offers_taken.remove(&key);
+                        // Diagnostics keeps every failure, as a toast's would be kept.
+                        if let Reopening::Failed { said, output } = &state {
+                            let reason = output.lines().rev().map(str::trim).find(|l| !l.is_empty()).unwrap_or_default();
+                            crate::diagnostics::note(&at, "Reopen task", 0., &format!("{said} · {reason}"));
+                        }
+                        this.reopening.insert(key, state);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The follow-up task that carries a reopen's feedback when coop cannot reopen the task: its
+    /// project and folder, the finished task's title, queue and folder. None when the project's
+    /// folder is gone.
+    fn reopen_followup(&self, project: &str, what: &str, feedback: &str) -> Option<FollowUp> {
+        let dir = self.project_path(project)?;
+        let (title, queue, path) = {
+            let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+            let task = world.project(project).and_then(|p| p.find_task(what));
+            task.map_or((what.to_string(), String::new(), String::new()), |t| (t.title.clone(), t.more.queue.clone(), t.path.clone()))
+        };
+        Some(FollowUp {
+            project: project.to_string(),
+            dir,
+            closed: what.to_string(),
+            title,
+            queue,
+            path,
+            feedback: feedback.to_string(),
+            state: FollowUpState::Offered,
+        })
+    }
+
+    /// Files the follow-up task a refused reopen offered, once: a second press while it is being
+    /// filed, or after, does nothing. A failure says why and offers it again.
+    pub fn create_followup(&mut self, key: (usize, usize, usize), cx: &mut Context<Self>) {
+        let Some(f) = self.followups.get_mut(&key).and_then(|f| f.start().then(|| f.clone())) else { return };
+        let done = format!("Added a follow-up task with your feedback to {}'s queue", f.project);
+        if self.mode == Mode::Demo {
+            let argv = followup_task(&f.closed, &f.title, &f.queue, &f.feedback, "");
+            let mut id = String::new();
+            self.demo.update(|w| id = demo::add_task(w, &f.project, &argv));
+            if let Some(entry) = self.followups.get_mut(&key) {
+                entry.finish(Some(id.clone()));
+            }
+            return self.say_made(done, Made::Task { project: f.project, id }, cx);
+        }
+        let shared = self.live.clone();
+        let (dir, at) = (f.dir.clone(), f.dir.clone());
+        let (closed, title, queue) = (f.closed.clone(), f.title.clone(), f.queue.clone());
+        let (path, feedback) = (f.path.clone(), f.feedback.clone());
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    // The finished task's acceptance criteria travel with the feedback.
+                    let task_md = finished_task_md(&dir, &path).unwrap_or_default();
+                    let mut argv = followup_task(&closed, &title, &queue, &feedback, &task_md);
+                    argv.push("--json".into());
+                    run_coop(&argv, &dir).ok()
+                })
+                .await;
+            shared.poke.store(true, Ordering::Relaxed);
+            let _ = this.update(cx, |this, cx| {
+                // --json prints the new task's id. A task filed without one still counts as filed.
+                let made = result.as_ref().filter(|out| out.status.success()).map(|out| {
+                    let v = serde_json::from_slice::<serde_json::Value>(&out.stdout).ok();
+                    v.and_then(|v| v.get("id").and_then(|id| id.as_str()).map(String::from)).unwrap_or_default()
+                });
+                if let Some(entry) = this.followups.get_mut(&key) {
+                    entry.finish(made.clone());
+                }
+                match (made, result) {
+                    (Some(id), _) if id.is_empty() => this.say(done, cx),
+                    (Some(id), _) => this.say_made(done, Made::Task { project: f.project, id }, cx),
+                    (None, Some(out)) => {
+                        let said = command_failure(&out.stdout, &out.stderr)
+                            .map(|l| plain_line(&l))
+                            .unwrap_or_else(|| "co:op did not add the task.".into());
+                        let all = format!("{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+                        this.say_failed("Create task", said, &at, &all, cx);
+                    }
+                    (None, None) => this.say_failed("Create task", "Could not run coop.", &at, "", cx),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Puts a follow-up task away unfiled. The feedback stays in the agent's message, and its
+    /// Reopen button can be pressed again.
+    pub fn cancel_followup(&mut self, key: (usize, usize, usize), cx: &mut Context<Self>) {
+        if self.followups.get(&key).is_some_and(|f| f.state == FollowUpState::Offered) {
+            self.followups.remove(&key);
+        }
+        cx.notify();
+    }
+
+    /// The name an offer's stop button is armed under.
+    pub fn offer_arm(key: (usize, usize, usize)) -> String {
+        format!("offer:{}:{}:{}", key.0, key.1, key.2)
+    }
+
+    /// The project an offer is about and the rest of what it names. An agent may write
+    /// `<project>/<name>`, or a project alone, for one of the person's other projects.
+    fn offer_about(&self, own: &str, about: &str) -> (String, String) {
+        let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((project, rest)) = about.split_once('/').filter(|(p, rest)| !rest.is_empty() && world.project(p).is_some()) {
+            return (project.to_string(), rest.to_string());
+        }
+        if world.project(about).is_some() {
+            return (about.to_string(), String::new());
+        }
+        (own.to_string(), about.to_string())
+    }
+
+    /// The offers that reach past one task: the queue, a fork, a request for approval, a
+    /// named task's decision, a box. Each calls what the window's own button for it calls,
+    /// so nothing is approved or merged without the same presses as there. False when the
+    /// offer stays open: it only went somewhere, or what it names is not there.
+    fn take_wide_offer(&mut self, own: &str, kind: &str, about: &str, cx: &mut Context<Self>) -> bool {
+        let (project, name) = self.offer_about(own, about);
+        let fork = {
+            let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+            world.project(&project).and_then(|p| p.forks.iter().find(|f| f.name == name).map(|f| f.ready()))
+        };
+        match kind {
+            "queue" => self.run_queue(&project, cx),
+            "stop-queue" => self.stop_queue(&project, cx),
+            // coop's own review of the request opens; approving is the press there.
+            "approve" => {
+                self.open_approval(&project, cx);
+                return false;
+            }
+            // The branch's page, where its commits are signed and pushed.
+            "push" => {
+                self.open_branch(&project, cx);
+                return false;
+            }
+            "review" | "merge" | "stop" if fork.is_none() => {
+                self.warn(format!("{project} has no fork named {name}."), cx);
+                return false;
+            }
+            "review" => {
+                self.open_fork(&project, &name, cx);
+                return false;
+            }
+            // The fork opens with the merge's own confirmation, which says what it will do.
+            "merge" => {
+                self.open_fork(&project, &name, cx);
+                self.confirm_merge = fork == Some(true);
+                return false;
+            }
+            "stop" => self.stop_fork(&project, &name, cx),
+            "decide" => {
+                let Some((id, answer)) = name.split_once(' ') else { return false };
+                if self.mode == Mode::Demo {
+                    self.demo.update(|w| { demo::answer(w, &project, id, None, answer.trim()); });
+                    self.say("Answered. The task is back in Todo.", cx);
+                } else if let Some(dir) = self.project_path(&project) {
+                    self.run_quiet(dir, task_answer_command(id, answer.trim()), "Answer recorded.".into(), cx);
+                }
+            }
+            "group" => {
+                let mut words = name.split_whitespace();
+                let fork = fork_name(words.next().unwrap_or_default());
+                let ids: Vec<String> = words.map(String::from).collect();
+                return self.run_group(&project, &fork, &ids, cx);
+            }
+            "reopen" | "rework" => {
+                let Some((what, feedback)) = name.split_once(' ') else { return false };
+                let feedback = feedback.trim();
+                if self.mode == Mode::Demo {
+                    self.say(if kind == "reopen" { format!("Simulated: reopened {what} with the feedback") } else { format!("Simulated: fork {what}'s loop started on the feedback") }, cx);
+                } else if let Some(dir) = self.project_path(&project) {
+                    // The id or name and the feedback are one argument each. No shell reads them.
+                    let (argv, done) = if kind == "reopen" {
+                        let mut argv = task_command("reopen", what);
+                        argv.insert(4, task_text_arg(feedback));
+                        (argv, "Reopened. The task is back in Todo with the feedback.".to_string())
+                    } else {
+                        (vec!["coop".into(), "fork".into(), "rework".into(), task_text_arg(what), task_text_arg(feedback)], format!("Fork {what}'s loop started on the feedback."))
+                    };
+                    self.run_quiet(dir, argv, done, cx);
+                }
+            }
+            "stop-box" if self.mode == Mode::Demo => self.say(format!("Simulated: stopped box {name}"), cx),
+            "stop-box" => {
+                if let Some(dir) = self.project_path(&project) {
+                    self.run_quiet(dir, vec!["coop".into(), "stop".into(), name], "The box is stopped.".into(), cx);
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    /// Opens the pictures of a message in the viewer, side by side when asked.
+    pub fn open_pictures(&mut self, from: usize, shots: Vec<String>, at: usize, compare: bool, cx: &mut Context<Self>) {
+        self.open_lightbox(shots, at, cx);
+        // Pictures of the project conversation: a comment on one goes to that conversation.
+        if let Some(project) =
+            self.agent_open.clone().filter(|p| self.project_threads.get(p).is_some_and(|t| t.key() == from))
+            && let Some(view) = self.lightbox.as_mut()
+        {
+            view.about = Some((false, project, String::new()));
+        }
+        if compare {
+            self.lightbox_compare(cx);
+        }
+    }
+
+    /// Picks or drops a choice of the question an agent asked. One that takes a single answer
+    /// keeps only the last pick.
+    pub fn pick_ask(&mut self, key: (usize, usize, usize), choice: usize, of: usize, multi: bool, cx: &mut Context<Self>) {
+        let picked = self.asks.entry(key).or_insert_with(|| vec![false; of]);
+        picked.resize(of, false);
+        let was = picked[choice];
+        if !multi {
+            picked.iter_mut().for_each(|p| *p = false);
+        }
+        picked[choice] = !was;
+        cx.notify();
+    }
+
+    /// The field under one question an agent asked.
+    pub fn ask_field(&self, key: (usize, usize, usize), cx: &mut Context<Self>) -> gpui::Entity<crate::input::TextInput> {
+        self.ask_inputs
+            .borrow_mut()
+            .entry(key)
+            .or_insert_with(|| {
+                let field = cx.new(|cx| crate::input::TextInput::new("Write an answer", cx).area().low());
+                // The send button follows what is written.
+                cx.observe(&field, |_, _, cx| cx.notify()).detach();
+                field
+            })
+            .clone()
+    }
+
+    /// Moves the conversation to one of the person's messages, counted from the first.
+    pub fn jump_question(&mut self, k: usize, cx: &mut Context<Self>) {
+        let handle = self.scroll("task-body").handle;
+        // Just under the section titles that stay at the top.
+        let line = f32::from(handle.bounds().top()) + self.sections_n.get() as f32 * views::tasks::SECTION_H + 12.0;
+        let moved = f32::from(handle.offset().y) - self.question_used.get();
+        let to = self.question_tops.borrow().get(k).map(|t| t + moved);
+        if let Some(to) = to {
+            let at = handle.offset();
+            let y = (at.y - px(to - line)).max(-handle.max_offset().y).min(px(0.));
+            handle.set_offset(point(at.x, y));
+            self.thread_follow.set(false);
+        }
+        cx.notify();
+    }
+
+    /// Moves the conversation to the stop before the one in view, or after it: the person's
+    /// messages and the questions that wait for an answer. Past the last it goes to the end.
+    pub fn step_question(&mut self, forward: bool, cx: &mut Context<Self>) {
+        let handle = self.scroll("task-body").handle;
+        let line = f32::from(handle.bounds().top()) + self.sections_n.get() as f32 * views::tasks::SECTION_H + 12.0;
+        // Their places as last drawn, moved by how far the page has scrolled since.
+        let moved = f32::from(handle.offset().y) - self.question_used.get();
+        let tops: Vec<f32> = self.question_tops.borrow().iter().map(|t| t + moved).collect();
+        let to = if forward { tops.iter().position(|t| *t > line + 2.0) } else { tops.iter().rposition(|t| *t < line - 2.0) };
+        match to {
+            Some(k) => self.jump_question(k, cx),
+            None if forward => self.jump_section(0, true, cx),
+            None => {}
+        }
+    }
+
+    /// After an answer: the next task that waits for one, in the order the Needs list shows them,
+    /// opens with the cursor in its answer field. With none left the panel closes.
+    fn next_decision(&mut self, answered: &(String, String), cx: &mut Context<Self>) {
+        // A task the person is talking to an agent about stays open: the conversation goes on.
+        if self.threads.contains_key(answered) {
+            return cx.notify();
+        }
+        let next = {
+            let shared = self.shared().clone();
+            let world = shared.world.lock().unwrap_or_else(|e| e.into_inner());
+            let waiting: Vec<(String, String)> = world
+                .needs_in(&self.scope)
+                .filter(|n| n.kind == NeedKind::Decision)
+                .filter_map(|n| n.task.clone().map(|id| (n.project.clone(), id)))
+                .collect();
+            // The one after the answered task, wrapping round; in the live world the answered
+            // task is still listed until coop reports the move.
+            let at = waiting.iter().position(|w| w == answered);
+            let mut order: Vec<&(String, String)> = match at {
+                Some(i) => waiting[i + 1..].iter().chain(waiting[..i].iter()).collect(),
+                None => waiting.iter().collect(),
+            };
+            order.retain(|w| *w != answered);
+            order.first().map(|w| (*w).clone())
+        };
+        match next {
+            Some((project, id)) => self.open_task(&project, &id, cx),
+            None => self.close_task(cx),
+        }
+    }
+
+    /// Makes one of the open task's questions the one the answer field answers. What was typed
+    /// for the other stays with it.
+    pub fn pick_question(&mut self, number: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((project, id)) = self.task.clone() else { return };
+        self.question_pick = Some((project, id, number));
+        self.asking_agent = false;
+        self.refresh_open_docs(cx);
+        let focus = self.answer_input.read(cx).focus_handle(cx);
+        window.focus(&focus, cx);
+        cx.notify();
+    }
+
+    /// Record the answer against the question the person actually saw.
+    pub fn send_answer(&mut self, cx: &mut Context<Self>) {
+        let answer = self.answer_text(cx);
+        let Some((project, id)) = self.task.clone() else { return };
+        if answer.is_empty() || self.sending {
+            return;
+        }
+        if self.mode == Mode::Demo {
+            let number = self.picked_question(&project, &id);
+            let mut left = 0;
+            self.demo.update(|w| left = demo::answer(w, &project, &id, number, &answer));
+            self.answer_input.update(cx, |i, cx| i.set_text("", cx));
+            (self.answer_choice, self.answer_refused) = (None, None);
+            self.question_pick = None;
+            // A task that asks several things stays open until the last one is answered.
+            if left > 0 {
+                self.refresh_open_docs(cx);
+                return self.say(format!("Answered. {left} more to answer in this task."), cx);
+            }
+            self.next_decision(&(project, id), cx);
+            return self.say("Answered. The task is back in Todo.", cx);
+        }
+        let Some(dir) = self.project_path(&project) else { return self.warn("That project's folder is not here any more.", cx) };
+        let active = {
+            let world = self.live.world.lock().unwrap_or_else(|e| e.into_inner());
+            world
+                .project(&project)
+                .and_then(|p| p.find_task(&id))
+                .filter(|t| t.state == TaskState::Blocked && self.answer_draft_key(&project, t) == self.answer_key)
+                .map(|t| t.more.decision.as_ref().and_then(|d| d.current(self.picked_question(&project, &id)).map(|q| q.number).or(d.number)))
+        };
+        let Some(number) = active else {
+            return self.warn("The question changed. Review the current question before answering.", cx);
+        };
+        let key = self.answer_key.clone();
+        self.sending = true;
+        self.answer_refused = None;
+        let answered = (project.clone(), id.clone());
+        let submitted = self.answer_input.read(cx).text();
+        let chosen = self.answer_choice.clone();
+        let root = dir.clone();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    // The answer is one argument. No shell reads it.
+                    let mut command = std::process::Command::new(live::find("coop"));
+                    command.args(&task_answer_command(&id, &answer)[1..]);
+                    if let Some(n) = number {
+                        command.arg("--question").arg(n.to_string());
+                    }
+                    let out = command
+                        .current_dir(dir)
+                        .env("PATH", live::child_path())
+                        .env("NO_COLOR", "1")
+                        .stdin(std::process::Stdio::null())
+                        .output();
+                    if out.as_ref().is_ok_and(|out| out.status.success()) {
+                        live::refresh_now(&root);
+                    }
+                    out
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.sending = false;
+                match result {
+                    Ok(out) if out.status.success() => {
+                        if this.drafts.get(&key).is_some_and(|d| d.0 == submitted) {
+                            this.drafts.remove(&key);
+                        }
+                        if this.task.as_ref() == Some(&answered) && this.answer_key == key && this.answer_input.read(cx).text() == submitted
+                        {
+                            this.answer_input.update(cx, |i, cx| i.set_text("", cx));
+                            if this.answer_choice == chosen {
+                                this.answer_choice = None;
+                            }
+                            if this.page == Page::Tasks {
+                                let waiting = this
+                                    .live
+                                    .world
+                                    .lock()
+                                    .unwrap_or_else(|e| e.into_inner())
+                                    .project(&answered.0)
+                                    .and_then(|p| p.find_task(&answered.1))
+                                    .is_some_and(|t| t.needs_answer);
+                                if waiting {
+                                    this.open_task(&answered.0, &answered.1, cx);
+                                } else {
+                                    this.next_decision(&answered, cx);
+                                }
+                            }
+                        }
+                        this.say("Answered.", cx);
+                    }
+                    Ok(out) => {
+                        let said = String::from_utf8_lossy(if out.stderr.is_empty() { &out.stdout } else { &out.stderr })
+                            .lines()
+                            .next()
+                            .unwrap_or("co:op refused the answer")
+                            .to_string();
+                        // Drawn over the answer, which stays to be sent again.
+                        this.answer_refused = Some((key, said));
+                        cx.notify();
+                    }
+                    Err(err) => {
+                        this.answer_refused = Some((key, format!("Could not run coop: {err}")));
+                        cx.notify();
+                    }
+                }
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// The timestamp the task or review reader collected, without touching the disk on redraw.
+    pub fn picture_time(&self, path: &str) -> Option<std::time::SystemTime> {
+        self.picture_times.get(path).copied().flatten()
+    }
+
+    /// Opens the reply field under an agent's note in a conversation, or closes it.
+    pub fn reply_to_note(&mut self, thread: usize, place: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let want = (thread, place.to_string());
+        let open = self.note_replying.as_ref() != Some(&want);
+        self.cancel_comment(cx);
+        if !open {
+            return;
+        }
+        self.note_replying = Some(want);
+        let had = self.note_drafts.iter().find(|d| d.0 == thread && d.1 == place).map(|d| d.3.clone()).unwrap_or_default();
+        self.comment_input.update(cx, |input, cx| input.set_text(&had, cx));
+        if self.note_replying.is_some() {
+            let focus = self.comment_input.read(cx).focus_handle(cx);
+            window.focus(&focus, cx);
+        }
+        cx.notify();
+    }
+
+    /// Keeps what was typed as a reply to the note. It goes out with the next message to that agent.
+    pub fn add_note_reply(&mut self, cx: &mut Context<Self>) {
+        let text = self.comment_input.read(cx).text().trim().to_string();
+        let Some((thread, place)) = self.note_replying.take() else { return };
+        let note = self.note_text.borrow().get(&(thread, place.clone())).cloned().unwrap_or_default();
+        self.note_drafts.retain(|d| !(d.0 == thread && d.1 == place));
+        if !text.is_empty() {
+            self.note_drafts.push((thread, place, note, text));
+        }
+        self.comment_input.update(cx, |input, cx| input.set_text("", cx));
+        cx.notify();
+    }
+
+    /// Takes back a reply to a note that was not sent.
+    pub fn remove_note_reply(&mut self, thread: usize, place: &str, cx: &mut Context<Self>) {
+        self.note_drafts.retain(|d| !(d.0 == thread && d.1 == place));
+        cx.notify();
+    }
+
+    /// A task's pictures marked as opened with its Mark seen: it leaves the Screens view now.
+    pub fn mark_task_seen(&mut self, task: &(String, String), keys: Vec<String>, cx: &mut Context<Self>) {
+        self.screens_visit.borrow_mut().remove(task);
+        self.mark_seen(keys, cx);
+    }
+
+    /// The viewer on pictures of a task in the Screens view. A comment on one goes to the Super
+    /// agent of the task's project and names the task: the view is a pass over many tasks.
+    pub fn open_screen(&mut self, project: &str, id: &str, shots: Vec<String>, at: usize, cx: &mut Context<Self>) {
+        self.open_lightbox(shots, at, cx);
+        if let Some(view) = self.lightbox.as_mut() {
+            view.about = Some((false, project.to_string(), String::new()));
+            view.task = Some(id.to_string());
+        }
+    }
+
+    /// The Screens view on the tasks an agent named, from the top.
+    pub fn show_screens(&mut self, pick: Vec<(String, String)>, cx: &mut Context<Self>) {
+        self.close_task(cx);
+        self.page = Page::Tasks;
+        self.task_group = TaskGroup::Screens;
+        self.screens_pick = Some(pick);
+        self.scroll("screens-feed").handle.set_offset(Default::default());
+        self.shown.borrow_mut().remove("screens-feed");
+        cx.notify();
+    }
+
+    pub fn toggle_task_label(&mut self, label: &str, cx: &mut Context<Self>) {
+        if !self.task_labels.remove(label) {
+            self.task_labels.insert(label.to_string());
+        }
+        cx.notify();
+    }
+
+    /// The task forms left unsaved, as their cards in the Todo or Backlog column show them. The
+    /// form open now is one of them as soon as anything is written in it.
+    pub fn draft_cards(&self, cx: &App) -> Vec<DraftCard> {
+        let live = self.creating.then(|| self.task_draft(cx)).filter(|d| d.has_content());
+        let editing = self.editing_draft();
+        let mut cards: Vec<(usize, bool, &TaskDraft)> = Vec::new();
+        for (at, d) in self.task_drafts.iter().enumerate() {
+            match (&live, editing == Some(at)) {
+                (Some(live), true) => cards.push((at, true, live)),
+                (None, true) => {}
+                (_, false) => cards.push((at, false, d)),
+            }
+        }
+        if let (Some(live), None) = (&live, editing) {
+            cards.push((self.task_drafts.len(), true, live));
+        }
+        cards
+            .into_iter()
+            .map(|(at, open, d)| {
+                let text = |i: usize| d.text.get(i).map(|t| t.trim().to_string()).unwrap_or_default();
+                // Without a title, the first line of whatever else was written.
+                let summary = (1..4).map(text).find(|t| !t.is_empty()).map(|t| t.lines().next().unwrap_or_default().to_string()).unwrap_or_default();
+                // What is typed in the subtask and label fields counts before it is added.
+                let mut labels = d.labels.clone();
+                if !text(5).is_empty() && !labels.contains(&text(5)) {
+                    labels.push(text(5));
+                }
+                DraftCard {
+                    at,
+                    open,
+                    project: d.project.clone(),
+                    backlog: d.backlog,
+                    title: text(0),
+                    summary,
+                    labels,
+                    subtasks: d.subtasks.len() + usize::from(!text(4).is_empty()),
+                    files: d.files.len(),
+                    priority: d.priority,
+                }
+            })
+            .collect()
+    }
+
+    /// Adds what the subtask field holds to the form's list, and empties the field for the next.
+    /// Opens a saved subtask for rewriting in its own row.
+    pub fn edit_subtask(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.end_subtask_edit(cx);
+        let Some(text) = self.create_subtasks.get(at).cloned() else { return };
+        self.subtask_edit.update(cx, |i, cx| i.set_text(&text, cx));
+        self.subtask_editing = Some(at);
+        window.focus(&self.subtask_edit.read(cx).focus_handle(cx), cx);
+        cx.notify();
+    }
+
+    /// Closes the row being rewritten. A subtask left empty is removed.
+    pub fn end_subtask_edit(&mut self, cx: &mut Context<Self>) {
+        if self.subtask_editing.take().is_some() {
+            self.create_subtasks.iter_mut().for_each(|s| *s = s.trim().to_string());
+            self.create_subtasks.retain(|s| !s.is_empty());
+            cx.notify();
+        }
+    }
+
+    pub fn add_subtask(&mut self, cx: &mut Context<Self>) {
+        let text = self.subtask_input.read(cx).text().trim().to_string();
+        if !text.is_empty() {
+            self.create_subtasks.push(text);
+            self.subtask_input.update(cx, |i, cx| i.set_text("", cx));
+        }
+        cx.notify();
+    }
+
+    /// A draft card's ×. A draft with anything typed asks first in the confirm card: the open
+    /// form's card in the form's footer, any other under its card.
+    pub fn ask_discard_draft(&mut self, at: usize, cx: &mut Context<Self>) {
+        if self.creating && (self.editing_draft() == Some(at) || (self.editing_draft().is_none() && at == self.task_drafts.len())) {
+            return self.ask_discard_create(cx);
+        }
+        if !self.task_drafts.get(at).is_some_and(TaskDraft::has_content) {
+            return self.discard_draft(at, cx);
+        }
+        self.run_menu = None;
+        self.draft_asking = Some(at);
+        cx.notify();
+    }
+
+    /// The form's Discard draft. A form with anything typed asks first, an empty one goes at once.
+    pub fn ask_discard_create(&mut self, cx: &mut Context<Self>) {
+        if !self.task_draft(cx).has_content() {
+            return self.discard_create(cx);
+        }
+        self.draft_asking = None;
+        self.discard_asking = true;
+        cx.notify();
+    }
+
+    /// Closes the discard question, in the form or under a draft's card, and keeps the draft.
+    pub fn keep_draft(&mut self, cx: &mut Context<Self>) {
+        self.discard_asking = false;
+        self.draft_asking = None;
+        cx.notify();
+    }
+
+    /// Throws one unsaved task form away. The open form's own card closes the form.
+    pub fn discard_draft(&mut self, at: usize, cx: &mut Context<Self>) {
+        // The question names one draft by its place, which this removal changes.
+        self.draft_asking = None;
+        if self.creating && (self.editing_draft() == Some(at) || (self.editing_draft().is_none() && at == self.task_drafts.len())) {
+            return self.discard_create(cx);
+        }
+        if at < self.task_drafts.len() {
+            self.task_drafts.remove(at);
+        }
+        cx.notify();
+    }
+
+    /// The form closes and its draft is thrown away.
+    pub fn discard_create(&mut self, cx: &mut Context<Self>) {
+        if self.creating {
+            let opened = self.draft_opened;
+            self.task_drafts.retain(|d| d.opened != opened);
+        }
+        self.cancel_task(cx);
+    }
+
+    pub fn draft_queue<'a>(&'a self, p: &Project) -> Option<&'a str> {
+        let (dir, queue) = self.create_destination.as_ref()?;
+        (dir == &p.path && p.queues.iter().any(|(q, ok)| *ok && q == queue)).then_some(queue)
+    }
+
+    pub fn resume_task(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
+        // Another form that is open goes to its own card first.
+        self.hide_create(cx);
+        let Some(d) = self.task_drafts.get(at).cloned() else { return };
+        // It stays in the list: its card stays on the board while it is open.
+        self.draft_opened = d.opened;
+        self.create_project = d.project;
+        self.create_destination = d.destination;
+        self.create_labels = d.labels;
+        self.create_subtasks = d.subtasks;
+        self.subtask_editing = None;
+        self.create_files = d.files;
+        self.create_priority = d.priority;
+        self.create_backlog = d.backlog;
+        for (field, text) in self.create_inputs.iter().chain([&self.subtask_input, &self.label_input]).zip(d.text) {
+            field.update(cx, |i, cx| i.set_text(&text, cx));
+        }
+        self.show_create(window, cx);
+    }
+
+    /// Asks which files to attach.
+    pub fn choose_files(&mut self, cx: &mut Context<Self>) {
+        let target = (self.creating, self.draft_opened, self.create_destination.clone(), self.task.clone());
+        let asked =
+            cx.prompt_for_paths(gpui::PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some("Attach".into()) });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = asked.await {
+                let _ = this.update(cx, |this, cx| {
+                    if target == (this.creating, this.draft_opened, this.create_destination.clone(), this.task.clone()) {
+                        this.attach(paths, cx);
+                    } else {
+                        this.warn("The destination changed. Choose the attachments again.", cx);
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// The form's main button investigates: Context, Acceptance or Approach is still empty, so
+    /// an agent has to finish the description before anyone can work on the task.
+    pub fn investigates_by_default(&self, cx: &App) -> bool {
+        (1..4).any(|i| self.create_inputs[i].read(cx).content.trim().is_empty())
+    }
+
+    /// Files the task the form describes, as it is written.
+    pub fn create_task(&mut self, cx: &mut Context<Self>) {
+        self.file_task(false, cx)
+    }
+
+    /// Files the task the form describes in the backlog and has an agent describe it there:
+    /// see `sync_investigations`.
+    pub fn create_and_investigate(&mut self, cx: &mut Context<Self>) {
+        self.file_task(true, cx)
+    }
+
+    /// Files the task the form describes: `coop tasks add`, or `coop backlog add` for an idea
+    /// or a task to investigate. coop writes the task with its labels and priority and says
+    /// where; pictures then go into its screenshots/ folder and other files into artifacts/,
+    /// each named in the task so the agent that reads it knows they are there.
+    fn file_task(&mut self, investigate: bool, cx: &mut Context<Self>) {
+        let field = |i: usize| self.create_inputs[i].read(cx).text().trim().to_string();
+        let (title, context, acceptance, approach) = (field(0), field(1), field(2), field(3));
+        if !self.creating {
+            return;
+        }
+        self.end_subtask_edit(cx);
+        let Some(project) = self.create_project.clone() else { return };
+        let destination = {
+            let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+            world.project(&project).and_then(|p| self.draft_queue(p).map(|q| (p.path.clone(), q.to_owned())))
+        };
+        let Some((dir, queue)) = destination else { return self.warn_as("Create task", "Choose an available subproject first.", cx) };
+        if title.is_empty() {
+            return self.warn_as("Create task", "Give the task a title first.", cx);
+        }
+        let filled = [&context, &acceptance, &approach].iter().filter(|f| !f.is_empty()).count();
+        // coop files a task with all three or with none. An agent finishes a form that has
+        // less: the task is filed by its title, and what is written goes to the agent.
+        let noted = investigate && filled != 3;
+        if !noted && filled != 3 && (!self.create_subtasks.is_empty() || !self.subtask_input.read(cx).content.trim().is_empty()) {
+            return self.warn_as("Create task", "Tasks with subtasks need context, acceptance and approach.", cx);
+        }
+        if !noted && filled != 0 && filled != 3 {
+            return self.warn_as("Create task", "Fill in context, acceptance and approach together, or leave all three empty.", cx);
+        }
+        let subtask = self.subtask_input.read(cx).text().trim().to_string();
+        if !subtask.is_empty() {
+            self.create_subtasks.push(subtask);
+            self.subtask_input.update(cx, |i, cx| i.set_text("", cx));
+        }
+        if !self.label_input.read(cx).content.trim().is_empty() {
+            self.add_label(cx);
+        }
+        let (labels, subtasks, files, priority, to_queue) = (
+            self.create_labels.clone(),
+            self.create_subtasks.clone(),
+            self.create_files.clone(),
+            self.create_priority,
+            !self.create_backlog,
+        );
+        let notes = if noted { task_notes(&context, &acceptance, &approach, &subtasks) } else { String::new() };
+        let subtasks = if noted { Vec::new() } else { subtasks };
+        // A task to investigate waits in the backlog, where no loop takes it half described.
+        let backlog = investigate || !to_queue;
+        let mut argv = vec!["coop".to_string(), if backlog { "backlog" } else { "tasks" }.into(), "add".into(), task_text_arg(&title)];
+        argv.extend(["--tasks".into(), queue.clone()]);
+        if filled == 3 {
+            argv.extend([
+                "--context".into(),
+                task_text_arg(&context),
+                "--acceptance".into(),
+                task_text_arg(&acceptance),
+                "--approach".into(),
+                task_text_arg(&approach),
+            ]);
+        }
+        for sub in &subtasks {
+            argv.extend(["--subtask".into(), task_text_arg(sub)]);
+        }
+        if !priority.is_empty() {
+            argv.extend(["--priority".into(), priority.to_string()]);
+        }
+        for label in &labels {
+            argv.extend(["--label".into(), label.clone()]);
+        }
+        let done = if investigate {
+            format!("Investigating \"{title}\" in {project}")
+        } else if backlog {
+            format!("Saved \"{title}\" to {project}'s backlog")
+        } else {
+            format!("Added \"{title}\" to {project}'s queue")
+        };
+        if self.mode == Mode::Demo {
+            let (mut id, mut folder) = (String::new(), String::new());
+            self.demo.update(|w| {
+                id = demo::add_task(w, &project, &argv);
+                if let Some(p) = w.projects.iter_mut().find(|p| p.name == project)
+                    && let Some(at) = p.tasks.iter().position(|t| t.id == id)
+                {
+                    let t = &mut p.tasks[at];
+                    t.more.labels = labels.clone();
+                    t.more.priority = priority.to_string();
+                    if let Some(docs) = t.docs.as_mut() {
+                        docs.shots = files.iter().map(|f| f.to_string_lossy().into_owned()).filter(|f| is_image(f)).collect();
+                    }
+                    folder = t.path.clone();
+                    if backlog {
+                        let mut idea = p.tasks.remove(at);
+                        idea.more.backlog = true;
+                        p.backlog.insert(0, idea);
+                        p.recount();
+                    }
+                }
+            });
+            // The draft became the task.
+            let opened = self.draft_opened;
+            self.task_drafts.retain(|d| d.opened != opened);
+            self.cancel_task(cx);
+            if investigate && !folder.is_empty() {
+                self.investigate(&project, &folder, to_queue, notes);
+            }
+            self.say(done, cx);
+            if !id.is_empty() {
+                self.open_task(&project, &id, cx);
+            }
+            return;
+        }
+        if self.sending {
+            return;
+        }
+        self.sending = true;
+        (self.opening_title, self.create_backlog_last) = (title.clone(), backlog);
+        let submitted = self.task_draft(cx);
+        argv.push("--json".into());
+        let shared = self.live.clone();
+        let (shown_title, shown_project) = (title.clone(), project.clone());
+        cx.spawn(async move |this, cx| {
+            let said = cx
+                .background_executor()
+                .spawn(async move {
+                    let checkout = std::path::Path::new(&dir);
+                    if checkout.canonicalize().as_deref().ok() != Some(checkout) {
+                        return Err("That checkout is no longer available.".to_owned());
+                    }
+                    let out = std::process::Command::new(live::find("coop"))
+                        .args(&argv[1..])
+                        .current_dir(&dir)
+                        .env("PATH", live::child_path())
+                        .env("NO_COLOR", "1")
+                        .stdin(std::process::Stdio::null())
+                        .output()
+                        .map_err(|e| e.to_string())?;
+                    if !out.status.success() {
+                        return Err(String::from_utf8_lossy(&out.stderr)
+                            .lines()
+                            .map(plain_line)
+                            .find(|l| !l.is_empty())
+                            .unwrap_or_else(|| "co:op did not add the task.".into()));
+                    }
+                    let made = serde_json::from_slice::<serde_json::Value>(&out.stdout).ok();
+                    let id = made.as_ref().and_then(|v| v["id"].as_str().map(String::from));
+                    let path = made.as_ref().and_then(|v| v["path"].as_str().map(String::from));
+                    // On the board at once; coop's next report fills in the rest.
+                    if let (Some(id), Some(path)) = (id.clone(), path.clone()) {
+                        let folder = std::path::Path::new(&path)
+                            .parent()
+                            .filter(|_| path.ends_with("task.md"))
+                            .unwrap_or(std::path::Path::new(&path))
+                            .to_string_lossy()
+                            .into_owned();
+                        let task = Task {
+                            id: id.clone(),
+                            title: shown_title,
+                            state: TaskState::Todo,
+                            path: folder,
+                            done: 0,
+                            total: subtasks.len() as u32,
+                            waits: None,
+                            needs_answer: false,
+                            worker: None,
+                            docs: None,
+                            fork: None,
+                            phase: String::new(),
+                            subtasks: subtasks.iter().map(|s| (false, s.clone())).collect(),
+                            more: TaskMore {
+                                queue: queue.clone(),
+                                labels: labels.clone(),
+                                priority: priority.to_string(),
+                                backlog,
+                                ..Default::default()
+                            },
+                        };
+                        live::expect(&shown_project, |p| {
+                            if p.path == dir {
+                                live::insert_created(p, task)
+                            }
+                        });
+                    }
+                    // The task already exists even if the file copy fails. Never invite
+                    // the person to retry the entire creation.
+                    let failure =
+                        if files.is_empty() { None } else { crate::files::attach_task_files(&dir, path.as_deref(), &files).err() };
+                    Ok((path, failure))
+                })
+                .await;
+            shared.poke.store(true, Ordering::Relaxed);
+            let _ = this.update(cx, |this, cx| {
+                this.sending = false;
+                match said {
+                    Ok((path, failure)) => {
+                        if let Some(folder) = path.as_deref().filter(|_| investigate).map(|p| p.strip_suffix("/task.md").unwrap_or(p)) {
+                            this.investigate(&project, folder, to_queue, notes);
+                        }
+                        // A card or a newer draft may have replaced the submitted one.
+                        this.task_drafts.retain(|d| d.opened != submitted.opened);
+                        if this.creating && this.task_draft(cx) == submitted {
+                            let follow = this.page == Page::Tasks;
+                            this.cancel_task(cx);
+                            if follow {
+                                this.open_when_listed = path.map(|path| (project.clone(), path, now()));
+                                this.opening_late = false;
+                                // It is usually on the board already: open it in this same step.
+                                this.open_listed(cx);
+                            }
+                        }
+                        if let Some(err) = failure {
+                            this.say_failed("Create task", format!("{done}. Check the attachments: {err}"), "", "", cx)
+                        } else {
+                            this.say(done, cx)
+                        }
+                    }
+                    Err(why) => this.say_failed("Create task", why, "", "", cx),
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// The label field's offers for the open task and what is typed.
+    pub fn label_offers(&self, world: &World, cx: &App) -> Vec<String> {
+        let typed = self.label_input.read(cx).text();
+        if self.creating {
+            return label_options(&world.projects, self.create_project.as_deref().unwrap_or(""), &self.create_labels, &typed);
+        }
+        let Some((project, id)) = self.task.as_ref() else { return Vec::new() };
+        let have = world.project(project).and_then(|p| p.find_task(id)).map(|t| t.more.labels.clone()).unwrap_or_default();
+        label_options(&world.projects, project, &have, &typed)
+    }
+
+    /// Enter in the label field: adds the highlighted offer.
+    pub fn add_label(&mut self, cx: &mut Context<Self>) {
+        let offers = {
+            let shared = self.shared().clone();
+            let world = shared.world.lock().unwrap_or_else(|e| e.into_inner());
+            self.label_offers(&world, cx)
+        };
+        if let Some(label) = offers.get(self.label_pick.min(offers.len().saturating_sub(1))).cloned() {
+            self.put_label(label, cx);
+        }
+    }
+
+    /// Keep a pending form label until submission. Escape discards it explicitly.
+    pub fn leave_label(&mut self, cx: &mut Context<Self>) {
+        if !self.creating {
+            self.label_input.update(cx, |i, cx| i.set_text("", cx));
+        }
+        self.label_blur.set(true);
+        cx.notify();
+    }
+
+    pub fn put_label(&mut self, label: String, cx: &mut Context<Self>) {
+        self.label_input.update(cx, |i, cx| i.set_text("", cx));
+        self.label_pick = 0;
+        self.change_labels(
+            |labels| {
+                if !labels.contains(&label) {
+                    labels.push(label);
+                }
+            },
+            cx,
+        );
+    }
+
+    /// The label field's text changed: the highlight returns to the first offer, and a comma
+    /// ends a label the way Enter does.
+    pub(crate) fn label_typed(&mut self, cx: &mut Context<Self>) {
+        self.label_pick = 0;
+        let text = self.label_input.read(cx).text();
+        if let Some((before, _)) = text.split_once(',') {
+            let label = label_name(before);
+            if label.is_empty() {
+                self.label_input.update(cx, |i, cx| i.set_text("", cx));
+            } else {
+                self.put_label(label, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn label_nudge(&mut self, nudge: crate::input::Nudge, cx: &mut Context<Self>) {
+        use crate::input::Nudge;
+        match nudge {
+            Nudge::Down => self.label_pick += 1,
+            Nudge::Up => self.label_pick = self.label_pick.saturating_sub(1),
+            Nudge::Escape => {
+                self.label_input.update(cx, |i, cx| i.set_text("", cx));
+                self.label_blur.set(true);
+            }
+            // Backspace in the empty field takes the last label off, as it deletes the last word.
+            Nudge::BackspaceEmpty => self.change_labels(
+                |labels| {
+                    labels.pop();
+                },
+                cx,
+            ),
+        }
+        cx.notify();
+    }
+
+    pub fn remove_label(&mut self, label: &str, cx: &mut Context<Self>) {
+        self.change_labels(|labels| labels.retain(|l| l != label), cx);
+    }
+
+    /// Changes the open task's labels with `coop tasks edit`. The card shows the new labels at
+    /// once; a refusal puts the old ones back.
+    fn change_labels(&mut self, change: impl FnOnce(&mut Vec<String>), cx: &mut Context<Self>) {
+        if self.creating {
+            change(&mut self.create_labels);
+            return cx.notify();
+        }
+        let Some((project, id)) = self.task.clone() else { return };
+        let shared = self.shared().clone();
+        let (path, before, after) = {
+            let mut world = shared.world.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(p) = world.projects.iter_mut().find(|p| p.name == project) else { return };
+            let path = p.path.clone();
+            let Some(t) = p.tasks.iter_mut().chain(p.backlog.iter_mut()).find(|t| t.id == id) else { return };
+            let before = t.more.labels.clone();
+            change(&mut t.more.labels);
+            (path, before, t.more.labels.clone())
+        };
+        cx.notify();
+        if self.mode == Mode::Demo || before == after {
+            return;
+        }
+        let mut argv = task_command("edit", &id);
+        for label in after.iter().filter(|l| !before.contains(l)) {
+            argv.extend(["--label".into(), label.clone()]);
+        }
+        for label in before.iter().filter(|l| !after.contains(l)) {
+            argv.extend(["--no-label".into(), label.clone()]);
+        }
+        let previous = self.label_write.take();
+        self.label_write = Some(cx.spawn(async move |this, cx| {
+            if let Some(write) = previous {
+                write.await;
+            }
+            let dir = path.clone();
+            let failed = cx
+                .background_executor()
+                .spawn(async move {
+                    let out = std::process::Command::new(live::find("coop"))
+                        .args(&argv[1..])
+                        .current_dir(dir)
+                        .env("PATH", live::child_path())
+                        .env("NO_COLOR", "1")
+                        .stdin(std::process::Stdio::null())
+                        .output()
+                        .map_err(|e| e.to_string())?;
+                    if out.status.success() {
+                        return Ok(());
+                    }
+                    Err(String::from_utf8_lossy(&out.stderr)
+                        .lines()
+                        .map(plain_line)
+                        .find(|l| !l.is_empty())
+                        .unwrap_or_else(|| "co:op could not edit the task".into()))
+                })
+                .await
+                .err();
+            if let Some(why) = &failed {
+                let mut world = shared.world.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(t) = world
+                    .projects
+                    .iter_mut()
+                    .find(|p| p.name == project)
+                    .and_then(|p| p.tasks.iter_mut().chain(p.backlog.iter_mut()).find(|t| t.id == id))
+                    && t.more.labels == after
+                {
+                    t.more.labels = before;
+                }
+                drop(world);
+                let why = why.clone();
+                let _ = this.update(cx, |this, cx| this.warn(format!("Could not save the labels: {why}"), cx));
+            }
+            live::reread(&path);
+        }));
+    }
+
+    /// Moves an idea from the backlog into the queue: `coop backlog promote <id>`.
+    pub fn promote(&mut self, project: &str, id: &str, cx: &mut Context<Self>) {
+        if self.mode == Mode::Demo {
+            self.demo.update(|w| demo::promote(w, project, id));
+            return self.say("Moved to Todo.", cx);
+        }
+        let Some(dir) = self.project_path(project) else { return };
+        live::expect(project, |p| {
+            if let Some(at) = p.backlog.iter().position(|t| t.id == id) {
+                let mut task = p.backlog.remove(at);
+                (task.more.backlog, task.state) = (false, TaskState::Todo);
+                p.tasks.push(task);
+            }
+        });
+        cx.notify();
+        self.run_quiet(dir, task_command("promote", id), "Moved to Todo.".into(), cx);
+    }
+
+    /// Moves every picked task that can go that way: ideas to todo, or todo and blocked tasks
+    /// to the backlog. The board shows it at once; coop moves them one after another.
+    pub fn move_picked(&mut self, to_backlog: bool, cx: &mut Context<Self>) {
+        let picked = std::mem::take(&mut self.picked);
+        // A task under investigation is in the backlog while its card is in Todo. Sent to the
+        // backlog it stays there, and no move to todo takes it from its agent.
+        if to_backlog {
+            for (project, id) in &picked {
+                self.keep_in_backlog(project, id, cx);
+            }
+        }
+        // Which of them are ideas, and which sit in todo or blocked.
+        let fits: Vec<(String, String)> = {
+            let shared = self.shared().clone();
+            let world = shared.world.lock().unwrap_or_else(|e| e.into_inner());
+            picked
+                .into_iter()
+                .filter(|(project, id)| {
+                    world.project(project).is_some_and(|p| {
+                        if to_backlog {
+                            p.tasks.iter().any(|t| t.id == *id && matches!(t.state, TaskState::Todo | TaskState::Blocked))
+                        } else {
+                            p.backlog.iter().any(|t| t.id == *id && !self.held_for_todo(project, t))
+                        }
+                    })
+                })
+                .collect()
+        };
+        let (count, said) = (fits.len(), if to_backlog { "in the backlog now" } else { "in Todo now" });
+        if count == 0 {
+            return cx.notify();
+        }
+        let moved = |n| if n == 1 { format!("1 task is {said}.") } else { format!("{n} tasks are {said}.") };
+        if to_backlog && self.task.as_ref().is_some_and(|open| fits.contains(open)) {
+            self.close_task(cx);
+        }
+        if self.mode == Mode::Demo {
+            self.demo.update(|w| {
+                fits.iter().for_each(|(project, id)| if to_backlog { demo::park(w, project, id) } else { demo::promote(w, project, id) })
+            });
+            return self.say(moved(count), cx);
+        }
+        let mut projects: Vec<String> = fits.iter().map(|(p, _)| p.clone()).collect();
+        projects.sort();
+        projects.dedup();
+        for project in projects {
+            let Some(dir) = self.project_path(&project) else { continue };
+            let ids: Vec<String> = fits.iter().filter(|(p, _)| *p == project).map(|(_, id)| id.clone()).collect();
+            live::expect(&project, |p| {
+                for id in &ids {
+                    if to_backlog {
+                        if let Some(at) =
+                            p.tasks.iter().position(|t| t.id == *id && matches!(t.state, TaskState::Todo | TaskState::Blocked))
+                        {
+                            let mut task = p.tasks.remove(at);
+                            (task.more.backlog, task.state, task.needs_answer) = (true, TaskState::Todo, false);
+                            p.backlog.insert(0, task);
+                        }
+                    } else if let Some(at) = p.backlog.iter().position(|t| t.id == *id) {
+                        let mut task = p.backlog.remove(at);
+                        (task.more.backlog, task.state) = (false, TaskState::Todo);
+                        p.tasks.push(task);
+                    }
+                }
+            });
+            let commands: Vec<Vec<String>> = ids.iter().map(|id| task_command(if to_backlog { "park" } else { "promote" }, id)).collect();
+            self.run_series(dir, commands, moved(ids.len()), cx);
+        }
+        cx.notify();
+    }
+
+    /// A card dropped on the backlog or on Todo. A picked card takes the others picked with it.
+    pub fn drop_card(&mut self, project: &str, id: &str, to_backlog: bool, cx: &mut Context<Self>) {
+        if self.picked.len() > 1 && self.picked.iter().any(|(p, t)| p == project && t == id) {
+            return self.move_picked(to_backlog, cx);
+        }
+        if to_backlog && self.keep_in_backlog(project, id, cx) {
+            return;
+        }
+        if to_backlog { self.park(project, id, cx) } else { self.promote(project, id, cx) }
+    }
+
+    /// Sets a todo or blocked task aside in the backlog: `coop tasks park <id>`.
+    pub fn park(&mut self, project: &str, id: &str, cx: &mut Context<Self>) {
+        if self.task.as_ref().is_some_and(|(p, t)| p == project && t == id) {
+            self.close_task(cx);
+        }
+        if self.mode == Mode::Demo {
+            self.demo.update(|w| demo::park(w, project, id));
+            return self.say("Moved to the backlog.", cx);
+        }
+        let Some(dir) = self.project_path(project) else { return };
+        live::expect(project, |p| {
+            if let Some(at) = p.tasks.iter().position(|t| t.id == id && matches!(t.state, TaskState::Todo | TaskState::Blocked)) {
+                let mut task = p.tasks.remove(at);
+                (task.more.backlog, task.state, task.needs_answer) = (true, TaskState::Todo, false);
+                p.backlog.insert(0, task);
+            }
+        });
+        cx.notify();
+        self.run_quiet(dir, task_command("park", id), "Moved to the backlog.".into(), cx);
+    }
+
+    /// Asks in the confirm card before deleting these tasks (project, id, title): the open task's
+    /// one, or every picked one. Nothing is deleted until the card's Delete is pressed.
+    pub fn ask_delete(&mut self, tasks: Vec<(String, String, String)>, cx: &mut Context<Self>) {
+        self.run_menu = None;
+        self.confirm_delete = tasks;
+        cx.notify();
+    }
+
+    /// Deletes the tasks the confirm card asked about, for good: `coop tasks rm <id> --yes` each,
+    /// one project's after another's.
+    pub fn delete_asked(&mut self, cx: &mut Context<Self>) {
+        let tasks = std::mem::take(&mut self.confirm_delete);
+        let Some((_, _, title)) = tasks.first() else { return };
+        let short: String = title.chars().take(32).collect();
+        let done = if tasks.len() == 1 { format!("Deleted \"{short}\"") } else { format!("Deleted {} tasks", tasks.len()) };
+        if self.mode == Mode::Demo {
+            let what = if tasks.len() == 1 { format!("\"{title}\"") } else { format!("{} tasks", tasks.len()) };
+            return self.say(format!("Simulated data. On this Mac co:op would delete {what}."), cx);
+        }
+        if self.task.as_ref().is_some_and(|(p, t)| tasks.iter().any(|(project, id, _)| p == project && t == id)) {
+            self.close_task(cx);
+        }
+        self.picked.retain(|(p, t)| !tasks.iter().any(|(project, id, _)| p == project && t == id));
+        let mut projects: Vec<&str> = tasks.iter().map(|(p, ..)| p.as_str()).collect();
+        projects.sort();
+        projects.dedup();
+        for project in projects {
+            let Some(dir) = self.project_path(project) else { continue };
+            let commands: Vec<Vec<String>> = tasks
+                .iter()
+                .filter(|(p, ..)| p == project)
+                .map(|(_, id, _)| task_command("rm", id).into_iter().chain(["--yes".into()]).collect())
+                .collect();
+            self.run_series(dir, commands, done.clone(), cx);
+        }
+        cx.notify();
+    }
+
+    /// Ends the open task's agent now. What was said stays, and the next message starts it again.
+    pub fn end_thread(&mut self, cx: &mut Context<Self>) {
+        if let Some(t) = self.open_thread() {
+            t.close();
+            self.say("The agent is stopped. Your next message starts it again.", cx);
+        }
+    }
+
+    /// Shows a run of agent steps in full, or folds it back to its last two.
+    pub fn toggle_steps(&mut self, key: (usize, usize), cx: &mut Context<Self>) {
+        let mut open = self.steps_open.borrow_mut();
+        if !open.remove(&key) {
+            open.insert(key);
+        }
+        drop(open);
+        cx.notify();
+    }
+
+    /// Closes a task whose work is finished (`coop tasks done <id>`). coop decides whether it may:
+    /// no override is passed.
+    pub fn mark_done(&mut self, project: &str, id: &str, cx: &mut Context<Self>) {
+        if self.mode == Mode::Demo {
+            return;
+        }
+        let Some(dir) = self.project_path(project) else { return };
+        self.run_quiet(dir, task_command("done", id), "Done. The task is closed.".into(), cx);
+    }
+
+    /// Lets a task that waited for the host run again, after the person did the host step.
+    pub fn continue_host_task(&mut self, project: &str, id: &str, cx: &mut Context<Self>) {
+        let argv: Vec<String> = ["coop", "tasks", "resume", task_target(id).1].map(String::from).to_vec();
+        if self.mode == Mode::Demo {
+            return self.say(format!("Simulated data. On this Mac it would run  {}", shell_line(&argv)), cx);
+        }
+        let Some(dir) = self.project_path(project) else { return };
+        self.run_quiet(dir, argv, "The task can run again. A loop takes it on its next pass, or press Run.".into(), cx);
+    }
+
+    /// Starts an agent on one task, in the background. Here, the project's loop works that task
+    /// and stops (`coop loop <target> --task <id> -d`); in a fork, the fork works it and stops
+    /// once it passes review (`coop fork <name> <target> -d --stop-after-review --task <id>`).
+    /// Has the agent of the task's conversation do the task now, in the project folder, where
+    /// the person can watch and steer it.
+    pub fn work_here(&mut self, project: &str, id: &str, cx: &mut Context<Self>) {
+        self.use_picks_of(0, project);
+        let text = "Work on this task now, here in the project folder. This lifts the limit on changing source files, for this task only. Claim it with your task tools, do the work the way AGENTS.md says, run the checks it names, make one commit that ends with the task's Coop-Task trailer, then complete the task. Capture screenshots only for visible UI changes or if I ask for them. For each affected view, save screenshots/<view>/before.png before editing an existing view and v1.png for the finished result. If a decision is mine to make, stop and ask me.".to_string();
+        if !self.say_to_task(project, id, text, Some("The agent works on this task here, in the project folder."), cx) {
+            return self.say("The agent is still working. Ask again when it has answered.", cx);
+        }
+        if let Some(thread) = self.threads.get(&(project.to_string(), id.to_string())) {
+            thread.works.store(true, Ordering::Relaxed);
+        }
+        self.jump_section(0, true, cx);
+    }
+
+    /// The answer to the question before a fork starts. `commit` makes the commit of the setup
+    /// files first, and starts nothing when it is refused. Without it the fork starts as asked.
+    pub fn answer_fork_ask(&mut self, commit: bool, cx: &mut Context<Self>) {
+        let Some(ask) = self.fork_ask.as_mut().filter(|a| !a.busy) else { return };
+        if !commit {
+            let Some(ask) = self.fork_ask.take() else { return };
+            return self.start_fork(&ask.project, ask.start, cx);
+        }
+        (ask.busy, ask.error) = (true, None);
+        let (dir, digest) = (ask.dir.clone(), ask.digest.clone());
+        cx.spawn(async move |this, cx| {
+            let done = cx.background_executor().spawn(async move { crate::setup::commit(&dir, &digest) }).await;
+            let _ = this.update(cx, |this, cx| {
+                match done {
+                    Ok(crate::setup::Committed::Done(_)) => {
+                        if let Some(ask) = this.fork_ask.take() {
+                            this.start_fork(&ask.project, ask.start, cx);
+                        }
+                    }
+                    Ok(crate::setup::Committed::Stale) => {
+                        let why = "The setup files changed since they were listed, so nothing was committed and no fork started.";
+                        this.fork_ask = None;
+                        this.warn(why, cx);
+                    }
+                    Err(why) => {
+                        if let Some(ask) = this.fork_ask.as_mut() {
+                            (ask.busy, ask.error) = (false, Some(why));
+                        }
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// A screenshot or test asked for the question, as for a project just set up.
+    pub fn stage_fork_ask(&mut self, project: &str) {
+        let files = [".agent/project.yaml", ".agent/tasks/README.md", ".githooks/pre-commit", ".gitignore", "AGENTS.md"];
+        self.fork_ask = Some(ForkAsk {
+            project: project.to_string(),
+            dir: String::new(),
+            files: files.map(String::from).to_vec(),
+            digest: String::new(),
+            start: ForkStart::Picked,
+            busy: false,
+            error: None,
+        });
+    }
+
+    /// Closes the question. No commit is made and no fork starts.
+    pub fn cancel_fork_ask(&mut self, cx: &mut Context<Self>) {
+        if self.fork_ask.as_ref().is_some_and(|a| !a.busy) {
+            self.fork_ask = None;
+            cx.notify();
+        }
+    }
+
+    pub fn clear_picked(&mut self, cx: &mut Context<Self>) {
+        self.picked.clear();
+        self.confirm_delete.clear();
+        cx.notify();
+    }
+
+    /// Opens one of the run bar's menus, or closes it when it is the one open. `dir` is the
+    /// project whose presets the agent menu lists.
+    /// Opens or closes a menu of one row of agent pickers. The same menu open in another row
+    /// moves to this one.
+    pub fn toggle_picker(&mut self, at: u8, menu: &'static str, dir: &str, cx: &mut Context<Self>) {
+        // The menu shows and changes the picks of the place it was opened in.
+        self.use_picks(at, dir);
+        if self.picker_at.replace(at) != at {
+            self.run_menu = None;
+            self.run_menu_shut = ("", 0.);
+        }
+        self.toggle_run_menu(menu, dir, cx)
+    }
+
+    /// One choice in a run bar menu. A new agent starts from its own defaults.
+    pub fn pick_run(&mut self, menu: &'static str, value: Option<String>, cx: &mut Context<Self>) {
+        match menu {
+            "agent" => {
+                self.run_target = value.unwrap_or_else(|| "claude".into());
+                // The agent's own last choices, or its defaults when it was never run from here.
+                (self.run_account, self.run_model, self.run_effort, self.run_speed) =
+                    read_run_choices().1.remove(&self.run_target).unwrap_or_default();
+                self.run_menu = None;
+            }
+            "model" => {
+                if self.run_model != value {
+                    self.run_speed = Speed::Standard;
+                }
+                self.run_model = value;
+                self.run_menu = None;
+            }
+            "account" => {
+                if self.run_account != value {
+                    self.run_speed = Speed::Standard;
+                }
+                self.run_account = value;
+            }
+            "speed" => self.run_speed = Speed::saved(value.as_deref()),
+            _ => self.run_effort = value,
+        }
+        // The place the menu was opened in keeps the choice, across restarts too.
+        if !self.pick_scope.is_empty() {
+            self.picks.insert(
+                self.pick_scope.clone(),
+                (self.run_target.clone(), (self.run_account.clone(), self.run_model.clone(), self.run_effort.clone(), self.run_speed)),
+            );
+        }
+        if self.mode == Mode::Live && !self.pick_forced {
+            let (_, mut agents) = read_run_choices();
+            agents.insert(
+                self.run_target.clone(),
+                (self.run_account.clone(), self.run_model.clone(), self.run_effort.clone(), self.run_speed),
+            );
+            write_run_choices(&self.run_target, &agents);
+            write_picks(&self.picks);
+        }
+        cx.notify();
+    }
+
+    /// Opens the task the app filed, such as the setup task, once a read of the queue holds it. A
+    /// filed task that has not appeared in a minute is not waited for.
+    pub(crate) fn open_filed_task(&mut self, cx: &mut Context<Self>) {
+        let Some((project, title, at)) = self.open_filed.clone() else { return };
+        if at.elapsed() > std::time::Duration::from_secs(60) {
+            self.open_filed = None;
+            return;
+        }
+        let id = {
+            let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+            filed_task(&world, &project, &title)
+        };
+        if let Some(id) = id {
+            self.open_filed = None;
+            self.open_task(&project, &id, cx);
+        }
+    }
+
+    /// For `--shot --open-task`: shows the detail panel without a click.
+    /// Opens the first task whose title holds the given words. For screenshots.
+    /// For a picture of how a real task folder reads: opens a task and shows that folder's files
+    /// in its panel.
+    pub fn show_task_folder(&mut self, folder: &str, cx: &mut Context<Self>) {
+        let found = {
+            let shared = self.shared().clone();
+            let world = shared.world.lock().unwrap_or_else(|e| e.into_inner());
+            world.projects.iter().find_map(|p| p.tasks.iter().find(|t| t.state == TaskState::Todo).map(|t| (p.name.clone(), t.id.clone())))
+        };
+        if let Some((project, id)) = found {
+            self.open_task(&project, &id, cx);
+            self.docs_load = None;
+            // One file alone, such as a state.md, reads as the task's text.
+            self.docs = Some(if folder.ends_with(".md") {
+                TaskDocs { task: std::fs::read_to_string(folder).unwrap_or_default(), ..read_docs("") }
+            } else {
+                read_docs(folder)
+            });
+            cx.notify();
+        }
+    }
+
+    pub fn open_task_titled(&mut self, title: &str, cx: &mut Context<Self>) {
+        let found = {
+            let shared = self.shared().clone();
+            let world = shared.world.lock().unwrap_or_else(|e| e.into_inner());
+            world.projects.iter().find_map(|p| {
+                p.tasks.iter().chain(p.backlog.iter()).find(|t| t.title.contains(title)).map(|t| (p.name.clone(), t.id.clone()))
+            })
+        };
+        if let Some((project, id)) = found {
+            self.open_task(&project, &id, cx);
+        }
+    }
+
+    pub fn open_first_blocked(&mut self, cx: &mut Context<Self>) {
+        let found = {
+            let shared = self.shared().clone();
+            let world = shared.world.lock().unwrap_or_else(|e| e.into_inner());
+            world
+                .projects
+                .iter()
+                .find_map(|p| p.tasks.iter().find(|t| t.state == TaskState::Blocked).map(|t| (p.name.clone(), t.id.clone())))
+        };
+        if let Some((project, id)) = found {
+            self.open_task(&project, &id, cx);
+        }
+    }
+
+    pub fn close_task(&mut self, cx: &mut Context<Self>) {
+        self.stash_drafts(cx);
+        self.confirm_delete.clear();
+        self.label_input.update(cx, |i, cx| i.set_text("", cx));
+        self.task = None;
+        self.docs = None;
+        self.keep_doc_readers("", "");
+        cx.notify();
+    }
+}
+
 #[cfg(test)]
 mod choice_tests {
     /// A log of 60 entries shows its newest 40 in reading order and counts the 20 before them;
@@ -8250,39 +10059,6 @@ pub fn fork_ask(shell: &Shell, cx: &mut Context<Shell>) -> Option<gpui::Stateful
             .justify_center()
             .child(card),
     )
-}
-
-#[cfg(test)]
-mod menu_tests {
-    use super::{menu_lift, menu_shift};
-
-    #[test]
-    fn a_menu_moves_left_to_stay_eight_points_inside_the_window() {
-        // 230 wide from x 1234 in a 1440 window: 24 past the edge, moved 32 left.
-        assert_eq!(menu_shift(1234., 1464., 0., 1440.), 32.);
-        // Already moved: it stays where it is.
-        assert_eq!(menu_shift(1202., 1432., 32., 1440.), 32.);
-        // One that fits is not moved, and a moved one goes back once the window is wider.
-        assert_eq!(menu_shift(100., 330., 0., 1440.), 0.);
-        assert_eq!(menu_shift(1202., 1432., 32., 1600.), 0.);
-        // Wider than the window: it keeps its left edge inside rather than its right.
-        assert_eq!(menu_shift(20., 520., 0., 400.), 12.);
-        // Past the left edge it moves right.
-        assert_eq!(menu_shift(-10., 220., 0., 1440.), -18.);
-    }
-
-    #[test]
-    fn a_menu_moves_up_to_stay_eight_points_above_the_bottom_edge() {
-        // 160 tall from y 590 in a 720 window: 30 past the edge, moved 38 up.
-        assert_eq!(menu_lift(590., 750., 0., 720.), 38.);
-        // Already moved: it stays where it is; once the window is taller it goes back.
-        assert_eq!(menu_lift(552., 712., 38., 720.), 38.);
-        assert_eq!(menu_lift(552., 712., 38., 900.), 0.);
-        // Taller than the window: its top stays inside, so every row from the first is reached.
-        assert_eq!(menu_lift(300., 1100., 0., 720.), 292.);
-        // A menu that opens upward past the top edge is never moved down by this.
-        assert_eq!(menu_lift(-20., 200., 0., 720.), 0.);
-    }
 }
 
 #[cfg(test)]

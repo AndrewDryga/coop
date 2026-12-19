@@ -2,7 +2,7 @@
 name: gui-confirm-by-what-is-lost
 description: in the desktop app an action asks first by how much it loses - destroys work uses the shared confirm card, interrupts running work needs a second press within 6 seconds, restorable acts at once
 scope: architecture
-sources: [gui/src/ui.rs, gui/src/controls.rs, gui/src/views/review.rs, gui/src/views/tasks.rs, gui/src/views/boxes.rs, gui/src/views/checkout/selection.rs, gui/src/views/lightbox.rs]
+sources: [gui/src/pieces.rs, gui/src/ui.rs, gui/src/controls.rs, gui/src/views/review.rs, gui/src/views/tasks.rs, gui/src/views/boxes.rs, gui/src/views/checkout/selection.rs, gui/src/views/lightbox.rs]
 check: make desktop-test
 updated: 2026-12-18
 ---
@@ -13,7 +13,7 @@ Pick the confirmation by what the action loses, not by the page it is on:
 
 1. **Destroys work or is hard to get back** (discard a fork, delete locally, remove a worktree,
    delete a task or several picked tasks, discard files, a typed draft): `confirm_card(Tone::Fail, question,
-   detail, cancel, act)` from `gui/src/ui.rs`. The question, what is lost, Cancel, and the
+   detail, cancel, act)` from `gui/src/pieces.rs`. The question, what is lost, Cancel, and the
    `danger_button` last, the only red: the card itself stays neutral. Cancel carries `.track_focus(&shell.confirm_focus)`, so the card takes the
    keyboard on Cancel and Return never destroys anything.
 2. **Interrupts running work and loses nothing** (stop an agent, a box or a loop, kill a box): a second press
@@ -67,3 +67,4 @@ tab × needs a second press. Review catches a new action placed in the wrong tie
   is left on a hand-built question.
 - 2026-12-18 — owner feedback: a destructive card is neutral (raised surface, subtle border); its
   red button is the only red. Changed in `confirm_card`, so every `Tone::Fail` question follows.
+- 2026-12-18 — the file split: the shared display pieces moved from `ui.rs` and `views/tasks.rs` to `pieces.rs`, the scroll helpers to `scroll.rs`.

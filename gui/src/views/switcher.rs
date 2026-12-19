@@ -10,6 +10,7 @@ use crate::controls::{menu_row, search_field};
 use crate::model::*;
 use crate::theme;
 use crate::ui::{Console, Glyph, RAIL, Shell, agent_icon, icon};
+use crate::views;
 
 type Matches = (Vec<usize>, usize);
 
@@ -234,7 +235,7 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
     let line = |text: String| {
         div().h(px(26.)).px(px(theme::SPACE_8)).flex().flex_none().items_center().text_size(px(theme::TEXT_SM)).text_color(theme::muted()).child(text)
     };
-    let card = crate::views::tasks::menu_card("menu-switch", theme::MENU_WIDE, cx)
+    let card = crate::pieces::menu_card("menu-switch", theme::MENU_WIDE, cx)
         .relative()
         .max_h(px(460.))
         .child(search_field("menu-filter-clear", &shell.menu_filter, cx).mb(px(theme::SPACE_4)))
@@ -262,9 +263,20 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
         .when(total > shown.len(), |d| {
             d.child(line(format!("{} more. Type to narrow the list.", total - shown.len())).font_weight(FontWeight::MEDIUM))
         });
-    let list = crate::views::tasks::menu_scrolled_with(list, &scroll);
+    let list = crate::pieces::menu_scrolled_with(list, &scroll);
     let card = card.child(list);
     div().absolute().top(px(64.)).left(px(RAIL)).right_0().flex().justify_center().child(card).into_any_element()
+}
+
+impl Shell {
+    /// cmd-k: opens the quick switcher with its filter empty and focused, or closes it.
+    pub fn toggle_switcher(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.lightbox.is_none() && self.setup.is_none() && self.sheet.is_none() && !self.is_bare() {
+            // A key is not a click outside the menu that just closed it: it always toggles.
+            self.run_menu_shut = ("", 0.);
+            self.toggle_filter_menu(views::switcher::MENU, window, cx);
+        }
+    }
 }
 
 #[cfg(test)]

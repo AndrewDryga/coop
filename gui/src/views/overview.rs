@@ -922,6 +922,13 @@ pub(super) fn read_notices(w: &World, notes: &[String], cx: &mut Context<Shell>)
     Some(div().flex_none().flex().flex_col().gap(px(theme::SPACE_8)).children(runtime).children(rest))
 }
 
+impl Shell {
+    /// The start review is open beside this page.
+    pub fn start_review_here(&self) -> bool {
+        self.start_review.is_some() && self.page == self.start_page
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

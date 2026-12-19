@@ -8,6 +8,7 @@ use crate::model::{RunKind, World};
 use crate::theme;
 use crate::ui::*;
 use gpui::{Context, Div, div, prelude::*, px};
+use crate::acp::Speed;
 
 // Only the composer owns the strong reference. Closing it or pressing Stop
 // cancels the child even while a provider is starting. Drain both pipes so
@@ -123,7 +124,7 @@ impl Purpose {
         let picker = model_picker(self, shell, w, &chosen, cx);
         let generate = if let Some(token) = drafting {
             let request = Arc::downgrade(token);
-            super::tasks::compose_stop("cancel-draft", "Stop generating").on_click(cx.listener(move |shell, _, _, cx| {
+            crate::pieces::compose_stop("cancel-draft", "Stop generating").on_click(cx.listener(move |shell, _, _, cx| {
                 if request.strong_count() > 0 {
                     self.cancel(shell);
                     cx.notify();
@@ -156,7 +157,7 @@ impl Purpose {
 }
 
 fn model_picker(purpose: Purpose, shell: &Shell, w: &World, chosen: &Choice, cx: &mut Context<Shell>) -> Div {
-    use super::tasks::{menu_card, menu_head, model_row, picker};
+    use crate::pieces::{menu_card, menu_head, model_row, picker};
     let menu = if purpose == Purpose::Summary { SUMMARY_MENU } else { MENU };
     let open = shell.run_menu == Some(menu);
     let provider = &chosen.provider;
@@ -191,7 +192,7 @@ fn model_picker(purpose: Purpose, shell: &Shell, w: &World, chosen: &Choice, cx:
         )
         .when(open, |d| {
             let query = shell.menu_filter.read(cx).content.trim().to_lowercase();
-            let mut results = super::tasks::menu_rows("commit-model-list");
+            let mut results = crate::pieces::menu_rows("commit-model-list");
             let mut n = 0usize;
             let mut accounts = false;
             for pr in w.providers.iter().filter(|pr| pr.accounts.iter().any(|a| a.ok)) {
@@ -258,6 +259,22 @@ fn model_picker(purpose: Purpose, shell: &Shell, w: &World, chosen: &Choice, cx:
                 .child(card);
             d.child(gpui::deferred(menu).with_priority(2))
         })
+}
+
+impl Shell {
+    // A commit draft has one preference across projects. Keep it out of
+    // use_picks/pick_run, which also update the active conversation and run defaults.
+    pub fn draft_model(&self, key: &str) -> Option<(String, Option<String>)> {
+        self.picks.get(key).or_else(|| self.picks.get(COMMIT_MODEL)).map(|(provider, choices)| (provider.clone(), choices.1.clone()))
+    }
+
+    pub fn save_draft_model(&mut self, key: &str, provider: String, model: Option<String>, cx: &mut Context<Self>) {
+        self.picks.insert(key.into(), (provider, (None, model, None, Speed::Standard)));
+        if self.mode == Mode::Live && !self.pick_forced {
+            write_picks(&self.picks);
+        }
+        self.shut_run_menu(cx);
+    }
 }
 
 #[cfg(test)]

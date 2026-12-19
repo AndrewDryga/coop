@@ -300,6 +300,35 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
         .scrolled(&shell.scroll("needs"))
 }
 
+impl Shell {
+    /// Drawn over the chosen row of a list that cannot scroll to it by its place, as a need inside
+    /// its panel: right after Up or Down chose it, scrolls `list` until the whole row shows.
+    pub fn reveal_stepped(&self, list: &str) -> gpui::Canvas<()> {
+        let (reveal, handle) = (self.step_reveal.clone(), self.scroll(list).handle);
+        gpui::canvas(
+            move |row, window, _| {
+                if !reveal.replace(false) {
+                    return;
+                }
+                let view = handle.bounds();
+                let mut at = handle.offset();
+                if row.top() < view.top() {
+                    at.y += view.top() - row.top();
+                } else if row.bottom() > view.bottom() {
+                    at.y -= (row.bottom() - view.bottom()).min(row.top() - view.top());
+                } else {
+                    return;
+                }
+                handle.set_offset(at);
+                window.refresh();
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .inset_0()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

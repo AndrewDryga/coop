@@ -1199,7 +1199,7 @@ fn compose(
         )
     });
     body = body
-        .child(super::tasks::compose_card(form.summary.clone(), Some(tools), div(), 8.).flex_none())
+        .child(crate::pieces::compose_card(form.summary.clone(), Some(tools), div(), 8.).flex_none())
         .when_some(form.draft_error.as_ref().filter(|_| can_generate), |d, e| {
             // Try again starts the same draft the wand in the field starts.
             let again = match (held, Purpose::Summary.target(shell, w)) {

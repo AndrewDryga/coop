@@ -3,6 +3,7 @@ use gpui::{Context, Div, FontWeight, IntoElement, SharedString, div, prelude::*,
 use crate::model::*;
 use crate::theme;
 use crate::ui::*;
+use gpui::{Focusable, Window};
 
 fn limit_row(l: &Limit) -> Div {
     let used = l.used.filter(|_| l.resets.is_none_or(|at| at > std::time::SystemTime::now()));
@@ -406,6 +407,31 @@ pub fn sign_in_offer(cx: &mut Context<Shell>) -> Div {
     });
     empty_state(Glyph::SignIn, "No account is signed in", "Agents run on a subscription you already have. co:op keeps the sign-in on this Mac.")
         .child(div().mt(px(theme::SPACE_12)).flex().flex_wrap().justify_center().gap(px(theme::SPACE_8)).children(buttons))
+}
+
+impl Shell {
+    /// Asks for the name of one more account of an agent.
+    pub fn name_account(&mut self, agent: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.adding_account = Some(agent.to_string());
+        self.account_name.update(cx, |i, cx| i.set_text("", cx));
+        let focus = self.account_name.read(cx).focus_handle(cx);
+        window.focus(&focus, cx);
+        cx.notify();
+    }
+
+    /// Signs in to the account that was named. coop keeps a name of letters, digits, "-" and "_".
+    pub fn add_account(&mut self, cx: &mut Context<Self>) {
+        let Some(agent) = self.adding_account.clone() else { return };
+        let name = self.account_name.read(cx).text().trim().to_string();
+        if name.is_empty() {
+            return self.warn("Give the account a name, such as work.", cx);
+        }
+        if !account_name_ok(&name) {
+            return self.warn("An account name has letters, digits, - and _ only, and does not start with -.", cx);
+        }
+        self.adding_account = None;
+        self.sign_in(&format!("{agent}@{name}"), cx);
+    }
 }
 
 #[cfg(test)]

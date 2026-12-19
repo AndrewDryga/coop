@@ -656,7 +656,7 @@ pub(crate) fn panel(shell: &Shell, cx: &mut Context<Shell>) -> Option<gpui::AnyE
         .when(!ready, |d| d.children(PLACEHOLDER_WIDTHS.into_iter().take(visible).map(job_placeholder)))
         .when(ready, |d| {
             // The jobs keep the bar's strip clear while they overflow, as menu rows do.
-            let (long, check) = crate::views::tasks::menu_overflow(&panel.scroll.0.borrow().base_handle);
+            let (long, check) = crate::pieces::menu_overflow(&panel.scroll.0.borrow().base_handle);
             let list = gpui::uniform_list(
                 "github-jobs",
                 summary.rows.len(),
@@ -667,10 +667,10 @@ pub(crate) fn panel(shell: &Shell, cx: &mut Context<Shell>) -> Option<gpui::AnyE
             )
             .track_scroll(&panel.scroll)
             .reveals_uniform(&panel.scroll)
-            .when(long, |l| l.pr(px(crate::views::tasks::MENU_BAR_STRIP)));
+            .when(long, |l| l.pr(px(crate::pieces::MENU_BAR_STRIP)));
             d.child(list.size_full()).child(check).child(shell.scroll("github-jobs").uniform_bar(&panel.scroll))
         });
-    let card = crate::views::tasks::menu_card(MENU, 450., cx)
+    let card = crate::pieces::menu_card(MENU, 450., cx)
         .on_hover(cx.listener(|this, inside: &bool, _, cx| this.hover_checks_card(*inside, cx)))
         .relative().text_size(px(theme::TEXT_SM)).max_h(px(380.)).child(heading).child(rows);
     let position = gpui::point(panel.position.x - px(14.), panel.position.y + px(15.));

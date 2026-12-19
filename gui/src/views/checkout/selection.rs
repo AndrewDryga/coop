@@ -170,7 +170,7 @@ pub(super) fn menu(r: &Review, busy: bool, confirm_focus: &gpui::FocusHandle, cx
     let (&first, _) = targets.first_key_value()?;
     let count = targets.len();
     let ticket = r.snapshot.clone();
-    let mut card = super::super::tasks::menu_card(MENU, if named.is_some() { theme::MENU_LIST } else { theme::MENU_PICKER }, cx);
+    let mut card = crate::pieces::menu_card(MENU, if named.is_some() { theme::MENU_LIST } else { theme::MENU_PICKER }, cx);
     if named.is_some() {
         // The shared question: Cancel takes the keyboard, so Return keeps the files.
         let new = targets.keys().filter(|&&i| ticket.files[i].is_new()).count();

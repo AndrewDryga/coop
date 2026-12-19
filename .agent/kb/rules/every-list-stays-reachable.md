@@ -2,9 +2,9 @@
 name: every-list-stays-reachable
 description: every list in the desktop app and the CLI reaches every item, and its work grows with what is shown, not with project size
 scope: architecture
-sources: [gui/src/ui.rs, gui/src/views/tasks.rs, gui/src/views/activity.rs, gui/src/views/setup.rs, gui/src/views/review.rs, gui/src/views/checkout/feed.rs, gui/src/model.rs, internal/tasks/cmd.go]
+sources: [gui/src/pieces.rs, gui/src/ui.rs, gui/src/views/tasks.rs, gui/src/views/activity.rs, gui/src/views/setup.rs, gui/src/views/review.rs, gui/src/views/checkout/feed.rs, gui/src/model.rs, internal/tasks/cmd.go]
 check: none
-updated: 2026-12-16
+updated: 2026-12-18
 ---
 
 # Every list stays reachable and fast as projects grow
@@ -31,7 +31,7 @@ Reuse what exists instead of inventing a new control:
 
 - `Shell::rows_shown(key, page, available)` in `gui/src/ui.rs` pages a long list as it scrolls.
 - `uniform_list` (as in `views/activity.rs`, `views/setup.rs`) draws only the visible rows.
-- `menu_card` in `views/tasks.rs` opens the rest of a "+N more" list as a menu.
+- `menu_card` in `pieces.rs` opens the rest of a "+N more" list as a menu.
 - The CLI's `doneListCap` line in `internal/tasks/cmd.go`: count, then the command for all.
 
 **Check:** none. `git grep -n '\.take(' -- gui/src/ui.rs 'gui/src/views/*.rs'` finds 86 uses on
@@ -49,3 +49,4 @@ silent cut; each fix task names the count its list must show.
   bar, long diff lines and file lists in Review, agent conversations, Timeline, Network runs,
   `coop tasks ls`, `coop tasks watch`, `coop fork ls`, `coop net runs`, `coop eval runs`,
   `coop secrets ls`); each carries its own acceptance.
+- 2026-12-18 — the file split: the shared display pieces moved from `ui.rs` and `views/tasks.rs` to `pieces.rs`, the scroll helpers to `scroll.rs`.

@@ -1,0 +1,1413 @@
+//! The display pieces every page draws with: icons, notices, tooltips, panels, chips and tags, figures, empty and loading states, and the cards menus and questions float on.
+
+use std::cell::RefCell;
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::rc::Rc;
+use std::time::Duration;
+use gpui::prelude::*;
+use gpui::{AnyView, App, Div, ElementId, Focusable, FontWeight, Hsla, SharedString, Stateful, Svg, Window, div, px, relative, svg};
+use crate::acp::{Speed, Speeds};
+use crate::model::*;
+use crate::theme::{DISPLAY, MONO, SANS, alpha, tnum};
+use crate::ui::*;
+use crate::{charts, theme};
+
+pub fn icon(glyph: Glyph, size: f32, color: Hsla) -> Svg {
+    svg().path(glyph.path()).size(px(size)).flex_none().text_color(color)
+}
+
+/// The mark of the company behind an agent. When the agent is not known, the
+/// kind of run stands in: a loop, a fork, an editor session or a plain box.
+pub fn agent_icon(agent: &str, kind: RunKind, size: f32, color: Hsla) -> Svg {
+    match theme::mark(agent) {
+        Some(path) => svg().path(path).size(px(size)).flex_none().text_color(color),
+        None => icon(
+            match kind {
+                RunKind::Loop => Glyph::Loop,
+                RunKind::Fork => Glyph::Fork,
+                RunKind::Editor => Glyph::Editor,
+                RunKind::Run | RunKind::Task => Glyph::Run,
+            },
+            size,
+            color,
+        ),
+    }
+}
+
+/// The small box that appears when the pointer rests on something.
+/// How serious a `notice` is: it sets the icon and the tint.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Tone {
+    /// Something is off or out of date, and the page still works.
+    Warn,
+    /// Something failed.
+    Fail,
+    /// Nothing is wrong: where a piece of work stands while the person waits on it.
+    Info,
+}
+
+impl Tone {
+    /// The glyph and color of a tone, in a notice and wherever a line takes a notice's tone.
+    pub fn look(self) -> (Glyph, Hsla) {
+        match self {
+            Tone::Warn => (Glyph::Warning, theme::warning()),
+            Tone::Fail => (Glyph::Failed, theme::danger()),
+            Tone::Info => (Glyph::Info, theme::cyan()),
+        }
+    }
+}
+
+/// The one way a page says that something is wrong or not complete: a tinted box with an
+/// icon, a short title and, when there is more to say, a line under it. Never a bare sentence
+/// between other elements. A caller can add a button after it with `.child(...)`.
+pub fn notice(tone: Tone, title: impl Into<SharedString>, detail: impl Into<SharedString>) -> Div {
+    let (glyph, color) = tone.look();
+    let detail: SharedString = detail.into();
+    div()
+        .flex_none()
+        .px(px(theme::SPACE_12))
+        .py(px(theme::SPACE_8))
+        .flex()
+        .items_start()
+        .gap(px(theme::SPACE_8))
+        .rounded(px(theme::RADIUS_10))
+        .bg(theme::tint_bg(color))
+        .border_1()
+        .border_color(theme::tint_border(color))
+        .font_family(SANS)
+        .child(div().mt(px(theme::SPACE_2)).flex_none().child(icon(glyph, theme::ICON_SM, color)))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(theme::SPACE_2))
+                .child(
+                    div()
+                        .text_size(px(theme::TEXT_BASE))
+                        .line_height(px(theme::LINE_BASE))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(theme::text())
+                        .child(title.into()),
+                )
+                .when(!detail.is_empty(), |d| {
+                    d.child(div().text_size(px(theme::TEXT_BASE)).line_height(px(theme::LINE_BASE)).text_color(theme::body()).child(detail))
+                }),
+        )
+}
+
+/// The narrowest a confirm card's words get before its buttons move under them.
+const CONFIRM_WORDS: f32 = 240.;
+
+/// The one way a page asks before an action: the question, what the action does or loses, then
+/// Cancel and the button that acts, last. `Tone::Fail` is for an action that destroys work: the
+/// card stays neutral and its red button is the only red (owner, 2026-12-18). `Tone::Warn` tints
+/// it in the waits-for-you color, as a merge's; `Tone::Info` draws it neutral. The caller focuses
+/// Cancel on a card that destroys work (`Shell::confirm_focus`), so Return there never destroys
+/// anything; a card that loses nothing focuses the button that acts.
+pub fn confirm_card(tone: Tone, question: impl Into<SharedString>, detail: Div, cancel: Stateful<Div>, act: Stateful<Div>) -> Div {
+    let (bg, border) = match tone {
+        Tone::Warn => (theme::tint_bg(theme::attention()), theme::tint_border(theme::attention())),
+        Tone::Fail | Tone::Info => (theme::raised(), theme::ring()),
+    };
+    // It fades in as it opens, so the buttons it moves under the pointer do not jump. Its question
+    // tells one card from another.
+    let question: SharedString = question.into();
+    let shown = opening(("confirm", question.clone()), OPEN_QUICK);
+    div()
+        .opacity(shown) // opacity: the question fades in as it opens
+        .child(opening_frames().absolute())
+        .flex_none()
+        .p(px(theme::SPACE_12))
+        .flex()
+        .items_center()
+        .gap(px(theme::SPACE_12))
+        .rounded(px(theme::RADIUS_10))
+        .bg(bg)
+        .border_1()
+        .border_color(border)
+        .font_family(SANS)
+        // In a narrow column the buttons go under the words, at the right.
+        .flex_wrap()
+        .justify_end()
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(CONFIRM_WORDS))
+                .flex()
+                .flex_col()
+                .gap(px(theme::SPACE_2))
+                .child(
+                    div()
+                        .text_size(px(theme::TEXT_BASE))
+                        .line_height(px(theme::LINE_BASE))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme::text())
+                        .child(question),
+                )
+                .child(detail.flex().flex_col().gap(px(theme::SPACE_4)).text_size(px(theme::TEXT_BASE)).line_height(px(theme::LINE_BASE)).text_color(theme::body())),
+        )
+        .child(div().flex_none().flex().items_center().gap(px(theme::SPACE_12)).child(cancel).child(act))
+}
+
+struct Tip(SharedString, Option<&'static str>);
+
+/// How wide a tooltip can be.
+pub(crate) const TIP: f32 = 340.;
+
+/// A tooltip's padding and border on both sides: what its text has less than the card.
+pub(crate) const TIP_INSIDE: f32 = 2. * (theme::SPACE_12 + 1.);
+
+/// The one card everything that floats is drawn on: menus, popovers, the toast, tooltips and
+/// dialogs. Raised, with the floating border and shadow; a dialog sheet rounds it to 12.
+pub fn float_card() -> Div {
+    div()
+        .rounded(px(theme::RADIUS_10))
+        .bg(theme::raised())
+        .border_1()
+        .border_color(theme::border_float())
+        .shadow(theme::shadow_float())
+}
+
+/// A centered dialog's card, such as Settings, About and the shortcuts: a float card rounded like
+/// a panel, `width` wide, with the panel's padding.
+pub fn sheet(width: f32) -> Div {
+    float_card().w(px(width)).p(px(theme::SPACE_24)).rounded(px(theme::RADIUS_12))
+}
+
+/// The raised card every tooltip is drawn on.
+pub(crate) fn tip_frame() -> Div {
+    float_card()
+        .max_w(px(TIP))
+        .px(px(theme::SPACE_12))
+        .py(px(theme::SPACE_6))
+        .rounded(px(theme::RADIUS_8))
+        .font_family(SANS)
+        .text_size(px(theme::TEXT_BASE))
+        .line_height(relative(1.45))
+        .text_color(theme::text())
+}
+
+// GPUI puts the tooltip one point from the pointer and can flip it above the cursor.
+// Leave the hovered control visible on either side, including near window edges.
+fn pointer_gap(card: Div) -> Div {
+    div().py(px(theme::SPACE_16)).child(card)
+}
+
+impl Render for Tip {
+    fn render(&mut self, window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        let wide = wraps(window, &self.0, FontWeight::NORMAL, TIP - TIP_INSIDE);
+        let frame = tip_frame().when(wide, |d| d.w(px(TIP)));
+        #[cfg(all(test, feature = "shots", debug_assertions))]
+        let frame = frame.debug_selector(|| format!("tip-{}", self.0));
+        frame
+            .child(self.0.clone())
+            .when_some(self.1, |d, command| {
+                d.flex().flex_col().gap(px(theme::SPACE_2)).child(div().font_family(MONO).text_size(px(theme::TEXT_XS)).text_color(theme::muted()).child(command))
+            })
+            .map(pointer_gap)
+    }
+}
+
+/// What to pass to `.tooltip(..)` for a line of plain text.
+pub fn tip(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    let text: SharedString = text.into();
+    move |_, cx| cx.new(|_| Tip(text.clone(), None)).into()
+}
+
+pub fn command_tip(label: &'static str, command: &'static str) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    move |_, cx| cx.new(|_| Tip(label.into(), Some(command))).into()
+}
+
+/// Whether `text` at a tooltip's size, in `weight`, is wider than `room`. GPUI lays a tooltip out at
+/// its smallest size, where a text measures as one line however long, then paints it wrapped at the
+/// card's width: the wrapped rows painted over what came after. A tooltip whose text wraps is given
+/// its width, so the text is measured at that width.
+pub(crate) fn wraps(window: &mut Window, text: &SharedString, weight: FontWeight, room: f32) -> bool {
+    // The full value of a clamped label can span paragraphs. shape_line
+    // accepts only a single line, so give those tips the full wrapping width.
+    if text.contains('\n') {
+        return true;
+    }
+    let font = gpui::Font { weight, ..gpui::font(SANS) };
+    let run = gpui::TextRun { len: text.len(), font, color: theme::text(), background_color: None, underline: None, strikethrough: None };
+    window.text_system().shape_line(text.clone(), px(theme::TEXT_BASE), &[run], None).width > px(room)
+}
+
+/// Whether one of a commit card's plain lines wraps in a commit tooltip: the last line, where the
+/// commit went, is the longest and wrapped below the card when only the subject was measured.
+fn card_wraps(window: &mut Window, card: &CommitCard) -> bool {
+    let lines = [Some(card.written.clone()), card.files.clone(), card.more.clone(), card.who.clone(), Some(card.shipped.join(" · "))];
+    lines.into_iter().flatten().any(|text| wraps(window, &text.into(), FontWeight::NORMAL, COMMIT_TIP_ROOM))
+}
+
+/// How wide a commit's tooltip can be, and the room for text inside its padding and border.
+const COMMIT_TIP: f32 = 380.;
+
+const COMMIT_TIP_ROOM: f32 = COMMIT_TIP - TIP_INSIDE;
+
+struct CommitTip(SharedString, CommitCard);
+
+impl Render for CommitTip {
+    fn render(&mut self, window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        let CommitTip(subject, card) = self;
+        let line = |text: String| div().text_color(theme::muted()).child(text);
+        // Paths inside this tooltip must be readable without a second hover.
+        let wide = !card.rows.is_empty() || wraps(window, subject, FontWeight::NORMAL, COMMIT_TIP_ROOM) || card_wraps(window, card);
+        tip_frame()
+            .max_w(px(COMMIT_TIP))
+            .when(wide, |d| d.w(px(COMMIT_TIP)))
+            .flex()
+            .flex_col()
+            .gap(px(theme::SPACE_2))
+            .child(div().pb(px(theme::SPACE_2)).child(subject.clone()))
+            .child(line(card.written.clone()))
+            .children(card.files.clone().map(line))
+            .children(card.rows.iter().map(|(path_text, counts)| {
+                let path = div().flex_1().min_w_0().font_family(MONO).text_size(px(theme::TEXT_XS)).text_color(theme::body());
+                div()
+                    .flex()
+                    .gap(px(theme::SPACE_12))
+                    .text_color(theme::muted())
+                    .child(path.child(path_text.clone()))
+                    .child(div().flex_none().font_features(tnum()).child(counts.clone()))
+            }))
+            .children(card.more.clone().map(line))
+            .children(card.who.clone().map(line))
+            .when(!card.shipped.is_empty(), |d| d.child(line(card.shipped.join(" · "))))
+            .map(pointer_gap)
+    }
+}
+
+/// What to pass to `.tooltip(..)` for a commit: its subject over the facts of `Shipped::card`,
+/// read when the pointer arrives. `seen` keeps the card for the window's self-test.
+pub fn commit_tip(c: &Shipped, seen: Rc<RefCell<Option<CommitCard>>>) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    let (subject, c) = (SharedString::from(c.subject.clone()), c.clone());
+    move |_, cx| {
+        let card = c.card();
+        *seen.borrow_mut() = Some(card.clone());
+        cx.new(|_| CommitTip(subject.clone(), card)).into()
+    }
+}
+
+/// The most commits a tooltip for marks too close to tell apart lists.
+const STACK_LISTED: usize = 8;
+
+struct CommitsTip(Vec<(SharedString, CommitCard)>);
+
+impl Render for CommitsTip {
+    fn render(&mut self, window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        let wide = self.0.iter().take(STACK_LISTED).any(|(subject, card)| {
+            wraps(window, subject, FontWeight::MEDIUM, COMMIT_TIP_ROOM) || card_wraps(window, card)
+        });
+        let line = |text: String| div().text_color(theme::muted()).child(text);
+        let more = self.0.len().saturating_sub(STACK_LISTED);
+        tip_frame()
+            .max_w(px(COMMIT_TIP))
+            .when(wide, |d| d.w(px(COMMIT_TIP)))
+            .flex()
+            .flex_col()
+            .gap(px(theme::SPACE_6))
+            .child(line(format!("{} commits", self.0.len())))
+            .children(self.0.iter().take(STACK_LISTED).map(|(subject, card)| {
+                let facts: Vec<&str> = [Some(card.written.as_str()), card.files.as_deref()].into_iter().flatten().collect();
+                div()
+                    .flex()
+                    .flex_col()
+                    .child(div().font_weight(FontWeight::MEDIUM).child(subject.clone()))
+                    .child(line(facts.join(" · ")))
+                    .when(!card.shipped.is_empty(), |d| d.child(line(card.shipped.join(" · "))))
+            }))
+            .when(more > 0, |d| d.child(line(format!("and {more} more"))))
+            .map(pointer_gap)
+    }
+}
+
+/// What to pass to `.tooltip(..)` for commit marks drawn too close to point at one: each commit's
+/// subject over when it was written, what it changed and where it went, newest first. `seen` keeps
+/// the cards for the window's self-test.
+pub fn commits_tip(
+    commits: &[&Shipped],
+    seen: Rc<RefCell<Option<Vec<CommitCard>>>>,
+) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    let mut commits: Vec<Shipped> = commits.iter().map(|c| (*c).clone()).collect();
+    commits.sort_by_key(|c| std::cmp::Reverse(c.at));
+    move |_, cx| {
+        let cards: Vec<(SharedString, CommitCard)> = commits.iter().map(|c| (SharedString::from(c.subject.clone()), c.card())).collect();
+        *seen.borrow_mut() = Some(cards.iter().map(|c| c.1.clone()).collect());
+        cx.new(|_| CommitsTip(cards)).into()
+    }
+}
+
+struct LinesTip(Vec<String>);
+
+impl Render for LinesTip {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        tip_frame()
+            .max_w(px(420.))
+            .flex()
+            .flex_col()
+            .children(self.0.iter().map(|l| div().whitespace_nowrap().child(l.clone())))
+            .map(pointer_gap)
+    }
+}
+
+/// What to pass to `.tooltip(..)` for a few lines of plain text. `seen` keeps them for the
+/// window's self-test.
+pub fn lines_tip(lines: Vec<String>, seen: Rc<RefCell<Option<Vec<String>>>>) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    move |_, cx| {
+        *seen.borrow_mut() = Some(lines.clone());
+        cx.new(|_| LinesTip(lines.clone())).into()
+    }
+}
+
+/// One pill made of sections. Facts that belong together share one outline
+/// and are told apart by a thin rule and their own tint, so a row carries one
+/// shape and not a string of loose chips.
+pub fn joined() -> Div {
+    div()
+        .h(px(theme::HEIGHT_INLINE))
+        .min_w_0()
+        .flex()
+        .items_center()
+        .rounded(px(theme::RADIUS_6))
+        .border_1()
+        .border_color(theme::border_control())
+        .overflow_hidden()
+        .text_size(px(theme::TEXT_SM))
+}
+
+/// A section of a `joined` pill. Every section after the first draws the rule
+/// on its left.
+pub fn section(id: impl Into<ElementId>, first: bool, tint: Option<Hsla>) -> Stateful<Div> {
+    div()
+        .id(id)
+        .h_full()
+        .px(px(theme::SPACE_6))
+        .flex()
+        .items_center()
+        .gap(px(theme::SPACE_4))
+        .when(!first, |d| d.border_l_1().border_color(theme::border_control()))
+        .when_some(tint, |d, c| d.bg(theme::tint_chip(c)))
+}
+
+/// A matte surface with a quiet ring, as the brand guide builds one.
+pub fn panel() -> Div {
+    // Never shrinks: a page scrolls when its panels do not fit.
+    div().flex_shrink_0().bg(theme::surface()).border_1().border_color(theme::ring()).rounded(px(theme::RADIUS_12))
+}
+
+/// A section's heading inside a page or a panel: 12 semibold muted, with its count beside it.
+pub fn section_label(title: impl Into<SharedString>, count: Option<String>) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(theme::SPACE_8))
+        .text_size(px(theme::TEXT_SM))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(theme::muted())
+        .child(div().min_w_0().clipped(title))
+        .when_some(count, |d, n| d.child(count_num(n)))
+}
+
+pub fn panel_head(title: &str, right: impl IntoElement) -> Div {
+    div()
+        .h(px(theme::PANEL_HEAD))
+        .flex_none()
+        .px(px(theme::SPACE_16))
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(theme::SPACE_12))
+        .child(div().text_size(px(theme::TEXT_LG)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(title.to_string()))
+        .child(right)
+}
+
+/// How tall a chip or tag is: Small on a task's card, where rows are dense; Regular elsewhere.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum PillSize {
+    Small,
+    Regular,
+}
+
+/// The frame every chip, tag and count shares; the caller adds the fill and the text.
+fn pill(size: PillSize) -> Div {
+    let (height, radius) = match size {
+        PillSize::Small => (18., theme::RADIUS_4),
+        PillSize::Regular => (theme::HEIGHT_INLINE, theme::RADIUS_6),
+    };
+    div()
+        .h(px(height))
+        .px(px(theme::SPACE_6))
+        .flex()
+        .flex_none()
+        .items_center()
+        .rounded(px(radius))
+        .text_size(px(theme::TEXT_XS))
+        // A count in a chip keeps its width as it changes.
+        .font_features(tnum())
+        .whitespace_nowrap()
+}
+
+pub fn chip(text: impl Into<SharedString>, color: Hsla) -> Div {
+    chip_sized(PillSize::Regular, color).child(text.into())
+}
+
+/// A chip's frame in `color` at `size`, for content the caller adds (an icon, a clipped name).
+pub fn chip_sized(size: PillSize, color: Hsla) -> Div {
+    pill(size).bg(theme::tint_chip(color)).text_color(color).font_weight(FontWeight::SEMIBOLD)
+}
+
+pub fn tag(text: impl Into<SharedString>) -> Div {
+    tag_sized(PillSize::Regular).child(text.into())
+}
+
+/// A tag's frame at `size`, for content the caller adds (a clipped name with a tooltip).
+pub fn tag_sized(size: PillSize) -> Div {
+    pill(size).bg(theme::fill_control()).text_color(theme::body()).font_weight(FontWeight::MEDIUM)
+}
+
+/// A tag a person can take off: its text, then the one ×, `remove`, from `remove_x`.
+pub fn tag_removable(text: impl Into<SharedString>, remove: Stateful<Div>) -> Div {
+    tag_sized(PillSize::Regular).pr(px(theme::SPACE_2)).gap(px(theme::SPACE_2)).child(text.into()).child(remove)
+}
+
+/// A count inside a button or beside a heading: 16 high and round. `on_fill` is for one that sits
+/// on a filled button, where the plain wash would not show.
+pub fn count_badge(n: usize, on_fill: bool) -> Div {
+    div()
+        .h(px(16.))
+        .min_w(px(16.))
+        .px(px(theme::SPACE_4))
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .bg(if on_fill { alpha(theme::bg(), 0.22) } else { theme::wash_pressed() })
+        .text_size(px(theme::TEXT_XS))
+        .font_features(tnum())
+        .child(n.to_string())
+}
+
+/// A status is always a color and a word together.
+pub fn status(text: impl Into<SharedString>, color: Hsla) -> Div {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(theme::SPACE_6))
+        .text_size(px(theme::TEXT_SM))
+        .font_features(tnum())
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(color)
+        .whitespace_nowrap()
+        .child(div().size(px(6.)).rounded_full().bg(color))
+        .child(text.into())
+}
+
+/// The color and the word for how much of a limit is used. The steps sit
+/// where the rounded figure changes, so "80%" is never shown in two colors.
+pub fn limit_look(used: Option<f32>) -> (Hsla, &'static str) {
+    match used {
+        Some(u) if u >= 99.5 => (theme::danger(), "Used up"),
+        Some(u) if u >= 79.5 => (theme::warning(), "Nearly used up"),
+        Some(_) => (theme::body(), ""),
+        None => (theme::muted(), ""),
+    }
+}
+
+pub fn meter(frac: f32, color: Hsla) -> Div {
+    div()
+        .h(px(4.))
+        .rounded(px(theme::RADIUS_2))
+        .bg(theme::wash_control_hover())
+        .overflow_hidden()
+        .child(div().h_full().rounded(px(theme::RADIUS_2)).bg(color).w(relative(frac.clamp(0.0, 1.0))))
+}
+
+pub fn mono(text: impl Into<SharedString>) -> Div {
+    div().font_family(MONO).text_size(px(theme::TEXT_SM)).child(text.into())
+}
+
+/// Text whose digits keep one width.
+pub fn num(text: impl Into<SharedString>) -> Div {
+    div().font_features(tnum()).whitespace_nowrap().child(text.into())
+}
+
+/// How long ago `at` was ("5m ago"), in tabular figures, with the exact time on hover. Every
+/// relative time in the app is drawn with this.
+pub fn ago(id: impl Into<ElementId>, at: std::time::SystemTime) -> Stateful<Div> {
+    num(fmt_ago(at)).id(id).tooltip(tip(weekday_time(at)))
+}
+
+/// `ago` after a word or two that say what happened: "updated 5m ago".
+pub fn ago_after(id: impl Into<ElementId>, lead: &str, at: std::time::SystemTime) -> Stateful<Div> {
+    num(format!("{lead} {}", fmt_ago(at))).id(id).tooltip(tip(weekday_time(at)))
+}
+
+/// A count shortened past 9,999 ("25.8k"), with the full count on hover when it is shortened.
+pub fn big_num(id: impl Into<ElementId>, prefix: &str, n: u64) -> Stateful<Div> {
+    let short = fmt_big(n);
+    let full = fmt_count(n);
+    num(format!("{prefix}{short}")).id(id).when(short != n.to_string(), |d| d.tooltip(tip(format!("{prefix}{full}"))))
+}
+
+/// The count beside a title, a tab or a section: tabular figures, medium, muted.
+pub fn count_num(text: impl Into<SharedString>) -> Div {
+    num(text).flex_none().font_weight(FontWeight::MEDIUM).text_color(theme::muted())
+}
+
+/// A key as a small cap, for the place that says what the key does.
+pub fn keycap(glyph: impl Into<SharedString>, tone: Hsla) -> Div {
+    div()
+        .h(px(16.))
+        .min_w(px(16.))
+        .px(px(theme::SPACE_4))
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .rounded(px(theme::RADIUS_4))
+        .border_1()
+        .border_color(theme::tint_border(tone))
+        .font_family(SANS)
+        .text_size(px(10.5)) // scale: fits the 16-point cap
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(tone)
+        .child(glyph.into())
+}
+
+pub fn dot_sep() -> Div {
+    div().flex_none().text_color(theme::placeholder()).child("·")
+}
+
+/// The big figure on a tile.
+pub fn figure(text: impl Into<SharedString>) -> Div {
+    div()
+        .font_family(DISPLAY)
+        .font_features(tnum())
+        .text_size(px(theme::TEXT_FIGURE))
+        .line_height(px(theme::LINE_FIGURE))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(theme::text())
+        .whitespace_nowrap()
+        .child(text.into())
+}
+
+/// How many marks fit a stat tile's picture, and which of `n` of them to draw: past that the
+/// first few and a "+N" in the last place.
+pub const TILE_MARKS: usize = 4;
+
+pub fn tile_marks(n: usize) -> (usize, usize) {
+    if n <= TILE_MARKS { (n, 0) } else { (TILE_MARKS - 1, n - (TILE_MARKS - 1)) }
+}
+
+/// The last mark of a stat tile's picture when more than fit: how many are not drawn.
+pub fn more_mark(n: usize) -> Div {
+    div()
+        .size(px(26.))
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .rounded(px(theme::RADIUS_6))
+        .bg(theme::fill_control())
+        .text_size(px(theme::TEXT_XS))
+        .font_features(tnum())
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(theme::muted())
+        .child(format!("+{n}"))
+}
+
+/// A figure with its label above, its trend beside it and one line of context below.
+pub fn stat_tile(glyph: Glyph, label: &str, value: String, caption: String, chart: impl IntoElement) -> Div {
+    stat_tile_of(glyph, label, figure(value), caption, chart)
+}
+
+/// The same tile around a figure the caller draws, such as one still loading.
+pub fn stat_tile_of(glyph: Glyph, label: &str, value: Div, caption: String, chart: impl IntoElement) -> Div {
+    panel()
+        .flex_1()
+        .min_w_0()
+        .p(px(theme::SPACE_16))
+        .flex()
+        .flex_col()
+        .child(div().flex().items_center().gap(px(theme::SPACE_6)).child(icon(glyph, theme::ICON_SM, theme::muted())).child(
+            div().min_w_0().text_size(px(theme::TEXT_BASE)).font_weight(FontWeight::MEDIUM).text_color(theme::muted()).clipped(label.to_string()),
+        ))
+        .child(
+            div()
+                .mt(px(theme::SPACE_6))
+                .flex()
+                .items_end()
+                .gap(px(theme::SPACE_12))
+                .child(value.flex_none())
+                .child(div().flex_1().min_w_0().flex().justify_end().child(div().w_full().max_w(px(124.)).h(px(36.)).child(chart))),
+        )
+        // One line, so the tiles of a row keep one height; a cut caption shows in full on hover.
+        .when(!caption.is_empty(), |d| d.child(div().mt(px(theme::SPACE_6)).min_w_0().text_size(px(theme::TEXT_BASE)).line_height(relative(1.4)).text_color(theme::muted()).clipped(caption)))
+}
+
+/// Stands where a figure will be while it is read: characters that keep changing.
+pub fn scramble(chars: usize, seed: usize) -> Div {
+    const GLYPHS: &[u8] = b"abcdef0123456789#%&*+=<>/\\";
+    let tick = if charts::still() { 0 } else { (now() * 14.0) as u64 };
+    let text: String = (0..chars)
+        .map(|i| {
+            // Each place changes at its own pace, so the line shimmers and does not blink.
+            let mut h = DefaultHasher::new();
+            (seed, i, (tick + i as u64 * 7) / (2 + (i as u64 * 5 + seed as u64) % 4)).hash(&mut h);
+            GLYPHS[(h.finish() % GLYPHS.len() as u64) as usize] as char
+        })
+        .collect();
+    div().flex().flex_none().font_family(MONO).text_color(theme::placeholder()).whitespace_nowrap().child(text)
+}
+
+impl Shell {
+    /// Let GPUI rotate just the sprite between renders. Held still (`charts::still`: an inactive
+    /// window or Reduce Motion), it keeps the first pose.
+    pub fn spinner(&self, size: f32) -> Svg {
+        use gpui::{TimedTransformation, Transformation};
+
+        icon(Glyph::Loading, size, theme::working()).when(!charts::still(), |ring| {
+            ring.with_timed_transformation(
+                TimedTransformation::rotation(Duration::from_millis(1100), Transformation::default()).with_max_fps(60.),
+            )
+        })
+    }
+
+    pub fn loading_state(&self, label: &'static str) -> Div {
+        div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(px(theme::SPACE_12))
+            .text_size(px(theme::TEXT_MD))
+            .text_color(theme::muted())
+            .child(self.spinner(28.)) // scale: a page-sized loading picture, larger than any icon
+            .child(label)
+    }
+}
+
+/// An empty state in the middle of a page.
+pub fn page_state(state: Div) -> Div {
+    div().flex_1().min_h_0().flex().flex_col().items_center().justify_center().pb(px(60.)).child(state)
+}
+
+pub fn empty(title: &str, hint: &str) -> Div {
+    empty_with(None, title, hint)
+}
+
+/// What a page or a list shows when it has nothing: a picture of what would be there, what is
+/// true now, and what fills it. A caller adds the button that fills it as a child.
+pub fn empty_state(picture: Glyph, title: &str, hint: &str) -> Div {
+    empty_with(Some(picture), title, hint)
+}
+
+fn empty_with(picture: Option<Glyph>, title: &str, hint: &str) -> Div {
+    div()
+        .w_full()
+        .py(px(theme::SPACE_32))
+        .px(px(theme::SPACE_16))
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap(px(theme::SPACE_4))
+        .text_align(gpui::TextAlign::Center)
+        .when_some(picture, |d, picture| {
+            d.child(
+                div()
+                    .size(px(38.))
+                    .mb(px(theme::SPACE_8))
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(theme::RADIUS_10))
+                    .bg(theme::fill_control())
+                    .border_1()
+                    .border_color(theme::ring())
+                    .child(icon(picture, theme::ICON_LG, theme::muted())),
+            )
+        })
+        .child(crate::controls::probe(
+            div().text_size(px(theme::TEXT_LG)).text_color(theme::text()).font_weight(FontWeight::MEDIUM).child(title.to_string()),
+            || format!("empty {title}"),
+        ))
+        .when(!hint.is_empty(), |d| {
+            d.child(crate::controls::probe(
+                div().max_w(px(420.)).text_color(theme::muted()).text_size(px(theme::TEXT_BASE)).line_height(px(theme::LINE_BASE)).child(hint.to_string()),
+                || format!("empty hint {title}"),
+            ))
+        })
+}
+
+/// Five small squares, split between added and removed lines the way the counts are.
+pub fn diff_squares(added: u64, removed: u64) -> Div {
+    // Capped well under u32::MAX, so the sum in `diff_blocks` cannot overflow.
+    let cap = |n: u64| n.min(1 << 30) as u32;
+    let (green, red) = diff_blocks(cap(added), cap(removed));
+    div().flex().flex_none().items_center().gap(px(theme::SPACE_2)).children((0..5).map(move |i| {
+        div().size(px(7.)).rounded(px(theme::RADIUS_2)).bg(if i < green {
+            theme::success()
+        } else if i < green + red {
+            theme::danger()
+        } else {
+            theme::wash_pressed()
+        })
+    }))
+}
+
+/// How far below its place a menu starts as it opens: it rises into place as it fades in.
+fn menu_rise(id: &'static str) -> f32 {
+    theme::SPACE_4 * (1. - opening(id, OPEN_QUICK))
+}
+
+/// A menu that opens above the control it belongs to and closes on a click anywhere else.
+pub(crate) fn menu(id: &'static str, width: f32, cx: &mut Context<Shell>) -> gpui::Stateful<Div> {
+    menu_card(id, width, cx).bottom(relative(1.)).left_0().above_gap(6. - menu_rise(id))
+}
+
+/// A menu that opens above the control it belongs to and grows to the left from the control's
+/// right edge: for a control near the window's right edge, such as one in a side panel's footer.
+pub(crate) fn menu_left(id: &'static str, width: f32, cx: &mut Context<Shell>) -> gpui::Stateful<Div> {
+    menu_card(id, width, cx).bottom(relative(1.)).right_0().above_gap(6. - menu_rise(id))
+}
+
+/// How far a menu keeps from every edge of the window.
+const MENU_EDGE: f32 = theme::SPACE_8;
+
+thread_local! {
+    /// How far left each open menu was moved to stay inside the window, by its id.
+    static MENU_SHIFT: std::cell::RefCell<std::collections::HashMap<&'static str, f32>> = Default::default();
+    /// How far up each open menu was moved to stay above the window's bottom edge, by its id.
+    static MENU_LIFT: std::cell::RefCell<std::collections::HashMap<&'static str, f32>> = Default::default();
+    /// Where each open menu's rows are scrolled, by id, and the frame they were last drawn in.
+    static MENU_SCROLL: std::cell::RefCell<std::collections::HashMap<&'static str, (Scroll, u64)>> = Default::default();
+}
+
+/// The scroll place of a menu's rows. A menu opened again starts at its first row.
+fn menu_scroll(key: &'static str) -> Scroll {
+    let frame = crate::controls::frame();
+    MENU_SCROLL.with_borrow_mut(|m| {
+        let (scroll, last) = m.entry(key).or_default();
+        if *last + 1 < frame {
+            *scroll = Scroll::default();
+        }
+        *last = frame;
+        scroll.clone()
+    })
+}
+
+/// Gives menu rows that scroll the shared scrollbar, with a strip on the right kept clear for it
+/// while there are more rows than fit, so a press on the bar never lands on a row. A menu that
+/// fits looks as it did. Whether the rows overflow is read from the frame before; when that
+/// changes, one more frame is drawn.
+fn menu_scrolled(area: gpui::Stateful<Div>, key: &'static str) -> gpui::Stateful<Div> {
+    menu_scrolled_with(area, &menu_scroll(key))
+}
+
+/// `menu_scrolled` for rows whose owner keeps their scroll place, such as the switcher's, which
+/// scrolls the row Up or Down reached into view.
+pub fn menu_scrolled_with(area: gpui::Stateful<Div>, scroll: &Scroll) -> gpui::Stateful<Div> {
+    let (long, check) = menu_overflow(&scroll.handle);
+    area.overflow_y_scroll().when(long, |d| d.pr(px(MENU_BAR_STRIP))).child(check).scrolled(scroll)
+}
+
+/// How wide a strip on the right menu rows keep clear for the shared scrollbar while they overflow.
+pub const MENU_BAR_STRIP: f32 = theme::SPACE_12;
+
+/// Whether the rows `handle` scrolls run past their area, as the frame before measured them, and
+/// a child for that area that draws one more frame when that changes. While they do, the rows
+/// keep `MENU_BAR_STRIP` clear, so a press on the bar never lands on a row. A list that is not a
+/// `Div`, such as a `uniform_list`, uses this with its base handle.
+pub fn menu_overflow(handle: &gpui::ScrollHandle) -> (bool, gpui::Canvas<()>) {
+    let long = handle.max_offset().y > px(0.);
+    let handle = handle.clone();
+    let check = move |_: gpui::Bounds<gpui::Pixels>, window: &mut Window, _: &mut gpui::App| {
+        if (handle.max_offset().y > px(0.)) != long {
+            window.on_next_frame(|window, _| window.refresh());
+        }
+    };
+    (long, gpui::canvas(check, |_, _, _, _| {}).absolute().size_0())
+}
+
+/// How far a menu's rows are scrolled down, for the self-test.
+pub fn menu_scrolled_by(key: &'static str) -> f32 {
+    MENU_SCROLL.with_borrow(|m| m.get(key).map_or(0., |(s, _)| -f32::from(s.handle.offset().y)))
+}
+
+/// The rows of a menu under a head that stays in view, such as its filter field: they scroll
+/// on their own, with the shared scrollbar. `key` names the list.
+pub fn menu_rows(key: &'static str) -> gpui::Stateful<Div> {
+    menu_scrolled(div().id(key).min_h_0().flex().flex_col(), key)
+}
+
+/// How far up a menu drawn from `top` to `bottom` with `lift` already applied must move so it
+/// stays `MENU_EDGE` above the bottom of a window `height` tall, and never so far that it leaves
+/// the top edge. It never moves down: a menu that opens upward keeps its place.
+fn menu_lift(top: f32, bottom: f32, lift: f32, height: f32) -> f32 {
+    menu_shift(top, bottom, lift, height).max(0.)
+}
+
+/// The gap between a menu's card and its control, kept together with how far the card was moved
+/// up to stay inside the window's bottom edge. An owner sets these in place of `mt` and `mb`, which
+/// would undo the move: the card would then be measured as moved and moved again on every frame.
+pub trait MenuGap {
+    /// The gap above a menu that opens below its control.
+    fn below_gap(self, gap: f32) -> Self;
+    /// The gap under a menu that opens above its control.
+    fn above_gap(self, gap: f32) -> Self;
+}
+
+impl MenuGap for gpui::Stateful<Div> {
+    fn below_gap(mut self, gap: f32) -> Self {
+        let lift = lift_of(&mut self);
+        self.mt(px(gap - lift))
+    }
+
+    fn above_gap(mut self, gap: f32) -> Self {
+        let lift = lift_of(&mut self);
+        self.mb(px(gap + lift))
+    }
+}
+
+fn lift_of(card: &mut gpui::Stateful<Div>) -> f32 {
+    match &card.interactivity().element_id {
+        Some(gpui::ElementId::Name(id)) => MENU_LIFT.with_borrow(|m| m.get(id.as_ref()).copied()).unwrap_or(0.),
+        _ => 0.,
+    }
+}
+
+/// How far left a menu drawn from `left` to `right` with `shift` already applied must move so it
+/// stays `MENU_EDGE` inside a window `width` wide: past the right edge it moves left, and never so
+/// far that it leaves the left edge.
+fn menu_shift(left: f32, right: f32, shift: f32, width: f32) -> f32 {
+    let (left, right) = (left + shift, right + shift);
+    let over = (right - (width - MENU_EDGE)).max(0.);
+    over.min((left - MENU_EDGE).max(0.)) - (MENU_EDGE - left).max(0.)
+}
+
+/// A menu's card, for its owner to place. Wherever it is placed, it moves left and up to stay
+/// inside the window, as measured on the frame before, so a menu near the right or the bottom
+/// edge is never cut. An owner that sets the gap above the card uses `below_gap`, not `mt`.
+pub fn menu_card(id: &'static str, width: f32, cx: &mut Context<Shell>) -> gpui::Stateful<Div> {
+    let shift = MENU_SHIFT.with_borrow(|m| m.get(id).copied().unwrap_or(0.));
+    let lift = MENU_LIFT.with_borrow(|m| m.get(id).copied().unwrap_or(0.));
+    // The card's place, as its scroll handle took it this frame. A measuring child stretched over
+    // the card would count as content and make every menu scroll by its padding.
+    let card = menu_scroll(id).handle;
+    let fit = move |_: gpui::Bounds<gpui::Pixels>, window: &mut Window, _: &mut gpui::App| {
+        let bounds = card.bounds();
+        let room = window.viewport_size();
+        let next = menu_shift(f32::from(bounds.left()), f32::from(bounds.right()), shift, f32::from(room.width));
+        let up = menu_lift(f32::from(bounds.top()), f32::from(bounds.bottom()), lift, f32::from(room.height));
+        if (next - shift).abs() > 0.5 || (up - lift).abs() > 0.5 {
+            MENU_SHIFT.with_borrow_mut(|m| m.insert(id, next));
+            MENU_LIFT.with_borrow_mut(|m| m.insert(id, up));
+            // A refresh while drawing is dropped: draw the moved card on the next frame.
+            window.on_next_frame(|window, _| window.refresh());
+        }
+    };
+    float_card()
+        .id(id)
+        .when_some(trap_focus(Trap::Menu), |d, focus| d.track_focus(&focus))
+        .absolute()
+        // A margin moves an absolute card whether its owner pins its left or its right edge.
+        .ml(px(-shift))
+        .mr(px(shift))
+        .mt(px(-lift))
+        .mb(px(lift))
+        .w(px(width))
+        .max_h(px(340.))
+        .p(px(theme::SPACE_4))
+        .flex()
+        .flex_col()
+        // A menu with a head that stays in view scrolls its `menu_rows`; this card then fits.
+        .map(|d| menu_scrolled(d, id))
+        .child(gpui::canvas(fit, |_, _, _, _| {}).absolute().size_0())
+        // It fades in as it opens; `menu` and `menu_left` also lift it into place.
+        .opacity(opening(id, OPEN_QUICK)) // opacity: a menu fades in as it opens
+        .child(opening_frames().absolute())
+        .occlude()
+        .on_mouse_down_out(cx.listener(|this, _, _, cx| this.shut_run_menu(cx)))
+        // Up and Down in the menu's filter field move to its rows, as they do from a row. Any other
+        // field in a menu, such as a review's note, keeps them for its caret.
+        .capture_action(cx.listener(|this, _: &crate::input::Up, window, cx| {
+            if this.menu_filter.read(cx).focus_handle(cx).is_focused(window) {
+                cx.stop_propagation();
+                this.tab(false, window, cx)
+            }
+        }))
+        .capture_action(cx.listener(|this, _: &crate::input::Down, window, cx| {
+            if this.menu_filter.read(cx).focus_handle(cx).is_focused(window) {
+                cx.stop_propagation();
+                this.tab(true, window, cx)
+            }
+        }))
+}
+
+pub(crate) fn menu_head(text: impl Into<SharedString>) -> Div {
+    div()
+        .h(px(26.))
+        .px(px(theme::SPACE_8))
+        .flex()
+        .flex_none()
+        .items_center()
+        .text_size(px(theme::TEXT_XS))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(theme::muted())
+        .child(text.into())
+}
+
+/// A control that opens a menu: quiet until hovered, lit while its menu is open.
+pub(crate) fn picker(id: &'static str, open: bool) -> gpui::Stateful<Div> {
+    // A toolbar of several pickers: the tighter side padding keeps them on one line.
+    ButtonSize::REGULAR.ghost_frame(id, open).justify_start().px(px(theme::SPACE_8))
+}
+
+/// The closed model picker names the model only: the menu says which one is the default.
+fn model_label(models: &ModelList, choice: Option<&str>) -> Div {
+    div().min_w_0().clipped(models.label(choice).to_owned())
+}
+
+pub(crate) fn model_row(
+    id: impl Into<gpui::ElementId>,
+    icon: Option<gpui::AnyElement>,
+    provider: &str,
+    models: &ModelList,
+    model: Option<&str>,
+    selected: bool,
+) -> gpui::Stateful<Div> {
+    let default = (model.is_none() && models.configured.is_some()).then(|| "· default".into());
+    menu_row(id, icon, models.label(model).to_owned(), default, selected).when(model.is_none(), |d| d.tooltip(tip(models.hint(provider))))
+}
+
+/// The row over a message box, the same in a task's panel and the Super Agent drawer: who
+/// answers, how full its context is, and, while it idles, the button that stops it. The caller
+/// adds what only its place has after it, and the scroll steps float over the conversation.
+pub fn agent_row(
+    shell: &Shell,
+    w: &World,
+    at: u8,
+    dir: String,
+    says: &'static str,
+    meter: Option<Div>,
+    stop: Option<gpui::Stateful<Div>>,
+    cx: &mut Context<Shell>,
+) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(theme::SPACE_8))
+        .min_w_0()
+        .child(pickers_label("Agent", says))
+        .child(run_pickers(shell, w, at, dir, cx))
+        .children(meter)
+        .children(stop)
+}
+
+/// The button in `agent_row` that stops an idle agent; the caller says what stops and how.
+pub fn agent_stop(id: &'static str, says: &'static str) -> gpui::Stateful<Div> {
+    IconSize::SMALL.button(id, Glyph::Stop, says)
+}
+
+/// What a row of agent pickers is for, in front of it: without it the row reads as loose settings.
+pub(crate) fn pickers_label(text: &'static str, says: &'static str) -> gpui::Stateful<Div> {
+    div().id(text).flex_none().text_size(px(theme::TEXT_SM)).text_color(theme::muted()).tooltip(tip(says)).child(text)
+}
+
+fn speed_picker(codex: bool, chosen: Speed, offered: Option<Speeds>, cx: &mut Context<Shell>) -> Div {
+    let choices = [Speed::Standard, Speed::Fast, Speed::Ultrafast];
+    let row = segmented_small(choices.into_iter().take(if codex { 3 } else { 2 }).enumerate().map(|(i, speed)| {
+        let able = !offered.is_some_and(|s| !s.supports(speed));
+        segment_if(("agent-speed", i), speed.name(), chosen == speed, able, "Unavailable for this model and account")
+            .when(able, |d| {
+                d.tooltip(tip(match speed {
+                    Speed::Standard => "Standard speed and usage",
+                    Speed::Fast => "Faster responses with higher usage",
+                    Speed::Ultrafast => "Fastest responses with the highest usage. Requires an eligible model and account.",
+                }))
+                .on_click(cx.listener(move |this, _, _, cx| this.pick_run("speed", Some(speed.name().into()), cx)))
+            })
+            .flex_1()
+            .justify_center()
+    }));
+    div().flex_none().px(px(theme::SPACE_4)).pb(px(theme::SPACE_4)).child(row)
+}
+
+/// What a run starts with, as three quiet controls: the agent or preset, its model, and a menu
+/// for the account, speed and effort. Each opens a menu above it.
+/// `at` says which row this is, so a menu opens in the row that was pressed: 0 a task's,
+/// 1 the drawer's, 2 a fork's, 3 a selection's, 4 an automatic review's.
+pub fn run_pickers(shell: &Shell, w: &World, at: u8, dir: String, cx: &mut Context<Shell>) -> Div {
+    let on = |menu: &'static str| shell.run_menu == Some(menu) && shell.picker_at.get() == at;
+    // The agents a run can start with: the ones that have an account signed in here.
+    let mut agents: Vec<String> =
+        w.providers.iter().filter(|pr| pr.accounts.iter().any(|a| a.ok)).map(|pr| pr.name.to_lowercase()).collect();
+    let signed_in = agents.clone();
+    // Before the accounts are read the two common ones stand in. With none signed in the menu
+    // offers no agent: it leads to the page where one is signed in.
+    if agents.is_empty() && !w.signed_out() {
+        agents = vec!["claude".into(), "codex".into()];
+    }
+    // This row's own picks: another row's are not shown here.
+    let (target, (run_account, run_model, run_effort, run_speed)) = shell.pick_of(at, &dir);
+    let preset = shell.is_preset(&dir, &target);
+    let accounts: Vec<&Account> =
+        w.providers.iter().filter(|pr| pr.name.to_lowercase() == target).flat_map(|pr| pr.accounts.iter()).collect();
+    let empty = ModelList::default();
+    let models = shell.models.get(&target).unwrap_or(&empty);
+    let chevron = || icon(Glyph::OpensBelow, theme::ICON_SM, theme::muted());
+    // Automatic review and the drawer both use the project's live ACP session.
+    let speed = !preset && matches!(at, 1 | 4) && matches!(target.as_str(), "codex" | "claude");
+    let changed = run_account.is_some() || run_effort.is_some() || (speed && run_speed != Speed::Standard);
+
+    let agent = div()
+        .relative()
+        .flex_none()
+        .child(
+            picker("pick-agent", on("agent"))
+                .child(if preset { icon(Glyph::AllProjects, theme::ICON_SM, theme::text()) } else { agent_icon(&target, RunKind::Run, theme::ICON_SM, theme::text()) })
+                .child(target.clone())
+                .child(chevron())
+                .on_click({
+                    let dir = dir.clone();
+                    cx.listener(move |this, _, _, cx| this.toggle_picker(at, "agent", &dir, cx))
+                }),
+        )
+        .when(on("agent"), |d| {
+            d.child(
+                gpui::deferred(
+                    menu("menu-agent", theme::MENU_PICKER, cx)
+                        .child(menu_head("Agent"))
+                        .when(agents.is_empty(), |d| {
+                            d.child(
+                                menu_row(
+                                    "agent-sign-in",
+                                    Some(icon(Glyph::SignIn, theme::ICON_SM, theme::attention()).into_any_element()),
+                                    "Sign in to an account".into(),
+                                    None,
+                                    false,
+                                )
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                        this.run_menu = None;
+                                        this.go(Page::Accounts, cx);
+                                    })),
+                            )
+                        })
+                        .children(agents.iter().enumerate().map(|(i, a)| {
+                            menu_row(
+                                ("agent", i),
+                                Some(agent_icon(a, RunKind::Run, theme::ICON_SM, theme::text()).into_any_element()),
+                                a.clone(),
+                                None,
+                                *a == target,
+                            )
+                            .on_click({
+                                let value: Option<String> = Some(a.clone());
+                                cx.listener(move |this, _, _, cx| this.pick_run("agent", value.clone(), cx))
+                            })
+                        }))
+                        .when(!shell.run_presets.is_empty(), |d| {
+                            d.child(div().my(px(theme::SPACE_4)).h(px(1.)).flex_none().bg(theme::rule())).child(menu_head("Preset")).children(
+                                shell.run_presets.iter().enumerate().map(|(i, name)| {
+                                    // A preset runs every agent it names, so it needs an account
+                                    // of each. The marks say which, and which is not signed in.
+                                    let needs = shell.run_preset_agents.get(name).cloned().unwrap_or_default();
+                                    let missing: Vec<String> = if w.usage_loaded {
+                                        needs.iter().filter(|a| !signed_in.contains(a)).map(|a| crate::setup::agent_name(a)).collect()
+                                    } else {
+                                        Vec::new()
+                                    };
+                                    let marks = div().flex().flex_none().items_center().gap(px(theme::SPACE_6)).children(needs.iter().map(|a| {
+                                        let out = w.usage_loaded && !signed_in.contains(a);
+                                        agent_icon(a, RunKind::Run, theme::ICON_SM, if out { theme::attention() } else { theme::muted() })
+                                    }));
+                                    let usable = missing.is_empty();
+                                    let row = menu_row(
+                                        ("preset", i),
+                                        Some(icon(Glyph::AllProjects, theme::ICON_SM, if usable { theme::text() } else { theme::muted() }).into_any_element()),
+                                        name.clone(),
+                                        None,
+                                        *name == target,
+                                    )
+                                    .child(marks);
+                                    if !usable {
+                                        let who = crate::setup::list(&missing);
+                                        let why = format!("Sign in to {who} to use this preset. Opens Accounts.");
+                                        return row.text_color(theme::muted()).tooltip(tip(why)).on_click(cx.listener(|this, _, _, cx| {
+                                            this.run_menu = None;
+                                            this.go(Page::Accounts, cx);
+                                        }));
+                                    }
+                                    row.on_click({
+                                        let value: Option<String> = Some(name.clone());
+                                        cx.listener(move |this, _, _, cx| this.pick_run("agent", value.clone(), cx))
+                                    })
+                                }),
+                            )
+                        }),
+                )
+                .with_priority(2),
+            )
+        });
+    // A preset names its own models, accounts and efforts.
+    if preset {
+        return div().flex().items_center().gap(px(theme::SPACE_2)).min_w_0().child(agent);
+    }
+    let model = div()
+        .relative()
+        .min_w_0()
+        .child(
+            picker("pick-model", on("model"))
+                .flex_shrink(1.)
+                .min_w_0()
+                .child(model_label(models, run_model.as_deref()))
+                .when(run_model.is_none() && !on("model"), |d| d.tooltip(tip(models.hint(&target))))
+                .child(chevron())
+                .on_click({
+                    let dir = dir.clone();
+                    cx.listener(move |this, _, _, cx| this.toggle_picker(at, "model", &dir, cx))
+                }),
+        )
+        .when(on("model"), |d| {
+            d.child(
+                gpui::deferred(
+                    menu("menu-model", theme::MENU_PICKER, cx)
+                        .child(menu_head("Model"))
+                        .children(models.choices().enumerate().map(|(i, m)| {
+                            let selected = models.selected(run_model.as_deref(), m);
+                            let value = m.map(str::to_owned);
+                            model_row(("model", i), None, &target, models, m, selected)
+                                .on_click(cx.listener(move |this, _, _, cx| this.pick_run("model", value.clone(), cx)))
+                        })),
+                )
+                .with_priority(2),
+            )
+        });
+    let options = div()
+        .relative()
+        .flex_none()
+        .child(
+            picker("pick-options", on("options"))
+                .px(px(theme::SPACE_6))
+                .child(icon(Glyph::Options, theme::ICON_SM, if changed { theme::cyan() } else { theme::body() }))
+                .when(!on("options"), |d| d.tooltip(tip(if speed { "Account, speed and effort" } else { "Account and effort" })))
+                .on_click({
+                    let dir = dir.clone();
+                    cx.listener(move |this, _, _, cx| this.toggle_picker(at, "options", &dir, cx))
+                }),
+        )
+        .when(on("options"), |d| {
+            d.child(
+                gpui::deferred(
+                    // The last control of the row, which ends at a side panel's right edge.
+                    menu_left("menu-options", theme::MENU_PICKER, cx)
+                        .when(speed, |d| d.max_h(px(412.)))
+                        .child(menu_head("Account"))
+                        .child(
+                            menu_row(
+                                "account-default",
+                                None,
+                                "Default".into(),
+                                accounts.iter().find(|a| a.default).map(|a| a.name.clone()),
+                                run_account.is_none(),
+                            )
+                            .on_click({
+                                let value: Option<String> = None;
+                                cx.listener(move |this, _, _, cx| this.pick_run("account", value.clone(), cx))
+                            }),
+                        )
+                        .children(accounts.iter().enumerate().map(|(i, a)| {
+                            let row = menu_row(
+                                ("account", i),
+                                None,
+                                a.name.clone(),
+                                (!a.ok).then(|| "signed out".to_string()),
+                                run_account.as_deref() == Some(a.name.as_str()),
+                            );
+                            // A signed-out account would only fail at start: it leads to Accounts,
+                            // as a preset that needs a sign-in does.
+                            if !a.ok {
+                                let why = format!("Sign in to {} to use it. Opens Accounts.", a.name);
+                                return row.text_color(theme::muted()).tooltip(tip(why)).on_click(cx.listener(|this, _, _, cx| {
+                                    this.run_menu = None;
+                                    this.go(Page::Accounts, cx);
+                                }));
+                            }
+                            row.on_click({
+                                let value: Option<String> = Some(a.name.clone());
+                                cx.listener(move |this, _, _, cx| this.pick_run("account", value.clone(), cx))
+                            })
+                        }))
+                        .child(div().my(px(theme::SPACE_4)).h(px(1.)).flex_none().bg(theme::rule()))
+                        .when(speed, |d| {
+                            let spec = run_spec(&target, run_model.as_deref(), run_effort.as_deref(), run_account.as_deref());
+                            let offered = shell
+                                .project_threads
+                                .values()
+                                .find(|t| t.spec.dir == dir && t.current_spec().argv.last() == Some(&spec))
+                                .and_then(|t| t.speeds());
+                            d.child(menu_head("Speed"))
+                                .child(speed_picker(target == "codex", run_speed, offered, cx))
+                                .child(div().my(px(theme::SPACE_4)).h(px(1.)).flex_none().bg(theme::rule()))
+                        })
+                        .child(menu_head("Effort"))
+                        .child(menu_row("effort-default", None, "Default".into(), None, run_effort.is_none()).on_click({
+                            let value: Option<String> = None;
+                            cx.listener(move |this, _, _, cx| this.pick_run("effort", value.clone(), cx))
+                        }))
+                        .children(["low", "medium", "high", "xhigh", "max"].into_iter().enumerate().map(|(i, e)| {
+                            // A menu row starts with a capital: "Extra high".
+                            let name = crate::model::effort_name(e);
+                            let name = name[..1].to_uppercase() + &name[1..];
+                            menu_row(("effort", i), None, name, None, run_effort.as_deref() == Some(e)).on_click(
+                                {
+                                    let value: Option<String> = Some(e.to_string());
+                                    cx.listener(move |this, _, _, cx| this.pick_run("effort", value.clone(), cx))
+                                },
+                            )
+                        })),
+                )
+                .with_priority(2),
+            )
+        });
+    div().flex().items_center().gap(px(theme::SPACE_2)).min_w_0().child(agent).child(model).child(options)
+}
+
+/// One card for writing to an agent: the message on top, and under it what the place adds
+/// (such as which agent answers) and the button that sends. Return sends too. While the agent
+/// works the button queues the message for after its answer, and a second button stops it.
+pub fn message_box(
+    input: gpui::Entity<crate::input::TextInput>,
+    editing: bool,
+    busy: bool,
+    ready: bool,
+    why: &'static str,
+    send: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
+    stop: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
+) -> Div {
+    let (id, glyph, hint) = if editing {
+        ("message-save", Glyph::Ticked, "Saves the changes to the queued message  ⏎")
+    } else if busy {
+        ("message-queue", Glyph::Waits, "Queue, sent after this answer  ⏎")
+    } else {
+        ("message-send", Glyph::Send, "Send  ⏎")
+    };
+    let submit = if ready {
+        compose_action(id, true)
+            .bg(theme::amber())
+            .hover(|s| s.bg(theme::amber_hover()))
+            .child(icon(glyph, theme::ICON_MD, theme::on_accent()))
+            .tooltip(tip(hint))
+            .on_click(send)
+    } else {
+        compose_idle(id, glyph, why)
+    };
+    let actions =
+        div().flex().gap(px(theme::SPACE_6)).child(submit).when(busy, |d| d.child(compose_stop("message-stop", "Stop the agent").on_click(stop)));
+    compose_card(input, None, actions, 12.)
+}
+
+pub(crate) fn compose_stop(id: &'static str, hint: &'static str) -> gpui::Stateful<Div> {
+    compose_action(id, true)
+        .bg(theme::white(0.10)) // wash: the Stop button in a message field, filled enough to read on the field
+        .hover(|s| s.bg(theme::white(0.16))) // wash: the Stop button under the pointer
+        .child(div().size(px(9.)).rounded(px(theme::RADIUS_2)).bg(theme::text()))
+        .tooltip(tip(hint))
+}
+
+fn compose_action(id: &'static str, enabled: bool) -> gpui::Stateful<Div> {
+    action_if(id, enabled).size(px(theme::HEIGHT_REGULAR)).flex().flex_none().items_center().justify_center().rounded(px(theme::RADIUS_8))
+}
+
+/// A message card's button that cannot be pressed now: the shared disabled look, framed as
+/// `idle_button` is, so it never reads as a resting button.
+fn compose_idle(id: &'static str, glyph: Glyph, why: &'static str) -> gpui::Stateful<Div> {
+    disabled(compose_action(id, false).border_1().border_color(theme::ring()), why).child(icon(glyph, theme::ICON_MD, theme::text_disabled()))
+}
+
+pub(crate) fn compose_card(input: gpui::Entity<crate::input::TextInput>, tools: Option<Div>, act: impl IntoElement, bottom: f32) -> Div {
+    let focus = input.clone();
+    div()
+        .rounded(px(theme::RADIUS_12))
+        .bg(theme::inset())
+        .border_1()
+        .map(|d| crate::input::framed(d, &input, theme::border_field()))
+        .cursor(gpui::CursorStyle::IBeam)
+        .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
+            window.focus(&focus.read(cx).focus_handle(cx), cx);
+        })
+        .child(div().px(px(theme::SPACE_16)).pt(px(theme::SPACE_12)).pb(px(bottom)).child(input))
+        .child(div().pl(px(theme::SPACE_8)).pr(px(theme::SPACE_6)).pb(px(theme::SPACE_6)).flex().items_center().gap(px(theme::SPACE_8)).children(tools).child(div().flex_1()).child(act))
+}
+
+/// The message card for a note that is added, not sent: a plus where the arrow is.
+pub fn note_box(
+    input: gpui::Entity<crate::input::TextInput>,
+    ready: bool,
+    why: &'static str,
+    does: &'static str,
+    add: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
+) -> Div {
+    let act = if ready {
+        compose_action("note-add", true)
+            .bg(theme::amber())
+            .hover(|s| s.bg(theme::amber_hover()))
+            .child(icon(Glyph::Add, theme::ICON_MD, theme::on_accent()))
+            .tooltip(tip(does))
+            .on_click(add)
+    } else {
+        compose_idle("note-add", Glyph::Add, why)
+    };
+    compose_card(input, None, act, 4.)
+}
+
+#[cfg(test)]
+mod mark_tests {
+    /// Four marks fit; past that three are drawn and the fourth place counts the rest.
+    #[test]
+    fn marks_past_four_count_the_rest() {
+        assert_eq!(super::tile_marks(4), (4, 0));
+        assert_eq!(super::tile_marks(9), (3, 6));
+    }
+}
+
+#[cfg(test)]
+mod menu_tests {
+    use super::{menu_lift, menu_shift};
+
+    #[test]
+    fn a_menu_moves_left_to_stay_eight_points_inside_the_window() {
+        // 230 wide from x 1234 in a 1440 window: 24 past the edge, moved 32 left.
+        assert_eq!(menu_shift(1234., 1464., 0., 1440.), 32.);
+        // Already moved: it stays where it is.
+        assert_eq!(menu_shift(1202., 1432., 32., 1440.), 32.);
+        // One that fits is not moved, and a moved one goes back once the window is wider.
+        assert_eq!(menu_shift(100., 330., 0., 1440.), 0.);
+        assert_eq!(menu_shift(1202., 1432., 32., 1600.), 0.);
+        // Wider than the window: it keeps its left edge inside rather than its right.
+        assert_eq!(menu_shift(20., 520., 0., 400.), 12.);
+        // Past the left edge it moves right.
+        assert_eq!(menu_shift(-10., 220., 0., 1440.), -18.);
+    }
+
+    #[test]
+    fn a_menu_moves_up_to_stay_eight_points_above_the_bottom_edge() {
+        // 160 tall from y 590 in a 720 window: 30 past the edge, moved 38 up.
+        assert_eq!(menu_lift(590., 750., 0., 720.), 38.);
+        // Already moved: it stays where it is; once the window is taller it goes back.
+        assert_eq!(menu_lift(552., 712., 38., 720.), 38.);
+        assert_eq!(menu_lift(552., 712., 38., 900.), 0.);
+        // Taller than the window: its top stays inside, so every row from the first is reached.
+        assert_eq!(menu_lift(300., 1100., 0., 720.), 292.);
+        // A menu that opens upward past the top edge is never moved down by this.
+        assert_eq!(menu_lift(-20., 200., 0., 720.), 0.);
+    }
+}

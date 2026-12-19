@@ -4,11 +4,12 @@ use std::sync::{Arc, Weak};
 
 use gpui::{Context, Div, FontWeight, IntoElement, SharedString, Window, div, prelude::*, px, relative};
 
-use crate::views::tasks::MenuGap as _;
 use crate::charts::{self, FlowGeometry, FlowLink};
 use crate::model::*;
 use crate::theme::{self, MONO, alpha};
 use crate::ui::*;
+use std::sync::atomic::Ordering;
+use crate::{demo, live, views};
 
 /// Destination groups in the order the diagram lists them, each with its
 /// icon. A group is the reason the policy allows a host, or that it does not.
@@ -596,7 +597,7 @@ fn diagram(shell: &Shell, w: &World, sources: &[usize], hosts: &[Reached], cx: &
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_run_menu("net-hosts", "", cx)))
                     .when(open, |d| {
                         d.child(gpui::deferred(
-                            super::tasks::menu_card("menu-net-hosts", DEST_W, cx).top(relative(1.)).left_0().below_gap(4.).children(rows),
+                            crate::pieces::menu_card("menu-net-hosts", DEST_W, cx).top(relative(1.)).left_0().below_gap(4.).children(rows),
                         ))
                     }),
             ),
@@ -1241,7 +1242,7 @@ pub fn header_action(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_run_menu(MENU, "", cx))),
         )
         .when(shell.run_menu == Some(MENU), |d| {
-            let menu = super::tasks::menu_card("menu-network-access", 390., cx);
+            let menu = crate::pieces::menu_card("menu-network-access", 390., cx);
             let rows = requests.into_iter().enumerate().map(|(i, (p, fork))| {
                 let (name, kind, ask) = match fork {
                     Some(f) => (format!("{} / {}", p.name, f.name), "Fork", f.approval.as_deref().cloned()),
@@ -2511,6 +2512,192 @@ fn main_of<'a>(w: &'a World, name: &str) -> Option<&'a Project> {
 /// page past them. A frame drawn before that page arrives asks for no more.
 fn next_page(arrived: usize, total: usize) -> usize {
     (arrived + crate::live::RECORD_PAGE).min(total)
+}
+
+impl Shell {
+    pub fn ease_at(&self, key: impl Hash, target: f32, speed: f32) -> f32 {
+        let mut hasher = DefaultHasher::new();
+        key.hash(&mut hasher);
+        let mut eased = self.eased.borrow_mut();
+        let (value, drawn) = eased.entry(hasher.finish()).or_insert((target, self.last_frame));
+        // Held still, it is at once where it is going.
+        *value = if charts::still() { target } else { *value + (target - *value) * (1.0 - (-self.frame_dt * speed).exp()) };
+        *drawn = self.last_frame;
+        *value
+    }
+
+    /// The access a start waited for was approved: back on the page Start was pressed on, the
+    /// start's own review is read; it starts at once or asks what it still needs.
+    fn start_after_approval(&mut self, after: crate::start::AfterAccess, page: Page, scope: (Option<String>, Option<String>), cx: &mut Context<Self>) {
+        self.close_approval(cx);
+        if (self.scope.project.clone(), self.scope.run.clone()) != scope {
+            self.set_scope(scope.0, scope.1, cx);
+        }
+        self.go(page, cx);
+        self.review_start_after(&after.project, after.fork.as_deref(), &after.dir, after.serve, true, cx);
+    }
+
+    /// Reads the start's review again, after a start that was refused or declined: a fresh review
+    /// with a fresh digest, which the person answers again.
+    pub fn review_services(&mut self, cx: &mut Context<Self>) {
+        let Some(session) = self.start_review.take() else { return };
+        self.review_start(&session.project, session.fork.as_deref(), session.dir(), session.serve(), cx);
+    }
+
+    /// Runs `coop up [--serve [--watch]]` in the console, for the one review only a terminal can
+    /// answer (`needs_terminal`: a path JSON cannot carry).
+    pub fn services_in_console(&mut self, _project: &str, cx: &mut Context<Self>) {
+        let Some(session) = self.start_review.take() else { return };
+        session.cancel();
+        let argv: Vec<String> = std::iter::once("coop".to_string()).chain(session.base()).collect();
+        self.console(&session.label(), session.dir(), &argv, false, cx);
+    }
+
+    /// A press of Approve or Decline. The next question appears where the buttons were, so the
+    /// second click of a double-click answers nothing.
+    pub fn answer_services_click(&mut self, click: &gpui::ClickEvent, yes: bool, cx: &mut Context<Self>) {
+        if click.click_count() == 1 {
+            self.answer_services(yes, cx);
+        }
+    }
+
+    pub fn answer_services(&mut self, yes: bool, cx: &mut Context<Self>) {
+        if let Some(session) = &self.start_review {
+            session.answer(yes);
+        }
+        self.watch_services(cx);
+        cx.notify();
+    }
+
+    pub fn open_activity(&mut self, hosts: bool, record: bool, cx: &mut Context<Self>) {
+        if !record {
+            self.clear_network_panel();
+        }
+        self.page = Page::Network;
+        self.activity.open = true;
+        // All of the project's history, by host, unless it was opened from one run.
+        self.activity.view = views::activity::View { hosts, history: !record };
+        self.activity.reset_filters(cx);
+        self.read_activity(false, cx);
+        cx.notify();
+    }
+
+    pub fn open_record(&mut self, project: &str, id: &str, cx: &mut Context<Self>) {
+        if self.record.as_ref().is_some_and(|r| r.1 == id) {
+            return self.close_record(cx);
+        }
+        self.clear_network_panel();
+        self.shown.borrow_mut().remove("record-body");
+        self.record = Some((project.to_string(), id.to_string()));
+        if self.mode == Mode::Live {
+            live::pin_record(Some(id.to_string()));
+        }
+        cx.notify();
+    }
+
+    pub fn close_record(&mut self, cx: &mut Context<Self>) {
+        self.activity.open = false;
+        self.record = None;
+        self.shown.borrow_mut().remove("record-body");
+        live::pin_record(None);
+        cx.notify();
+    }
+
+    /// Runs `coop approve` in the console, for the one review only a terminal can answer: coop sets
+    /// `needs_terminal` only for a value that is not valid UTF-8, which JSON cannot carry exactly
+    /// (net_approve_json.go, notUTF8). The panel's "Answer in the console" is its one caller. Every
+    /// other approval, SSH host keys after the yes included, is answered in the panel.
+    pub fn approve_in_console(&mut self, project: &str, cx: &mut Context<Self>) {
+        let Some(dir) = self.approval_dir(project) else { return };
+        self.console(&format!("Network rules · {project}"), &dir, &words("coop approve"), false, cx);
+    }
+
+    /// Opens the project's `.agent/project.yaml` in the editor, for a rule only the person can write.
+    pub fn edit_project_file(&mut self, project: &str, cx: &mut Context<Self>) {
+        let Some(dir) = self.approval_dir(project) else { return };
+        if self.mode == Mode::Live && !std::path::Path::new(&dir).join(crate::approve::PROJECT_FILE).is_file() {
+            // A project can have services before it has this file: show where it goes.
+            return self.reveal(&format!("{dir}/.agent"), cx);
+        }
+        self.open_file(&dir, crate::approve::PROJECT_FILE, 1, cx)
+    }
+
+    /// A press of an answer button. The next question appears where the buttons were, so the second
+    /// click of a double-click is no answer: it would say yes to a question nobody read, such as
+    /// pinning a host key that differs from known_hosts.
+    pub fn answer_review_click(&mut self, click: &gpui::ClickEvent, yes: bool, cx: &mut Context<Self>) {
+        if click.click_count() == 1 {
+            self.answer_approval(yes, cx);
+        }
+    }
+
+    pub fn answer_approval(&mut self, yes: bool, cx: &mut Context<Self>) {
+        if let Some(session) = &self.approve {
+            session.answer(yes);
+        }
+        self.watch_approval(cx); // a simulated answer is settled at once
+        cx.notify();
+    }
+
+    pub fn close_approval(&mut self, cx: &mut Context<Self>) {
+        // A start that waited for this approval starts nothing.
+        self.start_after_access = None;
+        self.approval = None;
+        self.approval_fork = None;
+        self.approve = None;
+        cx.notify();
+    }
+
+    /// Once a frame: ends a review the person walked away from, and reports one that finished. A
+    /// start that waited for this approval goes on after a yes, and is dropped on a decline.
+    pub(crate) fn watch_approval(&mut self, cx: &mut Context<Self>) {
+        let Some(project) = self.approval.clone() else {
+            self.start_after_access = None;
+            return;
+        };
+        if self.page != Page::Network || self.scope.project.as_ref() != Some(&project) {
+            return self.close_approval(cx);
+        }
+        let Some(session) = self.approve.clone() else { return };
+        if session.take_settings_saved() && self.mode == Mode::Live {
+            self.live.poke.store(true, Ordering::Relaxed);
+        }
+        let fork = self.approval_fork.as_ref().map(|(name, _)| name.clone());
+        let answer = self.start_after_access.as_ref().map(|(after, _, _)| after.on_answer(&project, fork.as_deref(), session.done(), session.declined()));
+        if answer == Some(crate::start::AccessAnswer::Drop) {
+            self.start_after_access = None;
+        }
+        if session.done().is_none() || session.told.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        // The result stays in the panel until the person closes it: no toast repeats it.
+        if session.done() == Some(true) {
+            match self.mode {
+                // A fork's approval is its own: the project's request stays as it is.
+                Mode::Demo => self.demo.update(|w| {
+                    if let Some((_, path)) = &self.approval_fork {
+                        if let Some(f) = w.projects.iter_mut().flat_map(|p| &mut p.forks).find(|f| f.path == *path) {
+                            f.approval = None;
+                        }
+                    } else {
+                        demo::approve(w, &project);
+                    }
+                }),
+                Mode::Live => {
+                    // The sidebar's waiting count clears with the result, not at coop's next read.
+                    if self.approval_fork.is_none() {
+                        self.shared().update(|w| w.needs.retain(|n| !(n.kind == NeedKind::Approval && n.project == project)));
+                    }
+                    self.live.poke.store(true, Ordering::Relaxed)
+                }
+            }
+            if answer == Some(crate::start::AccessAnswer::Continue)
+                && let Some((after, page, scope)) = self.start_after_access.take()
+            {
+                self.start_after_approval(after, page, scope, cx);
+            }
+        }
+    }
 }
 
 #[cfg(test)]

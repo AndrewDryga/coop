@@ -20,7 +20,6 @@ use gpui::{
 };
 
 use super::pull_request;
-use crate::views::tasks::MenuGap as _;
 use crate::charts;
 use crate::demo;
 use crate::git::pull_request::{Incoming, PrState};
@@ -28,6 +27,9 @@ use crate::live;
 use crate::model::*;
 use crate::theme::{self, DISPLAY, MONO, alpha};
 use crate::ui::*;
+use std::time::Duration;
+use gpui::{ClipboardItem, Window};
+use crate::views;
 
 /// The height of one line of a diff.
 pub(super) const ROW: f32 = 22.0;
@@ -1478,7 +1480,7 @@ fn file_menu(shell: &Shell, files: &Arc<Vec<FileSpan>>, cx: &mut Context<Shell>)
     let current = current_file(shell, files);
     let files = files.clone();
     let count = shown.len();
-    super::tasks::menu_card("menu-files", theme::MENU_WIDE, cx)
+    crate::pieces::menu_card("menu-files", theme::MENU_WIDE, cx)
         .top(relative(1.))
         .left_0()
         .below_gap(theme::SPACE_6)
@@ -1611,7 +1613,7 @@ pub(super) fn review_menu(
     };
     // What will be sent, in full on its own line over the buttons.
     let summary = div().text_size(px(theme::TEXT_SM)).font_features(theme::tnum()).text_color(theme::muted()).child(count);
-    super::tasks::menu_card("menu-review", theme::MENU_WIDE, cx)
+    crate::pieces::menu_card("menu-review", theme::MENU_WIDE, cx)
         .top(relative(1.))
         .right_0()
         .below_gap(theme::SPACE_6)
@@ -1718,7 +1720,7 @@ fn auto_review(shell: &Shell, w: &World, landing: &Landing, project: &str, cx: &
                     .items_center()
                     .gap(px(theme::SPACE_8))
                     // Who reviews: the same pickers as under a conversation.
-                    .child(super::tasks::run_pickers(shell, w, 4, dir, cx))
+                    .child(crate::pieces::run_pickers(shell, w, 4, dir, cx))
                     .child(div().flex_1())
                     .child(button("auto-review-start", "Start review", true).tooltip(tip("The agent you pick reads the change and leaves its findings on the lines. It changes nothing.")).on_click(cx.listener(|this, _, _, cx| this.first_read(cx)))),
             )
@@ -3075,7 +3077,7 @@ fn fork_activity(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut
                 .flex()
                 .items_center()
                 .gap(px(theme::SPACE_8))
-                .child(super::tasks::run_pickers(shell, w, 2, project.path.clone(), cx))
+                .child(crate::pieces::run_pickers(shell, w, 2, project.path.clone(), cx))
                 .children(thread.as_ref().and_then(|t| shell.context_meter("context-fork", t, cx)))
                 .when(alive, |d| {
                     d.child(
@@ -3113,7 +3115,7 @@ fn fork_activity(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut
             )
         })
         .children(super::tasks::queued(shell, to, cx))
-        .child(super::tasks::message_box(
+        .child(crate::pieces::message_box(
             shell.fork_input.clone(),
             editing,
             thread.as_ref().is_some_and(|t| t.busy()),
@@ -3316,7 +3318,7 @@ fn checkout_action(shell: &Shell, project: &str, fork: Option<&str>, cx: &mut Co
             .when_some(result.ok(), |d, n| d.child(num(n.to_string()).text_color(theme::muted()))),
     };
     let choices = (shell.run_menu == Some("checkout-more"))
-        .then(|| super::tasks::menu_card("menu-checkout", theme::MENU_PICKER, cx).children(checkout_options(watch, project, fork, cx)));
+        .then(|| crate::pieces::menu_card("menu-checkout", theme::MENU_PICKER, cx).children(checkout_options(watch, project, fork, cx)));
     Some(split_action(changes, "checkout-more", choices, false, "More checkout actions", cx))
 }
 
@@ -3652,7 +3654,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                     None
                 };
                 let (editor_project, editor_name) = (project.name.clone(), f.name.clone());
-                super::tasks::menu_card("menu-merge", theme::MENU_PICKER, cx)
+                crate::pieces::menu_card("menu-merge", theme::MENU_PICKER, cx)
                     .when_some(cleanup, |d, pr| d.child(github_row(pr, cx)))
                     .child(probe(
                         match checks_why {
@@ -4655,7 +4657,7 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
         let choices = (shell.run_menu == Some("push")).then(|| {
             let (fetch, pull) = (project.name.clone(), project.name.clone());
             let push = project.name.clone();
-            super::tasks::menu_card("menu-push", theme::MENU_LIST, cx)
+            crate::pieces::menu_card("menu-push", theme::MENU_LIST, cx)
                 .when_some(cleanup, |d, pr| d.child(github_row(pr, cx)))
                 .when(sign_row, |d| {
                     let why = if b.ahead.is_empty() {
@@ -6058,6 +6060,2032 @@ fn outside_search(typed: &str) -> Div {
         .child(div().min_w_0().child(format!("Not in the list: it does not match the search \"{typed}\"")))
 }
 
+impl Shell {
+    /// The state of the task a comment was filed as, when `sent` names a task of that project.
+    pub fn filed_task(&self, project: &str, sent: &str) -> Option<TaskState> {
+        let shared = self.shared().clone();
+        let world = shared.world.lock().unwrap_or_else(|e| e.into_inner());
+        let p = world.projects.iter().find(|p| p.name == project)?;
+        p.tasks.iter().find(|t| t.id == sent).map(|t| t.state)
+    }
+
+    /// Routine branch actions keep their log on the operation until a failure.
+    /// Retrying clears the previous failure without opening a replacement.
+    pub fn op_console(&mut self, op: &Arc<Op>, cx: &mut Context<Self>) {
+        let failed = op.state.lock().unwrap_or_else(|e| e.into_inner()).exit.is_some_and(|code| code != 0);
+        if failed {
+            return self.show_operation_log(op, cx);
+        }
+        let label = Self::operation_label(op);
+        if let Some(old) = self.consoles.iter().find(|c| c.pid == 0 && c.label == label).cloned() {
+            self.remove_console(&old);
+        }
+    }
+
+    /// Deletes a fork and everything in it: `coop fork rm <name> --force --yes`.
+    /// It runs only on the second press, after the window has said what is lost.
+    pub fn discard_fork(&mut self, project: &str, name: &str, cx: &mut Context<Self>) {
+        let gone = Landing::Fork { project: project.to_string(), name: name.to_string() };
+        if !std::mem::take(&mut self.confirm_discard) || self.landing.as_ref() != Some(&gone) || self.review.is_none() || self.op_running()
+        {
+            return cx.notify();
+        }
+        let leave = move |this: &mut Self, cx: &mut Context<Self>| {
+            if this.landing.as_ref() == Some(&gone) {
+                this.landing = None;
+                this.review = None;
+                this.tab = Tab::Summary;
+            }
+            cx.notify();
+        };
+        let done = format!("Discarded fork {name}.");
+        // Its preview stops first, as closing its console tab stops it; coop's removal stops any
+        // other box the fork still has.
+        let previewed = self.shared().world.lock().ok().and_then(|w| views::preview::folder(&w, project, Some(name)));
+        if let Some(console) = previewed.and_then(|dir| self.active_console(&crate::start::console_label(project, Some(name)), &dir)) {
+            self.remove_console(&console);
+        }
+        if self.mode == Mode::Demo {
+            self.demo.update(|w| {
+                demo::serve(w, project, Some(name), false);
+                demo::discard_fork(w, project, name);
+            });
+            leave(self, cx);
+            return self.say(done, cx);
+        }
+        let Some(dir) = self.project_path(project) else { return };
+        // The fork's conversation agent runs in a box that holds the fork's folder: it ends first.
+        // What was said stays until the fork is really gone.
+        let key = (project.to_string(), name.to_string());
+        let thread = self.fork_threads.get(&key).cloned();
+        if let Some(thread) = &thread {
+            thread.close();
+        }
+        self.say(format!("Discarding fork {name}…"), cx);
+        let (shared, at, name) = (self.live.clone(), dir.clone(), name.to_string());
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    // The closed agent's box needs a moment to stop.
+                    for _ in 0..40 {
+                        if thread.as_ref().is_none_or(|t| t.state() == crate::acp::State::Off || matches!(t.state(), crate::acp::State::Failed(_))) {
+                            break;
+                        }
+                        std::thread::sleep(Duration::from_millis(250));
+                    }
+                    let coop = |args: &[&str]| {
+                        std::process::Command::new(live::find("coop"))
+                            .args(args)
+                            .current_dir(&dir)
+                            .env("PATH", live::child_path())
+                            .env("NO_COLOR", "1")
+                            .stdin(std::process::Stdio::null())
+                            .output()
+                            .ok()
+                    };
+                    let rm = || coop(&["fork", "rm", &name, "--force", "--yes"]);
+                    let out = rm()?;
+                    if out.status.success() {
+                        return Some(out);
+                    }
+                    // coop refuses while a box still has the fork open, and names the command that
+                    // stops each one. The person already agreed to stop its work, so do that and retry.
+                    let said = format!("{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+                    let ids: Vec<String> = said
+                        .split("coop stop ")
+                        .skip(1)
+                        .filter_map(|rest| rest.split_whitespace().next())
+                        .filter(|id| id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'))
+                        .map(String::from)
+                        .collect();
+                    if ids.is_empty() {
+                        return Some(out);
+                    }
+                    for id in &ids {
+                        coop(&["stop", id]);
+                    }
+                    rm()
+                })
+                .await;
+            shared.poke.store(true, Ordering::Relaxed);
+            let _ = this.update(cx, |this, cx| match result {
+                Some(out) if out.status.success() => {
+                    this.fork_threads.remove(&key);
+                    leave(this, cx);
+                    this.say(done, cx);
+                }
+                Some(out) => {
+                    let all = format!("{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+                    let said = command_failure(&out.stdout, &out.stderr).map(|l| plain_line(&l)).unwrap_or_else(|| "co:op could not discard the fork.".into());
+                    this.say_failed("Discard fork", said, &at, &all, cx);
+                }
+                None => this.warn("Could not run coop.", cx),
+            });
+        })
+        .detach();
+    }
+
+    /// Sends what is typed under the open fork's conversation, with the comments not yet sent.
+    pub fn send_fork(&mut self, cx: &mut Context<Self>) {
+        let Some(Landing::Fork { project, name }) = self.landing.clone() else { return };
+        let typed = self.fork_input.read(cx).text().trim().to_string();
+        if self.queue_if_busy(crate::queue::To::Fork(project.clone(), name.clone()), self.fork_thread(&project, &name), &typed, cx) {
+            return;
+        }
+        let (mut typed, asked) = self.outgoing(self.fork_thread(&project, &name).as_ref(), &typed, cx);
+        if !self.link_files(&mut typed, 2, &self.fork_tags) {
+            return self.warn("The file or its folder changed. Reattach the files before sending.", cx);
+        }
+        let pending: Vec<Comment> = self.open_comments().iter().filter(|c| c.unsent()).cloned().collect();
+        if typed.is_empty() && pending.is_empty() {
+            return;
+        }
+        let (text, shown) = if pending.is_empty() {
+            (typed, None)
+        } else {
+            (review_message(&name, &pending, &typed), Some(review_shown(&pending, &typed)))
+        };
+        if !self.say_to_fork(&project, &name, text, shown, cx) {
+            return;
+        }
+        self.clear_asks(&asked, cx);
+        if !pending.is_empty() {
+            let commits = self.review.as_ref().map(|r| r.commits.len()).unwrap_or(0);
+            self.asked.insert((project.clone(), name.clone()), Asked { at: now(), commits, count: pending.len(), answered: false });
+            self.mark_sent(&Landing::Fork { project, name }, "the fork's agent", &pending, None, cx);
+        }
+        self.fork_input.update(cx, |i, cx| i.set_text("", cx));
+        self.fork_tags.clear();
+        cx.notify();
+    }
+
+    /// "Ask why" on a fork whose loop stopped: coop's reason and the end of the loop's output go to the
+    /// fork's agent in its conversation, which opens to show the answer.
+    pub fn ask_why_stopped(&mut self, project: &str, fork: &str, reason: &str, output: &[String], cx: &mut Context<Self>) {
+        let text = crate::model::loop_question(reason, output);
+        let shown = format!("Why did the loop stop? {reason} The end of its output went with this question.");
+        if self.say_to_fork(project, fork, text, Some(shown), cx) {
+            self.tab = Tab::Activity;
+        }
+        cx.notify();
+    }
+
+    /// "Ask the agent to describe it": the fork's agent is asked in its conversation what changes for
+    /// the person's users, and the conversation opens to show the answer.
+    pub fn ask_for_users(&mut self, project: &str, fork: &str, cx: &mut Context<Self>) {
+        let shown = "What changes for your users, and how can I try it?".to_string();
+        if self.say_to_fork(project, fork, crate::model::users_question(), Some(shown.clone()), cx) {
+            self.tab = Tab::Activity;
+            let key = (project.to_string(), fork.to_string());
+            let asked = self.fork_threads.get(&key).and_then(|t| t.items().iter().rposition(|i| *i == crate::acp::Item::You(shown.clone())));
+            if let Some(at) = asked {
+                self.users_asked.insert(key, at);
+            }
+        }
+        cx.notify();
+    }
+
+    pub fn stop_fork_thread(&mut self, cx: &mut Context<Self>) {
+        if let Some(Landing::Fork { project, name }) = self.landing.clone() {
+            if let Some(t) = self.fork_thread(&project, &name) {
+                t.cancel();
+            }
+            self.queues.pause(&crate::queue::To::Fork(project, name), STOPPED);
+        }
+        cx.notify();
+    }
+
+    /// Files a task for the project's agent to set up the checks a merge runs, once per project.
+    /// A failure says why and offers it again.
+    pub fn ask_for_checks(&mut self, project: &str, cx: &mut Context<Self>) {
+        if !self.checks_asked.insert(project.to_string()) {
+            return;
+        }
+        let done = format!("Added a task to {project}'s queue to set up checks");
+        let argv = checks_task();
+        if self.mode == Mode::Demo {
+            let mut id = String::new();
+            self.demo.update(|w| id = demo::add_task(w, project, &argv));
+            return self.say_made(done, Made::Task { project: project.to_string(), id }, cx);
+        }
+        let Some(dir) = self.project_path(project) else {
+            self.checks_asked.remove(project);
+            return self.warn("That project's folder is not here any more.", cx);
+        };
+        let (shared, at, project) = (self.live.clone(), dir.clone(), project.to_string());
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let argv: Vec<String> = argv.into_iter().chain(["--json".to_string()]).collect();
+            let result = cx.background_executor().spawn(async move { run_coop(&argv, &dir).ok() }).await;
+            shared.poke.store(true, Ordering::Relaxed);
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Some(out) if out.status.success() => {
+                        // --json prints the new task's id. A task filed without one still counts as filed.
+                        let v = serde_json::from_slice::<serde_json::Value>(&out.stdout).ok();
+                        match v.and_then(|v| v.get("id").and_then(|id| id.as_str()).map(String::from)) {
+                            Some(id) => this.say_made(done, Made::Task { project, id }, cx),
+                            None => this.say(done, cx),
+                        }
+                    }
+                    Some(out) => {
+                        this.checks_asked.remove(&project);
+                        let said = command_failure(&out.stdout, &out.stderr)
+                            .map(|l| plain_line(&l))
+                            .unwrap_or_else(|| "co:op did not add the task.".into());
+                        let all = format!("{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+                        this.say_failed("Ask for checks", said, &at, &all, cx);
+                    }
+                    None => {
+                        this.checks_asked.remove(&project);
+                        this.say_failed("Ask for checks", "Could not run coop.", &at, "", cx);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Starts the fork's loop again in the background, with the agent it had.
+    pub fn restart_fork(&mut self, project: &str, name: &str, agent: &str, cx: &mut Context<Self>) {
+        let argv: Vec<String> = ["coop", "fork", name]
+            .into_iter()
+            .map(String::from)
+            .chain((!agent.is_empty()).then(|| agent.to_string()))
+            .chain(["-d".to_string()])
+            .collect();
+        if self.mode == Mode::Demo {
+            return self.say(format!("Simulated: would run  {}", shell_line(&argv)), cx);
+        }
+        let Some(dir) = self.project_path(project) else { return };
+        self.run_quiet(dir, argv, format!("Fork {name} is working again."), cx);
+    }
+
+    /// The comments on what is open, sent or not.
+    pub fn open_comments(&self) -> &[Comment] {
+        self.landing.as_ref().and_then(|l| self.comments.get(l)).map(|c| c.as_slice()).unwrap_or(&[])
+    }
+
+    /// The same, as the shared list: a change to the comments replaces it, so a diff laid out
+    /// for this list holds while it is the one here.
+    pub fn open_comments_shared(&self) -> Option<Arc<Vec<Comment>>> {
+        self.landing.as_ref().and_then(|l| self.comments.get(l)).cloned()
+    }
+
+    /// Opens the comment field under the last of several lines: the lines
+    /// from `anchor` to `to` that follow each other.
+    pub fn comment_span(&mut self, anchor: usize, to: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.selecting = None;
+        let Some(rows) = self.open_rows() else { return };
+        if row_place(&rows, anchor).is_none() {
+            return;
+        }
+        let (first, last) = span(&rows, anchor, to);
+        if self.editing.is_some() || self.replying.is_some() || self.note_replying.is_some() {
+            self.cancel_comment(cx);
+        }
+        self.composing = Some(last);
+        self.compose_from = Some(first).filter(|f| *f != last);
+        let focus = self.comment_input.read(cx).focus_handle(cx);
+        window.focus(&focus, cx);
+        cx.notify();
+    }
+
+    /// The line the keyboard is on in the open diff: the one the arrows moved to, or the first
+    /// one in view.
+    pub fn line_cursor(&self) -> Option<usize> {
+        let layout = self.diff_layout.borrow();
+        let lines = &layout.as_ref()?.lines;
+        self.line_at.get().filter(|at| lines.binary_search(at).is_ok()).or_else(|| {
+            let top = self.diff_top.get().unwrap_or(0);
+            lines.get(lines.partition_point(|row| *row < top)).or_else(|| lines.first()).copied()
+        })
+    }
+
+    /// Up and Down in the focused diff.
+    pub fn step_line(&mut self, by: isize, cx: &mut Context<Self>) {
+        let layout = self.diff_layout.borrow();
+        let Some(lines) = layout.as_ref().map(|l| &l.lines) else { return };
+        let Some(at) = self.line_cursor().and_then(|row| lines.binary_search(&row).ok()) else { return };
+        // The first press shows where the keyboard is; the next ones move.
+        let to = if self.line_at.get().is_none() { at } else { (at as isize + by).clamp(0, lines.len() as isize - 1) as usize };
+        self.line_at.set(Some(lines[to]));
+        self.line_reveal.set(Some(lines[to]));
+        cx.notify();
+    }
+
+    /// Return in the focused diff: a comment on the line the keyboard is on.
+    pub fn comment_line(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(row) = self.line_cursor() {
+            self.line_at.set(Some(row));
+            self.comment_span(row, row, window, cx);
+        }
+    }
+
+    pub fn marked_rows(&self) -> Option<(usize, usize)> {
+        if let (Some((anchor, to)), Some(rows)) = (self.selecting, self.open_rows()) {
+            return Some(span(&rows, anchor, to));
+        }
+        self.composing.map(|last| (self.compose_from.unwrap_or(last), last))
+    }
+
+    /// The files of the open diff.
+    pub fn open_files(&self) -> Arc<Vec<FileSpan>> {
+        self.open_diff().map(|d| d.spans.clone()).unwrap_or_default()
+    }
+
+    pub fn is_viewed(&self, file: &FileSpan) -> bool {
+        self.viewed.get(&viewed_key(self.open_project(), &file.path)) == Some(&file.sum)
+    }
+
+    pub fn is_folded(&self, file: &FileSpan) -> bool {
+        self.folded.get(&file.path).copied().unwrap_or_else(|| self.is_viewed(file))
+    }
+
+    pub fn toggle_fold(&mut self, path: &str, cx: &mut Context<Self>) {
+        let files = self.open_files();
+        if let Some(file) = files.iter().find(|f| f.path == path) {
+            let folded = self.is_folded(file);
+            if !folded && !self.can_fold(file, cx) {
+                return;
+            }
+            self.folded.insert(path.to_string(), !folded);
+        }
+        cx.notify();
+    }
+
+    /// Marks a file as viewed, or takes the mark back. A viewed file folds.
+    /// The mark is kept across restarts and holds while the file's diff stays the same.
+    pub fn toggle_viewed(&mut self, path: &str, cx: &mut Context<Self>) {
+        let files = self.open_files();
+        if let Some(file) = files.iter().find(|f| f.path == path) {
+            let key = viewed_key(self.open_project(), path);
+            if self.is_viewed(file) {
+                self.viewed.remove(&key);
+            } else {
+                if !self.is_folded(file) && !self.can_fold(file, cx) {
+                    return;
+                }
+                self.viewed.insert(key, file.sum);
+            }
+            self.folded.remove(path);
+            if self.mode == Mode::Live {
+                write_viewed(&self.viewed);
+            }
+        }
+        cx.notify();
+    }
+
+    /// Folds every file of the open diff, or unfolds them all when every one is folded. A file
+    /// with a comment being written stays open, as when it is folded by itself.
+    pub fn fold_all_files(&mut self, cx: &mut Context<Self>) {
+        let files = self.open_files();
+        let fold = !files.iter().all(|f| self.is_folded(f));
+        for file in files.iter() {
+            if fold && !self.is_folded(file) && !self.can_fold(file, cx) {
+                continue;
+            }
+            self.folded.insert(file.path.clone(), fold);
+        }
+        cx.notify();
+    }
+
+    fn can_fold(&mut self, file: &FileSpan, cx: &mut Context<Self>) -> bool {
+        let row = self.composing.or_else(|| self.open_comments().get(self.replying?)?.row);
+        if row.is_some_and(|row| row > file.row && row < file.end) {
+            if self.editing.is_some() || !self.comment_input.read(cx).content.is_empty() {
+                self.warn_as("Collapse file", "Finish or cancel the comment before you collapse this file.", cx);
+                return false;
+            }
+            self.cancel_comment(cx);
+        }
+        true
+    }
+
+    /// A scrolling area has been laid out and its end is in view, or nearly.
+    pub fn near_end(&self, key: &str) -> bool {
+        let handle = self.scroll(key).handle;
+        let (at, max) = (-f32::from(handle.offset().y), f32::from(handle.max_offset().y));
+        f32::from(handle.bounds().size.height) > 0.0 && at >= max - 400.0
+    }
+
+    /// Keeps what was typed as a comment on the line. Nothing is sent yet.
+    pub fn add_comment(&mut self, cx: &mut Context<Self>) {
+        let text = self.comment_input.read(cx).text().trim().to_string();
+        let (Some(row), Some(landing), Some(rows)) = (self.composing, self.landing.clone(), self.open_rows()) else { return };
+        let Some((file, line, removed)) = row_place(&rows, row) else { return };
+        if text.is_empty() {
+            return;
+        }
+        if let Some((ix, original)) = &self.editing {
+            let target = self.comments.get_mut(&landing).map(Arc::make_mut).and_then(|list| list.get_mut(*ix));
+            let Some(target) = target.filter(|c| **c == *original) else {
+                return self.warn("That comment changed. Copy your edit before reopening it.", cx);
+            };
+            target.text = text;
+            return self.cancel_comment(cx);
+        }
+        let from = self.compose_from.filter(|f| *f < row).unwrap_or(row);
+        let above: Vec<String> = rows[from..row].iter().map(|r| r.text.clone()).collect();
+        let first = rows[from].new.or(rows[from].old).unwrap_or(line);
+        // A fork's comments are numbered: its agent answers each by its number.
+        let id = if matches!(landing, Landing::Fork { .. }) {
+            self.comments.get(&landing).into_iter().flat_map(|c| c.iter()).map(|c| c.id).max().unwrap_or(0) + 1
+        } else {
+            0
+        };
+        Arc::make_mut(self.comments.entry(landing).or_default()).push(Comment {
+            row: Some(row),
+            file,
+            line,
+            removed,
+            code: rows[row].text.clone(),
+            text,
+            sent: None,
+            above,
+            first,
+            id,
+            replies: Vec::new(),
+            resolved: false,
+            noted: false,
+            question: false,
+            suggested: false,
+        });
+        self.composing = None;
+        self.compose_from = None;
+        self.comment_input.update(cx, |input, cx| input.set_text("", cx));
+        cx.notify();
+    }
+
+    /// Puts what a fork's agent answered under the comments it answered: each line of a `review`
+    /// block in its replies goes to the comment with that number, and a note opens a thread of
+    /// its own. Read once the agent has finished speaking.
+    pub(crate) fn take_review_answers(&mut self) {
+        use crate::markdown::Block;
+        let fresh: Vec<((String, String), Arc<crate::acp::Thread>)> = self
+            .fork_threads
+            .iter()
+            .filter(|(key, t)| !t.busy() && self.review_read.get(*key) != Some(&t.rev()))
+            .map(|(k, t)| (k.clone(), t.clone()))
+            .collect();
+        for (key, thread) in fresh {
+            self.review_read.insert(key.clone(), thread.rev());
+            let lines: Vec<crate::markdown::ReviewLine> = thread
+                .items()
+                .iter()
+                .filter_map(|i| if let crate::acp::Item::Agent(text) = i { Some(crate::markdown::parse(text, None)) } else { None })
+                .flatten()
+                .filter_map(|b| if let Block::Review(l) = b { Some(l) } else { None })
+                .flatten()
+                .collect();
+            if lines.is_empty() {
+                continue;
+            }
+            let landing = Landing::Fork { project: key.0.clone(), name: key.1.clone() };
+            let comments = Arc::make_mut(self.comments.entry(landing.clone()).or_default());
+            let mut noted = false;
+            for line in lines {
+                if line.id == 0 {
+                    let Some((file, at)) = line.place.rsplit_once(':') else { continue };
+                    let at: u32 = at.parse().unwrap_or(0);
+                    // The same note, wherever its line has moved to since: the conversation is read
+                    // whole each time, and a stored note follows its line as the diff changes.
+                    if comments.iter().any(|c| c.noted && c.file == file && c.text == line.text) {
+                        continue;
+                    }
+                    let id = comments.iter().map(|c| c.id).max().unwrap_or(0) + 1;
+                    comments.push(Comment {
+                        row: None,
+                        file: file.to_string(),
+                        line: at,
+                        removed: false,
+                        code: String::new(),
+                        text: line.text,
+                        sent: None,
+                        above: Vec::new(),
+                        first: at,
+                        id,
+                        replies: Vec::new(),
+                        resolved: false,
+                        noted: true,
+                        question: false,
+                        suggested: false,
+                    });
+                    noted = true;
+                    continue;
+                }
+                let Some(c) = comments.iter_mut().find(|c| c.id == line.id) else { continue };
+                let reply = Reply { mine: false, kind: line.kind, text: line.text, commit: line.commit, sent: true };
+                // The conversation is read whole each time, so an answer already there is not added twice.
+                if !c.replies.contains(&reply) {
+                    c.replies.push(reply);
+                }
+            }
+            if noted
+                && self.landing.as_ref() == Some(&landing)
+                && let (Some(rows), Some(comments)) = (self.open_rows(), self.comments.get_mut(&landing).map(Arc::make_mut))
+            {
+                reanchor(comments, &rows);
+            }
+        }
+    }
+
+    /// Keeps what was typed as a question about the line and, when the fork's agent is free,
+    /// asks it now. The answer comes back under the line. Nothing in the fork changes.
+    pub fn ask_comment(&mut self, cx: &mut Context<Self>) {
+        let Some(Landing::Fork { project, name }) = self.landing.clone() else { return };
+        let landing = Landing::Fork { project: project.clone(), name: name.clone() };
+        let before = self.comments.get(&landing).map(|c| c.len()).unwrap_or(0);
+        self.add_comment(cx);
+        let Some(asked) = self.comments.get_mut(&landing).map(Arc::make_mut).filter(|c| c.len() > before).and_then(|c| c.last_mut())
+        else {
+            return;
+        };
+        asked.question = true;
+        let (text, shown) = (review_message(&name, std::slice::from_ref(asked), ""), review_shown(std::slice::from_ref(asked), ""));
+        let busy = self.fork_thread(&project, &name).is_some_and(|t| t.busy()) || self.task_fork_running(&project, &name);
+        if busy {
+            return self.say("The fork's agent is working. Your question is sent with your next message.", cx);
+        }
+        if self.say_to_fork(&project, &name, text, Some(shown), cx)
+            && let Some(c) = self.comments.get_mut(&landing).map(Arc::make_mut).and_then(|c| c.last_mut())
+        {
+            c.sent = Some("the fork's agent".to_string());
+        }
+        cx.notify();
+    }
+
+    /// A fork's loop is at work, read from the frame's own copy of the fork.
+    pub fn fork_loop_runs(&self, project: &str, f: &Fork) -> bool {
+        f.running && !self.fork_agent_alive(project, &f.name)
+    }
+
+    /// Makes a first reader's finding the person's own comment, to go out with the next send.
+    pub fn take_suggestion(&mut self, ix: usize, cx: &mut Context<Self>) {
+        let Some(landing) = self.landing.clone() else { return };
+        if let Some(c) = self.comments.get_mut(&landing).map(Arc::make_mut).and_then(|c| c.get_mut(ix)) {
+            (c.suggested, c.noted, c.sent) = (false, false, None);
+        }
+        cx.notify();
+    }
+
+    /// Asks the project's super agent to read the open fork first: what it changes, the order
+    /// to read it in, and its findings, which land on their lines for the person to send on
+    /// or dismiss. It changes nothing.
+    pub fn first_read(&mut self, cx: &mut Context<Self>) {
+        let Some(key) = self.landing.clone() else { return };
+        // A fork, or a commit that already shipped: both have a diff to read and lines to comment on.
+        let (project, what, diff) = match &key {
+            Landing::Fork { project, name } => {
+                // A fork's review says what it merges into. A commit has no such review.
+                let Some(review) = self.review.clone() else { return };
+                let into = if review.into.is_empty() { "main" } else { review.into.as_str() };
+                (project.clone(), format!("fork {name}"), format!("Its commits are in the branch review/{name}: read `git diff {into}...review/{name}`"))
+            }
+            Landing::Commit { project, sha } => {
+                let short: String = sha.chars().take(7).collect();
+                (project.clone(), format!("commit {short}"), format!("Read `git show {sha}`"))
+            }
+            Landing::Branch { .. } => return,
+        };
+        self.use_picks_of(4, &project);
+        if self.first_reads.contains_key(&key) {
+            return;
+        }
+        if self.mode == Mode::Demo {
+            // Simulated: two findings on lines the fork added.
+            let landing = key.clone();
+            let rows = self.open_rows().unwrap_or_default();
+            let comments = Arc::make_mut(self.comments.entry(landing).or_default());
+            let mut file = String::new();
+            let mut found = 0;
+            // The first added line and one from the middle, whatever the diff's size.
+            let added = rows.iter().filter(|r| r.kind == RowKind::Add && r.new.is_some()).count();
+            let mut nth = 0;
+            for row in rows.iter() {
+                if row.kind == RowKind::File {
+                    file = row.text.clone();
+                }
+                let (true, Some(line)) = (row.kind == RowKind::Add, row.new) else { continue };
+                nth += 1;
+                if (nth != 1 && nth != added / 2 + 1) || found == 2 {
+                    continue;
+                }
+                let id = comments.iter().map(|c| c.id).max().unwrap_or(0) + 1;
+                let text = if found == 0 {
+                    "This runs on every retry. Nothing stops it when the context is already cancelled."
+                } else {
+                    "The error is returned without the id, so the caller cannot tell which delivery failed."
+                };
+                comments.push(Comment {
+                    row: None,
+                    file: file.clone(),
+                    line,
+                    removed: false,
+                    code: row.text.clone(),
+                    text: text.to_string(),
+                    sent: None,
+                    above: Vec::new(),
+                    first: line,
+                    id,
+                    replies: Vec::new(),
+                    resolved: false,
+                    noted: true,
+                    question: false,
+                    suggested: true,
+                });
+                found += 1;
+            }
+            reanchor(comments, &rows);
+            self.auto_reviews.insert(key, AutoReview::found(found));
+            self.tab = Tab::Files;
+            self.auto_review_open = false;
+            self.review_ask.update(cx, |i, cx| i.set_text("", cx));
+            return self.say(format!("Simulated: the Super Agent read {what} and found {found} {}", if found == 1 { "thing" } else { "things" }), cx);
+        }
+        let thread = match self.project_threads.get(&project).cloned() {
+            Some(t) => t,
+            None => {
+                let Some(spec) = self.agent_spec(&project) else { return self.warn("That project's folder is not here any more.", cx) };
+                let t = crate::acp::Thread::open(spec);
+                self.project_threads.insert(project.clone(), t.clone());
+                t
+            }
+        };
+        if thread.busy() {
+            return self.warn(format!("{project}'s Super Agent is working. Wait for it, then ask again."), cx);
+        }
+        // The agent picked in the review's card does the review: it takes the conversation over
+        // when it is not the one the conversation has.
+        let Some(current) = self.agent_spec(&project).filter(|s| s.dir == thread.spec.dir) else {
+            return self.warn("The project for this review is no longer available.", cx);
+        };
+        let thread = match Some(current.clone()).filter(|spec| !thread.matches_command(spec) && !thread.reuse(spec)) {
+            Some(spec) => {
+                let picked = self.run_spec();
+                let fresh = crate::acp::Thread::hand_over(&thread, spec, if picked.is_empty() { "The default agent" } else { &picked });
+                self.project_threads.insert(project.clone(), fresh.clone());
+                fresh
+            }
+            None => thread,
+        };
+        let wants = self.review_ask.read(cx).text().trim().to_string();
+        let text = format!(
+            "Read {what} for me before I review it. {diff} and the files around what changed. Change nothing.\n\nAnswer with two or three sentences on what it changes and why, then the order to read its files in, naming the ones that are only mechanical. Then your findings, most serious first, in one fenced block named `review`, one line each:\n\n```review\nnote <file>:<line>: <what is wrong or risky, and what you would do>\n```\n\nThe line is the line in the new file, and it must be a line it added or changed. Report only real problems: a bug, a missed case, a risk, something that contradicts the task. No remarks on style. If you find nothing, say so and write no block."
+        );
+        let text = if wants.is_empty() { text } else { format!("{text}\n\nWhat I want you to look at in particular: {wants}") };
+        let first = thread.items().len();
+        self.write_brief(&project, &thread);
+        if !thread.send_review(&current, text, crate::acp::Item::Coop(format!("Asked to read {what} first."))) {
+            return self.warn("The selected agent is no longer available. Try again.", cx);
+        }
+        self.auto_review_open = false;
+        self.review_ask.update(cx, |i, cx| i.set_text("", cx));
+        self.auto_reviews.remove(&key);
+        self.first_reads.insert(key, first);
+        self.say(format!("{project}'s Super Agent is reading {what}. Its findings show on their lines."), cx);
+    }
+
+    /// Stops the open fork's or commit's Auto review: its agent stops answering, and the
+    /// button goes back to starting one.
+    pub fn stop_auto_review(&mut self, cx: &mut Context<Self>) {
+        let Some(key) = self.landing.clone() else { return };
+        if self.first_reads.remove(&key).is_none() {
+            return;
+        }
+        self.auto_review_open = false;
+        if let Some(thread) = self.project_threads.get(key.project()) {
+            thread.cancel();
+        }
+        self.say("Stopped the Auto review", cx);
+    }
+
+    /// The open diff's first comment the Auto review left, shown.
+    pub fn show_first_finding(&mut self, cx: &mut Context<Self>) {
+        if let Some(row) = self.open_comments().iter().filter(|c| c.suggested).filter_map(|c| c.row).min() {
+            crate::views::review::show_row(self, row);
+        }
+        cx.notify();
+    }
+
+    /// Puts a first read's findings on their lines, once the super agent has finished.
+    pub(crate) fn take_first_reads(&mut self, cx: &mut Context<Self>) {
+        if self.first_reads.is_empty() {
+            return;
+        }
+        use crate::markdown::Block;
+        let done: Vec<(Landing, usize, Arc<crate::acp::Thread>)> = self
+            .first_reads
+            .iter()
+            .filter_map(|(key, from)| self.project_threads.get(key.project()).filter(|t| !t.busy()).map(|t| (key.clone(), *from, t.clone())))
+            .collect();
+        for (key, from, thread) in done {
+            if let Some(reason) = thread.cut() {
+                self.first_reads.remove(&key);
+                self.auto_reviews.insert(key, AutoReview::failed(&reason));
+                cx.notify();
+                continue;
+            }
+            let items = thread.items();
+            // Nothing after the request yet: it has not started answering.
+            if !items.iter().skip(from).any(|i| matches!(i, crate::acp::Item::Agent(_)))
+                && thread.state() != crate::acp::State::Off
+                && !matches!(thread.state(), crate::acp::State::Failed(_))
+            {
+                continue;
+            }
+            self.first_reads.remove(&key);
+            // The agent stopped without a word of answer: that is a failure, not "nothing found".
+            if let crate::acp::State::Failed(reason) = thread.state()
+                && !items.iter().skip(from).any(|i| matches!(i, crate::acp::Item::Agent(_)))
+            {
+                self.auto_reviews.insert(key, AutoReview::failed(&reason));
+                cx.notify();
+                continue;
+            }
+            let notes: Vec<crate::markdown::ReviewLine> = items
+                .iter()
+                .skip(from)
+                .filter_map(|i| if let crate::acp::Item::Agent(text) = i { Some(crate::markdown::parse(text, None)) } else { None })
+                .flatten()
+                .filter_map(|b| if let Block::Review(l) = b { Some(l) } else { None })
+                .flatten()
+                .filter(|l| l.id == 0)
+                .collect();
+            let landing = key.clone();
+            let comments = Arc::make_mut(self.comments.entry(landing.clone()).or_default());
+            let mut found = 0;
+            for note in notes {
+                let Some((file, at)) = note.place.rsplit_once(':') else { continue };
+                let at: u32 = at.parse().unwrap_or(0);
+                if comments.iter().any(|c| c.file == file && c.text == note.text) {
+                    continue;
+                }
+                let id = comments.iter().map(|c| c.id).max().unwrap_or(0) + 1;
+                comments.push(Comment {
+                    row: None,
+                    file: file.to_string(),
+                    line: at,
+                    removed: false,
+                    code: String::new(),
+                    text: note.text,
+                    sent: None,
+                    above: Vec::new(),
+                    first: at,
+                    id,
+                    replies: Vec::new(),
+                    resolved: false,
+                    noted: true,
+                    question: false,
+                    suggested: true,
+                });
+                found += 1;
+            }
+            if self.landing.as_ref() == Some(&landing)
+                && let (Some(rows), Some(comments)) = (self.open_rows(), self.comments.get_mut(&landing).map(Arc::make_mut))
+            {
+                reanchor(comments, &rows);
+            }
+            self.auto_reviews.insert(key.clone(), AutoReview::found(found));
+            let what = match found {
+                0 => "found nothing to point at".to_string(),
+                1 => "found 1 thing".to_string(),
+                n => format!("found {n} things"),
+            };
+            let read = match &key {
+                Landing::Fork { name, .. } => format!("fork {name}"),
+                Landing::Commit { sha, .. } => format!("commit {}", sha.chars().take(7).collect::<String>()),
+                Landing::Branch { project } => project.clone(),
+            };
+            self.say(format!("The Super Agent read {read} and {what}. Its summary is in its conversation."), cx);
+        }
+    }
+
+    /// For a picture: reads the agent's answers now, where a frame would.
+    pub fn take_answers_now(&mut self) {
+        self.take_review_answers();
+    }
+
+    /// Sends the review of the open fork to the fork's loop, not to its conversation: coop
+    /// adds the comments to the fork's task as its next round and starts the loop on it in the
+    /// background. The loop does the work with its checks and its own review.
+    pub fn rework_review(&mut self, cx: &mut Context<Self>) {
+        let Some(Landing::Fork { project, name }) = self.landing.clone() else { return };
+        let pending: Vec<Comment> = self.open_comments().iter().filter(|c| c.unsent()).cloned().collect();
+        let note = self.review_note.read(cx).text();
+        let feedback = review_feedback(&pending, &note);
+        if feedback.trim().is_empty() {
+            return;
+        }
+        self.rework(project, name, feedback, pending, Some(note), "your review", cx);
+    }
+
+    /// "Fix with the agent" on a failed check: its name and the end of its output go to the fork's loop
+    /// the way a review does, and the loop starts on them in the background.
+    pub fn fix_check(&mut self, project: &str, name: &str, check: &str, how: &str, output: &[String], cx: &mut Context<Self>) {
+        let feedback = crate::model::check_fix(check, how, output);
+        self.rework(project.to_owned(), name.to_owned(), feedback, Vec::new(), None, "the failed check", cx);
+    }
+
+    /// Starts a fork's loop on `feedback` with `coop fork rework`. `pending` and `note` are the review
+    /// it carries, marked sent once coop takes it; `about` ends the line that says the loop started.
+    fn rework(
+        &mut self,
+        project: String,
+        name: String,
+        feedback: String,
+        pending: Vec<Comment>,
+        note: Option<String>,
+        about: &'static str,
+        cx: &mut Context<Self>,
+    ) {
+        if self.sending {
+            return;
+        }
+        let landing = Landing::Fork { project: project.clone(), name: name.clone() };
+        self.run_menu = None;
+        if self.mode == Mode::Demo {
+            let lines: Vec<(String, String)> = pending.iter().map(|c| (c.file.clone(), c.code.clone())).collect();
+            self.demo.update(|w| demo::request_changes(w, &project, &name, lines));
+            self.mark_sent(&landing, "the fork's loop", &pending, note.as_deref(), cx);
+            self.tab = Tab::Output;
+            return self.say(format!("Simulated: fork {name}'s loop started on {about}"), cx);
+        }
+        let Some(dir) = self.project_path(&project) else { return self.warn("That project's folder is not here any more.", cx) };
+        self.sending = true;
+        let shared = self.live.clone();
+        // The fork's name and the feedback are one argument each. No shell reads them.
+        let argv = ["coop", "fork", "rework"].map(String::from);
+        let argv: Vec<String> = argv.into_iter().chain([task_text_arg(&name), task_text_arg(&feedback), "--json".into()]).collect();
+        cx.spawn(async move |this, cx| {
+            let result = cx.background_executor().spawn(async move { run_coop(&argv, &dir) }).await;
+            let _ = this.update(cx, |this, cx| {
+                this.sending = false;
+                match result {
+                    Ok(out) if out.status.success() => {
+                        this.mark_sent(&landing, "the fork's loop", &pending, note.as_deref(), cx);
+                        shared.poke.store(true, Ordering::Relaxed);
+                        // Its output is where the work shows.
+                        if this.landing.as_ref() == Some(&landing) {
+                            this.tab = Tab::Output;
+                        }
+                        this.say(format!("Fork {name}'s loop started on {about}"), cx);
+                    }
+                    // coop says why: the fork runs, its branch changed since its review, its task is blocked.
+                    Ok(out) => this.warn(command_failure(&out.stdout, &out.stderr).map(|why| plain_line(&why)).unwrap_or_else(|| "co:op did not start the rework".into()), cx),
+                    Err(err) => this.warn(format!("Could not run coop: {err}"), cx),
+                }
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Opens the reply field in a comment's thread, or closes it.
+    pub fn reply_to(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let open = self.replying != Some(ix);
+        self.cancel_comment(cx);
+        self.replying = open.then_some(ix);
+        if self.replying.is_some() {
+            let focus = self.comment_input.read(cx).focus_handle(cx);
+            window.focus(&focus, cx);
+        }
+        cx.notify();
+    }
+
+    /// Keeps what was typed as a reply in the thread. It goes out with the next send.
+    pub fn add_reply(&mut self, cx: &mut Context<Self>) {
+        let text = self.comment_input.read(cx).text().trim().to_string();
+        let (Some(ix), Some(landing)) = (self.replying, self.landing.clone()) else { return };
+        if text.is_empty() {
+            return;
+        }
+        if let Some(c) = self.comments.get_mut(&landing).map(Arc::make_mut).and_then(|c| c.get_mut(ix)) {
+            c.replies.push(Reply { mine: true, kind: ReplyKind::Said, text, commit: String::new(), sent: false });
+            c.resolved = false;
+        }
+        self.replying = None;
+        self.comment_input.update(cx, |input, cx| input.set_text("", cx));
+        cx.notify();
+    }
+
+    /// Takes back a reply that was not sent.
+    pub fn remove_reply(&mut self, ix: usize, cx: &mut Context<Self>) {
+        let Some(landing) = self.landing.clone() else { return };
+        if let Some(c) = self.comments.get_mut(&landing).map(Arc::make_mut).and_then(|c| c.get_mut(ix))
+            && c.replies.last().is_some_and(|r| r.mine && !r.sent)
+        {
+            c.replies.pop();
+        }
+        cx.notify();
+    }
+
+    /// Closes a comment's thread, or opens it again.
+    pub fn resolve_comment(&mut self, ix: usize, cx: &mut Context<Self>) {
+        let Some(landing) = self.landing.clone() else { return };
+        if let Some(c) = self.comments.get_mut(&landing).map(Arc::make_mut).and_then(|c| c.get_mut(ix)) {
+            c.resolved = !c.resolved;
+        }
+        if self.replying == Some(ix) {
+            self.replying = None;
+        }
+        cx.notify();
+    }
+
+    pub fn remove_comment(&mut self, ix: usize, cx: &mut Context<Self>) {
+        let Some(landing) = self.landing.clone() else { return };
+        if let Some(comments) = self.comments.get_mut(&landing).map(Arc::make_mut).filter(|c| ix < c.len()) {
+            comments.remove(ix);
+            if self.replying.is_some_and(|i| i >= ix) || self.editing.as_ref().is_some_and(|(i, _)| *i >= ix) {
+                self.cancel_comment(cx);
+            }
+        }
+        cx.notify();
+    }
+
+    /// Takes a comment that was not sent back into the field, to change it.
+    pub fn edit_comment(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(landing) = self.landing.clone() else { return };
+        let Some(comments) = self.comments.get_mut(&landing).map(Arc::make_mut).filter(|c| ix < c.len()) else { return };
+        if comments[ix].sent.is_some() || comments[ix].row.is_none() {
+            return;
+        }
+        let c = comments[ix].clone();
+        self.cancel_comment(cx);
+        self.editing = Some((ix, c.clone()));
+        self.comment_input.update(cx, |input, cx| input.set_text(&c.text, cx));
+        self.composing = c.row;
+        self.compose_from = c.row.filter(|_| !c.above.is_empty()).map(|row| row.saturating_sub(c.above.len()));
+        let focus = self.comment_input.read(cx).focus_handle(cx);
+        window.focus(&focus, cx);
+        cx.notify();
+    }
+
+    /// What sending the open comments would run or say, for the bar above
+    /// the diff and for the copy button: a commit's comments become the
+    /// arguments of `coop tasks add`, a fork's become a message to its agent.
+    ///
+    /// It reads the world it is given and takes no lock: a page calls it
+    /// while it draws, with the world already locked.
+    pub fn review_draft(&self, world: &World, note: &str) -> Option<ReviewDraft> {
+        let landing = self.landing.clone()?;
+        let pending: Vec<Comment> = self.open_comments().iter().filter(|c| c.unsent()).cloned().collect();
+        let note = note.trim();
+        if pending.is_empty() && note.is_empty() {
+            return None;
+        }
+        let count = pending.len() + usize::from(!note.is_empty());
+        match landing {
+            Landing::Commit { project, sha } => {
+                let shipped = world.commit(&project, &sha);
+                let ahead = world.project(&project).and_then(|p| p.branch.as_ref()).and_then(|b| b.ahead.iter().find(|c| c.sha == sha));
+                let subject =
+                    shipped.map(|c| c.subject.clone()).or_else(|| ahead.map(|c| c.subject.clone())).unwrap_or_else(|| sha.clone());
+                let closed = shipped.map(|c| c.task.clone()).unwrap_or_default();
+                // The commit closed a task: that task goes back to todo with the comments, unless
+                // the person asked for a new task.
+                let argv = if closed.is_empty() || self.review_as_new { correction_task(&sha, &subject, &closed, &pending, note) } else { reopen_task(&closed, &sha, &subject, &pending, note) };
+                Some(ReviewDraft::Task { project, argv, count })
+            }
+            Landing::Fork { project, name } => Some(ReviewDraft::Message {
+                project,
+                text: review_message(&name, &pending, note),
+                shown: review_shown(&pending, note),
+                fork: name,
+                count,
+            }),
+            Landing::Branch { .. } => None,
+        }
+    }
+
+    /// The first press on Discard in a Review menu: the menu asks before anything is dropped.
+    pub fn ask_discard_review(&mut self, cx: &mut Context<Self>) {
+        self.discard_asked = true;
+        cx.notify();
+    }
+
+    /// Drops the review being written: its note and every comment on a line not yet sent.
+    /// The Review menu asks first (`views::review::discard_question`).
+    pub fn discard_review(&mut self, cx: &mut Context<Self>) {
+        let note = !self.review_note.read(cx).content.trim().is_empty();
+        self.review_note.update(cx, |i, cx| i.set_text("", cx));
+        let dropped = self.open_comments().iter().map(Comment::unsent_parts).sum();
+        if let Some(landing) = self.landing.clone()
+            && let Some(comments) = self.comments.get_mut(&landing).map(Arc::make_mut)
+        {
+            comments.retain(|c| c.sent.is_some() || c.noted || c.suggested);
+            for c in comments.iter_mut() {
+                c.replies.retain(|r| !r.mine || r.sent);
+            }
+        }
+        self.shut_run_menu(cx);
+        self.say(views::review::discarded(dropped, note), cx);
+    }
+
+    pub fn copy_review(&mut self, cx: &mut Context<Self>) {
+        let note = self.review_note.read(cx).text().trim().to_string();
+        let pending: Vec<_> = self.open_comments().iter().filter(|c| c.unsent()).cloned().collect();
+        let text = review_shown(&pending, &note);
+        if text.is_empty() {
+            return;
+        }
+        let (changes, questions, replies) = review_counts(&pending);
+        let n = changes + questions + replies + usize::from(!note.is_empty());
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        self.say(format!("Copied {n} {}", if n == 1 { "comment" } else { "comments" }), cx);
+    }
+
+    fn mark_sent(&mut self, landing: &Landing, to: &str, submitted: &[Comment], note: Option<&str>, cx: &mut Context<Self>) {
+        self.review_sent.insert(landing.clone(), to.to_string());
+        if self.landing.as_ref() == Some(landing) {
+            self.run_menu = None;
+            if note.is_some_and(|n| n == self.review_note.read(cx).text()) {
+                self.review_note.update(cx, |input, cx| input.set_text("", cx));
+            }
+        }
+        let key = landing.note_key();
+        if self.drafts.get(&key).is_some_and(|d| Some(d.0.as_str()) == note) {
+            self.drafts.remove(&key);
+        }
+        // The CLI may finish after a new comment, edit or page change.
+        if let Some(current) = self.comments.get_mut(landing).map(Arc::make_mut) {
+            for original in submitted {
+                if let Some(c) = current.iter_mut().find(|c| **c == *original) {
+                    if c.sent.is_none() && !c.noted {
+                        c.sent = Some(to.to_string());
+                    }
+                    c.replies.iter_mut().for_each(|r| r.sent = true);
+                }
+            }
+        }
+    }
+
+    /// Sends the open comments to an agent.
+    ///
+    /// On a commit that is on the branch they become one task in the
+    /// project's queue: `coop tasks add`, with the commit, the task it closed
+    /// and every comment written out, because the agent that takes the task
+    /// has seen none of this.
+    ///
+    /// On a fork they go to the agent that works in that fork, as a message
+    /// in the fork's own session (`coop fork <name> acp`).
+    pub fn send_review(&mut self, cx: &mut Context<Self>) {
+        let draft = {
+            let shared = self.shared().clone();
+            let world = shared.world.lock().unwrap_or_else(|e| e.into_inner());
+            self.review_draft(&world, &self.review_note.read(cx).text())
+        };
+        let (Some(landing), Some(draft)) = (self.landing.clone(), draft) else { return };
+        if self.sending {
+            return;
+        }
+        let pending: Vec<_> = self.open_comments().iter().filter(|c| c.unsent()).cloned().collect();
+        let note = self.review_note.read(cx).text();
+        match draft {
+            ReviewDraft::Task { project, argv, count } => {
+                let noun = if count == 1 { "comment" } else { "comments" };
+                let reopens = argv.get(2).is_some_and(|verb| verb == "reopen");
+                self.review_as_new = false;
+                let done = if reopens { format!("Reopened the task with your {count} {noun}. It is back in {project}'s Todo") } else { format!("Added a task with your {count} {noun} to {project}'s queue") };
+                if self.mode == Mode::Demo {
+                    let mut id = String::new();
+                    if reopens {
+                        id = argv.get(3).cloned().unwrap_or_default();
+                        let mut found = false;
+                        self.demo.update(|w| {
+                            if let Some(p) = w.projects.iter_mut().find(|p| p.name == project) {
+                                found = p.reopen(&id);
+                            }
+                        });
+                        // The first line coop prints when it refuses to reopen a task that is gone,
+                        // which the live path shows: the comments stay unsent.
+                        if !found {
+                            return self.warn(format!("✗ No task matching \"{id}\""), cx);
+                        }
+                    } else {
+                        self.demo.update(|w| id = demo::add_task(w, &project, &argv));
+                    }
+                    self.mark_sent(&landing, &id, &pending, Some(&note), cx);
+                    return self.say_made(done, Made::Task { project, id }, cx);
+                }
+                let Some(dir) = self.project_path(&project) else { return self.warn("That project's folder is not here any more.", cx) };
+                self.sending = true;
+                let shared = self.live.clone();
+                let reopened = reopens.then(|| argv.get(3).cloned()).flatten();
+                cx.spawn(async move |this, cx| {
+                    let result = cx
+                        .background_executor()
+                        .spawn(async move {
+                            // Each comment is its own argument. No shell reads them.
+                            let argv: Vec<String> = argv.into_iter().chain(["--json".to_string()]).collect();
+                            run_coop(&argv, &dir)
+                        })
+                        .await;
+                    let _ = this.update(cx, |this, cx| {
+                        this.sending = false;
+                        match result {
+                            Ok(out) if out.status.success() => {
+                                // --json prints the new task's id on stdout.
+                                let made = serde_json::from_slice::<serde_json::Value>(&out.stdout)
+                                    .ok()
+                                    .and_then(|v| v.get("id").and_then(|id| id.as_str()).map(String::from))
+                                    .or(reopened);
+                                let id = made.clone().unwrap_or_else(|| "a new task".into());
+                                this.mark_sent(&landing, &id, &pending, Some(&note), cx);
+                                shared.poke.store(true, Ordering::Relaxed);
+                                match made {
+                                    Some(id) => this.say_made(done, Made::Task { project, id }, cx),
+                                    None => this.say(done, cx),
+                                }
+                            }
+                            // coop's own refusal for this case, by its exit code: the comments stay, to
+                            // send as a new task.
+                            Ok(out) if reopened.is_some() && out.status.code() == Some(REOPEN_SEVERAL_COMMITS) => {
+                                this.review_as_new = true;
+                                let why = "This task was finished in more than one step, so it cannot be reopened. A follow-up task can carry your feedback.";
+                                this.warn(why, cx);
+                            }
+                            Ok(out) => {
+                                let said = String::from_utf8_lossy(if out.stderr.is_empty() { &out.stdout } else { &out.stderr })
+                                    .lines()
+                                    .find(|l| !l.trim().is_empty())
+                                    .unwrap_or("co:op did not add the task")
+                                    .trim()
+                                    .to_string();
+                                this.warn(said, cx);
+                            }
+                            Err(err) => this.warn(format!("Could not run coop: {err}"), cx),
+                        }
+                    });
+                })
+                .detach();
+                cx.notify();
+            }
+            ReviewDraft::Message { project, fork, text, shown, count } => {
+                if !self.say_to_fork(&project, &fork, text, Some(shown), cx) {
+                    return;
+                }
+                let commits = self.review.as_ref().map(|r| r.commits.len()).unwrap_or(0);
+                // What the fork changes after this is the next round.
+                if let Some(head) = self.review.as_ref().and_then(|r| r.commits.first()).map(|c| c.0.clone()).filter(|c| !c.is_empty()) {
+                    self.review_rounds.insert((project.clone(), fork.clone()), head);
+                }
+                self.round = None;
+                self.round_on = false;
+                self.asked.insert((project.clone(), fork.clone()), Asked { at: now(), commits, count, answered: false });
+                self.mark_sent(&landing, "the fork's agent", &pending, Some(&note), cx);
+                // The diff stays: the answers come back under its lines.
+                if self.mode == Mode::Demo {
+                    let lines: Vec<(String, String)> = self.open_comments().iter().map(|c| (c.file.clone(), c.code.clone())).collect();
+                    self.demo.update(|w| demo::request_changes(w, &project, &fork, lines));
+                    return self.say("Simulated: the fork's agent has your comments and is working on them", cx);
+                }
+                self.say("Sent to the fork's agent", cx);
+            }
+        }
+    }
+
+    /// Reads the open fork again when `coop fork ls` shows it changed, so new
+    /// commits appear without leaving the page.
+    pub(crate) fn refresh_review(&mut self, cx: &mut Context<Self>) {
+        // A stopped loop may have failed. Only the new review can establish
+        // whether the fork gained a commit after the local request.
+        let Some(Landing::Fork { project, name }) = self.landing.clone() else { return };
+        let now_sig = {
+            let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+            world.project(&project).and_then(|p| p.forks.iter().find(|f| f.name == name)).map(fork_sig)
+        };
+        if now_sig.is_some() && self.review_sig != now_sig {
+            self.load_review(&project, &name, cx);
+        }
+    }
+
+    /// Reads what the open fork changed since its last review was sent, when it has commits
+    /// newer than that. The fork then opens on those changes alone.
+    pub(crate) fn load_round(&mut self, cx: &mut Context<Self>) {
+        let (Some(Landing::Fork { project, name }), Some(review)) = (self.landing.clone(), self.review.clone()) else { return };
+        let Some(since) = self.review_rounds.get(&(project.clone(), name.clone())).cloned() else { return };
+        // The commits are listed newest first: the ones before the reviewed commit are new.
+        let Some(newer) = review.commits.iter().position(|c| c.0 == since).filter(|n| *n > 0) else {
+            self.round = None;
+            self.round_on = false;
+            return;
+        };
+        let request = self.review_request;
+        let key = (project.clone(), name.clone());
+        let sha = since.clone();
+        let (Some(dir), want) = (self.project_path(&project), Landing::Fork { project, name: name.clone() }) else { return };
+        let had = self.round.is_some();
+        cx.spawn(async move |this, cx| {
+            let diff = cx
+                .background_executor()
+                .spawn(async move { live::round_diff(&dir, &since, &name).map(|text| (Arc::new(parse_review_diff(&text)), newer)) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.review_request != request || this.landing.as_ref() != Some(&want) || this.review_rounds.get(&key) != Some(&sha) {
+                    return;
+                }
+                this.round = diff;
+                // A round that just appeared is what the fork opens on; a choice made since stays.
+                if !had {
+                    this.round_on = this.round.is_some();
+                }
+                this.settle_comments();
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Shows what changed since the last review, or everything the fork changed.
+    pub fn show_round(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.round.is_some() && self.round_on != on {
+            self.round_on = on;
+            self.settle_comments();
+        }
+        cx.notify();
+    }
+
+    /// Opens a project's branch: the commits its upstream does not have.
+    /// Folds or opens a branch's unpushed commits in the Review list; `all` lists every one.
+    pub fn show_branch_rows(&mut self, project: &str, rows: Option<usize>, cx: &mut Context<Self>) {
+        match rows {
+            Some(n) => self.branch_rows.insert(project.to_string(), n),
+            None => self.branch_rows.remove(project),
+        };
+        cx.notify();
+    }
+
+    /// The last command ended and the window has said how it went and moved on.
+    pub fn op_settled(&self) -> bool {
+        self.op_settled
+    }
+
+    pub fn running_on(&self, kind: OpKind, project: &str) -> bool {
+        self.op.as_ref().is_some_and(|op| op.kind == kind && op.covers(project) && op.state.lock().is_ok_and(|s| s.exit.is_none()))
+    }
+
+    /// Forget closed forks and branches that were pushed elsewhere.
+    pub(crate) fn forget_old_review_results(&mut self) {
+        let demo = self.mode == Mode::Demo;
+        let shared = self.shared().clone();
+        let world = shared.world.lock().unwrap_or_else(|e| e.into_inner());
+        self.check_runs.retain(|(in_demo, project, fork), op| {
+            *in_demo != demo
+                || op.state.lock().unwrap_or_else(|e| e.into_inner()).exit.is_none()
+                || world.project(project).is_none_or(|p| p.forks.iter().any(|f| f.name == *fork))
+        });
+        if self.op_settled
+            && let Some(op) = self.op.as_ref().filter(|op| op.kind == OpKind::Push)
+            && let Ok(mut state) = op.state.lock()
+            && let Some(failed) = &state.push_failure
+            && let Some(branch) = world.project(&failed.project).and_then(|p| p.branch.as_ref())
+            && failed.for_branch(&failed.project, branch).is_none()
+        {
+            state.push_failure = None;
+        }
+    }
+
+    /// Runs a fork's checks, merges a fork, signs a branch, or signs and
+    /// pushes branches. Each operation keeps its own output.
+    ///
+    /// A merge is `coop fork merge <name> --yes`. `--yes` answers both of
+    /// coop's questions, so the fork is deleted once its commits are in. The
+    /// window asks first and says so. A push asks first too.
+    pub fn start_op(&mut self, kind: OpKind, cx: &mut Context<Self>) {
+        if self.op_running() {
+            return;
+        }
+        let (project, target, projects): (String, String, Vec<String>) = match (kind, self.landing.clone()) {
+            (OpKind::Checks | OpKind::Merge, Some(Landing::Fork { project, name })) => (project.clone(), name, vec![project]),
+            (OpKind::Sign, Some(Landing::Branch { project })) => (project.clone(), String::new(), vec![project]),
+            (OpKind::Push, _) => match self.confirm_push.take() {
+                Some((projects, _)) if !projects.is_empty() => (projects[0].clone(), String::new(), projects),
+                _ => return,
+            },
+            _ => return,
+        };
+        if kind == OpKind::Merge {
+            let hold = {
+                let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+                match world.project(&project).and_then(|p| p.forks.iter().find(|f| f.name == target)) {
+                    Some(f) => f.merge_hold(),
+                    None => Some("That fork is no longer available."),
+                }
+            };
+            if let Some(why) = hold {
+                self.confirm_merge = false;
+                return self.warn(why, cx);
+            }
+        }
+        let on_fork = matches!(kind, OpKind::Checks | OpKind::Merge);
+        // What the fork was when this started: its newest commit, and the
+        // size of its change as `coop fork ls` gives it.
+        let basis = if on_fork {
+            self.review.as_ref().and_then(|r| r.commits.first()).map(|c| c.0.clone()).unwrap_or_default()
+        } else {
+            String::new()
+        };
+        let size = {
+            let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+            world
+                .project(&project)
+                .and_then(|p| p.forks.iter().find(|f| on_fork && f.name == target))
+                .map(|f| (f.added, f.removed))
+                .unwrap_or((0, 0))
+        };
+        let mut steps = Vec::new();
+        if self.mode == Mode::Live {
+            // One step per command, each in its project's folder.
+            for name in &projects {
+                let Some(dir) = self.project_path(name) else { return self.warn("That project's folder is not here any more.", cx) };
+                match kind {
+                    OpKind::Checks => steps.push(Step {
+                        json: true,
+                        ..Step::run(
+                            &dir,
+                            vec![
+                                "coop".into(),
+                                "fork".into(),
+                                "review".into(),
+                                target.clone(),
+                                "--stat".into(),
+                                "--gate".into(),
+                                "--json".into(),
+                            ],
+                        )
+                    }),
+                    OpKind::Merge => {
+                        steps.push(Step::run(&dir, vec!["coop".into(), "fork".into(), "merge".into(), target.clone(), "--yes".into()]))
+                    }
+                    OpKind::Sign => steps.push(Step::run(&dir, words("coop sign"))),
+                    // Setup starts its own (`fetch_history`); `start_op` returned above.
+                    OpKind::History => {}
+                    OpKind::Push => {
+                        let branch = {
+                            let world = self.live.world.lock().unwrap_or_else(|e| e.into_inner());
+                            world.project(name).and_then(|p| p.branch.clone())
+                        };
+                        let Some(b) = branch else { return self.say_failed(kind.label(), format!("Cannot read the branch for {name}."), &dir, "", cx) };
+                        let run = |command| Step { push: Some((name.clone(), b.name.clone())), ..Step::run(&dir, words(command)) };
+                        let commits = |n: usize| format!("{n} {}", if n == 1 { "commit" } else { "commits" });
+                        steps.push(Step::say(format!("{name} · {}", b.name)));
+                        if b.unsigned() > 0 {
+                            // An unsigned merge can also change the IDs of signed descendants.
+                            steps.push(Step::say("  Signing commits…".into()));
+                            steps.push(run("coop sign"));
+                        }
+                        // Git must fail and say why when it would otherwise ask for a password.
+                        let prompt = vec![("GIT_TERMINAL_PROMPT".to_string(), "0".to_string())];
+                        if b.upstream.is_empty() {
+                            // A new branch: pushed to the remote by name, to the same branch name, then
+                            // set to follow it. Never forced.
+                            let remote = match crate::git::publish_remote(&b.remotes, &b.name) {
+                                Ok(remote) => remote.to_string(),
+                                Err(why) => return self.warn(why, cx),
+                            };
+                            let refspec = format!("refs/heads/{0}:refs/heads/{0}", b.name);
+                            steps.push(Step::say(format!("  Publishing {} to {remote}", b.name)));
+                            steps.push(Step {
+                                env: prompt,
+                                push: Some((name.clone(), b.name.clone())),
+                                publish: Some((b.name.clone(), remote.clone())),
+                                ..Step::run(&dir, vec!["git".into(), "push".into(), remote, refspec])
+                            });
+                        } else {
+                            steps.push(Step::say(format!("  Pushing {} to {}", commits(b.ahead.len()), b.upstream)));
+                            steps.push(Step { env: prompt, ..run("git push") });
+                        }
+                    }
+                }
+            }
+        }
+        self.stash_drafts(cx);
+        let op = Arc::new(Op {
+            kind,
+            project: project.clone(),
+            target: target.clone(),
+            projects: projects.clone(),
+            started: std::time::SystemTime::now(),
+            basis,
+            size,
+            state: Default::default(),
+        });
+        self.op = Some(op.clone());
+        self.op_settled = false;
+        self.confirm_merge = false;
+        self.confirm_discard = false;
+        self.confirm_push = None;
+        self.step = None;
+        if on_fork {
+            self.check_runs.insert((self.mode == Mode::Demo, project.clone(), target.clone()), op.clone());
+            self.tab = Tab::Checks;
+        } else {
+            // The output of a push of several branches shows on the first.
+            if !matches!(&self.landing, Some(Landing::Branch { project: open }) if projects.contains(open)) {
+                self.select_landing(Landing::Branch { project: project.clone() }, cx);
+            }
+            self.tab = Tab::Summary;
+            self.op_console(&op, cx);
+        }
+        if self.mode == Mode::Demo {
+            let shared = self.demo.clone();
+            let script = {
+                let world = shared.world.lock().unwrap_or_else(|e| e.into_inner());
+                demo::op_script(&world, kind, &project, &target, &projects)
+            };
+            std::thread::spawn(move || {
+                for (pause, line) in script {
+                    std::thread::sleep(Duration::from_millis(pause));
+                    op.say(line);
+                }
+                shared.update(|w| demo::op_apply(w, kind, &project, &target, &projects));
+                op.end(0);
+            });
+        } else {
+            let shared = self.live.clone();
+            std::thread::spawn(move || {
+                let mut exit = 0;
+                for (i, step) in steps.iter().enumerate() {
+                    if let Some(line) = &step.say {
+                        op.say(line.clone());
+                    }
+                    if !step.argv.is_empty() {
+                        let start = op.state.lock().unwrap_or_else(|e| e.into_inner()).said;
+                        exit = run_logged(&op, step, i);
+                        if exit == 0
+                            && let Some((branch, remote)) = &step.publish
+                            && let Err(e) = crate::git::set_upstream(&step.dir, branch, remote)
+                        {
+                            // The push stands; only the branch's tracking was not written.
+                            op.say(format!("  Pushed, but {branch} was not set to follow {remote}/{branch}."));
+                            let why = match e.kind() {
+                                std::io::ErrorKind::Unsupported => Unset::Submodule { remote: remote.clone(), branch: branch.clone() },
+                                _ => Unset::Failed,
+                            };
+                            op.state.lock().unwrap_or_else(|e| e.into_inner()).upstream_unset = Some(why);
+                        }
+                        if exit != 0 {
+                            if let Some((project, branch)) = &step.push {
+                                let mut state = op.state.lock().unwrap_or_else(|e| e.into_inner());
+                                let from = state.lines.len().saturating_sub(state.said - start);
+                                let reason = if step.argv[0] == "coop" { "Signing failed" } else { push_reason(&state.lines[from..]) };
+                                state.push_failure = Some(PushFailure { project: project.clone(), branch: branch.clone(), reason });
+                            }
+                            break;
+                        }
+                    }
+                }
+                // coop refused the merge for the person's checkout: list what is uncommitted there.
+                if kind == OpKind::Merge && exit == MERGE_CHECKOUT_CHANGED {
+                    let dir = steps.first().map(|s| s.dir.as_str()).unwrap_or_default();
+                    let listed = crate::git::read(dir, &["status", "--porcelain=v1", "-z", "--untracked-files=no", "--no-renames"]);
+                    op.state.lock().unwrap_or_else(|e| e.into_inner()).checkout = porcelain_paths(&listed.unwrap_or_default());
+                }
+                shared.poke.store(true, Ordering::Relaxed);
+                op.end(exit);
+                let dir = steps.first().map(|s| s.dir.as_str()).unwrap_or_default();
+                let result = if exit == 0 { "Finished".into() } else { format!("Failed · exit {exit}") };
+                let source = crate::diagnostics::Source::Operation(Arc::downgrade(&op));
+                crate::diagnostics::record(
+                    dir,
+                    kind.label(),
+                    op.started.elapsed().unwrap_or_default().as_secs_f64(),
+                    &result,
+                    Some(source),
+                );
+            });
+        }
+        cx.notify();
+    }
+
+    /// Runs once when a command ends: says how it went and moves on to the
+    /// next step of landing the work.
+    pub(crate) fn settle_op(&mut self, cx: &mut Context<Self>) {
+        if self.op_settled {
+            return;
+        }
+        let Some(op) = self.op.clone() else { return };
+        let Some(exit) = op.state.lock().ok().and_then(|s| s.exit) else {
+            return;
+        };
+        self.op_settled = true;
+        match (op.kind, exit) {
+            (OpKind::Checks, 0) => self.say("The checks passed.", cx),
+            (OpKind::Checks, _) => {
+                self.warn_as("Checks", "The checks failed. Their output is on the Checks tab.", cx);
+                self.offer_output(Work::Op(op.clone()));
+            }
+            (OpKind::Merge, 0) => {
+                // The fork is gone and its commits are on the branch, so the
+                // branch is what to look at next: sign, then push.
+                if self.page == Page::Review
+                    && matches!(&self.landing, Some(Landing::Fork {project, name}) if project == &op.project && name == &op.target)
+                {
+                    self.after_merge(&op.project, &op.target, cx);
+                }
+                self.say(format!("Merged {}. Its commits are on the branch.", op.target), cx);
+            }
+            (OpKind::Merge, MERGE_CHECKOUT_CHANGED) => {
+                let visible = self.page == Page::Review
+                    && self.tab == Tab::Checks
+                    && matches!(&self.landing, Some(Landing::Fork { project, name }) if project == &op.project && name == &op.target);
+                if !visible {
+                    self.warn("Merge paused. Review local changes in Checks.", cx);
+                }
+            }
+            (OpKind::Merge, _) => {
+                self.warn_as("Merge", "co:op did not merge it. The output says why.", cx);
+                self.offer_output(Work::Op(op.clone()));
+            }
+            (OpKind::Sign, 0) => self.say("Signed.", cx),
+            (OpKind::Sign, _) => {
+                self.warn_as("Sign", "co:op could not sign. The output says why.", cx);
+                self.offer_output(Work::Op(op.clone()));
+            }
+            (OpKind::Push, 0) => {
+                self.just_merged = self.just_merged.take().filter(|(p, _)| !op.projects.contains(p));
+                let signed = op.state.lock().map(|s| s.lines.iter().any(|l| l.trim_start().starts_with("Signing"))).unwrap_or(false);
+                let did = if signed { "Signed and pushed" } else { "Pushed" };
+                if self.mode != Mode::Demo {
+                    live::pushed(&op.projects);
+                    let world = self.live.world.lock().unwrap_or_else(|e| e.into_inner());
+                    for project in op.projects.iter().filter_map(|name| world.project(name)) {
+                        self.actions.pushed(&project.github);
+                    }
+                }
+                let unset = op.state.lock().ok().and_then(|s| s.upstream_unset.clone());
+                match unset {
+                    Some(Unset::Failed) => self.warn(format!("{did}, but co:op could not set the branch to follow its remote."), cx),
+                    Some(Unset::Submodule { remote, branch }) => {
+                        self.warn(format!("{did}. {UPSTREAM_SUBMODULE}"), cx);
+                        if let Some(toast) = self.toast.as_mut() {
+                            toast.open = Some(Made::UpstreamCommand { remote, branch });
+                        }
+                    }
+                    None => self.say(if op.projects.len() == 1 { format!("{did}.") } else { format!("{did} {} branches.", op.projects.len()) }, cx),
+                }
+            }
+            // A history fetch is setup's own and never `self.op`: `fetched_history` reports it.
+            (OpKind::History, _) => {}
+            (OpKind::Push, _) => {
+                let Some(failure) = op.state.lock().ok().and_then(|s| s.push_failure.clone()) else {
+                    self.warn_as("Push", "Push failed", cx);
+                    return self.offer_output(Work::Op(op.clone()));
+                };
+                let visible =
+                    self.page == Page::Review && matches!(&self.landing, Some(Landing::Branch { project }) if project == &failure.project);
+                if !visible {
+                    self.warn_as("Push", format!("{} · {}", failure.project, failure.reason), cx);
+                    self.offer_output(Work::Op(op.clone()));
+                }
+            }
+        }
+    }
+
+    /// Opens the branch a fork was just merged into, with the merge's result and the push.
+    pub fn after_merge(&mut self, project: &str, fork: &str, cx: &mut Context<Self>) {
+        self.select_landing(Landing::Branch { project: project.to_string() }, cx);
+        self.review = None;
+        self.tab = Tab::Summary;
+        self.just_merged = Some((project.to_string(), fork.to_string()));
+        cx.notify();
+    }
+
+    /// Signs what is unsigned and pushes. One branch goes at once: the button is the decision.
+    /// More than one waits for the card that lists them. `listed` is true when it is every branch
+    /// on the page.
+    pub fn ask_push(&mut self, projects: Vec<String>, listed: bool, cx: &mut Context<Self>) {
+        if projects.is_empty() || self.op_running() || projects.iter().any(|p| self.pulling.contains(p)) {
+            return;
+        }
+        self.confirm_merge = false;
+        self.confirm_discard = false;
+        self.confirm_sync = false;
+        let several = projects.len() > 1;
+        self.confirm_push = Some((projects, listed));
+        if several {
+            return cx.notify();
+        }
+        self.start_op(OpKind::Push, cx);
+    }
+
+    /// The demo's "push-refused:<project>": that branch's push as it ends when the remote has
+    /// commits this Mac lacks, with git's own lines in its log; with `auth` ("push-auth:<project>")
+    /// as it ends when Git needed a password it could not ask for. Nothing runs; on live projects
+    /// it does nothing.
+    pub fn stage_push_failed(&mut self, project: &str, auth: bool, cx: &mut Context<Self>) {
+        if self.mode != Mode::Demo || self.op_running() {
+            return;
+        }
+        let branch = {
+            let world = self.demo.world.lock().unwrap_or_else(|e| e.into_inner());
+            world.project(project).and_then(|p| p.branch.clone()).filter(|b| !b.ahead.is_empty())
+        };
+        let Some(b) = branch else { return };
+        let n = b.ahead.len();
+        let mut lines = vec![
+            format!("{project} · {}", b.name),
+            format!("  Pushing {n} {} to {}", if n == 1 { "commit" } else { "commits" }, b.upstream),
+        ];
+        let refused = [
+            format!("To github.com:acme/{project}.git"),
+            format!(" ! [rejected]        {0} -> {0} (non-fast-forward)", b.name),
+            format!("error: failed to push some refs to 'github.com:acme/{project}.git'"),
+            "hint: Updates were rejected because the tip of your current branch is behind".to_string(),
+            "hint: its remote counterpart. Integrate the remote changes (e.g.".to_string(),
+            "hint: 'git pull ...') before pushing again.".to_string(),
+        ];
+        match auth {
+            true => lines.push("fatal: could not read Username for 'https://github.com': terminal prompts disabled".to_string()),
+            false => lines.extend(refused),
+        }
+        let op = Arc::new(Op {
+            kind: OpKind::Push,
+            project: project.to_string(),
+            target: String::new(),
+            projects: vec![project.to_string()],
+            started: std::time::SystemTime::now(),
+            basis: String::new(),
+            size: (0, 0),
+            state: Default::default(),
+        });
+        for line in &lines {
+            op.say(line.clone());
+        }
+        let reason = push_reason(&lines[1..]);
+        op.state.lock().unwrap_or_else(|e| e.into_inner()).push_failure = Some(PushFailure { project: project.to_string(), branch: b.name, reason });
+        op.end(1);
+        self.op = Some(op);
+        self.op_settled = false;
+        self.select_landing(Landing::Branch { project: project.to_string() }, cx);
+        self.tab = Tab::Summary;
+        cx.notify();
+    }
+
+    /// "new-branch:<project>:submodule": that branch's push published it from a submodule, whose
+    /// config co:op does not write, so it follows no remote branch.
+    pub fn stage_published_submodule(&mut self, project: &str, cx: &mut Context<Self>) {
+        if self.mode != Mode::Demo || self.op_running() {
+            return;
+        }
+        let branch = {
+            let mut world = self.demo.world.lock().unwrap_or_else(|e| e.into_inner());
+            world.projects.iter_mut().find(|p| p.name == project).and_then(|p| p.branch.as_mut()).map(|b| {
+                b.upstream.clear();
+                b.ahead.clear();
+                b.name.clone()
+            })
+        };
+        let Some(branch) = branch else { return };
+        let op = Arc::new(Op {
+            kind: OpKind::Push,
+            project: project.to_string(),
+            target: String::new(),
+            projects: vec![project.to_string()],
+            started: std::time::SystemTime::now(),
+            basis: String::new(),
+            size: (0, 0),
+            state: Default::default(),
+        });
+        op.say(format!("{project} · {branch}"));
+        op.say(format!("  Publishing {branch} to origin"));
+        op.state.lock().unwrap_or_else(|e| e.into_inner()).upstream_unset = Some(Unset::Submodule { remote: "origin".into(), branch });
+        op.end(0);
+        self.op = Some(op);
+        self.op_settled = false;
+        self.select_landing(Landing::Branch { project: project.to_string() }, cx);
+        self.tab = Tab::Summary;
+        cx.notify();
+    }
+
+    /// The projects Update from the remote runs in: shown here, not pulling already, and following a
+    /// remote. A project whose loop runs is skipped.
+    pub fn rebases(&self, p: &Project) -> bool {
+        self.scope.has_project(&p.name)
+            && !self.pulling.contains(&p.name)
+            && p.branch.as_ref().is_some_and(|b| !b.upstream.is_empty())
+            && (self.mode == Mode::Demo || std::path::Path::new(&p.path).is_dir())
+    }
+
+    /// Update from the remote: at once for one project, after the card that lists them for more.
+    pub fn ask_sync(&mut self, cx: &mut Context<Self>) {
+        let several = {
+            let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+            world.projects.iter().filter(|p| self.rebases(p) && p.background_loop != Some(true)).count() > 1
+        };
+        if several {
+            self.confirm_merge = false;
+            self.confirm_discard = false;
+            self.confirm_push = None;
+            self.confirm_sync = true;
+            return cx.notify();
+        }
+        self.fetch_and_rebase(cx);
+    }
+
+    /// Fetches a project's remote, or with `pull` also moves the branch forward to it. A pull
+    /// only fast-forwards: it never merges or rebases, so it cannot rewrite anything here.
+    pub fn sync_branch(&mut self, project: &str, pull: bool, cx: &mut Context<Self>) {
+        self.run_menu = None;
+        if self.mode == Mode::Demo {
+            return self.say(if pull { "Simulated: pulled" } else { "Simulated: fetched" }, cx);
+        }
+        let Some(dir) = self.project_path(project) else { return };
+        self.sync_branch_in(dir, project.to_string(), pull, cx);
+    }
+
+    /// `sync_branch` in a folder. The `pull=` and `fetch=` shot hooks run it on a scratch clone.
+    pub fn sync_branch_in(&mut self, dir: String, project: String, pull: bool, cx: &mut Context<Self>) {
+        self.say(if pull { "Getting the latest…" } else { "Checking the remote…" }, cx);
+        let shared = self.live.clone();
+        cx.spawn(async move |this, cx| {
+            let at = dir.clone();
+            let result = cx.background_executor().spawn(async move { live::fetch_or_pull(&at, &project, pull) }).await;
+            shared.poke.store(true, Ordering::Relaxed);
+            // git's reason in one line; the copy button adds all it printed.
+            let _ = this.update(cx, |this, cx| match result {
+                Ok(done) => this.say(done, cx),
+                Err((said, all)) => this.say_failed("Update branch", said, &dir, &all, cx),
+            });
+        })
+        .detach();
+    }
+
+    /// Fetches the remote of every project in view and rebases its branch onto it, all at once,
+    /// and says how each went when the last one ends. A project whose loop is running is left
+    /// alone: its agent is committing on that branch.
+    pub fn fetch_and_rebase(&mut self, cx: &mut Context<Self>) {
+        self.update_from_remote(None, cx);
+    }
+
+    /// Update from the remote for one project: a branch's main button after the remote refused
+    /// its push for commits this Mac lacks. The same step, guards and toast as for all of them.
+    pub fn update_project(&mut self, project: &str, cx: &mut Context<Self>) {
+        self.run_menu = None;
+        self.update_from_remote(Some(project), cx);
+    }
+
+    /// `fetch_and_rebase` for every project in view, or for `only` that one.
+    fn update_from_remote(&mut self, only: Option<&str>, cx: &mut Context<Self>) {
+        // A push signs and moves the branch a rebase moves, so one waits for the other.
+        if self.op.as_ref().is_some_and(|op| matches!(op.kind, OpKind::Push | OpKind::Sign)) && self.op_running() {
+            return self.say(crate::model::UPDATE_HELD_BY_PUSH, cx);
+        }
+        self.confirm_sync = false;
+        let demo = self.mode == Mode::Demo;
+        let (mut run, mut skipped) = (Vec::new(), Vec::new());
+        {
+            let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+            for p in world.projects.iter().filter(|p| self.rebases(p) && only.is_none_or(|name| p.name == name)) {
+                if p.background_loop == Some(true) {
+                    skipped.push(p.name.clone());
+                } else {
+                    // A repository and its worktrees share their remote branches, and two fetches
+                    // at once fail to update them, so they are pulled one after another.
+                    let repo = if p.worktree_of.is_empty() { p.path.clone() } else { p.worktree_of.clone() };
+                    run.push((repo, p.path.clone(), p.name.clone()));
+                }
+            }
+        }
+        let skipped_names = skipped;
+        let skipped =
+            (!skipped_names.is_empty()).then(|| format!("Skipped {}: a loop is running there.", crate::setup::list_few(&skipped_names)));
+        if run.is_empty() {
+            if self.pulling.iter().any(|n| self.scope.has_project(n)) {
+                return;
+            }
+            self.say(skipped.unwrap_or_else(|| "No branch here follows a remote".into()), cx);
+            if let Some(toast) = self.toast.as_mut() {
+                toast.report = pull_report(&[], &skipped_names);
+            }
+            return;
+        }
+        let names: Vec<String> = run.iter().map(|(_, _, name)| name.clone()).collect();
+        self.pulling.extend(names.iter().cloned());
+        cx.notify();
+        if demo {
+            // A real pull takes a few seconds, so the simulated one does too.
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(Duration::from_millis(2500)).await;
+                let _ = this.update(cx, |this, cx| {
+                    this.pulling.retain(|n| !names.contains(n));
+                    for name in &names {
+                        this.updated(name);
+                    }
+                    this.say("Simulated: updated from the remote", cx)
+                });
+            })
+            .detach();
+            return;
+        }
+        let groups = by_repository(run);
+        let shared = self.live.clone();
+        cx.spawn(async move |this, cx| {
+            let pulled = cx
+                .background_executor()
+                .spawn(async move {
+                    std::thread::scope(|s| {
+                        let pulls: Vec<_> = groups
+                            .iter()
+                            .map(|group| (group, s.spawn(move || group.iter().map(|(dir, _)| live::pull_rebase(dir)).collect::<Vec<_>>())))
+                            .collect();
+                        let mut pulled = Vec::new();
+                        for (group, pull) in pulls {
+                            let ended = pull.join().unwrap_or_else(|_| group.iter().map(|_| Err(("git stopped".into(), String::new()))).collect());
+                            pulled.extend(group.iter().cloned().zip(ended));
+                        }
+                        pulled
+                    })
+                })
+                .await;
+            shared.poke.store(true, Ordering::Relaxed);
+            let _ = this.update(cx, |this, cx| {
+                this.pulling.retain(|n| !names.contains(n));
+                let done: Vec<String> = pulled.iter().filter(|(_, r)| r.is_ok()).map(|((_, name), _)| name.clone()).collect();
+                for name in &done {
+                    this.updated(name);
+                }
+                let mut said: Vec<String> = Vec::new();
+                if !done.is_empty() {
+                    said.push(format!("Updated {} from the remote.", crate::setup::list_few(&done)));
+                }
+                let failures: Vec<(String, String, String)> = pulled
+                    .iter()
+                    .filter_map(|((_, name), r)| {
+                        r.as_ref().err().map(|(why, all)| (name.clone(), why.trim_end_matches('.').to_string(), all.clone()))
+                    })
+                    .collect();
+                // Up to three failures each say why; past that the line counts them, and the copy
+                // button holds every reason and output.
+                if failures.len() <= 3 {
+                    said.extend(failures.iter().map(|(name, why, _)| format!("Could not update {name}: {why}.")));
+                } else {
+                    let names: Vec<String> = failures.iter().map(|(name, _, _)| name.clone()).collect();
+                    said.push(format!("Could not update {}.", crate::setup::list_few(&names)));
+                }
+                let failed = pulled.iter().find_map(|((dir, _), r)| r.as_ref().err().map(|(_, all)| (dir.clone(), all.clone())));
+                said.extend(skipped);
+                match failed {
+                    None => this.say(said.join(" "), cx),
+                    Some((dir, all)) => this.say_failed("Get updates", said.join(" "), &dir, &all, cx),
+                }
+                if let Some(toast) = this.toast.as_mut() {
+                    toast.report = pull_report(&failures, &skipped_names);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Runs `git push` in a terminal, offered only after a push failed because Git needed a
+    /// password or a passphrase it could not ask for in the app.
+    pub fn push_in_terminal(&mut self, project: &str, cx: &mut Context<Self>) {
+        // The demo's folders are not on this Mac: `console` says what it would run instead.
+        let dir = match self.project_path(project) {
+            Some(dir) => dir,
+            None if self.mode == Mode::Demo => String::new(),
+            None => return self.warn("That project's folder is not here any more.", cx),
+        };
+        self.console(&format!("Push · {project}"), &dir, &words("git push"), false, cx);
+    }
+
+    /// Opens a fork in your editor through `coop fork open`, which gives an
+    /// isolated fork's editor a private copy.
+    pub fn open_fork_in_editor(&mut self, project: &str, name: &str, cx: &mut Context<Self>) {
+        if self.mode == Mode::Demo {
+            return self.say(format!("Simulated data. On this Mac this opens fork {name} in {}.", live::editor_name()), cx);
+        }
+        let Some(dir) = self.project_path(project) else { return };
+        let started = std::process::Command::new(live::find("coop"))
+            .args(["fork", "open", name])
+            .current_dir(dir)
+            .env("PATH", live::child_path())
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn();
+        match started {
+            Ok(_) => self.say(format!("Opening fork {name} in {}", live::editor_name()), cx),
+            Err(err) => self.warn(format!("Could not run coop: {err}"), cx),
+        }
+    }
+
+    /// Keeps the open fork's loop output current while its Activity tab is
+    /// showing: `coop fork logs <name> --follow`, stopped when the tab closes. The
+    /// simulated world needs no reader; its log is made when it is drawn.
+    /// The log opens at its end, where the newest lines are.
+    pub(crate) fn sync_fork_log(&mut self) {
+        let showing = match (&self.landing, self.page, self.tab) {
+            (Some(Landing::Fork { project, name }), Page::Review, Tab::Output) => Some((project.clone(), name.clone())),
+            // A loop that stopped printed why at the end of its last run: the Summary's notice says
+            // it, and Ask why sends it to the fork's agent.
+            (Some(Landing::Fork { project, name }), Page::Review, Tab::Summary) if self.mode == Mode::Live && {
+                let w = self.live.world.lock().unwrap_or_else(|e| e.into_inner());
+                w.project(project).and_then(|p| p.forks.iter().find(|f| &f.name == name)).is_some_and(|f| f.loop_stopped())
+            } => Some((project.clone(), name.clone())),
+            _ => None,
+        };
+        if showing != self.fork_log_for {
+            self.fork_log_for = showing.clone();
+            self.scrolls.get_mut().remove("fork-log");
+            self.output_fields.get_mut().remove("fork-log");
+        }
+        let want = showing.filter(|_| self.mode == Mode::Live);
+        if self.fork_tail.as_ref().map(|t| (t.role.clone(), t.container.clone())) == want {
+            return;
+        }
+        if let Some(tail) = self.fork_tail.take() {
+            tail.stop.store(true, Ordering::Relaxed);
+        }
+        let Some((project, name)) = want else { return };
+        let Some(dir) = self.project_path(&project) else { return };
+        let tail = Arc::new(LogTail { container: name.clone(), role: project, ..Default::default() });
+        self.fork_tail = Some(tail.clone());
+        std::thread::spawn(move || {
+            let mut command = std::process::Command::new(live::find("coop"));
+            command.args(["fork", "logs", &name, "--follow"]).current_dir(dir);
+            live::follow_log(command, &tail, 600);
+        });
+    }
+
+    /// Opens a project's folder in the editor. An editor that runs in a terminal is not
+    /// started: the Finder shows the folder.
+    pub fn open_folder_in_editor(&mut self, project: &str, cx: &mut Context<Self>) {
+        if self.mode == Mode::Demo {
+            return self.say(format!("Simulated data. On this Mac this opens {project} in {}.", live::editor_name()), cx);
+        }
+        let Some(dir) = self.project_path(project) else { return self.warn("That folder is not here any more.", cx) };
+        let editor: Vec<String> = live::editor().into_iter().filter(|a| a != "--wait" && a != "-w").collect();
+        let (_, terminal) = editor_argv(&editor, &dir, 1);
+        let mut command = match editor.split_first() {
+            Some((program, args)) if !terminal => {
+                let mut c = std::process::Command::new(live::find(program));
+                c.args(args).arg(&dir);
+                c
+            }
+            _ => {
+                let mut c = std::process::Command::new("/usr/bin/open");
+                c.arg(&dir);
+                c
+            }
+        };
+        match command
+            .env("PATH", live::child_path())
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+        {
+            Ok(_) => self.say(format!("Opening {project}"), cx),
+            Err(err) => self.warn(format!("Could not open {project}: {err}"), cx),
+        }
+    }
+
+    /// Removes a git worktree: `git worktree remove <folder>`, run in its repository. The
+    /// branch stays. `force` is for one that holds uncommitted changes, which are lost. It
+    /// runs only on the second press, after the window has said what goes.
+    pub fn remove_worktree(&mut self, project: &str, force: bool, cx: &mut Context<Self>) {
+        if !std::mem::take(&mut self.confirm_discard)
+            || !matches!(&self.landing, Some(Landing::Branch { project: name }) if name == project)
+            || self.op_running()
+            || self.pulling.iter().any(|name| name == project)
+        {
+            return cx.notify();
+        }
+        let (path, main) = {
+            let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+            match world.project(project) {
+                Some(p)
+                    if !p.worktree_of.is_empty()
+                        && p.worktree.as_ref().is_some_and(|tree| !tree.unknown && tree.dirty == force)
+                        && !world.runs.iter().any(|r| r.project == project) =>
+                {
+                    (p.path.clone(), p.worktree_of.clone())
+                }
+                _ => return,
+            }
+        };
+        let parent = self.worktree_parent(project);
+        let gone = project.to_string();
+        let leave = move |this: &mut Self, cx: &mut Context<Self>| this.leave_project(&gone, parent, cx);
+        let done = format!("Removed worktree {project}.");
+        if self.mode == Mode::Demo {
+            self.demo.update(|w| w.projects.retain(|p| p.name != project));
+            leave(self, cx);
+            return self.say(done, cx);
+        }
+        let mut argv: Vec<String> = vec!["git".into(), "worktree".into(), "remove".into()];
+        if force {
+            argv.push("--force".into());
+        }
+        argv.push(path);
+        self.run_then(main, argv, done, leave, cx);
+    }
+}
+
 #[cfg(test)]
 mod shipped_tests {
     use super::*;
@@ -6301,6 +8329,15 @@ mod shipped_tests {
             ("checkout.rs", include_str!("checkout.rs")),
             ("checkout/selection.rs", include_str!("checkout/selection.rs")),
             ("ui.rs", include_str!("../ui.rs")),
+            ("pieces.rs", include_str!("../pieces.rs")),
+            ("controls.rs", include_str!("../controls.rs")),
+            ("scroll.rs", include_str!("../scroll.rs")),
+            ("accounts.rs", include_str!("accounts.rs")),
+            ("draft.rs", include_str!("draft.rs")),
+            ("needs.rs", include_str!("needs.rs")),
+            ("overview.rs", include_str!("overview.rs")),
+            ("preview.rs", include_str!("preview.rs")),
+            ("switcher.rs", include_str!("switcher.rs")),
         ];
         for (name, source) in pages {
             for color in ["danger", "amber"] {

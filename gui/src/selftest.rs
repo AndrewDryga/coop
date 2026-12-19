@@ -5974,7 +5974,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         );
     }
     let after = drawn_at(any, cx, "project menu filter").await;
-    let scrolled = views::tasks::menu_scrolled_by("create-project-rows");
+    let scrolled = crate::pieces::menu_scrolled_by("create-project-rows");
     let _ = window.update(cx, |s, _, cx| {
         s.shut_run_menu(cx);
         s.discard_create(cx);
@@ -6710,7 +6710,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     send(cx, vec![]);
     let list = drawn_box(any, cx, "github jobs list").await;
     let job = drawn_box(any, cx, "github job").await;
-    let clear = list.zip(job).filter(|(list, job)| job.right() <= list.right() - px(views::tasks::MENU_BAR_STRIP) + px(0.5));
+    let clear = list.zip(job).filter(|(list, job)| job.right() <= list.right() - px(crate::pieces::MENU_BAR_STRIP) + px(0.5));
     if let Some((list, _)) = clear {
         let beside = point(list.right() - px(4.), list.bottom() - px(12.));
         press(cx, beside, beside);

@@ -1,6 +1,5 @@
 use gpui::{AnyElement, Context, Div, FontWeight, IntoElement, SharedString, div, prelude::*, px, relative};
 
-use crate::views::tasks::MenuGap as _;
 use crate::charts;
 use crate::model::*;
 use crate::theme::{self, MONO};
@@ -402,7 +401,7 @@ fn row(cols: Columns, shell: &Shell, w: &World, b: &BoxStat, place: Place, cx: &
                                     this.toggle_run_menu("ports", "", cx)
                                 }))
                                 .when(open, |d| {
-                                    let menu = super::tasks::menu_card("menu-ports", if project.is_some() { theme::MENU_LIST } else { theme::MENU_PICKER }, cx)
+                                    let menu = crate::pieces::menu_card("menu-ports", if project.is_some() { theme::MENU_LIST } else { theme::MENU_PICKER }, cx)
                                         .top(relative(1.))
                                         .right_0()
                                         .below_gap(4.);
@@ -1057,6 +1056,34 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
         .mr(px(side))
         .child(table)
         .when_some(shell.tail.clone(), |d, tail| d.child(log_panel(shell, &tail, cx)))
+}
+
+impl Shell {
+    /// How the Boxes page can stop a row's box: a loop and a fork's loop through coop, and an
+    /// agent this window started by ending its conversation's agent. `None` for a box some
+    /// other program keeps, which coop has no command to stop.
+    pub fn box_stop(&self, w: &World, b: &BoxStat) -> Option<BoxStop> {
+        let (project, session) = (b.group.as_str(), b.session_label.as_str());
+        if let Some(name) = session.strip_prefix("Fork: ").and_then(|_| {
+            self.fork_threads.keys().find(|(p, name)| p == project && session_label("Fork", name) == session).map(|(_, name)| name.clone())
+        }) {
+            return Some(BoxStop::ForkTalk(name));
+        }
+        if let Some(task) = self.run_talk(w, project, session) {
+            return Some(BoxStop::Talk(task));
+        }
+        coop_box_stop(w, b)
+    }
+
+    /// The first press on a row's stop button: it offers Stop and Kill for six seconds.
+    pub fn arm_box(&mut self, key: &str, cx: &mut Context<Self>) {
+        let key = format!("box:{key}");
+        if self.delete_waits(&key) {
+            self.delete_armed = None;
+            return cx.notify();
+        }
+        self.arm(key, cx);
+    }
 }
 
 #[cfg(test)]

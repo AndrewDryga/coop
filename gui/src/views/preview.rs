@@ -10,11 +10,11 @@ use gpui::{Context, Div, IntoElement, SharedString, div, prelude::*, px, relativ
 
 use super::boxes::PortLink;
 use crate::controls::{ButtonSize, menu_row, split_button};
-use crate::views::tasks::MenuGap as _;
 use crate::model::*;
 use crate::start::console_label;
 use crate::theme::{self, MONO};
 use crate::ui::*;
+use crate::{demo, views};
 
 pub enum State {
     /// The project has no dev server command.
@@ -205,7 +205,7 @@ fn open_button(shell: &Shell, links: &[PortLink], named: &str, cx: &mut Context<
         })),
     )
     .when(open, |d| {
-        let card = super::tasks::menu_card("menu-preview", 300., cx).top(relative(1.)).right_0().below_gap(theme::SPACE_4);
+        let card = crate::pieces::menu_card("menu-preview", 300., cx).top(relative(1.)).right_0().below_gap(theme::SPACE_4);
         d.child(gpui::deferred(card.children(rows)).with_priority(2))
     })
 }
@@ -279,6 +279,47 @@ pub fn running_list(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option
             })
             .into_any_element()
     })))
+}
+
+impl Shell {
+    /// Stop preview, on its second press within six seconds, as a running preview is work it
+    /// interrupts. A preview this window started stops as closing its console tab stops it; one
+    /// started elsewhere stops with `coop stop <id>`, run in the project's folder.
+    pub fn stop_preview(&mut self, project: &str, fork: Option<&str>, cx: &mut Context<Self>) {
+        let key = views::preview::stop_key(project, fork);
+        if !self.delete_waits(&key) {
+            self.delete_armed = Some((key, std::time::Instant::now()));
+            return cx.notify();
+        }
+        self.delete_armed = None;
+        // The person stopped it: its exit is never read as a refused start.
+        if self.start_handed.as_ref().is_some_and(|(s, _, _)| s.project == project && s.fork.as_deref() == fork) {
+            self.start_handed = None;
+        }
+        let (dir, ids) = {
+            let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+            (views::preview::folder(&world, project, fork), views::preview::server_ids(&world, project, fork))
+        };
+        let console = dir.and_then(|dir| self.active_console(&crate::start::console_label(project, fork), &dir));
+        if let Some(console) = &console {
+            self.remove_console(console);
+        }
+        if self.mode == Mode::Demo {
+            self.demo.update(|w| demo::serve(w, project, fork, false));
+            return self.say("Simulated: the preview is stopped", cx);
+        }
+        if console.is_some() {
+            return self.say("Stopped the preview.", cx);
+        }
+        self.stop_box(project, None, ids, false, cx);
+    }
+
+    /// Set up preview, for a project with no dev server command: a task for its agent, filed as the
+    /// Super Agent's task offer files one.
+    pub fn set_up_preview(&mut self, project: &str, cx: &mut Context<Self>) {
+        let Some(dir) = self.project_path(project) else { return };
+        self.add_task(&dir, SET_UP_PREVIEW, cx);
+    }
 }
 
 #[cfg(test)]

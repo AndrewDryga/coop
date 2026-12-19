@@ -4,7 +4,7 @@ use gpui::{Div, ElementId, FontWeight, SharedString, Stateful, div, prelude::*, 
 
 use crate::theme::{self, alpha};
 use crate::glyph::Glyph;
-use crate::ui::{icon, num, tip};
+use crate::ui::{Page, Shell, icon, num, tip};
 
 /// Keep the full value with any label that can lose text. GPUI's layout contains
 /// the actual ellipsis after shaping, including on a clamped final line.
@@ -1747,4 +1747,33 @@ mod tests {
         cx.simulate_mouse_up(at, MouseButton::Left, modifiers);
         assert_eq!(view.read_with(cx, |v, _| v.clicks), 1);
     }
+}
+
+/// The link style with no words yet: a link that acts in place, such as a copy, adds its icon and
+/// label to it; `page_link` adds a label and an arrow.
+pub fn link(id: impl Into<ElementId>) -> Stateful<Div> {
+    action(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(theme::SPACE_4))
+        .text_size(px(theme::TEXT_BASE))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(theme::cyan())
+        .hover(|s| s.text_color(theme::text()))
+}
+
+/// The one link style: a word in the accent color with an arrow, opening a page. Every panel
+/// header that leads somewhere uses it, so a person learns it once.
+pub fn page_link(id: impl Into<ElementId>, label: impl Into<SharedString>, page: Page, cx: &mut Context<Shell>) -> Stateful<Div> {
+    link(id)
+        .on_click(cx.listener(move |this, _, _, cx| this.go(page, cx)))
+        .child(label.into())
+        .child(icon(Glyph::GoTo, theme::ICON_SM, theme::cyan()))
+}
+
+/// A stat tile that opens what it counts: the same tile, a lighter border on hover, and a tooltip
+/// that says what a press opens. The caller adds the press.
+pub fn linked_tile(id: impl Into<gpui::ElementId>, tile: Div, opens: &str) -> gpui::Stateful<Div> {
+    interactive(tile.id(id)).hover(|s| s.border_color(theme::border_hover())).tooltip(tip(opens.to_string()))
 }

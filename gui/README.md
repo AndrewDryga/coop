@@ -1536,7 +1536,9 @@ project's tasks, for the board of a scope with none.
 | `src/model.rs` | The data every page shows, and formatting |
 | `src/live.rs` | The real machine: the commands above, parsed |
 | `src/demo.rs` | The simulated machine |
-| `src/ui.rs` | The window shell, the rail and shared pieces |
+| `src/ui.rs` | The window shell, navigation, the rail, the header, the console and agent drawers, and the `Shell` actions no single page owns |
+| `src/pieces.rs` | The shared display pieces: icons, the notice, tooltips, panels, chips and tags, figures and stat tiles, empty and loading states, menu cards, the floating and confirm cards, pickers and message cards |
+| `src/scroll.rs` | `Scroll`, the shared scrollbar, the `Scrolled` trait and which area the wheel moves |
 | `src/controls.rs` | Buttons in three sizes (`ButtonSize`) with ghost, split and disabled forms, icon buttons in three sizes (`IconSize`) with a quiet form, 24-point remove marks, segmented controls in two sizes with a disabled segment, tabs with a count, a mark that says its meaning and a disabled form, keyboard focus, menus, filters and side panels |
 | `src/input.rs` | Editing, selection, clipboard, links and selectable output |
 | `src/files.rs` | Project attachments and replacing saved files |

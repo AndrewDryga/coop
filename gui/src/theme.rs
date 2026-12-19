@@ -529,7 +529,7 @@ pub(crate) mod tests {
     const NOT_YET: &[&str] = &[
     ];
 
-    /// The shared drawing functions of ui.rs, checked one by one while the rest of it waits.
+    /// The shared drawing functions of pieces.rs and controls.rs, checked one by one while the rest of it waits.
     const SHARED: &[&str] = &[
         "icon", "agent_icon", "notice", "tip_frame", "pointer_gap", "joined", "section", "panel", "page_link", "panel_head", "chip", "tag",
         "status", "meter", "mono", "keycap", "dot_sep", "figure", "more_mark", "stat_tile", "scramble", "loading_state", "page_state",
@@ -594,7 +594,7 @@ pub(crate) mod tests {
     fn function<'a>(source: &'a str, name: &str) -> Option<(&'a str, usize)> {
         let lines: Vec<&str> = source.lines().collect();
         let at = |head: String| lines.iter().position(|l| l.trim_start().starts_with(&head));
-        let start = at(format!("pub fn {name}(")).or_else(|| at(format!("fn {name}(")))?;
+        let start = at(format!("pub fn {name}(")).or_else(|| at(format!("pub(crate) fn {name}("))).or_else(|| at(format!("fn {name}(")))?;
         let indent = lines[start].len() - lines[start].trim_start().len();
         let end = (start..lines.len()).find(|&i| lines[i] == format!("{}}}", " ".repeat(indent)))?;
         let from = lines[..start].iter().map(|l| l.len() + 1).sum::<usize>();
@@ -625,10 +625,13 @@ pub(crate) mod tests {
                 wrong.extend(off_scale(source, 1).into_iter().map(|w| format!("{name}:{w}")));
             }
         }
-        let ui = &files.iter().find(|(name, _)| name == "ui.rs").unwrap().1;
+        let shared: Vec<&(String, String)> = files.iter().filter(|(name, _)| name == "pieces.rs" || name == "controls.rs").collect();
         for name in SHARED {
-            let (body, line) = function(ui, name).unwrap_or_else(|| panic!("ui.rs has no fn {name}"));
-            wrong.extend(off_scale(body, line).into_iter().map(|w| format!("ui.rs:{w} (fn {name})")));
+            let (file, (body, line)) = shared
+                .iter()
+                .find_map(|(file, source)| function(source, name).map(|f| (file, f)))
+                .unwrap_or_else(|| panic!("pieces.rs and controls.rs have no fn {name}"));
+            wrong.extend(off_scale(body, line).into_iter().map(|w| format!("{file}:{w} (fn {name})")));
         }
         for name in NOT_YET {
             assert!(files.iter().any(|(f, _)| f == name), "{name} is gone: take it off NOT_YET");
