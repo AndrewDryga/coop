@@ -3091,6 +3091,37 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     check("Discard asks before it deletes the fork", has_fork(cx) && window.update(cx, |s, _, _| s.confirm_discard).unwrap_or(false));
     let _ = window.update(cx, |shell, _, cx| shell.open_fork("dispatch", "leases", cx));
     check("opening a fork again drops the question", window.update(cx, |shell, _, _| !shell.confirm_discard).unwrap_or(false));
+    // --land-test's press: a merge the window holds starts nothing and gives the window's reason at
+    // once. The check makes leases conflict itself, and puts its state back after.
+    for _ in 0..40 {
+        if !window.update(cx, |s, _, _| s.op_running()).unwrap_or(false) {
+            break;
+        }
+        cx.background_executor().timer(Duration::from_millis(250)).await;
+    }
+    // Sets leases's state and gives back the one it had.
+    let leases = |shell: &Shell, state: String| {
+        let mut was = String::new();
+        shell.demo.update(|w| {
+            if let Some(f) = w.projects.iter_mut().filter(|p| p.name == "dispatch").flat_map(|p| &mut p.forks).find(|f| f.name == "leases") {
+                was = std::mem::replace(&mut f.state, state);
+            }
+        });
+        was
+    };
+    let held = window
+        .update(cx, |shell, _, cx| {
+            let was = leases(shell, "conflict".into());
+            shell.open_fork("dispatch", "leases", cx);
+            let held = crate::probes::start_or_held(shell, model::OpKind::Merge, cx);
+            leases(shell, was);
+            (held, shell.op_running())
+        })
+        .unwrap_or_default();
+    check(
+        "a merge the window holds starts nothing and gives the window's reason",
+        held.0.as_deref().is_some_and(|why| why.contains("conflicts with newer work")) && !held.1,
+    );
     // A whole file is discarded from the keyboard alone: Tab from the file filter to the first
     // row's More button, Return opens the right click's menu, and its Discard asks first.
     let _ = window.update(cx, |shell, _, cx| {

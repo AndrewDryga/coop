@@ -347,6 +347,21 @@ pub(super) async fn setup_for_real(window: WindowHandle<Shell>, dir: String, cx:
     true
 }
 
+/// Presses the open fork's Checks or Merge as its button does. None once an operation started;
+/// otherwise the reason the window showed for starting nothing, such as a merge it holds, so a
+/// live test says why at once instead of waiting for an exit that never comes.
+pub(super) fn start_or_held(shell: &mut Shell, kind: model::OpKind, cx: &mut gpui::Context<Shell>) -> Option<String> {
+    let before = shell.op.as_ref().map(|op| Arc::as_ptr(op) as usize);
+    let told = shell.toast.as_ref().map(|t| t.at);
+    shell.start_op(kind, cx);
+    let after = shell.op.as_ref().map(|op| Arc::as_ptr(op) as usize);
+    if after.is_some() && after != before {
+        return None;
+    }
+    let warning = shell.toast.as_ref().filter(|t| t.failed && Some(t.at) != told).map(|t| t.text.to_string());
+    Some(warning.unwrap_or_else(|| "the window started nothing and showed no reason".into()))
+}
+
 pub(super) async fn land_for_real(window: WindowHandle<Shell>, fork: String, kind: model::OpKind, cx: &mut gpui::AsyncApp) -> bool {
     let project = |cx: &mut gpui::AsyncApp| {
         let fork = fork.clone();
@@ -390,7 +405,11 @@ pub(super) async fn land_for_real(window: WindowHandle<Shell>, fork: String, kin
         println!("FAIL  coop fork review printed no commits");
         return false;
     }
-    let _ = window.update(cx, |shell, _, cx| shell.start_op(kind, cx));
+    let held = window.update(cx, |shell, _, cx| start_or_held(shell, kind, cx)).ok().flatten();
+    if let Some(why) = held {
+        println!("HELD  {why}");
+        return false;
+    }
     let mut exit = None;
     for _ in 0..1200 {
         cx.background_executor().timer(Duration::from_millis(250)).await;
