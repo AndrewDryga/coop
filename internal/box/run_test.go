@@ -438,6 +438,40 @@ func TestRunCarriesValidatedServePortsIntoArguments(t *testing.T) {
 	}
 }
 
+// A box that runs the project's checks serves nothing: a gate or review run publishes none of the
+// dev server's ports and gets no address of a dev server, even when its caller asks to publish.
+func TestRunCheckBoxPublishesNoServePorts(t *testing.T) {
+	policyRepo := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(policyRepo, ".agent"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(policyRepo, project.File), []byte("serve:\n  ports: [5173]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, kind := range []forkspace.ExecutionKind{forkspace.ExecutionGate, forkspace.ExecutionReview} {
+		for _, serve := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s serve=%v", kind, serve), func(t *testing.T) {
+				repo := t.TempDir()
+				recorder := filepath.Join(t.TempDir(), "runtime-args")
+				cfg := &config.Config{ConfigDir: t.TempDir(), HomeInBox: "/home/node", Egress: "open"}
+				if code, err := Run(cfg, recorderRuntime(t, recorder), RunSpec{
+					Image: "i", Repo: repo, PolicyRepo: policyRepo, Cmd: []string{"true"}, Batch: true, Quiet: true,
+					Serve: serve, Review: kind == forkspace.ExecutionReview, ActivityRepo: policyRepo, ActivityKind: kind,
+				}); code != 0 || err != nil {
+					t.Fatalf("Run = (%d, %v), want success", code, err)
+				}
+				args, err := os.ReadFile(recorder)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if host := fmt.Sprintf("127.0.0.1:%d:5173", project.HostPort(repo, 5173)); strings.Contains(string(args), host) || strings.Contains(string(args), "COOP_SERVE_URL_") {
+					t.Fatalf("a %s box publishes or names the dev server's port:\n%s", kind, args)
+				}
+			})
+		}
+	}
+}
+
 // The consult lead's instruction file is written apart from the other agents' files, and it must
 // still learn which serve ports reached the host.
 func TestRunTellsTheConsultLeadItsServePorts(t *testing.T) {

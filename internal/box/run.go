@@ -827,7 +827,11 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 		}
 	}
 	serviceOwner := runServiceOwner(spec)
-	spec.servePorts = p.Serve.Ports
+	// A box that runs the project's checks serves nothing and checks a copy of the work, so it
+	// neither publishes serve.ports nor reaches a dev server running from the project's checkout.
+	if spec.ActivityKind != forkspace.ExecutionGate && spec.ActivityKind != forkspace.ExecutionReview {
+		spec.servePorts = p.Serve.Ports
+	}
 	if spec.Login {
 		// Apply after project policy so a project's network toggle cannot turn services back on.
 		spec.Network, spec.Serve = false, false

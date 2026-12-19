@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- The box that runs a fork's checks no longer publishes the dev server's `serve.ports` or reaches a running dev server, so the checks' output no longer starts with "Could not publish box port" or a `serve:` warning.
 - Messages, help and docs call the setting network access instead of internet access, since its rules also reach private addresses, subnets and project services: an open project waiting for approval says "Unrestricted network access is not approved yet.", and an editor thread starts with "Network access is filtered.". The desktop app's access review and Network settings say Network access too.
 - **co:op writes its name co:op.** The desktop app and every message, help page, prompt for agents, template and docs page now write the name co:op, also at the start of a sentence, and `coop init --commit` names its commit "Set up co:op". A script that matches message text must follow: messages are not a stable interface. `--json` field names did not change, and the `Coop-Task:` trailer stays as it is.
 - A reopened task closes again with `coop tasks done` when another task's follow-up commit after it repeats that task's `Coop-Task` trailer. Before, every such task was refused with "commit … adds a duplicate task binding".

@@ -1074,6 +1074,9 @@ stderr:</p>
 <li>The dev server must bind <code>0.0.0.0</code> inside the box (<code>vite --host</code>, <code>next dev -H 0.0.0.0</code> and so
 on), because a server on the container&#39;s localhost isn&#39;t reachable through the mapping.</li>
 <li>Ports bind to your localhost only, never the LAN.</li>
+<li>A box that runs the project&#39;s checks, such as <code>coop fork review --gate</code> or the checks before a
+merge, publishes none of these ports and doesn&#39;t reach the dev server: its checks run on a copy
+of the work and serve nothing.</li>
 <li>Publishing needs networking: <code>filtered</code> (the default), which publishes the port on the run&#39;s
 gateway, or <code>open</code>. See <a href="networking.html">filtered networking</a>.</li>
 <li>co:op skips a host port that is already in use. <code>COOP_SERVE_URL_&lt;port&gt;</code> still holds the

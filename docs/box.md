@@ -902,6 +902,9 @@ Available on this host
 - The dev server must bind `0.0.0.0` inside the box (`vite --host`, `next dev -H 0.0.0.0` and so
   on), because a server on the container's localhost isn't reachable through the mapping.
 - Ports bind to your localhost only, never the LAN.
+- A box that runs the project's checks, such as `coop fork review --gate` or the checks before a
+  merge, publishes none of these ports and doesn't reach the dev server: its checks run on a copy
+  of the work and serve nothing.
 - Publishing needs networking: `filtered` (the default), which publishes the port on the run's
   gateway, or `open`. See [filtered networking](networking.md).
 - co:op skips a host port that is already in use. `COOP_SERVE_URL_<port>` still holds the

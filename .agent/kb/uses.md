@@ -154,7 +154,8 @@ digests, so a checkout that never had a labelled volume, image or record is not 
 on Docker < 28 warns nothing either, and one failed mode network does not stop the other. `running`
 = the fixed address is a member at plan time; the note (`usesLinks.ownNote`) is static, and a later serve box joins at the fixed address so the URL answers
 without a box restart. `COOP_SERVE_URL_<port>` is added only for `!spec.Serve` boxes (a serve plan
-already sets it). A plan failure warns nothing on the consumer side (Docker < 28 would warn at every
+already sets it). A gate or review box (`ActivityKind` gate/review, the project's checks) gets no
+`servePorts` at all in `Run`: it publishes nothing, gets no URL and joins no own-serve network. A plan failure warns nothing on the consumer side (Docker < 28 would warn at every
 launch); the note says it can't reach. `localhost:<box port>` is deliberately NOT forwarded: it
 would take the port from a test server the agent starts and needs a second "does this box serve it"
 rule. Abuse case considered: a filtered agent edits code that an OPEN serve box (`coop up --serve
@@ -205,6 +206,8 @@ The explicit `down --with-deps` command has broader scope and is never used for 
 
 ## Changelog
 
+- 2026-12-18 — checks boxes (gate, review) take no serve ports: no publication, no warnings
+  (task 2026-12-18-checks-box-do-not-publish-or-warn-about-the-dev).
 - 2026-12-15 — desktop quit releases unshared service launches by process and container identity.
 - 2026-12-15 — desktop starts the selected dev server in the terminal and groups ports with their owner.
 - 2026-12-15 — `coop down` in a producer stops the `coop up --serve` a consumer's `coop up` started.

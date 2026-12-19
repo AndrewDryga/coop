@@ -238,7 +238,6 @@ func (c *Control) runCheck(gateRepo, treeDir, img string, review bool, isolatedP
 		Image: img, Repo: treeDir, Cmd: append([]string{box.GateSlotPath}, check.command...), Batch: true,
 		PolicyRepo: gateRepo, IsolatedParent: isolatedParent,
 		Review:    review,
-		Serve:     review,
 		ExtraArgs: []string{"-e", "COOP_REVIEW_BASE=" + reviewBase},
 		Homes:     c.cfg.Homes, Network: c.cfg.Network, Cache: c.cfg.Cache,
 		ActivityRepo: gateRepo, ActivityKind: activityKind,
