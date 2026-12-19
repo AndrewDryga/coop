@@ -879,7 +879,7 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
     // While a question is open the one box at the panel's foot answers it, unless the person
     // switched it to writing to the task's agent.
     let question_open = question_ready && t.state == TaskState::Blocked;
-    let answering = question_open && !shell.asking_agent;
+    let answering = question_open;
     let chosen = shell.chosen_option().map(str::to_string);
     if answering {
         // The app's own words: nothing read from the task's files goes in a placeholder.
@@ -945,23 +945,12 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
             let task_text = kept_prose(&task_doc, &docs.task, true, |text| split_subtasks(text).0);
             let subtasks_doc = Doc::of_task(shell, &project.name, &t.id, "subtasks");
             let subtasks = kept_prose(&subtasks_doc, &docs.task, false, |text| split_subtasks(text).1);
-            if blocked {
-                parts.push((
-                    "Decision",
-                    div()
-                        // Every question of a task that asks several: an answered one with its
-                        // answer, an open one to pick. The picked one is the block under the list.
-                        .when_some(decision.filter(|d| d.all.len() > 1), |d, all| {
-                            let current = asking.map(|q| q.number);
-                            d.child(
-                                div()
-                                    .mt(px(theme::SPACE_4))
-                                    .mb(px(theme::SPACE_8))
-                                    .flex()
-                                    .flex_col()
-                                    .gap(px(theme::SPACE_2))
-                                    .child(div().mb(px(theme::SPACE_2)).text_size(px(theme::TEXT_SM)).text_color(theme::muted()).font_features(theme::tnum()).child(format!("{} of {} answered", all.answered, all.total)))
-                                    .children(all.all.iter().map(|q| {
+            // The other questions' rows, split at the one that is open.
+            let (mut questions_before, mut questions_after) = (Vec::new(), Vec::new());
+            if let Some(all) = decision.filter(|d| blocked && d.all.len() > 1) {
+                let current = asking.map(|q| q.number);
+                for q in all.all.iter().filter(|q| current != Some(q.number)) {
+                    let row = {
                                         let (number, on) = (q.number, current == Some(q.number));
                                         action_if(("question-row", q.number), !q.answered && !on)
                                             .px(px(theme::SPACE_8))
@@ -985,9 +974,20 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                                                     .child(div().text_size(px(theme::TEXT_MD)).line_height(px(theme::LINE_MD)).text_color(if q.answered { theme::muted() } else { theme::text() }).child(q.question.clone()))
                                                     .when(q.answered, |d| d.child(div().text_size(px(theme::TEXT_BASE)).line_height(px(theme::LINE_BASE)).text_color(theme::body()).child(format!("Answered: {}", q.answer)))),
                                             )
-                                    })),
-                            )
+                    };
+                    if current.is_some_and(|c| q.number > c) { questions_after.push(row) } else { questions_before.push(row) }
+                }
+            }
+            if blocked {
+                parts.push((
+                    "Decision",
+                    div()
+                        // Every question of a task that asks several, in its order: an answered one
+                        // with its answer, an open one to pick, and the picked one opened in its place.
+                        .when_some(decision.filter(|d| d.all.len() > 1), |d, all| {
+                            d.child(div().mt(px(theme::SPACE_4)).mb(px(theme::SPACE_6)).text_size(px(theme::TEXT_SM)).text_color(theme::muted()).font_features(theme::tnum()).child(format!("{} of {} answered", all.answered, all.total)))
                         })
+                        .child(div().flex().flex_col().gap(px(theme::SPACE_2)).children(questions_before))
                         .when(!decision_text.trim().is_empty() && t.state == TaskState::Blocked, |d| {
                             let offered = offered.clone();
                             let has_choices = !offered.options.is_empty() || !offered.recommendation.is_empty();
@@ -1071,9 +1071,13 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                                         });
                                         let chip = toggle_chip("use-recommendation", "Use recommendation", None, on, theme::cyan());
                                         d.child(div().mt(px(theme::SPACE_12)).flex().child(chip.on_click(press)))
-                                    }),
+                                    })
+                                    // The question's own answer field: the box at the panel's foot is the agent's.
+                                    .when_some(shell.answer_refused(), |d, why| d.child(div().mt(px(theme::SPACE_12)).flex().flex_col().child(notice(Tone::Fail, "co:op did not take the answer", why.to_string()))))
+                                    .child(div().mt(px(theme::SPACE_16)).child(answer_box(shell, cx))),
                             )
                         })
+                        .child(div().mt(px(theme::SPACE_2)).flex().flex_col().gap(px(theme::SPACE_2)).children(questions_after))
                         .into_any_element(),
                 ));
             }
@@ -1154,10 +1158,11 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                 .border_color(theme::rule())
                 .bg(theme::rail())
                 .drag_over::<gpui::ExternalPaths>(move |s, _, window, _| if message_over(window) { s.bg(theme::wash_drop()) } else { s })
-                .when(!answering, |d| {
+                .relative()
+                .child({
                     // Where the message area starts: a file dropped under this line is named in the message.
                     let top = shell.composer_top.clone();
-                    d.relative().child(gpui::canvas(move |bounds, _, _| top.set(f32::from(bounds.top())), |_, _, _, _| {}).absolute().top_0().size(px(1.)))
+                    gpui::canvas(move |bounds, _, _| top.set(f32::from(bounds.top())), |_, _, _, _| {}).absolute().top_0().size(px(1.))
                 })
                 .when(shell.confirm_delete.iter().any(|(p, id, _)| *p == project.name && *id == t.id), |d| d.child(delete_card(shell, cx)))
                 // "Undo this change…" from this panel's menu asks here.
@@ -1168,48 +1173,20 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                         .filter(|(p, sha)| *p == project.name && w.shipped.iter().any(|c| c.project == *p && c.sha == *sha && c.task == t.id))
                         .and_then(|(p, sha)| super::review::undo::card(shell, w, p, sha, cx)),
                 )
-                // While a question is open the row over the box chooses what it does, with the
-                // task's other actions at its right.
-                .when(question_open, |d| {
-                    d.child(div().flex().items_center().gap(px(theme::SPACE_8)).child(box_switch(answering, cx)).child(div().flex_1()).children(run_bar(shell, w, project, t, cx)))
+                // Who works on the task and who answers, with the task's actions at the row's right.
+                .child({
+                    let meter = thread.as_ref().and_then(|th| shell.context_meter("context-task", th, cx));
+                    let stop = thread.as_ref().filter(|th| th.state() == crate::acp::State::Waiting).map(|_| {
+                        agent_stop("agent-end", "Stops this task's agent. It stops by itself after ten quiet minutes.")
+                            .on_click(cx.listener(|this, _, _, cx| this.end_thread(cx)))
+                    });
+                    agent_row(shell, w, 0, project.path.clone(), meter, stop, cx).child(div().flex_1()).children(run_bar(shell, w, project, t, cx))
                 })
-                // Who works on the task and who answers, with the button that starts the work. While
-                // the person answers a question, no agent control stands in the answer area.
-                .when(!answering, |d| {
-                    d.child({
-                        let meter = thread.as_ref().and_then(|th| shell.context_meter("context-task", th, cx));
-                        let stop = thread.as_ref().filter(|th| th.state() == crate::acp::State::Waiting).map(|_| {
-                            agent_stop("agent-end", "Stops this task's agent. It stops by itself after ten quiet minutes.")
-                                .on_click(cx.listener(|this, _, _, cx| this.end_thread(cx)))
-                        });
-                        agent_row(shell, w, 0, project.path.clone(), meter, stop, cx)
-                            .child(div().flex_1())
-                            .children((!question_open).then(|| run_bar(shell, w, project, t, cx)).flatten())
-                    })
-                })
-                .when(answering, |d| {
-                    d.when_some(shell.answer_refused(), |d, why| d.child(notice(Tone::Fail, "co:op did not take the answer", why.to_string())))
-                })
-                .child(if answering { answer_box(shell, cx) } else { composer_box(shell, thread.as_ref(), cx) }),
+                .child(composer_box(shell, thread.as_ref(), cx)),
         )
 }
 
-/// The two tabs over a blocked task's one text box: it answers the question, or it writes to the
-/// task's agent, which leaves the task blocked and keeps the answer typed so far.
-fn box_switch(answering: bool, cx: &mut Context<Shell>) -> Div {
-    let choice = |id: &'static str, label: &'static str, on: bool, does: &'static str, ask: bool| {
-        crate::controls::tab_button(id, on).child(label).when(!on, |d| {
-            d.tooltip(tip(does)).on_click(cx.listener(move |this, _, window, cx| this.ask_agent_instead(ask, window, cx)))
-        })
-    };
-    div()
-        .flex()
-        .items_center()
-        .child(choice("box-answer", "Answer", answering, "Shows your answer to the question again.", false))
-        .child(choice("box-ask-agent", "Ask an agent", !answering, "Writes to the task's agent. The task stays blocked, and your answer is kept.", true))
-}
-
-/// A blocked task's answer box, pinned where the message box is: Return or Send answer sends the
+/// A blocked task's answer box, inside its question: Return or Send answer sends the
 /// chosen option, the typed words, or both. The button names the chosen option's letter.
 fn answer_box(shell: &Shell, cx: &mut Context<Shell>) -> Div {
     let letter = shell.chosen_option().and_then(|o| crate::model::option_letter(o).map(|(l, _)| l.to_string()));
@@ -7191,7 +7168,6 @@ impl Shell {
         // The field then holds the whole answer: no option chosen before is added to it.
         self.answer_choice = None;
         // The answer box is the panel's only text box again, at its foot.
-        self.asking_agent = false;
         let focus = self.answer_input.read(cx).focus_handle(cx);
         window.focus(&focus, cx);
         cx.notify();
@@ -7202,7 +7178,6 @@ impl Shell {
     pub fn choose_option(&mut self, option: &str, window: &mut Window, cx: &mut Context<Self>) {
         let again = self.chosen_option() == Some(option.trim());
         self.answer_choice = (!again).then(|| (self.answer_key.clone(), option.trim().to_string()));
-        self.asking_agent = false;
         let focus = self.answer_input.read(cx).focus_handle(cx);
         window.focus(&focus, cx);
         cx.notify();
@@ -7211,14 +7186,6 @@ impl Shell {
     /// For demo stages: coop's refusal of the open question's answer, shown as a real one is.
     pub fn stage_answer_refused(&mut self, why: &str) {
         self.answer_refused = Some((self.answer_key.clone(), why.to_string()));
-    }
-
-    /// A blocked task's panel: the box at its foot answers the question, or writes to its agent.
-    pub fn ask_agent_instead(&mut self, ask: bool, window: &mut Window, cx: &mut Context<Self>) {
-        self.asking_agent = ask;
-        let field = if ask { &self.thread_input } else { &self.answer_input };
-        window.focus(&field.read(cx).focus_handle(cx), cx);
-        cx.notify();
     }
 
     /// The investigation a backlog task is under.
@@ -8197,7 +8164,6 @@ impl Shell {
     pub fn pick_question(&mut self, number: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some((project, id)) = self.task.clone() else { return };
         self.question_pick = Some((project, id, number));
-        self.asking_agent = false;
         self.refresh_open_docs(cx);
         let focus = self.answer_input.read(cx).focus_handle(cx);
         window.focus(&focus, cx);

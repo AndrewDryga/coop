@@ -434,14 +434,14 @@ Search covers the whole task archive, including cards beyond the first page. Whe
 queues use the same task ID, the cards show their queue and actions use that queue.
 If a selection would still be ambiguous, run the queues separately.
 
-A blocked task's panel ends in its answer area while a question is open (the picked one when there
-are several): the field and **Send answer**, with no agent controls. A press on an option chooses it
+A blocked task's open question (the picked one when there are several) ends with its own answer
+field and **Send answer**, inside the question's card. With several questions the others stay as
+rows above and below the open one. The message box to the task's agent, with the agent row and
+**Actions**, stays at the foot of the panel; a message there leaves the task blocked. A press on an option chooses it
 (a check marks it; a second press clears it), and **Use recommendation** chooses the option the
 recommendation names. The button then names the choice, as in **Send answer B**. Words typed in the
 field are sent alone, or under the chosen option. Return sends too. When coop refuses the answer,
-its reason shows over the field and the answer stays. Two tabs over the field, **Answer** and
-**Ask an agent**, with **Actions** at their right, switch the area to the message box to the task's
-agent, which leaves the task blocked, and back. The **Decision** title shows how many questions
+its reason shows over the field and the answer stays. The **Decision** title shows how many questions
 still wait for an answer.
 
 When a task's agent stops, its notice has the button that fixes the cause: **Open Accounts** when
@@ -521,30 +521,34 @@ The blocked figures on Network and Overview, the map's Blocked rows and the bloc
 count what this page lists as it opens: coop's own network checks are left out of all of them.
 
 Search by host, agent, project, session or reason. Click a bar to narrow the
-time range, a host to see its attempts, or an attempt to focus on its run. The
+time range. Click a site or a try to open that site's panel beside the list, for the checkout
+that tried; Escape closes the panel and keeps the list. A site whose checkout is no longer in
+the app shows its tries instead. The
 chart names its busiest bar's count above it, keeps the clicked bar bright while
 the others dim, and labels a span of more than two days by whole days.
-Use **Time** to reverse the order. Hover an attempt for the full IDs and
-available run totals. Click **Network** above the chart to return to the map.
+Use **Time** to reverse the order. Hover a try for its project and agent, folder, start,
+how long the run lasted and its IDs. Click **Network** above the chart to return to the map.
 
-From a host's attempts, choose **Create rule…**. If several checkouts or ports
-qualify, pick the one you want. The panel says what the site is (from a short
-built-in list of package registries, GitHub, and documentation and API hosts;
-any other host is an unknown site), which task or session asked when the record
-names it, and the rule in words. coop proposes TLS for a host name and TCP for a
-public address the box dialed; the **Port** field holds coop's port and is the only
-part you can change. A host tried on several ports opens with the field empty and the ports
-it tried named beside it; **Allow** waits until you type one, and only that port is asked for.
-The Tries figure counts the panel's project; when the map's row also counts other projects,
-it says "in <project>". Each port is previewed with `coop net settings --json --add-rule`,
-and the rule is stated in coop's words for what the file gains. A rule for an address
+The panel's title is the destination as an address, such as `tls://registry.yarnpkg.com:443`.
+Under it the panel says who tried to reach it and, for a site on a short built-in list of
+package registries, GitHub, and documentation and API hosts, what the site is. **Tries** lists
+the project's tries of that site, newest first, from the kept network records and the running
+boxes: the newest 8, then **Show N more**. A try opens to its time, request, coop's reason and
+run.
+
+The foot of the panel allows the destination. coop proposes TLS for a host name and TCP for a
+public address the box dialed, and one line shows the protocol, host and port beside **Allow**;
+hover **Allow** for the rule in coop's words. The port is a field only when coop cannot name one
+port: a host tried on several ports opens with the field empty, **Allow** waits until you type
+one, and only that port is asked for. Each port is previewed with
+`coop net settings --json --add-rule`. A rule for an address
 says that it allows every service at that address. **Allow** saves exactly the previewed
 rule in the checkout's `.agent/project.yaml` by the preview's digest and opens the access
-review; it approves nothing. When the file already covers the request, nothing is added:
-the panel lists every covering rule, warns when one asks for more than the request, and
-**Review access** opens the review. When coop offers no rule, the panel says coop's reason.
-**Show file change** shows the
-rule as the file gets it, with **Copy rule**. Only approval allows future runs to use it. A removed checkout's history stays
+review; it approves nothing. When the file already holds the rule, the foot says access is
+pending approval and **Review access** opens the review. When the file asks for more than the
+request, the panel lists every covering rule and warns. When coop offers no rule, the panel
+says coop's reason. Declining the review approves nothing and leaves the rule in the file.
+Only approval allows future runs to use it. A removed checkout's history stays
 readable even when you can no longer add a rule there.
 
 A launch agent identifies the box. Any process in it could have made the request.
@@ -559,7 +563,9 @@ Select a project and open **Network settings** at the top right of Network.
 When a checkout needs approval, the button shows the pending count.
 The button stays beside a session's or a site's panel and opens the settings in its place;
 it hides only while the settings themselves are open.
-Choose the checkout to review its settings. Choose **Filtered**, **Open** or **Offline**.
+Choose the checkout to review its settings. Choose **Filtered**, **Open** or **Offline**; hover
+each for what it allows. A review writes each destination as an address, such as
+`tls://example.com:443`.
 Turn off **Let agents use this project's databases and services** if the box doesn't need the project's Compose
 services. Offline boxes can't reach services or the agent's provider.
 
@@ -614,7 +620,7 @@ may reach.
   the others, and **and N more** under the map opens a list of the hosts it left out.
 - Press a blocked host on the map, or a Blocked row in Connections, to open why it was blocked and
   its rule; press a host marked Needs approval to open the approval. Hover an allowed host to see
-  the rule that allows it. **Create rule…** on Blocked activity opens the same panel beside the
+  the rule that allows it. A row on Blocked activity opens the same panel beside the
   list, which keeps its filter and the sidebar's selection.
 
 On the throughput chart, each blocked attempt is a dotted red line at the moment it happened.

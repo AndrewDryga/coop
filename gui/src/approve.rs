@@ -770,16 +770,20 @@ fn port_services(doc: &Value) -> Vec<String> {
         .collect()
 }
 
+/// A destination written as an address, in one form everywhere: protocol, host, port.
+/// "tls://example.com:443". The scheme is the rule's own protocol, never "https": a TLS rule
+/// allows any protocol inside TLS on that port. The port is always said, the usual one too.
 pub fn destination_line(place: &str, ports: &[impl ToString], proto: &str) -> String {
     let ports: Vec<String> = ports.iter().map(ToString::to_string).collect();
-    let mut line = place.to_string();
-    // Secure web on its usual port needs no port: "github.com (secure web)".
-    if !ports.is_empty() && !(proto.eq_ignore_ascii_case("tls") && ports == ["443"]) {
+    let mut line = String::new();
+    if !proto.is_empty() {
+        line.push_str(&proto.to_lowercase());
+        line.push_str("://");
+    }
+    line.push_str(place);
+    if !ports.is_empty() {
         line.push(':');
         line.push_str(&ports.join(","));
-    }
-    if !proto.is_empty() {
-        line.push_str(&format!(" ({})", crate::model::protocol_word(proto)));
     }
     line
 }
@@ -1054,7 +1058,7 @@ mod tests {
         assert_eq!(review.yes, "Add and approve");
         assert!(review.needs_terminal.is_none() && review.by_hand.is_empty());
         let added = review.parts.iter().find(|p| p.title == format!("Rules to add to {PROJECT_FILE}")).unwrap();
-        assert_eq!(added.rows.iter().map(|r| (r.mark, r.text.as_str())).collect::<Vec<_>>(), [('+', "service db:5432 (other)")]);
+        assert_eq!(added.rows.iter().map(|r| (r.mark, r.text.as_str())).collect::<Vec<_>>(), [('+', "tcp://service db:5432")]);
         // The service with no known port gets a port field in place of the lines to paste.
         let paste = review.parts.iter().find(|p| p.title.starts_with("Rules to add yourself")).unwrap();
         assert!(paste.rows.is_empty());
@@ -1095,11 +1099,11 @@ mod tests {
         assert_eq!(
             rows,
             [
-                (' ', 0, "github.com (secure web)"),
-                ('+', 0, "128.0.0.0/1:22,80 (other)"),
+                (' ', 0, "tls://github.com:443"),
+                ('+', 0, "tcp://128.0.0.0/1:22,80"),
                 (' ', 1, "2,147,483,648 addresses (128.0.0.0 to 255.255.255.255)"),
                 (' ', 1, crate::net_rule::PRIVATE_SENTENCE),
-                ('+', 0, "93.184.216.34/32:5432 (other)"),
+                ('+', 0, "tcp://93.184.216.34/32:5432"),
                 (' ', 0, crate::net_rule::ADDRESS_SENTENCE),
             ]
         );
@@ -1195,7 +1199,7 @@ esac
         assert_eq!((refused.done, refused.question.as_deref(), refused.unread), (Some(false), None, false));
         assert!(refused.settings_preview().is_none(), "a kept preview would offer Save and approve");
         let rules = refused.parts.iter().find(|p| p.title == "Network rules").unwrap();
-        assert_eq!(rules.rows.iter().map(|r| r.text.as_str()).collect::<Vec<_>>(), ["github.com (secure web)"]);
+        assert_eq!(rules.rows.iter().map(|r| r.text.as_str()).collect::<Vec<_>>(), ["tls://github.com:443"]);
         session.answer(true);
         session.answer(false);
         session.save_settings("edit", Some("d1"));

@@ -188,7 +188,10 @@ impl Shell {
         self.blocked_revision += 1;
         let revision = self.blocked_revision;
         self.blocked_saving = false;
-        self.blocked_file = false;
+        self.blocked_all = false;
+        self.blocked_try = None;
+        // The panel lists every recorded try, also when Blocked activity was never opened.
+        self.read_activity(false, cx);
         self.page = Page::Network;
         let key = (project.to_string(), host.to_string());
         self.blocked = Some(key.clone());

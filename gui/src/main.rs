@@ -819,7 +819,7 @@ const TASK_STEPS: &[&str] = &[
     "approval-mcp", "approval-fork", "approval-ssh", "approval-ssh-keys", "services", "services-files",
     "services-started", "serve", "serve-restart", "serve-started", "serve-uses", "serve-downloading",
     "preview", "preview-starting", "preview-running", "preview-failed", "services-refused", "services-in",
-    "approval-terminal", "stuck", "new", "opening", "opening-late", "open", "ask-agent", "folder", "attach",
+    "approval-terminal", "stuck", "new", "opening", "opening-late", "open", "folder", "attach",
     "tag", "run-as", "search", "title", "context", "described", "details", "subtask", "typing", "create",
     "idea", "investigate", "create-menu", "hide", "discard-form", "discard-draft", "activity", "lightbox",
     "update", "warn", "say", "note", "shots", "compare", "swipe", "run-menu", "change", "files",
@@ -2424,8 +2424,6 @@ fn main() {
                                 (shell.opening_title, shell.opening_late) = (title.to_string(), late);
                             }
                             ("open", title) => shell.open_task_titled(title, cx),
-                            // A blocked task's one text box switched to writing to its agent.
-                            ("ask-agent", _) => shell.ask_agent_instead(true, window, cx),
                             // "folder=<path>": a real task folder's files in the panel, to see how they read.
                             ("folder", path) => shell.show_task_folder(path, cx),
                             ("attach", list) => shell.attach(list.split(';').map(std::path::PathBuf::from).collect(), cx),

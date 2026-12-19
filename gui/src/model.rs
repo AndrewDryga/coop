@@ -1333,11 +1333,6 @@ impl Refusals {
         }
         hosts
     }
-
-    /// One host's attempts: the map's row, Blocked activity's host row and the blocked panel.
-    pub fn attempts_at<'a>(sources: impl Iterator<Item = &'a NetSource>, host: &str) -> usize {
-        Self::agent_attempts(sources).filter(|e| e.host == host).count()
-    }
 }
 
 /// Sites an agent often needs, with what each is and what it is used for: kept in one place for the
@@ -1373,12 +1368,11 @@ const KNOWN_SITES: &[(&str, &str, &str)] = &[
     ("dl-cdn.alpinelinux.org", "the Alpine package mirror", "install system packages"),
 ];
 
-/// A connection's protocol in the words every page uses: "secure web" for TLS and "other" for a
-/// plain TCP connection. The protocol's own name stays in tooltips.
+/// A connection's protocol as every page writes it: the protocol's own name, in capitals.
 pub fn protocol_word(proto: &str) -> String {
     match proto.to_ascii_lowercase().as_str() {
-        "tls" => "secure web".into(),
-        "tcp" => "other".into(),
+        "tls" => "TLS".into(),
+        "tcp" => "TCP".into(),
         _ => proto.to_string(),
     }
 }

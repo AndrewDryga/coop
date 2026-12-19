@@ -158,26 +158,26 @@ fn reached(w: &World, scope: &Scope, sources: &[usize]) -> Vec<Reached> {
     out
 }
 
-/// The blocked panel's count: one project's attempts at `host` among the runs the page shows,
-/// counted as the map's row and the strip count them, however many runs the project has. A panel
-/// opened from Blocked activity while the page shows another run of the project has
-/// no row there: it counts the project's attempts in every run.
-pub(crate) fn blocked_attempts(w: &World, scope: &Scope, project: &str, host: &str) -> usize {
-    let sources = w.sources_in(scope);
-    let of_project = |s: &&NetSource| s.project == project;
-    match Refusals::attempts_at(sources.iter().filter_map(|&i| w.net.sources.get(i)).filter(of_project), host) {
-        0 => Refusals::attempts_at(w.net.sources.iter().filter(|s| !s.aside).filter(of_project), host),
-        n => n,
+/// Every recorded try of one project, its forks included, to reach `host`, newest first, with the
+/// run each belongs to. The kept record of a run (`kept`, from Blocked activity's history) holds
+/// all of its tries, so it stands for the page's own copy of that run, which can be cut short.
+/// coop's own network checks are left out. The list does not depend on what the page is showing.
+pub(crate) fn blocked_tries<'a>(w: &'a World, kept: &'a [NetSource], project: &str, host: &str) -> Vec<(std::time::SystemTime, &'a NetSource, &'a Refused)> {
+    let folders: Vec<&str> = w
+        .project(project)
+        .map(|p| std::iter::once(p.path.as_str()).chain(p.forks.iter().map(|f| f.path.as_str())).filter(|path| !path.is_empty()).collect())
+        .unwrap_or_default();
+    let ours = |s: &NetSource| if s.detail.starts_with('/') { folders.contains(&s.detail.as_str()) } else { s.project == project };
+    let checks = |s: &NetSource| s.refusals.setup || kept.iter().any(|k| k.record == s.record && k.refusals.setup);
+    let mut runs: Vec<&NetSource> = kept.iter().filter(|s| ours(s) && !checks(s)).collect();
+    for s in w.net.sources.iter().filter(|s| !s.aside && ours(s) && !checks(s)) {
+        if !runs.iter().any(|r| r.record == s.record) {
+            runs.push(s);
+        }
     }
-}
-
-/// The panel's Attempts figure. Where the page also shows other projects' attempts at the host, the
-/// map's row sums them all, so the panel names the one project its own number counts.
-fn attempts_words(w: &World, scope: &Scope, project: &str, host: &str) -> String {
-    let n = blocked_attempts(w, scope, project, host);
-    let sources = w.sources_in(scope);
-    let shown = Refusals::attempts_at(sources.iter().filter_map(|&i| w.net.sources.get(i)), host);
-    if shown > n { format!("{} in {project}", fmt_count(n as u64)) } else { fmt_count(n as u64) }
+    let mut tries: Vec<_> = runs.into_iter().flat_map(|s| s.refusals.events.iter().filter(|e| e.host == host).filter_map(move |e| Some((e.at?, s, e)))).collect();
+    tries.sort_by(|a, b| b.0.cmp(&a.0));
+    tries
 }
 
 /// The map's Blocked group: each host and the attempts its row shows.
@@ -1308,7 +1308,13 @@ fn network_settings(mode: &str, services: bool, locked: Option<&'static str>, cx
     let offline = mode == "offline";
     let modes = segmented([("filtered", "Filtered"), ("open", "Open"), ("offline", "Offline")].map(|(id, label)| {
         let selected = mode == id;
-        segment_if(id, label, selected, enabled, locked.unwrap_or_default()).when(enabled && !selected, |d| {
+        // What each choice allows, on hover.
+        let does = match id {
+            "open" => "Allows every site, including private networks.",
+            "offline" => "Blocks all connections, including the agent's provider.",
+            _ => "Only the agent's provider and approved sites.",
+        };
+        segment_if(id, label, selected, enabled, locked.unwrap_or_default()).when(enabled, |d| d.tooltip(tip(does))).when(enabled && !selected, |d| {
             d.on_click(cx.listener(move |this, _, _, cx| {
                 if let Some(session) = &this.approve {
                     session.preview_settings(id.to_string(), services);
@@ -1318,11 +1324,6 @@ fn network_settings(mode: &str, services: bool, locked: Option<&'static str>, cx
         })
     }));
     let mode = mode.to_string();
-    let (symbol, hint) = match mode.as_str() {
-        "open" => (Glyph::Warning, "Allows every site, including private networks."),
-        "offline" => (Glyph::Blocked, "Blocks all connections, including the agent's provider."),
-        _ => (Glyph::Rules, "Only the agent's provider and approved sites."),
-    };
     div()
         .mt(px(theme::SPACE_16))
         .flex()
@@ -1330,17 +1331,6 @@ fn network_settings(mode: &str, services: bool, locked: Option<&'static str>, cx
         .text_size(px(theme::TEXT_MD))
         .text_color(theme::text())
         .child(div().flex().items_center().justify_between().child(crate::approve::MODE_TITLE).child(modes))
-        .child(
-            div()
-                .mt(px(theme::SPACE_8))
-                .flex()
-                .items_center()
-                .gap(px(theme::SPACE_6))
-                .text_size(px(theme::TEXT_SM))
-                .text_color(if mode == "open" { theme::body() } else { theme::muted() })
-                .child(icon(symbol, theme::ICON_SM, if mode == "open" { theme::warning() } else { theme::muted() }))
-                .child(hint),
-        )
         .child(
             checkbox_if(
                 "project-services",
@@ -1819,7 +1809,7 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
                             .map(|l| l.trim_start_matches('✗').trim())
                             .collect();
                         if declined {
-                            notice(Tone::Info, "Nothing was approved", "")
+                            notice(Tone::Info, "Nothing was approved", "What you reviewed is still in the project's files and still waits for approval.")
                         } else {
                             notice(Tone::Fail, "co:op saved nothing", lines.join("\n"))
                         }
@@ -2000,7 +1990,7 @@ pub fn services_panel(shell: &Shell, cx: &mut Context<Shell>) -> Option<Div> {
 
 /// Why a box was refused a host, beside the page, and the rule to add to allow it. Adding the
 /// rule is the person's edit; the waiting request then shows under Needs you for approval.
-/// A blocked host's rule in words: "Allow orbit-web to reach registry.yarnpkg.com (secure web,
+/// A blocked host's rule in words: "Allow orbit-web to reach registry.yarnpkg.com (TLS,
 /// port 443)", read from the rule coop proposes.
 fn rule_words(who: &str, host: &str, yaml: &str) -> String {
     let value = |key: &str| {
@@ -2026,24 +2016,13 @@ fn requested_by(w: &World, project: &str, host: &str) -> Option<String> {
     }
 }
 
-/// When the project's box last tried `host`, among the attempts the page holds.
-fn last_try(w: &World, project: &str, host: &str) -> Option<std::time::SystemTime> {
-    Refusals::agent_attempts(w.net.sources.iter().filter(|s| s.project == project)).filter(|e| e.host == host).filter_map(|e| e.at).max()
-}
-
 pub fn blocked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option<Div> {
     let (project, host) = shell.blocked.clone()?;
     let info = shell.blocked_info.as_ref().filter(|(p, h, _)| *p == project && *h == host).map(|(_, _, i)| i.clone());
     let fork = shell.blocked_fork.clone();
-    // Read from the world this page already holds: asking the shell would lock it again.
-    let dir = w
-        .project(&project)
-        .and_then(|p| match &fork {
-            Some(fork) => p.forks.iter().find(|f| f.name == *fork).map(|f| f.path.clone()),
-            None => Some(p.path.clone()),
-        })
-        .filter(|dir| !dir.is_empty() && !w.demo);
     let said = |text: String, color: gpui::Hsla| div().text_size(px(theme::TEXT_MD)).line_height(px(theme::LINE_MD)).text_color(color).child(text);
+    // The choice, pinned at the panel's foot: the rule Allow adds.
+    let mut foot: Option<Div> = None;
     let mut body = div().id("blocked-body").flex_1().min_h_0().overflow_y_scroll().px(px(theme::SPACE_20)).pb(px(theme::SPACE_20)).flex().flex_col();
     match info.as_deref() {
         None => body = body.child(div().mt(px(theme::SPACE_16)).child(scramble_rows(3, 70, 28.))),
@@ -2074,15 +2053,91 @@ pub fn blocked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
             // One line: who asked, from which checkout, for what. The rule and its approval belong
             // to that checkout.
             let who = requested_by(w, &project, &host).unwrap_or_else(|| "A box".into());
-            body = body.child(div().mt(px(theme::SPACE_16)).child(said(format!("{who} in {checkout} asked for {host}"), theme::text())));
+            body = body.child(div().mt(px(theme::SPACE_16)).child(said(format!("{who} in {checkout} tried to reach {host}"), theme::text())));
             // What the site is; an unknown one gets the caution only where Allow is offered.
             let site = crate::model::site_words(&host);
             if site != crate::model::UNKNOWN_SITE {
                 body = body.child(div().mt(px(theme::SPACE_4)).child(said(site, theme::muted())));
-            } else if b.fix.is_some() {
-                body = body.child(div().mt(px(theme::SPACE_12)).flex().flex_col().child(notice(Tone::Warn, "Unknown site", "Allow it only if you expected it.")));
             }
-            let open = shell.blocked_file;
+            // Every try to reach it, newest first: which agent, where, and when. The runs on the page
+            // and the ones Blocked activity keeps from before, each run once.
+            let kept = shell.activity.kept().filter(|_| !w.demo).unwrap_or_default();
+            let tries = blocked_tries(w, kept, &project, &host);
+            let total = tries.len();
+            // A try names its protocol and port only when they are not the same for all of them.
+            let uniform = tries.windows(2).all(|w| (w[0].2.kind.as_str(), w[0].2.port) == (w[1].2.kind.as_str(), w[1].2.port));
+            // The newest few; the rest on a press.
+            let shown = if shell.blocked_all { 200 } else { 8 };
+            let opened = shell.blocked_try;
+            body = body.child(div().mt(px(theme::SPACE_20)).child(section_label("Tries", Some(fmt_count(total as u64))))).child(
+                div().mt(px(theme::SPACE_6)).flex().flex_col().children(tries.into_iter().take(shown).enumerate().map(|(i, (at, s, e))| {
+                    // A kept record can lack the agent the page's own copy of the run names.
+                    let named = if s.agent.is_empty() { w.net.sources.iter().find(|l| l.record == s.record).map_or("", |l| l.agent.as_str()) } else { s.agent.as_str() };
+                    let agent = if named.is_empty() { "No agent recorded".to_string() } else { live::title(named) };
+                    let how = if e.port == 0 { e.kind.clone() } else { format!("{} · port {}", e.kind, e.port) };
+                    let place = if uniform { s.project.clone() } else { format!("{} · {how}", s.project) };
+                    let on = opened == Some(i);
+                    let row = action(("blocked-try-row", i))
+                        .h(px(theme::HEIGHT_REGULAR))
+                        .px(px(theme::SPACE_8))
+                        .flex()
+                        .items_center()
+                        .gap(px(theme::SPACE_8))
+                        .rounded(px(theme::RADIUS_6))
+                        .text_size(px(theme::TEXT_BASE))
+                        .hover(|s| s.bg(theme::wash_hover()))
+                        .tooltip(tip(if on { "Hides this try's details" } else { "Shows this try's details" }))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.blocked_try = if this.blocked_try == Some(i) { None } else { Some(i) };
+                            cx.notify();
+                        }))
+                        .when(!named.is_empty(), |d| d.child(agent_icon(named, RunKind::Run, theme::ICON_SM, theme::muted())))
+                        .child(div().flex_none().text_color(theme::text()).child(agent))
+                        .child(div().flex_1().min_w_0().text_color(theme::muted()).clipped(place))
+                        .child(div().flex_none().text_color(theme::body()).child(ago(("blocked-try", i), at)))
+                        .child(icon(if on { Glyph::OpensBelow } else { Glyph::Right }, theme::ICON_SM, theme::muted()));
+                    div()
+                        .flex()
+                        .flex_col()
+                        .rounded(px(theme::RADIUS_8))
+                        .when(on, |d| d.bg(theme::wash_hover()))
+                        .child(row)
+                        .when(on, |d| {
+                            d.child(
+                                div()
+                                    .px(px(theme::SPACE_8))
+                                    .pb(px(theme::SPACE_8))
+                                    .pl(px(theme::SPACE_8 + theme::ICON_SM + theme::SPACE_8))
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(theme::SPACE_4))
+                                    .child(fact("When", text(crate::model::weekday_time(at))))
+                                    .child(fact("Request", text(how)))
+                                    .child(fact("Reason", text(super::activity::reason(&e.reason))))
+                                    .child(fact("Run", code(s.record.clone()))),
+                            )
+                        })
+                })),
+            );
+            if total > 8 {
+                let all = shell.blocked_all;
+                let words = match all {
+                    false => format!("Show {} more", fmt_count((total.min(200) - 8) as u64)),
+                    true => format!("Show {} fewer", fmt_count((total.min(200) - 8) as u64)),
+                };
+                body = body.child(
+                    div().mt(px(theme::SPACE_4)).flex().child(
+                        ghost_button("blocked-tries-more", div().flex().items_center().gap(px(theme::SPACE_6)).child(icon(if all { Glyph::Up } else { Glyph::Down }, theme::ICON_SM, theme::muted())).child(words), false)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.blocked_all = !this.blocked_all;
+                                cx.notify();
+                            })),
+                    ),
+                );
+                if all && total > 200 {
+                    body = body.child(div().mt(px(theme::SPACE_6)).text_size(px(theme::TEXT_SM)).text_color(theme::muted()).child(format!("and {} older", fmt_count((total - 200) as u64))));
+                }
+            }
             // The one choice, with its button beside it: the rule Allow adds, its port typed here.
             if let Some(fix) = &b.fix {
                 let draft = crate::ui::blocked::blocked_draft(b, &host);
@@ -2114,6 +2169,7 @@ pub fn blocked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
                     } else {
                         ("Allow", "Adds the rule to the project file and opens its approval. Nothing is allowed until you approve it. Changes apply to new runs.")
                     };
+                    let why = words.as_ref().map_or_else(|| why.to_string(), |words| format!("{words}\n{why}"));
                     ButtonSize::REGULAR.button("blocked-save", label, true)
                         // Keeps where it was drawn, so the window self-test presses it by name.
                         .track_scroll(&shell.scroll("blocked-save").handle)
@@ -2123,46 +2179,62 @@ pub fn blocked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
                     ButtonSize::REGULAR.button("blocked-open", "Open project file", true)
                         .on_click(cx.listener(move |this, _, _, cx| this.open_blocked_file(&file, cx)))
                 };
-                let choice = panel()
-                    .mt(px(theme::SPACE_16))
-                    .p(px(theme::SPACE_12))
+                // The port is asked only when the record does not settle it: a guess, several ports
+                // tried, or none recorded. A try on one known port is allowed as it was made.
+                let ask_port = draft.as_ref().is_some_and(|d| fix.likely || b.port.is_none() || d.tried_words().is_some() || !port_ok);
+                // One line: the rule as protocol, site and port, with Allow at its right. coop's own
+                // words for the rule are the button's tooltip.
+                let yaml = b.edit.as_ref().map_or(fix.yaml.as_str(), |e| e.yaml.as_str());
+                let protocol = yaml.lines().find_map(|l| l.trim().strip_prefix("protocol:")).map_or_else(|| "TLS".to_string(), |p| p.trim().to_uppercase());
+                let quiet = |t: &'static str| div().flex_none().text_size(px(theme::TEXT_BASE)).text_color(theme::muted()).child(t);
+                let choice = div()
                     .flex()
                     .flex_col()
                     .gap(px(theme::SPACE_8))
-                    .map(|d| match (&words, checking) {
-                        (_, true) => d.child(scramble_rows(1, 70, 19.)),
-                        (Some(words), _) => d.child(said(words.clone(), theme::text())),
-                        (None, _) => d,
-                    })
+                    .child(div().text_size(px(theme::TEXT_SM)).font_weight(FontWeight::MEDIUM).text_color(theme::muted()).child("Allow access to this destination"))
                     .child(
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(theme::SPACE_12))
-                            .when_some(draft.as_ref(), |d, draft| {
-                                d.child(div().text_size(px(theme::TEXT_MD)).text_color(theme::body()).child("Port"))
-                                    .child(crate::controls::text_field(&shell.blocked_port).w(px(96.)).text_size(px(theme::TEXT_MD)).font_family(MONO))
-                                    // A host tried on several ports: coop fills none, the person picks one.
-                                    .children(draft.tried_words().map(|tried| {
-                                        div().min_w_0().text_size(px(theme::TEXT_MD)).text_color(theme::muted()).clipped(tried)
-                                    }))
+                            .gap(px(theme::SPACE_8))
+                            .child(div().flex_none().text_size(px(theme::TEXT_BASE)).font_weight(FontWeight::MEDIUM).text_color(theme::body()).child(protocol))
+                            .child(div().min_w_0().font_family(MONO).text_size(px(theme::TEXT_BASE)).text_color(theme::text()).clipped(host.clone()))
+                            .map(|d| match (ask_port, draft.as_ref().and_then(|d| d.text(&typed)).is_some()) {
+                                // A guessed port says so on hover, where the person changes it.
+                                (true, _) => d.child(quiet("port")).child(
+                                    div()
+                                        .id("blocked-port")
+                                        .flex_none()
+                                        .child(crate::controls::text_field(&shell.blocked_port).w(px(72.)).text_size(px(theme::TEXT_BASE)).font_family(MONO))
+                                        .tooltip(tip(match (fix.likely, draft.as_ref().and_then(|d| d.tried_words())) {
+                                            (_, Some(tried)) => tried,
+                                            (true, None) => "co:op proposes this port. Check that the program uses TLS on it.".to_string(),
+                                            (false, None) => "The port to allow".to_string(),
+                                        })),
+                                ),
+                                (false, true) => d.child(quiet("port")).child(div().flex_none().font_family(MONO).text_size(px(theme::TEXT_BASE)).text_color(theme::text()).child(typed.clone())),
+                                (false, false) => d,
                             })
                             .child(div().flex_1())
                             .child(allow),
                     )
-                    .when(fix.likely, |d| {
-                        d.child(
-                            div()
-                                .text_size(px(theme::TEXT_BASE))
-                                .line_height(px(theme::LINE_BASE))
-                                .text_color(theme::muted())
-                                .child("Check that the program uses TLS on the proposed port."),
-                        )
-                    })
                     .when(by_address && !checking && port_ok, |d| {
-                        d.child(div().text_size(px(theme::TEXT_BASE)).line_height(px(theme::LINE_BASE)).text_color(theme::muted()).child(crate::net_rule::ADDRESS_SENTENCE))
+                        d.child(div().text_size(px(theme::TEXT_SM)).line_height(px(theme::LINE_SM)).text_color(theme::muted()).child(crate::net_rule::ADDRESS_SENTENCE))
                     });
-                body = body
+                // The file already holds exactly this rule: only its approval is left.
+                let choice = if exactly && !checking {
+                    div().flex().items_center().gap(px(theme::SPACE_12)).child(div().flex_1().min_w_0().text_size(px(theme::TEXT_SM)).font_weight(FontWeight::MEDIUM).text_color(theme::muted()).child("Access to this destination is pending approval")).child(
+                        ButtonSize::REGULAR
+                            .button("blocked-review", "Review access", true)
+                            .tooltip(tip("Opens the access review with every rule that waits for approval."))
+                            .on_click(cx.listener(|this, _, _, cx| this.add_blocked_rule(cx))),
+                    )
+                } else {
+                    choice
+                };
+                foot = Some(div()
+                    .flex()
+                    .flex_col()
                     .child(choice)
                     .when(!b.edit_error.is_empty(), |d| d.child(div().mt(px(theme::SPACE_8)).flex().flex_col().child(notice(Tone::Warn, "The rule was not added", b.edit_error.clone()))))
                     // A request the file already covers: every covering rule, each on its row, so a
@@ -2172,103 +2244,34 @@ pub fn blocked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
                             covered.iter().map(|rule| said(rule.words(), theme::text())),
                         );
                         if exactly {
-                            d.child(div().mt(px(theme::SPACE_8)).child(said("This rule is already in the project file.".into(), theme::body()))).child(rows)
+                            d
                         } else {
                             d.child(div().mt(px(theme::SPACE_8)).flex().flex_col().child(notice(Tone::Warn, "The project file already asks for more than this", "Nothing was added.")))
                                 .child(rows)
                         }
-                    });
+                    }));
             } else {
                 // coop's own reason when it has one, such as a private address it offers no rule for.
-                let why = if b.no_fix.is_empty() {
-                    "The record does not show a connection type and port that a rule could name. Nothing was allowed.".to_string()
-                } else {
+                // Then the reason coop gave for the tries it read, before the app's own general words.
+                let why = if !b.no_fix.is_empty() {
                     b.no_fix.clone()
+                } else if let Some((_, cause)) = b.causes.first() {
+                    format!("{cause} No rule can allow it.")
+                } else {
+                    "The record does not show a connection type and port that a rule could name. Nothing was allowed.".to_string()
                 };
                 body = body.child(div().mt(px(theme::SPACE_12)).child(said(why, theme::body())));
             }
-            // The facts a person decides by.
-            let asked = match (b.how.as_str(), b.port) {
-                ("", Some(port)) => format!("port {port}"),
-                ("", None) => "not recorded".to_string(),
-                (how, Some(port)) => format!("{} on port {port}", crate::model::protocol_word(how)),
-                (how, None) => format!("{}, no connection recorded", crate::model::protocol_word(how)),
-            };
-            body = body.child(
-                div()
-                    .mt(px(theme::SPACE_16))
-                    .flex()
-                    .flex_col()
-                    .gap(px(theme::SPACE_4))
-                    .child(fact("Request", text(asked)))
-                    // The number the map's row and the strip show, over all of the project's runs on
-                    // the page; coop's own counts cover only the one run it read.
-                    .child(fact("Tries", text(attempts_words(w, &shell.scope, &project, &host))))
-                    .when_some(last_try(w, &project, &host), |d, at| d.child(fact("Last try", ago("blocked-last-try", at).into_any_element()))),
-            );
-            // Where it was read, coop's reasons and the file change: detail for whoever wants it.
-            body = body.child(
-                action("blocked-file-change")
-                    .mt(px(theme::SPACE_12))
-                    .h(px(theme::HEIGHT_SMALL))
-                    .flex()
-                    .items_center()
-                    .gap(px(theme::SPACE_6))
-                    .text_size(px(theme::TEXT_BASE))
-                    .text_color(theme::muted())
-                    .hover(|s| s.text_color(theme::body()))
-                    .child(icon(if open { Glyph::OpensBelow } else { Glyph::Right }, theme::ICON_SM, theme::muted()))
-                    .child(if open { "Hide the details" } else { "Show the details" })
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.blocked_file = !this.blocked_file;
-                        cx.notify();
-                    })),
-            );
-            if open {
-                // Several causes keep coop's split of the run it read, said to be that run's.
-                let split = b.causes.len() > 1;
-                body = body.child(
-                    div()
-                        .mt(px(theme::SPACE_8))
-                        .flex()
-                        .flex_col()
-                        .gap(px(theme::SPACE_4))
-                        .when_some(dir.clone(), |d, dir| d.child(fact("Folder", code(crate::onboard::tilde(std::path::Path::new(&dir))))))
-                        .when(!b.run_id.is_empty(), |d| d.child(fact("Run", code(b.run_id.clone()))))
-                        .children(b.causes.iter().enumerate().map(|(i, &(count, ref why))| {
-                            let why = if split { format!("{why} ({count} in this run)") } else { why.clone() };
-                            fact(if i == 0 { "Why" } else { "" }, text(why))
-                        })),
-                );
-                if let Some(fix) = &b.fix {
-                    // What a press saves: the text coop previewed.
-                    let yaml = b.edit.as_ref().map_or_else(|| fix.yaml.clone(), |e| e.yaml.clone());
-                    let copy = yaml.clone();
-                    body = body
-                        .child(
-                            div()
-                                .mt(px(theme::SPACE_12))
-                                .flex()
-                                .items_center()
-                                .gap(px(theme::SPACE_8))
-                                .child(div().flex_1().min_w_0().text_size(px(theme::TEXT_BASE)).text_color(theme::muted()).clipped(format!("{} in {}", fix.key, fix.file)))
-                                .child(ButtonSize::SMALL.button("blocked-copy", "Copy rule", false).on_click(cx.listener(move |this, _, _, cx| this.copy(&copy, cx)))),
-                        )
-                        .child(
-                            panel()
-                                .mt(px(theme::SPACE_8))
-                                .p(px(theme::SPACE_12))
-                                .bg(theme::bg())
-                                .font_family(MONO)
-                                .text_size(px(theme::TEXT_BASE))
-                                .line_height(px(theme::LINE_MD)) // looser: code reads line by line
-                                .text_color(theme::text())
-                                .children(yaml.lines().map(|l| div().child(l.to_string()))),
-                        );
-                }
-            }
         }
     }
+    // The title is the request as an address: its protocol and port when the record has them.
+    let address = match info.as_deref().filter(|b| b.failed.is_empty() && !b.unrecorded && (b.host.is_empty() || b.host.eq_ignore_ascii_case(&host))) {
+        Some(b) => {
+            let proto = if b.how.len() <= 4 && !b.how.contains(' ') { b.how.as_str() } else { "" };
+            crate::approve::destination_line(&host, &b.port.into_iter().collect::<Vec<_>>(), proto)
+        }
+        None => host.clone(),
+    };
     Some(
         div()
             .w(px(PANEL_WIDTH))
@@ -2283,10 +2286,11 @@ pub fn blocked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
                 // Red, as the map and the tables show a blocked host.
                 Some(("Blocked", theme::danger())),
                 Some(div().child(project.clone())),
-                div().font_family(MONO).child(host),
+                div().font_family(MONO).child(address),
                 icon_button("close-blocked", Glyph::Close, "Closes the panel").on_click(cx.listener(|this, _, _, cx| this.close_blocked(cx))),
             ))
-            .child(body.scrolled(&shell.scroll("blocked-body"))),
+            .child(body.scrolled(&shell.scroll("blocked-body")))
+            .children(foot.map(|foot| div().flex_none().px(px(theme::SPACE_20)).py(px(theme::SPACE_16)).border_t_1().border_color(theme::rule()).child(foot))),
     )
 }
 
@@ -2710,8 +2714,8 @@ mod tests {
         assert_eq!(site_words("registry.npmjs.org.evil.net"), UNKNOWN_SITE);
 
         let yaml = "  - to: {domain: \"registry.yarnpkg.com\"}\n    protocol: tls\n    ports: [443]\n";
-        assert_eq!(rule_words("orbit-web", "registry.yarnpkg.com", yaml), "Allow orbit-web to reach registry.yarnpkg.com (secure web, port 443)");
-        assert_eq!(rule_words("orbit-web", "db", "  - to: {service: db}\n    protocol: tcp\n    ports: [5432, 5433]\n"), "Allow orbit-web to reach db (other, ports 5432, 5433)");
+        assert_eq!(rule_words("orbit-web", "registry.yarnpkg.com", yaml), "Allow orbit-web to reach registry.yarnpkg.com (TLS, port 443)");
+        assert_eq!(rule_words("orbit-web", "db", "  - to: {service: db}\n    protocol: tcp\n    ports: [5432, 5433]\n"), "Allow orbit-web to reach db (TCP, ports 5432, 5433)");
         assert_eq!(rule_words("orbit-web", "x.example", ""), "Allow orbit-web to reach x.example");
     }
 
@@ -2947,10 +2951,10 @@ mod tests {
         assert_eq!(endpoint("::1", 8443), "[::1]:8443");
     }
 
-    /// A project with two runs that were both refused one host: the map's row, the strip and the
-    /// panel that row opens show the same total, not one run's.
+    /// A project with two runs that were both refused one host: the map's row and the strip show
+    /// the same total, not one run's.
     #[test]
-    fn the_blocked_panel_counts_every_run_the_map_counts() {
+    fn the_strip_counts_every_run_the_map_counts() {
         use crate::model::Refused;
         let refused = |n: usize| Refusals { events: (0..n).map(|_| Refused { host: "pypi.org".into(), ..Default::default() }).collect(), ..Default::default() };
         let run = |id: &str, n: usize| NetSource { project: "api".into(), run: id.into(), record: id.into(), refusals: refused(n), ..Default::default() };
@@ -2964,25 +2968,50 @@ mod tests {
         let scope = Scope { project: Some("api".into()), ..Default::default() };
         let map = blocked_rows(&w, &scope);
         let strip = w.network_counts(&scope, &w.sources_in(&scope)).attempts;
-        let panel = blocked_attempts(&w, &scope, "api", "pypi.org");
         assert_eq!(map, [("pypi.org".to_string(), 7)]);
         assert_eq!(strip, crate::model::fmt_count(7));
-        assert_eq!(panel, 7, "both runs, not the one coop read");
-        // One run picked on the page: all three count that run alone.
-        let one = Scope { run: Some("r2".into()), ..scope.clone() };
-        assert_eq!((blocked_rows(&w, &one)[0].1, blocked_attempts(&w, &one, "api", "pypi.org")), (4, 4));
-        // Opened from Needs you while the page shows a run that never tried the host: no row there,
-        // so the panel counts the project's every run, never 0 and never another project's.
-        let mut w = w;
-        w.net.sources[1].refusals = Refusals::default();
-        assert!(blocked_rows(&w, &one).is_empty());
-        assert_eq!(blocked_attempts(&w, &one, "api", "pypi.org"), 3);
-        assert_eq!(blocked_attempts(&w, &one, "api", "example.org"), 0);
-        // All projects: the row sums api's and web's attempts, so the panel names its project.
-        let all = Scope::default();
-        assert_eq!(blocked_rows(&w, &all), [("pypi.org".to_string(), 8)]);
-        assert_eq!(attempts_words(&w, &all, "api", "pypi.org"), "3 in api");
-        assert_eq!(attempts_words(&w, &scope, "api", "pypi.org"), "3");
+    }
+
+    /// The blocked panel lists one project's every recorded try at a host, whatever the page shows:
+    /// a run's kept record stands for the page's copy of it, and coop's own checks are left out.
+    #[test]
+    fn the_blocked_panel_lists_the_projects_tries_from_the_page_and_the_kept_records() {
+        use crate::model::Refused;
+        let at = |secs: u64| Some(std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs));
+        let tries = |host: &str, times: &[u64]| Refusals {
+            events: times.iter().map(|&t| Refused { host: host.into(), at: at(t), ..Default::default() }).collect(),
+            ..Default::default()
+        };
+        let run = |id: &str, project: &str, folder: &str, refusals: Refusals| NetSource {
+            project: project.into(),
+            record: id.into(),
+            detail: folder.into(),
+            refusals,
+            ..Default::default()
+        };
+        let mut api = project("api", "", &[], &[]);
+        api.path = "/work/api".into();
+        let mut web = project("web", "", &[], &[]);
+        web.path = "/work/web".into();
+        // The page holds the newest try of r1 only; its kept record holds all three.
+        let live = vec![run("r1", "api", "session", tries("pypi.org", &[30])), run("r9", "web", "session", tries("pypi.org", &[50]))];
+        let check = Refusals { setup: true, ..tries("pypi.org", &[45]) };
+        let kept = vec![
+            run("r1", "api", "/work/api", tries("pypi.org", &[10, 20, 30])),
+            run("r0", "api", "/work/api", tries("pypi.org", &[5])),
+            run("c1", "api", "/work/api", check),
+            run("x1", "web", "/work/web", tries("pypi.org", &[40])),
+        ];
+        let w = World { projects: vec![api, web], net: Net { sources: live, ..Default::default() }, ..Default::default() };
+        let listed = |kept: &[NetSource], project: &str, host: &str| {
+            blocked_tries(&w, kept, project, host).into_iter().map(|(_, s, e)| (s.record.clone(), e.at)).collect::<Vec<_>>()
+        };
+        // Newest first, each run once, the other project's tries and coop's check left out.
+        assert_eq!(listed(&kept, "api", "pypi.org"), [("r1".to_string(), at(30)), ("r1".into(), at(20)), ("r1".into(), at(10)), ("r0".into(), at(5))]);
+        // Before the kept records are read, the page's own runs.
+        assert_eq!(listed(&[], "api", "pypi.org"), [("r1".to_string(), at(30))]);
+        assert_eq!(listed(&kept, "web", "pypi.org").len(), 2);
+        assert!(listed(&kept, "api", "example.org").is_empty());
     }
 
     /// A refusal whose destination coop could not read is an attempt, but no host: the map's

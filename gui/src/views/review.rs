@@ -4197,8 +4197,9 @@ fn branch_info(w: &World, p: &Project, b: &Branch, state: Div) -> Div {
         .flex()
         .flex_col()
         .gap(px(theme::SPACE_2))
-        .child(div().flex().items_center().gap(px(theme::SPACE_8)).child(title).child(label))
-        .child(state)
+        // The repository's name keeps the whole first line; the branch gives way on the second.
+        .child(title)
+        .child(div().flex().items_center().gap(px(theme::SPACE_8)).child(state.flex_none()).child(label))
 }
 
 fn branch_count(n: usize, label: &str) -> Div {
@@ -5396,6 +5397,32 @@ const BODY_LINES: usize = 4;
 
 /// How many of a branch's unpushed commits the list shows before "Show more".
 const BRANCH_ROWS: usize = 6;
+/// The words of a Show more or Show fewer button, after the arrow for the way the list goes.
+fn fold_words(glyph: Glyph, words: String) -> Div {
+    div().flex().items_center().gap(px(theme::SPACE_6)).child(icon(glyph, theme::ICON_SM, theme::muted())).child(words)
+}
+
+/// The row under a list of commits: "Show N more" at its left and "Show fewer" at its right, set
+/// in so the left words start under the commits' subjects. Nothing with neither.
+fn more_fewer(more: Option<Stateful<Div>>, fewer: Option<Stateful<Div>>) -> Option<gpui::AnyElement> {
+    if more.is_none() && fewer.is_none() {
+        return None;
+    }
+    Some(
+        div()
+            .flex_none()
+            .ml(px(theme::SPACE_12))
+            .pl(px(theme::SPACE_12 + 20. + theme::SPACE_12 - theme::SPACE_8))
+            .pr(px(ROW_INSET))
+            .flex()
+            .items_center()
+            .children(more)
+            .child(div().flex_1())
+            .children(fewer)
+            .into_any_element(),
+    )
+}
+
 /// How many shipped commits a repository's group reads ahead before anyone asks for more.
 const SHIPPED_PRELOAD: usize = 40;
 
@@ -5962,29 +5989,18 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
                 },
             );
         }
-        if found.is_none() && !folded && rows < b.ahead.len() {
-            let more = p.name.clone();
-            list.push(
-                // Its words start under the commits' subjects.
-                ghost_button(("branch-more", i), format!("Show {} more", b.ahead.len() - rows), false)
-                    .justify_start()
-                    .ml(px(theme::SPACE_12))
-                    .pl(px(theme::SPACE_12 + 20. + theme::SPACE_12))
-                    .on_click(cx.listener(move |this, _, _, cx| this.show_branch_rows(&more, Some(usize::MAX), cx)))
-                    .into_any_element(),
-            );
-        }
-        // Every commit shown after a press on Show more: the same place takes the list back.
-        if found.is_none() && !folded && rows > BRANCH_ROWS && rows == b.ahead.len() && open_at.is_none_or(|at| at < BRANCH_ROWS) {
-            let fewer = p.name.clone();
-            list.push(
-                ghost_button(("branch-fewer", i), "Show fewer", false)
-                    .justify_start()
-                    .ml(px(theme::SPACE_12))
-                    .pl(px(theme::SPACE_12 + 20. + theme::SPACE_12))
-                    .on_click(cx.listener(move |this, _, _, cx| this.show_branch_rows(&fewer, None, cx)))
-                    .into_any_element(),
-            );
+        // One row under the commits: more of them at its left, back to the first few at its right.
+        if found.is_none() && !folded {
+            let more = (rows < b.ahead.len()).then(|| {
+                let name = p.name.clone();
+                ghost_button(("branch-more", i), fold_words(Glyph::Down, format!("Show {} more", b.ahead.len() - rows)), false)
+                    .on_click(cx.listener(move |this, _, _, cx| this.show_branch_rows(&name, Some(usize::MAX), cx)))
+            });
+            let fewer = (rows > BRANCH_ROWS && open_at.is_none_or(|at| at < BRANCH_ROWS)).then(|| {
+                let name = p.name.clone();
+                ghost_button(("branch-fewer", i), fold_words(Glyph::Up, format!("Show {} fewer", rows - BRANCH_ROWS)), false).on_click(cx.listener(move |this, _, _, cx| this.show_branch_rows(&name, None, cx)))
+            });
+            list.extend(more_fewer(more, fewer));
         }
     }
     }
@@ -6024,6 +6040,9 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
         let newest = mine.first().map(|&i| commits[i]);
         if poll && !unfolded && let Some(c) = newest {
             shell.sync_actions(w, &[c], list.len(), cx);
+            if let Some(p) = w.project(&c.project) {
+                shell.sync_commit_actions(p, &c.sha, cx);
+            }
         }
         let checks = newest.and_then(|c| w.project(&c.project).and_then(|p| shell.actions.commit(p, &c.sha))).map(|summary| {
             actions::badge(shell, SharedString::from(format!("shipped-fold-actions-{gi}")), summary, true, cx)
@@ -6117,45 +6136,36 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
                 .into_any_element(),
         );
     }
-    // The rest of the group's shipped commits, or older ones its history has not read yet.
+    // The rest of the group's shipped commits, or older ones its history has not read yet, at the
+    // row's left; back to the first few at its right.
     if grouped && unfolded {
         let (name, left) = (key.clone(), mine.len() - rows);
-        let more = |id: String, words: String| {
-            ghost_button(SharedString::from(id), words, false).justify_start().ml(px(theme::SPACE_12)).pl(px(theme::SPACE_12 + 20. + theme::SPACE_12))
-        };
-        if left > 0 {
-            list.push(
-                more(format!("shipped-more-{gi}"), format!("Show {} more", left.min(SHIPPED_MORE)))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.shipped_rows.insert(name.clone(), rows + SHIPPED_MORE);
-                        cx.notify();
-                    }))
-                    .into_any_element(),
-            );
+        let more = if left > 0 {
+            Some(ghost_button(SharedString::from(format!("shipped-more-{gi}")), fold_words(Glyph::Down, format!("Show {} more", left.min(SHIPPED_MORE))), false).on_click(cx.listener(
+                move |this, _, _, cx| {
+                    this.shipped_rows.insert(name.clone(), rows + SHIPPED_MORE);
+                    cx.notify();
+                },
+            )))
         } else if !more_history.is_empty() {
-            list.push(
-                more(format!("shipped-older-{gi}"), "Read older commits".into())
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        for path in &more_history {
-                            live::more_history(path);
-                        }
-                        this.shipped_rows.insert(name.clone(), rows + SHIPPED_MORE);
-                        cx.notify();
-                    }))
-                    .into_any_element(),
-            );
-        }
-        if rows > SHIPPED_ROWS && open_at.is_none_or(|at| at < SHIPPED_ROWS) {
+            Some(ghost_button(SharedString::from(format!("shipped-older-{gi}")), fold_words(Glyph::Down, "Read older commits".into()), false).on_click(cx.listener(move |this, _, _, cx| {
+                for path in &more_history {
+                    live::more_history(path);
+                }
+                this.shipped_rows.insert(name.clone(), rows + SHIPPED_MORE);
+                cx.notify();
+            })))
+        } else {
+            None
+        };
+        let fewer = (rows > SHIPPED_ROWS && open_at.is_none_or(|at| at < SHIPPED_ROWS)).then(|| {
             let name = key.clone();
-            list.push(
-                more(format!("shipped-fewer-{gi}"), "Show fewer".into())
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.shipped_rows.remove(&name);
-                        cx.notify();
-                    }))
-                    .into_any_element(),
-            );
-        }
+            ghost_button(SharedString::from(format!("shipped-fewer-{gi}")), fold_words(Glyph::Up, format!("Show {} fewer", rows - SHIPPED_ROWS)), false).on_click(cx.listener(move |this, _, _, cx| {
+                this.shipped_rows.remove(&name);
+                cx.notify();
+            }))
+        });
+        list.extend(more_fewer(more, fewer));
     }
     }
     // More commits are coming: a row of changing characters where the next one will be, so the

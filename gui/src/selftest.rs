@@ -2215,8 +2215,10 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     press_drawn(cx, "blocked-host-count").await;
     check("Blocked sites opens the site ranking", activity(cx) == Some(true));
     press_drawn(cx, "activity row 0").await;
+    let panel = |cx: &mut gpui::AsyncApp| window.update(cx, |s, _, _| s.blocked.is_some()).unwrap_or(false);
+    let opened = panel(cx) && activity(cx) == Some(true);
     key(cx, "escape");
-    check("host drill-down opens Attempts and Escape clears its filter", activity(cx) == Some(false));
+    check("a blocked site's row opens its panel beside the ranking, and Escape closes only the panel", opened && !panel(cx) && activity(cx) == Some(true));
     key(cx, "escape");
     check("Escape returns to the map", activity(cx).is_none() && state(cx).0 == Page::Network);
     let _ = window.update(cx, |s, _, cx| s.open_record("atlas-api", "c2d8", cx));
@@ -3571,7 +3573,8 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     send(cx, Vec::new());
     let _ = window.update(cx, |shell, window, cx| window.focus(&gpui::Focusable::focus_handle(shell.answer_input.read(cx), cx), cx));
     send(cx, Vec::new());
-    // The panel's one text box is the answer box, and it has the keyboard: a typed key lands in it.
+    // The question's own field answers it and the box at the panel's foot writes to the agent:
+    // both are drawn at once, and a typed key lands in the one that has the keyboard.
     let type_x = |cx: &mut gpui::AsyncApp| {
         let _ = cx.update_window(any, |_, window, cx| {
             window.dispatch_keystroke(Keystroke { modifiers: Modifiers::default(), key: "x".into(), key_char: Some("x".into()) }, cx);
@@ -3580,23 +3583,18 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     };
     type_x(cx);
     let typed_answer = window.update(cx, |shell, _, cx| shell.answer_input.read(cx).text() == "x" && shell.thread_input.read(cx).text().is_empty()).unwrap_or(false);
-    // Its switch turns it into the message box to the agent and back; the answer stays.
-    let _ = window.update(cx, |shell, window, cx| shell.ask_agent_instead(true, window, cx));
+    let _ = window.update(cx, |shell, window, cx| window.focus(&gpui::Focusable::focus_handle(shell.thread_input.read(cx), cx), cx));
     send(cx, Vec::new());
     type_x(cx);
-    let to_agent = window.update(cx, |shell, _, cx| shell.asking_agent && shell.thread_input.read(cx).text() == "x").unwrap_or(false);
-    let _ = window.update(cx, |shell, window, cx| {
-        shell.thread_input.update(cx, |i, cx| i.set_text("", cx));
-        shell.ask_agent_instead(false, window, cx);
-    });
-    send(cx, Vec::new());
-    let back = window.update(cx, |shell, _, cx| !shell.asking_agent && shell.answer_input.read(cx).text() == "x").unwrap_or(false);
+    let to_agent = window.update(cx, |shell, _, cx| shell.thread_input.read(cx).text() == "x" && shell.answer_input.read(cx).text() == "x").unwrap_or(false);
+    let both = window.update(cx, |shell, _, cx| shell.answer_input.read(cx).drawn().is_some() && shell.thread_input.read(cx).drawn().is_some()).unwrap_or(false);
+    let _ = window.update(cx, |shell, _, cx| shell.thread_input.update(cx, |i, cx| i.set_text("", cx)));
     check(
-        "a blocked task's one text box answers, and its switch writes to the agent and back",
-        typed_answer && to_agent && back,
+        "a blocked task's question has its own answer field, and the box at the foot writes to the agent",
+        typed_answer && to_agent && both,
     );
-    if !(typed_answer && to_agent && back) {
-        println!("      answered {typed_answer:?}, to the agent {to_agent:?}, back {back:?}");
+    if !(typed_answer && to_agent && both) {
+        println!("      answered {typed_answer:?}, to the agent {to_agent:?}, both drawn {both:?}");
     }
     let _ = window.update(cx, |shell, _, cx| shell.answer_input.update(cx, |i, cx| i.set_text("B", cx)));
     send(cx, Vec::new());
@@ -6929,7 +6927,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     let saved = saved && dropped;
     check("a saved subtask is rewritten in its row, Return keeps it, and one left empty is removed", lit && saved);
 
-    // Blocked activity: coop's setup checks come in on the chip, and rule creation starts in the host detail.
+    // Blocked activity: coop's setup checks come in on the chip, and a row opens the site's panel.
     let _ = window.update(cx, |s, _, cx| {
         s.go(Page::Network, cx);
         s.open_activity(true, false, cx);
@@ -6944,11 +6942,10 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     check("coop's setup checks are hidden until their chip is pressed", hidden && shown && !setup(cx));
     press_drawn(cx, "activity row 0").await;
     send(cx, vec![]);
-    check(
-        "a blocked destination shows its attempts first",
-        window.update(cx, |s, _, _| s.showing_activity() && !s.activity.view.hosts && s.blocked.is_none()).unwrap_or(false),
-    );
-    // Create rule… and the panel's Allow are pressed where they were last drawn, found by name.
+    // A row opens the site's panel beside the list, which stays open.
+    let opened = window.update(cx, |s, _, _| s.blocked.is_some() && s.showing_activity()).unwrap_or(false);
+    check("a blocked try's row opens that site's panel beside the list", opened);
+    // The panel's Allow is pressed where it was last drawn, found by name.
     let press = |cx: &mut gpui::AsyncApp, name: &str| {
         let at = window.update(cx, |s, _, _| s.scroll(name).handle.bounds()).ok().filter(|b| b.size.width > px(0.));
         if let Some(b) = at {
@@ -6957,10 +6954,6 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         send(cx, vec![]);
         at.is_some()
     };
-    // The fix opens beside the list, which stays open, as Create rule… does from the sidebar.
-    let pressed = press(cx, "activity-rule");
-    let allowed = window.update(cx, |s, _, _| s.blocked.as_ref().is_some_and(|(_, host)| host == "registry.yarnpkg.com") && s.showing_activity()).unwrap_or(false);
-    check("Create rule opens the selected host's fix", pressed && allowed);
     let pressed = press(cx, "blocked-save");
     check("Allow on the fix opens access review", pressed && window.update(cx, |s, _, _| s.approval.is_some() && s.blocked.is_none()).unwrap_or(false));
 

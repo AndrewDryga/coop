@@ -200,6 +200,21 @@ impl Shell {
         }
     }
 
+    /// Reads the checks of one commit the recent runs do not hold, such as the newest shipped
+    /// commit of a branch whose remote has moved on since.
+    pub(super) fn sync_commit_actions(&mut self, p: &Project, sha: &str, cx: &mut Context<Self>) {
+        let repo = p.github.to_ascii_lowercase();
+        if repo.is_empty() || self.actions.pending.len() >= MAX_REPOS - 1 || self.actions.pending.contains_key(&repo) {
+            return;
+        }
+        let Some(entry) = self.actions.repos.get(&repo) else { return };
+        let Some(recent) = &entry.recent else { return };
+        if recent.needs_detail(sha) && !entry.details.get(sha).is_some_and(|d| d.covers(false)) {
+            let detail = Some((sha.to_owned(), false, recent.clone()));
+            self.load_actions(p, detail, false, cx);
+        }
+    }
+
     fn selected_actions(&mut self, w: &World, cx: &mut Context<Self>) {
         let name = self.landing.as_ref().map(Landing::project).or(self.scope.project.as_deref());
         let Some(project) = name.and_then(|name| w.project(name)).filter(|p| !p.github.is_empty()) else { return };

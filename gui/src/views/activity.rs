@@ -23,7 +23,6 @@ pub struct View {
 #[derive(Clone, Hash, PartialEq)]
 enum Filter {
     Host(String),
-    Run(String),
     Time(i64, i64),
 }
 
@@ -81,6 +80,11 @@ impl Activity {
             self.cached.take();
         }
         self.loading = false;
+    }
+
+    /// The runs kept from before the page's own, for the blocked site's panel.
+    pub fn kept(&self) -> Option<&[NetSource]> {
+        self.archive.as_ref().map(|a| a.sources.as_slice())
     }
 
     fn top(&self) {
@@ -236,7 +240,7 @@ struct Results {
     distribution: Option<Distribution>,
 }
 
-fn reason(code: &str) -> String {
+pub(crate) fn reason(code: &str) -> String {
     match code {
         "unapproved_name" => "Site not approved".into(),
         "wrong_port" => "Port not approved".into(),
@@ -263,27 +267,36 @@ impl Results {
         let mut hidden_setup = 0;
         let terms: Vec<_> = search.split_whitespace().collect();
         for &(s, stored) in sources {
-            if filters.iter().any(|f| matches!(f, Filter::Run(id) if *id != s.record)) {
-                continue;
-            }
             let r = &s.refusals;
             let session =
                 if !r.session.is_empty() { r.session.as_str() } else { stored.map(|p| p.refusals.session.as_str()).unwrap_or_default() };
             let agent = if !s.agent.is_empty() { &s.agent } else { stored.map(|p| &p.agent).unwrap_or(&s.agent) };
             let path =
                 [Some(s), stored].into_iter().flatten().find(|s| s.detail.starts_with('/')).map(|s| s.detail.clone()).unwrap_or_default();
-            let mut details = Facts::titled(if path.is_empty() { s.project.clone() } else { path.clone() });
-            details.heading = Some("Show only this run".into());
-            if !session.is_empty() && session != s.record {
-                details = details.pair("Session", vec![FactText::Mono(session.to_string())]);
+            // What ran and where first, then when, then the ids, and last what a click does.
+            let title = if agent.is_empty() { s.project.clone() } else { format!("{} · {}", s.project, live::title(agent)) };
+            let mut details = Facts::titled(title);
+            if !path.is_empty() {
+                details = details.line(vec![FactText::Mono(crate::onboard::tilde(std::path::Path::new(&path)))]);
             }
-            details = details.pair("Run", vec![FactText::Mono(s.record.clone())]);
+            details.rows.push(Fact::Rule);
             if let Some(at) = r.started {
                 details = details.pair("Started", vec![FactText::Ago(at)]);
             }
-            if let Some(at) = r.through {
-                details = details.pair("Through", vec![FactText::Ago(at)]);
+            match (r.started, r.through) {
+                (Some(from), Some(to)) => {
+                    let ran = to.duration_since(from).unwrap_or_default().as_secs();
+                    details = details.pair("Ran for", vec![FactText::Text(crate::model::fmt_dur(ran))]);
+                }
+                (None, Some(to)) => details = details.pair("Through", vec![FactText::Ago(to)]),
+                _ => {}
             }
+            // An id is long and only told apart by its start.
+            let short = |id: &str| id.chars().take(16).collect::<String>();
+            if !session.is_empty() && session != s.record {
+                details = details.pair("Session", vec![FactText::Mono(short(session))]);
+            }
+            details = details.pair("Run", vec![FactText::Mono(short(&s.record))]);
             let counter = |n: Option<u64>, lower| recorded(n.unwrap_or_default(), n.is_some(), lower);
             if r.dns.is_some() || r.tls.is_some() || r.packets.is_some() {
                 details = details.pair(
@@ -316,7 +329,7 @@ impl Results {
                 // The chart draws every bar a time filter could pick, so it ignores that filter.
                 if !filters.iter().all(|filter| match filter {
                     Filter::Host(host) => !e.unnamed && host == &e.host,
-                    Filter::Time(..) | Filter::Run(_) => true,
+                    Filter::Time(..) => true,
                 }) {
                     continue;
                 }
@@ -614,7 +627,16 @@ fn table_row(i: usize, results: &Results, hosts: bool, cx: &mut Context<Shell>) 
     let e = &row.event;
     let run = &row.origin;
     let port = if e.port == 0 { e.kind.clone() } else { format!("{} · port {}", e.kind, e.port) };
-    let filter = if hosts { Filter::Host(e.host.clone()) } else { Filter::Run(run.record.clone()) };
+    let filter = Filter::Host(e.host.clone());
+    // A click opens the site's panel, where it is reviewed and allowed, for the checkout that
+    // tried: the row's own, or for a site the newest that is still in the app.
+    let mut tried: Vec<(String, String, u16, String, usize)> = match host {
+        Some(h) => h.targets.iter().map(|((path, home, port), at)| (path.clone(), home.clone(), *port, results.attempts[*at].origin.record.clone(), *at)).collect(),
+        None => vec![(run.path.clone(), run.home.clone(), e.port, run.record.clone(), 0)],
+    };
+    tried.sort_by_key(|t| t.4);
+    let opens = !e.unnamed && !run.setup;
+    let site = e.host.clone();
     // A row can change under a stationary pointer when filtering.
     let id = if hosts { format!("blocked-host-{}", e.host) } else { format!("blocked-attempt-{}-{i}-{:?}", run.record, e.at) };
     let item = crate::controls::probe(interactive(line().id(gpui::SharedString::from(id))), || format!("activity row {i}"))
@@ -623,21 +645,42 @@ fn table_row(i: usize, results: &Results, hosts: bool, cx: &mut Context<Shell>) 
         .border_color(theme::rule())
         .hover(|s| s.bg(theme::wash_hover()))
         .map(|d| match hosts {
+            true if opens => d.tooltip(tip(format!("Opens {} to review and allow it", e.host))),
             true => d.tooltip(tip(format!("Shows every try to reach {}", e.host))),
             false => {
-                let details = run.details.clone();
+                let mut details = run.details.clone();
+                if opens {
+                    details.rows.push(Fact::Rule);
+                    details = details.line(vec![FactText::Quiet("Opens this site to review and allow it".into())]);
+                }
                 d.tooltip(fact_tip(move || details.clone()))
             }
         })
         .on_click(cx.listener(move |this, _, _, cx| {
-            let a = &mut this.activity;
-            if !hosts || !a.filters.contains(&filter) {
-                a.toggle(filter.clone());
-            } else {
-                a.top();
+            let target = opens
+                .then(|| {
+                    let w = this.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+                    tried.iter().find_map(|(path, home, port, record, _)| {
+                        let (project, fork) = checkout_at(&w, path, home)?;
+                        Some(RuleTarget { project, fork, path: path.clone(), record: record.clone(), port: *port })
+                    })
+                })
+                .flatten();
+            if let Some(target) = target {
+                return this.open_blocked_target(&site, &target, cx);
             }
-            a.view.hosts = false;
-            cx.notify();
+            // Nothing to allow it for: co:op's own check, a try with no site name, or a checkout
+            // that is no longer in the app. A site's row still lists its tries.
+            if hosts {
+                let a = &mut this.activity;
+                if !a.filters.contains(&filter) {
+                    a.toggle(filter.clone());
+                }
+                a.view.hosts = false;
+                cx.notify();
+            } else if opens {
+                this.say("This checkout is no longer in the app", cx);
+            }
         }));
     if let Some(h) = host {
         let mut agents: Vec<&String> = h.agents.iter().collect();
@@ -696,82 +739,33 @@ pub struct RuleTarget {
     pub port: u16,
 }
 
-impl RuleTarget {
-    fn checkout(&self) -> String {
-        let mut label = self.project.clone();
-        if let Some(fork) = &self.fork {
-            label.push_str(&format!(" / {fork}"));
+/// The project, and its fork, whose checkout is at `path`. Only simulated records are found by
+/// display name: an old checkout can share its folder's name with an unrelated project.
+fn checkout_at(w: &World, path: &str, home: &str) -> Option<(String, Option<String>)> {
+    w.projects.iter().find_map(|p| {
+        if w.demo {
+            return (p.name == home).then(|| (p.name.clone(), None));
         }
-        if self.port > 0 {
-            label.push_str(&format!(" · {}", self.port));
+        if path.is_empty() {
+            return None;
         }
-        label
-    }
+        if p.path == path {
+            return Some((p.name.clone(), None));
+        }
+        p.forks.iter().find(|f| f.path == path).map(|f| (p.name.clone(), Some(f.name.clone())))
+    })
 }
 
 impl Host {
+    #[cfg(test)]
     fn targets(&self, results: &Results, w: &World) -> Vec<RuleTarget> {
         self.targets
             .iter()
             .filter_map(|((path, home, port), i)| {
-                // Only simulated records can be resolved by display name. An old
-                // checkout can share its basename with an unrelated project.
-                let (project, fork) = w.projects.iter().find_map(|p| {
-                    if w.demo {
-                        return (p.name == *home).then_some((p, None));
-                    }
-                    if path.is_empty() {
-                        return None;
-                    }
-                    if p.path == *path {
-                        return Some((p, None));
-                    }
-                    p.forks.iter().find(|f| f.path == *path).map(|f| (p, Some(f.name.clone())))
-                })?;
-                Some(RuleTarget {
-                    project: project.name.clone(),
-                    fork,
-                    path: path.clone(),
-                    record: results.attempts[*i].origin.record.clone(),
-                    port: *port,
-                })
+                let (project, fork) = checkout_at(w, path, home)?;
+                Some(RuleTarget { project, fork, path: path.clone(), record: results.attempts[*i].origin.record.clone(), port: *port })
             })
             .collect()
-    }
-}
-
-fn rule_action(shell: &Shell, rows: &Results, w: &World, cx: &mut Context<Shell>) -> Div {
-    const MENU: &str = "blocked-rule";
-    let host = &rows.hosts[0];
-    let name = rows.attempts[host.latest].event.host.clone();
-    let mut targets = host.targets(rows, w);
-    let wrap = div().relative().flex_none().flex().items_center().gap(px(theme::SPACE_12));
-    // The handle keeps where the button was drawn, so the window self-test presses it by name.
-    let button = button("activity-rule", "Create rule…", false).track_scroll(&shell.scroll("activity-rule").handle);
-    match targets.len() {
-        0 => wrap.child(caption(if host.targets.is_empty() { "No rule available" } else { "Checkout unavailable" }.into())),
-        1 => {
-            let target = targets.pop().unwrap();
-            wrap.child(caption(target.checkout())).child(button.on_click(cx.listener(move |this, _, _, cx| {
-                this.open_blocked_target(&name, &target, cx);
-            })))
-        }
-        _ => wrap
-            .child(
-                button
-                    .child(icon(Glyph::OpensBelow, theme::ICON_SM, theme::muted()))
-                    .on_click(cx.listener(|this, _, _, cx| this.toggle_run_menu(MENU, "", cx))),
-            )
-            .when(shell.run_menu == Some(MENU), |d| {
-                let menu = crate::pieces::menu_card("menu-blocked-rule", theme::MENU_LIST, cx);
-                let items = targets.into_iter().enumerate().map(|(i, target)| {
-                    let host = name.clone();
-                    menu_row(("rule-checkout", i), None, target.checkout(), None, false)
-                        .tooltip(tip(target.path.clone()))
-                        .on_click(cx.listener(move |this, _, _, cx| this.open_blocked_target(&host, &target, cx)))
-                });
-                d.child(gpui::deferred(menu.top(relative(1.)).right_0().below_gap(6.).children(items)))
-            }),
     }
 }
 
@@ -822,15 +816,13 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
         .children(pinned)
         .children(a.filters.iter().enumerate().map(|(i, f)| {
             let text = match f {
-                Filter::Run(id) => format!("Run {}", id.chars().take(7).collect::<String>()),
                 Filter::Host(name) => name.clone(),
                 Filter::Time(lo, hi) => {
                     let (from, to) = (bound(*lo), bound(hi - 1));
                     if hi - lo <= 3600 { from } else { format!("{from} – {to}") }
                 }
             };
-            let run = if let Filter::Run(id) = f { Some(id.as_str()) } else { None };
-            chip(("clear-filter", i).into(), text, "Remove this filter".into(), run).on_click(cx.listener(move |this, _, _, cx| {
+            chip(("clear-filter", i).into(), text, "Remove this filter".into(), None).on_click(cx.listener(move |this, _, _, cx| {
                 if i < this.activity.filters.len() {
                     this.activity.filters.remove(i);
                 }
@@ -868,7 +860,6 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
         .child(div().flex_1())
         .when(a.loading && view.history && !loading, |d| d.child(caption("Reading history…".into())));
     let summary = summary
-        .when(!view.hosts && hosts == 1 && a.filters.iter().any(|f| matches!(f, Filter::Host(_))), |d| d.child(rule_action(shell, &rows, w, cx)))
         .child(
             crate::controls::probe(search_field("clear-activity", &a.search, cx), || "activity search")
                 .w(px(SUB_PAGE_SEARCH))
@@ -1065,7 +1056,7 @@ mod tests {
         let h = &all.hosts[0];
         assert_eq!((h.count, h.unknown, h.agents.len()), (4, 1, 1));
         assert_eq!(all.attempts[h.latest].event.at, event(50).at);
-        let filters = [Filter::Time(10, 50), Filter::Host("docs.example".into()), Filter::Run("first".into())];
+        let filters = [Filter::Time(10, 50), Filter::Host("docs.example".into())];
         let found = Results::from_sources(&sources, "codex approved", &filters, false, true);
         assert_eq!(found.attempts.len(), 2);
         assert!(Results::from_sources(&sources, "coop", &[Filter::Host("other".into())], false, true).attempts.is_empty());

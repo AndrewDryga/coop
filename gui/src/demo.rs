@@ -3476,10 +3476,6 @@ fn blocked_counts_agree_on_the_strip_the_map_blocked_activity_and_the_panel() {
         assert_eq!(map.len(), by_host.len(), "{:?}", scope.project);
         for (host, n) in &by_host {
             assert_eq!(map.iter().find(|(h, _)| h == host).map(|r| r.1 as usize), Some(*n), "{host}");
-            if let Some(project) = &scope.project {
-                // The blocked panel's count.
-                assert_eq!(network::blocked_attempts(&w, &scope, project, host), *n, "{host}");
-            }
         }
     }
     // Coop's own network checks are in the record but in none of the figures.

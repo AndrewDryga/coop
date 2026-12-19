@@ -712,7 +712,9 @@ pub struct Shell {
     blocked_revision: u64,
     pub blocked_saving: bool,
     /// The blocked host's file change is shown under its rule.
-    pub blocked_file: bool,
+    pub blocked_all: bool,
+    /// The try in the blocked site's panel whose details are open, by its place in the list.
+    pub blocked_try: Option<usize>,
     /// The port the blocked host's rule allows, typed or filled from coop's draft, and whether
     /// coop is previewing the rule for it.
     pub blocked_port: gpui::Entity<crate::input::TextInput>,
@@ -818,7 +820,6 @@ pub struct Shell {
     pub question_pick: Option<(String, String, usize)>,
     pub answer_input: gpui::Entity<crate::input::TextInput>,
     /// A blocked task's panel shows the message box to its agent in place of the answer box.
-    pub asking_agent: bool,
     /// Set when a task opens, so the next frame puts the cursor in the answer field.
     pub want_focus: Cell<bool>,
     /// The Tasks page: what is typed in its search, which quick filters and labels are on, how
@@ -1904,7 +1905,8 @@ impl Shell {
             blocked_info: None,
             blocked_revision: 0,
             blocked_saving: false,
-            blocked_file: false,
+            blocked_all: false,
+            blocked_try: None,
             blocked_port,
             blocked_checking: false,
             blocked_asked: String::new(),
@@ -1959,7 +1961,6 @@ impl Shell {
             answer_key: String::new(),
             question_pick: None,
             answer_input,
-            asking_agent: false,
             want_focus: Cell::new(false),
             sending: false,
             answer_choice: None,
@@ -9310,7 +9311,10 @@ impl Shell {
             self.confirm_push = None;
             cx.notify();
         } else if self.showing_activity() {
-            if !self.activity.escape(cx) {
+            // The panel a row opened closes first; the list under it stays as it was.
+            if self.blocked.is_some() {
+                self.close_blocked(cx)
+            } else if !self.activity.escape(cx) {
                 self.activity.open = false;
             }
             cx.notify();
@@ -9672,7 +9676,6 @@ impl Shell {
         self.delete_armed = None;
         self.answer_key.clear();
         self.answer_input.update(cx, |i, cx| i.set_text("", cx));
-        self.asking_agent = false;
         self.want_focus.set(true);
         if !self.task.as_ref().is_some_and(|(p, t)| p == project && t == id) {
             self.scroll("task-body").handle.set_offset(Default::default());

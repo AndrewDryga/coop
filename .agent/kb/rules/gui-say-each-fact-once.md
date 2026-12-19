@@ -34,3 +34,6 @@ says it, extend that row. Text buttons in a row that repeat on every row become 
   figures, the Tasks heading count on a fork's Summary, the service rows' second owner line on
   Boxes, and the second sentence of the signed-out account notice. Left for the owner: the counts
   in Overview's panel links and the captions under Network's tiles.
+- 2026-12-19 — second round, blocked-site panel: its title became the destination's address, so the
+  Host, Protocol and Port table under it was removed; a try's row names its protocol and port only
+  when the tries differ; the footer's sentences moved into Allow's hover text.
