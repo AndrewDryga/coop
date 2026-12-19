@@ -343,14 +343,12 @@ impl Console {
 
     /// A dev server's start in `dir` that printed these lines and ended with `exit`, or still runs
     /// with None, for a staged page.
-    #[cfg(feature = "shots")]
     pub fn staged(label: &str, dir: &str, lines: &[&str], exit: Option<i32>) -> Arc<Console> {
         Self::ran(label, "coop up --serve", dir, lines, exit)
     }
 
     /// A command `title` run in `dir` that printed these lines and ended with `exit`, or still
     /// runs with None, for a staged page.
-    #[cfg(feature = "shots")]
     pub fn ran(label: &str, title: &str, dir: &str, lines: &[&str], exit: Option<i32>) -> Arc<Console> {
         let mut text = live::ConsoleText::default();
         text.lines = lines.iter().map(|l| l.to_string()).collect();
@@ -371,7 +369,6 @@ impl Console {
     }
 
     /// `ran`, started `ago` seconds before now; one that ended took `took` seconds.
-    #[cfg(feature = "shots")]
     pub fn ran_ago(label: &str, dir: &str, lines: &[&str], exit: Option<i32>, ago: u64, took: u64) -> Arc<Console> {
         let mut console = Arc::into_inner(Self::ran(label, "", dir, lines, exit)).expect("a new console has one owner");
         console.work.started = std::time::SystemTime::now() - Duration::from_secs(ago);
