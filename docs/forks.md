@@ -687,7 +687,8 @@ your branch, never from the fork, so a fork cannot change its own checks.
 
 co:op records each fork's last check run, from `coop fork review --gate` or `coop fork merge`, in
 its own state folder outside the fork. `coop fork ls --json` shows it as `last_checks`. Its
-`commit` is the fork's commit the checks ran on. When a check fails while co:op merges a fork's
+`commit` is the fork's commit the checks ran on. A gated review whose rebase conflicts is recorded
+too, with `state` `conflict` and each check `not_run`. When a check fails while co:op merges a fork's
 ready tasks, co:op puts the fork back as it was, so that rebased commit may no longer be on a
 branch.
 

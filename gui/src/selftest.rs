@@ -3042,6 +3042,37 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         cx.notify();
     });
     send(cx, Vec::new());
+    // A fork whose last checks run coop recorded as a conflict, as a window opened later reads it:
+    // the Checks tab is red with its first row failed, and Summary names no older failed check.
+    let recorded = window
+        .update(cx, |s, _, cx| {
+            let shared = s.shared().clone();
+            let last = serde_json::json!({"at": "2026-12-18T20:00:00Z", "kind": "review", "commit": "9ca2da24fd8a", "base": "4f1c2a",
+                "state": "conflict", "list": [{"command": "./check", "state": "not_run"}]});
+            let f = model::Fork { name: "conflict-run".into(), state: "idle".into(), last_checks: model::LastChecks::from_json(&last), ..Default::default() };
+            shared.world.lock().unwrap_or_else(|e| e.into_inner()).projects.iter_mut().find(|p| p.name == "ledger")?.forks.push(f.clone());
+            s.open_fork("ledger", "conflict-run", cx);
+            s.tab = ui::Tab::Checks;
+            Some(views::review::checks_at_rest(&f, "", "main"))
+        })
+        .ok()
+        .flatten();
+    send(cx, vec![]);
+    snap(cx, "fork-checks-recorded-conflict");
+    if let Ok(shared) = window.update(cx, |s, _, _| s.shared().clone()) {
+        if let Some(p) = shared.world.lock().unwrap_or_else(|e| e.into_inner()).projects.iter_mut().find(|p| p.name == "ledger") {
+            p.forks.retain(|f| f.name != "conflict-run");
+        }
+    }
+    check(
+        "a checks run coop recorded as a conflict reads as one in a window opened later",
+        recorded.is_some_and(|(mark, rebase, says, failed)| {
+            matches!(mark, crate::controls::Mark::Failed("The fork has a merge conflict"))
+                && rebase == model::StepState::Failed
+                && says.contains("conflicts with")
+                && failed.is_none()
+        }),
+    );
     // Discard a fork: the first press only asks, the second deletes it.
     let has_fork = |cx: &mut gpui::AsyncApp| {
         window

@@ -1029,10 +1029,11 @@ left out and <code>problems</code> says so.</p>
 <p>A field the listing would leave out is absent, except the counts and flags, which are always
 present.</p>
 <p><code>last_checks</code> is the last time <code>coop fork review --gate</code> or <code>coop fork merge</code> ran the project&#39;s
-checks on the fork, passed or failed. It has <code>at</code> (UTC), <code>kind</code> (<code>review</code> or <code>merge</code>), <code>commit</code>
+checks on the fork: passed, failed, or not run because the fork&#39;s commits conflicted with your
+branch. It has <code>at</code> (UTC), <code>kind</code> (<code>review</code> or <code>merge</code>), <code>commit</code>
 (the fork&#39;s commit whose changes were checked, read before the first check; a merge of a fork&#39;s
 ready tasks puts the fork back as it was when a check fails, so its rebased commit may no longer be
-on a branch), <code>base</code> (the commit of your branch they were rebased onto), <code>state</code> (<code>passed</code> when every check passed, else <code>failed</code>) and <code>list</code>: each check in run
+on a branch), <code>base</code> (the commit of your branch they were rebased onto), <code>state</code> (<code>passed</code> when every check passed, <code>conflict</code> when the fork&#39;s commits did not rebase onto <code>base</code> and no check ran, else <code>failed</code>) and <code>list</code>: each check in run
 order, with <code>name</code> (absent for a one-command <code>gate:</code>), <code>command</code>, <code>state</code> (<code>passed</code>, <code>failed</code> or
 <code>not_run</code>) and, when it ran, <code>exit_code</code> and <code>duration_ms</code>. It holds no output. co:op keeps it in
 its own state folder, outside the fork, and removes it with the fork.</p>

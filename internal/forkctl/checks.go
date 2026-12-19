@@ -306,7 +306,7 @@ type lastChecks struct {
 	Kind   string      `json:"kind"`   // review or merge
 	Commit string      `json:"commit"` // the fork's own commit whose changes were checked
 	Base   string      `json:"base"`   // the parent commit they were rebased onto
-	State  string      `json:"state"`  // passed or failed
+	State  string      `json:"state"`  // passed, failed, or conflict: the commits did not rebase, so no check ran
 	List   []checkJSON `json:"list"`
 }
 
@@ -335,11 +335,30 @@ func recordChecks(gateRepo string, review bool, base string, subject checkSubjec
 		item.Output, item.OutputTruncated = "", false
 		record.List = append(record.List, item)
 	}
+	return writeCheckRecord(gateRepo, subject.fork, record)
+}
+
+// recordConflictRun keeps a gated review whose rebase onto base conflicted as subject.fork's last
+// check run, with each of checks not run, so a record an earlier run left on another base no longer
+// stands for the fork. A later run replaces it. A project with no checks has no run to record.
+func recordConflictRun(gateRepo, base string, subject checkSubject, checks []gateCheck) {
+	if len(checks) == 0 {
+		return
+	}
+	record := checkRecord{Version: checkRecordVersion, lastChecks: lastChecks{
+		At: time.Now().UTC(), Kind: "review", Commit: subject.commit, Base: base, State: "conflict", List: checksJSON(checks, nil),
+	}}
+	if err := writeCheckRecord(gateRepo, subject.fork, record); err != nil {
+		ui.Warn("Could not record this check run of fork %s: %v", subject.fork, err)
+	}
+}
+
+func writeCheckRecord(gateRepo, fork string, record checkRecord) error {
 	body, err := json.Marshal(record)
 	if err != nil {
 		return err
 	}
-	return forkspace.WriteCheckRun(gateRepo, subject.fork, append(body, '\n'))
+	return forkspace.WriteCheckRun(gateRepo, fork, append(body, '\n'))
 }
 
 // readLastChecks is fork name's last check run, nil when it has none.

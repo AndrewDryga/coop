@@ -295,3 +295,19 @@ func stateDirFiles(t *testing.T, repo string) []string {
 func sortedWith(names []string, name string) []string {
 	return slices.Sorted(slices.Values(append(slices.Clone(names), name)))
 }
+
+// An isolated fork's gated review that conflicts is its last check run too, with the checks not run.
+func TestIsolatedGatedReviewConflictIsTheLastCheckRun(t *testing.T) {
+	repo, ws, identity, c := reviewedIsolatedForkForGate(t, "iso-gate-last-run")
+	c.cfg.Gate = []string{"make", "check"}
+	reviewed := forkspace.GitOut(ws, "rev-parse", "HEAD")
+	parent := commitInParent(t, repo, "feature.txt", "parent\n")
+	if out, code, err := reviewCommandOutput(t, c, identity.Name, "--gate", "--stat"); err != nil || code != 1 {
+		t.Fatalf("ForkReview = (%d, %v)\n%s", code, err, out)
+	}
+	record, err := readLastChecks(repo, identity.Name)
+	if err != nil || record == nil || record.State != "conflict" || record.Commit != reviewed || record.Base != parent ||
+		len(record.List) != 1 || record.List[0].State != "not_run" {
+		t.Fatalf("last check run = %+v, %v; want conflict of %s on %s with make check not run", record, err, reviewed, parent)
+	}
+}

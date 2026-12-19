@@ -4374,6 +4374,8 @@ pub struct LastChecks {
     /// The fork's commit whose changes were checked.
     pub commit: String,
     pub passed: bool,
+    /// The fork's commits did not rebase onto the branch, so no check ran.
+    pub conflict: bool,
     pub list: Vec<Check>,
 }
 
@@ -4384,7 +4386,8 @@ impl LastChecks {
         }
         let s = |k: &str| v.get(k).and_then(serde_json::Value::as_str).unwrap_or("").to_string();
         let at = v.get("at").and_then(serde_json::Value::as_str).and_then(parse_time);
-        Some(LastChecks { at, kind: s("kind"), commit: s("commit"), passed: s("state") == "passed", list: Check::list(v) })
+        let state = s("state");
+        Some(LastChecks { at, kind: s("kind"), commit: s("commit"), passed: state == "passed", conflict: state == "conflict", list: Check::list(v) })
     }
 }
 

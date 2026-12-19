@@ -2,6 +2,7 @@ package forkctl
 
 import (
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -291,4 +292,48 @@ func TestGatedReviewConflictLeavesOtherRequestsAndUnreviewedWorkAlone(t *testing
 			t.Fatalf("rebase request for unreviewed commits = %v, %v; want none", ok, err)
 		}
 	})
+}
+
+// A gated review that conflicts is the fork's last check run: coop status --json and coop fork ls
+// stop showing the run before it, on another base, and say the checks did not run. A later run that
+// rebases replaces it.
+func TestGatedReviewConflictIsTheLastCheckRun(t *testing.T) {
+	repo, ws, identity, c := reviewedForkForGate(t, "gate-last-run")
+	name := identity.Name
+	c.cfg.BaseImage, c.cfg.Gate = "gate-image", []string{"make", "check"}
+	c.rt = runtime.Runtime{Name: "true"}
+	checkCode := 1
+	c.checkExit = func(string, gateCheck, io.Writer) (int, error) { return checkCode, nil }
+	last := func() *lastChecks {
+		t.Helper()
+		record, err := readLastChecks(repo, name)
+		if err != nil || record == nil {
+			t.Fatalf("last check run = %+v, %v", record, err)
+		}
+		return record
+	}
+	before := forkspace.GitOut(repo, "rev-parse", "HEAD")
+	if out, code, err := reviewCommandOutput(t, c, name, "--gate", "--stat"); err != nil || code != 1 || last().State != "failed" {
+		t.Fatalf("failing review = (%d, %v), last %+v\n%s", code, err, last(), out)
+	}
+
+	parent := commitInParent(t, repo, "feature.txt", "parent\n")
+	if out, code, err := reviewCommandOutput(t, c, name, "--gate", "--stat"); err != nil || code != 1 || !strings.Contains(out, "conflicts with main") {
+		t.Fatalf("conflicting review = (%d, %v)\n%s", code, err, out)
+	}
+	record := last()
+	tip := forkspace.GitOut(ws, "rev-parse", "HEAD")
+	if record.State != "conflict" || record.Kind != "review" || record.Commit != tip || record.Base != parent ||
+		len(record.List) != 1 || record.List[0].Command != "make check" || record.List[0].State != "not_run" || record.List[0].ExitCode != nil {
+		t.Fatalf("last check run after a conflict = %+v, want conflict of %s on %s with make check not run", record, tip, parent)
+	}
+
+	git(t, repo, "reset", "-q", "--hard", before)
+	checkCode = 0
+	if out, code, err := reviewCommandOutput(t, c, name, "--gate", "--stat"); err != nil || code != 0 {
+		t.Fatalf("passing review = (%d, %v)\n%s", code, err, out)
+	}
+	if record := last(); record.State != "passed" || record.Base != before || record.List[0].State != "passed" {
+		t.Fatalf("last check run after a passing review = %+v", record)
+	}
 }

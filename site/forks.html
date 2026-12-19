@@ -777,7 +777,8 @@ Ctrl-C stops the run, and the checks after it report <code>not_run</code>. co:op
 your branch, never from the fork, so a fork cannot change its own checks.</p>
 <p>co:op records each fork&#39;s last check run, from <code>coop fork review --gate</code> or <code>coop fork merge</code>, in
 its own state folder outside the fork. <code>coop fork ls --json</code> shows it as <code>last_checks</code>. Its
-<code>commit</code> is the fork&#39;s commit the checks ran on. When a check fails while co:op merges a fork&#39;s
+<code>commit</code> is the fork&#39;s commit the checks ran on. A gated review whose rebase conflicts is recorded
+too, with <code>state</code> <code>conflict</code> and each check <code>not_run</code>. When a check fails while co:op merges a fork&#39;s
 ready tasks, co:op puts the fork back as it was, so that rebased commit may no longer be on a
 branch.</p>
 <h3 id="what-stops-a-merge">What stops a merge</h3>

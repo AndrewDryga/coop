@@ -2380,9 +2380,74 @@ fn failed_check(shell: &Shell, project: &str, f: &Fork, head: &str) -> Option<Fa
         };
         return Some(Failed { name: c.title(), how: failed_says(&c, check_took(&c, &state.at, state.ended)), output });
     }
-    let last = f.last_checks.as_ref().filter(|l| !l.passed && !checks_changed(f, head, None))?;
-    let c = last.list.iter().find(|c| c.state == StepState::Failed)?;
+    let c = last_failed(f, head)?;
     Some(Failed { name: c.title(), how: failed_says(c, check_took(c, &[], None)), output: c.output.clone() })
+}
+
+/// The Checks tab's mark: this window's run, else the fork's last review or merge. `look` says a
+/// check that reads the fork asks for a look.
+fn checks_mark(ran: Option<&RunRead>, f: &Fork, head: &str, look: bool) -> Mark {
+    match ran {
+        Some(r) if r.exit.is_none() => Mark::Busy("Checks are running"),
+        // coop lists the fork as in conflict, or recorded its last run as one: no earlier pass stands.
+        _ if f.state == "conflict" => Mark::Failed("The fork has a merge conflict"),
+        None if recorded_conflict(f, head) => Mark::Failed("The fork has a merge conflict"),
+        Some(r) if r.stale || r.refused => Mark::Warn("Checks out of date"),
+        Some(r) if r.read.gate == StepState::Failed || r.read.rebase == StepState::Failed => Mark::Failed("Checks failed"),
+        // With no run from this window, the fork's last review or merge tells.
+        None if checks_changed(f, head, None) => Mark::Warn("Checks out of date"),
+        None if f.last_checks.as_ref().is_some_and(|l| !l.passed) => Mark::Failed("Checks failed"),
+        // A check that reads the fork asks for a look even when the run passed or never ran.
+        _ if look => Mark::Warn("A check needs a look"),
+        Some(r) if r.read.gate == StepState::Passed => Mark::Passed("Checks passed"),
+        None if f.last_checks.as_ref().is_some_and(|l| l.passed) => Mark::Passed("Checks passed"),
+        _ => Mark::None,
+    }
+}
+
+/// coop recorded the fork's last check run as a conflict, and the fork is still what it ran on.
+fn recorded_conflict(f: &Fork, head: &str) -> bool {
+    f.last_checks.as_ref().is_some_and(|l| l.conflict) && !checks_changed(f, head, None)
+}
+
+/// The Checks tab's first row, which tries the fork's commits on the latest `into`: its state and
+/// words. `last` is the fork's last recorded run when this window shows none of its own; `conflicted`
+/// says a run, this window's or the recorded one, found a conflict.
+fn rebase_step(f: &Fork, last: Option<&LastChecks>, read: &CheckRead, conflicted: bool, refused: bool, into: &str) -> (StepState, String) {
+    // A last run that reached the checks had rebased cleanly. A fork coop now lists as in
+    // conflict no longer does, whatever an earlier run found.
+    let conflict = f.state == "conflict";
+    let rebase = match last {
+        _ if conflict || conflicted => StepState::Failed,
+        _ if refused => StepState::NotRun,
+        Some(l) if l.conflict => StepState::NotRun,
+        Some(_) => StepState::Passed,
+        None => read.rebase,
+    };
+    let says = match rebase {
+        StepState::Failed if conflict && !conflicted => format!("The fork now conflicts with {into}. {} to fix it.", update_to(into)),
+        StepState::NotRun if refused => "Did not run: the merge stopped before it.".to_string(),
+        StepState::Passed if last.is_some() => format!("The fork had no conflict with {into} when the checks last ran."),
+        StepState::NotRun => format!("Not run yet. Run checks tries the fork's work on a temporary copy of {into}."),
+        StepState::Running => "Trying the work on a temporary copy".to_string(),
+        StepState::Passed => format!("The fork has no conflict with {into}."),
+        StepState::Failed if conflicted => format!("The fork conflicts with {into}."),
+        _ => "co:op stopped here. Its output says why.".to_string(),
+    };
+    (rebase, says)
+}
+
+/// How a fork's checks read with no run of this window's: the Checks tab's mark and first row, and
+/// the failed check Summary names, if any. The self-test reads a recorded run through it.
+pub(crate) fn checks_at_rest(f: &Fork, head: &str, into: &str) -> (Mark, StepState, String, Option<String>) {
+    let (rebase, says) = rebase_step(f, f.last_checks.as_ref(), &CheckRead::not_run(), recorded_conflict(f, head), false, into);
+    (checks_mark(None, f, head, false), rebase, says, last_failed(f, head).map(Check::title))
+}
+
+/// The check that failed in the fork's last recorded run, while the fork is what it ran on.
+fn last_failed<'a>(f: &'a Fork, head: &str) -> Option<&'a Check> {
+    let last = f.last_checks.as_ref().filter(|l| !l.passed && !checks_changed(f, head, None))?;
+    last.list.iter().find(|c| c.state == StepState::Failed)
 }
 
 /// Why "Fix with the agent" and "Ask why" cannot send now, when they cannot: the fork's agent is at
@@ -2573,10 +2638,12 @@ fn checks_tab(
         && (review.is_some_and(|r| {
             r.warnings.iter().map(|w| &w.0).chain(r.notes.iter()).any(|n| n.contains("No project checks are configured"))
         }) || read.gate == StepState::Attention);
+    // coop recorded the fork's last run as a conflict, and the fork is still what it ran on.
+    let conflicted = read.conflict || (last.is_some() && recorded_conflict(f, head));
     // How long a check took: coop's own figure, else the time between the lines around it.
     let took = |c: &Check| check_took(c, at, ended);
     let check_says = |c: &Check| match c.state {
-        StepState::NotRun if read.conflict => format!("Did not run because the fork conflicts with {into}."),
+        StepState::NotRun if conflicted => format!("Did not run because the fork conflicts with {into}."),
         StepState::NotRun if run.is_some() && exit.is_none() => "Waiting for the checks before it".to_string(),
         StepState::NotRun if run.is_some() => "Did not run.".to_string(),
         StepState::NotRun => "Not run yet. The checks also run when you merge.".to_string(),
@@ -2585,25 +2652,8 @@ fn checks_tab(
         StepState::Failed => failed_says(c, took(c)),
         StepState::Attention => String::new(),
     };
-    // A last run that reached the checks had rebased cleanly. A fork coop now lists as in
-    // conflict no longer does, whatever an earlier run found.
+    let (rebase, rebase_says) = rebase_step(f, last, &read, conflicted, refused, into);
     let conflict = f.state == "conflict";
-    let rebase = match last {
-        _ if conflict => StepState::Failed,
-        _ if refused => StepState::NotRun,
-        Some(_) => StepState::Passed,
-        None => read.rebase,
-    };
-    let rebase_says = match rebase {
-        StepState::Failed if conflict && !read.conflict => format!("The fork now conflicts with {into}. {} to fix it.", update_to(into)),
-        StepState::NotRun if refused => "Did not run: the merge stopped before it.".to_string(),
-        StepState::Passed if last.is_some() => format!("The fork had no conflict with {into} when the checks last ran."),
-        StepState::NotRun => format!("Not run yet. Run checks tries the fork's work on a temporary copy of {into}."),
-        StepState::Running => "Trying the work on a temporary copy".to_string(),
-        StepState::Passed => format!("The fork has no conflict with {into}."),
-        StepState::Failed if read.conflict => format!("The fork conflicts with {into}."),
-        _ => "co:op stopped here. Its output says why.".to_string(),
-    };
     let flagged: Vec<&(String, String)> =
         review.map(|r| r.warnings.iter().filter(|w| !w.0.contains("No project checks")).collect()).unwrap_or_default();
     let (flag_state, flag_says) = match (review, flagged.len()) {
@@ -2791,7 +2841,13 @@ fn checks_tab(
             .child(icon(if l.passed { Glyph::Passed } else { Glyph::Failed }, theme::ICON_SM, if l.passed { theme::success() } else { theme::danger() }))
             .child(div().flex_none().text_color(theme::body()).child(format!(
                 "The checks {} in a {}",
-                if l.passed { "passed" } else { "failed" },
+                if l.passed {
+                    "passed"
+                } else if l.conflict {
+                    "did not run"
+                } else {
+                    "failed"
+                },
                 if l.kind == "merge" { "merge" } else { "review" },
             )))
             .when_some(l.at, |d, at| d.child(ago("last-checks-at", at).flex_none().text_color(theme::body())))
@@ -3924,21 +3980,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
     let edits = shell.fork_edits();
     let show_local = shell.mode == Mode::Live && (dirty || edits.is_some() || count == Some(Err(())));
     let ran = run_read(shell, &project.name, f);
-    let check_mark = match &ran {
-        Some(r) if r.exit.is_none() => Mark::Busy("Checks are running"),
-        // coop lists the fork as in conflict: no earlier pass stands.
-        _ if f.state == "conflict" => Mark::Failed("The fork has a merge conflict"),
-        Some(r) if r.stale || r.refused => Mark::Warn("Checks out of date"),
-        Some(r) if r.read.gate == StepState::Failed || r.read.rebase == StepState::Failed => Mark::Failed("Checks failed"),
-        // With no run from this window, the fork's last review or merge tells.
-        None if checks_changed(f, &head, None) => Mark::Warn("Checks out of date"),
-        None if f.last_checks.as_ref().is_some_and(|l| !l.passed) => Mark::Failed("Checks failed"),
-        // A check that reads the fork asks for a look even when the run passed or never ran.
-        _ if dirty || review.as_ref().is_some_and(|r| !r.warnings.is_empty()) => Mark::Warn("A check needs a look"),
-        Some(r) if r.read.gate == StepState::Passed => Mark::Passed("Checks passed"),
-        None if f.last_checks.as_ref().is_some_and(|l| l.passed) => Mark::Passed("Checks passed"),
-        _ => Mark::None,
-    };
+    let check_mark = checks_mark(ran.as_ref(), f, &head, dirty || review.as_ref().is_some_and(|r| !r.warnings.is_empty()));
     let thread = shell.fork_thread(&project.name, &f.name);
     let mut bar = tabs(
         shell,
@@ -6035,6 +6077,34 @@ mod shipped_tests {
         assert_eq!(nearest_unviewed(&[(true, true); 3], 0, false), None);
         assert_eq!(nearest_unviewed(&[(true, true); 3], 0, true), None);
         assert_eq!(nearest_unviewed(&[], 0, true), None);
+    }
+
+    #[test]
+    fn a_recorded_conflict_reads_as_one_until_the_fork_moves() {
+        let head = "9ca2da24fd8afc56c425bb26f09551ac6f00a3f4";
+        let fork = |state: &str, list: &str| Fork {
+            name: "probe".into(),
+            state: "idle".into(),
+            last_checks: LastChecks::from_json(&serde_json::from_str(&format!(
+                r#"{{"at":"2026-12-18T20:00:00Z","kind":"review","commit":"{head}","base":"b","state":"{state}","list":[{list}]}}"#
+            )).unwrap()),
+            ..Default::default()
+        };
+        // coop recorded the conflict: a red mark, the first row failed with the conflict words, and no
+        // failed check for Summary to name.
+        let conflict = fork("conflict", r#"{"command":"./check","state":"not_run"}"#);
+        let (mark, rebase, says, failed) = checks_at_rest(&conflict, head, "main");
+        assert!(matches!(mark, Mark::Failed("The fork has a merge conflict")));
+        assert_eq!((rebase, says.as_str(), failed), (StepState::Failed, "The fork conflicts with main.", None));
+        // The run it replaced: its failed check, on a rebase that went through.
+        let older = fork("failed", r#"{"command":"./check","state":"failed","exit_code":4,"duration_ms":10}"#);
+        let (mark, rebase, _, failed) = checks_at_rest(&older, head, "main");
+        assert!(matches!(mark, Mark::Failed("Checks failed")));
+        assert_eq!((rebase, failed.as_deref()), (StepState::Passed, Some("Project checks")));
+        // Once the fork has another commit, the conflict is out of date, not a failed rebase.
+        let (mark, rebase, _, _) = checks_at_rest(&conflict, "0123456789abcdef", "main");
+        assert!(matches!(mark, Mark::Warn("Checks out of date")));
+        assert_eq!(rebase, StepState::NotRun);
     }
 
     #[test]

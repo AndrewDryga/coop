@@ -206,6 +206,9 @@ func (c *Control) forkReviewIsolated(repo, ws, name string, identity forkspace.I
 	base, tip := candidate.parent.Head, candidate.head
 	if conflict {
 		outcome = forkReviewGateConflict
+		if gate {
+			recordConflictRun(repo, candidate.parent.Head, checkSubject{fork: name, commit: candidate.sourceHead}, checks)
+		}
 		base, tip = candidate.upstream, candidate.sourceHead
 	} else if gate {
 		img, err := c.MergeGate(repo)

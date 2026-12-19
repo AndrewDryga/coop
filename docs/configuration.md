@@ -463,10 +463,11 @@ A field the listing would leave out is absent, except the counts and flags, whic
 present.
 
 `last_checks` is the last time `coop fork review --gate` or `coop fork merge` ran the project's
-checks on the fork, passed or failed. It has `at` (UTC), `kind` (`review` or `merge`), `commit`
+checks on the fork: passed, failed, or not run because the fork's commits conflicted with your
+branch. It has `at` (UTC), `kind` (`review` or `merge`), `commit`
 (the fork's commit whose changes were checked, read before the first check; a merge of a fork's
 ready tasks puts the fork back as it was when a check fails, so its rebased commit may no longer be
-on a branch), `base` (the commit of your branch they were rebased onto), `state` (`passed` when every check passed, else `failed`) and `list`: each check in run
+on a branch), `base` (the commit of your branch they were rebased onto), `state` (`passed` when every check passed, `conflict` when the fork's commits did not rebase onto `base` and no check ran, else `failed`) and `list`: each check in run
 order, with `name` (absent for a one-command `gate:`), `command`, `state` (`passed`, `failed` or
 `not_run`) and, when it ran, `exit_code` and `duration_ms`. It holds no output. co:op keeps it in
 its own state folder, outside the fork, and removes it with the fork.

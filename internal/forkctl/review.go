@@ -295,6 +295,7 @@ func (c *Control) ForkReview(args []string) (int, error) {
 		if candidate.conflict {
 			outcome = forkReviewGateConflict
 			loopRebases = recordReviewConflict(repo, ws, name, candidate)
+			recordConflictRun(repo, candidate.base, checkSubject{fork: name, commit: candidate.tip}, checks)
 		} else {
 			closeReviewedConflict(repo, name, candidate)
 			candidateHead, candidateTree, identityErr := sessionsvc.ReviewGitIdentity(candidate.dir, candidate.name)
