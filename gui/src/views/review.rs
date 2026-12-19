@@ -2410,6 +2410,13 @@ fn recorded_conflict(f: &Fork, head: &str) -> bool {
     f.last_checks.as_ref().is_some_and(|l| l.conflict) && !checks_changed(f, head, None)
 }
 
+/// Whether the Checks tab says the last recorded run's output was not kept: no run of this window
+/// to show, and a recorded run whose checks ran. A run that stopped at a conflict ran no check, so
+/// it has no output to name.
+fn output_not_kept(ran: bool, last: Option<&LastChecks>) -> bool {
+    !ran && last.is_some_and(|l| !l.conflict)
+}
+
 /// The Checks tab's first row, which tries the fork's commits on the latest `into`: its state and
 /// words. `last` is the fork's last recorded run when this window shows none of its own; `conflicted`
 /// says a run, this window's or the recorded one, found a conflict.
@@ -2889,7 +2896,7 @@ fn checks_tab(
         None => (None, Some(run_checks)),
     };
 
-    let output = if !ran && last.is_some() {
+    let output = if output_not_kept(ran, last) {
         // coop kept no output of that run: one line, not an empty frame.
         div().mx(px(theme::SPACE_20)).mt(px(theme::SPACE_12)).text_size(px(theme::TEXT_BASE)).text_color(theme::muted()).child("This run's output was not kept. Run checks to see it again.")
     } else if !ran {
@@ -6077,6 +6084,21 @@ mod shipped_tests {
         assert_eq!(nearest_unviewed(&[(true, true); 3], 0, false), None);
         assert_eq!(nearest_unviewed(&[(true, true); 3], 0, true), None);
         assert_eq!(nearest_unviewed(&[], 0, true), None);
+    }
+
+    #[test]
+    fn a_recorded_conflict_names_no_output_that_was_not_kept() {
+        let last = |state: &str, check: &str| {
+            LastChecks::from_json(&serde_json::from_str(&format!(
+                r#"{{"at":"2026-12-18T20:00:00Z","kind":"review","commit":"c","base":"b","state":"{state}","list":[{{"command":"./check","state":"{check}"}}]}}"#
+            )).unwrap())
+            .unwrap()
+        };
+        assert!(output_not_kept(false, Some(&last("failed", "failed"))), "a failed run's output was not kept");
+        assert!(output_not_kept(false, Some(&last("passed", "passed"))));
+        assert!(!output_not_kept(false, Some(&last("conflict", "not_run"))), "no check ran, so there is no output to name");
+        assert!(!output_not_kept(true, Some(&last("failed", "failed"))), "this window's own run shows its output");
+        assert!(!output_not_kept(false, None));
     }
 
     #[test]
