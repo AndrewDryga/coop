@@ -34,6 +34,10 @@ here in the same commit.
 | push, to push, traffic sent | `arrow-up-from-line` |
 | fetch, clone, traffic received | `arrow-down-to-line` |
 | high priority | `flame` |
+| low priority | `snowflake` |
+| a plain run in a box (`coop run`, a task's run) | `container` |
+| value at API prices | `coins` |
+| a startup step | `bolt` |
 | discard (destroys work) | `trash` |
 | close, remove from a list, clear | `x` |
 | stop | `power` |
@@ -93,3 +97,9 @@ variant for its meaning.
   Unused pictures `bulb`, `box`, `chevron-up`, `wand` and `columns` are gone. Swept after the change:
   `bolt` still means both a startup step (Diagnostics) and the 30-day value at API prices
   (Accounts), and a low-priority task draws `down`; both are left for the lead to decide.
+- 2026-12-18 — the last three shared pictures (task 2026-12-18-icons-give-the-last-three-shared-pictures-a-mean):
+  the Accounts tile "30-day value at API prices" draws `coins` (`Glyph::Value`), and `bolt` is
+  the startup step only; a low-priority task draws `snowflake` (`Glyph::LowPriority`, the cold
+  side of `flame`), and `down` is "next, down a list" only; a plain run or a task's run draws
+  `container` (`Glyph::Run`) on Overview and as an agent's fallback mark, and `boxes` is the Boxes
+  page only. No picture is left with two meanings.

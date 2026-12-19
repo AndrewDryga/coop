@@ -1701,7 +1701,7 @@ fn draft_card(d: &DraftCard, labeled: bool, cx: &mut Context<Shell>) -> gpui::St
                 .gap(px(theme::SPACE_6))
                 .pr(px(theme::SPACE_16))
                 .when(d.priority == "high", |d| d.child(div().mt(px((19. - theme::ICON_SM) / 2.)).flex_none().child(icon(Glyph::HighPriority, theme::ICON_SM, theme::text()))))
-                .when(d.priority == "low", |d| d.child(div().mt(px((19. - theme::ICON_SM) / 2.)).flex_none().child(icon(Glyph::Down, theme::ICON_SM, theme::muted()))))
+                .when(d.priority == "low", |d| d.child(div().mt(px((19. - theme::ICON_SM) / 2.)).flex_none().child(icon(Glyph::LowPriority, theme::ICON_SM, theme::muted()))))
                 .child(
                     div()
                         .flex_1()
@@ -1953,7 +1953,7 @@ fn card(
                         .items_start()
                         .gap(px(theme::SPACE_6))
                         .when(t.more.priority == "high", |d| d.child(div().mt(px((19. - theme::ICON_SM) / 2.)).flex_none().child(icon(Glyph::HighPriority, theme::ICON_SM, theme::text()))))
-                        .when(t.more.priority == "low", |d| d.child(div().mt(px((19. - theme::ICON_SM) / 2.)).flex_none().child(icon(Glyph::Down, theme::ICON_SM, theme::muted()))))
+                        .when(t.more.priority == "low", |d| d.child(div().mt(px((19. - theme::ICON_SM) / 2.)).flex_none().child(icon(Glyph::LowPriority, theme::ICON_SM, theme::muted()))))
                         .child(
                             div()
                                 .flex_1()

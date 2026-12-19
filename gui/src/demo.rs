@@ -1084,8 +1084,9 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
 /// "runs" (atlas-api gets twenty more boxes), "long-name" (a need from a project with a
 /// 60-character name), "accounts" (twenty accounts), "providers" (a fifth provider), "needs"
 /// (thirty more needs, of every kind), "hosts" (sixteen more hosts reached), "net-runs" (forty
-/// ended network runs), "ports" (five ports on atlas-api's database) and "low-ports" (five
-/// on ledger's, whose ports menu opens near the bottom of a short window).
+/// ended network runs), "ports" (five ports on atlas-api's database), "low-ports" (five on
+/// ledger's, whose ports menu opens near the bottom of a short window) "priorities" (a high and
+/// a low priority todo task) and "box-run" (a plain `coop run` box first on Overview).
 fn grow(w: &mut World, spec: Option<&str>) {
     let Some(spec) = spec else { return };
     for key in spec.split(',') {
@@ -1103,6 +1104,17 @@ fn grow(w: &mut World, spec: Option<&str>) {
                     peers: Vec::new(),
                     ..base.clone()
                 }));
+            }
+            "box-run" => {
+                let base = w.runs[0].clone();
+                w.runs.insert(0, Run { id: "b000".into(), kind: RunKind::Run, name: "box".into(), title: "coop run".into(), peers: Vec::new(), ..base });
+            }
+            "priorities" => {
+                for (title, priority) in [("Add a request ID to every log line", "high"), ("Lock a closed period against edits", "low")] {
+                    if let Some(t) = w.projects.iter_mut().flat_map(|p| p.tasks.iter_mut()).find(|t| t.title == title) {
+                        t.more.priority = priority.into();
+                    }
+                }
             }
             "long-name" => {
                 if let Some(n) = w.needs.iter().find(|n| n.kind == NeedKind::SignIn) {

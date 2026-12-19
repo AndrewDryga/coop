@@ -31,7 +31,7 @@ pub fn facts(ix: usize, r: &Run) -> Div {
         RunKind::Loop => Glyph::Loop,
         RunKind::Fork => Glyph::Fork,
         RunKind::Editor => Glyph::Editor,
-        RunKind::Run | RunKind::Task => Glyph::Boxes,
+        RunKind::Run | RunKind::Task => Glyph::Run,
     };
     let about_step = match (at, r.kind) {
         (0, RunKind::Editor) => format!("Editor session, {}", r.step),

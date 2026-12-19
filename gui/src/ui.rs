@@ -16175,7 +16175,7 @@ pub fn agent_icon(agent: &str, kind: RunKind, size: f32, color: Hsla) -> Svg {
                 RunKind::Loop => Glyph::Loop,
                 RunKind::Fork => Glyph::Fork,
                 RunKind::Editor => Glyph::Editor,
-                RunKind::Run | RunKind::Task => Glyph::Boxes,
+                RunKind::Run | RunKind::Task => Glyph::Run,
             },
             size,
             color,

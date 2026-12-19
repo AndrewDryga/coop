@@ -290,7 +290,7 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
             columns,
         ))
         .child(stat_tile(
-            Glyph::Bolt,
+            Glyph::Value,
             "30-day value at API prices",
             estimate.unwrap_or_else(|| "–".into()),
             covered_why(&all, &w.estimate_why),
