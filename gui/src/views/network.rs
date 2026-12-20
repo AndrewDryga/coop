@@ -2199,7 +2199,7 @@ pub fn blocked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
                 };
                 body = body.child(
                     div().mt(px(theme::SPACE_4)).flex().child(
-                        ghost_button("blocked-tries-more", div().flex().items_center().gap(px(theme::SPACE_6)).child(icon(if all { Glyph::Up } else { Glyph::Down }, theme::ICON_SM, theme::muted())).child(words), false)
+                        ghost_button("blocked-tries-more", div().flex().items_center().gap(px(theme::SPACE_6)).child(icon(Glyph::OpensBelow.at(if all { State::Open } else { State::Rest }), theme::ICON_SM, theme::muted())).child(words), false)
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.blocked_all = !this.blocked_all;
                                 cx.notify();
@@ -2418,7 +2418,7 @@ pub fn record_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option
         } else {
             scramble(4, seed).text_size(px(theme::TEXT_LG)).line_height(px(theme::LINE_FIGURE))
         };
-        stat_tile_of(glyph, label, value, String::new(), div())
+        stat_tile_of(glyph.map(Drawn::from), label, value, String::new(), div())
     };
     let section = |title: &str, count: usize| section_label(title.to_string(), loaded.then(|| count.to_string())).flex_none().mt(px(theme::SPACE_16)).mb(px(theme::SPACE_8));
     let waiting = |rows: usize, seed: usize| panel().bg(theme::bg()).child(scramble_rows(rows, seed, 34.));

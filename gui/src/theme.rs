@@ -323,7 +323,7 @@ macro_rules! icon {
 
 /// The Lucide pictures by file name. `glyph::Glyph` says what each one means; a view names a
 /// Glyph, never a file.
-fn icon_svg(name: &str) -> Option<&'static str> {
+pub(crate) fn icon_svg(name: &str) -> Option<&'static str> {
     // Lucide (lucide.dev, ISC licence): one consistent set, drawn on a 24-unit grid.
     Some(match name {
         "overview" => icon!(
@@ -394,7 +394,8 @@ fn icon_svg(name: &str) -> Option<&'static str> {
         "comment" => icon!(r#"<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>"#),
         "minus" => icon!(r#"<path d="M5 12h14"/>"#),
         "wrap" => icon!(r#"<path d="M3 6h18"/> <path d="M3 12h15a3 3 0 1 1 0 6h-4"/> <path d="m16 16-2 2 2 2"/> <path d="M3 18h7"/>"#),
-        "sidebar" => icon!(r#"<rect width="18" height="18" x="3" y="3" rx="2"/> <path d="M9 3v18"/>"#),
+        // The side list shown: its chevron points the way it hides.
+        "sidebar" => icon!(r#"<rect width="18" height="18" x="3" y="3" rx="2"/> <path d="M9 3v18"/> <path d="m16 15-3-3 3-3"/>"#),
         "x" => icon!(r#"<path d="M18 6 6 18"/> <path d="m6 6 12 12"/>"#),
         "trash" => icon!(
             r#"<path d="M10 11v6"/> <path d="M14 11v6"/> <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/> <path d="M3 6h18"/> <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>"#
@@ -496,6 +497,52 @@ fn icon_svg(name: &str) -> Option<&'static str> {
         "panel-bottom-close" => icon!(r#"<rect width="18" height="18" x="3" y="3" rx="2"/> <path d="M3 15h18"/> <path d="m15 8-3 3-3-3"/>"#),
         "circle-dashed" => icon!(
             r#"<path d="M10.1 2.182a10 10 0 0 1 3.8 0"/> <path d="M13.9 21.818a10 10 0 0 1-3.8 0"/> <path d="M17.609 3.721a10 10 0 0 1 2.69 2.7"/> <path d="M2.182 13.9a10 10 0 0 1 0-3.8"/> <path d="M20.279 17.609a10 10 0 0 1-2.7 2.69"/> <path d="M21.818 10.1a10 10 0 0 1 0 3.8"/> <path d="M3.721 6.391a10 10 0 0 1 2.7-2.69"/> <path d="M6.391 20.279a10 10 0 0 1-2.69-2.7"/>"#
+        ),
+        // States: each a drawing of its own (`glyph::State`), never only a color.
+        "sidebar@off" => icon!(r#"<rect width="18" height="18" x="3" y="3" rx="2"/> <path d="M9 3v18"/> <path d="m14 9 3 3-3 3"/>"#),
+        // Wrap off: the second line runs on past the right edge.
+        "wrap@off" => icon!(r#"<path d="M3 6h18"/> <path d="M3 12h15"/> <path d="m15 9 3 3-3 3"/> <path d="M3 18h7"/>"#),
+        "fold-all" => icon!(r#"<path d="m7 20 5-5 5 5"/> <path d="m7 4 5 5 5-5"/>"#),
+        "fold-all@off" => icon!(r#"<path d="m7 15 5 5 5-5"/> <path d="m7 9 5-5 5 5"/>"#),
+        // Not looked at yet: the pupil filled. Looked at: a check for a pupil.
+        "eye@unseen" => icon!(r#"<path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/> <circle cx="12" cy="12" r="3" fill="currentColor"/>"#),
+        "eye@done" => icon!(r#"<path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/> <path d="m9.5 12 1.75 1.75 3.25-3.5"/>"#),
+        "copy@done" => icon!(
+            r#"<path d="m12 15 2 2 4-4"/> <rect width="14" height="14" x="8" y="8" rx="2" ry="2"/> <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>"#
+        ),
+        // The log open: the prompt lower, under a line of output.
+        "terminal@open" => icon!(r#"<rect width="18" height="18" x="3" y="3" rx="2"/> <path d="M7 7h6"/> <path d="m7 11 3 3-3 3"/> <path d="M13 17h4"/>"#),
+        // Show fewer: the fold's chevron turned up.
+        "chevron-down@open" => icon!(r#"<path d="m18 15-6-6-6 6"/>"#),
+        // Changed from the defaults: a filled dot takes the top line's right end.
+        "sliders@changed" => icon!(
+            r#"<circle cx="20" cy="4" r="2" fill="currentColor" stroke="none"/> <path d="M10 4H3"/> <path d="M21 12h-9"/> <path d="M8 12H3"/> <path d="M21 20h-5"/> <path d="M12 20H3"/> <path d="M14 2v4"/> <path d="M8 10v4"/> <path d="M16 18v4"/>"#
+        ),
+        "power@armed" => icon!(
+            r#"<path d="m15 9-6 6"/> <path d="M2.586 16.726A2 2 0 0 1 2 15.312V8.688a2 2 0 0 1 .586-1.414l4.688-4.688A2 2 0 0 1 8.688 2h6.624a2 2 0 0 1 1.414.586l4.688 4.688A2 2 0 0 1 22 8.688v6.624a2 2 0 0 1-.586 1.414l-4.688 4.688a2 2 0 0 1-1.414.586H8.688a2 2 0 0 1-1.414-.586z"/> <path d="m9 9 6 6"/>"#
+        ),
+        "tray@empty" => icon!(r#"<path d="M2 11h5.5l2 3h5l2-3H22v7a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2z"/>"#),
+        // The page shown now, in the rail: the same outline with its closed parts filled.
+        "tray@chosen" => icon!(r#"<path d="M2 11h5.5l2 3h5l2-3H22v7a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2z" fill="currentColor"/> <circle cx="12" cy="5" r="1.75" fill="currentColor"/>"#),
+        "tray@chosen-empty" => icon!(r#"<path d="M2 11h5.5l2 3h5l2-3H22v7a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2z" fill="currentColor"/>"#),
+        "overview@chosen" => icon!(
+            r#"<g fill="currentColor"><rect width="7" height="9" x="3" y="3" rx="1"/> <rect width="7" height="5" x="14" y="3" rx="1"/> <rect width="7" height="9" x="14" y="12" rx="1"/> <rect width="7" height="5" x="3" y="16" rx="1"/></g>"#
+        ),
+        "tasks@chosen" => icon!(
+            r#"<rect width="18" height="18" x="3" y="3" rx="2"/> <path fill="currentColor" stroke="none" fill-rule="evenodd" d="M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM7 6v9h2V6ZM11 6v6h2V6ZM15 6v11h2V6Z"/>"#
+        ),
+        "diff@chosen" => icon!(
+            r#"<circle cx="5" cy="6" r="3" fill="currentColor"/> <path d="M12 6h5a2 2 0 0 1 2 2v7"/> <path d="m15 9-3-3 3-3"/> <circle cx="19" cy="18" r="3" fill="currentColor"/> <path d="M12 18H7a2 2 0 0 1-2-2V9"/> <path d="m9 15 3 3-3 3"/>"#
+        ),
+        "network@chosen" => icon!(
+            r#"<g fill="currentColor"><rect x="16" y="16" width="6" height="6" rx="1"/> <rect x="2" y="16" width="6" height="6" rx="1"/> <rect x="9" y="2" width="6" height="6" rx="1"/></g> <path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3"/> <path d="M12 12V8"/>"#
+        ),
+        "box@chosen" => icon!(r#"<path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/> <path d="M12 2.3 20.7 7 12 12 3.3 7Z" fill="currentColor"/> <path d="M12 22V12"/>"#),
+        "accounts@chosen" => icon!(
+            r#"<path d="M18 20a6 6 0 0 0-12 0" fill="currentColor"/> <circle cx="12" cy="10" r="4" fill="currentColor"/> <circle cx="12" cy="12" r="10"/>"#
+        ),
+        "layers@chosen" => icon!(
+            r#"<path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z" fill="currentColor"/> <path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12"/> <path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17"/>"#
         ),
         _ => return None,
     })

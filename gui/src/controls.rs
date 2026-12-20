@@ -3,7 +3,7 @@
 use gpui::{Div, ElementId, FontWeight, SharedString, Stateful, div, prelude::*, px};
 
 use crate::theme::{self, alpha};
-use crate::glyph::Glyph;
+use crate::glyph::{Drawn, Glyph, State};
 use crate::ui::{Facts, Page, Shell, fact_tip, icon, num, tip};
 
 /// Keep the full value with any label that can lose text. GPUI's layout contains
@@ -360,7 +360,7 @@ pub fn small_icon_button(id: impl Into<ElementId>) -> Stateful<Div> {
 /// A tab's ×. `armed` after a first press that a second must confirm: the mark turns red.
 pub fn tab_close(id: impl Into<ElementId>, armed: bool) -> Stateful<Div> {
     // Armed, the next press stops the agent: the mark turns from close to stop.
-    let (glyph, mark) = if armed { (Glyph::Stop, theme::danger()) } else { (Glyph::Close, theme::muted()) };
+    let (glyph, mark) = if armed { (Glyph::Stop.at(State::Armed), theme::danger()) } else { (Glyph::Close.into(), theme::muted()) };
     interactive(remove_button(id, theme::HEIGHT_INLINE)).when(armed, |d| d.bg(theme::tint_bg(theme::danger()))).child(icon(glyph, theme::ICON_XS, mark))
 }
 
@@ -422,7 +422,7 @@ impl IconSize {
         base.size(px(self.size)).flex_none().flex().items_center().justify_center().rounded(px(self.radius))
     }
 
-    pub fn button(self, id: impl Into<ElementId>, glyph: Glyph, label: impl Into<SharedString>) -> Stateful<Div> {
+    pub fn button(self, id: impl Into<ElementId>, glyph: impl Into<Drawn>, label: impl Into<SharedString>) -> Stateful<Div> {
         self.button_if(id, glyph, label, true, "")
     }
 
@@ -430,11 +430,12 @@ impl IconSize {
     pub fn button_if(
         self,
         id: impl Into<ElementId>,
-        glyph: Glyph,
+        glyph: impl Into<Drawn>,
         label: impl Into<SharedString>,
         enabled: bool,
         why: impl Into<SharedString>,
     ) -> Stateful<Div> {
+        let glyph = glyph.into();
         let base = self.frame(action_if(id, enabled));
         if enabled {
             base.hover(|s| s.bg(theme::wash_control_hover())).tooltip(tip(label)).child(icon(glyph, self.glyph, theme::muted()))
@@ -445,7 +446,7 @@ impl IconSize {
 
     /// A row's quiet button: its glyph is muted until the pointer is on the row named `group`
     /// (and so on the button too), then it takes the text color. Always drawn, never faded.
-    pub fn quiet(self, id: impl Into<ElementId>, glyph: Glyph, label: impl Into<SharedString>, group: &'static str) -> Stateful<Div> {
+    pub fn quiet(self, id: impl Into<ElementId>, glyph: impl Into<Drawn>, label: impl Into<SharedString>, group: &'static str) -> Stateful<Div> {
         self.frame(action(id))
             .hover(|s| s.bg(theme::wash_control_hover()))
             .tooltip(tip(label))
@@ -458,13 +459,13 @@ pub fn quiet_glyph(glyph: gpui::Svg, group: &'static str) -> gpui::Svg {
     glyph.group_hover(group, |s| s.text_color(theme::text()))
 }
 
-pub fn icon_button(id: impl Into<ElementId>, glyph: Glyph, label: impl Into<SharedString>) -> Stateful<Div> {
+pub fn icon_button(id: impl Into<ElementId>, glyph: impl Into<Drawn>, label: impl Into<SharedString>) -> Stateful<Div> {
     IconSize::REGULAR.button(id, glyph, label)
 }
 
 pub fn icon_button_if(
     id: impl Into<ElementId>,
-    glyph: Glyph,
+    glyph: impl Into<Drawn>,
     label: impl Into<SharedString>,
     enabled: bool,
     why: impl Into<SharedString>,

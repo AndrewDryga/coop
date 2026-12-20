@@ -568,7 +568,7 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
         ),
         cx,
     );
-    let needs_tile = tile("tile-needs", Page::Needs, stat_tile(Glyph::NeedsYou, "Needs you", need_rows.to_string(), needs_caption, need_marks), cx);
+    let needs_tile = tile("tile-needs", Page::Needs, stat_tile(Glyph::NeedsYou.at(if need_rows == 0 { State::Empty } else { State::Rest }), "Needs you", need_rows.to_string(), needs_caption, need_marks), cx);
     let shipped_tile = tile(
         "tile-shipped",
         Page::Review,

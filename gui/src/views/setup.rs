@@ -1662,7 +1662,7 @@ fn footer(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
                 let copied = s.prompt_copied.is_some_and(|at| at.elapsed() < crate::onboard::PROMPT_COPIED);
                 link("setup-prompt")
                     .tooltip(tip("For a project with an unusual build: copies a prompt for a coding agent you already use. The agent works out the setup and shows it to you in the same preview."))
-                    .child(icon(if copied { Glyph::Ticked } else { Glyph::Copy }, theme::ICON_SM, theme::cyan()))
+                    .child(icon(Glyph::Copy.at(if copied { State::Done } else { State::Rest }), theme::ICON_SM, theme::cyan()))
                     .child(if copied { "Copied" } else { "Copy a setup prompt for your agent" })
                     .on_click(cx.listener(|this, _, _, cx| this.copy_setup_prompt(cx)))
             },

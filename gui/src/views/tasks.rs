@@ -1496,7 +1496,7 @@ fn screens_feed(
                             .text_size(px(theme::TEXT_SM))
                             .text_color(if new > 0 { theme::cyan() } else { theme::muted() })
                             .when(!shots.is_empty(), |d| {
-                                d.child(if new > 0 { icon(Glyph::Picture, theme::ICON_SM, theme::cyan()) } else { icon(Glyph::Look, theme::ICON_SM, theme::cyan()) })
+                                d.child(icon(Glyph::Look.at(if new > 0 { State::Unseen } else { State::Done }), theme::ICON_SM, theme::cyan()))
                             })
                             .child(seen_line),
                     )
@@ -4369,7 +4369,7 @@ pub fn screenshots(
                         .items_center()
                         .justify_center()
                         .bg(alpha(theme::inset(), 0.85))
-                        .child(icon(Glyph::Look, theme::ICON_MD, theme::cyan())),
+                        .child(icon(Glyph::Look.at(State::Unseen), theme::ICON_MD, theme::cyan())),
                 )
             })
     };
@@ -5470,7 +5470,7 @@ fn code_copy(
 ) -> gpui::Stateful<Div> {
     let copied = shell.code_copied == Some(block);
     small_icon_button(id)
-        .child(icon(if copied { Glyph::Ticked } else { Glyph::Copy }, theme::ICON_SM, if copied { theme::success() } else { theme::muted() }))
+        .child(icon(Glyph::Copy.at(if copied { State::Done } else { State::Rest }), theme::ICON_SM, if copied { theme::success() } else { theme::muted() }))
         .tooltip(tip("Copies the text"))
         .on_click(cx.listener(move |this, _, _, cx| {
             cx.write_to_clipboard(gpui::ClipboardItem::new_string(body.clone()));

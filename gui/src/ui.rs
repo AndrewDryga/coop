@@ -22,7 +22,7 @@ use crate::charts;
 pub use crate::controls::*;
 pub use crate::pieces::*;
 pub use crate::scroll::*;
-pub use crate::glyph::Glyph;
+pub use crate::glyph::{Drawn, Glyph, State};
 use crate::demo;
 use crate::live;
 use crate::model::*;
@@ -5454,7 +5454,7 @@ impl Shell {
     pub fn main_log_button(&self, place: &str, b: &BoxStat, cx: &Context<Self>) -> Stateful<Div> {
         let (container, project, cli) = (b.container.clone(), b.group.clone(), b.runtime_cli.clone());
         let open = self.shows_log_of(&container);
-        let glyph = icon(Glyph::Console, theme::ICON_SM, if open { theme::cyan() } else { theme::muted() });
+        let glyph = icon(Glyph::Console.at(if open { State::Open } else { State::Rest }), theme::ICON_SM, if open { theme::cyan() } else { theme::muted() });
         small_icon_button(SharedString::from(format!("{place}-log-{container}")))
             .tooltip(tip(format!("Shows the main container's log for {project}")))
             .child(if open { glyph } else { quiet_glyph(glyph, RAIL_ROW) })
@@ -10029,7 +10029,7 @@ impl Shell {
                 .map(|d| selected_row(d, on))
                 .when(!on, |d| d.hover(|s| s.bg(theme::wash_hover()).text_color(theme::body())))
                 .on_click(cx.listener(move |this, _, _, cx| this.go(page, cx)))
-                .child(rail_glyph(icon(page.icon(), theme::ICON_LG, if on { theme::text() } else { theme::muted() })))
+                .child(rail_glyph(icon(page.icon().at(rail_state(on, page == Page::Needs && number == 0)), theme::ICON_LG, if on { theme::text() } else { theme::muted() })))
                 .child(div().flex_1().child(page.title()))
                 .when(total > 0, |d| {
                     let gaps = parts.iter().filter(|p| p.0 > 0).count().saturating_sub(1) as f32;
@@ -10085,7 +10085,7 @@ impl Shell {
         let all_row = crate::controls::probe(interactive(row(all).id("scope-all")), || "rail all projects")
             .h(px(30.))
             .on_click(cx.listener(|this, _, _, cx| this.set_scope(None, None, cx)))
-            .child(rail_glyph(icon(Glyph::AllProjects, theme::ICON_LG, if all { theme::text() } else { theme::muted() })))
+            .child(rail_glyph(icon(Glyph::AllProjects.at(rail_state(all, false)), theme::ICON_LG, if all { theme::text() } else { theme::muted() })))
             .child(div().flex_1().min_w_0().text_color(if all { theme::text() } else { theme::body() }).clipped("All projects"))
             .when(!w.runs.is_empty(), |d| {
                 d.child(num(format!("{} running", w.runs.len())).text_size(px(theme::TEXT_SM)).text_color(theme::muted()))
@@ -10532,7 +10532,7 @@ impl Shell {
                     // follows the title, which so starts where it does on every page.
                     .when(self.page == Page::Review && self.standalone_checkout().is_none(), |d| {
                         d.child(
-                            icon_button("nav-list", Glyph::Sidebar, if self.wide_diff { "Shows the list  ⌘\\" } else { "Hides the list  ⌘\\" })
+                            icon_button("nav-list", Glyph::Sidebar.at(if self.wide_diff { State::Off } else { State::Rest }), if self.wide_diff { "Shows the list  ⌘\\" } else { "Hides the list  ⌘\\" })
                                 // The arrows' narrow glyphs leave 11.5 points clear in their boxes and
                                 // this one's wide glyph 7.5: 4 more than the title's own gap gives the
                                 // same clear space on each side of the title.
@@ -11045,7 +11045,7 @@ impl Render for Shell {
                                 d.child(
                                     small_icon_button("toast-copy")
                                         .child(icon(
-                                            if copied { Glyph::Ticked } else { Glyph::Copy },
+                                            Glyph::Copy.at(if copied { State::Done } else { State::Rest }),
                                             theme::ICON_SM,
                                             if copied { theme::success() } else { theme::muted() },
                                         ))
@@ -12001,6 +12001,16 @@ pub fn account_name_ok(name: &str) -> bool {
 pub const STORAGE_SETTINGS: &str = "x-apple.systempreferences:com.apple.settings.Storage";
 
 /// A need's icon, one per kind, and its color: each waits for the person.
+/// A rail page's picture: filled while it is the page shown, and empty while nothing waits in it.
+fn rail_state(chosen: bool, empty: bool) -> State {
+    match (chosen, empty) {
+        (true, true) => State::ChosenEmpty,
+        (true, false) => State::Chosen,
+        (false, true) => State::Empty,
+        (false, false) => State::Rest,
+    }
+}
+
 pub fn need_look(kind: NeedKind) -> (Glyph, Hsla) {
     match kind {
         NeedKind::Decision => (Glyph::Asks, theme::attention()),

@@ -7,12 +7,12 @@ use std::time::Duration;
 use gpui::prelude::*;
 use gpui::{App, Bounds, Context, Div, Window, WindowBounds, WindowOptions, div, px, size};
 
-use crate::glyph::Glyph;
+use crate::glyph::{Drawn, Glyph, State};
 use crate::pieces::icon;
 use crate::theme;
 
 const SIZES: [f32; 4] = [theme::ICON_XS, theme::ICON_SM, theme::ICON_MD, theme::ICON_LG];
-const COLUMNS: usize = 4;
+const COLUMNS: usize = 5;
 const ROW: f32 = 24.;
 
 /// The sheet at one screen density. On the 2x canvas the whole 1x sheet is laid out at half size,
@@ -32,17 +32,21 @@ impl IconSheet {
         div().text_size(self.px(theme::TEXT_SM)).text_color(theme::muted()).child(text.into())
     }
 
-    fn cell(&self, glyph: Glyph, size: f32) -> Div {
+    fn cell(&self, glyph: Drawn, size: f32) -> Div {
         div().w(self.px(theme::ICON_LG)).h(self.px(ROW)).flex().items_center().child(icon(glyph, size * self.k, theme::body()))
     }
 
-    fn row(&self, glyph: Glyph) -> Div {
+    fn row(&self, glyph: Drawn) -> Div {
+        let name = match glyph.state {
+            State::Rest => format!("{:?}", glyph.glyph),
+            state => format!("{:?} · {state:?}", glyph.glyph),
+        };
         div()
             .h(self.px(ROW))
             .flex()
             .items_center()
             .gap(self.px(theme::SPACE_8))
-            .child(self.label(format!("{glyph:?}")).w(self.px(110.)))
+            .child(self.label(name).w(self.px(150.)).whitespace_nowrap())
             .children(SIZES.map(|s| self.cell(glyph, s)))
     }
 
@@ -55,7 +59,9 @@ impl IconSheet {
 
 impl Render for IconSheet {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let per = Glyph::ALL.len().div_ceil(COLUMNS);
+        // Each meaning, then each of its states beside it in the same column.
+        let all: Vec<Drawn> = Glyph::ALL.iter().flat_map(|g| std::iter::once(Drawn::from(*g)).chain(g.states().iter().map(|s| g.at(*s)))).collect();
+        let per = all.len().div_ceil(COLUMNS);
         let density = if self.k < 1. { "1x" } else { "2x" };
         div()
             .w(self.px(self.size.0))
@@ -66,8 +72,8 @@ impl Render for IconSheet {
             .flex()
             .flex_col()
             .gap(self.px(theme::SPACE_16))
-            .child(self.label(format!("Icons on a {density} screen. Each row: 11, 13, 15 and 17 points.")))
-            .child(div().flex().gap(self.px(theme::SPACE_32)).children(Glyph::ALL.chunks(per).map(|part| {
+            .child(self.label(format!("Icons on a {density} screen. Each row: 11, 13, 15 and 17 points; a state follows its plain form.")))
+            .child(div().flex().gap(self.px(theme::SPACE_32)).children(all.chunks(per).map(|part| {
                 div().flex().flex_col().children(part.iter().map(|g| self.row(*g)))
             })))
             .child(self.label("Neighbors at 13 and at 11 points"))

@@ -278,7 +278,7 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> impl IntoEle
         }));
     let needs: Vec<&Need> = all.iter().copied().filter(|n| only.is_none_or(|kind| n.kind == kind)).collect();
     let list = panel().flex().flex_col().children(if needs.is_empty() {
-        vec![empty_state(Glyph::NeedsYou, "Nothing waits for you", "").into_any_element()]
+        vec![empty_state(Glyph::NeedsYou.at(State::Empty), "Nothing waits for you", "").into_any_element()]
     } else {
         rows(shell, w, &needs, usize::MAX, cx)
     });

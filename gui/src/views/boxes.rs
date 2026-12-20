@@ -493,7 +493,7 @@ fn row(cols: Columns, shell: &Shell, w: &World, b: &BoxStat, place: Place, cx: &
                     IconSize::SMALL
                         .button_if(
                             "box-stop",
-                            if armed { Glyph::Close } else { Glyph::Stop },
+                            Glyph::Stop.at(if armed { State::Armed } else { State::Rest }),
                             "Stop or kill this box",
                             able,
                             "co:op does not list this box, so it cannot be stopped from here.",

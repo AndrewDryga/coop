@@ -474,7 +474,7 @@ const AUTO_REVIEW_W: f32 = 124.;
 pub(super) fn fold_all_button(folded: bool, enabled: bool, why: &'static str) -> Stateful<Div> {
     icon_button_if(
         "diff-fold-all",
-        if folded { Glyph::Last } else { Glyph::First },
+        Glyph::FoldAll.at(if folded { State::Off } else { State::Rest }),
         if folded { "Expand all files" } else { "Collapse all files" },
         enabled,
         why,
@@ -482,7 +482,7 @@ pub(super) fn fold_all_button(folded: bool, enabled: bool, why: &'static str) ->
 }
 
 pub(super) fn wrap_button(shell: &Shell, cx: &mut Context<Shell>) -> Stateful<Div> {
-    icon_button("diff-wrap", Glyph::Wrap, if shell.wrap_diff { "Shows long lines on one row" } else { "Wraps long lines" })
+    icon_button("diff-wrap", Glyph::Wrap.at(if shell.wrap_diff { State::Rest } else { State::Off }), if shell.wrap_diff { "Shows long lines on one row" } else { "Wraps long lines" })
         .when(shell.wrap_diff, |d| d.bg(theme::wash_selected()))
         .on_click(cx.listener(|this, _, _, cx| {
             this.wrap_diff = !this.wrap_diff;
@@ -5719,7 +5719,7 @@ const BODY_LINES: usize = 4;
 /// How many of a branch's unpushed commits the list shows before "Show more".
 const BRANCH_ROWS: usize = 6;
 /// The words of a Show more or Show fewer button, after the arrow for the way the list goes.
-fn fold_words(glyph: Glyph, words: String) -> Div {
+fn fold_words(glyph: Drawn, words: String) -> Div {
     div().flex().items_center().gap(px(theme::SPACE_6)).child(icon(glyph, theme::ICON_SM, theme::muted())).child(words)
 }
 
@@ -6395,12 +6395,12 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
         if found.is_none() && !folded {
             let more = (rows < b.ahead.len()).then(|| {
                 let name = p.name.clone();
-                ghost_button(("branch-more", i), fold_words(Glyph::Down, format!("Show {} more", b.ahead.len() - rows)), false)
+                ghost_button(("branch-more", i), fold_words(Glyph::OpensBelow.into(), format!("Show {} more", b.ahead.len() - rows)), false)
                     .on_click(cx.listener(move |this, _, _, cx| this.show_branch_rows(&name, Some(usize::MAX), cx)))
             });
             let fewer = (rows > BRANCH_ROWS && open_at.is_none_or(|at| at < BRANCH_ROWS)).then(|| {
                 let name = p.name.clone();
-                ghost_button(("branch-fewer", i), fold_words(Glyph::Up, format!("Show {} fewer", rows - BRANCH_ROWS)), false).on_click(cx.listener(move |this, _, _, cx| this.show_branch_rows(&name, None, cx)))
+                ghost_button(("branch-fewer", i), fold_words(Glyph::OpensBelow.at(State::Open), format!("Show {} fewer", rows - BRANCH_ROWS)), false).on_click(cx.listener(move |this, _, _, cx| this.show_branch_rows(&name, None, cx)))
             });
             list.extend(more_fewer(more, fewer));
         }
@@ -6543,14 +6543,14 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
     if grouped && unfolded {
         let (name, left) = (key.clone(), mine.len() - rows);
         let more = if left > 0 {
-            Some(ghost_button(SharedString::from(format!("shipped-more-{gi}")), fold_words(Glyph::Down, format!("Show {} more", left.min(SHIPPED_MORE))), false).on_click(cx.listener(
+            Some(ghost_button(SharedString::from(format!("shipped-more-{gi}")), fold_words(Glyph::OpensBelow.into(), format!("Show {} more", left.min(SHIPPED_MORE))), false).on_click(cx.listener(
                 move |this, _, _, cx| {
                     this.shipped_rows.insert(name.clone(), rows + SHIPPED_MORE);
                     cx.notify();
                 },
             )))
         } else if !more_history.is_empty() {
-            Some(ghost_button(SharedString::from(format!("shipped-older-{gi}")), fold_words(Glyph::Down, "Read older commits".into()), false).on_click(cx.listener(move |this, _, _, cx| {
+            Some(ghost_button(SharedString::from(format!("shipped-older-{gi}")), fold_words(Glyph::OpensBelow.into(), "Read older commits".into()), false).on_click(cx.listener(move |this, _, _, cx| {
                 for path in &more_history {
                     live::more_history(path);
                 }
@@ -6562,7 +6562,7 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
         };
         let fewer = (rows > SHIPPED_ROWS && open_at.is_none_or(|at| at < SHIPPED_ROWS)).then(|| {
             let name = key.clone();
-            ghost_button(SharedString::from(format!("shipped-fewer-{gi}")), fold_words(Glyph::Up, format!("Show {} fewer", rows - SHIPPED_ROWS)), false).on_click(cx.listener(move |this, _, _, cx| {
+            ghost_button(SharedString::from(format!("shipped-fewer-{gi}")), fold_words(Glyph::OpensBelow.at(State::Open), format!("Show {} fewer", rows - SHIPPED_ROWS)), false).on_click(cx.listener(move |this, _, _, cx| {
                 this.shipped_rows.remove(&name);
                 cx.notify();
             }))

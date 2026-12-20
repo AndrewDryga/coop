@@ -12,8 +12,9 @@ use crate::theme::{DISPLAY, MONO, SANS, alpha, tnum};
 use crate::ui::*;
 use crate::{charts, theme};
 
-pub fn icon(glyph: Glyph, size: f32, color: Hsla) -> Svg {
-    svg().path(glyph.path()).size(px(size)).flex_none().text_color(color)
+/// A meaning's picture, in a state when the caller names one (`Glyph::Sidebar.at(State::Off)`).
+pub fn icon(glyph: impl Into<Drawn>, size: f32, color: Hsla) -> Svg {
+    svg().path(glyph.into().path()).size(px(size)).flex_none().text_color(color)
 }
 
 /// The mark of the company behind an agent. When the agent is not known, the
@@ -814,12 +815,12 @@ pub fn more_mark(n: usize) -> Div {
 }
 
 /// A figure with its label above, its trend beside it and one line of context below.
-pub fn stat_tile(glyph: impl Into<Option<Glyph>>, label: &str, value: String, caption: String, chart: impl IntoElement) -> Div {
+pub fn stat_tile(glyph: impl Into<Option<Drawn>>, label: &str, value: String, caption: String, chart: impl IntoElement) -> Div {
     stat_tile_of(glyph, label, figure(value), caption, chart)
 }
 
 /// The same tile around a figure the caller draws, such as one still loading.
-pub fn stat_tile_of(glyph: impl Into<Option<Glyph>>, label: &str, value: Div, caption: String, chart: impl IntoElement) -> Div {
+pub fn stat_tile_of(glyph: impl Into<Option<Drawn>>, label: &str, value: Div, caption: String, chart: impl IntoElement) -> Div {
     panel()
         .flex_1()
         .min_w_0()
@@ -897,11 +898,11 @@ pub fn empty(title: &str, hint: &str) -> Div {
 
 /// What a page or a list shows when it has nothing: a picture of what would be there, what is
 /// true now, and what fills it. A caller adds the button that fills it as a child.
-pub fn empty_state(picture: Glyph, title: &str, hint: &str) -> Div {
-    empty_with(Some(picture), title, hint)
+pub fn empty_state(picture: impl Into<Drawn>, title: &str, hint: &str) -> Div {
+    empty_with(Some(picture.into()), title, hint)
 }
 
-fn empty_with(picture: Option<Glyph>, title: &str, hint: &str) -> Div {
+fn empty_with(picture: Option<Drawn>, title: &str, hint: &str) -> Div {
     div()
         .w_full()
         .py(px(theme::SPACE_32))
@@ -1388,7 +1389,7 @@ pub fn run_pickers(shell: &Shell, w: &World, at: u8, dir: String, cx: &mut Conte
         .child(
             picker("pick-options", on("options"))
                 .px(px(theme::SPACE_6))
-                .child(icon(Glyph::Options, theme::ICON_SM, if changed { theme::cyan() } else { theme::body() }))
+                .child(icon(Glyph::Options.at(if changed { State::Changed } else { State::Rest }), theme::ICON_SM, if changed { theme::cyan() } else { theme::body() }))
                 .when(!on("options"), |d| d.tooltip(tip(if speed { "Account, speed and effort" } else { "Account and effort" })))
                 .on_click({
                     let dir = dir.clone();

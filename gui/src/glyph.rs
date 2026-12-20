@@ -1,5 +1,5 @@
-//! What an icon means. A view names the meaning; only this file knows which Lucide picture
-//! draws it, so one picture cannot stand for two meanings. The pictures live in
+//! What an icon means. A view names the meaning, and the state it is in; only this file knows which
+//! picture draws it, so one picture cannot stand for two meanings. The pictures live in
 //! `theme::icon_svg`; the rule card `.agent/kb/rules/gui-one-icon-one-meaning.md` lists them.
 
 macro_rules! glyphs {
@@ -99,6 +99,7 @@ glyphs! {
     Look => "eye", "Look at: a preview, a review, a consulting role, a screenshot already looked at.";
     OpenOutside => "external", "Opens outside the app.";
     GoTo => "arrow", "Goes to a page or a place.";
+    FoldAll => "fold-all", "Folds every file, or unfolds them all.";
     Back => "arrow-left", "An arrow to the left, the pair of `GoTo`: what lies off the left edge, a branch that merges into the one on its left.";
     More => "more", "More actions.";
     Options => "sliders", "How a list is shown: what it holds and in what order.";
@@ -119,16 +120,109 @@ glyphs! {
     SortDescending => "arrow-down-wide-narrow", "Sorted descending: newest first.";
 }
 
+/// The state a picture shows. Each is a drawing of its own, never only a color, so a state is
+/// still told apart with color removed. `Rest` is the picture's plain form.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum State {
+    Rest,
+    /// The toggle is off: the side list hidden, long lines not wrapped, every file folded.
+    Off,
+    /// The page shown now, in the rail.
+    Chosen,
+    /// Nothing waits (Needs you).
+    Empty,
+    /// The page shown now, with nothing waiting in it (Needs you).
+    ChosenEmpty,
+    /// The next press stops or kills.
+    Armed,
+    /// Done: copied, looked at.
+    Done,
+    /// Not looked at yet.
+    Unseen,
+    /// Open: a log shown, a list shown in full.
+    Open,
+    /// Changed from its defaults.
+    Changed,
+}
+
+impl State {
+    fn name(self) -> &'static str {
+        match self {
+            State::Rest => "rest",
+            State::Off => "off",
+            State::Chosen => "chosen",
+            State::Empty => "empty",
+            State::ChosenEmpty => "chosen-empty",
+            State::Armed => "armed",
+            State::Done => "done",
+            State::Unseen => "unseen",
+            State::Open => "open",
+            State::Changed => "changed",
+        }
+    }
+}
+
 impl Glyph {
+    /// The states this meaning shows besides `Rest`, each with a drawing of its own in
+    /// `theme::icon_svg`. A test fails when one lacks its drawing.
+    pub const fn states(self) -> &'static [State] {
+        use State::*;
+        match self {
+            Glyph::Overview | Glyph::Tasks | Glyph::Diff | Glyph::Network | Glyph::Boxes | Glyph::Accounts | Glyph::AllProjects => &[Chosen],
+            Glyph::NeedsYou => &[Empty, Chosen, ChosenEmpty],
+            Glyph::Sidebar | Glyph::Wrap | Glyph::FoldAll => &[Off],
+            Glyph::Look => &[Unseen, Done],
+            Glyph::Copy => &[Done],
+            Glyph::Console | Glyph::OpensBelow => &[Open],
+            Glyph::Options => &[Changed],
+            Glyph::Stop => &[Armed],
+            _ => &[],
+        }
+    }
+
+    /// This meaning in a state. A state it does not have draws its plain form.
+    pub fn at(self, state: State) -> Drawn {
+        Drawn { glyph: self, state: if self.states().contains(&state) { state } else { State::Rest } }
+    }
+}
+
+/// A meaning in one of its states: what `ui::icon` draws.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Drawn {
+    pub glyph: Glyph,
+    pub state: State,
+}
+
+impl From<Glyph> for Drawn {
+    fn from(glyph: Glyph) -> Drawn {
+        Drawn { glyph, state: State::Rest }
+    }
+}
+
+impl From<Glyph> for Option<Drawn> {
+    fn from(glyph: Glyph) -> Option<Drawn> {
+        Some(glyph.into())
+    }
+}
+
+impl Drawn {
+    /// The name `theme::icon_svg` answers to: the file, and `@state` for a state.
+    pub fn name(self) -> String {
+        match self.state {
+            State::Rest => self.glyph.file().to_string(),
+            state => format!("{}@{}", self.glyph.file(), state.name()),
+        }
+    }
+
     /// The asset path `theme::Assets` serves.
     pub fn path(self) -> gpui::SharedString {
-        format!("icons/{}.svg", self.file()).into()
+        format!("icons/{}.svg", self.name()).into()
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::Glyph;
+    use super::{Drawn, Glyph, State};
 
     /// The names `theme::icon_svg` answers to, read from its match arms.
     fn drawn() -> Vec<String> {
@@ -151,16 +245,41 @@ mod tests {
         }
     }
 
+    /// Every meaning in every state it claims.
+    fn every_drawn() -> Vec<Drawn> {
+        Glyph::ALL.iter().flat_map(|g| std::iter::once(Drawn::from(*g)).chain(g.states().iter().map(|s| g.at(*s)))).collect()
+    }
+
     #[test]
     fn every_meaning_draws_and_every_drawing_has_a_meaning() {
         let drawn = drawn();
         assert!(drawn.len() > 50, "read too few pictures from icon_svg: {}", drawn.len());
-        for glyph in Glyph::ALL {
-            assert!(drawn.iter().any(|d| d == glyph.file()), "{glyph:?}: icon_svg has no {}", glyph.file());
+        let wanted: Vec<String> = every_drawn().iter().map(|d| d.name()).collect();
+        for name in &wanted {
+            assert!(drawn.contains(name), "icon_svg has no {name}");
         }
         for name in &drawn {
-            assert!(Glyph::ALL.iter().any(|g| g.file() == name), "icon_svg draws {name}, which no Glyph means");
+            assert!(wanted.contains(name), "icon_svg draws {name}, which no Glyph means in any of its states");
         }
+    }
+
+    /// A state is a drawing of its own: two states of one meaning, or two meanings, never draw
+    /// the same picture, so a state is told apart with color removed.
+    #[test]
+    fn every_state_has_its_own_drawing() {
+        let mut seen = std::collections::HashMap::new();
+        for d in every_drawn() {
+            let svg = crate::theme::icon_svg(&d.name()).unwrap_or_else(|| panic!("{d:?} has no drawing"));
+            if let Some(other) = seen.insert(svg, d) {
+                panic!("{other:?} and {d:?} draw the same picture");
+            }
+        }
+    }
+
+    #[test]
+    fn a_state_a_meaning_lacks_draws_its_plain_form() {
+        assert_eq!(Glyph::Ticked.at(State::Off), Drawn::from(Glyph::Ticked));
+        assert_eq!(Glyph::Sidebar.at(State::Off).name(), "sidebar@off");
     }
 
     /// Each line of `source` that builds an icon path itself instead of through `Glyph`.

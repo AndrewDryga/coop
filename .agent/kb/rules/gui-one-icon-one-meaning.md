@@ -64,6 +64,30 @@ neighbors: no shape may close up at 11.
 | traffic no rule or run accounts for | `circle-dashed` |
 | an arrow to the left: what lies off the left edge, a branch merging into the one on its left | `arrow-left`, the pair of `arrow` |
 
+## States
+
+A state is a drawing of its own, never only a color, so it is still told apart in grey. A view
+names the meaning and its state, `icon(Glyph::Sidebar.at(State::Off), …)`; `Glyph::states` lists
+the states each meaning has, `theme::icon_svg` draws each as `<file>@<state>`, and
+`glyph::tests::every_state_has_its_own_drawing` fails when one lacks its drawing or two draw the same.
+
+| meaning | states |
+|---|---|
+| the rail's pages (Overview, Needs you, Tasks, Review, Network, Boxes, Accounts, All projects) | `chosen`: the page shown now, its closed parts filled |
+| Needs you | `empty`: the tray with nothing above it; `chosen-empty` |
+| the side list | rest: shown (chevron points left, to hide); `off`: hidden (chevron points right) |
+| wrap | rest: on (the line returns); `off`: the line runs past the right edge |
+| fold every file | rest: unfolded (`chevrons-down-up`); `off`: folded (`chevrons-up-down`) |
+| look | `unseen`: the pupil filled, not opened yet; `done`: a check for a pupil, opened |
+| copy | `done`: `copy-check`, for the time the button says it copied |
+| the console | `open`: the prompt under a line of output, the log shown |
+| opens below | `open`: the chevron turned up, Show fewer |
+| options | `changed`: a filled dot at the top line's end, not the defaults |
+| stop | `armed`: `octagon-x`, the next press stops or kills (a tab's close and a box's stop) |
+
+Pairs that are two meanings stay two glyphs: Start and Pause, Maximize and Minimize, a closed fold
+(`right`) and an open one (`chevron-down`), the two sort arrows, a question asked and answered.
+
 Signed and not signed are words with a status dot, not a glyph. A tile or a heading whose words
 already name the thing draws no icon: an icon there is decoration, and one picture on every tile of a
 row tells none of them apart. A need row draws the thing that
