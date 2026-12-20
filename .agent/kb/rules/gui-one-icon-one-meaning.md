@@ -16,7 +16,9 @@ Lucide set, or a drawing of our own on Lucide's grid (24 units, stroke 1.75, rou
 nothing outside 2..22) when the thing is co:op's own: a `Glyph` variant in `gui/src/glyph.rs`, its
 picture in `theme::icon_svg`, and a row here in the same commit. Judge a new picture on the icon
 sheet (`COOP_GUI_ICONS=1x` or `2x` with `--demo --shot`) at 11, 13, 15 and 17 points beside its
-neighbors: no shape may close up at 11.
+neighbors: no shape may close up at 11. Pictures of one family (`merge`, `branch`, `pull-request`)
+must differ at the smallest size the app draws them: `branch` and `fork` are drawn at 13 points
+and up, `merge` at 11 only in the Merging button beside its word, and `bot@working` at 13 and up.
 
 | meaning | glyph |
 |---|---|
@@ -25,6 +27,7 @@ neighbors: no shape may close up at 11.
 | a task a commit closed (a commit row) | `task-closed` (ours): the commit's line through a done task |
 | ticked item, chosen row, copied | `check` (`done_mark`, `check_mark`) |
 | merged | `merge` |
+| changes to review (the Review page, a review step) | `diff`: Lucide's `file-diff`, a page with a plus and a minus; not `git-compare`, which read as a pull request |
 | failed | `x-circle`, red |
 | warning | `alert` |
 | information (a notice, an info event) | `info`, in `Tone::Info`'s color |
@@ -34,7 +37,7 @@ neighbors: no shape may close up at 11.
 | running, with no icon of its own | the pulse (`charts::pulse`), cyan; work with an icon moves it (see Motions) |
 | queued, or waits for a time or another task | `clock`, muted |
 | not started, idle, skipped or cancelled | `ring` |
-| fork | `fork` (ours): the project's line, and a copy that leaves it and ends in a box |
+| fork | `fork` (ours): a Y, the project's node splitting into the project going on (a node) and its copy (a box); the Y keeps it apart from the L of a branch or a merge |
 | branch or worktree | `branch` |
 | push, to push, traffic sent | `arrow-up-from-line` |
 | fetch, clone, traffic received | `arrow-down-to-line` |
@@ -108,7 +111,7 @@ differs in shape from the resting picture. The timings are the four in `glyph::t
 | loading, a step or a check running, any busy button with no work of its own | `spinner`: the arc turns (TURN) | the arc turned half way |
 | retry, restart | `retry`: the arc turns (TURN) | turned half way |
 | a box or a service starting, a preview starting | `box`: the seams draw from the middle out (BREATH) | the outline with the upright seam only |
-| an agent working on a task | `bot@working`: three dots light in turn (BREATH) | the head with three dots for eyes |
+| an agent working on a task | `bot@working`: three eyes light in turn (BREATH) | the head with three eyes |
 | AI writing a message, a summary, a review | `sparkles`: the small spark grows (BREATH) | the spark grown, the star filled |
 
 The pulse (`charts::pulse`) stays for running things with no icon of their own: a project's dot,
@@ -189,3 +192,8 @@ variant for its meaning.
   A review of the sheet at real size then found an armed Stop read as Failed, so armed became the
   stop square; the open console and changed options read as their rest forms, and three still
   forms (merge, background, AI) as their idle icons, so each got a bolder shape.
+- 2026-12-20 — look-alikes (task 2026-12-20-desktop-icons-tell-apart-the-look-alike-icons-at):
+  Review's `diff` became a page with a plus and a minus, apart from the pull request's nodes;
+  `fork` became a Y that ends in a node and a box, apart from the L of a branch or a merge; `task-closed`'s box grew so its check stays
+  open at 13; `bot@working` has three eye strokes, not dots; Overview's "Tasks done today" card
+  draws `box-check`, not `commit`.

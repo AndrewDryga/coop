@@ -143,7 +143,7 @@ pub enum State {
     Open,
     /// Changed from its defaults.
     Changed,
-    /// At work: the picture a motion moves, and its still form (an agent's three dots for eyes).
+    /// At work: the picture a motion moves, and its still form (an agent's three eyes).
     Working,
 }
 

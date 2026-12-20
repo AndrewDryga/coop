@@ -578,7 +578,7 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
         "tile-shipped",
         Page::Review,
         stat_tile(
-            Glyph::Commit,
+            Glyph::TaskDone,
             "Tasks done today",
             today.to_string(),
             format!("{total} in the last {}", count(shipped.len(), "day")),

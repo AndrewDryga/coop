@@ -433,9 +433,8 @@ pub(crate) fn icon_svg(name: &str) -> Option<&'static str> {
             r#"<rect width="7" height="9" x="3" y="3" rx="1"/> <rect width="7" height="5" x="14" y="3" rx="1"/> <rect width="7" height="9" x="14" y="12" rx="1"/> <rect width="7" height="5" x="3" y="16" rx="1"/>"#
         ),
         "tasks" => icon!(r#"<rect width="18" height="18" x="3" y="3" rx="2"/> <path d="M8 7v7"/> <path d="M12 7v4"/> <path d="M16 7v9"/>"#),
-        "diff" => icon!(
-            r#"<circle cx="5" cy="6" r="3"/> <path d="M12 6h5a2 2 0 0 1 2 2v7"/> <path d="m15 9-3-3 3-3"/> <circle cx="19" cy="18" r="3"/> <path d="M12 18H7a2 2 0 0 1-2-2V9"/> <path d="m9 15 3 3-3 3"/>"#
-        ),
+        // A page with a line added and a line taken away: changes to review.
+        "diff" => icon!(r#"<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/> <path d="M9 10h6"/> <path d="M12 7v6"/> <path d="M9 17h6"/>"#),
         "network" => icon!(
             r#"<rect x="16" y="16" width="6" height="6" rx="1"/> <rect x="2" y="16" width="6" height="6" rx="1"/> <rect x="9" y="2" width="6" height="6" rx="1"/> <path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3"/> <path d="M12 12V8"/>"#
         ),
@@ -444,8 +443,9 @@ pub(crate) fn icon_svg(name: &str) -> Option<&'static str> {
         "box" => icon!(r#"<path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/> <path d="m3.3 7 8.7 5 8.7-5"/> <path d="M12 22V12"/>"#),
         // The box's outline with a play mark in it: a plain run in a box.
         "box-run" => icon!(r#"<path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/> <path d="M10 9v6l5-3z"/>"#),
-        // The project's line goes on; from its head a copy leaves to the right and ends in a box.
-        "fork" => icon!(r#"<circle cx="6" cy="5" r="3"/> <path d="M6 8v13"/> <path d="M9 5h5a3 3 0 0 1 3 3v4"/> <rect x="13" y="12" width="8" height="8" rx="2"/>"#),
+        // The project splits in two: one side goes on as the project (a node), the other is its
+        // copy in a box. Its Y shape keeps it apart from the L of a branch or a merge.
+        "fork" => icon!(r#"<circle cx="12" cy="18" r="3"/> <path d="M12 15v-3"/> <path d="M18 9.5v1.5c0 .6-.4 1-1 1H7c-.6 0-1-.4-1-1V9"/> <circle cx="6" cy="6" r="3"/> <rect x="14.5" y="2.5" width="7" height="7" rx="1.5"/>"#),
         // A track with one arrowhead, and the one task in hand riding on it.
         "loop-track" => icon!(
             r#"<path d="M15 5h1a7 7 0 0 1 0 14H8A7 7 0 0 1 8 5h3"/> <path d="m12 2 3 3-3 3"/> <circle cx="12" cy="19" r="1.5" fill="currentColor"/>"#
@@ -457,7 +457,7 @@ pub(crate) fn icon_svg(name: &str) -> Option<&'static str> {
         // An open tray with what waits above it.
         "tray" => icon!(r#"<path d="M2 11h5.5l2 3h5l2-3H22v7a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2z"/> <circle cx="12" cy="5" r="1.75" fill="currentColor"/>"#),
         // The commit's line through a done task in place of its node.
-        "task-closed" => icon!(r#"<rect x="6" y="6" width="12" height="12" rx="2"/> <path d="m9.5 12 1.75 1.75 3.25-3.5"/> <path d="M2 12h4"/> <path d="M18 12h4"/>"#),
+        "task-closed" => icon!(r#"<rect x="5" y="5" width="14" height="14" rx="2"/> <path d="m8.5 12 2.5 2.5 4.5-5"/> <path d="M2 12h3"/> <path d="M19 12h3"/>"#),
         // The agent's head with a four-point star for an antenna.
         "super-agent" => icon!(
             r#"<rect width="16" height="11" x="4" y="9" rx="2"/> <path d="M9 13.5v2"/> <path d="M15 13.5v2"/> <path d="M2 14.5h2"/> <path d="M20 14.5h2"/> <path d="M12 1 13 3.5 15.5 4.5 13 5.5 12 8 11 5.5 8.5 4.5 11 3.5Z"/>"#
@@ -623,9 +623,9 @@ pub(crate) fn icon_svg(name: &str) -> Option<&'static str> {
         ),
         // Press again to stop: the stop square, unlike Failed's crossed circle.
         "power@armed" => icon!(r#"<rect width="18" height="18" x="3" y="3" rx="2"/> <rect width="8" height="8" x="8" y="8" rx="1" fill="currentColor"/>"#),
-        // An agent at work: three dots for eyes, which light in turn while it works.
+        // An agent at work: three eyes, which light in turn while it works.
         "bot@working" => icon!(
-            r#"<path d="M12 8V4H8"/> <rect width="16" height="12" x="4" y="8" rx="2"/> <path d="M2 14h2"/> <path d="M20 14h2"/> <circle cx="8" cy="14" r="1" fill="currentColor"/> <circle cx="12" cy="14" r="1" fill="currentColor"/> <circle cx="16" cy="14" r="1" fill="currentColor"/>"#
+            r#"<path d="M12 8V4H8"/> <rect width="16" height="12" x="4" y="8" rx="2"/> <path d="M2 14h2"/> <path d="M20 14h2"/> <path d="M8 13v2"/> <path d="M12 13v2"/> <path d="M16 13v2"/>"#
         ),
         "tray@empty" => icon!(r#"<path d="M2 11h5.5l2 3h5l2-3H22v7a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2z"/>"#),
         // The page shown now, in the rail: the same outline with its closed parts filled.
@@ -638,7 +638,7 @@ pub(crate) fn icon_svg(name: &str) -> Option<&'static str> {
             r#"<rect width="18" height="18" x="3" y="3" rx="2"/> <path fill="currentColor" stroke="none" fill-rule="evenodd" d="M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM7 6v9h2V6ZM11 6v6h2V6ZM15 6v11h2V6Z"/>"#
         ),
         "diff@chosen" => icon!(
-            r#"<circle cx="5" cy="6" r="3" fill="currentColor"/> <path d="M12 6h5a2 2 0 0 1 2 2v7"/> <path d="m15 9-3-3 3-3"/> <circle cx="19" cy="18" r="3" fill="currentColor"/> <path d="M12 18H7a2 2 0 0 1-2-2V9"/> <path d="m9 15 3 3-3 3"/>"#
+            r#"<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/> <path fill="currentColor" stroke="none" fill-rule="evenodd" d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7ZM11 6v3H8v2h3v3h2v-3h3V9h-3V6ZM8 16v2h8v-2Z"/>"#
         ),
         "network@chosen" => icon!(
             r#"<g fill="currentColor"><rect x="16" y="16" width="6" height="6" rx="1"/> <rect x="2" y="16" width="6" height="6" rx="1"/> <rect x="9" y="2" width="6" height="6" rx="1"/></g> <path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3"/> <path d="M12 12V8"/>"#
