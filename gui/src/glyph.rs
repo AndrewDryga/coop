@@ -25,12 +25,12 @@ macro_rules! glyphs {
 
 glyphs! {
     // States
-    Passed => "check-circle", "Passed or healthy: checks, a step, a box ready, signed in.";
+    Passed => "circle-check-big", "Passed or healthy: checks, a step, a box ready, signed in.";
     Failed => "x-circle", "Failed.";
     Warning => "alert", "A warning: something to look at that has not failed.";
     Info => "info", "Information: a notice, an info event.";
     Blocked => "ban", "Blocked: a task, or a host by a network rule.";
-    ApprovalWaits => "lock", "An approval waits.";
+    ApprovalWaits => "shield-asks", "An approval waits.";
     Waits => "clock", "Queued, or waits for a time or another task.";
     Idle => "ring", "Not started, idle, skipped or cancelled.";
     Asks => "question", "A question waits for an answer.";
@@ -40,12 +40,13 @@ glyphs! {
     Loading => "spinner", "Loading.";
     // Things
     Overview => "overview", "The Overview page.";
-    NeedsYou => "inbox", "Needs you: what waits for a person.";
-    Tasks => "tasks", "Tasks, and a task a commit closed.";
+    NeedsYou => "tray", "Needs you: what waits for a person.";
+    Tasks => "tasks", "Tasks.";
+    TaskClosed => "task-closed", "A task a commit closed, on the commit's row.";
     Diff => "diff", "Changes to review.";
     Network => "network", "The network.";
     Unattributed => "circle-dashed", "Traffic no rule or run accounts for.";
-    Boxes => "boxes", "Boxes, and services in them.";
+    Boxes => "box", "Boxes, and services in them.";
     Accounts => "accounts", "Accounts.";
     AllProjects => "layers", "All projects.";
     Preset => "blocks", "A preset of agents.";
@@ -53,7 +54,7 @@ glyphs! {
     PullRequest => "pull-request", "An open pull request.";
     PullRequestClosed => "pull-request-closed", "A closed pull request.";
     Branch => "branch", "A branch or worktree.";
-    Fork => "git-fork", "A fork.";
+    Fork => "fork", "A fork.";
     Commit => "commit", "A commit.";
     Unsigned => "stamp", "Commits that wait to be signed.";
     SignIn => "key", "A sign-in.";
@@ -63,14 +64,15 @@ glyphs! {
     Comment => "comment", "A comment or a conversation.";
     Console => "terminal", "The console, a command.";
     Background => "activity", "Background work: what the app runs on its own.";
-    Loop => "loop", "A loop run.";
-    Run => "container", "A plain run in a box: `coop run`, or a task's run.";
+    Loop => "loop-track", "A loop run.";
+    Run => "box-run", "A plain run in a box: `coop run`, or a task's run.";
     Editor => "editor", "An editor session.";
     Agent => "bot", "An agent.";
-    Rules => "shield", "Rules that protect: the network rules, a box's limits.";
+    SuperAgent => "super-agent", "The Super Agent: the agent that sees the others.";
+    Rules => "shield-rules", "Rules that protect: the network rules, a box's limits.";
     Memory => "chip", "Memory.";
     Bolt => "bolt", "A startup step.";
-    Value => "coins", "What the work is worth at API prices.";
+    Value => "banknote", "What the work is worth at API prices.";
     Attachment => "paperclip", "An attachment.";
     Picture => "image", "A picture or screenshot.";
     File => "file", "A file.";

@@ -12,31 +12,41 @@ updated: 2026-12-19
 An icon in the desktop app (`gui/`) is read like a word. When one glyph means two things, or two
 glyphs mean one thing, the person has to stop and work out which. Take the glyph for a meaning
 from this table. A meaning that is not here gets a glyph no other meaning uses, from the same
-Lucide set: a `Glyph` variant in `gui/src/glyph.rs`, its picture in `theme::icon_svg`, and a row
-here in the same commit.
+Lucide set, or a drawing of our own on Lucide's grid (24 units, stroke 1.75, round caps and joins,
+nothing outside 2..22) when the thing is co:op's own: a `Glyph` variant in `gui/src/glyph.rs`, its
+picture in `theme::icon_svg`, and a row here in the same commit. Judge a new picture on the icon
+sheet (`COOP_GUI_ICONS=1x` or `2x` with `--demo --shot`) at 11, 13, 15 and 17 points beside its
+neighbors: no shape may close up at 11.
 
 | meaning | glyph |
 |---|---|
-| passed or healthy (checks, a step, a box ready, signed in) | `check-circle`, green |
-| done task | `box-check`; on a commit row that closed a task, the `tasks` glyph, muted |
+| passed or healthy (checks, a step, a box ready, signed in) | `circle-check-big`, green: the check breaks the ring, so it differs from failed by outline |
+| done task | `box-check` |
+| a task a commit closed (a commit row) | `task-closed` (ours): the commit's line through a done task |
 | ticked item, chosen row, copied | `check` (`done_mark`, `check_mark`) |
 | merged | `merge` |
 | failed | `x-circle`, red |
 | warning | `alert` |
 | information (a notice, an info event) | `info`, in `Tone::Info`'s color |
 | blocked (a task, a host) | `ban` |
-| an approval waits | `lock` |
+| an approval waits | `shield-asks` (ours): the rules' shield with a question |
+| the network rules | `shield-rules` (ours): a shield with two written lines |
 | running | the pulse (`charts::pulse`), cyan |
 | queued, or waits for a time or another task | `clock`, muted |
 | not started, idle, skipped or cancelled | `ring` |
-| fork | `git-fork` |
+| fork | `fork` (ours): the project's line, and a copy that leaves it and ends in a box |
 | branch or worktree | `branch` |
 | push, to push, traffic sent | `arrow-up-from-line` |
 | fetch, clone, traffic received | `arrow-down-to-line` |
 | high priority | `flame` |
 | low priority | `snowflake` |
-| a plain run in a box (`coop run`, a task's run) | `container` |
-| value at API prices | `coins` |
+| a box, the Boxes page | `box` (ours): one cube, three strokes |
+| a plain run in a box (`coop run`, a task's run) | `box-run` (ours): the box's outline with a play mark |
+| a loop run | `loop-track` (ours): a track with one arrowhead and the task in hand riding on it |
+| Needs you | `tray` (ours): an open tray with what waits above it |
+| the console, a command | `terminal`, with a prompt large enough for 13 points |
+| the Super Agent | `super-agent` (ours): the agent's head with a star for an antenna |
+| value at API prices | `banknote` |
 | a startup step | `bolt` |
 | discard (destroys work) | `trash` |
 | close, remove from a list, clear | `x` |

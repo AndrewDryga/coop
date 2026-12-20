@@ -329,9 +329,6 @@ fn icon_svg(name: &str) -> Option<&'static str> {
         "overview" => icon!(
             r#"<rect width="7" height="9" x="3" y="3" rx="1"/> <rect width="7" height="5" x="14" y="3" rx="1"/> <rect width="7" height="9" x="14" y="12" rx="1"/> <rect width="7" height="5" x="3" y="16" rx="1"/>"#
         ),
-        "inbox" => icon!(
-            r#"<polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/> <path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>"#
-        ),
         "tasks" => icon!(r#"<rect width="18" height="18" x="3" y="3" rx="2"/> <path d="M8 7v7"/> <path d="M12 7v4"/> <path d="M16 7v9"/>"#),
         "diff" => icon!(
             r#"<circle cx="5" cy="6" r="3"/> <path d="M12 6h5a2 2 0 0 1 2 2v7"/> <path d="m15 9-3-3 3-3"/> <circle cx="19" cy="18" r="3"/> <path d="M12 18H7a2 2 0 0 1-2-2V9"/> <path d="m9 15 3 3-3 3"/>"#
@@ -339,8 +336,28 @@ fn icon_svg(name: &str) -> Option<&'static str> {
         "network" => icon!(
             r#"<rect x="16" y="16" width="6" height="6" rx="1"/> <rect x="2" y="16" width="6" height="6" rx="1"/> <rect x="9" y="2" width="6" height="6" rx="1"/> <path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3"/> <path d="M12 12V8"/>"#
         ),
-        "boxes" => icon!(
-            r#"<path d="M2.97 12.92A2 2 0 0 0 2 14.63v3.24a2 2 0 0 0 .97 1.71l3 1.8a2 2 0 0 0 2.06 0L12 19v-5.5l-5-3-4.03 2.42Z"/> <path d="m7 16.5-4.74-2.85"/> <path d="m7 16.5 5-3"/> <path d="M7 16.5v5.17"/> <path d="M12 13.5V19l3.97 2.38a2 2 0 0 0 2.06 0l3-1.8a2 2 0 0 0 .97-1.71v-3.24a2 2 0 0 0-.97-1.71L17 10.5l-5 3Z"/> <path d="m17 16.5-5-3"/> <path d="m17 16.5 4.74-2.85"/> <path d="M17 16.5v5.17"/> <path d="M7.97 4.42A2 2 0 0 0 7 6.13v4.37l5 3 5-3V6.13a2 2 0 0 0-.97-1.71l-3-1.8a2 2 0 0 0-2.06 0l-3 1.8Z"/> <path d="M12 8 7.26 5.15"/> <path d="m12 8 4.74-2.85"/> <path d="M12 13.5V8"/>"#
+        // co:op's own drawings, on Lucide's grid: 24 units, stroke 1.75, round caps and joins.
+        // One cube seen from a corner: a box.
+        "box" => icon!(r#"<path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/> <path d="m3.3 7 8.7 5 8.7-5"/> <path d="M12 22V12"/>"#),
+        // The box's outline with a play mark in it: a plain run in a box.
+        "box-run" => icon!(r#"<path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/> <path d="M10 9v6l5-3z"/>"#),
+        // The project's line goes on; from its head a copy leaves to the right and ends in a box.
+        "fork" => icon!(r#"<circle cx="6" cy="5" r="3"/> <path d="M6 8v13"/> <path d="M9 5h5a3 3 0 0 1 3 3v4"/> <rect x="13" y="12" width="8" height="8" rx="2"/>"#),
+        // A track with one arrowhead, and the one task in hand riding on it.
+        "loop-track" => icon!(
+            r#"<path d="M15 5h1a7 7 0 0 1 0 14H8A7 7 0 0 1 8 5h3"/> <path d="m12 2 3 3-3 3"/> <circle cx="12" cy="19" r="1.5" fill="currentColor"/>"#
+        ),
+        // A shield with two written lines: the network rules.
+        "shield-rules" => icon!(r#"<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/> <path d="M9 10h6"/> <path d="M9 14h4"/>"#),
+        // The same shield with a question: a rule was asked for and waits for an answer.
+        "shield-asks" => icon!(r#"<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/> <path d="M8.8 9.2a3.3 3.3 0 0 1 6.4 1.1c0 2.2-3.2 3.2-3.2 3.2"/> <path d="M12 17h.01"/>"#),
+        // An open tray with what waits above it.
+        "tray" => icon!(r#"<path d="M2 11h5.5l2 3h5l2-3H22v7a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2z"/> <circle cx="12" cy="5" r="1.75" fill="currentColor"/>"#),
+        // The commit's line through a done task in place of its node.
+        "task-closed" => icon!(r#"<rect x="6" y="6" width="12" height="12" rx="2"/> <path d="m9.5 12 1.75 1.75 3.25-3.5"/> <path d="M2 12h4"/> <path d="M18 12h4"/>"#),
+        // The agent's head with a four-point star for an antenna.
+        "super-agent" => icon!(
+            r#"<rect width="16" height="11" x="4" y="9" rx="2"/> <path d="M9 13.5v2"/> <path d="M15 13.5v2"/> <path d="M2 14.5h2"/> <path d="M20 14.5h2"/> <path d="M12 1 13 3.5 15.5 4.5 13 5.5 12 8 11 5.5 8.5 4.5 11 3.5Z"/>"#
         ),
         "accounts" => icon!(r#"<path d="M18 20a6 6 0 0 0-12 0"/> <circle cx="12" cy="10" r="4"/> <circle cx="12" cy="12" r="10"/>"#),
         "check" => icon!(r#"<path d="M20 6 9 17l-5-5"/>"#),
@@ -355,9 +372,6 @@ fn icon_svg(name: &str) -> Option<&'static str> {
         ),
         "branch" => icon!(
             r#"<line x1="6" x2="6" y1="3" y2="15"/> <circle cx="18" cy="6" r="3"/> <circle cx="6" cy="18" r="3"/> <path d="M18 9a9 9 0 0 1-9 9"/>"#
-        ),
-        "git-fork" => icon!(
-            r#"<circle cx="12" cy="18" r="3"/> <circle cx="6" cy="6" r="3"/> <circle cx="18" cy="6" r="3"/> <path d="M18 9v2c0 .6-.4 1-1 1H7c-.6 0-1-.4-1-1V9"/> <path d="M12 12v3"/>"#
         ),
         "key" => icon!(
             r#"<path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"/> <circle cx="16.5" cy="7.5" r=".5" fill="currentColor"/>"#
@@ -391,16 +405,13 @@ fn icon_svg(name: &str) -> Option<&'static str> {
         "copy" => icon!(
             r#"<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/> <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>"#
         ),
-        "terminal" => icon!(r#"<path d="m7 11 2-2-2-2"/> <path d="M11 13h4"/> <rect width="18" height="18" x="3" y="3" rx="2" ry="2"/>"#),
+        // A prompt large enough to read at 13 points.
+        "terminal" => icon!(r#"<rect width="18" height="18" x="3" y="3" rx="2"/> <path d="m7 9 3 3-3 3"/> <path d="M13 15h4"/>"#),
         "activity" => icon!(
             r#"<path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/>"#
         ),
         "clock" => icon!(r#"<circle cx="12" cy="12" r="10"/> <polyline points="12 6 12 12 16 14"/>"#),
-        "loop" => icon!(
-            r#"<path d="m2 9 3-3 3 3"/> <path d="M13 18H7a2 2 0 0 1-2-2V6"/> <path d="m22 15-3 3-3-3"/> <path d="M11 6h6a2 2 0 0 1 2 2v10"/>"#
-        ),
         "editor" => icon!(r#"<polyline points="16 18 22 12 16 6"/> <polyline points="8 6 2 12 8 18"/>"#),
-        "lock" => icon!(r#"<rect width="18" height="11" x="3" y="11" rx="2" ry="2"/> <path d="M7 11V7a5 5 0 0 1 10 0v4"/>"#),
         "down" => icon!(r#"<path d="M12 5v14"/> <path d="m19 12-7 7-7-7"/>"#),
         "up" => icon!(r#"<path d="m5 12 7-7 7 7"/> <path d="M12 19V5"/>"#),
         "arrow-up-from-line" => icon!(r#"<path d="m18 9-6-6-6 6"/> <path d="M12 3v14"/> <path d="M5 21h14"/>"#),
@@ -448,7 +459,7 @@ fn icon_svg(name: &str) -> Option<&'static str> {
                <circle cx="12" cy="12" r="10" stroke-opacity=".16"/>
                <path d="M2 12a10 10 0 0 1 20 0" stroke="url(#sweep)"/>"#
         ),
-        "check-circle" => icon!(r#"<circle cx="12" cy="12" r="10"/> <path d="m9 12 2 2 4-4"/>"#),
+        "circle-check-big" => icon!(r#"<path d="M21.801 10A10 10 0 1 1 17 3.335"/> <path d="m9 11 3 3L22 4"/>"#),
         "info" => icon!(r#"<circle cx="12" cy="12" r="10"/> <path d="M12 16v-4"/> <path d="M12 8h.01"/>"#),
         "x-circle" => icon!(r#"<circle cx="12" cy="12" r="10"/> <path d="m15 9-6 6"/> <path d="m9 9 6 6"/>"#),
         "box-check" => icon!(r#"<rect width="18" height="18" x="3" y="3" rx="2"/> <path d="m9 12 2 2 4-4"/>"#),
@@ -456,9 +467,6 @@ fn icon_svg(name: &str) -> Option<&'static str> {
             r#"<path d="M12 8V4H8"/> <rect width="16" height="12" x="4" y="8" rx="2"/> <path d="M2 14h2"/> <path d="M20 14h2"/> <path d="M15 13v2"/> <path d="M9 13v2"/>"#
         ),
         "merge" => icon!(r#"<circle cx="18" cy="18" r="3"/> <circle cx="6" cy="6" r="3"/> <path d="M6 21V9a9 9 0 0 0 9 9"/>"#),
-        "shield" => icon!(
-            r#"<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/> <path d="m9 12 2 2 4-4"/>"#
-        ),
         "sparkles" => icon!(
             r#"<path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/> <path d="M20 3v4"/> <path d="M22 5h-4"/> <path d="M4 17v2"/> <path d="M5 18H3"/>"#
         ),
@@ -466,14 +474,9 @@ fn icon_svg(name: &str) -> Option<&'static str> {
         "pause" => icon!(r#"<path d="M8 5v14M16 5v14"/>"#),
         "dot" => icon!(r#"<circle cx="12" cy="12" r="2.4"/>"#),
         "more" => icon!(r#"<circle cx="5" cy="12" r="1"/> <circle cx="12" cy="12" r="1"/> <circle cx="19" cy="12" r="1"/>"#),
-        "coins" => icon!(
-            r#"<circle cx="8" cy="8" r="6"/> <path d="M18.09 10.37A6 6 0 1 1 10.34 18"/> <path d="M7 6h1v4"/> <path d="m16.71 13.88.7.71-2.82 2.82"/>"#
-        ),
+        "banknote" => icon!(r#"<rect width="20" height="12" x="2" y="6" rx="2"/> <circle cx="12" cy="12" r="2"/> <path d="M6 12h.01M18 12h.01"/>"#),
         "snowflake" => icon!(
             r#"<line x1="2" x2="22" y1="12" y2="12"/> <line x1="12" x2="12" y1="2" y2="22"/> <path d="m20 16-4-4 4-4"/> <path d="m4 8 4 4-4 4"/> <path d="m16 4-4 4-4-4"/> <path d="m8 20 4-4 4 4"/>"#
-        ),
-        "container" => icon!(
-            r#"<path d="M22 7.7c0-.6-.4-1.2-.8-1.5l-6.3-3.9a1.6 1.6 0 0 0-1.7 0l-10.3 6c-.5.2-.9.8-.9 1.4v6.6c0 .5.4 1.2.8 1.5l6.3 3.9a1.6 1.6 0 0 0 1.7 0l10.3-6c.5-.3.9-1 .9-1.5Z"/> <path d="M10 21.9V14L2.1 9.1"/> <path d="m10 14 11.9-6.9"/> <path d="M14 19.8v-8.1"/> <path d="M18 17.5V9.4"/>"#
         ),
         "send-horizontal" => icon!(
             r#"<path d="M3.714 3.048a.498.498 0 0 0-.683.627l2.843 7.627a2 2 0 0 1 0 1.396l-2.842 7.627a.498.498 0 0 0 .682.627l18-8.5a.5.5 0 0 0 0-.904z"/> <path d="M6 12h16"/>"#

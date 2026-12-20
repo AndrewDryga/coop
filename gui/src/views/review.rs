@@ -5306,7 +5306,7 @@ pub(super) fn commit_line(id: impl Into<SharedString>, f: CommitFacts, density: 
             .flex_none()
             .tooltip(tip(format!("Closed task: {title}")))
             // The task it closed, as a thing: a green mark here would read as the checks mark at the end.
-            .child(icon(Glyph::Tasks, theme::ICON_SM, theme::muted()))
+            .child(icon(Glyph::TaskClosed, theme::ICON_SM, theme::muted()))
             .into_any_element(),
         None => icon(Glyph::Commit, theme::ICON_SM, theme::muted()).into_any_element(),
     };
@@ -5504,7 +5504,7 @@ fn commit_detail(shell: &Shell, w: &World, project: &str, sha: &str, cx: &mut Co
                     .hover(|s| s.text_color(theme::text()))
                     .tooltip(tip(task.clone()))
                     .on_click(cx.listener(move |this, _, _, cx| this.open_task(&project, &task, cx)))
-                    .child(icon(Glyph::Tasks, theme::ICON_SM, theme::muted()))
+                    .child(icon(Glyph::TaskClosed, theme::ICON_SM, theme::muted()))
                     .child("Task"),
             )
         });

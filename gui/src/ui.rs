@@ -4354,7 +4354,7 @@ impl Shell {
                     }))
                 })
                 .child(mark)
-                .child(icon(Glyph::Ai, theme::ICON_SM, theme::muted()))
+                .child(icon(Glyph::SuperAgent, theme::ICON_SM, theme::muted()))
                 .child(
                     div()
                         .min_w_0()
