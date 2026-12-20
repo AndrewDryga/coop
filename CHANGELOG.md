@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- In the desktop app, Up and Down in the screenshot viewer opened from a task go to the task's next or previous view, on its latest picture; Left and Right still step through one view's versions, and Command-Up and Command-Down through the marked changes.
 - In the desktop app, Reduce Motion holds the network charts on Overview and Network still: a chart moves when a new sample arrives, not with the clock.
 - In the desktop app, the items of a numbered list in an agent's message start at one place, the caret at the start of an empty field stands before the placeholder instead of on its first letter, a decision's row in Needs you separates its project with the same dim dot as the rows above it, an agent's notes in Review use the font's own word spacing, and accounts with and without the "default" tag line up.
 - In the desktop app, a file link in a message is checked again when you press it: a file that became a symbolic link out of its project folder since the message was drawn does not open.

@@ -9672,7 +9672,9 @@ impl Shell {
         if self.lightbox.as_ref().is_some_and(|v| v.task.is_some()) {
             self.step_pair(by, cx)
         } else if self.lightbox.is_some() {
-            self.lightbox_change(by, window, cx)
+            if !self.step_view(by, cx) {
+                self.lightbox_change(by, window, cx)
+            }
         } else if self.run_menu.is_some() {
             self.tab(by > 0, window, cx)
         } else if self.sheet.is_none() && self.confirm_was_open == (false, false, false, false, false, false, false, false) {
@@ -9725,6 +9727,37 @@ impl Shell {
         if let Some(pair) = pairs.get(to).cloned().filter(|_| at != Some(to)) {
             self.open_pair(pair, cx);
         }
+    }
+
+    /// Up or Down in the viewer opened from a task's own pictures: the view before or after the
+    /// one shown, in the order the task lists them, on its latest picture. A comparison stays a
+    /// comparison. The first and the last stay where they are. False when the pictures are not a
+    /// task's or the task has one view, so the keys keep stepping through the marked changes.
+    fn step_view(&mut self, by: isize, cx: &mut Context<Self>) -> bool {
+        let Some(view) = self.lightbox.as_ref() else { return false };
+        let Some((false, project, id)) = view.about.clone() else { return false };
+        let shown = view.shots.get(view.at).cloned();
+        let (compare, swipe) = (view.other.is_some(), view.swipe && view.other.is_some());
+        let paths: Vec<String> = {
+            let w = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+            let task = w.project(&project).and_then(|p| p.find_task(&id));
+            task.map(|t| t.more.shots.iter().map(|s| s.path.clone()).collect()).unwrap_or_default()
+        };
+        let sets: Vec<Vec<String>> = shot_views(&paths).0.iter().map(|v| v.all()).collect();
+        let Some(at) = sets.iter().position(|set| set.iter().any(|p| Some(p) == shown.as_ref())).filter(|_| sets.len() > 1) else { return false };
+        let to = at.saturating_add_signed(by).min(sets.len() - 1);
+        if to != at {
+            let set = sets[to].clone();
+            let (last, pair) = (set.len() - 1, set.len() > 1);
+            self.open_lightbox(set, last, cx);
+            if compare && pair {
+                self.lightbox_compare(cx);
+                if swipe {
+                    self.lightbox_swipe(true, cx);
+                }
+            }
+        }
+        true
     }
 
     /// Opens the viewer on one view of a task in the Screens view: its latest picture beside the

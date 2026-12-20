@@ -1581,6 +1581,34 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         check("the simulated world has two finished tasks for the Screens view's pictures", false);
         println!("     tasks {}, views listed {}", kept.len(), ours.len());
     }
+    // A task's own pictures: Up and Down in the viewer go to the task's next view and stop at its
+    // last, and a comparison stays a comparison.
+    if let Some((project, id, _)) = kept.first() {
+        let paths: Vec<String> = first.iter().map(|s| s.path.clone()).collect();
+        let sets: Vec<Vec<String>> = model::shot_views(&paths).0.iter().map(|v| v.all()).collect();
+        let _ = window.update(cx, |shell, _, cx| {
+            shell.open_task(project, id, cx);
+            shell.open_lightbox(sets[0].clone(), 1, cx);
+            shell.lightbox_compare(cx);
+        });
+        let sides = |cx: &mut gpui::AsyncApp| window.update(cx, |shell, _, _| shell.lightbox.as_ref().and_then(|v| v.pair())).ok().flatten();
+        let pair = |set: &[String]| Some((set[0].clone(), set[1].clone()));
+        key(cx, "down");
+        let next = sides(cx);
+        key(cx, "down");
+        let held = sides(cx);
+        key(cx, "up");
+        let back = sides(cx);
+        let ok = sets.len() == 2 && next == pair(&sets[1]) && held == pair(&sets[1]) && back == pair(&sets[0]);
+        check("Up and Down in a task's own pictures go to its next view, compared, and stop at the last", ok);
+        if !ok {
+            println!("     sets {sets:?}, next {next:?}, held {held:?}, back {back:?}");
+        }
+        let _ = window.update(cx, |shell, _, cx| {
+            shell.close_lightbox(cx);
+            shell.close_task(cx);
+        });
+    }
     let _ = window.update(cx, |shell, _, cx| {
         shell.shared().update(|w| {
             for (project, id, shots) in &kept {
