@@ -10,7 +10,7 @@ macro_rules! glyphs {
         }
 
         impl Glyph {
-            #[cfg(test)]
+            #[cfg(any(test, feature = "shots"))]
             pub const ALL: &[Glyph] = &[$(Glyph::$variant,)*];
 
             /// The Lucide name `theme::icon_svg` answers to.

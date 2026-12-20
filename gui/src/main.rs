@@ -16,6 +16,8 @@ mod git;
 mod glyph;
 mod history;
 mod housekeeping;
+#[cfg(feature = "shots")]
+mod icon_sheet;
 mod input;
 mod live;
 mod markdown;
@@ -1003,6 +1005,10 @@ fn main() {
         cx.set_reduce_motion(reduce_motion());
         if let Err(err) = cx.text_system().add_fonts(theme::fonts()) {
             eprintln!("coop-gui: could not load the bundled fonts: {err:#}");
+        }
+        #[cfg(feature = "shots")]
+        if let Some(path) = args.shot.clone().filter(|_| std::env::var_os("COOP_GUI_ICONS").is_some()) {
+            return icon_sheet::shoot(cx, path, args.size);
         }
         // A start with no arguments is a person opening the app: it shows what it showed last,
         // where it was on screen.
