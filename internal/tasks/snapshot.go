@@ -222,6 +222,15 @@ func taskScreenshots(dir string) []string {
 	return names
 }
 
+// taskScreenshotsOf is taskScreenshots for a task just read, skipping the look into a kept done
+// task's folder that is known to hold no screenshots.
+func taskScreenshotsOf(item Item) []string {
+	if item.noScreenshots {
+		return nil
+	}
+	return taskScreenshots(item.Dir)
+}
+
 func isPicture(name string) bool {
 	switch strings.ToLower(filepath.Ext(name)) {
 	case ".png", ".jpg", ".jpeg", ".gif", ".webp":
@@ -439,6 +448,7 @@ func readProjectSnapshot(repo string, roots []string) (snapshot ProjectSnapshot,
 			instances, instanceErrs = taskInstancesOf(root, queueIdentity, items)
 		}
 		logs.Wait()
+		ownerOf := taskOwnerRecordsOf(root)
 		for i, item := range items {
 			// State is the name the counts use (in_progress), not the folder (10_in_progress); code
 			// that needs the folder reads Item.State.
@@ -446,7 +456,7 @@ func readProjectSnapshot(repo string, roots []string) (snapshot ProjectSnapshot,
 				Queue: root, QueueLabel: label, QueueID: queueID,
 				ID: item.ID, Title: item.Title, State: StateLabel(item.State), Path: item.Dir, Item: item,
 				WaitsOn: item.WaitsOn, NotBefore: item.NotBefore, NeedsHost: item.NeedsHost,
-				Screenshots: taskScreenshots(item.Dir),
+				Screenshots: taskScreenshotsOf(item),
 				Priority:    taskPriority(item), Rank: item.Rank, Labels: nonNil(item.Labels), Subtasks: taskSubtasks(item),
 				UpdatedAt: item.Updated.UTC(), Decisions: taskDecisions(item),
 			}
@@ -456,7 +466,7 @@ func readProjectSnapshot(repo string, roots []string) (snapshot ProjectSnapshot,
 			// rather than a fresh read of the whole tree per owned task, and its instance reuses the
 			// queue identity read above (ReadTaskInstance fails the same way without one). A claim made
 			// on an earlier folder of the task shows as its claim, as the loop and claim judge it.
-			owner, owned, _, ownerErr := claimOf(readTaskOwnerRecordOf(root, item))
+			owner, owned, _, ownerErr := claimOf(ownerOf(item))
 			instance, err := TaskInstance{}, identityErr
 			if err == nil {
 				instance, err = instances[i], instanceErrs[i]

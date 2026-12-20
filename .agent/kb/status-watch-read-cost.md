@@ -2,8 +2,8 @@
 name: status-watch-read-cost
 description: what one coop status read costs, what the watch stamps, and where the project record lives
 subsystem: cli
-sources: [internal/cli/status.go, internal/cli/status_containers.go, internal/cli/status_git.go, internal/runtime/container_use.go, internal/runtime/docker.go, internal/forkctl/status.go, internal/loop/telemetry.go, internal/box/known_projects.go, internal/tasks/dtos.go, internal/tasks/snapshot.go]
-updated: 2026-12-14
+sources: [internal/tasks/archive_cache.go, internal/cli/status.go, internal/cli/status_containers.go, internal/cli/status_git.go, internal/runtime/container_use.go, internal/runtime/docker.go, internal/forkctl/status.go, internal/loop/telemetry.go, internal/box/known_projects.go, internal/tasks/dtos.go, internal/tasks/snapshot.go]
+updated: 2026-12-20
 ---
 
 `statusDocument` reads its parts side by side: the task snapshot on the calling goroutine, and
@@ -22,6 +22,20 @@ containers.
 The task snapshot also reads the log.md of each task that has a decision.md, for its
 `blocked_periods`: about 190 of the 2,300 here, 1.5 MB. A move into or out of blocked changes a
 state folder, which the stamps cover.
+
+A watch keeps what it read of each done task (`tasks.KeepArchivedTasks`, `archive_cache.go`):
+the parsed task.md and the identity from `.coop-task.json`. A kept reading is used only while
+the task folder, task.md, decision.md and the identity file stamp the same (device, inode, mode,
+size, both times) from the state folder's open handle, and for five minutes at most. A full read
+goes through one handle of the task folder, stamps through that handle before and after, and
+keeps nothing for a file changed in the last two seconds: two writes in one step of a coarse
+clock look the same. Only the watch asks for it, nothing is kept for an open task, and `exactTask`,
+`CurrentTask` and `ReadTaskInstance` never use it. The owner records and pending reviews find
+the queue's real path once per read (`taskOwnerRecordsOf`). On a copy of this checkout's archive
+(3,020 done tasks) one warm read in a watch process went from about 0.54 to 0.25 CPU seconds;
+what is left is the stamps (about 60 ms), the document's JSON and the other parts. A done task
+edited in place shows at the next read of its project, which the stamps do not trigger: the
+timed reread does.
 
 Container CPU and memory come from Docker's local socket, two one-shot stats samples 0.2 seconds
 apart, eight requests open at most, with docker stats' formulas (`cpuPercent`, `memoryUsed`).
@@ -68,6 +82,7 @@ The watch reads the list again before it reads a project whose stamp moved. With
 removed folder moves its stamps and gets one broken line before it leaves.
 
 ## Changelog
+- 2026-12-20 - a watch keeps its reading of done tasks by file stamps; one queue path lookup per read for owner records and pending reviews (task 2026-12-20-cli-make-one-status-read-of-a-project-with-a-lar)
 - 2026-12-14 - a fork's cost is kept per run file in `.agent/runs/cost-cache.json`; past the file cap it is a stated problem (task 2026-12-14-stop-coop-fork-ls-re-reading-every-fork-s-whole)
 - 2026-12-12 - the task snapshot reads the log.md of each task with a decision.md for `blocked_periods` (task 2026-12-12-record-when-a-task-was-blocked-and-when-it-was-a)
 - 2026-12-12 - moved the initial Git lookup off the watch dispatcher and removed the duplicate lookup

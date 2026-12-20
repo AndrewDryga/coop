@@ -249,6 +249,27 @@ func readTaskOwnerRecordOf(root string, item Item) (TaskOwnerRecord, bool, error
 	return ownerRecordOfInstance(root, item, record)
 }
 
+// taskOwnerRecordsOf is readTaskOwnerRecordOf for every task of one reading of root's tree. The
+// queue's real path, which names each record, is found once for all of them: finding it again for
+// each of a few thousand archived tasks was a sixth of a project snapshot's time.
+func taskOwnerRecordsOf(root string) func(Item) (TaskOwnerRecord, bool, error) {
+	_, canonical, rootErr := leaseAuthorityKey(root, "")
+	return func(item Item) (TaskOwnerRecord, bool, error) {
+		if rootErr != nil {
+			return TaskOwnerRecord{}, false, rootErr
+		}
+		var record TaskOwnerRecord
+		ok, err := readLeaseRecord(leaseKeyOf(canonical, item.ID)+".owner.json", &record)
+		if err != nil || !ok {
+			return TaskOwnerRecord{}, false, err
+		}
+		if err := validateTaskOwnerRecord(record, item.ID); err != nil {
+			return TaskOwnerRecord{}, false, err
+		}
+		return ownerRecordOfInstance(root, item, record)
+	}
+}
+
 func ownerRecordOfInstance(root string, item Item, record TaskOwnerRecord) (TaskOwnerRecord, bool, error) {
 	instance, err := ReadTaskInstance(root, item)
 	if errors.Is(err, os.ErrNotExist) {

@@ -50,11 +50,13 @@ func PendingReviews(root string, items []Item) (reviews []PendingReview, unreada
 		return nil, []error{err}
 	}
 	defer registry.Close()
+	// So is the queue's real path, which every task's key is made from.
+	_, canonical, rootErr := leaseAuthorityKey(root, "")
 	running := map[string]bool{} // by checkout: one probe each, however many tasks its loop left
 	for _, item := range items {
 		var record PendingReviewRecord
 		var pending bool
-		key, err := LeaseAuthorityKey(root, item.ID)
+		key, err := leaseKeyOf(canonical, item.ID), rootErr
 		if err == nil {
 			record, pending, err = readPendingReviewFile(registry, prefix+key+pendingReviewFileSuffix)
 		}

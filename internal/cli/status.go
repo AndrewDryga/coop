@@ -347,6 +347,9 @@ const statusRelist = 5
 // reread time has passed, for the changes no file time shows. Each project is read on its own, a
 // few at a time, so one whose Git does not answer holds back no other project's line.
 func (a *app) watchStatus(ctx context.Context, projects func() []string, every time.Duration) (int, error) {
+	// Nearly all of a read is the archive of done tasks, which does not change: this process
+	// keeps what it read of each while its files are the same.
+	tasks.KeepArchivedTasks()
 	watched := map[string]*statusWatched{}
 	done := make(chan statusRead)
 	slots := make(chan struct{}, statusReaders)

@@ -68,6 +68,9 @@ type Item struct {
 	Updated time.Time
 	// skimmed says only ID, State and Dir were read, from the folder (see ReadOpenTaskTree).
 	skimmed bool
+	// noScreenshots says a kept done task's folder held no screenshots folder when it was read,
+	// and the folder has not changed since (see archive_cache.go).
+	noScreenshots bool
 	// NotBefore is frontmatter `not_before:`, the time this task must not start before (wait.go).
 	// Zero without one, and for a value that is not an RFC 3339 time: a typo must not hide a task
 	// for good, so such a task does not wait, and coop tasks lint names the value.
@@ -809,6 +812,8 @@ func readStateFolder(folder *os.Root, stateDir, state string, skim bool, seen ma
 		parse := parseTaskEntry
 		if skim {
 			parse = skimTaskEntry
+		} else if state == StateDone && keepArchived.Load() {
+			parse = parseArchivedEntry
 		}
 		t, ok, err := parse(folder, stateDir, e.Name(), state)
 		if errors.Is(err, os.ErrNotExist) {

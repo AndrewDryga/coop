@@ -370,7 +370,11 @@ func taskInstancesOf(root string, queue queueIdentityRecord, items []Item) ([]Ta
 			errs[i] = folder.err
 			continue
 		}
-		instances[i], errs[i] = taskInstanceAt(folder.root, queue, item)
+		if item.State == StateDone && keepArchived.Load() {
+			instances[i], errs[i] = archivedInstanceAt(folder.root, queue, item)
+		} else {
+			instances[i], errs[i] = taskInstanceAt(folder.root, queue, item)
+		}
 	}
 	return instances, errs
 }
