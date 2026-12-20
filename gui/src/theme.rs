@@ -901,6 +901,21 @@ pub(crate) mod tests {
         assert!(wrong.is_empty(), "the app's sentences write co:op, never Coop; a command stays `coop up`:\n{}", wrong.join("\n")); // name: the test's message
     }
 
+    /// A count or a cost is the number the app has: `.agent/kb/rules/gui-numbers-carry-no-doubt-signs.md`.
+    #[test]
+    fn no_number_carries_an_at_least_sign() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = Vec::new();
+        sources(&root, &root, &mut files);
+        let wrong: Vec<String> = files
+            .iter()
+            .flat_map(|(name, source)| {
+                source.lines().enumerate().filter(|(_, line)| line.contains('\u{2265}')).map(move |(i, line)| format!("{name}:{}: {}", i + 1, line.trim()))
+            })
+            .collect();
+        assert!(wrong.is_empty(), "show the number the app has, with no at-least sign:\n{}", wrong.join("\n"));
+    }
+
     #[test]
     fn capital_names_are_found_and_kept_ones_pass() {
         // name: the sample below writes the name on purpose
