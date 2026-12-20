@@ -737,17 +737,9 @@ func appendProjectPrivateAuthority(private, forkHomes []string, repo string) ([]
 		return nil, nil, err
 	}
 	forkHomes = appendUniqueAuthorityPath(forkHomes, forkspace.Home(canonical))
-	registries, err := forkspace.ExecutionRegistryDirs(canonical)
-	if err != nil {
-		return nil, nil, fmt.Errorf("locate execution authority state: %w", err)
-	}
 	// Authority before it exists: ordinary boxes create the service-launch lock on first use.
-	// Fork records need no entry: they live in Coop's private state folder, which is fenced whole.
-	for _, path := range registries {
-		if !slices.Contains(private, path) {
-			private = append(private, path)
-		}
-	}
+	// Fork and execution records need no entry: they live in Coop's private state folder, which is
+	// fenced whole.
 	serviceLock, err := forkspace.ServiceLaunchLockPath(canonical)
 	if err != nil {
 		return nil, nil, fmt.Errorf("locate service launch authority: %w", err)

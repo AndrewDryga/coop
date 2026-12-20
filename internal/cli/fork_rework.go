@@ -97,7 +97,7 @@ func (a *app) forkRework(args []string) (int, error) {
 		return 1, ui.CommandFailed("Could not send feedback to fork "+ui.SafeInline(name), cause, rows...)
 	}
 	if !ok {
-		return refuse("It is an older fork format.")
+		return refuse("It has never started.", [2]string{"Start it:", "coop fork " + name + " --loop -d"}, [2]string{"Or delete it:", "coop fork rm " + name})
 	}
 	state, words := a.forkctl().ForkState(repo, name)
 	var sent []tasks.ForkFeedback

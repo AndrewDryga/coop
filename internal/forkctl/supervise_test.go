@@ -2,7 +2,6 @@ package forkctl
 
 import (
 	"bytes"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -210,10 +209,10 @@ func TestForkStopRejectsInvalidStateWithoutSideEffects(t *testing.T) {
 		// No start token: whether or not the pid answers, nothing proves it this fork's worker or
 		// proves it gone, so stop neither signals it nor reaps the fork's boxes on its word.
 		{name: "no start token", raw: testOwnerHeader + "2147483646\n", want: malformed, guarded: true},
-		// Written by Coop v8.1.0 and earlier for a worker with no generation. Its worker may still run,
-		// so it is refused by name with the guarded recovery, never read as no worker.
-		{name: "owner-v1 record", raw: "owner-v1\n" + stable, want: []string{"owner-v1", "from co:op v8.1.0 or earlier", "left it unchanged"}, guarded: true},
-		{name: "future owner", raw: "owner-v3\nopaque\n", want: []string{"unsupported detached-worker state version", "use the co:op version that wrote it", "do not edit its header"}},
+		// Another version's worker may still run, so it is refused with the guarded recovery, never
+		// read as no worker.
+		{name: "older owner", raw: "owner-v1\n" + stable, want: []string{`unsupported detached-worker state version "owner-v1"`, "this co:op reads owner-v2", "left the file unchanged"}, guarded: true},
+		{name: "newer owner", raw: "owner-v3\nopaque\n", want: []string{`unsupported detached-worker state version "owner-v3"`, "this co:op reads owner-v2", "left the file unchanged"}, guarded: true},
 	}
 	oldSignal := forkspace.SignalPID
 	signalCalls := 0
@@ -1786,10 +1785,9 @@ func reapFilters(repo, name string, generation forkspace.Generation) string {
 		" --filter label=" + box.LabelForkWorker + "=" + box.LabelOn
 }
 
-// A fork whose generation record is version 1 or 2 (Coop v10.1.2 and earlier) is refused by stop,
-// by name, with the way to convert it; stop neither signals, nor consults the runtime, nor changes
-// the record, and the fork does not read as unbound.
-func TestForkStopRefusesAnOldGenerationRecord(t *testing.T) {
+// A fork whose generation record has another version is refused by stop; stop neither signals, nor
+// consults the runtime, nor changes the record, and the fork does not read as unbound.
+func TestForkStopRefusesAGenerationRecordOfAnotherVersion(t *testing.T) {
 	repo := filepath.Join(t.TempDir(), "repo")
 	forkFolder(t, repo, "perf")
 	if err := forkspace.EnsureStateDir(repo); err != nil {
@@ -1813,17 +1811,15 @@ func TestForkStopRefusesAnOldGenerationRecord(t *testing.T) {
 		}},
 	}
 	code, err := c.ForkStop([]string{"perf"})
-	if code != 1 || err == nil || !strings.Contains(err.Error(), "version 1 generation record from co:op v10.1.2 or earlier") ||
-		!strings.Contains(err.Error(), "coop fork stop perf") || !strings.Contains(err.Error(), "co:op v12.1.0") {
-		t.Fatalf("ForkStop = (%d, %v); want a refusal naming the record and the way to convert it", code, err)
+	if code != 1 || err == nil || !strings.Contains(err.Error(), "is version 1; this co:op reads version 3 or 4") {
+		t.Fatalf("ForkStop = (%d, %v); want a refusal naming the record's version", code, err)
 	}
 	if got, readErr := os.ReadFile(forkspace.GenerationPath(repo, "perf")); readErr != nil || string(got) != record {
 		t.Fatalf("the generation record changed: %q, %v", got, readErr)
 	}
 }
 
-// An execution record an older build left in its fallback folder makes the activity registry
-// unreadable. Stop must refuse before it signals the worker: a stop that kills and then refuses
+// An unreadable execution record makes the activity registry unreadable. Stop must refuse before it signals the worker: a stop that kills and then refuses
 // leaves the fork half stopped.
 func TestForkStopRefusesAnUnreadableRegistryBeforeSignaling(t *testing.T) {
 	dir := t.TempDir()
@@ -1849,15 +1845,11 @@ func TestForkStopRefusesAnUnreadableRegistryBeforeSignaling(t *testing.T) {
 	if err := forkspace.WritePid(repo, "perf", worker.Process.Pid, identity.Generation); err != nil {
 		t.Fatal(err)
 	}
-	canonical, err := filepath.EvalSymlinks(repo)
-	if err != nil {
+	registry := filepath.Join(forkspace.StateDir(repo), "executions")
+	if err := os.MkdirAll(registry, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	fallback := filepath.Join(os.Getenv(forkspace.TestExecutionRegistryRootEnv), fmt.Sprintf("%x", sha256.Sum256([]byte(canonical))))
-	if err := os.MkdirAll(fallback, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(fallback, "older.json"), []byte("{}\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(registry, "broken.json"), []byte("{}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(runtimeCLI, []byte("#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$COOP_TEST_EVENTS\"\n"), 0o755); err != nil {

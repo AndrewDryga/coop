@@ -188,12 +188,12 @@ func TestForkLsJSONIncludesLiveSandboxCounts(t *testing.T) {
 
 func TestForkLsJSONIncludesForkStatus(t *testing.T) {
 	repo := t.TempDir()
-	workspace := forkspace.Workspace(repo, "legacy")
+	workspace := forkspace.Workspace(repo, "perf")
 	if err := os.MkdirAll(workspace, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	// A file makes the folder a fork: one that holds only empty folders counts as gone.
-	if err := os.WriteFile(filepath.Join(workspace, "README.md"), []byte("old\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(workspace, "README.md"), []byte("work\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	c := &Control{cfg: &config.Config{RepoOverride: repo}}
@@ -206,17 +206,16 @@ func TestForkLsJSONIncludesForkStatus(t *testing.T) {
 		Workspaces []struct {
 			Name   string `json:"name"`
 			Status *struct {
-				State  string `json:"state"`
-				Legacy bool   `json:"legacy_generation"`
+				State string `json:"state"`
 			} `json:"status"`
 		} `json:"workspaces"`
 	}
 	if err := json.Unmarshal([]byte(out), &got); err != nil {
 		t.Fatal(err)
 	}
-	if len(got.Workspaces) != 2 || got.Workspaces[1].Name != "legacy" || got.Workspaces[1].Status == nil ||
-		got.Workspaces[1].Status.State != "legacy" || !got.Workspaces[1].Status.Legacy {
-		t.Fatalf("legacy fork JSON status = %+v", got.Workspaces)
+	if len(got.Workspaces) != 2 || got.Workspaces[1].Name != "perf" || got.Workspaces[1].Status == nil ||
+		got.Workspaces[1].Status.State != "idle" {
+		t.Fatalf("fork JSON status = %+v", got.Workspaces)
 	}
 }
 
@@ -227,7 +226,7 @@ func TestForkLsStatesACostThatWasNotCounted(t *testing.T) {
 	if err := os.MkdirAll(workspace, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(workspace, "README.md"), []byte("old\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(workspace, "README.md"), []byte("work\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	c := &Control{cfg: &config.Config{RepoOverride: repo}, host: Host{ForkCost: func(string) (float64, string, error) {

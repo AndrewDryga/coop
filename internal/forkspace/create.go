@@ -304,24 +304,18 @@ func Destroy(repo, name string, pinned os.FileInfo) error {
 			return err
 		}
 	}
-	var adminErr error
 	if pinned != nil {
-		// Proved while the fork's folder still names it back, and removed once that folder moved.
-		admin, linked := findLinkedWorktreeAdmin(repo, ws)
 		if _, err := StageWorkspaceDiscardLocked(repo, name, pinned); err != nil {
 			return err
-		}
-		if linked {
-			adminErr = admin.remove()
 		}
 	}
 	if !isolated {
 		_ = GitRefCommand(context.Background(), repo, "branch", "-q", "-D", "review/"+name).Run() // ordinary forks own this parent ref; isolated forks do not
 	}
 	if err := clearWorkspaceName(repo, name); err != nil {
-		return errors.Join(adminErr, err)
+		return err
 	}
-	return errors.Join(adminErr, RemoveRemainsLocked(repo, name, identity))
+	return RemoveRemainsLocked(repo, name, identity)
 }
 
 // clearWorkspaceName removes what was made at fork name's path once its workspace left it: a link,

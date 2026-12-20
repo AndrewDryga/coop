@@ -96,7 +96,6 @@ func TestStateWordsCoversEveryState(t *testing.T) {
 		"landing":        "merging",
 		"ready":          "ready to merge",
 		"failed":         "stopped",
-		"legacy":         "older fork format",
 		"partly-removed": "partly removed",
 		"cleanup":        "cleanup needed",
 		"unknown":        "status unavailable",
@@ -168,7 +167,7 @@ func TestForkLsNamesTheSystemThatStartedALoop(t *testing.T) {
 	const wantStatus = `{"state":"elsewhere","tasks":{"todo":0,"in_progress":0,"done":0,"blocked":0},` +
 		`"active_sandboxes":0,"parked_sandboxes":0,"cleanup_sandboxes":0,"unverified_sandboxes":%d,` +
 		`"detached_running":false,"detached_system":%q,"workspace_reserved":false,"candidate":false,` +
-		`"landing":false,"cleanup_pending":false,"legacy_generation":false,"isolated":false%s,` +
+		`"landing":false,"cleanup_pending":false,"isolated":false%s,` +
 		`"insertions":0,"deletions":0,"uncommitted":false,"updated_at":%s,` +
 		`"phases":{"in_progress":0,"reviewing":0,"ready":0,"blocked":0}}`
 	for _, tc := range []struct {
@@ -385,9 +384,8 @@ func listForkStatus(t *testing.T, c *Control, name string) (text, stderr, status
 
 // A folder that holds only empty folders, such as the lone .git a box's bind mount makes again at a
 // removed fork's path, is no fork: coop fork rm and coop fork <name> take it for one that is gone, so
-// coop fork ls, coop fork ls --json and coop status --json leave it out, where they listed it as an
-// older fork. A folder that holds a file is still listed. A shell a worker record names is listed
-// for that record, as cleanup, never as an older fork.
+// coop fork ls, coop fork ls --json and coop status --json leave it out. A folder that holds a file
+// is still listed. A shell a worker record names is listed for that record, as cleanup.
 func TestForkListingsLeaveOutAFolderOfEmptyFolders(t *testing.T) {
 	repo := filepath.Join(t.TempDir(), "repo")
 	for _, name := range []string{"shell", "recorded"} {
@@ -411,13 +409,13 @@ func TestForkListingsLeaveOutAFolderOfEmptyFolders(t *testing.T) {
 	c := &Control{cfg: &config.Config{RepoOverride: repo}}
 
 	text, _, status := listForkStatus(t, c, "old")
-	if strings.Contains(text, "shell") || !strings.Contains(text, "  old · older fork format") {
+	if strings.Contains(text, "shell") || !strings.Contains(text, "  old · idle") {
 		t.Errorf("fork ls printed:\n%s", text)
 	}
-	if !strings.Contains(status, `"state":"legacy"`) || !strings.Contains(status, `"legacy_generation":true`) {
+	if !strings.Contains(status, `"state":"idle"`) {
 		t.Errorf("fork ls --json status of the folder with a file: %s", status)
 	}
-	if _, _, status = listForkStatus(t, c, "recorded"); !strings.Contains(status, `"state":"cleanup"`) || strings.Contains(status, `"legacy_generation":true`) {
+	if _, _, status = listForkStatus(t, c, "recorded"); !strings.Contains(status, `"state":"cleanup"`) {
 		t.Errorf("fork ls --json status of the shell with a worker record: %s", status)
 	}
 	// coop status --json lists ForkStatuses' workspaces.
@@ -545,7 +543,6 @@ func TestPartlyRemovedRanksBelowTheStatesRmWaitsFor(t *testing.T) {
 		{forkStatus{Ready: true, Drift: driftConflicts}, "partly-removed"},
 		{forkStatus{Ready: true}, "partly-removed"},
 		{forkStatus{LoopError: "the loop stopped"}, "partly-removed"},
-		{forkStatus{Legacy: true}, "partly-removed"},
 	} {
 		tc.status.PartlyRemoved = true
 		if got := tc.status.stateCell(); got != tc.want {

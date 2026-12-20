@@ -3,7 +3,6 @@ package forkspace
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -17,7 +16,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/AndrewDryga/coop/internal/processidentity"
 	"github.com/AndrewDryga/coop/internal/randid"
 )
 
@@ -153,27 +151,7 @@ func openExecutionRegistry(repo string, create bool) (*os.Root, error) {
 	return OpenStateRoot(repo, executionFolder, create)
 }
 
-// oldExecutionDir is where builds up to v12.1.0 could keep a project's execution records when its
-// own registry could not be made. Nothing writes or reads records there now; Executions reports
-// anything found there, and the service-launch locks beside it are unaffected.
-func oldExecutionDir(repo string) (string, error) {
-	canonical := filepath.Clean(repo)
-	if resolved, err := filepath.EvalSymlinks(canonical); err == nil {
-		canonical = resolved
-	} else if absolute, absErr := filepath.Abs(canonical); absErr == nil {
-		canonical = absolute
-	} else {
-		return "", absErr
-	}
-	root, err := executionRegistryRoot()
-	if err != nil {
-		return "", err
-	}
-	sum := sha256.Sum256([]byte(canonical))
-	return filepath.Join(root, fmt.Sprintf("%x", sum)), nil
-}
-
-// executionRegistryRoot holds the service-launch locks and every project's old execution folder.
+// executionRegistryRoot holds the service-launch locks.
 func executionRegistryRoot() (string, error) {
 	if strings.HasSuffix(filepath.Base(os.Args[0]), ".test") {
 		// Falling back to HOME let tests leave tens of thousands of service-launch locks in the
@@ -188,51 +166,6 @@ func executionRegistryRoot() (string, error) {
 		return "", err
 	}
 	return filepath.Join(home, ".local", "state", "coop", "executions", executionRegistryV1), nil
-}
-
-// ExecutionRegistryDirs returns every host-private execution folder a project may have, the old
-// one included. Callers that expose arbitrary host mounts must protect these paths prospectively:
-// whatever is in the old folder is still refused by Executions, so a box may not write it.
-func ExecutionRegistryDirs(repo string) ([]string, error) {
-	old, err := oldExecutionDir(repo)
-	if err != nil {
-		return []string{executionDir(repo)}, err
-	}
-	if old == executionDir(repo) {
-		return []string{old}, nil
-	}
-	return []string{executionDir(repo), old}, nil
-}
-
-// oldExecutionRecords reports each entry of the old execution folder, by path: Coop no longer reads
-// records there, and one may belong to a process still running, so none is ignored. The folder is
-// left as it is; whoever reads the problem removes a record once its process is gone.
-func oldExecutionRecords(repo string) []error {
-	dir, err := oldExecutionDir(repo)
-	if err != nil {
-		return []error{err}
-	}
-	folder, err := os.OpenFile(dir, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_DIRECTORY|syscall.O_NONBLOCK, 0)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return []error{fmt.Errorf("%s: %w", dir, err)}
-	}
-	entries, err := folder.ReadDir(executionRecordCount + 1)
-	closeErr := folder.Close()
-	if err != nil && !errors.Is(err, io.EOF) {
-		return []error{errors.Join(err, closeErr)}
-	}
-	var problems []error
-	for i, entry := range entries {
-		if i == executionRecordCount {
-			problems = append(problems, fmt.Errorf("%s: more than %d entries", dir, executionRecordCount))
-			break
-		}
-		problems = append(problems, fmt.Errorf("%s: an execution record of co:op v12.1.0 or earlier, which no longer reads this folder — co:op left it unchanged; if its process is gone remove the file, otherwise stop that process or use that build to end it", filepath.Join(dir, entry.Name())))
-	}
-	return problems
 }
 
 func validExecutionKind(kind ExecutionKind) bool {
@@ -268,9 +201,6 @@ func validExecutionID(id string) bool {
 }
 
 func validateExecutionRecord(record ExecutionRecord) error {
-	if processidentity.OldLinuxToken(record.Token) {
-		return fmt.Errorf("project execution record %s names its process in a Linux format from an older co:op, which this co:op no longer reads — it is left as it is; delete it from the project's execution folder once that process is gone", record.ID)
-	}
 	if record.Version != executionRecordVersion || !validExecutionID(record.ID) ||
 		!validExecutionKind(record.Kind) || !validExecutionRole(record.Role) || !filepath.IsAbs(record.Workspace) ||
 		filepath.Clean(record.Workspace) != record.Workspace || record.PID <= 1 ||
@@ -775,7 +705,6 @@ func EndExecution(repo string, expected ExecutionRecord) error {
 // healthy siblings and never becomes an authorization input.
 func Executions(repo string) ([]ExecutionObservation, []error) {
 	observations, problems := executionsInRegistry(executionDir(repo))
-	problems = append(problems, oldExecutionRecords(repo)...)
 	for i := range observations {
 		observations[i].WaitingForServices = observations[i].Running && executionNoted(repo, launchWaiterFolder, observations[i].Record.ID)
 	}

@@ -6093,12 +6093,12 @@ func selfContainedCompanionForTest(t *testing.T, source, workspace, commit strin
 	}
 }
 
-// readVersion1Reservation reads a version 1 workspace reservation's file as it is. Coop no longer
-// reads one: ReadWorkspaceReservation refuses it by name, so the tests that prove it was left
-// alone look at the bytes.
+// readVersion1Reservation reads a version 1 workspace reservation's file as it is.
+// ReadWorkspaceReservation refuses that version, so the tests that prove it was left alone look at
+// the bytes.
 func readVersion1Reservation(t *testing.T, repo string, identity forkspace.Identity) forkspace.WorkspaceReservation {
 	t.Helper()
-	if _, _, err := forkspace.ReadWorkspaceReservation(repo, identity); err == nil || !strings.Contains(err.Error(), "version 1 fork workspace reservation") {
+	if _, _, err := forkspace.ReadWorkspaceReservation(repo, identity); err == nil || !strings.Contains(err.Error(), "is version 1; this co:op reads version 2") {
 		t.Fatalf("ReadWorkspaceReservation = %v; want a refusal naming the version 1 reservation", err)
 	}
 	data, err := os.ReadFile(filepath.Join(forkspace.StateDir(repo), "reservations", identity.Name+"."+string(identity.Generation)+".json"))

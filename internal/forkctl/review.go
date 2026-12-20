@@ -31,16 +31,15 @@ func gitFetchInto(repo, ws, name string) error {
 	return err
 }
 
-// requireForkBranch refuses a fork folder with no branch named after the fork. An older fork
-// format made the folder a Git worktree of the project on a detached HEAD, and Git's own refusal
-// to fetch it does not say that.
+// requireForkBranch refuses a fork folder with no branch named after the fork. The fork's agent
+// can rename or delete that branch, and Git's own refusal to fetch it does not say so.
 func requireForkBranch(ws, name string) error {
 	if _, err := forkspace.GitOutErr(ws, "rev-parse", "--verify", "--quiet", "refs/heads/"+name); err == nil {
 		return nil
 	}
 	return ui.CommandFailed(
 		fmt.Sprintf("Fork %q has no branch named %s", name, name),
-		"Its folder is in an older fork format, so co:op cannot read its commits.",
+		"co:op reads a fork's commits from the branch named after it.",
 		[2]string{"Its commits:", ForkGitCommand(ws, "log", "--oneline", "-5")},
 		[2]string{"Keep its work on a branch:", ForkGitCommand(ws, "switch", "-c", name)},
 		[2]string{"Or delete the fork:", "coop fork rm " + name},

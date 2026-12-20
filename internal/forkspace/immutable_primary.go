@@ -103,8 +103,8 @@ func ReadImmutablePrimarySnapshot(workspace string) (ImmutablePrimarySnapshot, b
 	var receipt ImmutablePrimarySnapshot
 	marker := filepath.Join(workspace, ".git", ImmutablePrimaryMarker)
 	info, err := os.Lstat(marker)
-	// A .git that is a file (a linked worktree, as older forks were) holds no receipt:
-	// RecordImmutablePrimarySnapshot writes one only into a .git folder.
+	// A .git that is a file holds no receipt: RecordImmutablePrimarySnapshot writes one only into a
+	// .git folder.
 	if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
 		return receipt, false, nil
 	}

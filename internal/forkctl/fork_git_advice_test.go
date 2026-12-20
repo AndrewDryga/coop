@@ -135,7 +135,7 @@ func TestForkGitAdviceIsHardenedAtEverySite(t *testing.T) {
 		_, err := RebaseOnHost(repo, "main", onto, "coop fork main --loop")
 		want(t, rows(t, err), hardenedPrefix(repo)+"status")
 	})
-	t.Run("older fork format", func(t *testing.T) {
+	t.Run("no branch named after the fork", func(t *testing.T) {
 		repo := initRepo(t)
 		got := rows(t, requireForkBranch(repo, "f"))
 		for _, command := range []string{hardenedPrefix(repo) + "log --oneline -5", hardenedPrefix(repo) + "switch -c f"} {

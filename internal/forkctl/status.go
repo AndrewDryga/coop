@@ -34,7 +34,6 @@ type forkStatus struct {
 	Ins, Del                     int
 	Dirty                        bool
 	PartlyRemoved                bool // its folder is gone while its generation record stays (forkspace.PartlyRemoved)
-	Legacy                       bool
 	Isolated                     bool // made with --isolated: its own Git storage, its commits checked before they merge
 	Counts                       tasks.TaskCounts
 	// Phases are the fork's assignments as their OWN phase records them. Counts folds reviewing
@@ -222,7 +221,6 @@ func (c *Control) gatherForkStatus(repo, name string, projectSnapshot tasks.Proj
 		Del:                 del,
 		Dirty:               gitDirty(ws),
 		PartlyRemoved:       gone && generationErr == nil && hasIdentity, // forkspace.PartlyRemoved, from the reads above
-		Legacy:              generationErr == nil && !hasIdentity && !gone,
 		Isolated:            isolated,
 		Counts:              counts,
 		Doing:               doing,
@@ -325,9 +323,6 @@ func (s forkStatus) stateCell() string {
 	if s.LoopError != "" {
 		return "failed"
 	}
-	if s.Legacy {
-		return "legacy"
-	}
 	return "idle"
 }
 
@@ -358,8 +353,6 @@ func stateWords(state, system string) string {
 		return "conflicts with your branch"
 	case "failed":
 		return "stopped"
-	case "legacy":
-		return "older fork format"
 	case "partly-removed":
 		return "partly removed"
 	case "cleanup":

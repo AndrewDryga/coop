@@ -36,12 +36,9 @@ const (
 const workerStateLimit = 4 << 10
 
 var (
-	// ErrUnsupportedWorkerStateVersion keeps a future writer's state fail-closed until that version
-	// can interpret its own lifecycle contract.
+	// ErrUnsupportedWorkerStateVersion keeps a record of any other version fail-closed: it is never
+	// read as no worker.
 	ErrUnsupportedWorkerStateVersion = errors.New("unsupported detached-worker state version")
-	// ErrOldWorkerState matches an owner-v1 record, written by Coop v8.1.0 and earlier for a worker
-	// that serves no fork generation. Coop no longer reads one, and never treats it as no worker.
-	ErrOldWorkerState = errors.New("detached-worker record owner-v1 from co:op v8.1.0 or earlier")
 	// ErrNotAStateFile matches an error that says what Coop found at a fork state file's name in place
 	// of a file it wrote: a link, a named pipe, a folder, a socket, a device, or a lifecycle record
 	// larger than any Coop writes. The records folder is private, but a name in it can still hold
@@ -102,55 +99,10 @@ var recordsKeys sync.Map
 
 // StateDir holds repo's fork records — lifecycle locks, pidfiles and logs, generations,
 // reservations, candidates, assignments, land journals, execution records — at
-// <private state>/forks/<key>. Fork workspaces stay in Home(repo). The records left <repo>-forks/.coop
-// because a box whose mount holds another project's forks folder could write that project's records
-// there; RequireNoOldForkRecords refuses what a build before that move left behind.
+// <private state>/forks/<key>. Fork workspaces stay in Home(repo). The records are not in the forks
+// folder, because a box whose mount holds another project's forks folder could write them there.
 func StateDir(repo string) string {
 	return recordsPath(repo)
-}
-
-// oldForkRecordsScan bounds how many entries of the old records folder are looked at; a real one
-// held a few files per fork.
-const oldForkRecordsScan = 4096
-
-// RequireNoOldForkRecords refuses a project whose old records folder, <repo>-forks/.coop, still
-// holds anything but lock files. Builds up to v12.1.0 moved those records into Coop's private state
-// on first use and this build does not, so reading the private folder alone would show a fork whose
-// generation or reservation is still there as unbound or free. The folder is left exactly as it is.
-// A link or other special file at that place is never followed, and one that is not a folder holds
-// nothing an older build wrote.
-func RequireNoOldForkRecords(repo string) error {
-	// Builds up to v12.1.0 never touched the old folder again once this project's private records
-	// folder existed, so anything left there afterwards is a copy they set aside, not a record.
-	if _, err := os.Lstat(recordsPath(repo)); err == nil {
-		return nil
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	old := filepath.Join(Home(repo), ".coop")
-	dir, err := os.OpenFile(old, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_DIRECTORY|syscall.O_NONBLOCK, 0)
-	if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) || errors.Is(err, syscall.ELOOP) {
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("read the old fork records folder %s: %w", old, err)
-	}
-	defer dir.Close()
-	entries, err := dir.ReadDir(oldForkRecordsScan + 1)
-	if err != nil && !errors.Is(err, io.EOF) {
-		return fmt.Errorf("read the old fork records folder %s: %w", old, err)
-	}
-	if len(entries) <= oldForkRecordsScan {
-		onlyLocks := true
-		for _, entry := range entries {
-			onlyLocks = onlyLocks && entry.Type().IsRegular() &&
-				(strings.HasSuffix(entry.Name(), ".lock") || entry.Name() == ".DS_Store")
-		}
-		if onlyLocks {
-			return nil
-		}
-	}
-	return fmt.Errorf("fork records from a co:op build up to v11.3.0 are still in %s, and co:op no longer moves them — it left them unchanged; open this project once with co:op v12.1.0, which moves them into %s, then retry; if those forks are gone, delete %s instead", old, recordsPath(repo), old)
 }
 
 func recordsPath(repo string) string {
@@ -193,9 +145,6 @@ func openForkRecords(repo string, create bool) (*os.File, error) {
 		if err := os.MkdirAll(root, 0o700); err != nil {
 			return nil, err
 		}
-	}
-	if err := RequireNoOldForkRecords(repo); err != nil {
-		return nil, err
 	}
 	base, err := safefile.OpenRoot(root)
 	if err != nil {
@@ -427,9 +376,6 @@ type WorkerState struct {
 
 func ParseWorkerState(raw string) (WorkerState, error) {
 	first, _, _ := strings.Cut(raw, "\n")
-	if first == "owner-v1" {
-		return WorkerState{}, ErrOldWorkerState
-	}
 	if !strings.HasPrefix(raw, OwnerStateV2) {
 		if strings.HasPrefix(first, "owner-") {
 			return WorkerState{}, fmt.Errorf("%w %q", ErrUnsupportedWorkerStateVersion, first)

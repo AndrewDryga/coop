@@ -44,8 +44,7 @@ type Identity struct {
 
 // generationRecord binds a fork's logical generation to one physical workspace. Version 3 names a
 // private hardlink anchor whose live inode is compared with the marker in the workspace on every
-// authoritative open. Versions 1 and 2, the inode and inode+birth-time formats, are refused by name
-// (refuseOldGenerationRecord).
+// authoritative open; version 4 is the same for an isolated fork. Any other version is refused.
 type generationRecord struct {
 	Version         int        `json:"version"`
 	Name            string     `json:"name"`
@@ -161,35 +160,21 @@ func validateGenerationRecord(record generationRecord, name string) error {
 	return nil
 }
 
-// refuseOldGenerationRecord names a version 1 or 2 record, which only a build up to v12.1.0
-// converts, and leaves the file as it is. The refusal is an error, never an absent record, so the
-// fork is not read as unbound or free, and fork stop reports it instead of acting on it.
-func refuseOldGenerationRecord(data []byte, name string) error {
-	var header struct {
-		Version int `json:"version"`
-	}
-	if json.Unmarshal(data, &header) != nil || header.Version != 1 && header.Version != 2 {
-		return nil
-	}
-	return fmt.Errorf("fork %s has a version %d generation record from co:op v10.1.2 or earlier, which this co:op no longer converts — co:op left it unchanged; stop the fork (coop fork stop %s), then start it once with co:op v12.1.0, which anchors it as version 3, then retry", name, header.Version, name)
-}
-
 // Stays bounded and no-follow, as every read of a record a box could once write.
 func readGenerationRecord(repo, name string) (generationRecord, error) {
 	path := GenerationPath(repo, name)
 	data, err := ReadRecord(path, fmt.Sprintf("fork generation record %q", path), forkGenerationLimit)
-	if errors.Is(err, os.ErrNotExist) {
-		// No record here proves none only once the old folder holds none: a build before the move
-		// kept them there.
-		if oldErr := RequireNoOldForkRecords(repo); oldErr != nil {
-			return generationRecord{}, oldErr
-		}
-	}
 	if err != nil {
 		return generationRecord{}, err
 	}
-	if err := refuseOldGenerationRecord(data, name); err != nil {
-		return generationRecord{}, err
+	// The version is checked before the strict decode, so a record of another version is refused
+	// as such rather than as malformed. It is an error, never an absent record, so the fork is not
+	// read as unbound or free.
+	var header struct {
+		Version int `json:"version"`
+	}
+	if json.Unmarshal(data, &header) == nil && header.Version != forkGenerationVersion && header.Version != forkGenerationIsolatedVersion {
+		return generationRecord{}, fmt.Errorf("fork generation record %s is version %d; this co:op reads version %d or %d", path, header.Version, forkGenerationVersion, forkGenerationIsolatedVersion)
 	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
@@ -442,7 +427,7 @@ func ensureGenerationLocked(repo, name string, isolated bool) (Identity, error) 
 		}
 	}
 	if _, err := os.Lstat(PidPath(repo, name)); err == nil {
-		return Identity{}, fmt.Errorf("fork %s has legacy worker state without a generation — stop it, then retry", name)
+		return Identity{}, fmt.Errorf("fork %s has a detached-worker record but no generation record — stop it, then retry", name)
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return Identity{}, err
 	}

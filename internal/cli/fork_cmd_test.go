@@ -2041,9 +2041,8 @@ func TestDetachedWorkerEarlyValidationFailureClearsItsRecord(t *testing.T) {
 	}
 }
 
-// Task authority hangs off the generation a worker's parent records. A worker record with none, an
-// owner-v1 record from Coop v8.1.0 or earlier, is refused by name before anything else runs, and is
-// left exactly as it was.
+// Task authority hangs off the generation a worker's parent records. A worker record of another
+// version, which names none, is refused before anything else runs, and is left exactly as it was.
 func TestDetachedWorkerWithoutAGenerationRefuses(t *testing.T) {
 	if !forkspace.StableProcToken(forkspace.ProcStartToken(os.Getpid())) {
 		t.Skip("kernel process identity unavailable")

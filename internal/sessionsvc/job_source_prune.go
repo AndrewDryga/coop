@@ -172,8 +172,7 @@ func readStagedJobSource(directory string) (stagedJobSource, bool) {
 }
 
 // holdsForks reports whether a copy's fork home holds a fork, or a discard not yet finished.
-// Coop's own fork records live in its private state. A .coop in the home that holds records an
-// older build kept there, or that cannot be read, counts as holding forks and is never pruned.
+// Coop's own fork records live in its private state, so a .coop in the home holds no fork.
 func holdsForks(repository string) bool {
 	entries, err := os.ReadDir(forkspace.Home(repository))
 	if errors.Is(err, os.ErrNotExist) {
@@ -183,7 +182,7 @@ func holdsForks(repository string) bool {
 		return true
 	}
 	for _, entry := range entries {
-		if entry.Name() != ".coop" || forkspace.RequireNoOldForkRecords(repository) != nil {
+		if entry.Name() != ".coop" {
 			return true
 		}
 	}

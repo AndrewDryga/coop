@@ -70,10 +70,9 @@ func TestWorkspaceReservationIsExactIdempotentAndBlocksLifecycle(t *testing.T) {
 	}
 }
 
-// A version 1 reservation, from Coop v10.1.2 or earlier, is refused by name: every read of it fails,
-// so the fork name stays blocked and nothing may replace, relabel or remove it, and the file is
-// left exactly as it was.
-func TestVersion1WorkspaceReservationIsRefusedByName(t *testing.T) {
+// A reservation of another version is refused: every read of it fails, so the fork name stays
+// blocked and nothing may replace, relabel or remove it, and the file is left exactly as it was.
+func TestWorkspaceReservationOfAnotherVersionIsRefused(t *testing.T) {
 	repo := filepath.Join(t.TempDir(), "repo")
 	makeGenerationWorkspace(t, repo, "old")
 	identity := ensureTestGeneration(t, repo, "old")
@@ -92,11 +91,11 @@ func TestVersion1WorkspaceReservationIsRefusedByName(t *testing.T) {
 	if err := os.WriteFile(path, body, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, present, err := ReadWorkspaceReservation(repo, identity); err == nil || present || !strings.Contains(err.Error(), "version 1 fork workspace reservation") {
+	if _, present, err := ReadWorkspaceReservation(repo, identity); err == nil || present || !strings.Contains(err.Error(), "is version 1; this co:op reads version 2") {
 		t.Fatalf("ReadWorkspaceReservation = present %t, %v; want a refusal naming version 1", present, err)
 	}
-	if err := RequireNoWorkspaceReservationLocked(repo, identity); err == nil || !strings.Contains(err.Error(), "v12.1.0") {
-		t.Fatalf("RequireNoWorkspaceReservationLocked = %v; want a refusal naming the converting build", err)
+	if err := RequireNoWorkspaceReservationLocked(repo, identity); err == nil || !strings.Contains(err.Error(), "is version 1") {
+		t.Fatalf("RequireNoWorkspaceReservationLocked = %v; want a refusal naming version 1", err)
 	}
 	if err := RequireForkNameAvailable(repo, "old"); err == nil {
 		t.Fatal("a version 1 reservation stopped blocking its fork name")

@@ -88,22 +88,7 @@ func TestPruningRemovesOnlyStagedSourcesNoSessionCanStillUse(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// A copy whose forks folder holds records an older build kept there is not pruned: they are
-	// refused, not moved or read, so nothing says they hold no fork.
-	legacy := stage("legacy-records", 12, unused)
-	legacyRecords := filepath.Join(forkspace.Home(repository(legacy)), ".coop", "executions")
-	if err := os.MkdirAll(legacyRecords, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(legacyRecords, "run.json"), []byte("{}\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	for _, path := range []string{forkspace.Home(repository(legacy)), filepath.Join(root, legacy)} {
-		if err := os.Chtimes(path, unused, unused); err != nil {
-			t.Fatal(err)
-		}
-	}
-	// An old .coop with nothing in it holds no fork.
+	// A .coop in the forks folder holds no fork: fork records live in Coop's private state.
 	stayed := stage("stayed-records", 16, unused)
 	if err := forkspace.EnsureStateDir(repository(stayed)); err != nil {
 		t.Fatal(err)
@@ -162,9 +147,6 @@ func TestPruningRemovesOnlyStagedSourcesNoSessionCanStillUse(t *testing.T) {
 		if strings.HasPrefix(entry.Name(), jobSourcePrunePrefix) {
 			t.Fatalf("a removed copy left %s behind", entry.Name())
 		}
-	}
-	if _, err := os.Stat(filepath.Join(forkspace.Home(repository(legacy)), ".coop", "executions", "run.json")); err != nil {
-		t.Fatalf("the old fork records of a kept copy changed: %v", err)
 	}
 	for _, records := range []string{unusedRecords} {
 		if entries, err := os.ReadDir(records); len(entries) != 0 {

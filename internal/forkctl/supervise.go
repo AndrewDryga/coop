@@ -52,18 +52,13 @@ func forkLoopStopSteps(name string) string {
 
 func workerStateFormatError(repo, name string, err error) error {
 	path := forkspace.PidPath(repo, name)
-	// A record Coop cannot own may be a start or cleanup record of Coop 11.3.0 or earlier, or whatever
-	// replaced a real one. Either can leave a worker that still runs, so the file may go only once no
+	// A record Coop cannot own may still name a worker that runs, so the file may go only once no
 	// loop for the fork remains. The worker's command line names no repository, so the check is by
 	// its working directory.
 	recovery := fmt.Sprintf("To clear it, %s; then remove the file: %s; then run: coop fork stop %s", forkLoopStopSteps(name), removeCommand(path), name)
 	switch {
-	case errors.Is(err, forkspace.ErrOldWorkerState):
-		// Its worker may still run and hold boxes under the old owner label, which this Coop no longer
-		// derives, so it cannot be stopped here; the file is not touched until no loop for the fork remains.
-		return fmt.Errorf("fork %s has a detached-worker record from co:op v8.1.0 or earlier (owner-v1) at %q, which this co:op no longer reads — co:op left it unchanged. %s", name, path, recovery)
 	case errors.Is(err, forkspace.ErrUnsupportedWorkerStateVersion):
-		return fmt.Errorf("fork %s uses an unsupported detached-worker state version at %q — co:op left the exact file unchanged; use the co:op version that wrote it and do not edit its header", name, path)
+		return fmt.Errorf("fork %s detached-worker record %q: %v; this co:op reads %s, and left the file unchanged. %s", name, path, err, strings.TrimSpace(forkspace.OwnerStateV2), recovery)
 	case errors.Is(err, forkspace.ErrNotAStateFile):
 		// sed would wait forever on a named pipe and never finish a device, and ls -l lists a
 		// folder's contents, so the inspection is ls -ld.

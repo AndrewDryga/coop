@@ -3,6 +3,7 @@ package forkspace
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -154,11 +155,10 @@ func TestForkGenerationDoesNotPersistReusableAllocatorIdentity(t *testing.T) {
 	}
 }
 
-// Versions 1 and 2 (inode, and inode plus birth time) were converted by builds up to v12.1.0 when
-// the stopped fork next started. This one refuses them by name, never reads one as no generation,
-// and leaves the file as it is; fork stop and every read report the same refusal.
-func TestOldForkGenerationRecordsAreRefusedByName(t *testing.T) {
-	for _, version := range []int{1, 2} {
+// A generation record of another version is refused, never read as no generation, and left as it
+// is; every read reports the same refusal.
+func TestForkGenerationRecordOfAnotherVersionIsRefused(t *testing.T) {
+	for _, version := range []int{2, 5} {
 		t.Run(string(rune('0'+version)), func(t *testing.T) {
 			repo := committedSetupRepo(t)
 			if _, err := Setup(repo, "old"); err != nil {
@@ -174,15 +174,15 @@ func TestOldForkGenerationRecordsAreRefusedByName(t *testing.T) {
 			}
 			check := func(what string, err error) {
 				t.Helper()
-				if err == nil || !strings.Contains(err.Error(), "generation record from co:op v10.1.2 or earlier") ||
-					!strings.Contains(err.Error(), "v12.1.0") || !strings.Contains(err.Error(), "coop fork stop old") {
-					t.Fatalf("%s = %v; want a refusal naming the version and the converting build", what, err)
+				want := fmt.Sprintf("%s is version %d; this co:op reads version 3 or 4", GenerationPath(repo, "old"), version)
+				if err == nil || !strings.Contains(err.Error(), want) {
+					t.Fatalf("%s = %v; want %q", what, err, want)
 				}
 			}
 			_, present, err := ReadGeneration(repo, "old")
 			check("ReadGeneration", err)
 			if present {
-				t.Fatal("an old generation record read as present")
+				t.Fatal("a generation record of another version read as present")
 			}
 			unlock, err := LockState(repo, "old")
 			if err != nil {
@@ -193,11 +193,11 @@ func TestOldForkGenerationRecordsAreRefusedByName(t *testing.T) {
 			check("EnsureGenerationLocked", err)
 			_, problems := GenerationIdentities(repo)
 			if len(problems) != 1 {
-				t.Fatalf("GenerationIdentities problems = %v; want the old record reported", problems)
+				t.Fatalf("GenerationIdentities problems = %v; want the record reported", problems)
 			}
 			check("ValidateGenerationWorkspace", ValidateGenerationWorkspace(repo, Identity{Name: "old", Generation: "0123456789abcdef0123456789abcdef"}))
 			if after, err := os.ReadFile(GenerationPath(repo, "old")); err != nil || string(after) != string(body) {
-				t.Fatalf("the old generation record changed: %q, %v", after, err)
+				t.Fatalf("the generation record changed: %q, %v", after, err)
 			}
 		})
 	}
@@ -383,29 +383,29 @@ func TestResolveProjectBindingRequiresExactGenerationWorkspace(t *testing.T) {
 	}
 }
 
-func TestForkGenerationAdoptsOnlyStoppedLegacyWorkspace(t *testing.T) {
+// A worker record with no generation record beside it is refused until it is gone.
+func TestForkGenerationAdoptsOnlyAWorkspaceWithNoWorkerRecord(t *testing.T) {
 	repo := filepath.Join(t.TempDir(), "project")
-	makeGenerationWorkspace(t, repo, "legacy")
+	makeGenerationWorkspace(t, repo, "perf")
 	if err := os.MkdirAll(StateDir(repo), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	// A record of Coop v8.1.0 or earlier, written by hand: it names no generation.
-	if err := os.WriteFile(PidPath(repo, "legacy"), []byte("owner-v1\n2147483646\n"+starttoken.Stale()+"\n"), 0o600); err != nil {
+	if err := os.WriteFile(PidPath(repo, "perf"), []byte("owner-v2\n2147483646\n"+starttoken.Stale()+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	unlock, err := LockState(repo, "legacy")
+	unlock, err := LockState(repo, "perf")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := EnsureGenerationLocked(repo, "legacy"); err == nil {
+	if _, err := EnsureGenerationLocked(repo, "perf"); err == nil {
 		unlock()
-		t.Fatal("legacy worker state was silently adopted")
+		t.Fatal("a workspace with a worker record was silently adopted")
 	}
-	if err := os.Remove(PidPath(repo, "legacy")); err != nil {
+	if err := os.Remove(PidPath(repo, "perf")); err != nil {
 		unlock()
 		t.Fatal(err)
 	}
-	if _, err := EnsureGenerationLocked(repo, "legacy"); err != nil {
+	if _, err := EnsureGenerationLocked(repo, "perf"); err != nil {
 		unlock()
 		t.Fatal(err)
 	}

@@ -2,13 +2,11 @@ package forkspace
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -251,68 +249,6 @@ func TestExecutionRegistryReportsCorruptSiblingWithoutHidingHealthy(t *testing.T
 	}
 }
 
-// Builds up to v12.1.0 wrote to a fallback registry when the project's own could not be made. This
-// one no longer reads it: a record left there is reported by path as a problem, which blocks every
-// fork mutation, and the file stays as it is. Every new record goes to the project's own registry.
-func TestExecutionRegistryRefusesTheFallbackAnOlderBuildWrote(t *testing.T) {
-	repo := filepath.Join(t.TempDir(), "repo")
-	workspace := filepath.Join(repo, "workspace")
-	if err := os.MkdirAll(workspace, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv(TestExecutionRegistryRootEnv, t.TempDir())
-	fallback, err := oldExecutionDir(repo)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(fallback, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if observations, problems := Executions(repo); len(observations) != 0 || len(problems) != 0 {
-		t.Fatalf("an empty old folder: observations = %#v, problems = %v", observations, problems)
-	}
-	old := ExecutionRecord{Version: executionRecordVersion, ID: newExecutionID(), Kind: ExecutionInteractive,
-		Role: ExecutionRoleActive, Workspace: workspace, SourceID: "older-build", PID: os.Getpid(),
-		Token: ProcStartToken(os.Getpid()), StartedAt: time.Now().UTC()}
-	body, err := json.Marshal(old)
-	if err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(fallback, old.ID+".json")
-	if err := os.WriteFile(path, append(body, '\n'), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	observations, problems := Executions(repo)
-	if len(observations) != 0 || len(problems) != 1 || !strings.Contains(problems[0].Error(), path) ||
-		!strings.Contains(problems[0].Error(), "v12.1.0") {
-		t.Fatalf("observations = %#v, problems = %v; want the older build's record reported by path", observations, problems)
-	}
-	if err := UpdateExecutionRoleBySource(repo, "older-build", ExecutionRoleWarm); err == nil {
-		t.Fatal("the older build's record was updated")
-	}
-	if err := EndExecution(repo, old); err != nil {
-		t.Fatal(err)
-	}
-	if after, err := os.ReadFile(path); err != nil || string(after) != string(append(body, '\n')) {
-		t.Fatalf("the older build's record changed: %q, %v", after, err)
-	}
-	if registries, err := ExecutionRegistryDirs(repo); err != nil || !slices.Contains(registries, fallback) {
-		t.Fatalf("ExecutionRegistryDirs = %v, %v; want the old folder still fenced", registries, err)
-	}
-
-	if err := os.Remove(path); err != nil {
-		t.Fatal(err)
-	}
-	record, err := BeginExecution(repo, ExecutionSpec{Kind: ExecutionInteractive, Workspace: workspace})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = EndExecution(repo, record) })
-	if record.registry != executionDir(repo) {
-		t.Fatalf("a new record went to %s, want the project's registry %s", record.registry, executionDir(repo))
-	}
-}
-
 // A test binary that names no registry must fail, never fall back to the developer's real one
 // under HOME: service-launch tests left tens of thousands of lock files there.
 func TestExecutionRegistryRefusesATestBinaryWithoutItsOwnRoot(t *testing.T) {
@@ -327,12 +263,6 @@ func TestExecutionRegistryRefusesATestBinaryWithoutItsOwnRoot(t *testing.T) {
 		unlock()
 		t.Fatal("LockServiceLaunch locked without the test root")
 	}
-	if _, err := ExecutionRegistryDirs(repo); err == nil {
-		t.Fatal("ExecutionRegistryDirs named the real registry")
-	}
-	if _, problems := Executions(repo); len(problems) == 0 {
-		t.Fatal("Executions read the real registry without reporting the missing test root")
-	}
 	if entries, err := os.ReadDir(home); err != nil || len(entries) != 0 {
 		t.Fatalf("the refused calls wrote under HOME: %v, %v", entries, err)
 	}
@@ -344,15 +274,11 @@ func TestExecutionRegistryRefusesATestBinaryWithoutItsOwnRoot(t *testing.T) {
 func TestExecutionRegistryReportsEveryStrayEntryByPath(t *testing.T) {
 	t.Setenv(TestExecutionRegistryRootEnv, t.TempDir())
 	repo := t.TempDir()
-	registries, err := ExecutionRegistryDirs(repo)
-	if err != nil {
+	registry := executionDir(repo)
+	if err := os.MkdirAll(registry, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	fallback := registries[len(registries)-1]
-	if err := os.MkdirAll(fallback, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	strays := []string{filepath.Join(fallback, ".service-launch.lock"), filepath.Join(fallback, "leftover.tmp")}
+	strays := []string{filepath.Join(registry, ".service-launch.lock"), filepath.Join(registry, "leftover.tmp")}
 	for _, path := range strays {
 		if err := os.WriteFile(path, nil, 0o600); err != nil {
 			t.Fatal(err)
@@ -744,18 +670,6 @@ func TestExecutionScanNeverLosesARecordWhoseRoleIsUpdated(t *testing.T) {
 	close(failures)
 	for err := range failures {
 		t.Errorf("while the record's role was updated: %v", err)
-	}
-}
-
-// A record an older Linux build wrote names its process in a token shape this Coop no longer reads:
-// it is refused by name, never read as malformed.
-func TestExecutionRecordWithAnOldLinuxTokenIsRefusedByName(t *testing.T) {
-	record := ExecutionRecord{Version: executionRecordVersion, ID: newExecutionID(), Kind: ExecutionInteractive,
-		Role: ExecutionRoleActive, Workspace: "/work/project", PID: 4242, Token: "linux-proc-v1:boot:123",
-		StartedAt: time.Now().UTC()}
-	if err := validateExecutionRecord(record); err == nil || !strings.Contains(err.Error(), "Linux format") ||
-		!strings.Contains(err.Error(), record.ID) {
-		t.Fatalf("validateExecutionRecord = %v; want a refusal naming the old Linux format and the record", err)
 	}
 }
 

@@ -356,7 +356,7 @@ func TestSessionWorkspaceRetryChecksOwnerBeforeHydration(t *testing.T) {
 			git("symbolic-ref", "HEAD", "refs/heads/missing")
 			want := "another or unproven owner"
 			if version == 1 {
-				want = "version 1 fork workspace reservation" // refused by name, not read as unproven
+				want = "is version 1; this co:op reads version 2" // refused by version, not read as unproven
 			}
 			if _, err := ensureSessionWorkspaceContext(t.Context(), nil, repo, created.Name, base, testSessionStoreID, owner); err == nil ||
 				!strings.Contains(err.Error(), want) {

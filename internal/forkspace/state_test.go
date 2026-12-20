@@ -607,10 +607,9 @@ func TestForkWorkerStateWireFormat(t *testing.T) {
 		wantIs error
 		bad    bool
 	}{
-		// Written by Coop v8.1.0 and earlier for a worker that served no generation. It is refused by
-		// name, never read as no worker, so stop reports it unchanged.
-		{name: "owner-v1 record", raw: "owner-v1\n42\nlinux-proc-v1:boot:123\n", wantIs: ErrOldWorkerState},
-		{name: "owner-v1 header missing newline", raw: "owner-v1", wantIs: ErrOldWorkerState},
+		// Another version is refused as such, never read as no worker, so stop reports it unchanged.
+		{name: "owner-v1 record", raw: "owner-v1\n42\nlinux-proc-v1:boot:123\n", wantIs: ErrUnsupportedWorkerStateVersion},
+		{name: "owner-v1 header missing newline", raw: "owner-v1", wantIs: ErrUnsupportedWorkerStateVersion},
 		{name: "generation scoped running", raw: OwnerStateV2 + GenerationTag + string(generation) + "\n42\n" + starttoken.Stale() + "\n", want: WorkerState{Pid: 42, Token: starttoken.Stale(), Generation: generation}},
 		{name: "headerless worker", raw: "42\nlinux-proc-v1:boot:123\n", bad: true},
 		// Earlier Coop builds also wrote start reservations and cleanup markers. Nothing writes

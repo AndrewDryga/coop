@@ -295,20 +295,11 @@ func TestAuthorityMountGuardTreatsCompanionsAsMutableProjectRoots(t *testing.T) 
 
 // Fork records live in Coop's private state, which no mount may reach, so a main-project run may
 // mount the folder that holds its forks folder read-only. A writable mount of it could swap the
-// forks folder, where fork commands work by name, for a link, so it is refused. Records an older
-// Coop left in <repo>-forks/.coop are no longer moved by a box launch: they stay exactly where they
-// are, and the fork commands refuse them by name.
-func TestAuthorityMountGuardLeavesOldForkRecordsAloneForAMainProjectRun(t *testing.T) {
+// forks folder, where fork commands work by name, for a link, so it is refused.
+func TestAuthorityMountGuardProtectsTheForksFolderForAMainProjectRun(t *testing.T) {
 	parent := t.TempDir()
 	repo := filepath.Join(parent, "project")
 	if err := os.Mkdir(repo, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	legacy := filepath.Join(forkspace.Home(repo), ".coop")
-	if err := os.MkdirAll(legacy, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(legacy, "worker.log"), []byte("an older co:op's log\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	spec := RunSpec{Repo: repo}
@@ -320,14 +311,8 @@ func TestAuthorityMountGuardLeavesOldForkRecordsAloneForAMainProjectRun(t *testi
 		[]string{"-v", parent + ":/projects"}, "", nil, authorityMountAllowlist{}); err == nil || !strings.Contains(err.Error(), "forks folder") {
 		t.Fatalf("a writable mount of the folder holding the forks folder = %v; want it refused", err)
 	}
-	if data, err := os.ReadFile(filepath.Join(legacy, "worker.log")); err != nil || string(data) != "an older co:op's log\n" {
-		t.Fatalf("the launch changed an older co:op's fork records: %q, %v", data, err)
-	}
-	if _, err := os.Stat(filepath.Join(forkspace.StateDir(repo), "worker.log")); err == nil {
-		t.Fatal("a box launch moved the old fork records into co:op's private state")
-	}
-	if err := forkspace.EnsureStateDir(repo); err == nil || !strings.Contains(err.Error(), "still in "+legacy) {
-		t.Fatalf("the fork commands' open of the records = %v; want them refused by name", err)
+	if err := forkspace.EnsureStateDir(repo); err != nil {
+		t.Fatal(err)
 	}
 	if err := validateAuthorityMounts(context.Background(), spec,
 		[]string{"-v", forkspace.StateDir(repo) + ":/state:ro"}, "", nil, authorityMountAllowlist{}); err == nil {
@@ -345,15 +330,8 @@ func TestAuthorityMountGuardProtectsProspectiveHostAuthority(t *testing.T) {
 	}
 	networkParent := t.TempDir()
 	networkState := filepath.Join(networkParent, "network")
-	registries, err := forkspace.ExecutionRegistryDirs(repo)
-	if err != nil {
-		t.Fatal(err)
-	}
-	fallback := registries[len(registries)-1]
-	for _, path := range []string{networkState, fallback} {
-		if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
-			t.Fatalf("prospective authority path already exists: %s: %v", path, err)
-		}
+	if _, err := os.Lstat(networkState); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("prospective authority path already exists: %s: %v", networkState, err)
 	}
 	// The first look at a project's fork records makes their folder, so it is never prospective.
 	forkState := forkspace.StateDir(repo)
@@ -365,7 +343,6 @@ func TestAuthorityMountGuardProtectsProspectiveHostAuthority(t *testing.T) {
 		{"future network state parent", networkParent},
 		{"future fork state", forkState},
 		{"future fork state parent", filepath.Dir(forkState)},
-		{"future execution registry", fallback},
 		{"future execution registry parent", registryRoot},
 	} {
 		t.Run(test.name, func(t *testing.T) {

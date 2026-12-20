@@ -3,15 +3,15 @@ name: fork-lifecycle-state-file
 description: one generation-bound owner-v2 file names a fork's detached worker by pid+start token; the parent writes it under the lock its child must take first; unreadable bytes stay held and only pid+start-token — never file age — may decide that worker is gone
 subsystem: fork
 sources: [internal/forkspace/state_root.go, internal/forkspace/request.go, internal/cli/fork_rework.go, internal/forkspace/loop_background.go, internal/forkspace/log_attempts.go, internal/forkctl/task_log.go, internal/cli/loop_background.go, internal/forkspace/reservation.go, internal/box/authority_mounts.go, internal/forkspace/forkspace.go, internal/forkspace/create.go, internal/forkspace/state.go, internal/forkspace/generation.go, internal/forkspace/execution.go, internal/forkspace/gitcommand.go, internal/forkspace/gitview.go, internal/forkctl/supervise.go, internal/box/network_recover.go, internal/forkctl/meta.go, internal/forkctl/ls.go, internal/forkctl/merge.go, internal/forkctl/status.go, internal/tasks/snapshot.go, internal/tasks/watch.go, internal/cli/cli.go, internal/cli/fork_cmd.go, internal/cli/fork_loop_report.go, internal/sessionsvc/workspace.go, internal/processidentity/identity.go, internal/forkctl/rm.go, internal/forkctl/worktree_clean.go, internal/forkspace/discard_stage.go, internal/forkspace/linked_worktree.go, internal/ui/confirm.go, internal/forkspace/gone_records.go, internal/forkspace/lock_sweep.go, internal/forkctl/gone_records.go, internal/forkspace/record_read.go, internal/tasks/pending_review.go, internal/tasks/pending_review_registry_test.go, internal/tasks/owner.go, internal/tasks/assignment_registry.go, internal/tasks/projection.go, internal/tasks/candidate.go]
-updated: 2026-12-18
+updated: 2026-12-20
 ---
 A fork's detached loop is recorded in ONE small file, `<name>.pid` in the project's fork records
 folder (`forkspace.StateDir`, `~/.local/state/coop/forks/<key>/`), read and
 written only through `forkspace.WorkerState` (`internal/forkspace/state.go`). It has one shape:
 `owner-v2\ngeneration=<id>\n<pid>\n<token>\n` — the worker's pid, its kernel start token (a pid
 reused after a crash or a reboot belongs to another process) and the fork generation it serves.
-`owner-v1` (no generation, co:op v8.1.0 and earlier) is refused by name (`ErrOldWorkerState`): stop
-and start print the guarded recovery below, and the file is never changed. The file exists only
+Any other `owner-` version is refused as `ErrUnsupportedWorkerStateVersion`: stop and start print
+the guarded recovery below, and the file is never changed. The file exists only
 while a worker runs or after one died; there is no start or cleanup state, because the per-fork
 flock already covers both windows.
 
@@ -270,13 +270,8 @@ to a process or a container, or prints, it is supervision.
   candidate manifest and `candidate-history/` stay after its removal on purpose
   (fork-candidate-review-rounds; `TestForkMergeAllReplaysZeroAheadLandBookkeeping` pins it); they
   name the project's path, so `--gone` can still prove a deleted project's folder.
-- Builds up to v11.3.0 kept the records in `<repo>-forks/.coop`, which a box could write. Builds
-  from v12.0.0 to v12.1.0 moved them into the private folder on first use. This build does not move
-  them: `RequireNoOldForkRecords` (internal/forkspace/state.go) refuses the project, by name, when
-  `<repo>-forks/.coop` is a real folder holding anything but lock files, on every open of the
-  records folder and on a generation read that finds no record (so a fork whose records are still
-  there never reads as unbound), and leaves the folder as it is. A link or other non-folder there is
-  never followed and holds nothing. The job-source prune treats such a copy as holding forks.
+- The records are not in `<repo>-forks/`, which a box could write. Nothing reads
+  `<repo>-forks/.coop`, and the job-source prune counts a `.coop` there as holding no fork.
 - `<repo>-forks` still matters: fork commands work in it by name. A writable mount that contains a
   project's own forks folder is refused (`checkAuthoritySource`, `forkHomes`), as it was while
   `.coop` lived there, and `Destroy` removes a fork through the folder's no-follow handle.
@@ -324,11 +319,8 @@ own after-teardown `validateRemoval` and treats teardown as best effort.
 `forkspace.Destroy(repo, name, pinned)` renames the pinned workspace into `.discarding`
 (`StageWorkspaceDiscardLocked`, which refuses a workspace replaced since the pin) before it deletes
 anything, the parent's `review/<name>` branch included; rm, `--fresh` and merge pass the
-`forkspace.Pin` info they checked, and sessionsvc, which stages first itself, passes nil. An older
-fork whose folder is a linked worktree (`.git` is a `gitdir:` file) holds no primary-snapshot
-receipt, and once it is staged Destroy removes its entry in the project's `<common dir>/worktrees/`
-(`findLinkedWorktreeAdmin`, proved by `gitDirsOf` from both ends before the move); a pointer
-anywhere else is ignored, so nothing outside the fork is deleted. On NFS,
+`forkspace.Pin` info they checked, and sessionsvc, which stages first itself, passes nil. A `.git`
+that is a file holds no primary-snapshot receipt. On NFS,
 SMB and exFAT the no-replace rename answers EINVAL, ENOTSUP or ENOSYS, and staging falls back to a
 plain rename to the random staged name (`renameIntoStaging`; `renameNoReplace` is the test seam).
 `clearWorkspaceName` then handles what was made at the name after the move: a link is unlinked
@@ -462,6 +454,11 @@ checkout), which is its pid+start token for `coop loop stop`, its row in `coop s
 The checkout lock (`loop.CheckCheckoutFree`, `lockLoopCheckout`) stays the authority.
 
 ## Changelog
+- 2026-12-20 — removed the readers and by-name refusals of older fork state: `owner-v1` now reads
+  as an unsupported version, `RequireNoOldForkRecords`, the old execution folder and the
+  linked-worktree removal are gone, generation and reservation records of another version get one
+  plain refusal, and the `legacy` fork state and `legacy_generation` field are gone (task
+  2026-12-20-legacy-forkspace-and-forkctl-old-fork-formats).
 - 2026-12-14 — rm deletes an older linked-worktree fork and its git worktree entry; a `.git` file
   reads as no snapshot receipt (task 2026-12-14-let-fork-rm-delete-an-older-format-fork-whose-fo).
 - 2026-12-14 — a sessions-service discard unlinks its fork's lock; the daily pass removes empty

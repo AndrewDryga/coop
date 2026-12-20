@@ -284,7 +284,6 @@ func (c *Control) ForkStatuses(repo string, services bool) (map[string]any, erro
 		Candidate           bool             `json:"candidate"`
 		Landing             bool             `json:"landing"`
 		CleanupPending      bool             `json:"cleanup_pending"`
-		Legacy              bool             `json:"legacy_generation"`
 		Isolated            bool             `json:"isolated"`
 		Problems            []string         `json:"problems,omitempty"`
 		LoopError           string           `json:"loop_error,omitempty"`
@@ -350,7 +349,7 @@ func (c *Control) ForkStatuses(repo string, services bool) (map[string]any, erro
 			UnverifiedSandboxes: s.UnverifiedSandboxes,
 			DetachedRunning:     s.Running, DetachedSystem: s.Elsewhere,
 			WorkspaceReserved: s.Reserved, Candidate: s.Ready,
-			Landing: s.Landing, CleanupPending: s.Cleanup, Legacy: s.Legacy, Isolated: s.Isolated, Problems: s.Problems,
+			Landing: s.Landing, CleanupPending: s.Cleanup, Isolated: s.Isolated, Problems: s.Problems,
 			Branch: s.Branch, Insertions: s.Ins, Deletions: s.Del, Uncommitted: s.Dirty,
 			Phases:     forkJSONPhases{InProgress: s.Doing, Reviewing: s.Reviewing, Ready: s.ReadyTasks, Blocked: s.Blocked},
 			StartError: s.StartError, Cost: s.Cost,
