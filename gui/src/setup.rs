@@ -252,7 +252,7 @@ pub fn count(n: usize, one: &str) -> String {
     format!("{n} {}", noun(n, one))
 }
 
-/// The noun for `n` things, for a figure written another way ("≥ 3", "1,307"): "site", "sites".
+/// The noun for `n` things, for a figure written another way ("1,307"): "site", "sites".
 pub fn noun(n: usize, one: &str) -> String {
     if n == 1 {
         return one.to_string();

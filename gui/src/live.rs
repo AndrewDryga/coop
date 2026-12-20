@@ -3077,11 +3077,7 @@ fn projects_loop(live: Arc<Live>) {
 impl Record {
     fn traffic(&self) -> String {
         let data = self.totals.bytes_label();
-        let blocked = if self.totals.incomplete {
-            format!("{} recorded blocks", self.refusals.events.len())
-        } else {
-            format!("{} blocked", self.refusals.events.len())
-        };
+        let blocked = format!("{} blocked", self.refusals.events.len());
         format!("{} connections · {data} transferred · {blocked}", self.totals.connections_label())
     }
 }
@@ -3114,8 +3110,6 @@ fn parse_record(v: &Value, project: &str) -> Option<Record> {
             || coverage["guard_denials"]["status"].as_str().is_some_and(|s| s != "exact")
             || coverage["connections"]["status"].as_str().is_some_and(|s| s != "exact")
             || counters.is_null(),
-        connections_lower: coverage["connections"]["status"] == "lower-bound",
-        bytes_lower: coverage["proxy_bytes"]["status"] == "lower-bound",
     };
     let mut r = Record {
         id,
@@ -4882,8 +4876,9 @@ impl Spend {
 
     fn label(&self) -> Option<String> {
         self.available.then(|| {
+            // A total with a part missing is shown as the sum it has, with no "at least" sign.
             let qualifier = if self.partial {
-                "≥ "
+                ""
             } else if self.approximate {
                 "≈"
             } else {
@@ -6772,7 +6767,7 @@ mod tests {
             started: SystemTime::now(),
         });
         let counts = w.network_counts(&scope, &sources);
-        assert_eq!(counts.attempts, "≥ 6");
+        assert_eq!(counts.attempts, "6");
         assert_eq!(counts.allowed, "—");
     }
 
@@ -7125,7 +7120,7 @@ mod tests {
         let world = World { providers: merge_accounts(&creds, usage), ..Default::default() };
         let quota = world.quota();
         assert_eq!((quota.known, quota.unknown, quota.signed_out, quota.left), (1, 1, 1, 22.));
-        assert_eq!(total.as_deref(), Some("≥ $4.00/30d"));
+        assert_eq!(total.as_deref(), Some("$4.00/30d"));
         assert_eq!(why, "2 accounts have no history");
         assert_eq!(world.providers[0].subtotal, total);
     }
@@ -7144,7 +7139,7 @@ mod tests {
         )
         .unwrap();
         assert!(record.totals.incomplete);
-        assert_eq!(record.totals.connections_label(), "≥18");
+        assert_eq!(record.totals.connections_label(), "18");
         assert_eq!(record.totals.bytes_label(), "—");
     }
 

@@ -5842,6 +5842,23 @@ fn update_icon(shell: &Shell, p: &Project, id: SharedString, cx: &mut Context<Sh
     };
     let name = p.name.clone();
     let behind = p.branch.as_ref().map_or(0, |b| b.behind);
+    // While this branch's own update runs: the same icon in the same place, in the working
+    // color, with its arrow coming down again and again.
+    if shell.pulling.contains(&p.name) {
+        return Some(
+            div()
+                .id(id)
+                .relative()
+                .size(px(theme::HEIGHT_SMALL))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .tooltip(tip("Updating this branch from its remote…"))
+                .child(charts::working(Glyph::Fetch, theme::ICON_SM, theme::cyan()))
+                .when(behind > 0, |d| d.child(icon_count(behind, theme::cyan()))),
+        );
+    }
     Some(
         count_icon(
             id,

@@ -260,6 +260,14 @@ impl Work {
 }
 
 /// A row of the list of background work.
+/// Where a press on a waiting row of the background work list goes.
+enum WaitGoes {
+    Project(String),
+    Needs(String),
+    Task(String, String),
+    Agent(String),
+}
+
 struct WorkRow {
     label: String,
     dir: String,
@@ -1486,6 +1494,9 @@ pub struct Shell {
     pub consoles: Vec<Arc<Console>>,
     /// One background attempt while this project reports the same missing build.
     box_attempt: Option<String>,
+    /// The boxes a background build was started for, by folder and coop's reason: one that
+    /// failed is not built again until that reason changes or a person builds it.
+    box_tried: std::collections::HashSet<(String, String)>,
     pub console_input: gpui::Entity<crate::input::TextInput>,
     /// The name for one more account of an agent, and the agent it is for while it is asked.
     pub account_name: gpui::Entity<crate::input::TextInput>,
@@ -1620,6 +1631,7 @@ impl Shell {
                         this.sweep_queues(cx);
                         this.forget_old_review_results();
                         this.prepare_focused_box(cx);
+                        this.build_waiting_boxes(cx);
                         this.notify_new_needs(cx);
                         let visible = this.focused && !this.dock_full && !this.diagnostics.open && this.setup.is_none();
                         this.tick_checkout_return(visible, cx);
@@ -2194,6 +2206,7 @@ impl Shell {
             console: None,
             consoles: Vec::new(),
             box_attempt: None,
+            box_tried: Default::default(),
             console_input,
             account_name,
             adding_account: None,
@@ -3976,6 +3989,52 @@ impl Shell {
         (running, done)
     }
 
+    /// What waits for its turn: a box that needs a build and has none running, and the messages
+    /// written while an agent works. Each with its project, why it waits, and where a press goes.
+    fn waiting_work(&self, w: &World) -> Vec<(String, String, String, WaitGoes)> {
+        let mut rows = Vec::new();
+        for p in &w.projects {
+            let Some(build) = p.box_build.as_ref() else { continue };
+            if self.active_console(&box_label(&p.name), &p.path).is_some() {
+                continue;
+            }
+            let (why, goes) = if build.automatic() {
+                let queued = self.preferences.build_idle && self.boxes_to_build(w).iter().any(|(name, ..)| *name == p.name);
+                let why = match (queued, self.box_building()) {
+                    (true, true) => "Waits for its turn",
+                    (true, false) => "Builds when co:op is in the background",
+                    (false, _) => "Starts when you open the project",
+                };
+                (why, WaitGoes::Project(p.name.clone()))
+            } else if build.refused {
+                ("co:op refused its files", WaitGoes::Needs(p.name.clone()))
+            } else {
+                ("Waits for your review", WaitGoes::Needs(p.name.clone()))
+            };
+            rows.push(("Box build".to_string(), p.name.clone(), why.to_string(), goes));
+        }
+        let mut lines: Vec<_> = self.queues.lines().filter(|(_, line)| !line.items.is_empty()).collect();
+        lines.sort_by_key(|(to, _)| to.key());
+        for (to, line) in lines {
+            let n = line.items.len();
+            let count = if n == 1 { "1 message".to_string() } else { format!("{n} messages") };
+            let (what, project, goes) = match to {
+                crate::queue::To::Agent(project) => (format!("{count} to Super Agent"), project, WaitGoes::Agent(project.clone())),
+                crate::queue::To::Fork(project, fork) => (format!("{count} to fork {fork}"), project, WaitGoes::Project(project.clone())),
+                crate::queue::To::Task(project, id) => {
+                    let title = w.project(project).and_then(|p| p.tasks.iter().find(|t| t.id == *id)).map(|t| t.title.clone());
+                    (format!("{count} to {}", title.unwrap_or_else(|| "a task's agent".into())), project, WaitGoes::Task(project.clone(), id.clone()))
+                }
+            };
+            let why = match &line.paused {
+                Some(_) => "Held until you send it",
+                None => "Goes after the agent's answer",
+            };
+            rows.push((what, project.clone(), why.to_string(), goes));
+        }
+        rows
+    }
+
     /// The labels of the background work list, running first: what the self-test reads.
     pub fn background_labels(&self) -> Vec<String> {
         let (running, done) = self.background_work(None);
@@ -4196,14 +4255,64 @@ impl Shell {
                 }))
         };
         let mut card = crate::pieces::menu_card("menu-strip-work", theme::MENU_WIDE, cx).bottom(relative(1.)).right(px(8.)).above_gap(6.);
-        card = card.child(crate::pieces::menu_head(if running.is_empty() && done.is_empty() {
+        card = card.child(crate::pieces::menu_head(if running.is_empty() && done.is_empty() && self.waiting_work(w).is_empty() {
             "No background work in the last hour"
         } else {
             "Background work"
         }));
-        // Running first, then what ended, newest first: each row's own word says which it is.
-        for (i, r) in running.iter().chain(done.iter()).enumerate() {
+        // Running first, then what waits for its turn, then what ended, newest first: each row's
+        // own word says which it is.
+        for (i, r) in running.iter().enumerate() {
             card = card.child(row(i, r, named.insert(r.label.clone()), cx));
+        }
+        for (i, (what, project, why, goes)) in self.waiting_work(w).into_iter().enumerate() {
+            card = card.child(
+                action(("strip-work-wait", i))
+                    .px(px(theme::SPACE_8))
+                    .py(px(theme::SPACE_6))
+                    .flex()
+                    .flex_none()
+                    .gap(px(theme::SPACE_8))
+                    .rounded(px(theme::RADIUS_6))
+                    .hover(|s| s.bg(theme::wash_control_hover()))
+                    .child(div().flex_none().h(px(theme::LINE_MD)).flex().items_center().child(icon(Glyph::Waits, theme::ICON_SM, theme::muted())))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(theme::SPACE_2))
+                            .child(div().text_size(px(theme::TEXT_MD)).font_weight(FontWeight::MEDIUM).text_color(theme::body()).clipped(what))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(theme::SPACE_6))
+                                    .text_size(px(theme::TEXT_SM))
+                                    .text_color(theme::muted())
+                                    .child(div().flex_none().child(project))
+                                    .child(dot_sep())
+                                    .child(div().min_w_0().clipped(why)),
+                            ),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.run_menu = None;
+                        match &goes {
+                            WaitGoes::Project(name) => this.set_scope(Some(name.clone()), None, cx),
+                            WaitGoes::Needs(name) => {
+                                this.set_scope(Some(name.clone()), None, cx);
+                                this.go(Page::Needs, cx);
+                            }
+                            WaitGoes::Task(name, id) => this.open_task_talk(name, id, cx),
+                            WaitGoes::Agent(name) => this.show_agent(name, cx),
+                        }
+                    })),
+            );
+        }
+        for (i, r) in done.iter().enumerate() {
+            card = card.child(row(running.len() + i, r, named.insert(r.label.clone()), cx));
         }
         control.child(gpui::deferred(card))
     }
@@ -7139,10 +7248,6 @@ impl Shell {
                                         .child(views::tasks::said(self, w, &thread, false, cx))
                                         .scrolled(&self.scroll("agent-thread")),
                                     )
-                                    // The scroll steps float over the conversation's foot, as in a task's panel.
-                                    .children(steps.map(|steps| {
-                                        div().absolute().bottom(px(theme::SPACE_12)).right(px(18.)).child(scroll_steps("agent-steps-pill", false).child(steps))
-                                    })),
                                 )
                                 // The same row as over a task's message box.
                                 .child(div().flex_none().px(px(theme::PAGE_GUTTER)).pt(px(theme::SPACE_6)).child({
@@ -7155,7 +7260,9 @@ impl Shell {
                                             }),
                                         )
                                     });
-                                    crate::pieces::agent_row(self, w, 1, dir, meter, stop, cx).w_full().max_w(px(900.)).mx_auto()
+                                    // The scroll steps end the row, as over a fork's message box: floating over the
+                                    // conversation's foot they covered its last line.
+                                    crate::pieces::agent_row(self, w, 1, dir, meter, stop, cx).child(div().flex_1()).children(steps).w_full().max_w(px(900.)).mx_auto()
                                 }))
                                 .child(div().flex_none().px(px(theme::PAGE_GUTTER)).pb(px(theme::SPACE_12)).pt(px(theme::SPACE_6)).child(
                                     div().w_full().max_w(px(900.)).mx_auto().children(views::tasks::queued(self, to, cx)).child({
@@ -7302,31 +7409,152 @@ impl Shell {
                     ),
             );
         }
-        // The queue, with the button that starts it when no loop runs.
+        // The queue as it moves: what was just done, what runs now and what is next, under one
+        // bar split the way the Tasks row of the rail is. The button starts it when no loop runs.
         let name_q = project.to_string();
-        col = col.child(title("Todo")).child(
-            div()
-                .px(px(theme::SPACE_16))
-                .flex()
-                .items_center()
-                .gap(px(theme::SPACE_8))
+        let day = Duration::from_secs(86_400);
+        let done_at = |t: &Task| {
+            t.more.state_periods.iter().rev().find(|s| s.state == TaskState::Done).map(|s| s.since).or(t.more.changed)
+        };
+        let mut finished: Vec<(std::time::SystemTime, &Task)> = p
+            .into_iter()
+            .flat_map(|p| p.tasks.iter())
+            .filter(|t| t.state == TaskState::Done)
+            .filter_map(|t| done_at(t).filter(|at| at.elapsed().is_ok_and(|d| d < day)).map(|at| (at, t)))
+            .collect();
+        finished.sort_by_key(|(at, _)| *at);
+        let running: Vec<&Task> = p.into_iter().flat_map(|p| p.tasks.iter()).filter(|t| t.state == TaskState::InProgress).collect();
+        let mut next: Vec<&Task> = p
+            .into_iter()
+            .flat_map(|p| p.tasks.iter())
+            .filter(|t| t.state == TaskState::Todo && t.waits.is_none() && !t.more.backlog)
+            .collect();
+        next.sort_by_key(|t| t.queue_order());
+        let parts = [
+            (finished.len() as u32, theme::success().opacity(0.75), "done"), // opacity: a chart fill
+            (doing, theme::working(), "running"),
+            (blocked, theme::attention(), "blocked"),
+            (todo, theme::white(0.22), "next"), // wash: the queued part of the Tasks bar
+        ];
+        let total: u32 = parts.iter().map(|p| p.0).sum();
+        col = col.child(
+            title("Tasks").child(div().flex_1()).when(todo > 0 && looping.is_none(), |d| {
+                d.child(
+                    button("agent-side-start", "Start", true)
+                        .tooltip(tip("One loop works the tasks in Todo one at a time."))
+                        .on_click(cx.listener(move |this, _, _, cx| this.run_queue(&name_q, cx))),
+                )
+            }),
+        );
+        if total == 0 {
+            col = col.child(div().px(px(theme::SPACE_16)).text_size(px(theme::TEXT_MD)).text_color(theme::muted()).child("No tasks in the queue."));
+        } else {
+            col = col
+                .child(div().mx(px(theme::SPACE_16)).mt(px(theme::SPACE_8)).h(px(4.)).flex_none().flex().gap(px(theme::SPACE_2)).children(
+                    parts.iter().filter(|p| p.0 > 0).map(|(n, color, _)| {
+                        div().h_full().min_w(px(3.)).flex_basis(px(0.)).flex_grow(*n as f32).rounded(px(theme::RADIUS_2)).bg(*color)
+                    }),
+                ))
                 .child(
                     div()
-                        .flex_1()
-                        .min_w_0()
-                        .text_size(px(theme::TEXT_MD))
-                        .text_color(theme::body())
+                        .id("agent-side-queue-counts")
+                        .flex_none()
+                        .px(px(theme::SPACE_16))
+                        .pt(px(theme::SPACE_6))
+                        .pb(px(theme::SPACE_4))
+                        .flex()
+                        .flex_wrap()
+                        .gap_x(px(theme::SPACE_12))
+                        .text_size(px(theme::TEXT_XS))
+                        .text_color(theme::muted())
                         .font_features(tnum())
-                        .clipped(format!("{todo} todo · {doing} in progress · {blocked} blocked")),
-                )
-                .when(todo > 0 && looping.is_none(), |d| {
-                    d.child(
-                        button("agent-side-start", "Start", true)
-                            .tooltip(tip("One loop works the tasks in Todo one at a time."))
-                            .on_click(cx.listener(move |this, _, _, cx| this.run_queue(&name_q, cx))),
+                        .tooltip(tip("Done counts the tasks finished in the last 24 hours."))
+                        .children(parts.iter().filter(|p| p.0 > 0).map(|(n, color, word)| {
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(theme::SPACE_4))
+                                .child(div().size(px(6.)).flex_none().rounded_full().bg(*color))
+                                .child(format!("{n} {word}"))
+                        })),
+                );
+        }
+        // Oldest at the top, so a task moves up the list as the loop gets to it and past it.
+        const RECENT: usize = 2;
+        const AHEAD: usize = 3;
+        const AT_WORK: usize = 4;
+        let recent = &finished[finished.len().saturating_sub(RECENT)..];
+        let rows = recent
+            .iter()
+            .map(|(at, t)| (0u8, *t, Some(*at)))
+            .chain(running.iter().take(AT_WORK).map(|t| (1u8, *t, None)))
+            .chain(next.iter().take(AHEAD).map(|t| (2u8, *t, None)));
+        for (ix, (kind, t, at)) in rows.enumerate() {
+            let (name, id) = (project.to_string(), t.id.clone());
+            let mark = match kind {
+                0 => icon(Glyph::Ticked, theme::ICON_SM, theme::success()).into_any_element(),
+                1 => charts::pulse(theme::working(), ix as f32 * 0.37).size(px(12.)).into_any_element(),
+                _ => div().size(px(8.)).m(px(2.)).rounded_full().border_1().border_color(theme::faint()).into_any_element(),
+            };
+            let figure = match (kind, at) {
+                (0, Some(at)) => Some(fmt_ago(at)),
+                (1, _) if t.total > 0 => Some(format!("{} of {}", t.done, t.total)),
+                _ => None,
+            };
+            col = col.child(
+                action(("agent-side-queue", ix))
+                    .mx(px(theme::SPACE_8))
+                    .px(px(theme::SPACE_8))
+                    .h(px(theme::HEIGHT_REGULAR))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(px(theme::SPACE_8))
+                    .rounded(px(theme::RADIUS_6))
+                    .hover(|s| s.bg(theme::wash_hover()))
+                    .on_click(cx.listener(move |this, _, _, cx| this.open_task(&name, &id, cx)))
+                    .child(div().size(px(12.)).flex_none().flex().items_center().justify_center().child(mark))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(px(theme::TEXT_MD))
+                            .text_color(match kind {
+                                0 => theme::muted(),
+                                1 => theme::text(),
+                                _ => theme::body(),
+                            })
+                            .when(kind == 1, |d| d.font_weight(FontWeight::MEDIUM))
+                            .clipped(t.title.clone()),
                     )
-                }),
-        );
+                    .when_some(figure, |d, figure| {
+                        d.child(num(figure).flex_none().text_size(px(theme::TEXT_XS)).text_color(theme::muted()))
+                    }),
+            );
+        }
+        let more = next.len().saturating_sub(AHEAD) + running.len().saturating_sub(AT_WORK);
+        if more > 0 {
+            let name = project.to_string();
+            col = col.child(
+                action("agent-side-queue-more")
+                    .mx(px(theme::SPACE_16))
+                    .py(px(theme::SPACE_4))
+                    .flex()
+                    .items_center()
+                    .gap(px(theme::SPACE_4))
+                    .text_size(px(theme::TEXT_BASE))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(theme::cyan())
+                    .hover(|s| s.text_color(theme::text()))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.set_scope(Some(name.clone()), None, cx);
+                        this.go(Page::Tasks, cx);
+                    }))
+                    .font_features(tnum())
+                    .child(format!("+{more} more"))
+                    .child(icon(Glyph::GoTo, theme::ICON_SM, theme::cyan())),
+            );
+        }
         // What waits for the person in this project, as on the Needs you page, which has the rest.
         let needs: Vec<&Need> = w.needs.iter().filter(|n| n.project == project).collect();
         if !needs.is_empty() {
@@ -9101,11 +9329,11 @@ impl Shell {
         self.open_folders(folders, cx);
     }
 
-    /// The names of the git worktrees of a project that are on the list.
+    /// The names of what the list shows under a project: its git worktrees and the clones that borrow its objects.
     fn worktrees_of(&self, project: &str) -> Vec<String> {
         let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
         let Some(path) = world.project(project).map(|p| p.path.clone()).filter(|p| !p.is_empty()) else { return Vec::new() };
-        world.projects.iter().filter(|p| p.worktree_of == path).map(|p| p.name.clone()).collect()
+        world.projects.iter().filter(|p| p.worktree_of == path || p.copy_of == path).map(|p| p.name.clone()).collect()
     }
 
     /// A project row was dropped on another: it moves to just before that one, or to the
@@ -9225,6 +9453,42 @@ impl Shell {
                 self.start_box_build(&project, &dir, &argv, cx);
             }
         }
+    }
+
+    /// Whether a box build runs now, in any project.
+    fn box_building(&self) -> bool {
+        self.consoles.iter().any(|c| !c.follows && c.title.starts_with("coop build") && c.text.lock().is_ok_and(|t| t.exit.is_none()))
+    }
+
+    /// The projects whose box coop would build with no review, in list order, each with coop's
+    /// reason: the image is missing and its files are the ones the person approved. A project an
+    /// agent or loop runs in waits, and so does one whose background build already ran.
+    fn boxes_to_build(&self, w: &World) -> Vec<(String, String, String)> {
+        w.projects
+            .iter()
+            .filter(|p| !w.runs.iter().any(|r| r.project == p.name))
+            .filter_map(|p| p.box_build.as_ref().filter(|b| b.automatic()).map(|b| (p.name.clone(), p.path.clone(), b.reason.clone())))
+            .filter(|(_, dir, reason)| !self.box_tried.contains(&(dir.clone(), reason.clone())))
+            .collect()
+    }
+
+    /// While the window is in the background, builds the boxes that need no review, one at a
+    /// time. Never the explicit build: that one approves files and takes a press.
+    fn build_waiting_boxes(&mut self, cx: &mut Context<Self>) {
+        if self.mode != Mode::Live || self.focused || self.setup.is_some() || !self.preferences.build_idle || self.box_building() {
+            return;
+        }
+        let next = {
+            let Ok(world) = self.live.world.try_lock() else { return };
+            if !world.listed || world.runtime_down {
+                return;
+            }
+            self.boxes_to_build(&world).into_iter().next()
+        };
+        let Some((project, dir, reason)) = next else { return };
+        self.box_tried.insert((dir.clone(), reason));
+        let argv = ["coop", "build", "--approved-only"].map(String::from);
+        self.start_box_build(&project, &dir, &argv, cx);
     }
 
     fn start_box_build(&mut self, project: &str, dir: &str, argv: &[String], cx: &mut Context<Self>) {

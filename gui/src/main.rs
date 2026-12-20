@@ -1517,6 +1517,24 @@ fn main() {
                                         failed.work.seen.store(how == "seen", std::sync::atomic::Ordering::Relaxed);
                                         staged.push(failed);
                                     }
+                                    // "work=waiting": two boxes that need a build, one already approved.
+                                    "waiting" => {
+                                        staged.push(ran("Box build", "atlas-api", None, 11, 0));
+                                        shell.demo.update(|w| {
+                                            for (name, approved) in [("ledger", true), ("orbit-web", false)] {
+                                                if let Some(p) = w.projects.iter_mut().find(|p| p.name == name) {
+                                                    let command: &[&str] =
+                                                        if approved { &["coop", "build", "--approved-only"] } else { &["coop", "build", "--egress", "filtered"] };
+                                                    p.box_build = Some(model::BoxBuild {
+                                                        reason: "The box image is older than its files.".into(),
+                                                        command: command.iter().map(|s| s.to_string()).collect(),
+                                                        refused: false,
+                                                        approved,
+                                                    });
+                                                }
+                                            }
+                                        });
+                                    }
                                     _ => {}
                                 }
                                 shell.consoles.extend(staged);

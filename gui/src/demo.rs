@@ -1000,7 +1000,7 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
             subtotal: Some("≈$7/30d".into()),
         },
     ];
-    w.total_estimate = Some("≥ $2,550/30d".into());
+    w.total_estimate = Some("$2,550/30d".into());
     w.estimate_why = "212 requests have no known price".into();
     w.usage_loaded = true;
 

@@ -6234,6 +6234,86 @@ pub fn coop_command(text: &str, dir: &str) -> Option<Vec<String>> {
     (target == dir).then_some(argv)
 }
 
+/// Where a box build that needs a person's review stands, read from coop's own notice.
+#[derive(Debug, PartialEq)]
+pub enum BuildStep {
+    /// The build files changed since they were approved. Nothing is saved yet.
+    Needed,
+    /// coop saved the files: the Dockerfile's path, and the message that builds exactly them.
+    Saved { dockerfile: String, build: String },
+}
+
+/// coop's notice that a box build waits for a review, or that it saved the files for one.
+pub fn build_step(text: &str) -> Option<BuildStep> {
+    let title = text.trim_start().trim_start_matches('⚠').trim_start().strip_prefix("**")?.split("**").next()?;
+    match title {
+        "This project's box needs a build." if text.contains("/build") => Some(BuildStep::Needed),
+        "Review this project's box build." => {
+            // Two fenced lines, in coop's order: the Dockerfile, then the message with the code.
+            let mut fenced = text.split("```").skip(1).step_by(2).map(|block| block.trim().to_string());
+            let (dockerfile, build) = (fenced.next()?, fenced.next()?);
+            let code = build.strip_prefix("/build ")?;
+            (dockerfile.starts_with('/') && !code.is_empty() && code.chars().all(|c| c.is_ascii_alphanumeric()))
+                .then_some(BuildStep::Saved { dockerfile, build })
+        }
+        _ => None,
+    }
+}
+
+fn build_card(thread: &Arc<crate::acp::Thread>, ix: usize, step: BuildStep, newest: bool, cx: &mut Context<Shell>) -> gpui::AnyElement {
+    let line = |text: &'static str| div().text_size(px(theme::TEXT_BASE)).line_height(px(theme::LINE_READ)).text_color(theme::body()).child(text);
+    let title = |text: &'static str| div().text_size(px(theme::TEXT_MD)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(text);
+    let mut card = talk_card().gap(px(theme::SPACE_8));
+    match step {
+        BuildStep::Needed => {
+            card = card
+                .child(title("This project's box needs a build"))
+                .child(line("Its build files changed since you approved them. A build runs them with open network access, so read them first."));
+            if newest {
+                let agent = thread.clone();
+                card = card.child(
+                    div().flex().child(
+                        button(("build-review", ix), "Review the files", true)
+                            .tooltip(tip("Saves the build files as they are now and shows where to read them. Nothing is built yet."))
+                            .on_click(cx.listener(move |_, _, _, cx| {
+                                agent.send("/build".into());
+                                cx.notify();
+                            })),
+                    ),
+                );
+            }
+        }
+        BuildStep::Saved { dockerfile, build } => {
+            card = card
+                .child(title("Read the build files, then build"))
+                .child(line("co:op saved the files as they are now. The build runs exactly these, with open network access, and your agent then runs in the box they make."))
+                .child(div().font_family(MONO).text_size(px(theme::TEXT_SM)).text_color(theme::muted()).clipped_path(dockerfile.clone()));
+            if newest {
+                let agent = thread.clone();
+                card = card.child(
+                    div()
+                        .flex()
+                        .gap(px(theme::SPACE_8))
+                        .child(
+                            button(("build-show", ix), "Show the files", false)
+                                .tooltip(tip("Shows the saved Dockerfile in Finder, beside the files it copies."))
+                                .on_click(cx.listener(move |this, _, _, cx| this.reveal(&dockerfile, cx))),
+                        )
+                        .child(
+                            button(("build-run", ix), "Build these files", true)
+                                .tooltip(tip("Builds the saved files. Works for 10 minutes; edits made since are not part of it."))
+                                .on_click(cx.listener(move |_, _, _, cx| {
+                                    agent.send(build.clone());
+                                    cx.notify();
+                                })),
+                        ),
+                );
+            }
+        }
+    }
+    card.into_any_element()
+}
+
 /// The same fork conversation appears in both Tasks and Review. It starts
 /// in the parent, but even a bare command in its messages belongs to the fork.
 pub fn thread_command<'a>(w: &'a World, spec: &'a crate::acp::Spec, text: &str) -> Option<(&'a str, Vec<String>)> {
@@ -6722,7 +6802,14 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
             Item::Coop(text) => {
                 // What coop asks to be run on this Mac gets a button that runs it, while it is the
                 // newest thing said: an older one may be settled already.
-                let fix = thread_command(w, &thread.spec, text).filter(|_| ix + 2 >= items.len());
+                let newest = ix + 2 >= items.len();
+                // A build of files nobody approved is reviewed here, in two steps coop keeps: the
+                // app says each in its own few words and sends coop's /build for the person. The
+                // command for a terminal is for other editors.
+                if let Some(step) = build_step(text) {
+                    build_card(&thread, ix, step, newest, cx)
+                } else {
+                let fix = thread_command(w, &thread.spec, text).filter(|_| newest);
                 let note = Doc::of_note(shell, key, ix);
                 let said = prose(text, &note, cx);
                 let mut card = talk_card().gap(px(theme::SPACE_8)).child(said);
@@ -6760,6 +6847,7 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
                     );
                 }
                 card.into_any_element()
+                }
             }
             Item::Note(text) => {
                 // coop's note names what changed after a colon: the files go under the title.
@@ -6854,7 +6942,7 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
         ))));
     }
     if thread.spec.project_agent && thread.delivery_uncertain() && !busy {
-        out = out.child(notice(Tone::Warn, "The message may not have arrived", "Check the conversation before sending this message again."));
+        out = out.child(notice(Tone::Warn, "The app closed while your last message was being sent", "The agent may not have it. Read its last reply before you send the message again."));
     }
     match state {
         State::Preparing | State::Starting => {

@@ -1270,17 +1270,15 @@ pub struct NetTotals {
     pub connections: Option<u64>,
     pub bytes: Option<u64>,
     pub incomplete: bool,
-    pub connections_lower: bool,
-    pub bytes_lower: bool,
 }
 
 impl NetTotals {
     pub fn connections_label(&self) -> String {
-        self.connections.map(|v| format!("{}{}", if self.connections_lower { "≥" } else { "" }, fmt_count(v))).unwrap_or_else(|| "—".into())
+        self.connections.map(fmt_count).unwrap_or_else(|| "—".into())
     }
 
     pub fn bytes_label(&self) -> String {
-        self.bytes.map(|v| format!("{}{}", if self.bytes_lower { "≥" } else { "" }, fmt_bytes(v as f64))).unwrap_or_else(|| "—".into())
+        self.bytes.map(|v| fmt_bytes(v as f64)).unwrap_or_else(|| "—".into())
     }
 }
 
@@ -1431,13 +1429,8 @@ pub struct NetworkCounts {
 }
 
 pub fn recorded(value: u64, available: bool, partial: bool) -> String {
-    if !available || (partial && value == 0) {
-        "—".into()
-    } else if partial {
-        format!("≥ {}", fmt_count(value))
-    } else {
-        fmt_count(value)
-    }
+    // A count coop could not finish is shown as the number it has: no "at least" sign.
+    if !available || (partial && value == 0) { "—".into() } else { fmt_count(value) }
 }
 
 /// A box that sends traffic through the filter.
@@ -3470,7 +3463,7 @@ pub struct Round {
 pub struct Scope {
     pub project: Option<String>,
     pub run: Option<String>,
-    /// The project's git worktrees, which are narrowed to along with it.
+    /// The project's git worktrees and the clones listed under it, which are narrowed to along with it.
     pub also: Vec<String>,
 }
 
@@ -3846,7 +3839,7 @@ pub fn fmt_money(s: &str) -> String {
 
 #[test]
 fn estimates_round_across_thousands_and_keep_their_qualifier() {
-    assert_eq!(fmt_money("≥ $999.50/30d"), "≥ $1,000/30d");
+    assert_eq!(fmt_money("$999.50/30d"), "$1,000/30d");
     assert_eq!(fmt_money("≈$100.49/30d"), "≈$100/30d");
     assert_eq!(fmt_money("$99.98/30d"), "$99.98/30d");
 }

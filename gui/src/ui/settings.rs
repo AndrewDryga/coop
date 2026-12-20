@@ -40,11 +40,13 @@ pub struct Preferences {
     pub runtime: Runtime,
     pub idle_minutes: u16,
     pub install_idle: bool,
+    /// Build a box whose files are already approved while the window is in the background.
+    pub build_idle: bool,
 }
 
 impl Default for Preferences {
     fn default() -> Self {
-        Self { runtime: Runtime::Default, idle_minutes: 30, install_idle: false }
+        Self { runtime: Runtime::Default, idle_minutes: 30, install_idle: false, build_idle: true }
     }
 }
 
@@ -548,6 +550,14 @@ impl Shell {
                     .child(heading("Stop idle Super Agent boxes after"))
                     .child(row().child(minutes))
                     .child(hint("Applies at once. Active work continues. Task and fork agents keep their own timeout.")),
+            )
+            .child(
+                group()
+                    .child(heading("Box builds"))
+                    .child(checkbox("build-idle", "Build boxes while co:op is in the background", prefs.build_idle).on_click(cx.listener(
+                        move |this, _, _, cx| this.set_preferences(Preferences { build_idle: !prefs.build_idle, ..prefs }, cx),
+                    )))
+                    .child(hint("One at a time, and only a box whose files you already approved. Files that wait for your review are never built this way.")),
             );
         }
         sheet_frame(card, cx)
@@ -594,7 +604,7 @@ mod tests {
         for bad in ["", "{}", r#"{"runtime":"unknown"}"#, r#"{"idle_minutes":0,"install_idle":true}"#] {
             assert_eq!(Preferences::parse(bad), prefs);
         }
-        let chosen = Preferences { runtime: Runtime::Container, idle_minutes: 120, install_idle: true };
+        let chosen = Preferences { runtime: Runtime::Container, idle_minutes: 120, install_idle: true, build_idle: false };
         assert_eq!(Preferences::parse(&serde_json::to_string(&chosen).unwrap()), chosen);
         assert_eq!(chosen.runtime.command(), Some("container"));
         assert_eq!(Runtime::Docker.command(), Some("docker"));
