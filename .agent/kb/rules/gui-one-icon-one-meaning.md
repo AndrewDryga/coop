@@ -117,7 +117,9 @@ differs in shape from the resting picture. The timings are the four in `glyph::t
 The pulse (`charts::pulse`) stays for running things with no icon of their own: a project's dot,
 a tab, a status word, an agent shown by its company mark. `glyph::tests::every_motion_has_a_still_form_of_its_own`
 fails when a moving glyph's still form is its resting picture, and the self-test holds two frames
-500 ms apart equal under Reduce Motion on the Overview, the loops' marks included.
+500 ms apart equal under Reduce Motion on the Overview: the sidebar's marks and the Running list's
+kind marks, each column the full height. It holds the simulated data still for those frames,
+because a simulation step changes a running row's newest action, which is new data, not motion.
 
 Signed and not signed are words with a status dot, not a glyph. A tile or a heading whose words
 already name the thing draws no icon: an icon there is decoration, and one picture on every tile of a
@@ -197,3 +199,8 @@ variant for its meaning.
   `fork` became a Y that ends in a node and a box, apart from the L of a branch or a merge; `task-closed`'s box grew so its check stays
   open at 13; `bot@working` has three eye strokes, not dots; Overview's "Tasks done today" card
   draws `box-check`, not `commit`.
+- 2026-12-20 — the Reduce Motion self-test (task 2026-12-20-desktop-self-test-find-what-changes-between-fram):
+  the change outside the Running marks was the simulation stepping between the two frames, which
+  rewrote the editor row's newest action; the check now holds the simulation still and compares
+  the full-height column again. The Overview's Network chart still slides with the clock under
+  Reduce Motion, outside the compared columns.
