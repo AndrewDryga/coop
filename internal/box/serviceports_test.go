@@ -76,29 +76,44 @@ func TestParseServicePorts(t *testing.T) {
 }
 
 // The URL of a service says what the service speaks, in an open box and a filtered one alike: its label,
-// else the scheme of the postgres or redis image it runs, else http. The image is read as Docker reads a
+// else the scheme the image it runs speaks on that port, else http. The image is read as Docker reads a
 // reference, so a registry, a namespace, a tag and a digest do not hide it, and another image whose name
 // only starts with one of them is not mistaken for it.
 func TestServiceSchemeIsWhatTheServiceSpeaks(t *testing.T) {
-	for _, tc := range []struct{ label, image, want string }{
-		{"", "postgres:18", "postgres"},
-		{"", "postgres", "postgres"},
-		{"", "docker.io/library/postgres:18", "postgres"},
-		{"", "ghcr.io/acme/postgres:18@sha256:" + strings.Repeat("a", 64), "postgres"},
-		{"", "postgres@sha256:" + strings.Repeat("a", 64), "postgres"},
-		{"", "localhost:5000/redis", "redis"},
-		{"", "redis:8", "redis"},
-		{"", "nginx:1", "http"},
-		{"", "registry.example:5000/team/postgres-extras:1", "http"},
-		{"", "redis-stack:7", "http"},
-		{"", "${DB_IMAGE}", "http"},
-		{"", "", "http"},
-		{"postgresql", "postgres:18", "postgresql"},
-		{"https", "postgres:18", "https"},
-		{"https", "nginx", "https"},
+	for _, tc := range []struct {
+		label, image string
+		port         int
+		want         string
+	}{
+		{"", "postgres:18", 5432, "postgres"},
+		{"", "postgres", 5432, "postgres"},
+		{"", "docker.io/library/postgres:18", 5432, "postgres"},
+		{"", "ghcr.io/acme/postgres:18@sha256:" + strings.Repeat("a", 64), 5432, "postgres"},
+		{"", "postgres@sha256:" + strings.Repeat("a", 64), 5432, "postgres"},
+		{"", "localhost:5000/redis", 6379, "redis"},
+		{"", "redis:8", 6379, "redis"},
+		{"", "valkey/valkey:9", 6379, "redis"},
+		{"", "mysql:9", 3306, "mysql"},
+		{"", "mariadb:12", 3306, "mysql"},
+		{"", "mongo:9", 27017, "mongodb"},
+		{"", "memcached:1", 11211, "memcached"},
+		{"", "rabbitmq:4-management", 5672, "amqp"},
+		{"", "rabbitmq:4-management", 15672, "http"},
+		{"", "axllent/mailpit:v1", 1025, "smtp"},
+		{"", "axllent/mailpit:v1", 8025, "http"},
+		{"", "opensearchproject/opensearch:3", 9200, "http"},
+		{"", "nginx:1", 80, "http"},
+		{"", "registry.example:5000/team/postgres-extras:1", 5432, "http"},
+		{"", "redis-stack:7", 6379, "http"},
+		{"", "${DB_IMAGE}", 5432, "http"},
+		{"", "", 80, "http"},
+		{"postgresql", "postgres:18", 5432, "postgresql"},
+		{"https", "postgres:18", 5432, "https"},
+		{"https", "nginx", 443, "https"},
+		{"https", "rabbitmq:4-management", 15671, "https"},
 	} {
-		if got := serviceScheme(tc.label, tc.image); got != tc.want {
-			t.Errorf("serviceScheme(%q, %q) = %q, want %q", tc.label, tc.image, got, tc.want)
+		if got := serviceScheme(tc.label, tc.image, tc.port); got != tc.want {
+			t.Errorf("serviceScheme(%q, %q, %d) = %q, want %q", tc.label, tc.image, tc.port, got, tc.want)
 		}
 	}
 	// What an open box publishes and `coop up` prints comes through the resolved configuration.

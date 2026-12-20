@@ -19,9 +19,10 @@ func TestStockMatchesEveryFileInitWrites(t *testing.T) {
 		member                  string
 	}{
 		{name: "every agent, detected languages", langs: []string{"go", "rust"}, agents: []string{"antigravity", "claude", "codex", "grok"}},
-		{name: "no agent, typed languages and services", langs: []string{"rust", "go"}, services: []string{"redis", "postgres"},
+		{name: "no agent, typed languages and services", langs: []string{"rust", "go"}, services: []string{"redis", "mailpit", "postgres", "rabbitmq"},
 			toolVersions: "erlang 29.0.1\nelixir 1.20.0-otp-29\n"},
 		{name: "neutral gate, one service, a member", agents: []string{"claude"}, services: []string{"postgres"}, member: "api"},
+		{name: "every service", agents: []string{"codex"}, services: ComposeServices},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			repo := t.TempDir()

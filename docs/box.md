@@ -502,7 +502,7 @@ or [see the results for the other agents](coding-agent-sandboxes.md).
 ## Project services
 
 Databases and caches run as project services, each in its own container, separate from the box.
-A project has none by default. `coop init` offers to add Postgres and Redis, or you can pass
+A project has none by default. `coop init` offers the services below, or you can name them, as in
 `--services postgres,redis`, and co:op writes them to `.agent/compose.yml`. In a project with
 filtered networking, `coop init` also adds a network rule for each service to
 `.agent/project.yaml`. Run `coop approve` once so the box can reach them.
@@ -516,6 +516,24 @@ coop down                            # stops them, keeps their data
 coop down --delete-volumes           # also deletes their data (asks)
 coop init --services                 # adds another service later
 ```
+
+| Name | Image | Service and port | Connection string |
+|---|---|---|---|
+| `postgres` | `postgres:18` | `db:5432` | `postgres://postgres:dev-password@db:5432/app_dev` |
+| `mysql` | `mysql:9` | `mysql:3306` | `mysql://root:dev-password@mysql:3306/app_dev` |
+| `mariadb` | `mariadb:12` | `mariadb:3306` | `mysql://root:dev-password@mariadb:3306/app_dev` |
+| `mongodb` | `mongo:9` | `mongodb:27017` | `mongodb://mongodb:27017/app_dev` |
+| `redis` | `redis:8` | `redis:6379` | `redis://redis:6379` |
+| `valkey` | `valkey/valkey:9` | `valkey:6379` | `redis://valkey:6379` |
+| `memcached` | `memcached:1` | `memcached:11211` | `memcached:11211` |
+| `rabbitmq` | `rabbitmq:4-management` | `rabbitmq:5672`, management API on 15672 | `amqp://app:dev-password@rabbitmq:5672` |
+| `opensearch` | `opensearchproject/opensearch:3` | `opensearch:9200` | `http://opensearch:9200` |
+| `mailpit` | `axllent/mailpit:v1` | `mailpit:1025` for SMTP, web page and API on 8025 | `smtp://mailpit:1025` |
+
+The passwords are for development only. OpenSearch runs as one node with its security plugin off
+and a 512 MB heap. Mailpit keeps every message your app sends, and agents read them through its
+API. Each service except Memcached keeps its data in a named volume, and the comments at the top
+of the file repeat its connection string.
 
 `coop init --services postgres` writes this to `.agent/compose.yml`, after a few comment lines:
 
@@ -816,7 +834,7 @@ Two labels set the URL:
 
 | Label | What it does |
 |---|---|
-| `coop.service.scheme` | Sets the scheme. Without it, a `postgres` image gets `postgres://`, a `redis` image gets `redis://` and any other image gets `http://`. |
+| `coop.service.scheme` | Sets the scheme. Without it, an image `coop init` writes gets the scheme of the table above: `postgres://`, `mysql://` for MySQL and MariaDB, `mongodb://`, `redis://` for Redis and Valkey, `memcached://`, `amqp://` and `smtp://` for Mailpit's port 1025. RabbitMQ's port 15672, Mailpit's port 8025 and any other image get `http://`. |
 | `coop.service.port` | Sets the port, which must be one of the service's `expose` ports. Without it, the variable holds the first port listed. |
 
 co:op never wraps a service's traffic in TLS, so set `https` only for a service that serves TLS. A

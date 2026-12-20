@@ -438,7 +438,7 @@ func ValidateComposeFile(path, repoRoot string, repoReadOnly bool) error {
 // Coop's own scaffolded compose file passes the validation every project's file gets.
 func TestScaffoldedComposeValidates(t *testing.T) {
 	repo := t.TempDir()
-	if err := scaffold.WriteCompose(repo, []string{"postgres", "redis"}); err != nil {
+	if err := scaffold.WriteCompose(repo, scaffold.ComposeServices); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := readValidatedCompose(filepath.Join(repo, filepath.FromSlash(project.DefaultCompose)), repo, false); err != nil {

@@ -33,17 +33,13 @@ func Stock(repo, rel string) bool {
 		target, err := root.Readlink(name)
 		return err == nil && target != "" && target == stockLink(repo, rel)
 	}
-	candidates := stockContents(repo, rel)
-	if len(candidates) == 0 {
-		return false
-	}
 	file, _, err := openRegular(root, name, rel)
 	if err != nil {
 		return false
 	}
 	defer file.Close()
 	data, err := io.ReadAll(io.LimitReader(file, maxReadBytes+1))
-	return err == nil && slices.Contains(candidates, string(data))
+	return err == nil && slices.Contains(stockContents(repo, rel, string(data)), string(data))
 }
 
 // stockLink is the target of the link init makes at rel, or "" when it makes none there: an
@@ -69,10 +65,11 @@ func stockLink(repo, rel string) string {
 	return ""
 }
 
-// stockContents is every content init can write at rel. Where a person's answers shape the file,
-// it holds the file for each possible answer; where the repository does, the file for the
-// repository as it is now.
-func stockContents(repo, rel string) []string {
+// stockContents is every content init can write at rel that could be data, the file's bytes now.
+// Where a person's answers shape the file, it holds the file for each possible answer, except the
+// choice of services, which data itself names (servicesIn); where the repository does, the file
+// for the repository as it is now.
+func stockContents(repo, rel, data string) []string {
 	var out []string
 	template := func(src string) {
 		if data, err := templates.ReadFile(src); err == nil {
@@ -103,14 +100,12 @@ func stockContents(repo, rel string) []string {
 		if err != nil {
 			return nil
 		}
-		for _, services := range serviceChoices() {
-			out = append(out, projectYAML(entries, services...))
-		}
+		out = append(out, projectYAML(entries, servicesIn(data, func(unit composeUnit) string {
+			return serviceRuleLines("", []ServiceRule{{Service: unit.service}})[0]
+		})...))
 	case project.DefaultCompose:
-		for _, services := range serviceChoices() {
-			if compose := composeFor(services); compose != "" {
-				out = append(out, compose)
-			}
+		if compose := composeFor(servicesIn(data, func(unit composeUnit) string { return unit.block })); compose != "" {
+			out = append(out, compose)
 		}
 	case project.DefaultDockerfile:
 		if dockerfile, err := initDockerfile(repo, "asdf"); err == nil {
@@ -159,13 +154,15 @@ func gateChoices() [][]string {
 	return out
 }
 
-// serviceChoices is every subset of ComposeServices. The generated files list services in catalog
-// order whatever order they were chosen in, so subsets are enough.
-func serviceChoices() [][]string {
-	out := [][]string{nil}
-	for _, service := range ComposeServices {
-		for _, chosen := range out {
-			out = append(out, append(slices.Clip(chosen), service))
+// servicesIn is the catalog services whose generated text, marker(unit), appears in data. A file
+// init wrote for some choice of services holds each chosen one's text and no other's, so the one
+// file rendered for this choice is the only one data can be. Every subset of the catalog was the
+// list before, and it doubles with each service added.
+func servicesIn(data string, marker func(composeUnit) string) []string {
+	var out []string
+	for _, name := range ComposeServices {
+		if strings.Contains(data, marker(composeCatalog[name])) {
+			out = append(out, name)
 		}
 	}
 	return out

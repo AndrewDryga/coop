@@ -611,7 +611,7 @@ For each service a rule allows, the box gets `COOP_SERVICE_<NAME>_URL`, such as
 | Part of the URL | Comes from |
 | --- | --- |
 | port | the first `expose` port a rule allows, or the one in the service's `coop.service.port` label |
-| scheme | the service's `coop.service.scheme` label, else `postgres` or `redis` for those images, else `http` |
+| scheme | the service's `coop.service.scheme` label, else the scheme of an image `coop init` writes (see [`coop.service.scheme`](box.md#one-url-inside-and-out)), else `http` |
 
 The gateway never wraps a service's traffic in TLS. See
 [one URL inside and out](box.md#one-url-inside-and-out).

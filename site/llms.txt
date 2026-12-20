@@ -2500,7 +2500,9 @@ OPTIONS
   --agents <list>       set up Antigravity, Claude, Codex, Grok, or all
                         default: agents you are signed in to
 
-  --services [<list>]   add Postgres, Redis, or both
+  --services [<list>]   add databases, caches, a message queue, search or a
+                        mail catcher, such as postgres, mysql, redis or
+                        rabbitmq; without a list, choose from all of them
 
   --stack asdf          install tools from .tool-versions in the co:op box
 
@@ -2523,7 +2525,7 @@ OPTIONS
                         committing only that file as "Add .tool-versions"
 
   Without options, co:op detects what it can and asks before initializing Git,
-  adding formatting checks, or adding Postgres or Redis.
+  adding formatting checks, or adding services.
 
   --commit commits only the setup files. Other staged changes stay staged.
   Git's own settings choose the author. Commit hooks do not run: a hook is

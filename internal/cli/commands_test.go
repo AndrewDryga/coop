@@ -1974,7 +1974,7 @@ func TestInitRejectsUnknownExplicitNamesBeforeWrites(t *testing.T) {
 		args []string
 		want string
 	}{
-		{name: "service", args: []string{"--services", "postgres,mongo"}, want: "Choose postgres, redis, or none."},
+		{name: "service", args: []string{"--services", "postgres,mongo"}, want: "Choose postgres, mysql, mariadb, mongodb, redis, valkey, memcached, rabbitmq, opensearch, mailpit, or none."},
 		{name: "agent", args: []string{"--agents", "claude,cursor"}, want: "Choose antigravity, claude, codex, grok, or all."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

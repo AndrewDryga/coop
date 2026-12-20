@@ -329,7 +329,7 @@ func filteredServiceEnv(composeFile, repo string, repoReadOnly bool, grants []eg
 		if err != nil || port == 0 {
 			continue
 		}
-		env = append(env, "-e", fmt.Sprintf("COOP_SERVICE_%s_URL=%s://%s:%d", serviceEnvName(name), serviceScheme(composeSchemeLabel(service.Labels), service.Image), name, port))
+		env = append(env, "-e", fmt.Sprintf("COOP_SERVICE_%s_URL=%s://%s:%d", serviceEnvName(name), serviceScheme(composeSchemeLabel(service.Labels), service.Image, port), name, port))
 	}
 	return env
 }

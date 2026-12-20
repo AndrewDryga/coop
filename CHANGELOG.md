@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- `coop init` and the desktop app's setup page offer MySQL, MariaDB, MongoDB, Valkey, Memcached, RabbitMQ, OpenSearch and Mailpit beside Postgres and Redis. Each comes with a pinned major image tag, a healthcheck, a named volume for its data and its connection string in the file's comments, and a filtered box's network rule allows the ports agents use. MinIO is not offered: its images are no longer published on Docker Hub. A service's `COOP_SERVICE_<NAME>_URL` uses the scheme its clients expect, such as `mysql://`, `mongodb://` or `amqp://`.
 - In the desktop app, Reduce Motion also holds the red border of a host just blocked on the Network page: it shows at one strength for its time and then is gone, with no fade.
 - In the desktop app, Up and Down in the screenshot viewer opened from a task go to the task's next or previous view, on its latest picture; Left and Right still step through one view's versions, and Command-Up and Command-Down through the marked changes.
 - In the desktop app, Reduce Motion holds the network charts on Overview and Network still: a chart moves when a new sample arrives, not with the clock.

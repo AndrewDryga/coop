@@ -173,7 +173,7 @@ func parseServicePortsChecked(configJSON []byte, workspacePath string) ([]Servic
 				// Key on service+port, so two services sharing a container port — or a sidecar port
 				// equal to a serve.port — never collide on one host port.
 				HostPort: project.HostPortFor(canon, name+":"+strconv.Itoa(port)),
-				Scheme:   serviceScheme(label, svc.Image),
+				Scheme:   serviceScheme(label, svc.Image, port),
 			})
 		}
 		exposed := make([]int, 0, len(out)-first)
@@ -229,22 +229,41 @@ func serviceURLPort(service, label string, exposed []int) (int, error) {
 	return port, nil
 }
 
-// serviceScheme is the scheme of a service's COOP_SERVICE_<NAME>_URL, in an open box and a filtered
-// one alike: the one its coop.service.scheme label names, else the one its image speaks when Coop
-// knows it, else http. Coop never wraps a service's traffic in TLS, so https is only ever the label's
-// word for a service that serves TLS itself. The postgres and redis images are the ones
-// `coop init --services` writes, and no client of either opens an http URL.
-func serviceScheme(label, image string) string {
+// serviceScheme is the scheme of a service's COOP_SERVICE_<NAME>_URL on port, in an open box and a
+// filtered one alike: the one its coop.service.scheme label names, else the one its image speaks on
+// that port when Coop knows it, else http. Coop never wraps a service's traffic in TLS, so https is
+// only ever the label's word for a service that serves TLS itself. The known images are the ones
+// `coop init --services` writes whose clients take a URL of another scheme; OpenSearch, and
+// RabbitMQ's management API, answer http.
+func serviceScheme(label, image string, port int) string {
 	if label != "" {
 		return label
 	}
 	name, _, _ := strings.Cut(image, "@")        // a digest follows the name
 	name = name[strings.LastIndex(name, "/")+1:] // a registry and a namespace come before it
 	name, _, _ = strings.Cut(name, ":")          // a tag follows it
-	if name == "postgres" || name == "redis" {
-		return name
+	if scheme, ok := imageSchemes[name+":"+strconv.Itoa(port)]; ok {
+		return scheme
+	}
+	if scheme, ok := imageSchemes[name]; ok {
+		return scheme
 	}
 	return "http"
+}
+
+// imageSchemes maps an image's name, or its name and a port, to the scheme its clients' URLs use.
+// Valkey speaks Redis's protocol and MariaDB MySQL's, and their clients take those URLs.
+var imageSchemes = map[string]string{
+	"postgres":       "postgres",
+	"redis":          "redis",
+	"valkey":         "redis",
+	"mysql":          "mysql",
+	"mariadb":        "mysql",
+	"mongo":          "mongodb",
+	"memcached":      "memcached",
+	"rabbitmq":       "amqp",
+	"rabbitmq:15672": "http",
+	"mailpit:1025":   "smtp",
 }
 
 func validServiceScheme(value string) bool {

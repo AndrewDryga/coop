@@ -113,13 +113,13 @@ func TestAddComposeServicesPreservesConfiguration(t *testing.T) {
 		t.Fatalf("empty selection created a parent: %v", err)
 	}
 	out, err := AddComposeServices(repo, rel, []string{"redis", "postgres"})
-	if err != nil || !out.Created || !slices.Equal(out.Added, ComposeServices) {
+	if err != nil || !out.Created || !slices.Equal(out.Added, []string{"postgres", "redis"}) {
 		t.Fatalf("creation = %+v, %v", out, err)
 	}
 	path := filepath.Join(repo, rel)
 	before := readComposeFixture(t, path)
 	out, err = AddComposeServices(repo, rel, []string{"postgres", "redis"})
-	if err != nil || out.Created || len(out.Added) != 0 || !slices.Equal(out.Existing, ComposeServices) {
+	if err != nil || out.Created || len(out.Added) != 0 || !slices.Equal(out.Existing, []string{"postgres", "redis"}) {
 		t.Fatalf("idempotent addition = %+v, %v", out, err)
 	}
 	if got := readComposeFixture(t, path); got != before {

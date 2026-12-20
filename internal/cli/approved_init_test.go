@@ -477,7 +477,7 @@ func TestApprovedServiceChooser(t *testing.T) {
 	t.Run("13m-services-unknown-then-redis", func(t *testing.T) {
 		repo := initializedProject(t)
 		a, _ := initApp(t, repo)
-		typedAnswers(t, "mysql", "redis")
+		typedAnswers(t, "mongo", "redis")
 		var code int
 		out := captureTerminal(t, func() { code = reportExit(a.cmdInit([]string{"--services"})) })
 		if code != 0 {
@@ -522,7 +522,7 @@ func TestApprovedServiceChooser(t *testing.T) {
 	t.Run("an unknown service is named and the question repeats", func(t *testing.T) {
 		var chosen []string
 		out := captureTerminal(t, func() {
-			chosen = promptExactTokens(bufio.NewScanner(strings.NewReader("mysql\nredis\n")), []string{
+			chosen = promptExactTokens(bufio.NewScanner(strings.NewReader("mongo\nredis\n")), []string{
 				"Choose services to run alongside your agents.",
 				"Existing services and their data will be kept.",
 			}, scaffold.ComposeServices, "Services", "service")
@@ -531,9 +531,9 @@ func TestApprovedServiceChooser(t *testing.T) {
 			t.Errorf("chooser = %v, want the retry's answer [redis]", chosen)
 		}
 		for _, want := range []string{
-			"  postgres\n  redis\n",
+			"\n  " + strings.Join(scaffold.ComposeServices, "\n  ") + "\n",
 			// The language prompt's wording, quotes, period and indent.
-			"\n✗ Unknown service “mysql”.\n  Choose from: postgres, redis\n",
+			"\n✗ Unknown service “mongo”.\n  Choose from: " + strings.Join(scaffold.ComposeServices, ", ") + "\n",
 		} {
 			if !strings.Contains(out, want) {
 				t.Errorf("chooser output missing %q:\n%s", want, out)

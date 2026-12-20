@@ -617,7 +617,7 @@ secret file by default.</p>
 or <a href="coding-agent-sandboxes.html">see the results for the other agents</a>.</p>
 </section><section class="doc-section reference-section" id="project-services"><h2>Project services</h2>
 <p>Databases and caches run as project services, each in its own container, separate from the box.
-A project has none by default. <code>coop init</code> offers to add Postgres and Redis, or you can pass
+A project has none by default. <code>coop init</code> offers the services below, or you can name them, as in
 <code>--services postgres,redis</code>, and co:op writes them to <code>.agent/compose.yml</code>. In a project with
 filtered networking, <code>coop init</code> also adds a network rule for each service to
 <code>.agent/project.yaml</code>. Run <code>coop approve</code> once so the box can reach them.</p>
@@ -629,6 +629,82 @@ coop down                            # stops them, keeps their data
 coop down --delete-volumes           # also deletes their data (asks)
 coop init --services                 # adds another service later
 </code></pre></div>
+<div class="reference-table"><div class="table-scroll" role="region" tabindex="0" aria-label="Project services table"><table class="ref ref-wide">
+<thead>
+<tr>
+<th scope="col">Name</th>
+<th scope="col">Image</th>
+<th scope="col">Service and port</th>
+<th scope="col">Connection string</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>postgres</code></td>
+<td><code>postgres:18</code></td>
+<td><code>db:5432</code></td>
+<td><code>postgres://postgres:dev-password@db:5432/app_<wbr/>dev</code></td>
+</tr>
+<tr>
+<td><code>mysql</code></td>
+<td><code>mysql:9</code></td>
+<td><code>mysql:3306</code></td>
+<td><code>mysql://root:dev-password@mysql:3306/app_<wbr/>dev</code></td>
+</tr>
+<tr>
+<td><code>mariadb</code></td>
+<td><code>mariadb:12</code></td>
+<td><code>mariadb:3306</code></td>
+<td><code>mysql://root:dev-password@mariadb:3306/app_<wbr/>dev</code></td>
+</tr>
+<tr>
+<td><code>mongodb</code></td>
+<td><code>mongo:9</code></td>
+<td><code>mongodb:27017</code></td>
+<td><code>mongodb://mongodb:27017/app_<wbr/>dev</code></td>
+</tr>
+<tr>
+<td><code>redis</code></td>
+<td><code>redis:8</code></td>
+<td><code>redis:6379</code></td>
+<td><code>redis://redis:6379</code></td>
+</tr>
+<tr>
+<td><code>valkey</code></td>
+<td><code>valkey/valkey:9</code></td>
+<td><code>valkey:6379</code></td>
+<td><code>redis://valkey:6379</code></td>
+</tr>
+<tr>
+<td><code>memcached</code></td>
+<td><code>memcached:1</code></td>
+<td><code>memcached:11211</code></td>
+<td><code>memcached:11211</code></td>
+</tr>
+<tr>
+<td><code>rabbitmq</code></td>
+<td><code>rabbitmq:4-management</code></td>
+<td><code>rabbitmq:5672</code>, management API on 15672</td>
+<td><code>amqp://app:dev-password@rabbitmq:5672</code></td>
+</tr>
+<tr>
+<td><code>opensearch</code></td>
+<td><code>opensearchproject/opensearch:3</code></td>
+<td><code>opensearch:9200</code></td>
+<td><code>http://opensearch:9200</code></td>
+</tr>
+<tr>
+<td><code>mailpit</code></td>
+<td><code>axllent/mailpit:v1</code></td>
+<td><code>mailpit:1025</code> for SMTP, web page and API on 8025</td>
+<td><code>smtp://mailpit:1025</code></td>
+</tr>
+</tbody>
+</table></div></div>
+<p>The passwords are for development only. OpenSearch runs as one node with its security plugin off
+and a 512 MB heap. Mailpit keeps every message your app sends, and agents read them through its
+API. Each service except Memcached keeps its data in a named volume, and the comments at the top
+of the file repeat its connection string.</p>
 <p><code>coop init --services postgres</code> writes this to <code>.agent/compose.yml</code>, after a few comment lines:</p>
 <div class="reference-code-frame code-file" data-copy-kind="configuration"><p class="code-file-name">YAML</p><pre class="code" role="region" aria-label="Project services code example" tabindex="0" data-copy-source=""><code class="language-yaml">services:
   db:
@@ -997,7 +1073,7 @@ would share a variable, such as <code>auth-db</code> and <code>auth.db</code>. F
 <tbody>
 <tr>
 <td><code>coop.service.scheme</code></td>
-<td>Sets the scheme. Without it, a <code>postgres</code> image gets <code>postgres://</code>, a <code>redis</code> image gets <code>redis://</code> and any other image gets <code>http://</code>.</td>
+<td>Sets the scheme. Without it, an image <code>coop init</code> writes gets the scheme of the table above: <code>postgres://</code>, <code>mysql://</code> for MySQL and MariaDB, <code>mongodb://</code>, <code>redis://</code> for Redis and Valkey, <code>memcached://</code>, <code>amqp://</code> and <code>smtp://</code> for Mailpit&#39;s port 1025. RabbitMQ&#39;s port 15672, Mailpit&#39;s port 8025 and any other image get <code>http://</code>.</td>
 </tr>
 <tr>
 <td><code>coop.service.port</code></td>

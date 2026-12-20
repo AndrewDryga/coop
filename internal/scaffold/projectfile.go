@@ -450,7 +450,7 @@ func catalogRules(services []string) []ServiceRule {
 	for _, name := range ComposeServices {
 		if slices.Contains(services, name) {
 			unit := composeCatalog[name]
-			rules = append(rules, ServiceRule{Service: unit.service, Ports: []int{unit.port}})
+			rules = append(rules, ServiceRule{Service: unit.service, Ports: slices.Clone(unit.ports)})
 		}
 	}
 	return rules

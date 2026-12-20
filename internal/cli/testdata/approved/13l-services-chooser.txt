@@ -4,7 +4,15 @@ Choose services to run alongside your agents.
 Existing services and their data will be kept.
 
   postgres
+  mysql
+  mariadb
+  mongodb
   redis
+  valkey
+  memcached
+  rabbitmq
+  opensearch
+  mailpit
 
 Services (space-separated, or press Enter for none): postgres redis
 
