@@ -146,7 +146,7 @@ fn box_mark(key: &str, state: ServiceState) -> gpui::Stateful<Div> {
     let (mark, word) = match state {
         Running => (dot().bg(theme::success()).into_any_element(), "Running"),
         Healthy | Reachable => (icon(Glyph::Passed, theme::ICON_XS, theme::success()).into_any_element(), "Ready"),
-        Starting => (charts::pulse(theme::working(), 0.0).size(px(theme::ICON_XS)).into_any_element(), "Starting"),
+        Starting => (charts::working(Glyph::Boxes, theme::ICON_XS, theme::working()).into_any_element(), "Starting"),
         Unhealthy | Unreachable => (icon(Glyph::Failed, theme::ICON_XS, theme::danger()).into_any_element(), "Unhealthy"),
         Stopped => (dot().border_1().border_color(theme::muted()).into_any_element(), "Stopped"),
         Unknown => (dot().border_1().border_color(theme::muted()).into_any_element(), "Unknown"),

@@ -143,6 +143,8 @@ pub enum State {
     Open,
     /// Changed from its defaults.
     Changed,
+    /// At work: the picture a motion moves, and its still form (an agent's three dots for eyes).
+    Working,
 }
 
 impl State {
@@ -158,6 +160,7 @@ impl State {
             State::Unseen => "unseen",
             State::Open => "open",
             State::Changed => "changed",
+            State::Working => "working",
         }
     }
 }
@@ -176,6 +179,7 @@ impl Glyph {
             Glyph::Console | Glyph::OpensBelow => &[Open],
             Glyph::Options => &[Changed],
             Glyph::Stop => &[Armed],
+            Glyph::Agent => &[Working],
             _ => &[],
         }
     }
@@ -218,6 +222,379 @@ impl Drawn {
     pub fn path(self) -> gpui::SharedString {
         format!("icons/{}.svg", self.name()).into()
     }
+}
+
+/// The timings of every motion, in seconds: one small named set, not a number per icon.
+pub mod timing {
+    /// One thing travels out and the next follows: a push, a fetch, a send.
+    pub const TRAVEL: f32 = 1.1;
+    /// A bright stretch runs along a line, then rests for the last fifth.
+    pub const FLOW: f32 = 1.5;
+    /// One whole turn.
+    pub const TURN: f32 = 1.1;
+    /// There and back: a part drawn, lit or grown, then let go.
+    pub const BREATH: f32 = 1.8;
+}
+
+/// How a picture moves while its work runs. Each moves one property of one part of the
+/// picture's own drawing (`parts` index its elements in `theme::icon_svg`), starts and ends on
+/// the resting picture, and has a still form for an unfocused window and for Reduce Motion that
+/// differs in shape from the resting picture.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Motion {
+    /// The parts travel `way` units and fade as they leave; the next enters behind them
+    /// (`timing::TRAVEL`). Still: the `echo` parts drawn again 5 units behind.
+    Travel { parts: &'static [usize], way: (f32, f32), echo: &'static [usize] },
+    /// A bright stretch runs along one part (`timing::FLOW`). Still: a dot resting on it.
+    Flow { part: usize },
+    /// The whole picture turns (`timing::TURN`). Still: turned half way.
+    Turn,
+    /// The parts draw from their middle outward and back (`timing::BREATH`). Still: without the
+    /// first of them.
+    Draw { parts: &'static [usize] },
+    /// The parts light one after another (`timing::BREATH`), in the `Working` picture. Still: all lit.
+    Blink { parts: &'static [usize] },
+    /// The parts grow and shrink about their middle (`timing::BREATH`). Still: grown.
+    Breathe { parts: &'static [usize] },
+}
+
+impl Glyph {
+    /// How this meaning moves while its work runs; None for a meaning that is never work under
+    /// way. `charts::working` draws it, and draws the pulse for a meaning with none.
+    pub const fn motion(self) -> Option<Motion> {
+        Some(match self {
+            Glyph::Push => Motion::Travel { parts: &[0, 1], way: (0., -8.), echo: &[0] },
+            Glyph::Fetch => Motion::Travel { parts: &[0, 1], way: (0., 8.), echo: &[1] },
+            Glyph::Send => Motion::Travel { parts: &[0, 1], way: (8., 0.), echo: &[0] },
+            Glyph::Merged => Motion::Flow { part: 2 },
+            Glyph::Loop => Motion::Flow { part: 0 },
+            Glyph::Background => Motion::Flow { part: 0 },
+            Glyph::Retry | Glyph::Loading => Motion::Turn,
+            Glyph::Boxes => Motion::Draw { parts: &[1, 2] },
+            Glyph::Agent => Motion::Blink { parts: &[4, 5, 6] },
+            Glyph::Ai => Motion::Breathe { parts: &[1, 2] },
+            _ => return None,
+        })
+    }
+
+    /// The picture a motion moves: its `Working` drawing when it has one.
+    pub fn moving(self) -> Drawn {
+        if self.states().contains(&State::Working) { self.at(State::Working) } else { self.into() }
+    }
+}
+
+/// One element of a picture as straight pieces on the 24-unit grid, read from its SVG so a
+/// canvas draws the very lines the mask does.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Element {
+    pub lines: Vec<Vec<(f32, f32)>>,
+    pub filled: bool,
+    /// Drawn faint in the picture (`stroke-opacity`), as the loading ring's track.
+    pub faint: bool,
+}
+
+/// The elements of a picture, in the order its SVG draws them.
+pub fn elements(drawn: Drawn) -> Vec<Element> {
+    let Some(svg) = crate::theme::icon_svg(&drawn.name()) else { return Vec::new() };
+    let mut out = Vec::new();
+    // The root <svg> tag carries the shared stroke; every later tag is an element or a group.
+    for tag in svg.split('<').skip(2) {
+        let (kind, rest) = tag.split_once(|c: char| c.is_whitespace() || c == '/' || c == '>').unwrap_or((tag, ""));
+        let rest = format!(" {rest}");
+        let attr = |name: &str| {
+            let key = format!(" {name}=\"");
+            let from = rest.find(&key)? + key.len();
+            rest[from..].split('"').next().map(str::to_string)
+        };
+        let num = |name: &str, or: f32| attr(name).and_then(|v| v.parse().ok()).unwrap_or(or);
+        let lines = match kind {
+            "path" => path(&attr("d").unwrap_or_default()),
+            "circle" => vec![ellipse((num("cx", 0.), num("cy", 0.)), num("r", 0.))],
+            "rect" => vec![rect(num("x", 0.), num("y", 0.), num("width", 0.), num("height", 0.), num("rx", 0.))],
+            "line" => vec![vec![(num("x1", 0.), num("y1", 0.)), (num("x2", 0.), num("y2", 0.))]],
+            "polyline" => vec![numbers(&attr("points").unwrap_or_default()).chunks(2).filter(|p| p.len() == 2).map(|p| (p[0], p[1])).collect()],
+            _ => continue,
+        };
+        let filled = attr("fill").is_some_and(|f| f != "none");
+        out.push(Element { lines, filled, faint: attr("stroke-opacity").is_some() });
+    }
+    out
+}
+
+/// The numbers in SVG path or points data, where `.5.5` is two numbers and `1-2` is two.
+fn numbers(text: &str) -> Vec<f32> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let flush = |cur: &mut String, out: &mut Vec<f32>| {
+        if let Ok(n) = cur.parse() {
+            out.push(n);
+        }
+        cur.clear();
+    };
+    for c in text.chars() {
+        match c {
+            '0'..='9' => cur.push(c),
+            '.' if cur.contains('.') => {
+                flush(&mut cur, &mut out);
+                cur.push('.');
+            }
+            '.' => cur.push('.'),
+            '-' | '+' if !cur.is_empty() && !cur.ends_with('e') => {
+                flush(&mut cur, &mut out);
+                cur.push(c);
+            }
+            '-' | '+' | 'e' => cur.push(c),
+            _ => flush(&mut cur, &mut out),
+        }
+    }
+    flush(&mut cur, &mut out);
+    out
+}
+
+fn ellipse(c: (f32, f32), r: f32) -> Vec<(f32, f32)> {
+    (0..=48).map(|i| i as f32 / 48. * std::f32::consts::TAU).map(|a| (c.0 + r * a.cos(), c.1 + r * a.sin())).collect()
+}
+
+fn rect(x: f32, y: f32, w: f32, h: f32, r: f32) -> Vec<(f32, f32)> {
+    let r = r.min(w / 2.).min(h / 2.);
+    let mut out = Vec::new();
+    let corner = |out: &mut Vec<(f32, f32)>, cx: f32, cy: f32, from: f32| {
+        for i in 0..=6 {
+            let a = (from + i as f32 * 15.).to_radians();
+            out.push((cx + r * a.cos(), cy + r * a.sin()));
+        }
+    };
+    corner(&mut out, x + w - r, y + r, -90.);
+    corner(&mut out, x + w - r, y + h - r, 0.);
+    corner(&mut out, x + r, y + h - r, 90.);
+    corner(&mut out, x + r, y + r, 180.);
+    out.push(out[0]);
+    out
+}
+
+/// SVG path data as straight pieces: M L H V C S Q A Z, absolute and relative.
+fn path(d: &str) -> Vec<Vec<(f32, f32)>> {
+    let mut lines: Vec<Vec<(f32, f32)>> = Vec::new();
+    let mut at = (0f32, 0f32);
+    let mut start = at;
+    let mut last_ctrl: Option<(f32, f32)> = None;
+    let mut rest = d;
+    while let Some(pos) = rest.find(|c: char| c.is_ascii_alphabetic() && c != 'e') {
+        let cmd = rest[pos..].chars().next().unwrap_or('Z');
+        let body = &rest[pos + 1..];
+        let end = body.find(|c: char| c.is_ascii_alphabetic() && c != 'e').unwrap_or(body.len());
+        let n = numbers(&body[..end]);
+        rest = &body[end..];
+        let rel = cmd.is_ascii_lowercase();
+        let off = |p: (f32, f32), at: (f32, f32)| if rel { (p.0 + at.0, p.1 + at.1) } else { p };
+        let arity = match cmd.to_ascii_uppercase() {
+            'M' | 'L' | 'T' => 2,
+            'H' | 'V' => 1,
+            'C' => 6,
+            'S' | 'Q' => 4,
+            'A' => 7,
+            _ => 0,
+        };
+        if arity == 0 {
+            if let Some(line) = lines.last_mut() {
+                line.push(start);
+            }
+            at = start;
+            continue;
+        }
+        for (k, a) in n.chunks(arity).filter(|a| a.len() == arity).enumerate() {
+            let mut ctrl = None;
+            match cmd.to_ascii_uppercase() {
+                'M' if k == 0 => {
+                    at = off((a[0], a[1]), at);
+                    start = at;
+                    lines.push(vec![at]);
+                }
+                'M' | 'L' | 'T' => {
+                    at = off((a[0], a[1]), at);
+                    push(&mut lines, at);
+                }
+                'H' => {
+                    at = (if rel { at.0 + a[0] } else { a[0] }, at.1);
+                    push(&mut lines, at);
+                }
+                'V' => {
+                    at = (at.0, if rel { at.1 + a[0] } else { a[0] });
+                    push(&mut lines, at);
+                }
+                'C' | 'S' | 'Q' => {
+                    let (c1, c2, to) = match cmd.to_ascii_uppercase() {
+                        'C' => (off((a[0], a[1]), at), off((a[2], a[3]), at), off((a[4], a[5]), at)),
+                        'S' => (last_ctrl.map(|c| (2. * at.0 - c.0, 2. * at.1 - c.1)).unwrap_or(at), off((a[0], a[1]), at), off((a[2], a[3]), at)),
+                        _ => {
+                            let q = off((a[0], a[1]), at);
+                            let to = off((a[2], a[3]), at);
+                            ((at.0 + 2. / 3. * (q.0 - at.0), at.1 + 2. / 3. * (q.1 - at.1)), (to.0 + 2. / 3. * (q.0 - to.0), to.1 + 2. / 3. * (q.1 - to.1)), to)
+                        }
+                    };
+                    for i in 1..=12 {
+                        let t = i as f32 / 12.;
+                        let u = 1. - t;
+                        let p = |a: f32, b: f32, c: f32, d: f32| u * u * u * a + 3. * u * u * t * b + 3. * u * t * t * c + t * t * t * d;
+                        push(&mut lines, (p(at.0, c1.0, c2.0, to.0), p(at.1, c1.1, c2.1, to.1)));
+                    }
+                    ctrl = Some(c2);
+                    at = to;
+                }
+                _ => {
+                    let to = off((a[5], a[6]), at);
+                    for p in arc(at, (a[0], a[1]), a[2], a[3] != 0., a[4] != 0., to) {
+                        push(&mut lines, p);
+                    }
+                    at = to;
+                }
+            }
+            last_ctrl = ctrl;
+        }
+    }
+    lines
+}
+
+fn push(lines: &mut Vec<Vec<(f32, f32)>>, p: (f32, f32)) {
+    match lines.last_mut() {
+        Some(line) => line.push(p),
+        None => lines.push(vec![p]),
+    }
+}
+
+/// An SVG arc from `from` to `to` as points after `from`, by the endpoint-to-center conversion of
+/// the SVG specification (F.6.5).
+fn arc(from: (f32, f32), radii: (f32, f32), rotation: f32, large: bool, sweep: bool, to: (f32, f32)) -> Vec<(f32, f32)> {
+    let (mut rx, mut ry) = (radii.0.abs(), radii.1.abs());
+    if rx == 0. || ry == 0. || from == to {
+        return vec![to];
+    }
+    let (sin, cos) = rotation.to_radians().sin_cos();
+    let (dx, dy) = ((from.0 - to.0) / 2., (from.1 - to.1) / 2.);
+    let (x1, y1) = (cos * dx + sin * dy, -sin * dx + cos * dy);
+    let scale = (x1 * x1) / (rx * rx) + (y1 * y1) / (ry * ry);
+    if scale > 1. {
+        rx *= scale.sqrt();
+        ry *= scale.sqrt();
+    }
+    let num = rx * rx * ry * ry - rx * rx * y1 * y1 - ry * ry * x1 * x1;
+    let den = rx * rx * y1 * y1 + ry * ry * x1 * x1;
+    let mut k = (num / den).max(0.).sqrt();
+    if large == sweep {
+        k = -k;
+    }
+    let (cx1, cy1) = (k * rx * y1 / ry, -k * ry * x1 / rx);
+    let (cx, cy) = (cos * cx1 - sin * cy1 + (from.0 + to.0) / 2., sin * cx1 + cos * cy1 + (from.1 + to.1) / 2.);
+    let angle = |ux: f32, uy: f32| uy.atan2(ux);
+    let a1 = angle((x1 - cx1) / rx, (y1 - cy1) / ry);
+    let mut delta = angle((-x1 - cx1) / rx, (-y1 - cy1) / ry) - a1;
+    if sweep && delta < 0. {
+        delta += std::f32::consts::TAU;
+    } else if !sweep && delta > 0. {
+        delta -= std::f32::consts::TAU;
+    }
+    let steps = ((delta.abs() / std::f32::consts::TAU) * 48.).ceil().max(2.) as usize;
+    (1..=steps)
+        .map(|i| {
+            let a = a1 + delta * i as f32 / steps as f32;
+            let (x, y) = (rx * a.cos(), ry * a.sin());
+            (cos * x - sin * y + cx, sin * x + cos * y + cy)
+        })
+        .collect()
+}
+
+/// A motion's still form as elements: the resting picture changed in shape, never only in color.
+pub fn still_form(glyph: Glyph) -> Vec<Element> {
+    let mut parts = elements(glyph.moving());
+    match glyph.motion() {
+        Some(Motion::Travel { way, echo, .. }) => {
+            let len = (way.0 * way.0 + way.1 * way.1).sqrt().max(1e-3);
+            let (dx, dy) = (-way.0 / len * 5., -way.1 / len * 5.);
+            let echoes: Vec<Element> = echo.iter().filter_map(|i| parts.get(*i)).map(|e| moved(e, dx, dy)).collect();
+            parts.extend(echoes);
+        }
+        Some(Motion::Flow { part }) => {
+            if let Some(p) = parts.get(part).and_then(|e| e.lines.first()).and_then(|l| along(l, 0.4)) {
+                parts.push(Element { lines: vec![ellipse(p, 2.5)], filled: true, faint: false });
+            }
+        }
+        Some(Motion::Turn) => parts = parts.iter().map(|e| turned(e, std::f32::consts::PI)).collect(),
+        Some(Motion::Draw { parts: drawn }) => {
+            if let Some(first) = drawn.first().filter(|i| **i < parts.len()) {
+                parts.remove(*first);
+            }
+        }
+        Some(Motion::Blink { .. }) | None => {}
+        Some(Motion::Breathe { parts: grown }) => {
+            for i in grown {
+                if let Some(e) = parts.get_mut(*i) {
+                    *e = scaled(e, 1.5);
+                }
+            }
+        }
+    }
+    parts
+}
+
+pub fn moved(e: &Element, dx: f32, dy: f32) -> Element {
+    Element { lines: e.lines.iter().map(|l| l.iter().map(|(x, y)| (x + dx, y + dy)).collect()).collect(), ..e.clone() }
+}
+
+/// Turned about the grid's middle.
+pub fn turned(e: &Element, angle: f32) -> Element {
+    let (sin, cos) = angle.sin_cos();
+    let turn = |(x, y): (f32, f32)| (12. + (x - 12.) * cos - (y - 12.) * sin, 12. + (x - 12.) * sin + (y - 12.) * cos);
+    Element { lines: e.lines.iter().map(|l| l.iter().map(|p| turn(*p)).collect()).collect(), ..e.clone() }
+}
+
+/// Grown about its own middle.
+pub fn scaled(e: &Element, k: f32) -> Element {
+    let all: Vec<(f32, f32)> = e.lines.iter().flatten().copied().collect();
+    let n = all.len().max(1) as f32;
+    let (cx, cy) = (all.iter().map(|p| p.0).sum::<f32>() / n, all.iter().map(|p| p.1).sum::<f32>() / n);
+    Element { lines: e.lines.iter().map(|l| l.iter().map(|(x, y)| (cx + (x - cx) * k, cy + (y - cy) * k)).collect()).collect(), ..e.clone() }
+}
+
+/// The point a fraction of the way along a line.
+pub fn along(line: &[(f32, f32)], frac: f32) -> Option<(f32, f32)> {
+    let total: f32 = line.windows(2).map(|w| dist(w[0], w[1])).sum();
+    let mut left = total * frac.clamp(0., 1.);
+    for w in line.windows(2) {
+        let d = dist(w[0], w[1]);
+        if left <= d && d > 0. {
+            let t = left / d;
+            return Some((w[0].0 + (w[1].0 - w[0].0) * t, w[0].1 + (w[1].1 - w[0].1) * t));
+        }
+        left -= d;
+    }
+    line.last().copied()
+}
+
+/// The stretch of a line between two fractions of its length.
+pub fn stretch(line: &[(f32, f32)], from: f32, to: f32) -> Vec<(f32, f32)> {
+    let total: f32 = line.windows(2).map(|w| dist(w[0], w[1])).sum();
+    let (from, to) = (total * from.clamp(0., 1.), total * to.clamp(0., 1.));
+    let mut out = Vec::new();
+    let mut walked = 0.;
+    for w in line.windows(2) {
+        let d = dist(w[0], w[1]);
+        let at = |len: f32| {
+            let t = if d > 0. { ((len - walked) / d).clamp(0., 1.) } else { 0. };
+            (w[0].0 + (w[1].0 - w[0].0) * t, w[0].1 + (w[1].1 - w[0].1) * t)
+        };
+        if walked + d >= from && walked <= to {
+            if out.is_empty() {
+                out.push(at(from.max(walked)));
+            }
+            out.push(at(to.min(walked + d)));
+        }
+        walked += d;
+    }
+    out
+}
+
+fn dist(a: (f32, f32), b: (f32, f32)) -> f32 {
+    ((b.0 - a.0).powi(2) + (b.1 - a.1).powi(2)).sqrt()
 }
 
 #[cfg(test)]
@@ -274,6 +651,44 @@ mod tests {
                 panic!("{other:?} and {d:?} draw the same picture");
             }
         }
+    }
+
+    /// Every glyph that moves has a still form that differs in shape from its resting picture,
+    /// and the parts its motion moves exist in its drawing.
+    #[test]
+    fn every_motion_has_a_still_form_of_its_own() {
+        use super::{Motion, elements, still_form};
+        let moving: Vec<&Glyph> = Glyph::ALL.iter().filter(|g| g.motion().is_some()).collect();
+        assert!(moving.len() >= 10, "too few motions: {}", moving.len());
+        for g in moving {
+            let rest = elements((*g).into());
+            assert!(!rest.is_empty(), "{g:?}: no elements read from its drawing");
+            assert_ne!(still_form(*g), rest, "{g:?}: its still form is its resting picture");
+            let count = elements(g.moving()).len();
+            let parts: Vec<usize> = match g.motion() {
+                Some(Motion::Travel { parts, .. } | Motion::Draw { parts } | Motion::Blink { parts } | Motion::Breathe { parts }) => parts.to_vec(),
+                Some(Motion::Flow { part }) => vec![part],
+                _ => Vec::new(),
+            };
+            assert!(parts.iter().all(|i| *i < count), "{g:?} moves a part its drawing lacks");
+        }
+    }
+
+    #[test]
+    fn drawings_read_as_lines_where_the_svg_puts_them() {
+        use super::elements;
+        // The push mark: its arrowhead, shaft and base line.
+        let push = elements(Glyph::Push.into());
+        assert_eq!(push.len(), 3);
+        assert_eq!(push[2].lines, vec![vec![(5., 21.), (19., 21.)]]);
+        assert_eq!(push[0].lines, vec![vec![(18., 9.), (12., 3.), (6., 9.)]]);
+        // A circle, a rect with corners, and an arc land on the grid.
+        let ring = &elements(Glyph::Idle.into())[0].lines[0];
+        assert!(ring.iter().all(|(x, y)| (((x - 12.).powi(2) + (y - 12.).powi(2)).sqrt() - 10.).abs() < 0.01));
+        let merge = &elements(Glyph::Merged.into())[2].lines[0];
+        let end = merge.last().unwrap();
+        assert!((end.0 - 15.).abs() < 0.01 && (end.1 - 18.).abs() < 0.01, "{end:?}");
+        assert!(Glyph::ALL.iter().all(|g| !elements((*g).into()).is_empty()), "a picture read as nothing");
     }
 
     #[test]

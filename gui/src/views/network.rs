@@ -2045,7 +2045,7 @@ pub fn services_panel(shell: &Shell, cx: &mut Context<Shell>) -> Option<Div> {
         _ => foot.child(
             buttons()
                 .child(ButtonSize::LARGE.idle("services-no", "Decline", "The services are starting"))
-                .child(ButtonSize::LARGE.busy("services-yes", "Starting…")),
+                .child(ButtonSize::LARGE.busy_as("services-yes", Glyph::Boxes, "Starting…")),
         ),
     };
     let close = icon_button("close-services", Glyph::Close, "Closes the panel. The services stay stopped.").on_click(cx.listener(|this, _, _, cx| this.close_services(cx)));

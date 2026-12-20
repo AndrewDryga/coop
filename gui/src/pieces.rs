@@ -3,7 +3,6 @@
 use std::cell::RefCell;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
-use std::time::Duration;
 use gpui::prelude::*;
 use gpui::{AnyView, App, Div, ElementId, Focusable, FontWeight, Hsla, SharedString, Stateful, Svg, Window, div, px, relative, svg};
 use crate::acp::{Speed, Speeds};
@@ -859,18 +858,6 @@ pub fn scramble(chars: usize, seed: usize) -> Div {
 }
 
 impl Shell {
-    /// Let GPUI rotate just the sprite between renders. Held still (`charts::still`: an inactive
-    /// window or Reduce Motion), it keeps the first pose.
-    pub fn spinner(&self, size: f32) -> Svg {
-        use gpui::{TimedTransformation, Transformation};
-
-        icon(Glyph::Loading, size, theme::working()).when(!charts::still(), |ring| {
-            ring.with_timed_transformation(
-                TimedTransformation::rotation(Duration::from_millis(1100), Transformation::default()).with_max_fps(60.),
-            )
-        })
-    }
-
     pub fn loading_state(&self, label: &'static str) -> Div {
         div()
             .flex_1()
@@ -882,7 +869,7 @@ impl Shell {
             .gap(px(theme::SPACE_12))
             .text_size(px(theme::TEXT_MD))
             .text_color(theme::muted())
-            .child(self.spinner(28.)) // scale: a page-sized loading picture, larger than any icon
+            .child(charts::working(Glyph::Loading, 28., theme::working())) // scale: a page-sized loading picture, larger than any icon
             .child(label)
     }
 }

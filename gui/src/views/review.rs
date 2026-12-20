@@ -208,9 +208,10 @@ fn standing_rank(standing: &str) -> Option<u8> {
     standing_look(standing).map(|look| look.2)
 }
 
-/// A status word as this page draws it: a dot and the word in its tone, or for work in progress a
-/// pulse in the working color. `phase` keeps neighbouring pulses out of step.
-pub(super) fn busy_or(word: impl Into<SharedString>, tone: Hsla, busy: bool, phase: f32) -> Div {
+/// A status word as this page draws it: a dot and the word in its tone, or for work in progress
+/// the motion of its work (`work`), else a pulse in the working color. `phase` keeps neighbouring
+/// pulses out of step.
+pub(super) fn busy_or(word: impl Into<SharedString>, tone: Hsla, busy: bool, phase: f32, work: Option<Glyph>) -> Div {
     if !busy {
         return status(word, tone);
     }
@@ -219,14 +220,17 @@ pub(super) fn busy_or(word: impl Into<SharedString>, tone: Hsla, busy: bool, pha
         .flex_none()
         .items_center()
         .gap(px(theme::SPACE_6))
-        .child(charts::pulse(tone, phase).size(px(theme::ICON_XS)))
+        .child(match work {
+            Some(glyph) => charts::working(glyph, theme::ICON_XS, tone),
+            None => div().size(px(theme::ICON_XS)).flex_none().child(charts::pulse(tone, phase).size_full()),
+        })
         .child(div().text_size(px(theme::TEXT_SM)).font_weight(FontWeight::SEMIBOLD).text_color(tone).child(word.into()))
 }
 
 /// A fork's standing as this page draws it, from the one table.
 fn standing_status(standing: &'static str, phase: f32) -> Div {
     let (tone, busy, _) = standing_look(standing).unwrap_or((theme::muted(), false, 0));
-    busy_or(standing, tone, busy, phase)
+    busy_or(standing, tone, busy, phase, (standing == "Merging").then_some(Glyph::Merged))
 }
 
 /// What a branch that waits to be pushed reads, in the list and in its header alike: the push at
@@ -342,7 +346,7 @@ fn branch_word(shell: &Shell, project: &str, b: &Branch, counts: bool) -> Option
         return Some(match at {
             // A list row's push icon moves instead: no word beside the branch name.
             Some((now, _)) if now == project && !counts => return None,
-            Some((now, signing)) if now == project => busy_or(if signing { "Signing…" } else { "Pushing…" }, theme::cyan(), true, 0.),
+            Some((now, signing)) if now == project => busy_or(if signing { "Signing…" } else { "Pushing…" }, theme::cyan(), true, 0., Some(if signing { Glyph::Loading } else { Glyph::Push })),
             _ => status("Waiting to push", theme::muted()),
         });
     }
@@ -385,7 +389,7 @@ fn merged_note(shell: &Shell, project: &Project, b: &Branch, push: bool, held: O
     let label = if b.unsigned() > 0 { "Sign and push" } else { "Push" };
     let name = project.name.clone();
     let face = if shell.running_on(OpKind::Push, &project.name) {
-        busy_button("merged-push", push_busy(shell))
+        busy_button_as("merged-push", Glyph::Push, push_busy(shell))
     } else if let Some(why) = held {
         idle_button("merged-push", label, why)
     } else {
@@ -1790,7 +1794,7 @@ fn auto_review(shell: &Shell, w: &World, landing: &Landing, project: &str, cx: &
     let start_tip = "The agent you pick reviews this first and leaves its findings as comments on their lines. You keep or dismiss each one. It changes nothing.";
     let face: AnyElement = if running {
         ButtonSize::REGULAR
-            .busy("fork-first-read", "Reviewing…")
+            .busy_as("fork-first-read", Glyph::Ai, "Reviewing…")
             .w(px(AUTO_REVIEW_W))
             .tab_index(0)
             .cursor_pointer()
@@ -2236,7 +2240,7 @@ fn for_users(shell: &Shell, project: &str, f: &Fork, r: &ForkReview, cx: &mut Co
     Some(
         notice(Tone::Info, title, "")
             .items_center()
-            .when(writing, |d| d.child(shell.spinner(theme::ICON_SM)))
+            .when(writing, |d| d.child(charts::working(Glyph::Ai, theme::ICON_SM, theme::working())))
             .child(probe(ask.flex_none(), || "ask for users")),
     )
 }
@@ -2383,10 +2387,10 @@ fn tasks_block(project: &Project, f: &Fork, cx: &mut Context<Shell>) -> Option<D
     Some(block("Tasks", None, div().flex().flex_col().children(rows)))
 }
 
-fn step_mark(state: StepState, phase: f32) -> AnyElement {
+fn step_mark(state: StepState) -> AnyElement {
     match state {
         StepState::NotRun => icon(Glyph::Idle, theme::ICON_MD, theme::glyph_idle()).into_any_element(),
-        StepState::Running => charts::pulse(theme::working(), phase).size(px(theme::ICON_MD)).into_any_element(),
+        StepState::Running => charts::working(Glyph::Loading, theme::ICON_MD, theme::working()).into_any_element(),
         StepState::Passed => icon(Glyph::Passed, theme::ICON_MD, theme::success()).into_any_element(),
         StepState::Failed => icon(Glyph::Failed, theme::ICON_MD, theme::danger()).into_any_element(),
         StepState::Attention => icon(Glyph::Warning, theme::ICON_MD, theme::warning()).into_any_element(),
@@ -2872,7 +2876,7 @@ fn checks_tab(
                     cx.notify();
                 }))
             })
-            .child(div().size(px(theme::ICON_MD)).flex_none().child(step_mark(state, 0.0)))
+            .child(div().size(px(theme::ICON_MD)).flex_none().child(step_mark(state)))
             .child(
                 div()
                     .flex_1()
@@ -3064,7 +3068,7 @@ fn checks_tab(
                     .gap(px(theme::SPACE_12))
                     .border_b_1()
                     .border_color(theme::rule())
-                    .child(div().size(px(theme::ICON_MD)).flex_none().child(step_mark(state, 0.0)))
+                    .child(div().size(px(theme::ICON_MD)).flex_none().child(step_mark(state)))
                     .child(div().min_w_0().font_family(MONO).text_size(px(theme::TEXT_SM)).text_color(theme::text()).clipped(name))
                     .child(status(word, step_color(state)))
                     .when(check.is_some_and(|c| c.truncated && c.lines.is_empty()), |d| {
@@ -3991,7 +3995,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                 let label = if shell.confirm_merge { merge_label.to_string() } else if cleanup.is_some() { "Delete locally".into() } else { "Discard the fork".into() };
                 (idle_button("fork-confirming", label, CONFIRM_BELOW), false)
             } else if pulling {
-                (busy_button("pulling-pr", "Getting the latest…"), false)
+                (busy_button_as("pulling-pr", Glyph::Fetch, "Getting the latest…"), false)
             } else if let Some(pr) = incoming {
                 if pr.diverged {
                     // The status word beside the title says the versions differ; the pull request
@@ -4893,7 +4897,7 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
         let face = if shell.running_on(OpKind::Sign, &project.name) {
             busy_button("branch-sign", "Signing…")
         } else if shell.running_on(OpKind::Push, &project.name) {
-            busy_button("branch-push", push_busy(shell))
+            busy_button_as("branch-push", Glyph::Push, push_busy(shell))
         } else if cleanup.is_some() {
             delete_locally(remove_hold, cx)
         } else if let Some(pr) = linked {
@@ -4904,13 +4908,13 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
                     this.refresh_linked_pr(std::time::Duration::ZERO, cx);
                 }))
             } else if watch.checking() {
-                busy_button("checking-pr", "Checking for PR…")
+                busy_button_as("checking-pr", Glyph::Fetch, "Checking for PR…")
             } else {
                 pull_request::publish_button(source, "Create pull request…", cx)
             }
         } else if update == crate::model::PushFace::Updating {
             // A long rebase says how far it is: each commit is replayed and signed again.
-            busy_button("branch-update", match live::pull_progress(&project.path) {
+            busy_button_as("branch-update", Glyph::Fetch, match live::pull_progress(&project.path) {
                 Some((at, of)) => format!("Rebasing {} of {}…", crate::model::fmt_count(at as u64), crate::model::fmt_count(of as u64)),
                 None => "Updating from the remote…".to_string(),
             })
@@ -5802,7 +5806,7 @@ fn pushing_icon(id: SharedString, count: usize, signing: bool) -> Stateful<Div> 
         .items_center()
         .justify_center()
         .tooltip(tip(if signing { format!("Signing {commits} before the push…") } else { format!("Pushing {commits}…") }))
-        .child(charts::pushing(theme::cyan()).size(px(theme::ICON_SM)))
+        .child(charts::working(Glyph::Push, theme::ICON_SM, theme::cyan()))
         .when(count > 0, |d| d.child(icon_count(count, theme::cyan())))
 }
 

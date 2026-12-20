@@ -4102,7 +4102,7 @@ impl Shell {
                 // and its list say what.
                 (0, 0) => d.child(icon(Glyph::Background, theme::ICON_SM, theme::muted())),
                 (0, _) => d.child(icon(Glyph::Failed, theme::ICON_SM, theme::danger())),
-                (_, _) => d.child(div().size(px(theme::ICON_SM)).flex_none().child(crate::charts::heartbeat(theme::working()).size_full())),
+                (_, _) => d.child(crate::charts::working(Glyph::Background, theme::ICON_SM, theme::working())),
             })
             .when(unseen > 0, |d| {
                 d.when(!running.is_empty(), |d| d.child(dot_sep())).child(div().text_color(theme::danger()).child(format!("{unseen} failed")))
@@ -4118,7 +4118,22 @@ impl Shell {
             let project = project_of(row);
             let took = row.ended.unwrap_or_else(std::time::SystemTime::now).duration_since(row.started).unwrap_or_default().as_secs();
             let mark = match row.exit {
-                None => self.spinner(theme::ICON_SM).into_any_element(),
+                // Running, the mark of its kind of work moves; it gives way to Passed or Failed.
+                None => crate::charts::working(
+                    match &row.work {
+                        Work::Op(op) => match op.kind {
+                            OpKind::Push => Glyph::Push,
+                            OpKind::Merge => Glyph::Merged,
+                            OpKind::History => Glyph::Fetch,
+                            OpKind::Checks | OpKind::Sign => Glyph::Loading,
+                        },
+                        Work::Startup(..) => Glyph::Agent,
+                        Work::Console(_) => Glyph::Loading,
+                    },
+                    theme::ICON_SM,
+                    theme::working(),
+                )
+                .into_any_element(),
                 Some(0) => icon(Glyph::Passed, theme::ICON_SM, theme::success()).into_any_element(),
                 Some(_) => icon(Glyph::Failed, theme::ICON_SM, theme::danger()).into_any_element(),
             };

@@ -1,5 +1,6 @@
 //! The icon sheet: every glyph at the four icon sizes on a 1x and a 2x screen, beside its
-//! neighbors, so a picture is judged at the size a person sees it. Screenshot builds only:
+//! neighbors, every state beside its plain form, and every motion beside its still form, so a
+//! picture is judged at the size a person sees it. Screenshot builds only:
 //! `COOP_GUI_ICONS=2x coop-gui --shot <file>`, or `1x`.
 
 use std::time::Duration;
@@ -13,7 +14,7 @@ use crate::theme;
 
 const SIZES: [f32; 4] = [theme::ICON_XS, theme::ICON_SM, theme::ICON_MD, theme::ICON_LG];
 const COLUMNS: usize = 5;
-const ROW: f32 = 24.;
+const ROW: f32 = 22.;
 
 /// The sheet at one screen density. On the 2x canvas the whole 1x sheet is laid out at half size,
 /// so each device pixel is one pixel of a 1x screen; the shot keeps only its quarter.
@@ -50,6 +51,29 @@ impl IconSheet {
             .children(SIZES.map(|s| self.cell(glyph, s)))
     }
 
+    /// A meaning that moves: its resting picture, a frame of its motion and its still form, each
+    /// at 11 and 15 points.
+    fn motion_row(&self, glyph: Glyph) -> Div {
+        let pair = |hold: Option<bool>| {
+            div().flex().gap(self.px(theme::SPACE_8)).children([theme::ICON_XS, theme::ICON_MD].map(|size| {
+                let mark = match hold {
+                    None => div().child(icon(glyph, size * self.k, theme::body())),
+                    Some(held) => crate::charts::moving(glyph, size * self.k, theme::body(), Some(held)),
+                };
+                div().w(self.px(theme::ICON_LG)).h(self.px(ROW)).flex().items_center().child(mark)
+            }))
+        };
+        div()
+            .h(self.px(ROW))
+            .flex()
+            .items_center()
+            .gap(self.px(theme::SPACE_16))
+            .child(self.label(format!("{glyph:?}")).w(self.px(110.)))
+            .child(pair(None))
+            .child(pair(Some(false)))
+            .child(pair(Some(true)))
+    }
+
     /// Every glyph in one line at one size, as a toolbar shows them: a picture heavier or lighter
     /// than its neighbors stands out here.
     fn strip(&self, size: f32) -> Div {
@@ -62,6 +86,7 @@ impl Render for IconSheet {
         // Each meaning, then each of its states beside it in the same column.
         let all: Vec<Drawn> = Glyph::ALL.iter().flat_map(|g| std::iter::once(Drawn::from(*g)).chain(g.states().iter().map(|s| g.at(*s)))).collect();
         let per = all.len().div_ceil(COLUMNS);
+        let moving: Vec<Glyph> = Glyph::ALL.iter().copied().filter(|g| g.motion().is_some()).collect();
         let density = if self.k < 1. { "1x" } else { "2x" };
         div()
             .w(self.px(self.size.0))
@@ -75,6 +100,10 @@ impl Render for IconSheet {
             .child(self.label(format!("Icons on a {density} screen. Each row: 11, 13, 15 and 17 points; a state follows its plain form.")))
             .child(div().flex().gap(self.px(theme::SPACE_32)).children(all.chunks(per).map(|part| {
                 div().flex().flex_col().children(part.iter().map(|g| self.row(*g)))
+            })))
+            .child(self.label("Motions: at rest, moving (one frame), held still; each at 11 and 15 points"))
+            .child(div().flex().gap(self.px(theme::SPACE_32)).children(moving.chunks(moving.len().div_ceil(4)).map(|part| {
+                div().flex().flex_col().children(part.iter().map(|g| self.motion_row(*g)))
             })))
             .child(self.label("Neighbors at 13 and at 11 points"))
             .child(self.strip(theme::ICON_SM))

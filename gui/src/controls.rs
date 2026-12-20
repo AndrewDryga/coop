@@ -608,7 +608,7 @@ pub fn tab_if(
         .when_some(count, |d, n| d.child(crate::ui::count_num(n)))
         .map(|d| match mark {
             Mark::None => d,
-            Mark::Busy(_) => d.child(crate::charts::pulse(theme::working(), 0.0).size(px(theme::ICON_XS))),
+            Mark::Busy(_) => d.child(crate::charts::working(Glyph::Loading, theme::ICON_XS, theme::working())),
             Mark::Passed(_) => d.child(icon(Glyph::Passed, theme::ICON_XS, theme::success())),
             Mark::Warn(_) => d.child(icon(Glyph::Warning, theme::ICON_XS, theme::warning())),
             Mark::Failed(_) => d.child(icon(Glyph::Failed, theme::ICON_XS, theme::danger())),
@@ -865,7 +865,12 @@ impl ButtonSize {
     }
 
     pub fn busy(self, id: impl Into<ElementId>, doing: impl Into<SharedString>) -> Stateful<Div> {
-        self.face().busy(id, doing)
+        self.face().busy_as(id, Glyph::Loading, doing)
+    }
+
+    /// A busy button whose work has a motion of its own: a push, a fetch, a review.
+    pub fn busy_as(self, id: impl Into<ElementId>, work: Glyph, doing: impl Into<SharedString>) -> Stateful<Div> {
+        self.face().busy_as(id, work, doing)
     }
 
     pub fn ghost(self, id: impl Into<ElementId>, label: impl IntoElement, on: bool) -> Stateful<Div> {
@@ -1003,9 +1008,9 @@ impl Face {
         self.dress(base, label.into(), Some(theme::text_disabled()), theme::text_disabled())
     }
 
-    /// A button whose command is running: a dot that breathes, and what it is doing. It takes no
-    /// press until the command ends.
-    pub fn busy(self, id: impl Into<ElementId>, doing: impl Into<SharedString>) -> Stateful<Div> {
+    /// A button whose command is running: the motion of its work (`Glyph::motion`; the loading
+    /// arc when it has none of its own) and what it is doing. It takes no press until the command ends.
+    pub fn busy_as(self, id: impl Into<ElementId>, work: Glyph, doing: impl Into<SharedString>) -> Stateful<Div> {
         self.size
             .frame(div().id(id))
             .gap(px(theme::SPACE_6))
@@ -1013,7 +1018,7 @@ impl Face {
             .border_color(theme::border_control())
             .bg(theme::wash_hover())
             .text_color(theme::body())
-            .child(crate::charts::pulse(theme::working(), 0.0).size(px(theme::ICON_XS)).flex_none())
+            .child(crate::charts::working(work, theme::ICON_XS, theme::working()))
             .child(doing.into())
     }
 
@@ -1085,6 +1090,10 @@ pub fn idle_button(id: impl Into<ElementId>, label: impl Into<SharedString>, why
 
 pub fn busy_button(id: impl Into<ElementId>, doing: impl Into<SharedString>) -> Stateful<Div> {
     ButtonSize::REGULAR.busy(id, doing)
+}
+
+pub fn busy_button_as(id: impl Into<ElementId>, work: Glyph, doing: impl Into<SharedString>) -> Stateful<Div> {
+    ButtonSize::REGULAR.busy_as(id, work, doing)
 }
 
 pub fn checkbox(id: impl Into<ElementId>, label: impl Into<SharedString>, on: bool) -> Stateful<Div> {

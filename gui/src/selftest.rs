@@ -253,16 +253,20 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     let ticks = window.update(cx, |shell, _, _| shell.ticks).unwrap_or(0);
     check("the repaint timer runs", ticks >= 5);
     // Under Reduce Motion every mark drawn from the clock holds still: two frames half a second
-    // apart on the Overview, with agents at work, draw the sidebar's marks alike.
+    // apart on the Overview, with agents at work, draw the sidebar's marks alike, and the loops'
+    // marks in the Running list, which move round their track while a loop works.
     let marks = |cx: &mut gpui::AsyncApp| {
         let image = cx.update_window(any, |_, window, cx| {
             window.draw(cx).clear(cx);
             capture(window)
         });
         image.ok().and_then(Result::ok).map(|image| {
-            // The column of the sidebar's state marks and agent icons, window points 10 to 60.
+            // The column of the sidebar's state marks and agent icons, window points 10 to 60, and
+            // the column of the Running list's kind marks, points 976 to 996 across and 240 to 560 down.
             let scale = image.width() / 1440;
-            image::imageops::crop_imm(&image, 10 * scale, 0, 50 * scale, image.height()).to_image()
+            let side = image::imageops::crop_imm(&image, 10 * scale, 0, 50 * scale, image.height()).to_image();
+            let running = image::imageops::crop_imm(&image, 976 * scale, 240 * scale, 20 * scale, 320 * scale).to_image();
+            (side, running)
         })
     };
     let _ = cx.update(|cx| cx.set_reduce_motion(true));

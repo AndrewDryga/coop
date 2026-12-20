@@ -155,7 +155,7 @@ pub fn control(shell: &Shell, w: &World, p: &Project, fork: Option<&str>, cx: &m
             format!("{} has no dev server command, so there is nothing to preview", p.name),
         )),
         State::NotSetUp => row,
-        State::Starting => row.child(ButtonSize::REGULAR.busy("preview-start", "Starting…")),
+        State::Starting => row.child(ButtonSize::REGULAR.busy_as("preview-start", Glyph::Boxes, "Starting…")),
         State::Stopped | State::Failed(..) => row.child(
             ButtonSize::REGULAR.button("preview-start", "Start preview", false)
                 .track_scroll(&shell.scroll("preview-start").handle)

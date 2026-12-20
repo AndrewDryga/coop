@@ -5,11 +5,13 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
+use gpui::prelude::*;
 use gpui::{
-    Background, BorderStyle, Bounds, ContentMask, Hsla, IntoElement, Path, PathBuilder, Pixels, Point, Styled, Window, canvas, fill,
-    linear_color_stop, linear_gradient, point, px, quad, size,
+    Background, BorderStyle, Bounds, ContentMask, Div, Hsla, IntoElement, LineCap, LineJoin, Path, PathBuilder, PathStyle, Pixels, Point,
+    StrokeOptions, Styled, Window, canvas, div, fill, linear_color_stop, linear_gradient, point, px, quad, size,
 };
 
+use crate::glyph::{Element, Glyph, Motion, elements, scaled, still_form, stretch, timing};
 use crate::model::{Verdict, now};
 use crate::theme::{self, alpha};
 
@@ -471,125 +473,181 @@ pub fn pulse(color: Hsla, phase: f32) -> impl IntoElement + Styled {
     )
 }
 
-/// A push under way: the push mark with its base line still and its arrow leaving upward again
-/// and again. Each arrow rises from under the base, fades out past the top, and the next follows.
-pub fn pushing(color: Hsla) -> impl IntoElement + Styled {
-    // The Lucide "arrow-up-from-line" on its 24-unit grid.
-    const BASE: [(f32, f32); 2] = [(5., 21.), (19., 21.)];
-    const SHAFT: [(f32, f32); 2] = [(12., 3.), (12., 17.)];
-    const HEAD: [(f32, f32); 3] = [(18., 9.), (12., 3.), (6., 9.)];
-    canvas(
-        |_, _, _| {},
-        move |bounds, _, window, _| {
-            let side = f32::from(bounds.size.width).min(f32::from(bounds.size.height));
-            let (left, top) = (f32::from(bounds.center().x) - side / 2., f32::from(bounds.center().y) - side / 2.);
-            let width = (side / 24. * 1.75).max(1.2);
-            let mut draw = |line: &[(f32, f32)], rise: f32, color: Hsla| {
-                // The arrow never crosses the base line: what is under it is not drawn yet.
-                let floor = 19.;
-                let line: Vec<(f32, f32)> = line.iter().map(|(x, y)| (*x, (*y - rise).min(floor))).map(|(x, y)| (left + x / 24. * side, top + y / 24. * side)).collect();
-                if let Some(path) = stroke_straight(&line, width) {
-                    window.paint_path(path, color);
-                }
-            };
-            draw(&BASE, 0., color);
-            if still() {
-                draw(&SHAFT, 0., color);
-                return draw(&HEAD, 0., color);
-            }
-            // One arrow takes the whole beat: it starts 14 units low, is whole at rest height
-            // for a moment, then leaves 8 units up as it fades.
-            let beat = (now() as f32 / 1.1).fract();
-            let eased = beat * beat * (3. - 2. * beat);
-            let rise = -14. + 22. * eased;
-            let fade = if rise > 0. { (1. - rise / 8.).clamp(0., 1.) } else { 1. };
-            draw(&SHAFT, rise, alpha(color, fade));
-            draw(&HEAD, rise, alpha(color, fade));
-        },
-    )
+/// Work under way, drawn by the meaning's own motion (`Glyph::motion`) from its own picture, so
+/// a view names the work and never draws a motion by hand. A meaning with no motion draws the
+/// pulse. Held still (`still()`), it draws the motion's still form.
+pub fn working(glyph: Glyph, size: f32, color: Hsla) -> Div {
+    moving(glyph, size, color, None)
 }
 
-/// A stroked line through the points, with straight pieces.
-fn stroke_straight(line: &[(f32, f32)], width: f32) -> Option<Path> {
-    let mut b = PathBuilder::stroke(px(width));
-    b.move_to(pt(line.first()?.0, line.first()?.1));
-    for p in &line[1..] {
-        b.line_to(pt(p.0, p.1));
+/// `working` held still or moving whatever the window says, for the icon sheet's side-by-side.
+pub fn moving(glyph: Glyph, size: f32, color: Hsla, hold: Option<bool>) -> Div {
+    let frame = div().size(px(size)).flex_none();
+    let Some(motion) = glyph.motion() else { return frame.child(pulse(color, 0.0).size_full()) };
+    let held = move || hold.unwrap_or_else(still);
+    if motion == Motion::Turn {
+        // The mask turns as a whole: GPUI rotates the sprite, with no repaint of the window.
+        use gpui::{TimedTransformation, Transformation};
+        let mark = crate::pieces::icon(glyph, size, color);
+        return frame.child(if held() {
+            mark.with_transformation(Transformation::rotate(gpui::radians(std::f32::consts::PI)))
+        } else {
+            mark.with_timed_transformation(
+                TimedTransformation::rotation(std::time::Duration::from_secs_f32(timing::TURN), Transformation::default()).with_max_fps(60.),
+            )
+        });
     }
-    b.build().ok()
-}
-
-/// Background work under way: the activity mark as a faint trace, with a bright stretch that runs
-/// along it from left to right and fades out behind its head, as a signal crosses a monitor.
-pub fn heartbeat(color: Hsla) -> impl IntoElement + Styled {
-    // The Lucide "activity" line on its 24-unit grid, as straight pieces.
-    const LINE: [(f32, f32); 8] = [(2., 12.), (4.6, 12.), (6.5, 10.4), (9., 2.6), (15., 21.4), (17.5, 13.6), (19.4, 12.), (22., 12.)];
-    canvas(
-        |_, _, _| {},
-        move |bounds, _, window, _| {
-            let side = f32::from(bounds.size.width).min(f32::from(bounds.size.height));
-            let (left, top) = (f32::from(bounds.center().x) - side / 2., f32::from(bounds.center().y) - side / 2.);
-            let at = |(x, y): (f32, f32)| (left + x / 24. * side, top + y / 24. * side);
-            let points: Vec<(f32, f32)> = LINE.iter().map(|p| at(*p)).collect();
-            let width = (side / 24. * 2.).max(1.2);
-            let stroke = |window: &mut Window, line: &[(f32, f32)], color: Hsla| {
-                if line.len() < 2 {
+    let parts = elements(glyph.moving());
+    let still_parts = still_form(glyph);
+    frame.child(
+        canvas(
+            |_, _, _| {},
+            move |bounds, _, window, _| {
+                let side = f32::from(bounds.size.width).min(f32::from(bounds.size.height));
+                let (left, top) = (f32::from(bounds.center().x) - side / 2., f32::from(bounds.center().y) - side / 2.);
+                let grid = Grid { left, top, unit: side / 24. };
+                if held() {
+                    for e in &still_parts {
+                        grid.paint(window, e, color);
+                    }
                     return;
                 }
-                let mut b = PathBuilder::stroke(px(width));
-                b.move_to(pt(line[0].0, line[0].1));
-                for p in &line[1..] {
-                    b.line_to(pt(p.0, p.1));
-                }
-                if let Ok(path) = b.build() {
-                    window.paint_path(path, color);
-                }
-            };
-            if still() {
-                return stroke(window, &points, color);
-            }
-            stroke(window, &points, alpha(color, 0.28));
-            // Where along the line a length falls.
-            let lengths: Vec<f32> = points.windows(2).map(|w| ((w[1].0 - w[0].0).powi(2) + (w[1].1 - w[0].1).powi(2)).sqrt()).collect();
-            let total: f32 = lengths.iter().sum();
-            let place = |d: f32| {
-                let mut left = d.clamp(0., total);
-                for (i, len) in lengths.iter().enumerate() {
-                    if left <= *len || i + 1 == lengths.len() {
-                        let t = if *len > 0. { (left / len).min(1.) } else { 0. };
-                        return (i, (points[i].0 + (points[i + 1].0 - points[i].0) * t, points[i].1 + (points[i + 1].1 - points[i].1) * t));
-                    }
-                    left -= len;
-                }
-                (0, points[0])
-            };
-            // The stretch between two lengths, with the corners it passes.
-            let stretch = |from: f32, to: f32| {
-                let ((i, a), (j, b)) = (place(from), place(to));
-                let mut line = vec![a];
-                line.extend(points[i + 1..=j].iter().copied());
-                line.push(b);
-                line
-            };
-            // The head crosses the line and runs a little past its end, so the tail leaves too;
-            // then a short rest before the next pass.
-            let tail = total * 0.55;
-            let beat = (now() as f32 / 1.5).fract();
-            let head = (beat / 0.8).min(1.) * (total + tail);
-            // Brightest at the head, fading in three steps behind it.
-            for (k, strength) in [(3., 0.35), (2., 0.6), (1., 1.0)] {
-                let (from, to) = ((head - tail * k / 3.).max(0.), head.min(total));
-                if to > from {
-                    stroke(window, &stretch(from, to), alpha(color, strength));
-                }
-            }
-            if head <= total {
-                let (_, (x, y)) = place(head);
-                dot(window, x, y, width * 0.9, color);
-            }
-            window.request_animation_frame();
-        },
+                window.with_content_mask(Some(ContentMask { bounds }), |window| paint_motion(window, &grid, motion, &parts, color));
+                window.request_animation_frame();
+            },
+        )
+        .size_full(),
     )
+}
+
+/// The 24-unit grid of a picture placed in its bounds.
+struct Grid {
+    left: f32,
+    top: f32,
+    unit: f32,
+}
+
+impl Grid {
+    fn at(&self, (x, y): (f32, f32)) -> Point<Pixels> {
+        pt(self.left + x * self.unit, self.top + y * self.unit)
+    }
+
+    /// One element as the mask draws it: stroke 1.75 units with round caps and joins, or filled.
+    fn paint(&self, window: &mut Window, e: &Element, color: Hsla) {
+        let color = if e.faint { alpha(color, 0.16) } else { color };
+        for line in &e.lines {
+            self.line(window, line, e.filled, color);
+        }
+    }
+
+    fn line(&self, window: &mut Window, line: &[(f32, f32)], filled: bool, color: Hsla) {
+        let Some(first) = line.first() else { return };
+        let mut b = if filled {
+            PathBuilder::fill()
+        } else {
+            PathBuilder::stroke(px(1.75 * self.unit)).with_style(PathStyle::Stroke(StrokeOptions {
+                line_width: 1.75 * self.unit,
+                line_cap: LineCap::Round,
+                line_join: LineJoin::Round,
+                ..Default::default()
+            }))
+        };
+        b.move_to(self.at(*first));
+        for p in &line[1..] {
+            b.line_to(self.at(*p));
+        }
+        if filled {
+            b.close();
+        }
+        // A single point is a dot: a stroke of no length draws nothing, so it is filled round.
+        if !filled && line.iter().all(|p| p == first) {
+            return dot(window, f32::from(self.at(*first).x), f32::from(self.at(*first).y), 0.875 * self.unit, color);
+        }
+        if let Ok(path) = b.build() {
+            window.paint_path(path, color);
+        }
+    }
+}
+
+fn paint_motion(window: &mut Window, grid: &Grid, motion: Motion, parts: &[Element], color: Hsla) {
+    let t = now() as f32;
+    let rest = |i: usize, moved: &[usize]| !moved.contains(&i);
+    match motion {
+        Motion::Travel { parts: moved, way, .. } => {
+            // One beat: the parts come from `way` behind, pass their resting place whole, and
+            // leave `way` ahead as they fade.
+            let beat = (t / timing::TRAVEL).fract();
+            let eased = beat * beat * (3. - 2. * beat);
+            let d = -1. + 2. * eased;
+            let fade = (1. - d.abs()).clamp(0., 1.);
+            for (i, e) in parts.iter().enumerate() {
+                if rest(i, moved) {
+                    grid.paint(window, e, color);
+                } else {
+                    grid.paint(window, &moved_by(e, way.0 * d, way.1 * d), alpha(color, fade));
+                }
+            }
+        }
+        Motion::Flow { part } => {
+            for (i, e) in parts.iter().enumerate() {
+                grid.paint(window, e, if i == part { alpha(color, 0.28) } else { color });
+            }
+            // The head crosses the line and runs on past its end so the tail leaves too, then a
+            // short rest before the next pass. Brightest at the head, fading in three steps.
+            let beat = (t / timing::FLOW).fract();
+            let tail = 0.55;
+            let head = (beat / 0.8).min(1.) * (1. + tail);
+            for line in parts.get(part).map(|e| e.lines.as_slice()).unwrap_or_default() {
+                for (k, strength) in [(3., 0.35), (2., 0.6), (1., 1.0)] {
+                    let from = (head - tail * k / 3.).max(0.);
+                    if head.min(1.) > from {
+                        grid.line(window, &stretch(line, from, head.min(1.)), false, alpha(color, strength));
+                    }
+                }
+            }
+        }
+        Motion::Draw { parts: drawn } => {
+            // Drawn out from the point nearest the middle and back: whole at the beat's ends.
+            let p = 0.5 + 0.5 * (t / timing::BREATH * std::f32::consts::TAU).cos();
+            for (i, e) in parts.iter().enumerate() {
+                if rest(i, drawn) {
+                    grid.paint(window, e, color);
+                    continue;
+                }
+                for line in &e.lines {
+                    let c = middle_fraction(line);
+                    grid.line(window, &stretch(line, c - p * c, c + p * (1. - c)), false, color);
+                }
+            }
+        }
+        Motion::Blink { parts: lit } => {
+            let beat = (t / timing::BREATH).fract() * lit.len() as f32;
+            for (i, e) in parts.iter().enumerate() {
+                let on = lit.iter().position(|l| *l == i).is_none_or(|k| beat as usize == k);
+                grid.paint(window, e, if on { color } else { alpha(color, 0.3) });
+            }
+        }
+        Motion::Breathe { parts: grown } => {
+            let k = 1. + 0.5 * (t / timing::BREATH * std::f32::consts::PI).sin().abs();
+            for (i, e) in parts.iter().enumerate() {
+                grid.paint(window, &if rest(i, grown) { e.clone() } else { scaled(e, k) }, color);
+            }
+        }
+        Motion::Turn => {}
+    }
+}
+
+fn moved_by(e: &Element, dx: f32, dy: f32) -> Element {
+    crate::glyph::moved(e, dx, dy)
+}
+
+/// How far along a line its point nearest the picture's middle lies, as a fraction.
+fn middle_fraction(line: &[(f32, f32)]) -> f32 {
+    let d = |p: &(f32, f32)| (p.0 - 12.).powi(2) + (p.1 - 12.).powi(2);
+    let near = line.iter().enumerate().min_by(|a, b| d(a.1).total_cmp(&d(b.1))).map(|(i, _)| i).unwrap_or(0);
+    let len = |l: &[(f32, f32)]| l.windows(2).map(|w| ((w[1].0 - w[0].0).powi(2) + (w[1].1 - w[0].1).powi(2)).sqrt()).sum::<f32>();
+    let total = len(line);
+    if total > 0. { len(&line[..=near]) / total } else { 0. }
 }
 
 /// A ring filled clockwise from the top by `frac`, over a faint whole ring: how full something is.

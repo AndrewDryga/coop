@@ -46,7 +46,12 @@ pub fn facts(ix: usize, r: &Run) -> Div {
         .child(
             section(("step", ix), true, if at > 1 { Some(color) } else { None })
                 .tooltip(tip(about_step))
-                .child(icon(kind_icon, theme::ICON_SM, if at > 1 { color } else { theme::muted() }))
+                // A loop at work moves its mark: the task in hand goes round its track.
+                .child(if r.kind == RunKind::Loop && !r.step.is_empty() {
+                    crate::charts::working(kind_icon, theme::ICON_SM, if at > 1 { color } else { theme::muted() }).into_any_element()
+                } else {
+                    icon(kind_icon, theme::ICON_SM, if at > 1 { color } else { theme::muted() }).into_any_element()
+                })
                 // Three pips: working, checking, reviewing. The lit ones are done or under way.
                 .when(at > 0, |d| {
                     d.child(div().flex().items_center().gap(px(theme::SPACE_2)).children(

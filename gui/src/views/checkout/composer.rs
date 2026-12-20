@@ -151,7 +151,7 @@ pub(super) fn card(shell: &Shell, r: &Review, w: &World, disabled: bool, cx: &mu
                     .ml(px(theme::SPACE_8))
                     .text_size(px(theme::TEXT_SM))
                     .text_color(theme::working())
-                    .child(shell.spinner(theme::ICON_SM))
+                    .child(crate::charts::working(Glyph::Ai, theme::ICON_SM, theme::working()))
                     .child("Writing a message…"),
             )
         });

@@ -31,7 +31,7 @@ neighbors: no shape may close up at 11.
 | blocked (a task, a host) | `ban` |
 | an approval waits | `shield-asks` (ours): the rules' shield with a question |
 | the network rules | `shield-rules` (ours): a shield with two written lines |
-| running | the pulse (`charts::pulse`), cyan |
+| running, with no icon of its own | the pulse (`charts::pulse`), cyan; work with an icon moves it (see Motions) |
 | queued, or waits for a time or another task | `clock`, muted |
 | not started, idle, skipped or cancelled | `ring` |
 | fork | `fork` (ours): the project's line, and a copy that leaves it and ends in a box |
@@ -87,6 +87,34 @@ the states each meaning has, `theme::icon_svg` draws each as `<file>@<state>`, a
 
 Pairs that are two meanings stay two glyphs: Start and Pause, Maximize and Minimize, a closed fold
 (`right`) and an open one (`chevron-down`), the two sort arrows, a question asked and answered.
+
+## Motions
+
+Work under way draws the motion of its own icon, `charts::working(glyph, size, color)`, never a
+motion drawn by hand in a view. `Glyph::motion` names what moves; the canvas reads the parts from
+the icon's own SVG (`glyph::elements`), so the mask and the motion share one drawing. Each motion
+moves one property of one part, starts and ends on the resting picture, runs only while the work
+runs, and under `charts::still()` (an unfocused window, Reduce Motion) draws a still form that
+differs in shape from the resting picture. The timings are the four in `glyph::timing`.
+
+| work | glyph and motion | still form |
+|---|---|---|
+| push, sign and push | `arrow-up-from-line`: the arrow travels up and out (TRAVEL) | a second arrowhead 5 units under the first |
+| fetch, pull, clone, update, checking for a PR | `arrow-down-to-line`: the arrow arrives from above (TRAVEL) | a second arrowhead 5 units above |
+| send a message or an answer | `send-horizontal`: the plane leaves to the right (TRAVEL) | a second plane 5 units behind |
+| merging | `merge`: a bright stretch runs along the curve into the trunk (FLOW) | a dot resting on the curve |
+| a loop at work (Overview's Running list) | `loop-track`: a bright stretch goes round the track (FLOW) | a dot resting on the track |
+| background work | `activity`: a bright stretch crosses the line (FLOW) | a dot resting on the line |
+| loading, a step or a check running, any busy button with no work of its own | `spinner`: the arc turns (TURN) | the arc turned half way |
+| retry, restart | `retry`: the arc turns (TURN) | turned half way |
+| a box or a service starting, a preview starting | `box`: the seams draw from the middle out (BREATH) | the outline with the upright seam only |
+| an agent working on a task | `bot@working`: three dots light in turn (BREATH) | the head with three dots for eyes |
+| AI writing a message, a summary, a review | `sparkles`: the small spark grows (BREATH) | the spark grown |
+
+The pulse (`charts::pulse`) stays for running things with no icon of their own: a project's dot,
+a tab, a status word, an agent shown by its company mark. `glyph::tests::every_motion_has_a_still_form_of_its_own`
+fails when a moving glyph's still form is its resting picture, and the self-test holds two frames
+500 ms apart equal under Reduce Motion on the Overview, the loops' marks included.
 
 Signed and not signed are words with a status dot, not a glyph. A tile or a heading whose words
 already name the thing draws no icon: an icon there is decoration, and one picture on every tile of a

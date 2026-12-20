@@ -562,16 +562,17 @@ fn look(outcome: Outcome) -> (Glyph, gpui::Hsla) {
         Outcome::Failed => (Glyph::Failed, theme::danger()),
         Outcome::Attention => (Glyph::Warning, theme::warning()),
         Outcome::Queued => (Glyph::Waits, theme::muted()),
-        Outcome::Running => (Glyph::Waits, theme::working()),
+        Outcome::Running => (Glyph::Loading, theme::working()),
         Outcome::Cancelled | Outcome::Skipped => (Glyph::Idle, theme::glyph_idle()),
     }
 }
 
-/// An outcome's mark: running pulses, as running does everywhere; the others are icons.
+/// An outcome's mark: running turns the step mark's arc, as a running step does everywhere; the
+/// others are icons.
 fn mark(outcome: Outcome, size: f32) -> gpui::AnyElement {
     let (symbol, color) = look(outcome);
     if outcome == Outcome::Running {
-        return crate::charts::pulse(color, 0.0).size(px(size)).into_any_element();
+        return crate::charts::working(symbol, size, color).into_any_element();
     }
     icon(symbol, size, color).into_any_element()
 }
@@ -658,7 +659,7 @@ pub(crate) fn panel(shell: &Shell, cx: &mut Context<Shell>) -> Option<gpui::AnyE
                 .items_center()
                 .gap(px(theme::SPACE_6))
                 .text_color(theme::body())
-                .when(!ready, |d| d.child(shell.spinner(theme::ICON_SM)).child("Loading checks…"))
+                .when(!ready, |d| d.child(crate::charts::working(Glyph::Loading, theme::ICON_SM, theme::working())).child("Loading checks…"))
                 .when(ready, |d| d.child(div().min_w_0().clipped(summary.counts())))
                 .when(ready && summary.partial, |d| d.child(div().flex_none().text_color(theme::muted()).child("· Partial results"))),
         );

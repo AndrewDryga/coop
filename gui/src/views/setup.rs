@@ -111,7 +111,7 @@ fn mark(m: Mark) -> AnyElement {
         Mark::Todo => icon(Glyph::Idle, theme::ICON_LG, theme::glyph_idle()).into_any_element(),
         Mark::Problem => icon(Glyph::Warning, theme::ICON_LG, theme::warning()).into_any_element(),
         Mark::Failed => icon(Glyph::Failed, theme::ICON_LG, theme::danger()).into_any_element(),
-        Mark::Busy => crate::charts::pulse(theme::working(), 0.0).size(px(theme::ICON_LG)).into_any_element(),
+        Mark::Busy => crate::charts::working(Glyph::Loading, theme::ICON_LG, theme::working()).into_any_element(),
     }
 }
 
@@ -1912,7 +1912,7 @@ fn new_project(shell: &Shell, form: &crate::onboard::NewProject, cx: &mut Contex
             .flex()
             .items_center()
             .gap(px(theme::SPACE_12))
-            .child(crate::charts::pulse(theme::cyan(), 0.0).size(px(theme::ICON_XS)))
+            .child(crate::charts::working(Glyph::Fetch, theme::ICON_XS, theme::cyan()))
             .child(
                 div()
                     .flex_1()

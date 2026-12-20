@@ -521,6 +521,10 @@ pub(crate) fn icon_svg(name: &str) -> Option<&'static str> {
         "power@armed" => icon!(
             r#"<path d="m15 9-6 6"/> <path d="M2.586 16.726A2 2 0 0 1 2 15.312V8.688a2 2 0 0 1 .586-1.414l4.688-4.688A2 2 0 0 1 8.688 2h6.624a2 2 0 0 1 1.414.586l4.688 4.688A2 2 0 0 1 22 8.688v6.624a2 2 0 0 1-.586 1.414l-4.688 4.688a2 2 0 0 1-1.414.586H8.688a2 2 0 0 1-1.414-.586z"/> <path d="m9 9 6 6"/>"#
         ),
+        // An agent at work: three dots for eyes, which light in turn while it works.
+        "bot@working" => icon!(
+            r#"<path d="M12 8V4H8"/> <rect width="16" height="12" x="4" y="8" rx="2"/> <path d="M2 14h2"/> <path d="M20 14h2"/> <circle cx="8" cy="14" r="1" fill="currentColor"/> <circle cx="12" cy="14" r="1" fill="currentColor"/> <circle cx="16" cy="14" r="1" fill="currentColor"/>"#
+        ),
         "tray@empty" => icon!(r#"<path d="M2 11h5.5l2 3h5l2-3H22v7a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2z"/>"#),
         // The page shown now, in the rail: the same outline with its closed parts filled.
         "tray@chosen" => icon!(r#"<path d="M2 11h5.5l2 3h5l2-3H22v7a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2z" fill="currentColor"/> <circle cx="12" cy="5" r="1.75" fill="currentColor"/>"#),

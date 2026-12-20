@@ -1191,7 +1191,7 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
 fn answer_box(shell: &Shell, cx: &mut Context<Shell>) -> Div {
     let letter = shell.chosen_option().and_then(|o| crate::model::option_letter(o).map(|(l, _)| l.to_string()));
     let send = if shell.sending {
-        busy_button("send-answer", "Sending answer")
+        busy_button_as("send-answer", Glyph::Send, "Sending answer")
     } else if shell.answer_text(cx).is_empty() {
         idle_button("send-answer", "Send answer", "Choose an option or type your answer first.")
     } else {
@@ -7042,7 +7042,12 @@ fn activity(w: &World, p: &Project, t: &Task, log: &[String], talking: bool, cx:
                     .flex()
                     .flex_col()
                     .items_center()
-                    .child(div().h(px(20.)).flex().items_center().child(icon(glyph, theme::ICON_SM, color)))
+                    .child(div().h(px(20.)).flex().items_center().child(if glyph == Glyph::Agent && color == theme::working() {
+                        // An agent at work on it: its dots light in turn.
+                        charts::working(glyph, theme::ICON_SM, color).into_any_element()
+                    } else {
+                        icon(glyph, theme::ICON_SM, color).into_any_element()
+                    }))
                     .when(i < last, |d| d.child(div().w(px(1.)).flex_1().min_h(px(8.)).bg(theme::white(0.10)))), // wash: the line that joins one step to the next
             )
             .child(
