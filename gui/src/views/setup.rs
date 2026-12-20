@@ -1757,7 +1757,7 @@ fn page(shell: &Shell, s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
                                 .font_family(MONO)
                                 .type_sm()
                                 .text_color(theme::muted())
-                                .clipped(shown),
+                                .clipped_path(shown),
                         ),
                 ),
         )
@@ -1839,7 +1839,7 @@ fn new_project(shell: &Shell, form: &crate::onboard::NewProject, cx: &mut Contex
         .items_center()
         .gap(px(theme::SPACE_8))
         .child(match &form.parent {
-            Some(parent) => div().flex_1().min_w_0().font_family(MONO).type_sm().text_color(theme::text()).clipped(parent.clone()),
+            Some(parent) => div().flex_1().min_w_0().font_family(MONO).type_sm().text_color(theme::text()).clipped_path(parent.clone()),
             None => div().flex_1().min_w_0().type_base().text_color(theme::muted()).child("Not chosen yet"),
         })
         .child(
@@ -1872,7 +1872,7 @@ fn new_project(shell: &Shell, form: &crate::onboard::NewProject, cx: &mut Contex
                     .type_base()
                     .text_color(theme::body())
                     .child(div().flex_none().child(says))
-                    .child(div().min_w_0().font_family(MONO).type_sm().text_color(theme::text()).clipped(path.to_string_lossy().into_owned())),
+                    .child(div().min_w_0().font_family(MONO).type_sm().text_color(theme::text()).clipped_path(path.to_string_lossy().into_owned())),
             )
         }
         _ => None,

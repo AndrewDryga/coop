@@ -7416,17 +7416,21 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     let ended = |cx: &mut gpui::AsyncApp| {
         window.update(cx, |s, _, _| s.history_fetch.as_ref().and_then(|op| op.state.lock().ok().and_then(|st| st.exit))).ok().flatten()
     };
+    let whole = |cx: &mut gpui::AsyncApp| {
+        window
+            .update(cx, |s, _, _| {
+                let said = [&s.toast, &s.toast_next].into_iter().flatten().any(|t| t.text.as_ref() == "Fetched the full history.");
+                said && s.setup.as_ref().and_then(|setup| setup.plan.as_ref()).is_some_and(|p| !p.history_unreadable)
+            })
+            .unwrap_or(false)
+    };
+    // The fetch's end is set on its thread before the app hears of it: wait for what the app says.
     let until = std::time::Instant::now() + Duration::from_secs(18);
-    while ended(cx).is_none() && std::time::Instant::now() < until {
+    while !(ended(cx).is_some() && whole(cx)) && std::time::Instant::now() < until {
+        send(cx, vec![]);
         cx.background_executor().timer(Duration::from_millis(50)).await;
     }
-    send(cx, vec![]);
-    let whole = window
-        .update(cx, |s, _, _| {
-            let said = [&s.toast, &s.toast_next].into_iter().flatten().any(|t| t.text.as_ref() == "Fetched the full history.");
-            said && s.setup.as_ref().and_then(|setup| setup.plan.as_ref()).is_some_and(|p| !p.history_unreadable)
-        })
-        .unwrap_or(false);
+    let whole = whole(cx);
     let tabless = tabs(cx) == before;
     stage(cx, "shallow-auth");
     let offered = drawn_box(any, cx, "setup fetch in a terminal").await.is_some();

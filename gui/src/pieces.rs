@@ -350,10 +350,13 @@ fn text_width(window: &mut Window, text: &str, size: f32, weight: FontWeight, fa
 /// its smallest, where GPUI measures a tooltip, it would break after every run.
 fn fact_runs(runs: &[FactText], wrap: bool) -> Div {
     let piece = |t: String, color: Hsla| div().text_color(color).child(t);
-    div().flex().when(wrap, |d| d.flex_wrap()).items_baseline().gap_x(px(theme::SPACE_4)).children(runs.iter().map(|r| match r {
+    // Set at the top: the mono run's line height puts it on the words' baseline (`theme::line_beside`).
+    div().flex().when(wrap, |d| d.flex_wrap()).items_start().gap_x(px(theme::SPACE_4)).children(runs.iter().map(|r| match r {
         FactText::Text(t) => piece(t.clone(), theme::body()),
         FactText::Quiet(t) => piece(t.clone(), theme::muted()),
-        FactText::Mono(t) => piece(t.clone(), theme::body()).font_family(MONO).type_xs(),
+        FactText::Mono(t) => {
+            piece(t.clone(), theme::body()).font_family(MONO).type_xs().line_height(px(theme::line_beside(MONO, theme::TEXT_XS, (SANS, theme::TEXT_BASE, theme::LINE_BASE)))) // shares the words' baseline
+        }
         FactText::Added(n) => piece(format!("+{n}"), theme::success()).font_features(tnum()),
         FactText::Removed(n) => piece(format!("−{n}"), theme::danger()).font_features(tnum()),
         FactText::Ago(at) => div()

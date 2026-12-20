@@ -433,12 +433,13 @@ fn draw_prose(blocks: &[Prose], doc: &Doc, cx: &mut Context<Shell>) -> Div {
             Prose::Quote(rich) => out.child(
                 div()
                     .mt(px(theme::SPACE_8))
+                    .max_w(px(theme::MEASURE))
                     .flex()
                     .gap(px(theme::SPACE_12))
                     .child(div().w(px(3.)).flex_none().rounded(px(theme::RADIUS_2)).bg(theme::white(0.16))) // wash: a quote's bar
                     .child(div().flex_1().min_w_0().type_read().text_color(theme::muted()).child(doc.read(rich, cx))),
             ),
-            Prose::Para(rich) => out.child(div().mt(px(theme::SPACE_8)).type_read().text_color(theme::body()).child(doc.read(rich, cx))),
+            Prose::Para(rich) => out.child(div().mt(px(theme::SPACE_8)).max_w(px(theme::MEASURE)).type_read().text_color(theme::body()).child(doc.read(rich, cx))),
             Prose::Title(rich) => {
                 let h = doc.read(rich, cx);
                 out.child(reading_heading(1).mt(px(theme::SPACE_6)).child(h))
@@ -468,17 +469,18 @@ fn draw_prose(blocks: &[Prose], doc: &Doc, cx: &mut Context<Shell>) -> Div {
                     let item = item.as_ref().map(|item| bullet(doc.read(item, cx)));
                     out.child(label.mt(px(theme::SPACE_16)))
                         .when_some(value, |d, value| {
-                            d.child(div().mt(px(theme::SPACE_4)).type_read().text_color(theme::body()).child(value))
+                            d.child(div().mt(px(theme::SPACE_4)).max_w(px(theme::MEASURE)).type_read().text_color(theme::body()).child(value))
                         })
                         .when_some(item, |d, item| d.child(item))
                 } else {
                     out.child(
                         div()
                             .mt(px(theme::SPACE_6))
+                            .max_w(px(theme::MEASURE))
                             .flex()
-                            .items_baseline()
+                            .items_start()
                             .gap(px(theme::SPACE_12))
-                            .child(label.w(px(96.)))
+                            .child(label.w(px(96.)).line_height(px(theme::line_beside(theme::SANS, theme::TEXT_SM, (theme::SANS, theme::TEXT_LG, theme::LINE_READ))))) // shares the value's first baseline
                             .child(div().flex_1().min_w_0().type_read().text_color(theme::body()).children(value)),
                     )
                 }
@@ -491,19 +493,22 @@ fn draw_prose(blocks: &[Prose], doc: &Doc, cx: &mut Context<Shell>) -> Div {
 /// A heading inside reading text, in an agent's message or a task's file: one style per level.
 /// The first is a title, in the display cut as every title at its size.
 fn reading_heading(level: u8) -> Div {
-    match level {
+    let heading = match level {
         1 => title_xl(),
         2 => div().type_read().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()),
         _ => div().type_read().font_weight(FontWeight::MEDIUM).text_color(theme::text()),
-    }
+    };
+    heading.max_w(px(theme::MEASURE))
 }
 
 fn bullet(text: gpui::Entity<crate::input::TextInput>) -> Div {
     div()
         .mt(px(theme::SPACE_6))
+        .max_w(px(theme::MEASURE))
         .flex()
         .gap(px(theme::SPACE_8))
-        .child(div().mt(px(theme::SPACE_8)).size(px(4.)).flex_none().rounded(px(theme::RADIUS_2)).bg(theme::white(0.35))) // wash: a list bullet
+        // The dot's middle is the middle of the first line's small letters.
+        .child(div().mt(px(theme::SPACE_8 + theme::SPACE_2)).size(px(4.)).flex_none().rounded(px(theme::RADIUS_2)).bg(theme::white(0.35))) // wash: a list bullet
         .child(div().flex_1().min_w_0().type_read().text_color(theme::body()).child(text))
 }
 
@@ -514,6 +519,7 @@ fn clean(s: &str) -> String {
 fn subtask_row(done: bool, text: gpui::Entity<crate::input::TextInput>) -> Div {
     div()
         .mt(px(theme::SPACE_6))
+        .max_w(px(theme::MEASURE))
         .flex()
         .gap(px(theme::SPACE_8))
         .child(done_mark(done).mt(px(theme::SPACE_2)))
@@ -4275,7 +4281,7 @@ pub(super) fn screenshot_group(
         .child(
             div()
                 .flex()
-                .items_baseline()
+                .items_start()
                 .gap(px(theme::SPACE_8))
                 .when(!title.is_empty(), |d| {
                     d.child(
@@ -4288,7 +4294,7 @@ pub(super) fn screenshot_group(
                     )
                 })
                 .when(versions > 1, |d| {
-                    d.child(div().flex_none().type_xs().text_color(theme::muted()).child(format!("{} versions", versions)))
+                    d.child(div().flex_none().type_xs().line_height(px(theme::line_beside(theme::SANS, theme::TEXT_XS, (theme::SANS, theme::TEXT_BASE, theme::LINE_BASE)))).text_color(theme::muted()).child(format!("{} versions", versions))) // shares the title's baseline
                 }),
         )
         .child(
@@ -5513,7 +5519,8 @@ fn rich_view(
             continue;
         }
         out = out.child(match block {
-            Block::Text(rich) => div().child(reader(part, rich, cx)),
+            // Reading text, headings, quotes and lists stop at the measure; code and tables may run wider.
+            Block::Text(rich) => div().max_w(px(theme::MEASURE)).child(reader(part, rich, cx)),
             // A heading keeps more room above it than the gap between blocks, less the lower its level.
             Block::Heading(level, rich) => reading_heading(*level)
                 .when(bi > 0, |d| d.mt(px(match level {
@@ -5566,12 +5573,13 @@ fn rich_view(
                 div().child(table_view(head, rows, right, frame, Some((uid, &mut *cx))))
             }
             Block::Quote(rich) => div()
+                .max_w(px(theme::MEASURE))
                 .flex()
                 .gap(px(theme::SPACE_12))
                 .child(div().w(px(3.)).flex_none().rounded(px(theme::RADIUS_2)).bg(theme::white(0.16))) // wash: a quote's bar
                 .child(div().flex_1().min_w_0().text_color(theme::muted()).child(reader(part, rich, cx))),
             Block::Checks(items) => {
-                let mut list = div().flex().flex_col().gap(px(theme::SPACE_6));
+                let mut list = div().max_w(px(theme::MEASURE)).flex().flex_col().gap(px(theme::SPACE_6));
                 for (k, (done, rich)) in items.iter().enumerate() {
                     let done = *done;
                     list = list.child(
@@ -5637,7 +5645,7 @@ fn rich_view(
                                         .font_family(MONO)
                                         .type_sm()
                                         .text_color(theme::body())
-                                        .clipped(path_line(file)),
+                                        .clipped_path(path_line(file)),
                                 )
                                 .child(div().flex_1())
                                 .child(icon(if row.is_some() { Glyph::Diff } else { Glyph::GoTo }, theme::ICON_SM, theme::muted()))
@@ -6582,7 +6590,7 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
                             .items_center()
                             .gap(px(theme::SPACE_6))
                             .child(icon(glyph, theme::ICON_SM, color))
-                            .child(div().flex_1().min_w_0().font_family(MONO).type_sm().text_color(theme::text()).clipped(path.clone()))
+                            .child(div().flex_1().min_w_0().font_family(MONO).type_sm().text_color(theme::text()).clipped_path(path.clone()))
                             .child(div().flex_none().type_sm().text_color(color).child(word))
                     });
                     div()
@@ -6648,12 +6656,19 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
                             .child(
                                 div()
                                     .flex()
-                                    .items_center()
+                                    .items_start()
                                     .gap(px(theme::SPACE_6))
                                     .font_family(MONO)
                                     .type_sm()
                                     .child(div().min_w_0().text_color(theme::text()).clipped(branch))
-                                    .child(div().flex_none().font_family(crate::theme::SANS).text_color(theme::muted()).child(if overlap { "updated from" } else { "onto" }))
+                                    .child(
+                                        div()
+                                            .flex_none()
+                                            .font_family(crate::theme::SANS)
+                                            .line_height(px(theme::line_beside(theme::SANS, theme::TEXT_SM, (MONO, theme::TEXT_SM, theme::LINE_SM)))) // shares the branch names' baseline
+                                            .text_color(theme::muted())
+                                            .child(if overlap { "updated from" } else { "onto" }),
+                                    )
                                     .child(div().min_w_0().text_color(theme::text()).clipped(upstream)),
                             )
                             .children(files)
@@ -10193,7 +10208,7 @@ pub fn fork_ask(shell: &Shell, cx: &mut Context<Shell>) -> Option<gpui::Stateful
                 .text_color(theme::muted())
                 .flex()
                 .flex_col()
-                .children(files.into_iter().map(|f| div().overflow_hidden().whitespace_nowrap().child(f))),
+                .children(files.into_iter().map(|f| div().clipped_path(f))),
         )
         .children(ask.error.clone().map(|why| notice(Tone::Fail, "The setup files were not committed", why)))
         .child(

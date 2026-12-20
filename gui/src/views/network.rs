@@ -1959,11 +1959,20 @@ fn also_starts(uses: &[crate::start::StartUse]) -> Option<Div> {
             .pl(px(8. + 10. + theme::SPACE_8))
             .pr(px(theme::SPACE_8))
             .flex()
-            .items_center()
+            .items_start()
             .gap(px(theme::SPACE_8))
             .type_md()
             .child(div().flex_none().max_w(px(140.)).text_color(theme::text()).clipped(u.name.clone()))
-            .child(div().flex_1().min_w_0().font_family(MONO).text_color(theme::muted()).clipped_as(folder, u.path.clone()))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .font_family(MONO)
+                    .type_sm()
+                    .line_height(px(theme::line_beside(MONO, theme::TEXT_SM, (theme::SANS, theme::TEXT_MD, theme::LINE_MD)))) // shares the name's baseline
+                    .text_color(theme::muted())
+                    .clipped_path_as(folder, u.path.clone()),
+            )
             .when(!ports.is_empty(), |d| d.child(div().flex_none().text_color(theme::muted()).child(ports)))
     };
     let title = section_label("Also starts", None);
@@ -2115,13 +2124,13 @@ pub fn blocked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
             let fact = |key: &'static str, value: gpui::AnyElement| {
                 div()
                     .flex()
-                    .items_baseline()
+                    .items_start()
                     .gap(px(theme::SPACE_12))
-                    .child(div().w(px(76.)).flex_none().type_base().text_color(theme::muted()).child(key))
+                    .child(div().w(px(76.)).flex_none().type_base().line_height(px(theme::line_beside(theme::SANS, theme::TEXT_BASE, (theme::SANS, theme::TEXT_MD, theme::LINE_MD)))).text_color(theme::muted()).child(key)) // shares the value's baseline
                     .child(div().flex_1().min_w_0().type_md().text_color(theme::body()).child(value))
             };
             let text = |value: String| div().child(value).into_any_element();
-            let code = |value: String| div().font_family(MONO).type_base().child(value).into_any_element();
+            let code = |value: String| div().font_family(MONO).type_base().line_height(px(theme::line_beside(MONO, theme::TEXT_BASE, (theme::SANS, theme::TEXT_MD, theme::LINE_MD)))).child(value).into_any_element(); // shares the words' baseline
             let checkout = match &fork {
                 Some(fork) => format!("fork {fork} of {project}"),
                 None => project.clone(),

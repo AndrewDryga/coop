@@ -414,7 +414,7 @@ fn detail(open: &Expanded, i: usize, cx: &mut Context<Shell>) -> AnyElement {
             .items_center()
             .gap(px(theme::SPACE_8))
             .child(icon(if selected { Glyph::OpensBelow } else { Glyph::Right }, theme::ICON_SM, theme::muted()))
-            .child(div().flex_1().min_w_0().type_sm().font_family(MONO).clipped(open.paths[file].clone()))
+            .child(div().flex_1().min_w_0().type_sm().font_family(MONO).clipped_path(open.paths[file].clone()))
             .when(selected, |d| d.children(open.counts()))
             .hover(|s| s.bg(theme::wash_hover()))
             .on_click(cx.listener(move |shell, _, _, cx| shell.inspect_discard(file, cx)))

@@ -252,6 +252,28 @@ pub const LINE_XL: f32 = 24.; // TEXT_XL
 pub const LINE_TITLE: f32 = 28.; // TEXT_TITLE
 pub const LINE_FIGURE: f32 = 36.; // TEXT_FIGURE
 
+/// Twice the distance from the middle of a line to its baseline, for text of `size`: ascent minus
+/// descent, from the shipped Inter files' and Menlo's own metrics (every Inter cut has the same).
+/// GPUI centers a line's glyphs in its line box, so a first baseline sits (line + span) / 2 below
+/// the box's top and (line − span) / 2 above its bottom.
+pub fn baseline_span(family: &str, size: f32) -> f32 {
+    size * if family == MONO { (1901. - 483.) / 2048. } else { (1984. - 494.) / 2048. }
+}
+
+/// The line height that puts text of `size` in `family` on the first baseline of `with` (family,
+/// size, line height) beside it, in a row set `items_start`. GPUI's text reports no baseline, so
+/// `items_baseline` lines up box bottoms, which is the last line of a wrapped text: two sizes or
+/// families on one row share a baseline only through their line heights.
+pub fn line_beside(family: &str, size: f32, with: (&str, f32, f32)) -> f32 {
+    let (other, other_size, other_line) = with;
+    other_line + baseline_span(other, other_size) - baseline_span(family, size)
+}
+
+/// The longest line of reading text: about 80 characters of TEXT_LG Inter (6.5 points each on
+/// average, measured on a picture of an agent's message). Paragraphs, headings, lists and quotes
+/// stop there; code blocks and tables may run wider.
+pub const MEASURE: f32 = 520.;
+
 /// Gaps, padding and margins. 1 is for hairlines only.
 pub const SPACE_1: f32 = 1.;
 pub const SPACE_2: f32 = 2.;
@@ -813,7 +835,7 @@ pub(crate) mod tests {
                 if arg.starts_with(')') {
                     continue; // `window.line_height()` reads the line height; it sets nothing
                 }
-                if !arg.starts_with("px(theme::LINE_") && !arg.starts_with("px(crate::theme::LINE_") {
+                if !["px(theme::LINE_", "px(crate::theme::LINE_", "px(theme::line_beside("].iter().any(|named| arg.starts_with(named)) {
                     found.push(format!("{n}: a line height not named LINE_*"));
                 } else if !["// looser:", "// tighter:", "// shares"].iter().any(|why| line.contains(why)) {
                     found.push(format!("{n}: a line height that overrides its size's pair says why"));

@@ -118,9 +118,9 @@ pub struct Review {
 }
 
 impl Review {
-    pub fn heading(&self, cx: &gpui::App) -> Div {
+    pub fn heading(&self) -> Div {
         let branch = self.snapshot.branch.strip_prefix("refs/heads/").unwrap_or_default();
-        super::review::project_branch(&self.project, branch, cx).ml(px(theme::SPACE_12)).text_color(theme::muted())
+        super::review::project_branch(&self.project, branch).ml(px(theme::SPACE_12)).text_color(theme::muted())
     }
 
     /// The listed files' paths, the file filter and the message field, for the window self-test.

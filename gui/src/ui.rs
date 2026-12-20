@@ -7828,7 +7828,7 @@ impl Shell {
             })
             .child(div().type_base().font_weight(FontWeight::MEDIUM).text_color(theme::text()).clipped(name))
             .child(div().type_sm().text_color(if gone { theme::warning() } else { theme::body() }).child(kind))
-            .when(!folder.is_empty(), |d| d.child(div().font_family(MONO).type_xs().text_color(theme::muted()).clipped(folder)));
+            .when(!folder.is_empty(), |d| d.child(div().font_family(MONO).type_xs().text_color(theme::muted()).clipped_path(folder)));
         let (vw, vh) = (f32::from(window.viewport_size().width), f32::from(window.viewport_size().height));
         let x = f32::from(at.x).min(vw - 272.).max(8.);
         let room = if framed { 240. } else { 100. };
@@ -10805,9 +10805,9 @@ impl Shell {
                                     .flex_none()
                                     .child(detail.unwrap_or_else(|| self.page.title())),
                             )
-                            .when_some(checkout, |d, review| d.child(review.heading(cx)))
+                            .when_some(checkout, |d, review| d.child(review.heading()))
                             .when(self.mode == Mode::Demo, |d| {
-                                d.child(header_text(div(), SANS, theme::TEXT_SM, FontWeight::NORMAL, cx).ml(px(theme::SPACE_8)).text_color(theme::muted()).child("Simulated"))
+                                d.child(header_text(div(), SANS, theme::TEXT_SM, FontWeight::NORMAL).ml(px(theme::SPACE_8)).text_color(theme::muted()).child("Simulated"))
                             }),
                     )
                     // Review is the page with a list beside what is open; this hides the list. It
@@ -10845,17 +10845,11 @@ impl Shell {
 
 
 
-// GPUI aligns box bottoms. Match the title's space below the baseline,
-// (line height - ascent + |descent|) / 2. On macOS raw descent is negative
-// while the shaped lines GPUI paints use a positive distance.
-pub(crate) fn header_text<T: Styled>(label: T, family: &'static str, size: f32, weight: FontWeight, cx: &App) -> T {
-    let text = cx.text_system();
-    let span = |family: &'static str, size, weight| {
-        let font = text.resolve_font(&gpui::Font { weight, ..gpui::font(family) });
-        text.ascent(font, px(size)) - text.descent(font, px(size)).abs()
-    };
-    let delta = span(family, size, weight) - span(DISPLAY, theme::TEXT_TITLE, FontWeight::SEMIBOLD);
-    let label = label.font_family(family).text_size(px(size)).font_weight(weight).line_height(px(theme::LINE_TITLE) + delta);
+// The header row aligns box bottoms (`items_end`): match the title's space below its baseline,
+// (line height − span) / 2, with `theme::baseline_span`.
+pub(crate) fn header_text<T: Styled>(label: T, family: &'static str, size: f32, weight: FontWeight) -> T {
+    let delta = theme::baseline_span(family, size) - theme::baseline_span(DISPLAY, theme::TEXT_TITLE);
+    let label = label.font_family(family).text_size(px(size)).font_weight(weight).line_height(px(theme::LINE_TITLE + delta));
     if family == DISPLAY { label.font_features(theme::features_title()) } else { label }
 }
 

@@ -34,7 +34,13 @@ pub trait ClippedLabel: ParentElement + Styled {
     #[track_caller]
     fn clipped_path(self, path: impl Into<SharedString>) -> Self {
         let path = path.into();
-        self.overflow_hidden().whitespace_nowrap().text_ellipsis_start().child(label_text(gpui::StyledText::new(path.clone()), path))
+        self.clipped_path_as(path.clone(), path)
+    }
+
+    /// `clipped_path` for a shortened path (`~/…`) with the whole one on hover.
+    #[track_caller]
+    fn clipped_path_as(self, shown: impl Into<SharedString>, full: impl Into<SharedString>) -> Self {
+        self.overflow_hidden().whitespace_nowrap().text_ellipsis_start().child(label_text(gpui::StyledText::new(shown), full.into()))
     }
 
     #[track_caller]

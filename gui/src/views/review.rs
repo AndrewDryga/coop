@@ -328,7 +328,7 @@ fn conflict_card(title: String, detail: String, files: &[String], shown: usize, 
                                     .items_center()
                                     .gap(px(theme::SPACE_6))
                                     .child(icon(Glyph::File, theme::ICON_SM, theme::muted()))
-                                    .child(div().min_w_0().font_family(MONO).type_sm().text_color(theme::body()).clipped(path.clone()))
+                                    .child(div().min_w_0().font_family(MONO).type_sm().text_color(theme::body()).clipped_path(path.clone()))
                             }))
                             .children((files.len() > shown).then(|| {
                                 div().type_sm().text_color(theme::muted()).child(format!("and {} more", files.len() - shown))
@@ -2269,10 +2269,12 @@ fn agent_notes(lines: &[String], checks: bool) -> Div {
 
 /// One sentence of a note, word by word so that a commit id in it can take the code font.
 fn note_line(text: &str) -> Div {
-    div().flex().flex_wrap().gap_x(px(theme::SPACE_4)).children(text.split_whitespace().map(|word| {
+    // The words are TEXT_BASE (`agent_notes`); an id's line height puts it on their baseline.
+    div().flex().flex_wrap().items_start().gap_x(px(theme::SPACE_4)).children(text.split_whitespace().map(|word| {
         let core = word.trim_end_matches([':', ',', '.', ';', ')']);
         if commit_id(core) {
-            div().flex().child(div().font_family(MONO).type_sm().text_color(theme::text()).child(core.to_string())).child(word[core.len()..].to_string())
+            let id = div().font_family(MONO).type_sm().line_height(px(theme::line_beside(MONO, theme::TEXT_SM, (theme::SANS, theme::TEXT_BASE, theme::LINE_BASE)))).text_color(theme::text()).child(core.to_string()); // shares the words' baseline
+            div().flex().items_start().child(id).child(word[core.len()..].to_string())
         } else {
             div().child(word.to_string())
         }
@@ -2568,7 +2570,7 @@ fn conflict_files_list(into: &str, files: &[String]) -> gpui::Stateful<Div> {
         .flex_col()
         .gap(px(theme::SPACE_4))
         .child(div().type_sm().text_color(theme::muted()).child(title))
-        .children(files.iter().map(|path| div().font_family(MONO).type_sm().text_color(theme::text()).clipped(path.clone())))
+        .children(files.iter().map(|path| div().font_family(MONO).type_sm().text_color(theme::text()).clipped_path(path.clone())))
 }
 
 fn output_not_kept(ran: bool, last: Option<&LastChecks>) -> bool {
@@ -3447,19 +3449,19 @@ fn checkout_action(shell: &Shell, project: &str, fork: Option<&str>, cx: &mut Co
     Some(split_action(changes, "checkout-more", choices, false, "More checkout actions", cx))
 }
 
-pub(super) fn project_branch(project: &str, branch: &str, cx: &gpui::App) -> Div {
+pub(super) fn project_branch(project: &str, branch: &str) -> Div {
     div()
         .flex()
         .items_end()
         .min_w_0()
         .gap(px(theme::SPACE_8))
         .child(
-            header_text(div(), theme::SANS, theme::TEXT_MD, FontWeight::MEDIUM, cx)
+            header_text(div(), theme::SANS, theme::TEXT_MD, FontWeight::MEDIUM)
                 .min_w_0()
                 .when(!branch.is_empty(), |d| d.flex_none().max_w(px(140.)))
                 .clipped(project.to_owned()),
         )
-        .when(!branch.is_empty(), |d| d.child(branch_label(branch, cx)))
+        .when(!branch.is_empty(), |d| d.child(branch_label(branch)))
 }
 
 /// The branch name in a project's branch header. It opens the branch menu: the local branches,
@@ -3476,7 +3478,7 @@ fn branch_switcher(shell: &Shell, w: &World, project: &Project, b: &Branch, cx: 
         .px(px(theme::SPACE_4))
         .rounded(px(theme::RADIUS_6))
         .hover(|s| s.bg(theme::wash_control_hover()))
-        .child(branch_label(&b.name, cx).text_color(theme::body()))
+        .child(branch_label(&b.name).text_color(theme::body()))
         .child(icon(Glyph::OpensBelow, theme::ICON_SM, theme::muted()))
         .when(!open, |d| d.tooltip(tip(if busy { "A branch command is running" } else { "Switch to another branch, create one or delete one" })))
         .on_click(cx.listener(move |this, _, _, cx| this.toggle_branch_menu(&name, cx)));
@@ -3624,14 +3626,14 @@ fn branch_delete_ask(shell: &Shell, project: &str, ask: &crate::ui::branches::De
         )
 }
 
-pub(super) fn branch_label(branch: &str, cx: &gpui::App) -> Div {
+pub(super) fn branch_label(branch: &str) -> Div {
     div()
         .flex()
         .min_w_0()
         .items_center()
         .gap(px(theme::SPACE_6))
         .child(icon(Glyph::Branch, theme::ICON_SM, theme::muted()))
-        .child(header_text(div(), MONO, theme::TEXT_SM, FontWeight::NORMAL, cx).min_w_0().clipped(branch.to_owned()))
+        .child(header_text(div(), MONO, theme::TEXT_SM, FontWeight::NORMAL).min_w_0().clipped(branch.to_owned()))
 }
 
 // Let the actions take their own row before they cover a project name or status.
@@ -4105,7 +4107,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
         .gap(px(theme::SPACE_8))
         .child({
             let name =
-                header_text(div().id("review-fork-name"), DISPLAY, theme::TEXT_XL, FontWeight::SEMIBOLD, cx)
+                header_text(div().id("review-fork-name"), DISPLAY, theme::TEXT_XL, FontWeight::SEMIBOLD)
                     .min_w_0()
                     .text_color(theme::text())
                     .clipped(f.name.clone())
@@ -4130,7 +4132,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                     .child(name)
                     .when(f.isolated, |d| d.child(tag("isolated").self_center()))
                     .child(icon(Glyph::GoTo, theme::ICON_MD, theme::muted()).self_center())
-                    .child(branch_label(&into, cx).text_color(theme::body()))
+                    .child(branch_label(&into).text_color(theme::body()))
             };
             review_heading(agent_icon(&agent_of(&f.agent), RunKind::Fork, theme::ICON_LG, theme::text()), title, beside)
         })
@@ -4809,12 +4811,12 @@ fn branch_closes(w: &World, project: &Project, b: &Branch) -> Option<usize> {
 }
 
 fn worktree_title(shell: &Shell, p: &Project, repo: &str, b: &Branch, pr: Option<&Incoming>, cx: &Context<Shell>) -> Div {
-    let name = header_text(div(), DISPLAY, theme::TEXT_XL, FontWeight::SEMIBOLD, cx)
+    let name = header_text(div(), DISPLAY, theme::TEXT_XL, FontWeight::SEMIBOLD)
         .min_w_0()
         .text_color(theme::text())
         .clipped_as(worktree_name(&p.name, repo).to_owned(), p.name.clone());
     if let Some(pr) = pr {
-        return review_route(name, project_branch(repo, &b.name, cx), pull_request::destination(shell, p, &pr.link, Some(pr), cx));
+        return review_route(name, project_branch(repo, &b.name), pull_request::destination(shell, p, &pr.link, Some(pr), cx));
     }
     let (state, color) = worktree_push(b);
     if b.upstream.is_empty() {
@@ -4832,7 +4834,7 @@ fn worktree_title(shell: &Shell, p: &Project, repo: &str, b: &Branch, pr: Option
     // A local upstream can contain slashes too. Only split a known remote ref.
     let (remote, branch) = p.tracked_branch().and_then(|(name, _)| name.split_once('/')).unwrap_or((repo, b.upstream.as_str()));
     let repository = if remote == "origin" && !p.github.is_empty() { &p.github } else { remote };
-    let title = header_text(div(), theme::SANS, theme::TEXT_LG, FontWeight::MEDIUM, cx)
+    let title = header_text(div(), theme::SANS, theme::TEXT_LG, FontWeight::MEDIUM)
         .min_w_0()
         .text_color(theme::body())
         .clipped_as(branch.to_owned(), b.upstream.clone());
@@ -4842,7 +4844,7 @@ fn worktree_title(shell: &Shell, p: &Project, repo: &str, b: &Branch, pr: Option
     let hint = format!("{state} · {}", b.upstream);
     let destination = destination_title(shell, symbol, hint, title, checks, cx);
     let local = if b.name == branch { "" } else { b.name.as_str() };
-    review_route(name, project_branch(repo, local, cx), (destination, project_branch(repository, "", cx)))
+    review_route(name, project_branch(repo, local), (destination, project_branch(repository, "")))
 }
 
 fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width: f32, cx: &mut Context<Shell>) -> Div {
@@ -5077,14 +5079,14 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
                 .gap(px(theme::SPACE_8))
                 .when(failure.is_some(), |d| d.flex_wrap().gap_y(px(theme::SPACE_2)))
                 .child(
-                    header_text(div(), DISPLAY, theme::TEXT_XL, FontWeight::SEMIBOLD, cx)
+                    header_text(div(), DISPLAY, theme::TEXT_XL, FontWeight::SEMIBOLD)
                         .min_w_0()
                         .max_w(px(280.))
                         .text_color(theme::text())
                         .clipped(project.name.clone()),
                 )
                 .child(branch_switcher(shell, w, project, b, cx))
-                .children(indicator.map(|d| header_text(d, theme::SANS, theme::TEXT_SM, FontWeight::SEMIBOLD, cx))),
+                .children(indicator.map(|d| header_text(d, theme::SANS, theme::TEXT_SM, FontWeight::SEMIBOLD))),
             beside,
         )
     };
@@ -5550,7 +5552,7 @@ fn commit_detail(shell: &Shell, w: &World, project: &str, sha: &str, cx: &mut Co
                             .tooltip(tip(goes))
                             .on_click(cx.listener(move |this, _, _, cx| this.open_branch(&to, cx)))
                             .child(icon(Glyph::Left, theme::ICON_SM, theme::muted()))
-                            .child(project_branch(&from, branch, cx)),
+                            .child(project_branch(&from, branch)),
                     )
                 })
                 .child({

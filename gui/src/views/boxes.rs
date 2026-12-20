@@ -312,7 +312,7 @@ fn row(cols: Columns, shell: &Shell, w: &World, b: &BoxStat, place: Place, cx: &
                             div()
                                 .flex()
                                 .flex_wrap()
-                                .items_center()
+                                .items_start()
                                 .gap_x(px(theme::SPACE_8))
                                 .child(
                                     div()
@@ -323,7 +323,7 @@ fn row(cols: Columns, shell: &Shell, w: &World, b: &BoxStat, place: Place, cx: &
                                         .clipped(b.display_label().to_string()),
                                 )
                                 .when(!server && !cols.compact() && b.label != b.container, |d| {
-                                    d.child(div().min_w_0().font_family(MONO).type_xs().text_color(theme::muted()).clipped(b.name.clone()))
+                                    d.child(div().min_w_0().font_family(MONO).type_xs().line_height(px(theme::line_beside(MONO, theme::TEXT_XS, (theme::SANS, theme::TEXT_MD, theme::LINE_MD)))).text_color(theme::muted()).clipped(b.name.clone())) // shares the label's baseline
                                 }),
                         )
                         .when_some(why, |d, why| d.child(div().type_xs().text_color(theme::muted()).clipped(why))),

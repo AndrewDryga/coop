@@ -896,7 +896,7 @@ fn linked_title(title: &str, number: u64, url: String, size: f32, cx: &Context<S
     let title = if title.is_empty() { "Pull request" } else { title };
     // A title at the side-panel size is a title (Inter Display, semibold); smaller, it names a destination.
     let (family, weight) = if size >= theme::TEXT_XL { (DISPLAY, FontWeight::SEMIBOLD) } else { (theme::SANS, FontWeight::MEDIUM) };
-    header_text(action("linked-pr-title"), family, size, weight, cx)
+    header_text(action("linked-pr-title"), family, size, weight)
         .flex()
         .min_w_0()
         .items_center()
@@ -921,7 +921,7 @@ pub(super) fn publish_button(source: &Source, label: &'static str, cx: &Context<
     button("update-pr", label, true).on_click(cx.listener(move |this, _, _, cx| this.preview_pr(source.clone(), cx)))
 }
 
-fn branch_target(repo: &str, base: &str, cx: &gpui::App) -> Div {
+fn branch_target(repo: &str, base: &str) -> Div {
     div()
         .flex()
         .items_center()
@@ -929,7 +929,7 @@ fn branch_target(repo: &str, base: &str, cx: &gpui::App) -> Div {
         .gap(px(theme::SPACE_6))
         .text_color(theme::muted())
         .child(div().min_w_0().clipped(repo.to_owned()))
-        .child(super::review::branch_label(base, cx).flex_none().max_w(gpui::relative(0.5)))
+        .child(super::review::branch_label(base).flex_none().max_w(gpui::relative(0.5)))
 }
 
 fn branch_details(repo: &str, base: &str, head: &str) -> String {
@@ -945,7 +945,7 @@ pub(super) fn destination(shell: &Shell, project: &Project, link: &Link, pr: Opt
     let title = linked_title(pr.map_or("", |pr| &pr.title), link.number(), link.url(), theme::TEXT_LG, cx).text_color(theme::body());
     let identity = super::review::destination_title(shell, glyph, hint, title, checks, cx)
         .when(pr.is_some_and(|pr| pr.diverged), |d| d.child(status("Versions differ", theme::warning())));
-    let target = branch_target(link.repository(), link.base(), cx).id("pr-target").tooltip(tip(branch_details(
+    let target = branch_target(link.repository(), link.base()).id("pr-target").tooltip(tip(branch_details(
         link.repository(),
         link.base(),
         link.branch(),
@@ -956,7 +956,7 @@ pub(super) fn destination(shell: &Shell, project: &Project, link: &Link, pr: Opt
 fn preview_heading(shell: &Shell, draft: &Draft, existing: Option<&ExistingPr>, cx: &Context<Shell>) -> Div {
     let mut title = div().flex_1().min_w_0().flex().items_end().gap(px(theme::SPACE_8));
     let mut details = div().flex().items_center().gap(px(theme::SPACE_8)).min_w_0().text_color(theme::body());
-    let name = header_text(div(), DISPLAY, theme::TEXT_XL, FontWeight::SEMIBOLD, cx).min_w_0().text_color(theme::text());
+    let name = header_text(div(), DISPLAY, theme::TEXT_XL, FontWeight::SEMIBOLD).min_w_0().text_color(theme::text());
     let glyph = if let Some(pr) = existing {
         let url = format!("https://github.com/{}/pull/{}", draft.repository, pr.number);
         title = title.child(linked_title(&pr.title, pr.number, url, theme::TEXT_XL, cx));
@@ -978,10 +978,10 @@ fn preview_heading(shell: &Shell, draft: &Draft, existing: Option<&ExistingPr>, 
         .items_center()
         .gap(px(theme::SPACE_6))
         .tooltip(tip(branch_details(&draft.repository, &draft.source.base, &draft.branch)))
-        .child(branch_target(&draft.repository, &draft.source.base, cx).flex_none().max_w(gpui::relative(0.62)))
+        .child(branch_target(&draft.repository, &draft.source.base).flex_none().max_w(gpui::relative(0.62)))
         .child(icon(Glyph::Back, theme::ICON_SM, theme::muted()))
         .child(
-            header_text(div(), theme::MONO, theme::TEXT_SM, FontWeight::NORMAL, cx).min_w_0().text_color(theme::muted()).clipped(draft.branch.clone()),
+            header_text(div(), theme::MONO, theme::TEXT_SM, FontWeight::NORMAL).min_w_0().text_color(theme::muted()).clipped(draft.branch.clone()),
         );
     div().flex_none().flex().flex_col().gap(px(theme::SPACE_6)).child(super::review::review_heading(glyph, title, None)).child(details.child(route))
 }
@@ -1006,7 +1006,7 @@ pub fn render(shell: &Shell, w: &World, form: &Form, source: &Source, held: Opti
     let Some(draft) = &form.draft else {
         let heading = super::review::review_heading(
             icon(Glyph::PullRequest, theme::ICON_LG, theme::body()),
-            header_text(div(), DISPLAY, theme::TEXT_XL, FontWeight::SEMIBOLD, cx).child("Pull request"),
+            header_text(div(), DISPLAY, theme::TEXT_XL, FontWeight::SEMIBOLD).child("Pull request"),
             None,
         );
         return pane.child(with_close(heading)).child(match &form.error {

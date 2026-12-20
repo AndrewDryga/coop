@@ -669,7 +669,8 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
         shown.push((clock(end, now), "queue empties", "When the last queued task is expected to end, from how long finished tasks took. Tasks that wait for you are not counted.", theme::text()));
     }
     let face = |value: &str, label: &'static str, tint: gpui::Hsla| {
-        div().flex().flex_none().items_baseline().gap(px(theme::SPACE_6)).child(num(value.to_string()).type_md().font_weight(FontWeight::MEDIUM).text_color(tint)).child(div().type_sm().text_color(theme::muted()).child(label))
+        let label = div().type_sm().line_height(px(theme::line_beside(theme::SANS, theme::TEXT_SM, (theme::SANS, theme::TEXT_MD, theme::LINE_MD)))).text_color(theme::muted()).child(label); // shares the figure's baseline
+        div().flex().flex_none().items_start().gap(px(theme::SPACE_6)).child(num(value.to_string()).type_md().font_weight(FontWeight::MEDIUM).text_color(tint)).child(label)
     };
     // The figures wrap onto a second line in a narrow window, never cut in a word.
     let figures = div()
