@@ -1262,7 +1262,15 @@ fn review(shell: &Shell, s: &Setup, cx: &mut Context<Shell>) -> Option<Div> {
         let (on, service) = (plan.services.contains(service), service.clone());
         let label = match service.as_str() {
             "postgres" => "PostgreSQL".to_string(),
+            "mysql" => "MySQL".to_string(),
+            "mariadb" => "MariaDB".to_string(),
+            "mongodb" => "MongoDB".to_string(),
             "redis" => "Redis".to_string(),
+            "valkey" => "Valkey".to_string(),
+            "memcached" => "Memcached".to_string(),
+            "rabbitmq" => "RabbitMQ".to_string(),
+            "opensearch" => "OpenSearch".to_string(),
+            "mailpit" => "Mailpit".to_string(),
             other => other.to_string(),
         };
         toggle_chip(("setup-service", i), label, None, on, theme::cyan())
