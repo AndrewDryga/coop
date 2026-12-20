@@ -88,8 +88,8 @@ impl Entry {
     fn duration(&self) -> String {
         match self.seconds {
             s if s <= 0. => "—".into(),
-            s if s < 0.001 => "<1 ms".into(),
-            s if s < 1. => format!("{:.0} ms", s * 1000.),
+            s if s < 0.001 => "<1ms".into(),
+            s if s < 1. => format!("{:.0}ms", s * 1000.),
             s => format!("{s:.2}s"),
         }
     }
@@ -633,6 +633,6 @@ mod tests {
         assert_eq!(sorted(Order::Oldest), [3, 2, 1, 0]);
         assert_eq!(sorted(Order::Longest), [2, 3, 1, 0]);
         assert_eq!(sorted(Order::Shortest), [1, 2, 3, 0]);
-        assert_eq!(events[1].duration(), "2 ms");
+        assert_eq!(events[1].duration(), "2ms");
     }
 }

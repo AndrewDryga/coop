@@ -669,7 +669,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
         shown.push((clock(end, now), "queue empties", "When the last queued task is expected to end, from how long finished tasks took. Tasks that wait for you are not counted.", theme::text()));
     }
     let face = |value: &str, label: &'static str, tint: gpui::Hsla| {
-        div().flex().flex_none().items_baseline().gap(px(theme::SPACE_6)).child(num(value.to_string()).type_md().font_weight(FontWeight::SEMIBOLD).text_color(tint)).child(div().type_sm().text_color(theme::muted()).child(label))
+        div().flex().flex_none().items_baseline().gap(px(theme::SPACE_6)).child(num(value.to_string()).type_md().font_weight(FontWeight::MEDIUM).text_color(tint)).child(div().type_sm().text_color(theme::muted()).child(label))
     };
     // The figures wrap onto a second line in a narrow window, never cut in a word.
     let figures = div()
@@ -1128,7 +1128,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                         line.text_color(theme::muted()).map(|d| match super::tasks::waits_line(p, t) {
                             Some(what) => d.child(icon(Glyph::Waits, theme::ICON_SM, theme::muted())).child(div().min_w_0().max_w(px(220.)).clipped(what)),
                             None if led && order == 0 => d.text_color(theme::body()).child("Next"),
-                            None => d.child(if days < 1 { "Queued today".to_string() } else { format!("Queued {days}d") }),
+                            None => d.child(if days < 1 { "Queued today".to_string() } else { format!("Queued {}", fmt_dur(days.max(0) as u64 * 86_400)) }),
                         })
                     }
                     Kind::Blocked => line

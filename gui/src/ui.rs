@@ -5010,7 +5010,7 @@ impl Shell {
         let stalled = console.waiting_for_output(w, &text);
         let state = match text.exit {
             None if stalled => {
-                div().text_color(theme::warning()).type_sm().font_features(tnum()).child(format!("No output for {quiet}s · check the last step"))
+                div().text_color(theme::warning()).type_sm().font_features(tnum()).child(format!("No output for {} · check the last step", fmt_dur(quiet)))
             }
             None if console.stops.is_some() && !at_work => {
                 div().flex_none().type_sm().font_weight(FontWeight::SEMIBOLD).text_color(theme::muted()).child(
@@ -7525,7 +7525,6 @@ impl Shell {
                                 1 => theme::text(),
                                 _ => theme::body(),
                             })
-                            .when(kind == 1, |d| d.font_weight(FontWeight::MEDIUM))
                             .clipped(t.title.clone()),
                     )
                     .when_some(figure, |d, figure| {
@@ -10793,12 +10792,8 @@ impl Shell {
                                 .child(icon(Glyph::Right, theme::ICON_MD, theme::muted()).self_center())
                             })
                             .child(
-                                div()
+                                title_page()
                                     .ml(px(theme::SPACE_2))
-                                    .font_family(DISPLAY)
-                                    .type_title()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(theme::text())
                                     .flex_none()
                                     .child(detail.unwrap_or_else(|| self.page.title())),
                             )
@@ -10852,7 +10847,8 @@ pub(crate) fn header_text<T: Styled>(label: T, family: &'static str, size: f32, 
         text.ascent(font, px(size)) - text.descent(font, px(size)).abs()
     };
     let delta = span(family, size, weight) - span(DISPLAY, theme::TEXT_TITLE, FontWeight::SEMIBOLD);
-    label.font_family(family).text_size(px(size)).font_weight(weight).line_height(px(theme::LINE_TITLE) + delta)
+    let label = label.font_family(family).text_size(px(size)).font_weight(weight).line_height(px(theme::LINE_TITLE) + delta);
+    if family == DISPLAY { label.font_features(theme::features_title()) } else { label }
 }
 
 /// Sees every click, scroll and pointer move inside the window, in front or behind, before any
@@ -11005,6 +11001,7 @@ impl Render for Shell {
                 .relative()
                 .bg(theme::bg())
                 .font_family(SANS)
+                .font_features(theme::features_ui())
                 .type_md()
                 .text_color(theme::body())
                 .child(viewer)
@@ -11049,6 +11046,7 @@ impl Render for Shell {
             .bg(theme::bg())
             .text_color(theme::body())
             .font_family(SANS)
+            .font_features(theme::features_ui())
             .type_md()
             .child(pointer_watch(cx.entity().downgrade()))
             // The drawer's top edge follows the pointer while it is held.

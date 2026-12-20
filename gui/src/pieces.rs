@@ -223,7 +223,7 @@ pub(crate) fn wraps(window: &mut Window, text: &SharedString, weight: FontWeight
     if text.contains('\n') {
         return true;
     }
-    let font = gpui::Font { weight, ..gpui::font(SANS) };
+    let font = gpui::Font { weight, features: theme::features_ui(), ..gpui::font(SANS) };
     let run = gpui::TextRun { len: text.len(), font, color: theme::text(), background_color: None, underline: None, strikethrough: None };
     window.text_system().shape_line(text.clone(), px(theme::TEXT_BASE), &[run], None).width > px(room)
 }
@@ -340,7 +340,8 @@ const FACT_COLUMN: f32 = theme::SPACE_12;
 
 fn text_width(window: &mut Window, text: &str, size: f32, weight: FontWeight, family: &'static str) -> f32 {
     let text = SharedString::from(text.to_string());
-    let font = gpui::Font { weight, ..gpui::font(family) };
+    // Measured with the features it is drawn with, or a line of figures measures narrower than it paints.
+    let font = gpui::Font { weight, features: theme::features_ui(), ..gpui::font(family) };
     let run = gpui::TextRun { len: text.len(), font, color: theme::text(), background_color: None, underline: None, strikethrough: None };
     f32::from(window.text_system().shape_line(text, px(size), &[run], None).width)
 }
@@ -712,7 +713,7 @@ pub fn meter(frac: f32, color: Hsla) -> Div {
 }
 
 pub fn mono(text: impl Into<SharedString>) -> Div {
-    div().font_family(MONO).type_sm().child(text.into())
+    div().font_family(MONO).type_sm().font_weight(FontWeight::NORMAL).child(text.into())
 }
 
 /// Text whose digits keep one width.
@@ -776,7 +777,7 @@ pub fn dot_sep() -> Div {
 pub fn figure(text: impl Into<SharedString>) -> Div {
     div()
         .font_family(DISPLAY)
-        .font_features(tnum())
+        .font_features(theme::features_figure())
         .type_figure()
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(theme::text())

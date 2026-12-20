@@ -9,12 +9,19 @@ use gpui::{AssetSource, FontFeatures, Hsla, SharedString, rgb};
 
 /// Every text but the two below.
 pub const SANS: &str = "Inter";
-/// Titles at TEXT_XL and larger (a page, a side panel, a dialog) and the figures on tiles. A
-/// side-panel or dialog title is TEXT_XL SEMIBOLD in it.
+/// Titles at TEXT_XL and larger (a page, a side panel, a dialog) and the figures on tiles, always
+/// SEMIBOLD, through `controls::title_xl`, `controls::title_page`, `header_text` and `figure`. The
+/// cut is drawn tighter than the text cut: it stands in for the brand's tighter heading tracking,
+/// which GPUI cannot set.
 pub const DISPLAY: &str = "Inter Display";
-/// Hashes, paths and code only. It takes the size of the line it sits in, one step smaller
-/// inside a sentence, so its letters match the line's height.
+/// What a person copies or types exactly: hashes, paths, branch names, host names and addresses,
+/// container and task ids, commands, code, diffs and console output; never a word or a sentence of
+/// the app's. Always NORMAL weight, through `pieces::mono` or `controls::short_id` in a line. It is
+/// one step smaller than the line it sits in, so its letters match the line's height.
 pub const MONO: &str = "Menlo";
+/// The system's face, only for an emphasized run in a field: Inter ships no italic, and a run in
+/// a field can change its face where a highlight cannot.
+pub const SYSTEM: &str = ".SystemUIFont";
 
 fn hex(v: u32) -> Hsla {
     rgb(v).into()
@@ -332,9 +339,42 @@ pub trait Typeset: gpui::Styled + Sized {
 
 impl<T: gpui::Styled> Typeset for T {}
 
-/// Figures that keep their width, so a changing number does not shift its row.
+// The OpenType features the app turns on, decided here once. GPUI gives an element's set to its
+// text whole: a child's set replaces its parent's and adds nothing to it, so each set is complete.
+// The shipped Inter has `calt` (on unless turned off), `cv11` and `tnum`; it has no `liga`, so the
+// site's `liga` does nothing here. Letter spacing: GPUI 0.3 has no tracking setting at all, so the
+// brand's tighter headings come from the display cut alone.
+fn features(tags: &[&str]) -> FontFeatures {
+    FontFeatures(Arc::new(tags.iter().map(|t| (t.to_string(), 1)).collect()))
+}
+
+/// Interface text: even-width figures, so a count, a time or a column of numbers never shifts its
+/// row. The window sets it, so every label has it unless it is reading text or a title.
+pub fn features_ui() -> FontFeatures {
+    static F: LazyLock<FontFeatures> = LazyLock::new(|| features(&["tnum"]));
+    F.clone()
+}
+
+/// Figures that keep their width, said where a number is drawn: `features_ui` by its other name.
 pub fn tnum() -> FontFeatures {
-    static F: LazyLock<FontFeatures> = LazyLock::new(|| FontFeatures(Arc::new(vec![("tnum".to_string(), 1)])));
+    features_ui()
+}
+
+/// A title in DISPLAY: the single-storey a of the site's headings, and proportional figures.
+pub fn features_title() -> FontFeatures {
+    static F: LazyLock<FontFeatures> = LazyLock::new(|| features(&["cv11"]));
+    F.clone()
+}
+
+/// The figure on a tile: a title's letters with even-width figures.
+pub fn features_figure() -> FontFeatures {
+    static F: LazyLock<FontFeatures> = LazyLock::new(|| features(&["cv11", "tnum"]));
+    F.clone()
+}
+
+/// Reading text, an agent's message or a task's file: Inter's own letters and proportional figures.
+pub fn features_read() -> FontFeatures {
+    static F: LazyLock<FontFeatures> = LazyLock::new(|| features(&[]));
     F.clone()
 }
 
@@ -612,15 +652,15 @@ impl AssetSource for Assets {
     }
 }
 
+/// The weights the styles ask for, and no other: NORMAL, MEDIUM and SEMIBOLD of Inter, SEMIBOLD of
+/// Inter Display. GPUI picks the nearest file and never makes a bold of its own, so a weight with no
+/// file here would silently draw another.
 pub fn fonts() -> Vec<Cow<'static, [u8]>> {
     vec![
         Cow::Borrowed(include_bytes!("../assets/fonts/Inter-Regular.ttf").as_slice()),
         Cow::Borrowed(include_bytes!("../assets/fonts/Inter-Medium.ttf").as_slice()),
         Cow::Borrowed(include_bytes!("../assets/fonts/Inter-SemiBold.ttf").as_slice()),
-        Cow::Borrowed(include_bytes!("../assets/fonts/Inter-Bold.ttf").as_slice()),
-        Cow::Borrowed(include_bytes!("../assets/fonts/InterDisplay-Medium.ttf").as_slice()),
         Cow::Borrowed(include_bytes!("../assets/fonts/InterDisplay-SemiBold.ttf").as_slice()),
-        Cow::Borrowed(include_bytes!("../assets/fonts/InterDisplay-Bold.ttf").as_slice()),
     ]
 }
 
@@ -822,6 +862,193 @@ pub(crate) mod tests {
         .join("\n");
         let found: Vec<String> = loose_type(&source).iter().map(|w| w.split(':').next().unwrap().to_string()).collect();
         assert_eq!(found, ["1", "2", "3", "4", "5", "6", "7"]);
+    }
+
+    /// The weights the app's styles ask for, each with a shipped file: anything else would draw
+    /// the nearest file silently.
+    const WEIGHTS: &[&str] = &["NORMAL", "MEDIUM", "SEMIBOLD"];
+
+    /// Each weight of `source` off the decided set, and each weight that changes with a condition
+    /// (a state shown by weight), as "line: why". A line that says `// weight:` and why is left alone.
+    fn loose_weights(source: &str) -> Vec<String> {
+        let mut found = Vec::new();
+        for (n, line) in source.lines().enumerate().map(|(n, line)| (n + 1, line)) {
+            if line.contains("// weight:") {
+                continue;
+            }
+            for (at, _) in line.match_indices("FontWeight::") {
+                let name: String = line[at + 12..].chars().take_while(|c| c.is_ascii_uppercase() || *c == '_').collect();
+                if !WEIGHTS.contains(&name.as_str()) {
+                    found.push(format!("{n}: FontWeight::{name} is not shipped; use NORMAL, MEDIUM or SEMIBOLD"));
+                }
+            }
+            if line.contains("FontWeight(") || line.contains(".font_bold()") {
+                found.push(format!("{n}: a weight by number; use NORMAL, MEDIUM or SEMIBOLD"));
+            }
+            // `.when(hot, |d| d.font_weight(..))` and `font_weight(if ..)`: the weight is the state.
+            let lone = line.match_indices("| d.font_weight(FontWeight::").any(|(at, _)| {
+                let rest = &line[at + 28..];
+                rest.find(')').is_some_and(|close| rest[close..].starts_with("))"))
+            });
+            if lone || line.contains("font_weight(if ") {
+                found.push(format!("{n}: a state shown by a change of weight; a role has one weight"));
+            }
+        }
+        found
+    }
+
+    #[test]
+    fn every_role_keeps_one_shipped_weight() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = Vec::new();
+        sources(&root, &root, &mut files);
+        let mut wrong: Vec<String> = files
+            .iter()
+            .filter(|(name, _)| name != "theme.rs")
+            .flat_map(|(name, source)| loose_weights(source).into_iter().map(move |w| format!("{name}:{w}")))
+            .collect();
+        // The font files are exactly the weights asked for: no file nothing draws with.
+        let (body, _) = function(&files.iter().find(|(name, _)| name == "theme.rs").unwrap().1, "fonts").unwrap();
+        let shipped: Vec<&str> = body.match_indices("fonts/").map(|(at, _)| &body[at + 6..at + 6 + body[at + 6..].find('.').unwrap()]).collect();
+        if shipped != ["Inter-Regular", "Inter-Medium", "Inter-SemiBold", "InterDisplay-SemiBold"] {
+            wrong.push(format!("theme.rs: fonts() ships {shipped:?}; ship the weights the styles ask for and no other"));
+        }
+        assert!(wrong.is_empty(), "weights off the decided set:\n{}", wrong.join("\n"));
+    }
+
+    #[test]
+    fn loose_weights_are_found_and_the_set_passes() {
+        let source = [
+            ".font_weight(FontWeight::BOLD)",
+            ".font_weight(FontWeight(650.))",
+            ".when(hot, |d| d.font_weight(FontWeight::SEMIBOLD))",
+            ".font_weight(if on { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })",
+            ".font_weight(FontWeight::MEDIUM)",
+            ".when(top, |d| d.bg(x).font_weight(FontWeight::SEMIBOLD).text_color(y))",
+            ".when(hot, |d| d.font_weight(FontWeight::SEMIBOLD)) // weight: a sample that says why",
+        ]
+        .join("\n");
+        let found: Vec<String> = loose_weights(&source).iter().map(|w| w.split(':').next().unwrap().to_string()).collect();
+        assert_eq!(found, ["1", "2", "3", "4"]);
+    }
+
+    /// The functions that set DISPLAY: the title helpers, the tile figure, `header_text` (which
+    /// lines a title up with the page title), the pull request's linked title that picks it by size,
+    /// and the text field that edits a title.
+    const DISPLAY_IN: &[&str] = &["title_xl", "title_page", "figure", "header_text", "linked_title", "render"];
+
+    /// The functions that set MONO, each drawing what a person copies or types exactly. A new use
+    /// adds its function here, or draws through `mono(..)` or `short_id(..)`.
+    const MONO_IN: &[&str] = &[
+        // The shared pieces, and a loading shimmer that keeps a figure's width.
+        "mono", "short_id", "fact_runs", "scramble", "header_text",
+        // Diffs, code, logs, console output and a command an agent runs.
+        "diff_row", "row_frame", "shift", "console", "console_panel", "log", "log_panel", "output_rows", "rich_view", "draw_prose",
+        "styled", "styled_runs", "render", "change_viewer", "line", "review", "said", "agent_notes", "note_line", "run_row",
+        "agent_side", "editor", "checks_tab",
+        // Paths and file names.
+        "conflict_card", "conflict_files_list", "file_row", "fork_commits", "fork_unread", "heading", "new_project", "page",
+        "link_preview", "also_starts", "fork_ask", "build_card",
+        // Hashes, branch names, task and queue ids, container names.
+        "note_row", "branch_menu", "branch_delete_ask", "branch_info", "branch_label", "worktree_title", "preview_heading", "card",
+        "detail", "row",
+        // Host names, addresses, ports and services.
+        "diagram", "blocked_panel", "record_panel", "review_row", "service_ports", "settings_preview", "table_row", "throughput",
+        "open_button", "running_list",
+    ];
+
+    /// The name of the function each line of `source` is in: the innermost `fn` above it whose
+    /// closing brace, at the `fn`'s own indentation, has not come yet.
+    fn enclosing(source: &str) -> Vec<Option<&str>> {
+        let mut out = Vec::new();
+        let mut open: Vec<(usize, &str)> = Vec::new();
+        for line in source.lines() {
+            let indent = line.len() - line.trim_start().len();
+            let head = line.trim_start().trim_start_matches("pub ").trim_start_matches("pub(crate) ").trim_start_matches("pub(super) ");
+            if let Some(rest) = head.strip_prefix("fn ").filter(|_| !line.trim_end().ends_with(';')) {
+                open.push((indent, &rest[..rest.find(['(', '<']).unwrap_or(rest.len())]));
+            }
+            out.push(open.last().map(|&(_, name)| name));
+            if line.trim() == "}" {
+                open.retain(|&(at, _)| at != indent);
+            }
+        }
+        out
+    }
+
+    /// Each line of `source` that sets the display or mono family outside the functions allowed to,
+    /// names a family by its text, or writes a feature set, as "line: why". The families and the
+    /// feature sets are named once, in theme.rs.
+    fn loose_families(source: &str) -> Vec<String> {
+        let imports_mono = source.lines().any(|l| l.starts_with("use crate::theme::{") && l.contains(" MONO"));
+        let word = |line: &str, name: &str| {
+            line.match_indices(name).any(|(at, _)| {
+                let before = line[..at].chars().next_back();
+                let after = line[at + name.len()..].chars().next();
+                let qualified = line[..at].ends_with("theme::");
+                (qualified || !before.is_some_and(|c| c.is_alphanumeric() || c == '_' || c == ':'))
+                    && !after.is_some_and(|c| c.is_alphanumeric() || c == '_')
+                    && (qualified || name != "MONO" || imports_mono)
+            })
+        };
+        let mut found = Vec::new();
+        for ((n, line), inside) in source.lines().enumerate().map(|(n, l)| (n + 1, l)).zip(enclosing(source)) {
+            let code = line.split("//").next().unwrap_or("");
+            if line.trim_start().starts_with("use ") || code.trim().is_empty() {
+                continue;
+            }
+            let inside = inside.unwrap_or("");
+            // A title helper that takes the family: the line passes it on.
+            let passed = code.contains("header_text(");
+            if word(code, "DISPLAY") && !DISPLAY_IN.contains(&inside) && !passed {
+                found.push(format!("{n}: the display face outside a title; use title_xl() or title_page()"));
+            }
+            if word(code, "MONO") && !MONO_IN.contains(&inside) && !passed {
+                found.push(format!("{n}: the mono face outside its functions; use mono(..) or short_id(..)"));
+            }
+            if ["\"Menlo\"", "\"Inter\"", "\"Inter Display\"", ".SystemUIFont", "FontFeatures("].iter().any(|t| code.contains(t)) {
+                found.push(format!("{n}: a family or feature set named outside theme.rs"));
+            }
+        }
+        found
+    }
+
+    #[test]
+    fn mono_and_display_stay_in_their_functions() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = Vec::new();
+        sources(&root, &root, &mut files);
+        let wrong: Vec<String> = files
+            .iter()
+            .filter(|(name, _)| name != "theme.rs")
+            .flat_map(|(name, source)| loose_families(source).into_iter().map(move |w| format!("{name}:{w}")))
+            .collect();
+        assert!(wrong.is_empty(), "families outside their roles:\n{}", wrong.join("\n"));
+    }
+
+    #[test]
+    fn loose_families_are_found_and_allowed_ones_pass() {
+        let source = [
+            "use crate::theme::{self, MONO};",
+            "fn label_row() {",
+            "    div().font_family(MONO)",
+            "}",
+            "fn settings_sheet() {",
+            "    div().font_family(theme::DISPLAY)",
+            "    div().font_family(\"Menlo\")",
+            "    FontFeatures(Arc::new(vec![]))",
+            "    if kind & md::MONO != 0 {}",
+            "}",
+            "pub fn mono() {",
+            "    div().font_family(MONO)",
+            "}",
+            "pub fn figure() {",
+            "    div().font_family(DISPLAY)",
+            "}",
+        ]
+        .join("\n");
+        let found: Vec<String> = loose_families(&source).iter().map(|w| w.split(':').next().unwrap().to_string()).collect();
+        assert_eq!(found, ["3", "6", "7", "8"]);
     }
 
     /// Each `.opacity(` in `source` used as a state, as "line: text". Left alone: a shadow or scrim

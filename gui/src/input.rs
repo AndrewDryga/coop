@@ -1720,7 +1720,7 @@ fn styled_runs(len: usize, base: &TextRun, spans: &[(std::ops::Range<usize>, u16
         }
         if kind & md::ITALIC != 0 {
             // The window's face has no slanted cut: the system's, drawn to the same lines, has.
-            run.font.family = ".SystemUIFont".into();
+            run.font.family = crate::theme::SYSTEM.into();
             run.font.style = gpui::FontStyle::Italic;
         }
         if kind & md::MONO != 0 {
@@ -1845,7 +1845,7 @@ impl Render for TextInput {
             })
             .when(self.bare && !self.fit && !self.area, |d| d.h(px(crate::theme::HEIGHT_INLINE)).flex_1().min_w_0())
             .when(self.fit, |d| d.h(px(crate::theme::HEIGHT_INLINE)).min_w_0().max_w_full())
-            .when(self.title, |d| d.h(px(30.)).font_family(crate::theme::DISPLAY).font_weight(gpui::FontWeight::SEMIBOLD))
+            .when(self.title, |d| d.h(px(30.)).font_family(crate::theme::DISPLAY).font_features(crate::theme::features_title()).font_weight(gpui::FontWeight::SEMIBOLD))
             // Writing to read takes its size, line height and colour from what it sits in: a
             // heading, a quote and a code block each set their own.
             .when(!self.prose, |d| {

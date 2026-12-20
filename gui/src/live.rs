@@ -8555,7 +8555,7 @@ mod tests {
         let mut parts = Parts { free_disk: Some(LOW_DISK_BYTES - 1), ..Default::default() };
         let mut w = World::default();
         publish(&mut parts, &mut w, Change::Auxiliary);
-        assert_eq!(disk(&w), ["This Mac is low on disk space: 9 GB free"]);
+        assert_eq!(disk(&w), ["This Mac is low on disk space: 9\u{a0}GB free"]);
         let need = w.needs.iter().find(|n| n.kind == NeedKind::Disk).unwrap();
         assert_eq!((need.detail.as_str(), need.action, need.argv.is_empty()), ("Agents stop when the disk is full", "Open storage settings", true));
         // At the mark it is enough; space that was not read yet says nothing.
@@ -8566,7 +8566,7 @@ mod tests {
         }
         parts.free_disk = Some(400_000_000);
         publish(&mut parts, &mut w, Change::Auxiliary);
-        assert_eq!(disk(&w), ["This Mac is low on disk space: 0.4 GB free"]);
+        assert_eq!(disk(&w), ["This Mac is low on disk space: 0.4\u{a0}GB free"]);
     }
 
     #[test]

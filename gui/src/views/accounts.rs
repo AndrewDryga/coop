@@ -286,14 +286,14 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
         .child(stat_tile(
             Glyph::Usage,
             "Usage",
-            quota.average_used().map(|u| format!("{u:.0}% used")).unwrap_or_else(|| "–".into()),
+            quota.average_used().map(|u| format!("{u:.0}% used")).unwrap_or_else(|| "—".into()),
             if quota.unknown > 0 { format!("{} with known limits", quota.known) } else { String::new() },
             columns,
         ))
         .child(stat_tile(
             Glyph::Value,
             "30-day value at API prices",
-            estimate.unwrap_or_else(|| "–".into()),
+            estimate.unwrap_or_else(|| "—".into()),
             covered_why(&all, &w.estimate_why),
             div(),
         ));

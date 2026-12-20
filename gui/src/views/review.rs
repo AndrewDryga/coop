@@ -75,7 +75,9 @@ pub(super) fn row_counts(added: u32, removed: u32) -> Div {
 }
 
 fn row_squares(added: u32, removed: u32) -> bool {
-    fmt_big(added.into()).len() + fmt_big(removed.into()).len() <= ROW_DIGITS
+    // A thousands comma is narrow: the digits are what take the room.
+    let digits = |n: u32| fmt_big(n.into()).chars().filter(|&c| c != ',').count();
+    digits(added) + digits(removed) <= ROW_DIGITS
 }
 
 /// Shows a row of the open diff at the top of the Files tab.
@@ -1271,9 +1273,8 @@ fn note_row(shell: &Shell, ix: usize, c: &Comment, cx: &mut Context<Shell>) -> A
                                     .items_center()
                                     .gap(px(theme::SPACE_8))
                                     .type_xs()
-                                    .font_weight(FontWeight::MEDIUM)
                                     .text_color(color)
-                                    .child(who)
+                                    .child(div().font_weight(FontWeight::MEDIUM).child(who))
                                     .when(!r.commit.is_empty(), |d| {
                                         d.child(
                                             div()
@@ -1283,7 +1284,7 @@ fn note_row(shell: &Shell, ix: usize, c: &Comment, cx: &mut Context<Shell>) -> A
                                         )
                                     })
                                     .when(r.mine && !r.sent, |d| {
-                                        d.child(div().text_color(theme::muted()).font_weight(FontWeight::NORMAL).child("not sent yet"))
+                                        d.child(div().text_color(theme::muted()).child("not sent yet"))
                                     })
                                     .when(last_mine, |d| {
                                         d.child(
@@ -2700,8 +2701,8 @@ fn fork_unread(project: &Project, f: &Fork, why: &str, cx: &mut Context<Shell>) 
                     div()
                         .flex()
                         .gap(px(theme::SPACE_8))
-                        .child(num(format!("+{}", f.added)).text_color(theme::success()))
-                        .child(num(format!("−{}", f.removed)).text_color(theme::danger()))
+                        .child(num(format!("+{}", fmt_count(f.added.into()))).text_color(theme::success()))
+                        .child(num(format!("−{}", fmt_count(f.removed.into()))).text_color(theme::danger()))
                 } else {
                     div().child("None reported")
                 },
@@ -3597,7 +3598,18 @@ fn branch_delete_ask(shell: &Shell, project: &str, ask: &crate::ui::branches::De
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .child(div().font_family(MONO).type_base().text_color(theme::text()).clipped(format!("Delete {}?", ask.branch)))
+                // The question in words, the branch's name alone in the face of what a person types.
+                .child(
+                    div()
+                        .flex()
+                        .min_w_0()
+                        .type_base()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme::text())
+                        .child(div().flex_none().child("Delete\u{a0}"))
+                        .child(div().min_w_0().font_family(MONO).type_sm().line_height(px(theme::LINE_BASE)).font_weight(FontWeight::NORMAL).clipped(ask.branch.clone())) // shares the line box of the question
+                        .child(div().flex_none().child("?")),
+                )
                 .child(div().type_sm().text_color(theme::body()).child(said))
                 .tooltip(tip("Deletes the branch and the commits that are only on it.\nRuns git branch -D.")),
         )
@@ -4643,7 +4655,7 @@ fn fork_commits(shell: &Shell, project: &Project, fork: &Fork, r: &ForkReview, c
                     cx.notify();
                 })),
         )
-        .child(short_id(&c.sha, 8).text_color(theme::muted()))
+        .child(short_id(&c.sha, 7).text_color(theme::muted()))
         .child(div().min_w_0().flex_1().clipped(title.clone()))
         .when_some(shell.actions.commit(project, &c.sha), |d, summary| d.child(actions::badge(shell, "fork-commit-actions", summary, false, cx)))
         .child(wrap_button(shell, cx));
@@ -5396,11 +5408,7 @@ fn commit_detail(shell: &Shell, w: &World, project: &str, sha: &str, cx: &mut Co
     // "(#N)" at the end of the subject links the pull request when origin is on GitHub.
     let github = w.project(project).map(|p| p.github.clone()).unwrap_or_default();
     let pr = pull_request(&subject).filter(|_| !github.is_empty()).map(|(text, n, after)| (text.to_string(), n, after.to_string()));
-    let title = div()
-        .font_family(DISPLAY)
-        .type_xl()
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(theme::text());
+    let title = title_xl();
     let title = match pr {
         None => title.child(subject),
         Some((text, n, after)) => {
@@ -5477,7 +5485,7 @@ fn commit_detail(shell: &Shell, w: &World, project: &str, sha: &str, cx: &mut Co
                 .hover(|s| s.text_color(theme::text()))
                 .tooltip(tip(format!("Copies {sha}")))
                 .on_click(cx.listener(move |this, _, _, cx| this.copy(&full, cx)))
-                .child(mono(sha.chars().take(8).collect::<String>()).type_xs())
+                .child(mono(sha.chars().take(7).collect::<String>()).type_xs())
         })
         .when_some(at, |d, at| d.child(dot_sep()).child(ago("commit-at", at).flex_none()));
     let checks = w.project(project).and_then(|p| shell.actions.commit(p, sha));

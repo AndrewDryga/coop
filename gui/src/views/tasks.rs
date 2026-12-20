@@ -409,7 +409,7 @@ fn parse_prose(text: &str, skip_title: bool) -> Vec<Prose> {
 
 /// A task document's blocks, each run of text in a field that can be selected and copied.
 fn draw_prose(blocks: &[Prose], doc: &Doc, cx: &mut Context<Shell>) -> Div {
-    let mut out = div().flex().flex_col();
+    let mut out = div().flex().flex_col().font_features(theme::features_read());
     let mut tables = 0;
     for block in blocks {
         out = match block {
@@ -462,8 +462,7 @@ fn draw_prose(blocks: &[Prose], doc: &Doc, cx: &mut Context<Shell>) -> Div {
             Prose::Check(done, rich) => out.child(subtask_row(*done, doc.read(rich, cx))),
             Prose::Bullet(rich) => out.child(bullet(doc.read(rich, cx))),
             Prose::Field { key, value, item, stacked } => {
-                let label =
-                    div().flex_none().type_base().font_weight(FontWeight::SEMIBOLD).text_color(theme::muted()).child(key.clone());
+                let label = section_label(key.clone(), None).flex_none();
                 let value = value.as_ref().map(|v| doc.read(v, cx));
                 if *stacked {
                     let item = item.as_ref().map(|item| bullet(doc.read(item, cx)));
@@ -493,11 +492,10 @@ fn draw_prose(blocks: &[Prose], doc: &Doc, cx: &mut Context<Shell>) -> Div {
 /// The first is a title, in the display cut as every title at its size.
 fn reading_heading(level: u8) -> Div {
     match level {
-        1 => div().font_family(theme::DISPLAY).type_xl().font_weight(FontWeight::SEMIBOLD),
-        2 => div().type_read().font_weight(FontWeight::SEMIBOLD),
-        _ => div().type_read().font_weight(FontWeight::MEDIUM),
+        1 => title_xl(),
+        2 => div().type_read().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()),
+        _ => div().type_read().font_weight(FontWeight::MEDIUM).text_color(theme::text()),
     }
-    .text_color(theme::text())
 }
 
 fn bullet(text: gpui::Entity<crate::input::TextInput>) -> Div {
@@ -1808,12 +1806,7 @@ fn card_delta(sign: &str, lines: u32, color: gpui::Hsla) -> Div {
 }
 
 fn card_lines(lines: u32) -> String {
-    match lines {
-        0..=9_999 => lines.to_string(),
-        10_000..=999_999 => format!("{}k", lines / 1_000),
-        1_000_000..=999_999_999 => format!("{}M", lines / 1_000_000),
-        _ => format!("{}B", lines / 1_000_000_000),
-    }
+    fmt_big(u64::from(lines))
 }
 
 /// Whether a task's card or row names its project. Not when one project is in view, and not when
@@ -3992,14 +3985,14 @@ fn details_toggle(shell: &Shell, cx: &mut Context<Shell>) -> gpui::Stateful<Div>
         .gap(px(theme::SPACE_6))
         .rounded(px(theme::RADIUS_6))
         .type_sm()
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(theme::body())
+        .text_color(theme::muted())
         .hover(|s| s.text_color(theme::text()))
         .tooltip(tip(if open { "Hides Acceptance, Approach and subtasks." } else { "Acceptance, Approach and subtasks. An agent writes the ones you leave empty." }))
         .child(icon(if open { Glyph::OpensBelow } else { Glyph::Right }, theme::ICON_SM, theme::muted()))
-        .child("Details")
-        .when(!open && written == 0, |d| d.child(div().font_weight(FontWeight::NORMAL).text_color(theme::muted()).child("an agent writes them")))
-        .when(!open && written > 0, |d| d.child(div().font_weight(FontWeight::NORMAL).text_color(theme::muted()).child(format!("{written} written"))))
+        // A section label that opens, as `section_label`: its word in SEMIBOLD, what it holds in the line's weight.
+        .child(div().font_weight(FontWeight::SEMIBOLD).child("Details"))
+        .when(!open && written == 0, |d| d.child(div().child("an agent writes them")))
+        .when(!open && written > 0, |d| d.child(num(format!("{written} written"))))
         .on_click(cx.listener(|this, _, _, cx| {
             this.create_details = !this.create_details;
             cx.notify();
@@ -4191,13 +4184,7 @@ pub fn artifacts(shell: &Shell, files: &[Artifact], cx: &mut Context<Shell>) -> 
                                             .gap(px(theme::SPACE_8))
                                             .child(icon(Glyph::File, theme::ICON_LG, theme::muted()))
                                             .when(!kind.is_empty(), |d| {
-                                                d.child(
-                                                    div()
-                                                        .type_xs()
-                                                        .font_weight(FontWeight::SEMIBOLD)
-                                                        .text_color(theme::muted())
-                                                        .child(kind.clone()),
-                                                )
+                                                d.child(section_label(kind.clone(), None))
                                             }),
                                     ),
                                 })
@@ -5432,6 +5419,8 @@ fn table_view(
         .border_1()
         .border_color(theme::ring())
         .overflow_hidden()
+        // A table is read by its columns: its figures keep one width, as the window's do.
+        .font_features(theme::features_ui())
         .type_base()
         .line_height(px(theme::LINE_MD)) // looser: a table cell wraps to several lines
         .text_color(theme::body())
@@ -5514,7 +5503,7 @@ fn rich_view(
     use crate::markdown::{self as md, Block, Rich};
     let reader =
         |part: usize, rich: &Rich, cx: &mut Context<Shell>| shell.reader_at((key.0, key.1, part), Some(version as usize), rich, cx);
-    let mut out = div().flex().flex_col().gap(px(theme::SPACE_12)).type_read().text_color(theme::text());
+    let mut out = div().flex().flex_col().gap(px(theme::SPACE_12)).type_read().font_features(theme::features_read()).text_color(theme::text());
     for (bi, block) in blocks.iter().enumerate() {
         let part = bi * 1000;
         // Ids are told apart between messages too: two replies have the same parts.
@@ -10139,7 +10128,7 @@ mod board_tests {
 
     #[test]
     fn a_card_keeps_change_counts_in_their_columns() {
-        for (lines, shown) in [(5, "5"), (186, "186"), (9999, "9999"), (10_000, "10k"), (1_000_000, "1M"), (u32::MAX, "4B")] {
+        for (lines, shown) in [(5, "5"), (186, "186"), (9999, "9,999"), (10_000, "10k"), (1_000_000, "1M"), (u32::MAX, "4295M")] {
             assert_eq!(card_lines(lines), shown);
         }
     }
@@ -10193,7 +10182,7 @@ pub fn fork_ask(shell: &Shell, cx: &mut Context<Shell>) -> Option<gpui::Stateful
         .flex()
         .flex_col()
         .gap(px(theme::SPACE_12))
-        .child(div().font_family(theme::DISPLAY).type_xl().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(title))
+        .child(title_xl().child(title))
         .child(div().type_md().text_color(theme::body()).child(says))
         .child(
             div()

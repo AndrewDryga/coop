@@ -624,7 +624,7 @@ pub(crate) fn panel(shell: &Shell, cx: &mut Context<Shell>) -> Option<gpui::AnyE
     }
     let panel = shell.actions.panel.as_ref()?;
     let summary = &panel.checks;
-    let target = summary.pr.map_or_else(|| summary.sha.chars().take(8).collect::<String>(), |n| format!("PR #{n}"));
+    let target = summary.pr.map_or_else(|| summary.sha.chars().take(7).collect::<String>(), |n| format!("PR #{n}"));
     let ready = panel.loading.is_none();
     let ask = ButtonSize::SMALL.icon(icon(Glyph::Ai, theme::ICON_SM, theme::text()));
     let ask = if ready {

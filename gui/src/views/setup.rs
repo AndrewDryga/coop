@@ -5,7 +5,7 @@ use crate::controls::{ButtonSize, action, button, icon_button, idle_button, togg
 use crate::model::*;
 use crate::onboard::{FixStage, Setup, Step, ToolFix};
 use crate::setup::{self, Runtime};
-use crate::theme::{self, DISPLAY, MONO, alpha};
+use crate::theme::{self, MONO, alpha};
 use crate::ui::*;
 
 pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
@@ -34,16 +34,14 @@ fn welcome(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
         .on_drop(cx.listener(|this, dropped: &gpui::ExternalPaths, _, cx| this.add_projects(dropped.paths().to_vec(), cx)))
         .child(img("coop-lockup.svg").w(px(176.)).h(px(48.)))
         .child(
-            div()
+            // The page's title, at the figure's size: the welcome has no title bar.
+            title_page()
+                .type_figure()
                 // With the column's gap, 28 points under the lockup.
                 .mt(px(theme::SPACE_12))
                 // Wide enough for the sentence on one line at the default window size.
                 .max_w(px(720.))
                 .text_align(gpui::TextAlign::Center)
-                .font_family(DISPLAY)
-                .type_figure()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(theme::text())
                 .child("Run coding agents in parallel, each in its own box."),
         )
         .child(
@@ -51,6 +49,7 @@ fn welcome(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                 .max_w(px(600.))
                 .text_align(gpui::TextAlign::Center)
                 .type_read()
+                .font_features(theme::features_read())
                 .text_color(theme::body())
                 .child("Open a project folder, or start a new one. You see every file co:op adds before it is written."),
         )
@@ -230,8 +229,7 @@ fn progress_bar(step: Option<(u32, u32)>) -> AnyElement {
 fn ran(at: Option<std::time::Instant>) -> String {
     match at.map(|at| at.elapsed().as_secs()) {
         None => String::new(),
-        Some(s) if s < 60 => format!(" · {s} s"),
-        Some(s) => format!(" · {} min", s / 60),
+        Some(s) => format!(" · {}", fmt_dur(s)),
     }
 }
 
@@ -1751,11 +1749,7 @@ fn page(shell: &Shell, s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
                         .flex()
                         .flex_col()
                         .child(
-                            div()
-                                .font_family(DISPLAY)
-                                .type_title()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(theme::text())
+                            title_page()
                                 .clipped(format!("Set up {}", s.name)),
                         )
                         .child(
@@ -1916,7 +1910,7 @@ fn new_project(shell: &Shell, form: &crate::onboard::NewProject, cx: &mut Contex
                     .flex()
                     .flex_col()
                     .child(div().type_base().text_color(theme::text()).child(format!("Cloning the repository{}", ran(Some(c.started)))))
-                    .child(div().min_w_0().font_family(MONO).type_sm().text_color(theme::muted()).clipped(if line.is_empty() { "Connecting…".to_string() } else { line })),
+                    .child(div().min_w_0().type_sm().text_color(theme::muted()).when(!line.is_empty(), |d| d.font_family(MONO)).clipped(if line.is_empty() { "Connecting…".to_string() } else { line })),
             )
             .child(
                 button("clone-stop", if armed { "Press again to stop" } else { "Stop" }, false)
@@ -1980,11 +1974,7 @@ fn new_project(shell: &Shell, form: &crate::onboard::NewProject, cx: &mut Contex
                         .on_click(cx.listener(move |this, _, _, cx| if !busy { this.new_project_close(cx) })),
                 )
                 .child(
-                    div()
-                        .font_family(DISPLAY)
-                        .type_title()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme::text())
+                    title_page()
                         .child(if clone { "Clone from a URL" } else { "New project" }),
                 ),
         )

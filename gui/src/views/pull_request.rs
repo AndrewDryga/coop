@@ -887,7 +887,7 @@ impl PrState {
         let (label, _, color) = self.look();
         match number {
             Some(n) => status(format!("PR #{n} · {label}"), color),
-            None => status(label, color).font_weight(FontWeight::MEDIUM).text_color(theme::body()),
+            None => status(label, color).text_color(theme::body()),
         }
     }
 }
@@ -1159,7 +1159,7 @@ fn commit_rows<'a>(rows: impl Iterator<Item = (&'a str, &'a str, bool)>) -> Div 
             .h(px(38.))
             .flex_none()
             .when(i > 0, |row| row.border_t_1().border_color(theme::rule()))
-            .child(short_id(id, 8).text_color(theme::muted()))
+            .child(short_id(id, 7).text_color(theme::muted()))
             .child(div().min_w_0().flex_1().clipped(subject.to_string()))
             .when(outgoing, |row| row.child(status("To push", theme::warning())))
     }))
@@ -1313,10 +1313,8 @@ fn compose(
                     .type_xs()
                     .child(icon(Glyph::Commit, theme::ICON_SM, theme::muted()))
                     .children(draft.commits_for(task).iter().map(|sha| {
-                        div()
+                        mono(sha.chars().take(7).collect::<String>())
                             .id(gpui::SharedString::from(format!("pr-commit-{i}-{sha}")))
-                            .font_family(theme::MONO)
-                            .child(sha[..8].to_owned())
                             .tooltip(tip(draft.subject(sha).to_owned()))
                     })),
             );

@@ -386,7 +386,7 @@ impl Shell {
                     .child(if about {
                         img("coop-lockup.svg").w(px(104.)).h(px(theme::HEIGHT_REGULAR)).into_any_element()
                     } else {
-                        heading("Settings").font_family(theme::DISPLAY).type_xl().into_any_element()
+                        title_xl().child("Settings").into_any_element()
                     })
                     .child(icon_button("settings-close", Glyph::Close, "Closes this panel").on_click(cx.listener(|this, _, _, cx| this.dismiss(cx)))),
             );

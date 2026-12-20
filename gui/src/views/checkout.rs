@@ -1161,7 +1161,7 @@ pub fn render(shell: &Shell, r: &Review, w: &World, cx: &mut Context<Shell>) -> 
                                         .child(
                                             button("checkout-back", "Back to Review", false)
                                                 .when_some(seconds, |d, left| {
-                                                    d.gap(px(theme::SPACE_8)).child(num(format!("{left}s")).text_color(theme::muted()))
+                                                    d.gap(px(theme::SPACE_8)).child(num(crate::model::fmt_dur(u64::from(left))).text_color(theme::muted()))
                                                 })
                                                 .on_click(cx.listener(|this, _, _, cx| this.leave_checkout(cx))),
                                         )

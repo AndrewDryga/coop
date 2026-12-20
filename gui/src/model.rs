@@ -1226,8 +1226,8 @@ pub fn low_disk_need(free: Option<u64>) -> Option<Need> {
         kind: NeedKind::Disk,
         // Whole gigabytes as the Mac counts them; under one, the one decimal that still means something.
         title: match free as f64 / 1e9 {
-            gb if gb < 1.0 => format!("This Mac is low on disk space: {gb:.1} GB free"),
-            gb => format!("This Mac is low on disk space: {} GB free", gb.floor()),
+            gb if gb < 1.0 => format!("This Mac is low on disk space: {gb:.1}\u{a0}GB free"),
+            gb => format!("This Mac is low on disk space: {}\u{a0}GB free", gb.floor()),
         },
         project: "This Mac".into(),
         detail: "Agents stop when the disk is full".into(),
@@ -1986,13 +1986,13 @@ impl Shipped {
         let written = format!("{short} · {} · {}", weekday_time(self.authored), fmt_ago(self.authored));
         let files = match self.files {
             0 => None,
-            1 => Some(format!("1 file · +{} −{}", self.added, self.removed)),
-            n => Some(format!("{n} files · +{} −{}", self.added, self.removed)),
+            1 => Some(format!("1 file · +{} −{}", fmt_count(self.added.into()), fmt_count(self.removed.into()))),
+            n => Some(format!("{} files · +{} −{}", fmt_count(n.into()), fmt_count(self.added.into()), fmt_count(self.removed.into()))),
         };
         let rows = self
             .top
             .iter()
-            .map(|f| (f.path.clone(), f.counts.map_or_else(|| "binary".to_string(), |(a, r)| format!("+{a} −{r}"))))
+            .map(|f| (f.path.clone(), f.counts.map_or_else(|| "binary".to_string(), |(a, r)| format!("+{} −{}", fmt_count(a.into()), fmt_count(r.into())))))
             .collect();
         let more = (self.files as usize).checked_sub(self.top.len()).filter(|n| *n > 0).map(|n| format!("and {n} more"));
         let who = self.who();
@@ -3796,12 +3796,13 @@ pub fn fmt_bytes(n: f64) -> String {
         v /= 1000.0;
         u += 1;
     }
+    // A non-breaking space: a line never ends between a number and its unit.
     if u == 0 || v >= 100.0 {
-        format!("{v:.0} {}", units[u])
+        format!("{v:.0}\u{a0}{}", units[u])
     } else if v >= 10.0 {
-        format!("{v:.1} {}", units[u])
+        format!("{v:.1}\u{a0}{}", units[u])
     } else {
-        format!("{v:.2} {}", units[u])
+        format!("{v:.2}\u{a0}{}", units[u])
     }
 }
 
@@ -3850,13 +3851,13 @@ fn durations_leave_out_a_zero_second_part() {
         (0, "0s"),
         (59, "59s"),
         (60, "1m"),
-        (725, "12m 05s"),
-        (3599, "59m 59s"),
+        (725, "12m\u{a0}05s"),
+        (3599, "59m\u{a0}59s"),
         (3600, "1h"),
-        (3900, "1h 05m"),
+        (3900, "1h\u{a0}05m"),
         (86_400, "1d"),
         (2 * 86_400, "2d"),
-        (2 * 86_400 + 4 * 3600 + 59, "2d 4h"),
+        (2 * 86_400 + 4 * 3600 + 59, "2d\u{a0}4h"),
     ];
     for (secs, want) in cases {
         assert_eq!(fmt_dur(secs), want, "{secs}s");
@@ -3898,8 +3899,8 @@ fn large_counts_shorten_past_four_digits() {
     let cases = [
         (0, "0"),
         (999, "999"),
-        (1000, "1000"),
-        (9999, "9999"),
+        (1000, "1,000"),
+        (9999, "9,999"),
         (10_000, "10k"),
         (12_400, "12.4k"),
         (25_814, "25.8k"),
@@ -3918,13 +3919,13 @@ fn large_counts_shorten_past_four_digits() {
 #[test]
 fn bytes_use_decimal_units_at_each_step() {
     let cases = [
-        (0.0, "0 B"),
-        (999.0, "999 B"),
-        (1000.0, "1.00 kB"),
-        (257_000.0, "257 kB"),
-        (1_500_000.0, "1.50 MB"),
-        (12_300_000_000.0, "12.3 GB"),
-        (2e12, "2.00 TB"),
+        (0.0, "0\u{a0}B"),
+        (999.0, "999\u{a0}B"),
+        (1000.0, "1.00\u{a0}kB"),
+        (257_000.0, "257\u{a0}kB"),
+        (1_500_000.0, "1.50\u{a0}MB"),
+        (12_300_000_000.0, "12.3\u{a0}GB"),
+        (2e12, "2.00\u{a0}TB"),
     ];
     for (n, want) in cases {
         assert_eq!(fmt_bytes(n), want, "{n}");
@@ -3932,13 +3933,7 @@ fn bytes_use_decimal_units_at_each_step() {
 }
 
 pub fn fmt_tokens(n: u64) -> String {
-    if n >= 1_000_000 {
-        format!("{:.1}M", n as f64 / 1e6)
-    } else if n >= 1_000 {
-        format!("{:.0}k", n as f64 / 1e3)
-    } else {
-        n.to_string()
-    }
+    fmt_big(n)
 }
 
 /// "42s", "12m 05s", "3h 05m", "2d 4h". A second part of zero is left out: "12m", "2d".
@@ -3949,7 +3944,8 @@ pub fn fmt_dur(secs: u64) -> String {
         3600..86400 => (secs / 3600, "h", (secs % 3600) / 60, "m", 2),
         _ => (secs / 86400, "d", (secs % 86400) / 3600, "h", 1),
     };
-    if small == 0 { format!("{big}{unit}") } else { format!("{big}{unit} {small:0width$}{small_unit}") }
+    // The two parts stay on one line.
+    if small == 0 { format!("{big}{unit}") } else { format!("{big}{unit}\u{a0}{small:0width$}{small_unit}") }
 }
 
 /// A count as it fits a narrow slot: up to 9,999 as it is, then "12.4k", "258k", "1.2M".
@@ -3960,7 +3956,7 @@ pub fn fmt_big(n: u64) -> String {
         format!("{}{unit}", text.strip_suffix(".0").unwrap_or(&text))
     };
     match n {
-        0..10_000 => n.to_string(),
+        0..10_000 => fmt_count(n),
         // Rounding 999,950 up must not print "1000k".
         10_000..999_500 => short(n as f64 / 1e3, "k"),
         _ => short(n as f64 / 1e6, "M"),

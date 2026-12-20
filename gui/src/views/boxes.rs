@@ -186,7 +186,7 @@ fn session_idle(shell: &Shell, w: &World, b: &BoxStat) -> Option<String> {
         return None;
     }
     let minutes = ((f64::from(shell.preferences.idle_minutes) * 60.0 - thread.quiet_for()) / 60.0).ceil().max(0.) as u64;
-    Some(if minutes == 0 { "Idle · stopping soon".into() } else { format!("Idle · stops in {minutes}m") })
+    Some(if minutes == 0 { "Idle · stopping soon".into() } else { format!("Idle · stops in {}", crate::model::fmt_dur(minutes * 60)) })
 }
 
 fn ownership(shell: &Shell, w: &World, b: &BoxStat, place: Place) -> Option<String> {
@@ -391,8 +391,8 @@ fn row(cols: Columns, shell: &Shell, w: &World, b: &BoxStat, place: Place, cx: &
                                 .rounded(px(theme::RADIUS_6))
                                 .bg(if open { theme::wash_control_hover() } else { theme::fill_control() })
                                 .hover(|s| s.bg(theme::wash_control_hover()))
-                                .font_family(MONO)
                                 .type_xs()
+                                .font_features(theme::tnum())
                                 .text_color(theme::body())
                                 .child(format!("+{}", b.ports.len() - 1))
                                 .on_click(cx.listener(move |this, _, _, cx| {

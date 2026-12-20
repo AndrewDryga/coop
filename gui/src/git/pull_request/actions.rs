@@ -538,7 +538,7 @@ esac"#
         assert_eq!(summary.counts(), "1 failed · 1 running · 1 passed");
         assert!(!summary.partial);
         assert_eq!(summary.rows[0].name, "CI 1 / checks (static)");
-        assert_eq!(summary.rows[0].detail(), "pull request · failed · 4m 02s");
+        assert_eq!(summary.rows[0].detail(), "pull request · failed · 4m\u{a0}02s");
         assert_eq!(summary.rows[2].seconds, None);
         let text = summary.report();
         assert!(text.contains(&format!("{REPO} PR #32 at {SHA}")));

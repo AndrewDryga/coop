@@ -67,7 +67,18 @@ fn label_text(text: gpui::StyledText, full: SharedString) -> gpui::InteractiveTe
 #[track_caller]
 pub fn short_id(full: &str, length: usize) -> Div {
     let short: String = full.chars().take(length).collect();
-    div().font_family(theme::MONO).type_sm().child(label_text(gpui::StyledText::new(short), full.to_owned().into()))
+    div().flex_none().font_family(theme::MONO).type_sm().font_weight(FontWeight::NORMAL).child(label_text(gpui::StyledText::new(short), full.to_owned().into()))
+}
+
+/// A title at TEXT_XL: a side panel's, a dialog's, a commit's, and the first heading of reading
+/// text. One style, in the display cut.
+pub fn title_xl() -> Div {
+    div().font_family(theme::DISPLAY).font_features(theme::features_title()).type_xl().font_weight(FontWeight::SEMIBOLD).text_color(theme::text())
+}
+
+/// A page's title, at TEXT_TITLE in the display cut.
+pub fn title_page() -> Div {
+    div().font_family(theme::DISPLAY).font_features(theme::features_title()).type_title().font_weight(FontWeight::SEMIBOLD).text_color(theme::text())
 }
 
 pub fn action(id: impl Into<ElementId>) -> Stateful<Div> {
@@ -704,13 +715,9 @@ pub fn side_panel_head(
                 .items_center()
                 .gap(px(theme::SPACE_8))
                 .child(
-                    div()
+                    title_xl()
                         .flex_1()
                         .min_w_0()
-                        .font_family(theme::DISPLAY)
-                        .type_xl()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme::text())
                         .child(title),
                 )
                 .child(close),
@@ -730,12 +737,8 @@ pub fn side_panel_head(
                 .child(close),
         )
         .child(
-            div()
+            title_xl()
                 .mt(px(theme::SPACE_8))
-                .font_family(theme::DISPLAY)
-                .type_xl()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(theme::text())
                 .child(title),
         )
 }

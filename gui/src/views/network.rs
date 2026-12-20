@@ -458,14 +458,14 @@ fn diagram(shell: &Shell, w: &World, sources: &[usize], hosts: &[Reached], cx: &
             Verdict::Blocked => theme::danger(),
             Verdict::Unknown => theme::muted(),
         };
-        let (said, bold) = match d.verdict {
-            _ if r.pending => ("Needs approval".to_string(), true),
-            _ if r.unused => (String::new(), false),
-            Verdict::Blocked => (format!("{}×", r.conns), true),
-            _ if r.rate > 50.0 => (fmt_rate(r.rate as f64), false),
-            _ if r.bytes > 0 => (fmt_bytes(r.bytes as f64), false),
-            Verdict::Unknown => ("Not attributed".to_string(), false),
-            _ => (format!("{} conn", r.conns), false),
+        let said = match d.verdict {
+            _ if r.pending => "Needs approval".to_string(),
+            _ if r.unused => String::new(),
+            Verdict::Blocked => format!("{}×", r.conns),
+            _ if r.rate > 50.0 => fmt_rate(r.rate as f64),
+            _ if r.bytes > 0 => fmt_bytes(r.bytes as f64),
+            Verdict::Unknown => "Not attributed".to_string(),
+            _ => format!("{} {}", r.conns, if r.conns == 1 { "connection" } else { "connections" }),
         };
         let said_color = match d.verdict {
             _ if r.pending => theme::attention(),
@@ -473,7 +473,8 @@ fn diagram(shell: &Shell, w: &World, sources: &[usize], hosts: &[Reached], cx: &
             _ if r.rate > 50.0 => theme::body(),
             _ => theme::muted(),
         };
-        let right = num(said.clone()).type_sm().text_color(said_color).when(bold, |d| d.font_weight(FontWeight::SEMIBOLD));
+        // The color carries the state; the weight stays the line's.
+        let right = num(said.clone()).type_sm().text_color(said_color);
         // The traffic of the last 30 seconds, in its own slot beside the figure. A host with none
         // has no chart, and its name takes the slot.
         let activity = (!blocked && !r.unused).then(|| {
@@ -486,11 +487,11 @@ fn diagram(shell: &Shell, w: &World, sources: &[usize], hosts: &[Reached], cx: &
         // What is left for the name: the card less its padding, border, dot, icon, chart and figure.
         let text = cx.text_system();
         let width = |family: &'static str, words: &str| -> f32 {
-            let font = text.resolve_font(&gpui::font(family));
+            let font = text.resolve_font(&gpui::Font { features: theme::features_ui(), ..gpui::font(family) });
             words.chars().filter_map(|c| text.advance(font, px(theme::TEXT_SM), c).ok()).map(|a| f32::from(a.width)).sum()
         };
         // Figures beside a chart share a 64-point column; with no chart the figure takes only its width.
-        let figure_w = width(theme::SANS, &said) * if bold { 1.05 } else { 1. };
+        let figure_w = width(theme::SANS, &said);
         let figure_w = if chart_shown { figure_w.max(64.) } else { figure_w };
         let room = DEST_W - 2. * 10. - 2. - 6. - theme::SPACE_8 * 2.
             - if provider.is_some() { 12. + theme::SPACE_8 } else { 0. }
@@ -1491,7 +1492,6 @@ fn review_row(row: &crate::approve::Row) -> Div {
                 .font_family(MONO)
                 .type_md()
                 .line_height(px(theme::LINE_LG)) // shares the line box of the names beside it
-                .font_weight(FontWeight::SEMIBOLD)
                 .text_color(color)
                 .child(sign),
         )
@@ -1623,7 +1623,16 @@ fn service_ports(shell: &Shell, labels: &[String], cx: &mut Context<Shell>) -> D
                             .flex()
                             .items_center()
                             .gap(px(theme::SPACE_8))
-                            .child(div().flex_1().min_w_0().font_family(MONO).type_base().text_color(theme::text()).clipped(format!("service {label}")))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex()
+                                    .type_base()
+                                    .text_color(theme::text())
+                                    .child(div().flex_none().child("service\u{a0}"))
+                                    .child(div().min_w_0().font_family(MONO).type_sm().line_height(px(theme::LINE_BASE)).clipped(label.clone())), // shares the line box of the word before it
+                            )
                             .child(crate::controls::text_field(&field).w(px(96.)).type_md().font_family(MONO))
                             .child(button),
                     )
@@ -2473,7 +2482,7 @@ pub fn record_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option
     let head = side_panel_head(
         Some(if live { ("Live", theme::working()) } else { ("Ended", theme::muted()) }),
         run.map(|r| div().child(ago_after("record-started", "started", r.started))),
-        div().flex().items_center().gap(px(theme::SPACE_8)).child(div().min_w_0().clipped(project.clone())).child(short_id(&id, 8).font_weight(FontWeight::NORMAL).text_color(theme::muted())),
+        div().flex().items_center().gap(px(theme::SPACE_8)).child(div().min_w_0().clipped(project.clone())).child(short_id(&id, 8).text_color(theme::muted())),
         icon_button("record-close", Glyph::Close, "Closes the network record").on_click(cx.listener(|this, _, _, cx| this.close_record(cx))),
     );
     let drawer = div().size_full().flex().flex_col().bg(theme::rail()).border_l_1().border_color(theme::rule()).occlude().child(head.mb(px(theme::SPACE_16)));
