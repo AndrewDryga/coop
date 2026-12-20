@@ -65,7 +65,7 @@ func seedGrokBroker(selection string) (NativeBrokerSeed, error) {
 		return out, err
 	}
 	out.Helper = helper
-	out.Env["GROK_AUTH_PROVIDER_LABEL"] = "Coop broker - account selected in Coop"
+	out.Env["GROK_AUTH_PROVIDER_LABEL"] = "co:op broker - account selected in co:op"
 	// Grok asks the helper only to sign in or to renew a record it already holds, and a headless run
 	// never signs in, so a new home needs this record to start at all. It holds no grant, and it has
 	// expired so that the first request renews it through the helper. Grok refuses one with no user_id.

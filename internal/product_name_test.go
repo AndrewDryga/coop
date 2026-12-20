@@ -30,8 +30,6 @@ var nameIsData = map[string]string{
 	`Coop Test`:               "a test's Git author",
 	`Coop Fixture`:            "a test's Git author",
 	`Coop Live Test`:          "a live test's Git author",
-	`Coop broker - account`:   "the account label Claude and Grok show for a brokered sign-in",
-	`Coop credential broker`:  "the model provider name in Codex's config",
 	`Coop private run broker`: "the common name of the run broker's certificate",
 }
 

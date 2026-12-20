@@ -1071,7 +1071,7 @@ func (codexAgent) CredentialBroker() CredentialBrokerSpec {
 				// API-key policy grants, so every start ended in refusals nobody could act on.
 				"chatgpt_base_url = \"" + store + "/backend-api\"\n\n" +
 				"[model_providers.coop-broker]\n" +
-				"name = \"Coop credential broker\"\n" +
+				"name = \"co:op credential broker\"\n" +
 				"base_url = \"" + bases.Model + "\"\n" +
 				"env_key = \"OPENAI_API_KEY\"\n" +
 				"wire_api = \"responses\"\n\n" +

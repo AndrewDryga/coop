@@ -97,7 +97,7 @@ func seedClaudeBroker(selection string) (NativeBrokerSeed, error) {
 	out.Files[".credentials.json"] = grant
 	identity, err := nativeJSON(map[string]any{"oauthAccount": map[string]any{
 		"accountUuid": "00000000-0000-4000-8000-000000000001", "organizationUuid": "00000000-0000-4000-8000-000000000002",
-		"emailAddress": nativeBrokerEmail, "displayName": "Coop broker - account selected in Coop"}})
+		"emailAddress": nativeBrokerEmail, "displayName": "co:op broker - account selected in co:op"}})
 	out.Files[".claude.json"] = identity
 	return out, err
 }
