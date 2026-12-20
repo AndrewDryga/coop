@@ -101,30 +101,6 @@ func TestAccountWithoutAnyLoginIsNotRefusedAsOld(t *testing.T) {
 	}
 }
 
-// A home whose history import by an older build never finished cannot be finished by this build, so
-// the launch is refused by name instead of using a half-imported home.
-func TestUnfinishedHistoryImportIsRefusedByName(t *testing.T) {
-	root := t.TempDir()
-	home := filepath.Join(root, "home")
-	imports := filepath.Join(root, "imports")
-	for _, dir := range []string{home, imports} {
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			t.Fatal(err)
-		}
-	}
-	receipt := filepath.Join(imports, "abc.json")
-	if err := os.WriteFile(receipt, []byte(`{"Version":1,"Done":false}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	err := checkNativeHistorySettled(home)
-	if err == nil || !strings.Contains(err.Error(), "never finished") || !strings.Contains(err.Error(), "co:op v12.1.0") {
-		t.Fatalf("err = %v, want a refusal naming the unfinished import", err)
-	}
-	if data, readErr := os.ReadFile(receipt); readErr != nil || string(data) != `{"Version":1,"Done":false}` {
-		t.Fatalf("the receipt changed: %q, %v", data, readErr)
-	}
-}
-
 // Every launch leaves the provider's own login files in profiles/<account>, which is the account's
 // home. A signed-in account whose home holds them, beside a key in the old host-credentials folder,
 // is judged by its canonical record alone and never refused as one an older build saved.

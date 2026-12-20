@@ -136,8 +136,8 @@ func (root *accountAuthorityRoot) holdsOnlyUnpublished() (bool, error) {
 
 // readActiveNativeAccount is readNativeAccount for the question of what an account runs on. A removal
 // that also deleted the account's env file key reads as no record once a key line is back: that line
-// was added after the removal, so the account runs on it as any env file account does. A removal an
-// older build made, which left its key line behind, still reads as removed.
+// was added after the removal, so the account runs on it as any env file account does. A removal
+// made while the account was not the default deleted no key line, so it still reads as removed.
 func readActiveNativeAccount(ctx context.Context, cfg *config.Config, ag agents.Agent, account string) (*accountAuthority, bool, error) {
 	record, exists, err := readNativeAccount(ctx, cfg, ag, account)
 	if err == nil && exists && record.Revoked && record.EnvKeyRemoved && len(AccountEnvKeys(cfg, ag.Name(), account)) > 0 {
@@ -164,8 +164,9 @@ func AccountEnvKeys(cfg *config.Config, provider, account string) []string {
 	return keys
 }
 
-// removedAccountError refuses a removed account. One an older build removed while its API key line
-// stayed in the env file names that line and the command that finishes the removal.
+// removedAccountError refuses a removed account. One removed while it was not the default account,
+// whose removal deleted no key line, names the key line it now has and the command that finishes the
+// removal.
 func removedAccountError(cfg *config.Config, ag agents.Agent, account string, fallback error) error {
 	keys := AccountEnvKeys(cfg, ag.Name(), account)
 	if len(keys) == 0 {
@@ -294,8 +295,9 @@ func removeNativeAuthority(ctx context.Context, cfg *config.Config, provider, ac
 	defer lock.Close()
 	// The default account runs on the provider's key lines, so they go with it: every line naming one
 	// of its keys, whatever its value, and first, under the account's lock, so the record that says
-	// they went is never beside one. A removal an older build made without deleting them is published
-	// again. Any other account never read them, so its removal touches none and says nothing of them.
+	// they went is never beside one. A removal made while the account was not the default deleted
+	// none, so it is published again. Any other account never read them, so its removal touches none
+	// and says nothing of them.
 	isDefault := account == cfg.NativeAuthorityConfig().DefaultProfileOf(provider)
 	if isDefault && len(AccountEnvKeys(cfg, provider, account)) > 0 {
 		if err := RemoveEnvFileKeys(cfg.NativeAuthorityConfig().EnvFile(), ag.CredentialEnvKeys()); err != nil {

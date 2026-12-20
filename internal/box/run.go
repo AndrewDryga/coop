@@ -907,9 +907,6 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 	if spec.ssh, err = attachProjectSSH(cfg, rt, spec, p, policyRepo); err != nil {
 		return -1, err
 	}
-	if err := checkRunHistorySettled(cfg, spec); err != nil {
-		return -1, err
-	}
 	if spec.Review && !spec.FormatCorrection {
 		if p.Review.Compose != "" {
 			composeFile = ComposeFileAt(spec.Repo, p.Review.Compose)

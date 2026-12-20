@@ -77,7 +77,7 @@ func (b ControllerBirth) Validate() error {
 	}
 	maps := []string{"scope", "dispatch", "owners", "runes", "work", "objects", "paths", "devices", "config", "objects_template", "paths_template", "devices_template", "config_template"}
 	programs := []string{"admit_owner", "release_owner", "hierarchy_root"}
-	for name := range guardGeneration(len(b.Programs) - len(programs)) {
+	for name := range guards() {
 		programs = append(programs, name)
 	}
 	if !exactKernelObjects(b.Maps, maps) || !exactKernelObjects(b.Programs, programs) {
@@ -116,12 +116,12 @@ func (r ControllerReady) Validate() error {
 	for _, p := range r.Birth.Programs {
 		programs[p.Name] = p.ID
 	}
-	// Birth.Validate proved the programs are one generation's guards plus the three owner programs.
+	// Birth.Validate proved the programs are the guards plus the three owner programs.
 	if len(r.Links) != len(r.Birth.Programs)-3 {
 		return errors.New("incomplete shared filesystem attachments")
 	}
 	ids := map[uint32]bool{}
-	names := guardGeneration(len(r.Links))
+	names := guards()
 	for _, link := range r.Links {
 		if !names[link.Name] || link.ID == 0 || ids[link.ID] || link.Program != programs[link.Name] {
 			return errors.New("invalid shared filesystem attachment")

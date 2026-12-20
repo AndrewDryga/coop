@@ -65,7 +65,8 @@ func readFilesystemRecord(dir string) (filesystemRecord, error) {
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&record); err != nil {
-		return record, err
+		// A field this build does not know is a shape it never writes: refused, the record kept.
+		return record, fmt.Errorf("filesystem custody record.json has a shape this build does not read: %w", err)
 	}
 	if decoder.Decode(new(any)) != io.EOF {
 		return record, errors.New("unexpected filesystem record data")
@@ -103,16 +104,8 @@ func (r filesystemRecord) validate() error {
 	if r.Pending != "" && !names[r.Pending] {
 		return errors.New("unknown filesystem creation intent")
 	}
-	if len(r.Probes) > 32 {
-		return errors.New("too many filesystem probes")
-	}
-	for _, probe := range r.Probes {
-		if !probe.valid() {
-			return errors.New("invalid filesystem probe record")
-		}
-	}
 	if r.Image != "" && r.Controller == nil {
-		return errFilesystemRecordBeforeController
+		return errFilesystemRecordNoController
 	}
 	if r.Controller != nil {
 		if err := r.Controller.validate(); err != nil {

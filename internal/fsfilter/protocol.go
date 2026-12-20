@@ -58,20 +58,10 @@ var hookNames = []string{
 // recent kernels, so an older one keeps mount-based protection.
 func HookNames() []string { return slices.Clone(hookNames) }
 
-// hookGenerations are the lengths of hookNames that released helpers attached: 13.0.0 attached the
-// first 27. New hooks are only appended, so every generation is a prefix of hookNames. A record an
-// earlier release wrote must still read, so that its own image can retire it; a launch reuses only a
-// controller of its own image.
-var hookGenerations = []int{27, len(hookNames)}
-
-// guardGeneration returns the guard program names of the generation that attached n hooks, or nil
-// when no release attached n.
-func guardGeneration(n int) map[string]bool {
-	if !slices.Contains(hookGenerations, n) {
-		return nil
-	}
-	guards := make(map[string]bool, n)
-	for _, name := range hookNames[:n] {
+// guards returns the names of the guard programs the helper attaches, one for every hook.
+func guards() map[string]bool {
+	guards := make(map[string]bool, len(hookNames))
+	for _, name := range hookNames {
 		guards["guard_"+name] = true
 	}
 	return guards
@@ -90,8 +80,8 @@ func (r Ready) Validate(parent string) error {
 	if r.Status != "ready" || r.Parent != "/"+parent || !ValidParent(parent) || !ValidBootID(r.BootID) || r.CgroupInode == 0 || r.Programs != len(r.Links) || r.Pins < 1 || r.Pins > MaxPaths {
 		return errors.New("invalid filesystem admission receipt")
 	}
-	wanted := guardGeneration(len(r.Links))
-	if wanted == nil {
+	wanted := guards()
+	if len(r.Links) != len(wanted) {
 		return errors.New("invalid filesystem admission receipt")
 	}
 	seenIDs := make(map[uint32]bool, len(r.Links))

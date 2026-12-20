@@ -3,7 +3,7 @@ name: provider-session-history
 description: Native session layouts, lookup bounds, and the large-history regression contract; the pre-v11 import is gone
 subsystem: testing
 sources: [internal/agent/claude.go, internal/agent/codex.go, internal/agent/antigravity.go, internal/agent/antigravity_sessions.go, internal/agent/grok.go, internal/agent/session_history_large_test.go, internal/agent/session_watch.go, internal/box/native_home.go, internal/box/history.go, internal/cli/resume_note.go, internal/agent/agent.go, internal/box/usage.go, internal/box/home_sweep.go, internal/cli/tempreap.go]
-updated: 2026-12-18
+updated: 2026-12-20
 ---
 
 Resume is exact by provider, account, cwd, and canonical UUID. Claude checks one
@@ -47,6 +47,8 @@ lock, judges again, then `os.RemoveAll`; at most 1000 homes per pass. Homes are 
 synced (docs/configuration.md); a synced home would let one machine delete another's history.
 
 ## Changelog
+- 2026-12-20 — removed `checkNativeHistorySettled` and its launch check: nothing current writes the
+  `imports/` receipts it read (task 2026-12-20-legacy-box-leftovers-that-strand-no-data).
 - 2026-12-14 — added the gone-project home sweep and the launch's use stamp on `owner.json` (task
   2026-12-14-remove-agent-homes-of-projects-that-have-been-go).
 - 2026-12-05 — Gemini CLI replaced by Antigravity CLI: replaced the Gemini bucket scan with agy's
@@ -61,7 +63,7 @@ synced (docs/configuration.md); a synced home would let one machine delete anoth
   transcripts' `entrypoint` field.
 - 2026-11-04 — removed the pre-v11 history import with its planners (`NativeHistory`), receipts,
   completion stamps and ACP binding migration (owner decision). A home an older build left with an
-  unfinished import is refused at launch (`checkNativeHistorySettled`); history never imported stays
+  unfinished import was refused at launch (`checkNativeHistorySettled`); history never imported stays
   in the old folders, unread. `history_json.go` stays for Gemini's live resume lookup only.
 - 2026-10-19 — fork records now live in `forkspace.StateDir` (co:op's private folder); a stamp
   taken before the move no longer matches, so the next launch plans the import once more.

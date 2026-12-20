@@ -67,10 +67,11 @@ func TestRemovingAnEnvKeyAccountTakesItsKeyLine(t *testing.T) {
 	}
 }
 
-// A removal an older build made left the key line behind and does not say the key went with it, so
-// the key stays ignored and the refusal names the line and the command that finishes the removal;
-// that command deletes the line, after which an added key runs.
-func TestAnOlderRemovalBesideItsKeyNamesTheWayOut(t *testing.T) {
+// A removal made while the account was not the default deleted no key line and does not say a key
+// went with it, so a key line found once it is the default stays ignored and the refusal names the
+// line and the command that finishes the removal; that command deletes the line, after which an
+// added key runs.
+func TestARemovalThatDeletedNoKeyNamesTheWayOut(t *testing.T) {
 	cfg := &config.Config{ConfigDir: t.TempDir()}
 	ag, _ := agents.Get("antigravity")
 	spec := nativeAccountSpec(ag)
@@ -88,7 +89,7 @@ func TestAnOlderRemovalBesideItsKeyNamesTheWayOut(t *testing.T) {
 		t.Fatal(err)
 	}
 	if ProfileCredentialReady(cfg, "antigravity", "default", time.Now()) {
-		t.Fatal("a key an older removal left behind counts as a sign-in")
+		t.Fatal("a key beside a removal that deleted none counts as a sign-in")
 	}
 	_, _, err = previewNativeAuthority(t.Context(), cfg, ag, "default")
 	if err == nil || !strings.Contains(err.Error(), "GEMINI_API_KEY in "+cfg.EnvFile()) || !strings.Contains(err.Error(), "coop credentials antigravity default rm") {

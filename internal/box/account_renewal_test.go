@@ -162,8 +162,8 @@ func TestAccountRenewalCompletesAKeptAnswerWithoutTheProvider(t *testing.T) {
 	}
 }
 
-// An answer kept without an arrival time (Coop v11.3.0 and earlier) is refused by name, a grant or an
-// error answer alike, and the journal stays as it is.
+// An answer kept without an arrival time is a journal this build never writes: it is refused, a
+// grant or an error answer alike, and the journal stays as it is.
 func TestAccountRenewalRefusesAnUndatedKeptAnswer(t *testing.T) {
 	for _, received := range []string{`{"grant":"inert-kept-grant"}`, `{"error":"temporarily_unavailable"}`} {
 		cfg, _ := newRenewalAuthority(t)
@@ -180,7 +180,7 @@ func TestAccountRenewalRefusesAnUndatedKeptAnswer(t *testing.T) {
 			called = true
 			return nil, nil
 		})
-		if !errors.Is(err, errAccountRenewalUndated) || !errors.Is(err, errAccountRenewalUncertain) || called || !arrived.IsZero() {
+		if !errors.Is(err, errAccountRenewalUncertain) || called || !arrived.IsZero() {
 			t.Fatalf("read past an undated kept answer %s = %v (called %v)", received, err, called)
 		}
 		if after, err := os.ReadFile(journal); err != nil || string(after) != string(before) {

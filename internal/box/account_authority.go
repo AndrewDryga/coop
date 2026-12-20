@@ -37,7 +37,6 @@ type accountAuthority struct {
 	// so a key line found there now was added after it, and the account runs on that key again.
 	EnvKeyRemoved bool              `json:"env_key_removed,omitempty"`
 	Renewal       string            `json:"renewal,omitempty"`
-	Migration     string            `json:"migration,omitempty"`
 	Selection     string            `json:"selection,omitempty"`
 	Principal     string            `json:"principal,omitempty"`
 	Artifacts     map[string][]byte `json:"artifacts,omitempty"`
@@ -239,11 +238,8 @@ func validateAccountAuthority(spec accountAuthoritySpec, account string, record 
 	if record.Version != 1 || record.Provider != spec.Provider || record.Account != account || record.Epoch == 0 || record.Revision == 0 {
 		return errors.New("canonical credential selection/version mismatch")
 	}
-	for _, receipt := range []string{record.Renewal, record.Migration} {
-		if receipt == "" {
-			continue
-		}
-		decoded, err := hex.DecodeString(receipt)
+	if record.Renewal != "" {
+		decoded, err := hex.DecodeString(record.Renewal)
 		if err != nil || len(decoded) != 16 {
 			return errors.New("invalid canonical renewal receipt")
 		}

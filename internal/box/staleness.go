@@ -230,7 +230,7 @@ func EarlierManagedBase(cfg *config.Config) (builtBy string, ok bool) {
 
 // BaseImageSkew reports whether the base image was built from a different box definition
 // than this binary carries (e.g. `coop update --self-only` without the rebuild), and by
-// which coop version. Best-effort: no stamp (image built by an older coop, or elsewhere)
+// which coop version. Best-effort: no stamp (image built elsewhere, or its stamp removed)
 // reads as no skew — never nag on a guess. A managed base names its definition in its tag, so
 // only an operator's COOP_BASE_IMAGE can drift this way.
 func BaseImageSkew(cfg *config.Config, img string) (builtBy string, skewed bool) {

@@ -57,23 +57,6 @@ func UsageQuotaAuthority(cfg *config.Config, provider, account string) (agents.U
 	return input, nil
 }
 
-// An import of retained history by an older build that never finished leaves the home unusable.
-func checkRunHistorySettled(cfg *config.Config, spec RunSpec) error {
-	if !spec.Homes || spec.Login {
-		return nil
-	}
-	for _, name := range credentialScope(cfg, spec) {
-		home, err := cfg.NativeHome(name)
-		if err != nil {
-			continue
-		}
-		if err := checkNativeHistorySettled(home); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 // AccountQuota reads one account's provider allowance, as `coop usage` shows it, within ctx's
 // deadline. An account that is not signed in is not read and answers a SignInError; so does one
 // whose provider refused the sign-in during the read, which renews the account's token as a run

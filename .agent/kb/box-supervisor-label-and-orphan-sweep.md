@@ -117,8 +117,7 @@ supervisor and Compose labels, so a survey that finds nothing still costs exactl
 the scripted process E2Es pin that count. A broker is removed by `{coop=broker, coop.host=<dead>}`
 but not counted in the launch's "Removed N boxes" line, and a broker with a Compose label is never
 removed. The open broker's private directory (`coop-broker-*`, holding the run's real credentials)
-lives in the run's folder under the private runfiles root and goes with it (`runFolderUnused`); its
-`tempPrefixes` entry only clears the TMPDIR folders earlier versions left.
+lives in the run's folder under the private runfiles root and goes with it (`runFolderUnused`).
 `SurveyOrphanBoxes` returns the dead supervisors' brokers beside the boxes; `coop doctor` reports
 the boxes only. The same listing yields `OtherHost`: this workspace's boxes, brokers and per-run
 services that another host supervises, which no sweep will ever remove, with `OtherHostProjects`
@@ -316,6 +315,8 @@ Traps:
   point at a fresh temp root.
 
 ## Changelog
+- 2026-12-20 — dropped the `coop-broker-` temp prefix: the broker folder lives in the run's folder
+  (task 2026-12-20-legacy-box-leftovers-that-strand-no-data).
 - 2026-12-20 — `legacyLabelsAreLocal` renamed `hostlessRecordsAreLocal`: current filtered runs still
   write a host-less run record when `thisHost` fails (task 2026-12-20-legacy-networkstate-old-records).
 - 2026-12-14 — the daily pass reaps dead per-run services of every workspace (`ReapDeadRunServices`)

@@ -25,10 +25,10 @@ const filesystemLabel = "coop.filesystem.parent"
 var errFilesystemUnsupported = errors.New("this Docker setup does not support kernel filesystem protection")
 var errFilesystemCustodyPending = errors.New("filesystem cleanup requires reconciliation")
 
-// errFilesystemRecordBeforeController names a custody record written on 2026-11-01 and 2026-11-02,
-// when the protection helper ran its own image and no shared controller. It is neither read nor
-// retired here: it stays on disk and its protection keeps holding.
-var errFilesystemRecordBeforeController = errors.New("filesystem custody record from before the shared filesystem controller (builds of 2026-11-01 and 2026-11-02); it is left as it is and its protection keeps holding; let a co:op v12.1.0 build retire it, then use this one")
+// errFilesystemRecordNoController refuses a custody record that names a helper image but no
+// controller, a shape this build never writes. Its retirement needs the controller, so the record
+// stays on disk and its protection keeps holding.
+var errFilesystemRecordNoController = errors.New("filesystem custody record names a helper image but no controller, which this build does not read; it is left as it is")
 
 type filesystemRecord struct {
 	Controller                            *filesystemControllerRecord `json:",omitempty"`
@@ -46,10 +46,6 @@ type filesystemRecord struct {
 	Profile                               fsfilter.Profile
 	WorkloadImage                         string
 	HelperStartedAt                       time.Time
-
-	// Probes lists share-check folders that earlier Coop versions made in project roots.
-	// Admissions no longer make them; retiring an old record removes any a crash left.
-	Probes []filesystemProbeRecord `json:",omitempty"`
 
 	// PendingSince dates Pending's create; a later write of the record must not move it.
 	PendingSince *time.Time `json:",omitempty"`
@@ -501,14 +497,9 @@ func (a *filesystemAdmission) closeContext(ctx context.Context) error {
 		// Never reached for a record read from disk (validate refuses it first); this keeps the
 		// record, and so the protection, if a record built in memory ever gets here.
 		if a.record.Controller == nil {
-			return errFilesystemRecordBeforeController
+			return errFilesystemRecordNoController
 		}
 		if err := a.retireSharedPolicy(ctx); err != nil {
-			return err
-		}
-	}
-	for _, p := range a.record.Probes {
-		if err := p.close(); err != nil {
 			return err
 		}
 	}

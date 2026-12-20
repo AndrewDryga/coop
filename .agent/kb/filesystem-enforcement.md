@@ -3,7 +3,7 @@ name: filesystem-enforcement
 description: APFS (Mac) and ext4/xfs (Linux) Docker admissions enforce secret objects and Unicode path rules with packaged BPF hooks, guarded execution and durable cleanup custody; systemd slices under Docker's systemd cgroup driver
 subsystem: box
 sources: [internal/box/apple_services.go, internal/box/apple_admission.go, internal/box/service_observation.go, internal/cli/tempreap.go, internal/cli/net_approve.go, internal/box/caseapproval.go, internal/box/run.go, internal/box/filesystem.go, internal/box/filesystem_controller.go, internal/fsfilter/controller.go, internal/fsfilter/assets/shared.h, cmd/coop-fs/controller_linux.go, internal/box/filesystem_controller_live_test.go, internal/box/filesystem_diagnostics.go, internal/box/filesystem_snapshot.go, internal/box/mounts.go, internal/box/launch_sections.go, internal/box/filesystem_walk.go, internal/box/filesystem_execution.go, internal/box/filesystem_services.go, internal/box/filesystem_recover.go, internal/box/filesystem_probe.go, internal/box/hidden_files.go, internal/fsfilter/policy.go, internal/fsfilter/unicode.go, internal/fsfilter/protocol.go, internal/fsfilter/assets/filter.c, internal/fsfilter/assets/loader.c, internal/fsimage/image.go, internal/fsimage/Dockerfile, cmd/coop-fs/main_linux.go, cmd/coop-fs/admit_linux.go, internal/cli/doctor.go, internal/box/filesystem_live_test.go, internal/box/filesystem_partial_live_test.go, internal/box/filesystem_preload_live_test.go, internal/box/filesystem_normalizer_live_test.go, internal/box/testdata/filesystem_normalizer_fixture.c, internal/box/testdata/filesystem_late_modes.py, internal/box/testdata/filesystem_late_links.py, internal/runtime/docker_image.go, internal/runtime/docker_lifecycle.go, internal/runtime/docker_execution.go, internal/box/filesystem_cgroups.go, internal/box/filesystem_profile_linux.go, internal/systemdbus/systemdbus.go, cmd/coop-fs/slices_linux.go, internal/runtime/selinux.go, internal/box/filesystem_apparmor.go, internal/fsfilter/apparmor.go, cmd/coop-fs/apparmor_linux.go, internal/cli/setup_cmd.go]
-updated: 2026-12-18
+updated: 2026-12-20
 ---
 
 ## Selection and policy
@@ -152,9 +152,9 @@ AF_UNIX peer by path without opening it, so `unix_stream_connect` and `unix_may_
 bound path (`bpf_skc_to_unix_sock`, since a cast of the hook's `sock` is refused by the verifier) the
 write rule; abstract and unbound peers pass. The helper's argument check derives its program and link
 counts from the loader's hook table (`GUARDS`). A new hook goes at the END of `hookNames` and the
-loader table (plus the test copy in filesystem_controller_test.go and filter_test.go's BLIND lists), and
-its new length joins `hookGenerations`: records an earlier release wrote must still validate, or the
-controller scan fails every launch and recovery can't retire them with their own image. Global attachments apply
+loader table (plus the test copy in filesystem_controller_test.go and filter_test.go's BLIND lists). A
+receipt must name every hook (`guards`), so a record whose helper attached fewer fails to read: the
+controller scan then fails every launch and recovery keeps the record until it is removed. Global attachments apply
 only to the frozen cgroup parent and its descendants. Every deny is EACCES (`DENIED` in filter.c), not
 EPERM: a PATH search (glibc/musl execvp, libuv's spawn in Node) moves past a folder that answers
 EACCES or a "not found" error but stops at EPERM, which ended `pnpm exec` and `env tool`. A
@@ -381,15 +381,10 @@ Docker Desktop no longer running after a move to OrbStack) keeps its custody. On
 session's service stop warned about it, and a service start with filesystem admissions
 (`startServicesFileContext`, `preparedFilteredServices.start`) failed over it.
 
-Records written before 2026-11-03 list `.coop-fs-probe-*` folders the old per-launch probe made
-at each root, so the record keeps an `omitempty` `Probes` field and retirement still removes one a
-crash left. That cleanup does not compare persisted device numbers or recursively delete a path.
-It holds the directory, validates at most six known inert leaves, unlinks only those leaves,
-rechecks the current name, and removes only an empty directory. Inode is a replacement warning;
-semantic contents supply deletion authority. Partial cleanup is retryable; foreign contents stay
-intact. Walks treat any probe-named folder as ordinary project content. A launch from an older
-binary that is still running (an editor's agent server keeps its binary until restart) can still
-make one, and a new walk that loses it mid-read fails that launch once; a retry succeeds.
+A custody record of a shape this build never writes does not read: a field it does not know (the
+decoder disallows them) or a helper image with no controller (`errFilesystemRecordNoController`).
+Recovery and service reuse leave such a record and its folder as they are, and controller recovery
+keeps every controller while any admission record cannot be read, so its protection keeps holding.
 
 ## Apple service reuse
 
@@ -444,6 +439,11 @@ The Docker preload fixture adds its failure cases to a private build of `shared.
 Each function needs its own fault setting or the test loader fails to compile.
 
 ## Changelog
+
+- 2026-12-20 — removed the `Probes` list and its probe folder cleanup, the 13.0.0 hook generation
+  (`hookGenerations`) and the refusal that named the builds before the shared controller (owner
+  decision: no older state is read). A record of either shape is refused plainly and left as it is
+  (task 2026-12-20-legacy-box-leftovers-that-strand-no-data).
 
 - 2026-12-15 — Checked filtered image selection and mount fallback against
   `TestFilesystemFirstLaunchAfterFilteredBuild` and a first-launch 404 on case-insensitive APFS.

@@ -24,11 +24,6 @@ const (
 
 var errAccountRenewalUncertain = errors.New("an interrupted credential renewal could not be finished; run coop login")
 
-// errAccountRenewalUndated names a kept answer without an arrival time, as Coop v11.3.0 and earlier
-// kept them. It is left as it is, and refuses like any renewal that cannot be finished.
-var errAccountRenewalUndated = errors.Join(errAccountRenewalUncertain,
-	errors.New("the interrupted renewal was kept by co:op v11.3.0 or earlier, which recorded no arrival time; open this account once with co:op v12.1.0, or run coop login to replace it"))
-
 // accountRefusal is the provider refusing the saved grant of one record (agents.ErrRenewalRefused),
 // which only a new sign-in fixes. Every command reads it to say so without asking the provider, and
 // renewal reads it to stop sending that grant. It names the record it was written for, so any
@@ -232,9 +227,7 @@ func (root *accountAuthorityRoot) settleRenewal(spec accountAuthoritySpec, accou
 		return current, errAccountRenewalUncertain
 	case len(pending.Received) == 0:
 		return current, root.clearRenewal()
-	case pending.ReceivedAt == 0:
-		return current, errAccountRenewalUndated
-	case spec.Complete == nil:
+	case pending.ReceivedAt == 0 || spec.Complete == nil:
 		return current, errAccountRenewalUncertain
 	}
 	next := cloneAccountAuthority(current)

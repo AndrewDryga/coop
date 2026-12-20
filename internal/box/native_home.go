@@ -5,16 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	agents "github.com/AndrewDryga/coop/internal/agent"
 	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/randid"
-	"github.com/AndrewDryga/coop/internal/safefile"
 )
 
 // Ownership is outside the mounted home. A writable native index or settings file
@@ -60,7 +57,8 @@ func PrepareNativeHome(ctx context.Context, cfg *config.Config, provider, accoun
 }
 
 // setAsideUnpublishedHome moves a home whose setup never published to a unique name beside it. A
-// home that anything used (its auth custody or the history imports of older builds exist) is refused instead.
+// home that anything used (its auth custody, or an imports folder this build never writes) is refused
+// instead, and left as it is.
 func setAsideUnpublishedHome(root *accountAuthorityRoot) error {
 	for _, used := range []string{"auth", "imports"} {
 		if _, err := os.Lstat(filepath.Join(root.path, used)); !errors.Is(err, os.ErrNotExist) {
@@ -173,45 +171,4 @@ func prepareNativeHome(ctx context.Context, cfg *config.Config, provider, accoun
 		return "", fmt.Errorf("native home publication needs recovery: %w", err)
 	}
 	return home, nil
-}
-
-// checkNativeHistorySettled refuses a home whose history import by an older build never finished:
-// this build cannot finish it, and launching would use a half-imported home. Checked under the
-// run's shared home lease.
-func checkNativeHistorySettled(home string) error {
-	root, err := safefile.OpenRoot(filepath.Join(filepath.Dir(home), "imports"))
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	defer root.Close()
-	for {
-		entries, readErr := root.ReadDir(128)
-		for _, entry := range entries {
-			if !strings.HasSuffix(entry.Name(), ".json") {
-				continue
-			}
-			file, err := safefile.OpenRegular(root, entry.Name())
-			if err != nil {
-				return err
-			}
-			var receipt struct {
-				Version int
-				Done    bool
-			}
-			decodeErr := json.NewDecoder(file).Decode(&receipt)
-			closeErr := file.Close()
-			if decodeErr != nil || closeErr != nil || receipt.Version != 1 || !receipt.Done {
-				return fmt.Errorf("the history import of %s was started by an older co:op and never finished; open this project once with co:op v12.1.0, which finishes it, then try again", filepath.Dir(home))
-			}
-		}
-		if errors.Is(readErr, io.EOF) {
-			return nil
-		}
-		if readErr != nil {
-			return readErr
-		}
-	}
 }
