@@ -5450,6 +5450,9 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         click(cx, right - 56., header);
         send(cx, vec![]);
         check("Connections pages forward and back without moving Network", older < -46. && at(&list) == 0. && at(&page) == 0.);
+        // The simulation is held still for the gestures: a step between them adds or drops a
+        // connection row, which moves the list's end under a list that stands at it.
+        let ran = window.update(cx, |shell, _, _| shell.shared().active.swap(false, std::sync::atomic::Ordering::Relaxed)).unwrap_or(true);
         turn(cx, -40., gpui::TouchPhase::Started);
         turn(cx, -40., gpui::TouchPhase::Moved);
         let first = (at(&list), at(&page));
@@ -5477,6 +5480,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         turn(cx, 40., gpui::TouchPhase::Started);
         turn(cx, 40., gpui::TouchPhase::Moved);
         let back = (at(&list), at(&page));
+        let _ = window.update(cx, |shell, _, _| shell.shared().active.store(ran, std::sync::atomic::Ordering::Relaxed));
         let ok = room.0 > 100.
             && room.1 > 100.
             && first.0 <= -70.
