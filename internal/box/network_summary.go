@@ -8,10 +8,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/AndrewDryga/coop/internal/config"
 	"github.com/AndrewDryga/coop/internal/egress"
 	"github.com/AndrewDryga/coop/internal/networkreport"
 	"github.com/AndrewDryga/coop/internal/networkstate"
 	"github.com/AndrewDryga/coop/internal/networkview"
+	"github.com/AndrewDryga/coop/internal/project"
 	"github.com/AndrewDryga/coop/internal/ui"
 )
 
@@ -374,4 +376,70 @@ func NetworkRuleText(rule egress.Rule) string {
 		b.WriteString(" codes " + strings.Join(codes, ","))
 	}
 	return b.String()
+}
+
+// awaitingAccess names what the project file asks for beyond its approval: the kinds of access a
+// box that runs on the approval does not have yet. It is read when the box starts, from the file
+// and the approval as they are then, so it is right for a box started long after its session was
+// admitted and stops once the request is approved. Nothing is named without an approval, for a
+// box that only holds a session, or when the comparison cannot be made.
+func awaitingAccess(cfg *config.Config, spec RunSpec, p *project.Project, policyRepo string) []string {
+	if p == nil || spec.ControllerJob || spec.Login || spec.FormatCorrection || spec.HandshakeOnly || spec.networkSmoke != nil ||
+		spec.CapturedEgress.HoldsOnly() || cfg.Egress == "none" {
+		return nil
+	}
+	canonical, err := canonicalProjectDir(policyRepo)
+	if err != nil {
+		return nil
+	}
+	exposed, err := networkExposureRoots(cfg, spec)
+	if err != nil {
+		return nil
+	}
+	root, err := NetworkStatePath()
+	if err != nil {
+		return nil
+	}
+	approval, err := priorApproval(root, canonical, exposed)
+	if err != nil || approval == nil {
+		return nil
+	}
+	var waits []string
+	if cfg.Egress == string(egress.Filtered) {
+		if p.Box.Egress == string(egress.Open) {
+			waits = append(waits, "unrestricted network access")
+		}
+		if rules, err := egress.NormalizeRules(p.Box.EgressRules); err == nil {
+			if add, _ := NetworkRuleDiff(approval.Envelope, rules); len(add) != 0 {
+				waits = append(waits, "network rules")
+			}
+		}
+	}
+	for name := range p.Box.Secrets {
+		if _, ok := approval.Secrets[name]; !ok {
+			waits = append(waits, "API secrets")
+			break
+		}
+	}
+	for _, host := range p.Box.SSH {
+		want := networkstate.SSHRequest(host)
+		if !slices.ContainsFunc(approval.SSH, func(g networkstate.SSHGrant) bool { return sameJSON(g.Request(), want) }) {
+			waits = append(waits, "SSH hosts")
+			break
+		}
+	}
+	return waits
+}
+
+// awaitingApprovalNote is the section the agent's instructions get when the project asks for more
+// access than was approved and the box runs on the approval, so it names the wait instead of
+// retrying what the change would add.
+func awaitingApprovalNote(waits []string) string {
+	if len(waits) == 0 {
+		return ""
+	}
+	return "\n# Network change waiting for approval\n" +
+		".agent/project.yaml asks for " + strings.Join(waits, ", ") + " that nobody approved yet.\n" +
+		"This box has only the access approved before, so what the change adds is not available.\n" +
+		"Don't retry it or work around it. Say what waits; the human approves it with \"coop approve\" on the host.\n"
 }

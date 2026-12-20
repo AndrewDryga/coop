@@ -134,7 +134,8 @@ Say an agent should check logs on `deploy.example.com` as the `deploy` user.
    ```
 
 After that, every run in this project can sign in to that server until you remove it from
-`box.ssh`. After any change to the list, runs don't start until you run `coop approve` again.
+`box.ssh`. After you remove or change an approved entry, runs don't start until you run
+`coop approve` again. After you only add an entry, runs start without it until you approve it.
 
 For GitHub, add this entry, and `git push` over SSH works in the box:
 
@@ -383,7 +384,8 @@ Each line is a method and an `https` URL. The method is `GET`, `HEAD`, `POST`, `
 A project can list up to 16 secrets, 64 lines per secret and 32 hosts in total.
 
 `coop approve` records each secret's requests with the project's network approval. After you
-change the list, filtered and open runs don't start until you approve it again. Offline runs don't
+remove or change an approved secret, filtered and open runs don't start until you approve it again.
+After you only add a secret, they start without it until you approve it. Offline runs don't
 use secrets. A remote session gets its secrets from its controller. See
 [the session API](session-api.md#api-secrets-in-remote-sessions).
 

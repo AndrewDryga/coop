@@ -178,8 +178,8 @@ func ApprovedSSH(cfg *config.Config, spec RunSpec) ([]networkstate.SSHGrant, err
 	return approvedRunSSH(cfg, spec, p.Box.SSH, policyRepo)
 }
 
-// approvedRunSSH is the approved grants of the project's box.ssh, refused unless the file asks for
-// exactly what was approved.
+// approvedRunSSH is the approved grants of the project's box.ssh, refused unless the file still asks
+// for every approved host as approved. Hosts it asks for beyond those wait for approval.
 func approvedRunSSH(cfg *config.Config, spec RunSpec, requested []project.SSHHost, policyRepo string) ([]networkstate.SSHGrant, error) {
 	if len(requested) == 0 {
 		return nil, nil
@@ -195,7 +195,8 @@ func approvedRunSSH(cfg *config.Config, spec RunSpec, requested []project.SSHHos
 	return approved, nil
 }
 
-// sshApproval is the project's approved box.ssh grants and whether the file asks for exactly them.
+// sshApproval is the project's approved box.ssh grants and whether the file still asks for every one
+// of them as approved.
 func sshApproval(cfg *config.Config, spec RunSpec, requested []project.SSHHost, policyRepo string) (approved []networkstate.SSHGrant, matches bool, canonical string, err error) {
 	if canonical, err = canonicalProjectDir(policyRepo); err != nil {
 		return nil, false, "", err
@@ -215,12 +216,9 @@ func sshApproval(cfg *config.Config, spec RunSpec, requested []project.SSHHost, 
 	if approval != nil {
 		approved = approval.SSH
 	}
-	matches = len(approved) == len(requested)
-	for _, host := range requested {
-		want := networkstate.SSHRequest(host)
-		matches = matches && slices.ContainsFunc(approved, func(g networkstate.SSHGrant) bool { return sameJSON(g.Request(), want) })
-	}
-	return slices.Clone(approved), matches, canonical, nil
+	// A file that names more hosts than were approved matches too: the launch gets the approved
+	// ones while the rest wait for approval.
+	return slices.Clone(approved), approval.KeepsSSH(requested), canonical, nil
 }
 
 // sshAgentNotes say why ssh in the box will find no key: no agent, an agent Coop cannot reach, or

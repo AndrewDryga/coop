@@ -96,7 +96,9 @@ func ProjectNetworkAccess(ctx context.Context, cfg *config.Config, repo string) 
 func (a NetworkAccess) withRefusal(p *project.Project) NetworkAccess {
 	a.Refused = approvalRefusal(p, a.RequestedMode)
 	if a.Refused != nil && a.Pending != nil {
+		additive := a.Pending.Additive // a launch still runs on the approval, whatever approve says of the request
 		a.Pending = unapprovable(a.Refused)
+		a.Pending.Additive = additive
 	}
 	return a
 }

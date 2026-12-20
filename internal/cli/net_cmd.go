@@ -356,7 +356,7 @@ func (a *app) netAccess(asJSON bool) (int, error) {
 	// A box stuck on service rules nobody asked for yet is refused at every launch, so this view says
 	// so too. Under a pending request, the review comes first.
 	var services *box.ServicesNeedRules
-	if access.Pending == nil {
+	if access.Pending == nil || access.Pending.Additive {
 		if services, err = box.ProjectServicesRefusal(ctx, a.cfg, repo); err != nil {
 			return 1, err
 		}
@@ -412,14 +412,20 @@ const (
 	netPendingReview   = "Review changes: coop approve"
 	netRefusedHeadline = "New runs cannot start"
 	netRefusedFix      = "Change " + project.File + ", then review it: coop approve"
+	// A request that only adds to the approval stops nothing: new runs start without what it adds.
+	netOnApprovalHeadline = "New runs use your last approval"
 )
 
 // netPendingWords is the headline and the remedy of a pending request.
 func netPendingWords(access box.NetworkAccess) (string, string) {
+	headline, remedy := netPendingHeadline, netPendingReview
 	if access.Refused != nil {
-		return netRefusedHeadline, netRefusedFix
+		headline, remedy = netRefusedHeadline, netRefusedFix
 	}
-	return netPendingHeadline, netPendingReview
+	if access.Pending != nil && access.Pending.Additive {
+		headline = netOnApprovalHeadline
+	}
+	return headline, remedy
 }
 
 // writeNetAccess answers the one question a person arrives with: what can a

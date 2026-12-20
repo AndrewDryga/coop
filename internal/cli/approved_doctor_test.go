@@ -130,7 +130,7 @@ func (e doctorEvidence) render(t *testing.T) string {
 		for _, def := range doctorCloneChecks {
 			clone.record(def, e.verdicts[def.id] == "PASS")
 		}
-		reportSSHHost(sshAccess, e.sshKeys, e.sshErr, e.sshGrants, e.sshPending, nil)
+		reportSSHHost(sshAccess, e.sshKeys, e.sshErr, e.sshGrants, e.sshPending, false, nil)
 		reportSyncedSettings(report, e.settings)
 		e.survey(report)
 		report.print()

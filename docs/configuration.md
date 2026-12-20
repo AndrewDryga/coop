@@ -304,7 +304,8 @@ box:
 
 The list holds up to 16 servers. co:op refuses a mistake with a message that gives the entry's
 number, for example `.agent/project.yaml: box.ssh entry 2 host "10.0.0.5" is an address; use the
-server's host name`. After any change to the list, run `coop approve` again before the next run.
+server's host name`. After any change to the list, run `coop approve` again. Until then, runs stop if an approved entry
+changed or is gone, and start without the new entries if you only added some.
 When a server changes its host key, set `host_key:` to the new fingerprint and run `coop approve`.
 
 ### Review checks
@@ -498,8 +499,9 @@ is the same as without `--json`.
 `host` for `COOP_EGRESS`, `project` or `default`), `summary` (the sentence `coop net` prints),
 `approved_rules` (in the form `box.egress_rules` takes), `approved_secrets` (names only),
 `approved_ssh` (`host`, `port`, `user`) and, when new runs wait for `coop approve`, `pending` with
-its `headline`, `reason`, `remedy`, `refused` (true when the request itself must change) and the
-rules it would `add` and `remove`. `services_missing_files` lists each file the approved services
+its `headline`, `reason`, `remedy`, `refused` (true when the request itself must change),
+`runs_on_approval` (true when the request only adds to the approval, so new runs start with the
+approved access) and the rules it would `add` and `remove`. `services_missing_files` lists each file the approved services
 need and the host does not have, with its `service` and its `path` in the repository.
 
 When a command run with `--json` fails, it prints one object on stdout,

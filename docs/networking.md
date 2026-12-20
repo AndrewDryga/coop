@@ -842,7 +842,7 @@ co:op refuses each request below with the message shown. For a rule in `.agent/p
 | `-v /var/run:/x` (or any mount of `/run`, `/proc`, `/sys`, `/dev`, `/`, or the Docker socket's directory) | `a filtered box cannot mount …: it is or holds …, which reaches Docker or the kernel` |
 | `protocol: ssh` in a network rule | `SSH hosts go under box.ssh in .agent/project.yaml, not in network rules` |
 | `--ssh` with `--egress offline` | `Cannot combine "--egress offline" and "--ssh" in "coop claude"` · `--ssh needs network access. Use --egress filtered or open, or leave out --ssh.` (exit 2) |
-| a project file with an unapproved rule, or a changed rule | `<Agent> cannot start because the network rules are not approved yet`, or `… because the network rules changed since your last approval` · `Review it: coop approve` |
+| a project file with a rule and no approval, or with an approved rule dropped or changed | `<Agent> cannot start because the network rules are not approved yet`, or `… because the network rules changed since your last approval` · `Review it: coop approve` |
 | a `box.egress` changed after the project's approval | `<Agent> cannot start because the network mode changed to offline since your last approval` · `Review it: coop approve`. With `COOP_EGRESS=open` set, it adds `, and COOP_EGRESS=open does not override an approval` |
 | a project file with a rule that `coop approve` refuses | `<Agent> cannot start because the network settings cannot be approved:` and the reason above · `Change .agent/project.yaml, then review it: coop approve` |
 | an `--egress-rules` file inside the project | `egress rules file <path> is inside <project>, which the box can reach — keep the rules file outside the project` |
@@ -1306,11 +1306,31 @@ If the project's request differs from your saved approval, co:op treats it as pe
 - Every launch stops before starting a box or its main process. The launch explains why and prints
   `Review it: coop approve`. This applies to `coop run`, an agent command such as `coop claude`,
   `coop loop`, an interactive fork, fork ACP, and a fork review or merge gate.
+- A request that only adds to your approval does not stop a launch. See
+  [additions to an approval](#additions-to-an-approval).
 - If `coop approve` would refuse the request, a launch and `coop net` give its reason and ask you to
   change `.agent/project.yaml` first.
 - `coop acp` connects your editor anyway and runs no agent until you approve. See
   [editors](integrations.md#when-the-project-box-is-not-ready). A withdrawn approval, a replaced
   project folder or an offline setting still stops it.
+
+#### Additions to an approval
+
+When the project already has an approval and the request keeps everything in it, new runs start with
+the approved access while the rest waits for `coop approve`. The request may add network rules,
+`box.secrets` entries and `box.ssh` hosts, and may change `box.egress` from `filtered` to `open`.
+The run gets none of what the request adds.
+
+- The launch prints the reason and `Review the change: coop approve`.
+- The agent's instructions say which kinds of access wait, so it reports the wait instead of
+  retrying.
+- `coop init` and `coop net` show `⚠ New runs use your last approval` with the same comparison.
+  `coop net --json` and `coop status --json` set `pending.runs_on_approval`.
+- After `coop approve`, new runs get the new access. An editor session replaces its idle boxes.
+
+A request that removes or changes anything you approved still stops every launch: a rule, secret or
+SSH host that is dropped or reads differently, a secret's `optional` mark, an approved Compose
+service whose definition changed, or a narrower `box.egress`. A project with no approval stops too.
 
 After you add `registry.npmjs.org` to a project that has `api.github.com` approved, `coop net`
 prints:

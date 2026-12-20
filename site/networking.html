@@ -1043,7 +1043,7 @@ another tag or a container still uses it, and a run on the same files says why i
 <td><code>Cannot combine &#34;--egress offline&#34; and &#34;--ssh&#34; in &#34;coop claude&#34;</code> · <code>--ssh needs network access. Use --egress filtered or open, or leave out --ssh.</code> (exit 2)</td>
 </tr>
 <tr>
-<td>a project file with an unapproved rule, or a changed rule</td>
+<td>a project file with a rule and no approval, or with an approved rule dropped or changed</td>
 <td><code>&lt;Agent&gt; cannot start because the network rules are not approved yet</code>, or <code>… because the network rules changed since your last approval</code> · <code>Review it: coop approve</code></td>
 </tr>
 <tr>
@@ -1618,15 +1618,33 @@ keys aren&#39;t trusted stays out of the approval and stays pending, as after a 
 <li>Every launch stops before starting a box or its main process. The launch explains why and prints
 <code>Review it: coop approve</code>. This applies to <code>coop run</code>, an agent command such as <code>coop claude</code>,
 <code>coop loop</code>, an interactive fork, fork ACP, and a fork review or merge gate.</li>
+<li>A request that only adds to your approval does not stop a launch. See
+<a href="#additions-to-an-approval">additions to an approval</a>.</li>
 <li>If <code>coop approve</code> would refuse the request, a launch and <code>coop net</code> give its reason and ask you to
 change <code>.agent/project.yaml</code> first.</li>
 <li><code>coop acp</code> connects your editor anyway and runs no agent until you approve. See
 <a href="integrations.html#when-the-project-box-is-not-ready">editors</a>. A withdrawn approval, a replaced
 project folder or an offline setting still stops it.</li>
 </ul>
+<h4 id="additions-to-an-approval">Additions to an approval</h4>
+<p>When the project already has an approval and the request keeps everything in it, new runs start with
+the approved access while the rest waits for <code>coop approve</code>. The request may add network rules,
+<code>box.secrets</code> entries and <code>box.ssh</code> hosts, and may change <code>box.egress</code> from <code>filtered</code> to <code>open</code>.
+The run gets none of what the request adds.</p>
+<ul>
+<li>The launch prints the reason and <code>Review the change: coop approve</code>.</li>
+<li>The agent&#39;s instructions say which kinds of access wait, so it reports the wait instead of
+retrying.</li>
+<li><code>coop init</code> and <code>coop net</code> show <code>⚠ New runs use your last approval</code> with the same comparison.
+<code>coop net --json</code> and <code>coop status --json</code> set <code>pending.runs_on_approval</code>.</li>
+<li>After <code>coop approve</code>, new runs get the new access. An editor session replaces its idle boxes.</li>
+</ul>
+<p>A request that removes or changes anything you approved still stops every launch: a rule, secret or
+SSH host that is dropped or reads differently, a secret&#39;s <code>optional</code> mark, an approved Compose
+service whose definition changed, or a narrower <code>box.egress</code>. A project with no approval stops too.</p>
 <p>After you add <code>registry.npmjs.org</code> to a project that has <code>api.github.com</code> approved, <code>coop net</code>
 prints:</p>
-<div class="reference-code-frame"><pre class="code" role="region" aria-label="Pending requests code example" tabindex="0"><code class="language-text">⚠ New runs need your approval
+<div class="reference-code-frame"><pre class="code" role="region" aria-label="Additions to an approval code example" tabindex="0"><code class="language-text">⚠ New runs need your approval
 
       Network rules changed since your last approval.
 

@@ -623,7 +623,7 @@ func (a *app) readStatus(repo string, queues []string, queueErr error) statusJSO
 			return statusNetworkPart{err: err}
 		}
 		var services *box.ServicesNeedRules
-		if access.Pending == nil {
+		if access.Pending == nil || access.Pending.Additive {
 			services, _ = box.ServicesRefusalUnder(a.cfg, repo, access)
 		}
 		network := netAccessDocument(repo, access, services, box.ServiceFilesMissingUnder(a.cfg, repo, access))
@@ -779,6 +779,8 @@ type (
 type statusForkApproval struct {
 	Reason  string `json:"reason"`
 	Refused bool   `json:"refused,omitempty"`
+	// RunsOnApproval is set when the fork's agents still start, with the access approved before.
+	RunsOnApproval bool `json:"runs_on_approval,omitempty"`
 }
 
 // Only send the menu hint. Opening a row reads the actual review in that checkout.
@@ -790,7 +792,7 @@ func (a *app) statusForkApprovals(repo string) map[string]statusForkApproval {
 		dir := forkspace.Workspace(repo, name)
 		access, err := box.ProjectNetworkAccess(ctx, a.cfg, dir)
 		if err == nil && access.Pending != nil {
-			pending[dir] = statusForkApproval{Reason: access.Pending.Sentence(), Refused: access.Refused != nil}
+			pending[dir] = statusForkApproval{Reason: access.Pending.Sentence(), Refused: access.Refused != nil, RunsOnApproval: access.Pending.Additive}
 			continue
 		}
 		if deps, _ := a.reviewProjectDependencies(ctx, dir); deps.mcp != nil {

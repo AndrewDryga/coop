@@ -75,9 +75,10 @@ func TestForkApprovalSnapshot(t *testing.T) {
 	}
 }
 
-// A fork's approvals are its own after creation. Its loop's refusal for a rule the parent never
-// approved names the fork's checkout, and the command it names settles it; the parent's coop
-// approve has nothing to review, and a later request is refused again.
+// A fork's approvals are its own after creation. With a rule added that the parent never approved
+// its loop starts on the fork's approval, without that rule; the fork's own coop approve reviews
+// it, and the parent's has nothing to review. A request that replaces the approved rules is
+// refused, naming the fork's checkout.
 func TestForkApprovalRecoveryFollowsTheRefusal(t *testing.T) {
 	repo := initRepo(t)
 	writeForkNetworkPreflightProject(t, repo)
@@ -92,9 +93,8 @@ func TestForkApprovalRecoveryFollowsTheRefusal(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(workspace, project.File), []byte(extra), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	err := checkForkApprovalSnapshot(a, workspace)
-	if err == nil || !strings.Contains(err.Error(), reviewIn(t, workspace)) {
-		t.Fatalf("fork with an extra rule = %v, want the review command for the fork's checkout", err)
+	if err := checkForkApprovalSnapshot(a, workspace); err != nil {
+		t.Fatalf("fork with an extra rule = %v, want it to start on its approval", err)
 	}
 	yes := func(string) bool { return true }
 	approve := func(folder string) string {
@@ -112,8 +112,8 @@ func TestForkApprovalRecoveryFollowsTheRefusal(t *testing.T) {
 	if output := approve(repo); !strings.Contains(output, netApproveUnchanged) {
 		t.Fatalf("the parent's coop approve = %q, want nothing to review there", output)
 	}
-	if err := checkForkApprovalSnapshot(a, workspace); err == nil {
-		t.Fatal("approving the parent admitted the fork's extra rule")
+	if approval, err := store.Approval(workspace); err != nil || approval == nil || len(approval.Envelope) != 1 {
+		t.Fatalf("the fork's approval after the parent's coop approve = %+v, %v; want its one rule and not the extra one", approval, err)
 	}
 	// The fork's review asks only for the rule the parent never approved.
 	if review := approve(workspace); !strings.Contains(review, "+ extra.example:443") || strings.Contains(review, "+ fork.example") {

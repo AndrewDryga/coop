@@ -224,7 +224,7 @@ func readDoctorSSHProbe(stdout string) doctorSSHRun {
 // reportSSHHost adds, uncounted, why ssh in a box would find no key: no agent, one Coop cannot
 // reach, or one holding no keys; and this project's box.ssh waiting for approval or naming a key
 // the agent does not hold. SSH access is optional, so these warn and never fail.
-func reportSSHHost(s *doctorSection, keys []sshagent.AgentKey, keysErr error, grants []networkstate.SSHGrant, pending bool, projectErr error) {
+func reportSSHHost(s *doctorSection, keys []sshagent.AgentKey, keysErr error, grants []networkstate.SSHGrant, pending, runs bool, projectErr error) {
 	switch {
 	case errors.Is(keysErr, sshagent.ErrNoAgent):
 		s.add(doctorRow{outcome: doctorNote, label: "Your SSH agent is not running",
@@ -240,6 +240,9 @@ func reportSSHHost(s *doctorSection, keys []sshagent.AgentKey, keysErr error, gr
 	switch {
 	case projectErr != nil:
 		s.add(doctorRow{outcome: doctorNote, label: "Could not check whether box.ssh is approved", reason: sentence(firstLine(projectErr))})
+	case pending && runs:
+		s.add(doctorRow{outcome: doctorNote, label: "box.ssh in .agent/project.yaml waits for approval",
+			reason: "Runs start with the hosts approved before, without the ones it adds.", footer: "Run coop approve."})
 	case pending:
 		s.add(doctorRow{outcome: doctorNote, label: "box.ssh in .agent/project.yaml waits for approval",
 			reason: "Runs in this project stop until you approve it.", footer: "Run coop approve."})
@@ -257,9 +260,9 @@ func reportSSHHost(s *doctorSection, keys []sshagent.AgentKey, keysErr error, gr
 func doctorSSHHost(s *doctorSection, cfg *config.Config, repo string) {
 	keys, keysErr := sshagent.AgentKeys()
 	var grants []networkstate.SSHGrant
-	pending, projectErr := false, error(nil)
+	pending, runs, projectErr := false, false, error(nil)
 	if repo != "" && cfg.Egress != "none" { // offline runs compare no box.ssh
-		grants, pending, projectErr = box.ProjectSSH(cfg, repo)
+		grants, pending, runs, projectErr = box.ProjectSSH(cfg, repo)
 	}
-	reportSSHHost(s, keys, keysErr, grants, pending, projectErr)
+	reportSSHHost(s, keys, keysErr, grants, pending, runs, projectErr)
 }

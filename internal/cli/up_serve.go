@@ -44,7 +44,7 @@ func (a *app) prepareServe(repo string, p *project.Project, watch bool) (*serveS
 		return nil, 1, err
 	}
 	// Every start of a watch would refuse until a person approves, so say it once rather than at each restart.
-	if watch && access.Pending != nil {
+	if watch && access.Pending != nil && !access.Pending.Additive {
 		return nil, 1, reported("The network rules are waiting for approval", access.Pending.Sentence(),
 			"Run coop approve, then run coop up --serve --watch again.")
 	}

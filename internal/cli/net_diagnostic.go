@@ -434,7 +434,7 @@ type netCheckAnswer struct {
 
 func netCurrentCheck(access box.NetworkAccess, host string, port int, bundles map[string]egress.Bundle) netCheckAnswer {
 	target := networkreport.HostPort(host, strconv.Itoa(port))
-	if access.Pending != nil {
+	if access.Pending != nil && !access.Pending.Additive {
 		// Answering against a policy that cannot launch would be a fiction.
 		if access.Refused != nil {
 			return netCheckAnswer{Pending: true, Verdict: netRefusedHeadline, Cause: access.Pending.Sentence() + " " + netRefusedFix}

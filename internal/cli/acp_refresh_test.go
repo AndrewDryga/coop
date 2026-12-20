@@ -828,7 +828,8 @@ func TestACPReadmitRefusesAChangedOrWithdrawnProjectBeforeTheRuntime(t *testing.
 	a := &app{cfg: cfg, rt: recordingRuntime(t, calls), rtSet: true}
 	spec := box.RunSpec{Repo: repo, Workdir: repo, Agent: "claude", NetworkClient: egress.ClientACP}
 
-	project("proxy.golang.org", "storage.googleapis.com")
+	// A rule replaced is a change to what was approved; a rule only added would run on the approval.
+	project("storage.googleapis.com")
 	_, err = a.acpReadmit(t.Context(), cfg, spec, box.NetworkAdmission{})
 	if err == nil || !strings.Contains(err.Error(), "Review it: coop approve") || !strings.Contains(acpRefreshNotice(err), "```\ncoop approve\n```") {
 		t.Fatalf("re-admitting an edited project = %v", err)

@@ -63,12 +63,18 @@ type AdmissionPreview struct {
 
 // PendingApproval is the ONE condition every launch refuses on and every view
 // reports: the access set in .agent/project.yaml is not what a human approved.
+// The one exception is a request that only adds to the approval (Additive): a
+// launch then runs on the approval, and the views still report the request.
 // Reason is a clause that reads after "cannot start because"; Cause is the same
 // fact as a standalone sentence, for a view that states it on its own line.
 // Neither carries the remedy, which is always the same — `coop approve`.
 type PendingApproval struct {
 	Reason string
 	Cause  string
+	// Additive says an approval exists and the request keeps all of it and only asks for more
+	// (Admission.addsOnly). A launch then runs on the approval instead of refusing; a view still
+	// reports the request as pending.
+	Additive bool
 }
 
 func (p *PendingApproval) Error() string { return p.Reason }
@@ -331,6 +337,10 @@ func (a Admission) preview(approval *Approval, withdrawn bool) (AdmissionPreview
 	}
 	if pending == nil {
 		pending = withdrawalBarrier(withdrawn, mode)
+	} else if !withdrawn && a.addsOnly(approval) {
+		marked := *pending
+		marked.Additive = true
+		pending = &marked
 	}
 	return AdmissionPreview{Approval: approval, Mode: mode, Default: a.defaulted(approval), Pending: pending}, nil
 }

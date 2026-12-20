@@ -112,6 +112,20 @@ func TestAttachProjectSSHUsesTheApprovedGrants(t *testing.T) {
 	}
 }
 
+// A file that names a host beyond the approved ones starts with the approved grants only.
+func TestAttachProjectSSHLeavesOutAHostThatWaitsForApproval(t *testing.T) {
+	l := newSSHLaunch(t, "open", project.SSHHost{Host: "github.com", Port: 22, User: "git"}, project.SSHHost{Host: "deploy.example.com", Port: 2222})
+	approved := l.grant(t, l.project.Box.SSH[0])
+	l.approve(t, approved)
+	access, err := l.attach(RunSpec{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(access.grants) != 1 || !sameJSON(access.grants[0], approved) {
+		t.Fatalf("grants = %+v; want only the approved github.com", access.grants)
+	}
+}
+
 func TestAttachProjectSSHRefusesOrExplainsWhatItCannotGive(t *testing.T) {
 	for name, c := range map[string]struct {
 		setup   func(*testing.T, *sshLaunch)

@@ -7,7 +7,6 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"reflect"
 	"slices"
 	"strings"
 
@@ -37,8 +36,9 @@ type missingSecret struct {
 // attachProjectSecrets returns the run's broker with the project's approved secrets added, starting
 // one for a run that has no agent account (coop run, coop shell), and the optional secrets it goes
 // without. A run that reaches nothing (offline), a sign-in, or a box that runs no project work uses
-// none. Anything else is refused rather than started without a required secret: the app would fail
-// later, and less clearly.
+// none. Anything else is refused rather than started without an approved required secret: the app
+// would fail later, and less clearly. A secret the file names beyond the approval waits for approval
+// and the run starts without it.
 func attachProjectSecrets(cfg *config.Config, spec RunSpec, p *project.Project, policyRepo string) (*nativeRun, []missingSecret, error) {
 	if spec.Login || spec.FormatCorrection || spec.HandshakeOnly || cfg.Egress == "none" {
 		return spec.native, nil, nil
@@ -160,7 +160,8 @@ func approvedRunSecrets(cfg *config.Config, spec RunSpec, secrets project.Secret
 		return nil, nil, err
 	}
 	// The secrets used are exactly the approved ones. Admission compared the file already; reading the
-	// approval again here keeps an edit made since then from riding along.
+	// approval again here keeps an edit made since then from riding along. A file that names more
+	// secrets than were approved runs with the approved ones while the rest wait for approval.
 	exposed, err := networkExposureRoots(cfg, spec)
 	if err != nil {
 		return nil, nil, err
@@ -173,15 +174,14 @@ func approvedRunSecrets(cfg *config.Config, spec RunSpec, secrets project.Secret
 	if err != nil {
 		return nil, nil, err
 	}
-	requested, err := networkstate.CanonicalSecrets(secrets.Requests())
-	if err != nil {
+	if _, err := networkstate.CanonicalSecrets(secrets.Requests()); err != nil {
 		return nil, nil, err
 	}
-	optional := secrets.Optional()
-	if approval == nil || !reflect.DeepEqual(requested, approval.Secrets) || !slices.Equal(optional, approval.OptionalSecrets) {
+	if approval == nil || !approval.KeepsSecrets(secrets) {
 		return nil, nil, fmt.Errorf("%s cannot start because box.secrets in %s is not what was approved\n\n  Review it: %s",
 			networkLaunchName(spec), project.File, ApproveCommand(approvingProject(cfg), canonical))
 	}
+	requested, optional := approval.Secrets, approval.OptionalSecrets
 	// The store sits in Coop's config root, which protectRunPrivateState fences from every runtime
 	// mount. The mounts it allows by exact path are chosen sub-folders; none may hold the store.
 	path := secretStorePath(cfg)

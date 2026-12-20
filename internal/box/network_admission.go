@@ -199,6 +199,20 @@ func admitNetwork(cfg *config.Config, rt runtime.Runtime, spec RunSpec, options 
 	if err != nil {
 		return nil, err
 	}
+	// A request that only adds to what was approved does not stop the launch: it runs on the
+	// approval, with nothing of the request, and says a change waits. The second preview proves the
+	// approved values are what the store holds: nothing pending, under an approval of its own.
+	var awaiting *networkstate.PendingApproval
+	if preview.Pending != nil && preview.Pending.Additive && !broken {
+		approved := input.OnApproval(preview.Approval)
+		again, err := networkstate.PreviewAdmission(root, canonical, exposed, approved)
+		if err != nil {
+			return nil, err
+		}
+		if again.Pending == nil && again.Approval != nil {
+			awaiting, input, preview = preview.Pending, approved, again
+		}
+	}
 	if err := checkRuleFlags(spec, options, input, preview.Mode); err != nil {
 		return nil, err
 	}
@@ -232,6 +246,10 @@ func admitNetwork(cfg *config.Config, rt runtime.Runtime, spec RunSpec, options 
 	// Said only for a launch that goes ahead in this mode: a refused or held one never got it.
 	if notice := widenedProjectEgress(input, mode); notice != "" {
 		ui.Warn("%s", notice)
+	}
+	if awaiting != nil {
+		ui.Warn("%s %s starts with the access approved before. Review the change: %s",
+			awaiting.Sentence(), networkLaunchName(spec), ApproveCommand(approvingProject(cfg), canonical))
 	}
 	cfg.SetEgress(string(mode))
 	if mode != egress.Filtered {

@@ -41,11 +41,15 @@ type netApprovedSSHJSON struct {
 	User string `json:"user,omitempty"` // empty is any user
 }
 
-// netPendingJSON is a request no approval covers: new runs refuse until coop approve settles it.
+// netPendingJSON is a request no approval covers. New runs refuse until coop approve settles it,
+// unless RunsOnApproval is set.
 type netPendingJSON struct {
 	Headline string `json:"headline"`
 	Reason   string `json:"reason"`
 	Remedy   string `json:"remedy"`
+	// RunsOnApproval is set when the request only adds to what was approved: new runs start with
+	// the approved access while the request waits.
+	RunsOnApproval bool `json:"runs_on_approval"`
 	// Refused is set when coop approve refuses the request itself, so project.yaml must change first.
 	Refused       bool          `json:"refused"`
 	RequestedMode egress.Mode   `json:"requested_mode,omitempty"`
@@ -106,7 +110,8 @@ func netAccessDocument(repo string, access box.NetworkAccess, services *box.Serv
 		headline, remedy := netPendingWords(access)
 		doc.Pending = &netPendingJSON{
 			Headline: headline, Reason: access.Pending.Sentence(), Remedy: remedy, Refused: access.Refused != nil,
-			RequestedMode: access.RequestedMode, Add: access.Add, Remove: access.Remove,
+			RunsOnApproval: access.Pending.Additive,
+			RequestedMode:  access.RequestedMode, Add: access.Add, Remove: access.Remove,
 		}
 	}
 	if services != nil {

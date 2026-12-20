@@ -15,25 +15,30 @@ import (
 )
 
 // coop doctor reads a project's box.ssh as a launch would: nothing when the file asks for none, the
-// approved grants when they match, and pending when the file asks for something else.
+// approved grants when they match, and pending when the file asks for something else. A file that
+// only asks for more hosts is pending too, and launches still start with the approved ones.
 func TestProjectSSHComparesTheFileWithItsApproval(t *testing.T) {
 	l := newSSHLaunch(t, "open")
-	if grants, pending, err := ProjectSSH(l.cfg, l.repo); grants != nil || pending || err != nil {
+	if grants, pending, _, err := ProjectSSH(l.cfg, l.repo); grants != nil || pending || err != nil {
 		t.Fatalf("no project file = %v, %t, %v", grants, pending, err)
 	}
 	writeCopyFixture(t, filepath.Join(l.repo, ".agent", "project.yaml"), sshProjectYAML)
-	if grants, pending, err := ProjectSSH(l.cfg, l.repo); grants != nil || !pending || err != nil {
+	if grants, pending, runs, err := ProjectSSH(l.cfg, l.repo); grants != nil || !pending || runs || err != nil {
 		t.Fatalf("never approved = %v, %t, %v", grants, pending, err)
 	}
 	approved := l.grant(t, project.SSHHost{Host: "github.com", Port: 22})
 	l.approve(t, approved)
-	grants, pending, err := ProjectSSH(l.cfg, l.repo)
+	grants, pending, _, err := ProjectSSH(l.cfg, l.repo)
 	if err != nil || pending || len(grants) != 1 || !sameJSON(grants[0], approved) {
 		t.Fatalf("approved = %v, %t, %v", grants, pending, err)
 	}
 	writeCopyFixture(t, filepath.Join(l.repo, ".agent", "project.yaml"), "box:\n  ssh:\n    - host: github.com\n      user: git\n")
-	if grants, pending, err := ProjectSSH(l.cfg, l.repo); !pending || err != nil || len(grants) != 1 {
-		t.Fatalf("edited after approval = %v, %t, %v", grants, pending, err)
+	if grants, pending, runs, err := ProjectSSH(l.cfg, l.repo); !pending || runs || err != nil || len(grants) != 1 {
+		t.Fatalf("edited after approval = %v, %t, %t, %v", grants, pending, runs, err)
+	}
+	writeCopyFixture(t, filepath.Join(l.repo, ".agent", "project.yaml"), "box:\n  ssh:\n    - host: github.com\n    - host: deploy.example.com\n")
+	if grants, pending, runs, err := ProjectSSH(l.cfg, l.repo); !pending || !runs || err != nil || len(grants) != 1 {
+		t.Fatalf("a host added after approval = %v, %t, %t, %v; want pending, with runs on the approved host", grants, pending, runs, err)
 	}
 }
 

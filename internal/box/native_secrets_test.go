@@ -103,6 +103,21 @@ func TestAttachProjectSecretsUsesTheApprovedLinesAndAStableDecoy(t *testing.T) {
 	}
 }
 
+// A file that names a secret beyond the approved ones starts with the approved ones only: the new
+// one waits for approval and its value never enters the run.
+func TestAttachProjectSecretsLeavesOutASecretThatWaitsForApproval(t *testing.T) {
+	l := newSecretsLaunch(t)
+	l.approve(t, l.project.Box.Secrets)
+	l.project.Box.Secrets["OTHER_TOKEN"] = project.Secret{Requests: []string{"GET https://api.github.com/user"}}
+	run, err := l.attach(RunSpec{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(run.secrets) != 1 || run.secrets[0].name != "GH_TOKEN" {
+		t.Fatalf("secrets = %+v; want only the approved GH_TOKEN", run.secrets)
+	}
+}
+
 func TestAttachProjectSecretsRefusesWhatIsNotApprovedOrSaved(t *testing.T) {
 	for name, c := range map[string]struct {
 		setup func(*testing.T, *secretsLaunch)
@@ -112,6 +127,9 @@ func TestAttachProjectSecretsRefusesWhatIsNotApprovedOrSaved(t *testing.T) {
 		"never approved": {func(*testing.T, *secretsLaunch) {}, RunSpec{}, []string{"box.secrets in .agent/project.yaml is not what was approved", "Review it: coop approve"}},
 		"edited after approval": {func(t *testing.T, l *secretsLaunch) {
 			l.approve(t, project.Secrets{"GH_TOKEN": {Requests: []string{"GET https://api.github.com/user"}}})
+		}, RunSpec{}, []string{"not what was approved"}},
+		"an approved secret dropped": {func(t *testing.T, l *secretsLaunch) {
+			l.approve(t, project.Secrets{"GH_TOKEN": l.project.Box.Secrets["GH_TOKEN"], "OTHER_TOKEN": {Requests: []string{"GET https://api.github.com/user"}}})
 		}, RunSpec{}, []string{"not what was approved"}},
 		"not saved": {func(t *testing.T, l *secretsLaunch) {
 			l.approve(t, l.project.Box.Secrets)

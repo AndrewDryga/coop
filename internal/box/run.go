@@ -1509,6 +1509,7 @@ func runWithCompositionArtifacts(cfg *config.Config, rt runtime.Runtime, spec Ru
 			boxNotes += "\nYour provider API keys stay outside this box: each provider's API is reachable only through co:op's session-bound credential broker."
 		}
 	}
+	boxNotes += awaitingApprovalNote(awaitingAccess(cfg, spec, p, policyRepo))
 	if spec.TaskTools != nil {
 		boxNotes += taskToolsInstructionNote
 	}

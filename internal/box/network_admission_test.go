@@ -107,10 +107,9 @@ func TestAdmitNetworkResolvesThePrecedenceLadder(t *testing.T) {
 		"invocation over preference":   {explicitEnv: "offline", invocation: &open, want: "open"},
 		"lone allow-domain implies":    {domains: []string{"example.com"}, want: "filtered"},
 		"explicit none":                {invocation: &none, want: "none"},
-		// A file that asks for more than a human approved is a pending review,
-		// not a posture: the launch refuses and names the review.
-		"repo widening is pending": {remembered: true, projectYAML: "box:\n  egress: open\n", want: "pending",
-			because: "the network mode changed to open since your last approval"},
+		// A file that asks for more than a human approved runs on the approval while the request
+		// waits. With no approval there is nothing to run on: the launch refuses and names the review.
+		"repo widening runs on the approval": {remembered: true, projectYAML: "box:\n  egress: open\n", want: "filtered"},
 		"unapproved open is pending": {projectYAML: "box:\n  egress: open\n", want: "pending",
 			because: "unrestricted network access is not approved yet"},
 		// COOP_EGRESS yields to a remembered approval, so the rules are a real request to review.
@@ -414,6 +413,82 @@ func TestAdmitNetworkUnapprovedProjectRulesRefuse(t *testing.T) {
 	}
 	if _, err := os.Stat(root); !os.IsNotExist(err) {
 		t.Fatal("unapproved request created authority state", err)
+	}
+}
+
+// A project that asks for more than was approved starts on the approval: the approved site is
+// reachable, the added one is not, and the launch carries the reason the request waits.
+func TestAdmitNetworkRunsOnTheApprovalWhileAnAdditionWaits(t *testing.T) {
+	const earlier = "box:\n  egress_rules:\n    - to: {domain: earlier.example.com}\n      protocol: tls\n      ports: [443]\n"
+	const added = earlier + "    - to: {domain: example.com}\n      protocol: tls\n      ports: [443]\n"
+	cfg, repo, root := admissionFixture(t)
+	file := filepath.Join(repo, ".agent", "project.yaml")
+	writeCopyFixture(t, file, earlier)
+	approveFixture(t, cfg, repo)
+	writeCopyFixture(t, file, added)
+	capture, err := AdmitNetwork(cfg, noSetupDocker(t), RunSpec{Repo: repo, Workdir: repo},
+		NetworkAdmission{ExistingQualification: true, ProjectBuild: DeferProjectBuild})
+	if capture != nil {
+		_ = capture.Close()
+	}
+	if !errors.Is(err, ErrNetworkSetupRequired) {
+		t.Fatalf("the launch stopped at %v, want it to pass the approval check and reach the host's setup", err)
+	}
+	if cfg.Egress != string(egress.Filtered) {
+		t.Fatalf("mode %q; want filtered", cfg.Egress)
+	}
+	// The box's instructions name what waits, read from the file and the approval when it starts.
+	p, err := project.Load(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if note := awaitingApprovalNote(awaitingAccess(cfg, RunSpec{Repo: repo, Workdir: repo}, p, repo)); !strings.Contains(note, "asks for network rules that nobody approved yet") {
+		t.Fatalf("the agent's note = %q; want it to name the network rules", note)
+	}
+	writeCopyFixture(t, file, earlier)
+	if p, err = project.Load(repo); err != nil {
+		t.Fatal(err)
+	}
+	if waits := awaitingAccess(cfg, RunSpec{Repo: repo, Workdir: repo}, p, repo); len(waits) != 0 {
+		t.Fatalf("a file that asks for what was approved waits for %q", waits)
+	}
+	for _, policy := range publishedPolicies(t, root) {
+		if !policy.Domain("earlier.example.com", 443).Allowed || policy.Domain("example.com", 443).Allowed {
+			t.Fatalf("the launch's rules: approved site %v, added site %v; want only the approved one",
+				policy.Domain("earlier.example.com", 443).Allowed, policy.Domain("example.com", 443).Allowed)
+		}
+	}
+}
+
+// A request that drops or replaces anything approved still refuses, with or without an addition.
+func TestAdmitNetworkRefusesARequestThatRemovesApprovedAccess(t *testing.T) {
+	const rule = "    - to: {domain: %s}\n      protocol: tls\n      ports: [443]\n"
+	two := "box:\n  egress_rules:\n" + fmt.Sprintf(rule, "earlier.example.com") + fmt.Sprintf(rule, "example.com")
+	for name, asks := range map[string]string{
+		"one rule dropped":       "box:\n  egress_rules:\n" + fmt.Sprintf(rule, "example.com"),
+		"one dropped, one added": "box:\n  egress_rules:\n" + fmt.Sprintf(rule, "example.com") + fmt.Sprintf(rule, "new.example.com"),
+		"one widened":            "box:\n  egress_rules:\n" + fmt.Sprintf(rule, "earlier.example.com") + fmt.Sprintf(rule, "'*.example.com'"),
+		"filtered made offline":  "box:\n  egress: offline\n",
+		"every rule dropped":     "box: {}\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg, repo, root := admissionFixture(t)
+			project := filepath.Join(repo, ".agent", "project.yaml")
+			writeCopyFixture(t, project, two)
+			approveFixture(t, cfg, repo)
+			writeCopyFixture(t, project, asks)
+			capture, err := AdmitNetwork(cfg, noSetupDocker(t), RunSpec{Repo: repo, Workdir: repo},
+				NetworkAdmission{ExistingQualification: true, ProjectBuild: DeferProjectBuild})
+			if capture != nil {
+				_ = capture.Close()
+			}
+			if err == nil || !strings.Contains(err.Error(), " cannot start because ") || !strings.Contains(err.Error(), "Review it: coop approve") {
+				t.Fatalf("the launch = %v; want the refusal that names the review", err)
+			}
+			if published, _ := filepath.Glob(filepath.Join(root, "snapshot-*.json")); len(published) != 0 {
+				t.Fatalf("a refused launch got rules: %v", published)
+			}
+		})
 	}
 }
 
