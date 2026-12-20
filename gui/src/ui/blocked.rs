@@ -4,27 +4,20 @@ use super::*;
 use crate::net_rule::Draft;
 use views::activity::RuleTarget;
 
-/// The rule Allow on a blocked site's panel just wrote into a checkout's project file, kept with the
-/// review it opened. A Decline of that review asks coop to take exactly this rule out again.
-pub struct AddedRule {
-    pub project: String,
-    pub fork: Option<String>,
+/// The new rules of a review the person declined: a Decline asks coop to take each one out of the
+/// checkout's project file again, so the request stops waiting and agents run as approved before.
+pub struct Declined {
     /// The checkout's folder; empty in the simulation, which runs nothing.
     dir: String,
-    host: String,
-    /// The rule text coop saved, sent again to remove it.
-    yaml: String,
-    request: crate::net_rule::Rule,
     pub undo: Undo,
 }
 
-/// What became of the added rule after a Decline.
+/// What became of the declined rules.
 #[derive(Clone, PartialEq)]
 pub enum Undo {
-    /// Not declined: the rule is in the file.
+    /// Nothing the app can take out: the request stays as it is.
     Kept,
     Removing,
-    Removed,
     /// coop's reason the rule is still in the file.
     Failed(String),
 }
@@ -384,25 +377,13 @@ impl Shell {
         if draft.text(&typed).as_deref() != Some(edit.yaml.as_str()) {
             return;
         }
-        // What a Decline of the review takes out again: only a rule this press writes.
-        let added = draft.request(&typed).filter(|_| edit.added.is_some() && !edit.digest.is_empty()).map(|request| AddedRule {
-            project: project.clone(),
-            fork: self.blocked_fork.clone(),
-            dir: if self.mode == Mode::Demo { String::new() } else { edit.dir.clone() },
-            host: draft.host(),
-            yaml: edit.yaml.clone(),
-            request,
-            undo: Undo::Kept,
-        });
+        let added = draft.request(&typed).filter(|_| edit.added.is_some() && !edit.digest.is_empty());
         if self.mode == Mode::Demo || edit.digest.is_empty() {
             // The simulated project file gains the rule before its review is read.
-            if let Some(rule) = added.as_ref().filter(|r| self.mode == Mode::Demo && r.fork.is_none()) {
-                self.demo.update(|w| demo::pending_rule(w, &project, &rule.request, true));
+            if let Some(request) = added.as_ref().filter(|_| self.mode == Mode::Demo && self.blocked_fork.is_none()) {
+                self.demo.update(|w| demo::pending_rule(w, &project, request, true));
             }
             self.review_blocked_rule(&project, &edit.dir, cx);
-            if self.blocked.is_none() {
-                self.added_rule = added;
-            }
             return;
         }
         if self.blocked_dir().as_ref() != Some(&edit.dir) {
@@ -420,12 +401,7 @@ impl Shell {
                 }
                 this.blocked_saving = false;
                 match result {
-                    Ok(saved) => {
-                        this.review_blocked_rule(&project, &saved.dir, cx);
-                        if this.blocked.is_none() {
-                            this.added_rule = added;
-                        }
-                    }
+                    Ok(saved) => this.review_blocked_rule(&project, &saved.dir, cx),
                     Err(err) => this.blocked_refused(revision, err, cx),
                 }
             });
@@ -517,42 +493,71 @@ impl Shell {
         }
     }
 
-    /// After a Decline of the review that Allow opened: asks coop to take the added rule out of the
-    /// project file, once. A review of anything else removes nothing.
-    pub(crate) fn undo_added_rule(&mut self, cx: &mut Context<Self>) {
-        let fork = self.approval_fork.as_ref().map(|(name, _)| name.clone());
-        let Some(rule) = self.added_rule.as_mut().filter(|r| r.undo == Undo::Kept) else { return };
-        if self.approval.as_deref() != Some(rule.project.as_str()) || fork != rule.fork {
+    /// After a Decline: asks coop to take every new rule of the declined review out of the project
+    /// file, once. When none is left the panel reads the settings again, with nothing waiting. A
+    /// rule coop's command cannot remove stays, and the panel says so.
+    pub(crate) fn undo_declined_rules(&mut self, session: &crate::approve::Session, cx: &mut Context<Self>) {
+        if self.declined.is_some() {
             return;
         }
-        if rule.dir.is_empty() {
-            rule.undo = Undo::Removed;
-            let (project, request, fork) = (rule.project.clone(), rule.request.clone(), rule.fork.is_some());
-            if !fork {
-                self.demo.update(|w| demo::pending_rule(w, &project, &request, false));
-            }
+        let Some(project) = self.approval.clone() else { return };
+        let fork = self.approval_fork.as_ref().map(|(name, _)| name.clone());
+        let doc = session.doc().unwrap_or_default();
+        let list = |key: &str| doc[key]["rules"].as_array().cloned().unwrap_or_default();
+        let (was, now) = (list("approved"), list("approve"));
+        let new: Vec<_> = now.iter().filter(|r| !was.contains(r)).collect();
+        let rules: Vec<_> = new
+            .iter()
+            .filter_map(|r| crate::net_rule::Rule::from_json(r))
+            .filter_map(|rule| rule.removal().map(|(host, yaml)| (host, yaml, rule)))
+            .collect();
+        let left = new.len() - rules.len();
+        let dir = if self.mode == Mode::Demo { Some(String::new()) } else { self.approval_dir(&project) };
+        let Some(dir) = dir.filter(|_| !rules.is_empty()) else {
+            self.declined = Some(Declined { dir: String::new(), undo: Undo::Kept });
             return cx.notify();
+        };
+        let stays = move || match left {
+            0 => Ok(()),
+            1 => Err("1 new rule has a form co:op cannot remove here. Take it out of .agent/project.yaml.".to_string()),
+            n => Err(format!("{n} new rules have a form co:op cannot remove here. Take them out of .agent/project.yaml.")),
+        };
+        if dir.is_empty() {
+            if fork.is_none() {
+                self.demo.update(|w| rules.iter().for_each(|(_, _, request)| demo::pending_rule(w, &project, request, false)));
+            }
+            return self.declined_rules_gone(stays(), dir, cx);
         }
-        rule.undo = Undo::Removing;
-        let (dir, host, yaml, request) = (rule.dir.clone(), rule.host.clone(), rule.yaml.clone(), rule.request.clone());
+        self.declined = Some(Declined { dir: dir.clone(), undo: Undo::Removing });
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let at = dir.clone();
-            let result = cx.background_executor().spawn(async move { remove_rule(&at, &host, &yaml, &request) }).await;
+            let (at, each) = (dir.clone(), rules.clone());
+            let result = cx
+                .background_executor()
+                .spawn(async move { each.iter().try_for_each(|(host, yaml, request)| remove_rule(&at, host, yaml, request)) })
+                .await;
             let _ = this.update(cx, |this, cx| {
-                // Another Allow since then has its own rule.
-                if let Some(rule) = this.added_rule.as_mut().filter(|r| r.dir == dir && r.undo == Undo::Removing) {
-                    rule.undo = match result {
-                        Ok(()) => Undo::Removed,
-                        Err(why) => Undo::Failed(why),
-                    };
-                    // The project's waiting approval goes with the rule.
-                    this.live.poke.store(true, Ordering::Relaxed);
+                // The same declined review is still the one open.
+                if !this.declined.as_ref().is_some_and(|d| d.dir == dir && d.undo == Undo::Removing) {
+                    return;
                 }
-                cx.notify();
+                // The project's waiting approval goes with the rules.
+                this.live.poke.store(true, Ordering::Relaxed);
+                this.declined_rules_gone(result.and_then(|()| stays()), dir, cx);
             });
         })
         .detach();
+    }
+
+    fn declined_rules_gone(&mut self, result: Result<(), String>, dir: String, cx: &mut Context<Self>) {
+        match result {
+            // Nothing waits any more: the panel shows the network settings as they are.
+            Ok(()) => self.review_approval(cx),
+            Err(why) => {
+                self.declined = Some(Declined { dir, undo: Undo::Failed(why) });
+                cx.notify();
+            }
+        }
     }
 
     /// The folder of the checkout the open blocked host was asked from: the fork's, or the project's.

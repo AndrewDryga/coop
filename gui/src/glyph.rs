@@ -89,7 +89,7 @@ glyphs! {
     Copy => "copy", "Copy.";
     Edit => "pencil", "Edit.";
     Search => "search", "Search.";
-    Look => "eye", "Look at: a preview, a review, a consulting role.";
+    Look => "eye", "Look at: a preview, a review, a consulting role, a screenshot already looked at.";
     OpenOutside => "external", "Opens outside the app.";
     GoTo => "arrow", "Goes to a page or a place.";
     Back => "arrow-left", "Back.";

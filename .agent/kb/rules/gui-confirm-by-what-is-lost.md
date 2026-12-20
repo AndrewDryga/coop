@@ -4,7 +4,7 @@ description: in the desktop app an action asks first by how much it loses - dest
 scope: architecture
 sources: [gui/src/pieces.rs, gui/src/ui.rs, gui/src/controls.rs, gui/src/views/review.rs, gui/src/views/tasks.rs, gui/src/views/boxes.rs, gui/src/views/checkout/selection.rs, gui/src/views/lightbox.rs]
 check: make desktop-test
-updated: 2026-12-18
+updated: 2026-12-19
 ---
 
 # Confirm an action in the desktop app by how much it loses
@@ -68,3 +68,6 @@ tab × needs a second press. Review catches a new action placed in the wrong tie
 - 2026-12-18 — owner feedback: a destructive card is neutral (raised surface, subtle border); its
   red button is the only red. Changed in `confirm_card`, so every `Tone::Fail` question follows.
 - 2026-12-18 — the file split: the shared display pieces moved from `ui.rs` and `views/tasks.rs` to `pieces.rs`, the scroll helpers to `scroll.rs`.
+- 2026-12-19 — third round: deleting a branch asks inside the branch menu, in the row of the branch,
+  not in a card over the page ("design it nicely right in there"). A question about one row of a
+  menu is answered in that menu.

@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"strconv"
 	"time"
 
 	"github.com/AndrewDryga/coop/internal/box"
@@ -32,6 +33,16 @@ type attempt struct {
 	Destination string    `json:"destination_id,omitempty"`
 }
 
+// One allowed connection of a recent run, for the desktop's Connections list after a restart.
+type connection struct {
+	At         time.Time `json:"at,omitzero"`
+	Name       string    `json:"name,omitempty"`
+	Peer       string    `json:"peer,omitempty"`
+	Transport  string    `json:"transport"`
+	Unexpected bool      `json:"unexpected,omitempty"`
+	Bytes      uint64    `json:"bytes,omitempty"`
+}
+
 type run struct {
 	Setup   bool      `json:"setup,omitempty"`
 	ID      string    `json:"id"`
@@ -42,9 +53,16 @@ type run struct {
 	Through time.Time `json:"through,omitzero"`
 	Partial bool      `json:"partial,omitempty"`
 	Denials []attempt `json:"denials"`
+	// Only a read with --since lists these.
+	Live        bool         `json:"live,omitempty"`
+	Connections []connection `json:"connections,omitempty"`
 }
 
 type history struct {
+	// What each reason code in the runs means, in coop's own words.
+	Reasons map[string]string `json:"reasons"`
+	// With a start, only the runs that were still going then, each with its connections.
+	since      time.Time
 	Runs       []run `json:"runs"`
 	Unreadable int   `json:"unreadable"`
 	Partial    int   `json:"partial"`
@@ -57,6 +75,31 @@ func (h *history) add(record networkstate.Execution, log sshagent.RunLogFile) {
 	} else {
 		r.Setup = record.Purpose == "qualification"
 		s := record.Snapshot
+		if !h.since.IsZero() {
+			if s.AsOf.Before(h.since) && record.StartedAt.Before(h.since) {
+				return
+			}
+			r.Live = !s.Terminal
+			for _, c := range s.Connections {
+				unexpected := c.Reason == "unexpected_agent_connection"
+				// A connection with no name is the filter's own traffic, such as its resolver.
+				if r.Setup || c.Name == "" && !unexpected {
+					continue
+				}
+				at := c.ObservedAt
+				if c.StartedAt != nil {
+					at = *c.StartedAt
+				}
+				row := connection{At: at, Name: c.Name, Peer: c.Peer, Transport: c.Transport, Unexpected: unexpected}
+				if c.SentBytes != nil {
+					row.Bytes += uint64(*c.SentBytes)
+				}
+				if c.ReceivedBytes != nil {
+					row.Bytes += uint64(*c.ReceivedBytes)
+				}
+				r.Connections = append(r.Connections, row)
+			}
+		}
 		r.Through = s.AsOf
 		r.Partial = s.Loss.Unknown || s.Loss.DetailTruncated || s.Loss.Records != 0 || s.Coverage.GuardDenials.Status != "exact"
 		for _, d := range s.Denials {
@@ -78,7 +121,7 @@ func (h *history) add(record networkstate.Execution, log sshagent.RunLogFile) {
 	if r.Partial {
 		h.Partial++
 	}
-	if len(r.Denials) > 0 || r.Partial {
+	if len(r.Denials) > 0 || len(r.Connections) > 0 || r.Partial {
 		if r.Denials == nil {
 			r.Denials = []attempt{}
 		}
@@ -86,8 +129,8 @@ func (h *history) add(record networkstate.Execution, log sshagent.RunLogFile) {
 	}
 }
 
-func read() (history, error) {
-	h := history{Runs: []run{}}
+func read(since time.Time) (history, error) {
+	h := history{Runs: []run{}, Reasons: map[string]string{}, since: since}
 	dir, err := box.SSHRunLogDir()
 	if err != nil {
 		return h, err
@@ -122,6 +165,13 @@ func read() (history, error) {
 	}
 	for _, l := range ssh {
 		h.add(networkstate.Execution{}, l)
+	}
+	for _, r := range h.Runs {
+		for _, d := range r.Denials {
+			if _, ok := h.Reasons[d.Reason]; !ok && networkstate.KnownReason(d.Reason) {
+				h.Reasons[d.Reason] = networkstate.DiagnosticReason(d.Reason)
+			}
+		}
 	}
 	// Older records lack the launch agent. The loop also records its exact
 	// network run ID, including in a fork's own checkout.
@@ -188,7 +238,15 @@ func main() {
 		}
 		return
 	}
-	h, err := read()
+	var since time.Time
+	if len(os.Args) == 3 && os.Args[1] == "--since" {
+		at, err := strconv.ParseInt(os.Args[2], 10, 64)
+		if err != nil || at <= 0 {
+			os.Exit(2)
+		}
+		since = time.Unix(at, 0)
+	}
+	h, err := read(since)
 	if err != nil || json.NewEncoder(os.Stdout).Encode(h) != nil {
 		os.Exit(1)
 	}

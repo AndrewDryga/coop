@@ -1218,12 +1218,14 @@ pub enum BranchOp {
     Create(String),
     /// `git branch -d <name>`, never forced.
     Delete(String),
+    /// `git branch -D <name>`: only after the person was shown the commits it alone has and said yes.
+    Destroy(String),
 }
 
 impl BranchOp {
     pub fn name(&self) -> &str {
         match self {
-            BranchOp::Switch(name) | BranchOp::Create(name) | BranchOp::Delete(name) => name,
+            BranchOp::Switch(name) | BranchOp::Create(name) | BranchOp::Delete(name) | BranchOp::Destroy(name) => name,
         }
     }
 
@@ -1233,6 +1235,7 @@ impl BranchOp {
             BranchOp::Switch(_) => "git switch",
             BranchOp::Create(_) => "git switch -c",
             BranchOp::Delete(_) => "git branch -d",
+            BranchOp::Destroy(_) => "git branch -D",
         }
     }
 }
@@ -1290,6 +1293,7 @@ pub fn branch_op(dir: &str, op: &BranchOp) -> std::io::Result<Run> {
         BranchOp::Switch(_) => vec!["switch", "--no-guess", "--no-recurse-submodules", "--", name],
         BranchOp::Create(_) => vec!["switch", "--no-track", "--no-recurse-submodules", "-c", name],
         BranchOp::Delete(_) => vec!["branch", "-d", "--", name],
+        BranchOp::Destroy(_) => vec!["branch", "-D", "--", name],
     };
     Ok(Run { command: view.command(&args), view: Some(view) })
 }

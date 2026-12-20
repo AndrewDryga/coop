@@ -90,6 +90,10 @@ func TestStatusJSON(t *testing.T) {
 	if got.Branch.Name != "main" || got.Branch.Upstream != "origin/main" || len(got.Branch.Ahead) != 1 || got.Branch.Ahead[0].Subject != "Add b" || got.Branch.Ahead[0].Signed {
 		t.Errorf("branch = %+v", got.Branch)
 	}
+	// The fixture's upstream has nothing the branch lacks; the field is always present.
+	if !strings.Contains(out, `"behind":0`) && !strings.Contains(out, `"behind": 0`) {
+		t.Errorf("branch has no behind count:\n%s", out)
+	}
 	if got.Network == nil || got.Network.Mode == "" || !got.Checks.Configured || len(got.Checks.List) != 2 || got.Checks.List[1].Name != "test" || got.Checks.List[1].Command != "make check" || len(got.Accounts.Agents) == 0 {
 		t.Errorf("network %+v, checks %+v, accounts %d", got.Network, got.Checks, len(got.Accounts.Agents))
 	}

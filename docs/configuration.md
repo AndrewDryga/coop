@@ -595,8 +595,9 @@ seconds apart, or from `docker stats` when Docker has no local socket or the soc
 answer. When the runtime cannot be read, both are null and `problems` says why.
 
 `branch` is the checked-out branch, its `upstream`, and `ahead`: the commits the upstream does not
-have, newest first, each with `id`, `subject`, `signed` and `committed_at`. A commit counts as
-signed when it carries a signature, as `coop sign` decides.
+have, newest first and at most 2000, each with `id`, `subject`, `signed` and `committed_at`. A
+commit counts as signed when it carries a signature, as `coop sign` decides. `behind` is how many
+commits the upstream has that the branch lacks, as of the last fetch.
 
 `box_build` is set when a filtered project needs its image built. `reason` gives the cause.
 When `approved` is true, the desktop can run `["coop", "build", "--approved-only"]` in

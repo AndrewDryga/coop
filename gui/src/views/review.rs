@@ -237,12 +237,17 @@ fn standing_status(standing: &'static str, phase: f32) -> Div {
 fn branch_conflict_note(shell: &Shell, project: &str, c: &crate::ui::BranchConflict, i: usize, cx: &mut Context<Shell>) -> Div {
     const SHOWN: usize = 5;
     let working = c.asked && shell.agent_at_work(project);
+    let overlap = c.kept.is_some();
     let title = match (c.asked, c.files.len()) {
+        (true, _) if working && overlap => "The agent is merging your changes into the update".to_string(),
         (true, _) if working => format!("The agent is rebasing {} onto {}", c.branch, c.upstream),
+        (true, _) if overlap => "The agent answered. Read its answer.".to_string(),
         (true, _) => "The agent answered. Read its answer, then update again.".to_string(),
-        (false, 0) => format!("Update stopped on a conflict with {}", c.upstream),
-        (false, 1) => format!("Update stopped: 1 file conflicts with {}", c.upstream),
-        (false, n) => format!("Update stopped: {n} files conflict with {}", c.upstream),
+        (false, 1) if overlap => "Your uncommitted changes overlap with the update in 1 file".to_string(),
+        (false, n) if overlap => format!("Your uncommitted changes overlap with the update in {n} files"),
+        (false, 0) => format!("{} conflicts with {}", c.branch, c.upstream),
+        (false, 1) => format!("1 file conflicts with {}", c.upstream),
+        (false, n) => format!("{n} files conflict with {}", c.upstream),
     };
     let name = project.to_string();
     let button = if c.asked {
@@ -252,52 +257,118 @@ fn branch_conflict_note(shell: &Shell, project: &str, c: &crate::ui::BranchConfl
         }))
     } else {
         ButtonSize::SMALL
-            .button(("branch-conflict-ask", i), "Ask the agent to resolve", true)
-            .tooltip(tip("Asks this project's agent to rebase the branch onto its remote and resolve the conflicts.\nNothing is pushed."))
+            .button(("branch-conflict-ask", i), "Resolve with agent", true)
+            .tooltip(tip(if overlap {
+                "Asks this project's agent to merge your changes into the updated files and remove the conflict marks.\nNothing is committed or pushed."
+            } else {
+                "Asks this project's agent to rebase the branch onto its remote and resolve the conflicts.\nNothing is pushed."
+            }))
             .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
                 this.ask_agent_to_rebase(&name, cx)
             }))
     };
-    crate::controls::probe(panel(), || format!("branch conflict {project}"))
+    let detail = match (c.asked, working, &c.kept) {
+        (false, _, Some(kept)) => {
+            format!("The update is in. These files hold both versions between conflict marks. Your changes as they were are kept in Git as the commit {kept}.")
+        }
+        (false, _, None) => "The update was undone. Your branch and files are as they were.".to_string(),
+        (true, true, Some(_)) => "It resolves the conflict marks in this checkout. Nothing is committed or pushed.".to_string(),
+        (true, true, None) => "It resolves the conflicts in this checkout. Nothing is pushed.".to_string(),
+        (true, false, _) => String::new(),
+    };
+    let files: &[String] = if c.asked { &[] } else { &c.files };
+    let button = crate::controls::probe(button, || format!("branch conflict button {project}")).into_any_element();
+    crate::controls::probe(conflict_card(title, detail, files, SHOWN, button), || format!("branch conflict {project}"))
         .mx(px(theme::SPACE_12))
         .mb(px(theme::SPACE_8))
-        .p(px(theme::SPACE_12))
-        .bg(theme::inset())
-        .flex()
-        .flex_col()
-        .gap(px(theme::SPACE_4))
-        .child(div().text_size(px(theme::TEXT_SM)).text_color(theme::warning()).child(title))
-        .children(
-            c.files
-                .iter()
-                .take(SHOWN)
-                .filter(|_| !c.asked)
-                .map(|path| div().font_family(MONO).text_size(px(theme::TEXT_SM)).text_color(theme::muted()).clipped(path.clone())),
-        )
-        .children((!c.asked && c.files.len() > SHOWN).then(|| {
-            div().text_size(px(theme::TEXT_SM)).text_color(theme::muted()).child(format!("and {} more", c.files.len() - SHOWN))
-        }))
-        .child(div().flex().mt(px(theme::SPACE_8)).child(crate::controls::probe(button, || format!("branch conflict button {project}"))))
 }
 
-fn branch_word(shell: &Shell, project: &str, b: &Branch) -> Div {
+/// A rebase conflict as the app draws it, in the Review list and in the agent's conversation: the
+/// warning mark, what happened, one line of detail, then the files in conflict, at most `shown`.
+/// Its one button is last, under what it acts on: the list it sits in is too narrow for a button beside the title.
+fn conflict_card(title: String, detail: String, files: &[String], shown: usize, action: gpui::AnyElement) -> Div {
+    let color = theme::warning();
+    div()
+        .px(px(theme::SPACE_12))
+        .py(px(theme::SPACE_8))
+        .flex()
+        .items_start()
+        .gap(px(theme::SPACE_8))
+        .rounded(px(theme::RADIUS_10))
+        .bg(theme::tint_bg(color))
+        .border_1()
+        .border_color(theme::tint_border(color))
+        .child(div().mt(px(theme::SPACE_2)).flex_none().child(icon(Glyph::Warning, theme::ICON_SM, color)))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(theme::SPACE_2))
+                .child(div().text_size(px(theme::TEXT_BASE)).line_height(px(theme::LINE_BASE)).font_weight(FontWeight::MEDIUM).text_color(theme::text()).child(title))
+                .when(!detail.is_empty(), |d| d.child(div().text_size(px(theme::TEXT_SM)).line_height(px(theme::LINE_SM)).text_color(theme::body()).child(detail)))
+                .when(!files.is_empty(), |d| {
+                    d.child(
+                        div()
+                            .mt(px(theme::SPACE_6))
+                            .flex()
+                            .flex_col()
+                            .gap(px(theme::SPACE_2))
+                            .children(files.iter().take(shown).map(|path| {
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(theme::SPACE_6))
+                                    .child(icon(Glyph::File, theme::ICON_SM, theme::muted()))
+                                    .child(div().min_w_0().font_family(MONO).text_size(px(theme::TEXT_SM)).text_color(theme::body()).clipped(path.clone()))
+                            }))
+                            .children((files.len() > shown).then(|| {
+                                div().text_size(px(theme::TEXT_SM)).text_color(theme::muted()).child(format!("and {} more", files.len() - shown))
+                            })),
+                    )
+                })
+                .child(div().mt(px(theme::SPACE_8)).flex().child(action)),
+        )
+}
+
+/// None when the branch has nothing to say, so its row leaves no room for it.
+fn branch_word(shell: &Shell, project: &str, b: &Branch, counts: bool) -> Option<Div> {
     if shell.branch_conflicts.get(project).is_some_and(|c| c.asked) && shell.agent_at_work(project) {
-        return status("Update waits on the agent", theme::warning());
+        return Some(status("Update waits on the agent", theme::warning()));
     }
     if let Some(at) = shell.op.as_ref().filter(|op| shell.running_on(OpKind::Push, project) && op.covers(project)).map(|op| op.push_at()) {
-        return match at {
+        return Some(match at {
+            // A list row's push icon moves instead: no word beside the branch name.
+            Some((now, _)) if now == project && !counts => return None,
             Some((now, signing)) if now == project => busy_or(if signing { "Signing…" } else { "Pushing…" }, theme::cyan(), true, 0.),
             _ => status("Waiting to push", theme::muted()),
-        };
+        });
     }
     if let Some(reason) = push_error(shell, project, b) {
-        return status(reason, theme::danger());
+        return Some(status(reason, theme::danger()));
     }
-    match b.unsigned() {
-        0 => status(to_push(b.ahead.len()), theme::warning()),
-        n => status(format!("{n} unsigned"), theme::attention()),
-    }
+    // Two quiet counts, as a Git client writes them: what to pull, then what to push. Unsigned
+    // commits keep their word, since a push signs them first.
+    let count = |what: &'static str, glyph: Glyph, n: usize, hint: String| {
+        div()
+            .id(gpui::ElementId::Name(format!("{what}-{project}").into()))
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(theme::SPACE_2))
+            .child(icon(glyph, theme::ICON_SM, theme::muted()))
+            .child(num(crate::model::fmt_count(n as u64)).text_size(px(theme::TEXT_SM)).text_color(theme::body()))
+            .tooltip(tip(hint))
+    };
+    let commits = |n: usize| if n == 1 { "1 commit".to_string() } else { format!("{} commits", crate::model::fmt_count(n as u64)) };
+    // A list row's own pull and push icons carry the counts.
+    let pull = (counts && b.behind > 0).then(|| count("to-pull", Glyph::Down, b.behind, format!("{} to pull from {}, as of the last fetch", commits(b.behind), b.upstream)));
+    let push = (counts && !b.ahead.is_empty()).then(|| count("to-push", Glyph::Up, b.ahead.len(), format!("{} to push", commits(b.ahead.len()))));
+    let unsigned = (b.unsigned() > 0).then(|| status(format!("{} unsigned", b.unsigned()), theme::attention()));
+    (pull.is_some() || push.is_some() || unsigned.is_some())
+        .then(|| div().flex().flex_none().items_center().gap(px(theme::SPACE_8)).children(pull).children(push).children(unsigned))
 }
 
 /// What a merge that just finished left on the branch: on this Mac only, and the push that sends
@@ -3412,81 +3483,130 @@ fn branch_switcher(shell: &Shell, w: &World, project: &Project, b: &Branch, cx: 
 
 fn branch_menu(shell: &Shell, w: &World, project: &Project, b: &Branch, cx: &mut Context<Shell>) -> Stateful<Div> {
     use crate::git::BranchOp;
-    let card = crate::pieces::menu_card("menu-branches", theme::MENU_LIST, cx);
+    const WIDTH: f32 = 380.;
+    let card = crate::pieces::menu_card("menu-branches", WIDTH, cx);
     let Some(list) = shell.branch_list.as_ref().filter(|(p, _)| *p == project.name).map(|(_, list)| list.clone()) else {
         return card.child(crate::pieces::menu_head("Reading the branches…"));
     };
     let (moves, deletes) = (shell.branch_hold(w, project, true), shell.branch_hold(w, project, false));
-    let rows = list.iter().enumerate().map(|(i, branch)| {
+    // One field finds a branch and names a new one: the list narrows to what is typed, and the
+    // last row creates a branch of that name.
+    let typed = shell.branch_new.read(cx).text().trim().to_string();
+    let wanted = typed.to_lowercase();
+    let rows = list.iter().enumerate().filter(|(_, branch)| wanted.is_empty() || branch.to_lowercase().contains(&wanted)).map(|(i, branch)| {
         let current = *branch == b.name;
         let (at, to) = (project.name.clone(), branch.clone());
+        // The branch's mark: a tick on the one checked out, the branch glyph on the others.
+        let mark = if current { icon(Glyph::Ticked, theme::ICON_SM, theme::cyan()) } else { icon(Glyph::Branch, theme::ICON_SM, theme::muted()) }.into_any_element();
         let row = match moves {
-            _ if current => disabled_menu_row(("branch-row", i), branch.clone(), "The checkout is on this branch").child(div().flex_1()).child(icon(Glyph::Ticked, theme::ICON_SM, theme::cyan())),
+            _ if current => menu_item(("branch-row", i), false)
+                .child(mark)
+                .child(div().min_w_0().text_color(theme::text()).clipped(branch.clone()))
+                .child(div().flex_1())
+                .child(div().flex_none().font_family(crate::theme::SANS).text_size(px(theme::TEXT_SM)).text_color(theme::muted()).child("checked out")),
             Some(why) => disabled_menu_row(("branch-row", i), branch.clone(), why).child(div().flex_1()),
-            None => menu_row(("branch-row", i), None, branch.clone(), Some("git switch".into()), false)
-                .tooltip(tip("Switches the checkout to this branch. Git refuses when your uncommitted changes would be overwritten."))
+            None => menu_row(("branch-row", i), Some(mark), branch.clone(), None, false)
+                .tooltip(tip("Switches the checkout to this branch. Git refuses when your uncommitted changes would be overwritten.\nRuns git switch."))
                 .on_click(cx.listener(move |this, _, _, cx| this.run_branch(&at, BranchOp::Switch(to.clone()), cx))),
         };
         let (at, gone) = (project.name.clone(), branch.clone());
-        let delete = (!current).then(|| {
-            IconSize::SMALL
-                .button_if(("branch-delete", i), Glyph::Discard, "Deletes this branch. Never forced: Git keeps a branch whose commits are nowhere else.\nRuns git branch -d.", deletes.is_none(), deletes.unwrap_or_default())
-                .when(deletes.is_none(), |d| {
-                    d.on_click(cx.listener(move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.ask_delete_branch(&at, &gone, cx)
-                    }))
-                })
+        const DELETES: &str = "Deletes this branch. Never forced: Git keeps a branch whose commits are nowhere else.\nRuns git branch -d.";
+        // Quiet until the pointer is on its row, as every row's own button is.
+        let delete = (!current).then(|| match deletes {
+            Some(why) => IconSize::SMALL.button_if(("branch-delete", i), Glyph::Discard, DELETES, false, why),
+            None => IconSize::SMALL.quiet(("branch-delete", i), Glyph::Discard, DELETES, "branch-row").on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.ask_delete_branch(&at, &gone, cx)
+            })),
         });
         let name = branch.clone();
-        crate::controls::probe(row.font_family(MONO).children(delete.map(|d| crate::controls::probe(d, || format!("branch menu delete {name}")))), || format!("branch menu row {branch}"))
-    });
-    let typed = shell.branch_new.read(cx).text().trim().to_string();
-    let refusal = crate::ui::branches::new_branch_refusal(&typed, &list).or(moves);
-    let create = match refusal {
-        Some(why) => ButtonSize::SMALL.idle("branch-create", "Create", why),
-        None => {
-            let (at, new) = (project.name.clone(), typed.clone());
-            ButtonSize::SMALL
-                .button("branch-create", "Create", true)
-                .tooltip(tip("Creates the branch at the current commit and switches to it.\nRuns git switch -c."))
-                .on_click(cx.listener(move |this, _, _, cx| this.run_branch(&at, BranchOp::Create(new.clone()), cx)))
+        let row = crate::controls::probe(
+            row.group("branch-row").font_family(MONO).children(delete.map(|d| crate::controls::probe(d, || format!("branch menu delete {name}")))),
+            || format!("branch menu row {branch}"),
+        );
+        // The question about a delete is asked where it was pressed: the row opens into it.
+        match shell.branch_delete.as_ref().filter(|a| a.project == project.name && a.branch == *branch) {
+            Some(ask) => branch_delete_ask(shell, &project.name, ask, cx).into_any_element(),
+            None => row.into_any_element(),
         }
-    };
-    card.child(crate::pieces::menu_rows("branch-rows").children(rows))
-        .child(div().my(px(theme::SPACE_4)).h(px(1.)).flex_none().bg(theme::rule()))
-        .child(
-            div()
-                .px(px(theme::SPACE_4))
-                .pb(px(theme::SPACE_4))
-                .flex()
-                .items_center()
-                .gap(px(theme::SPACE_8))
-                .child(crate::controls::text_field(&shell.branch_new).flex_1().min_w_0().font_family(MONO))
-                .child(crate::controls::probe(create, || "branch menu create")),
-        )
+    });
+    let rows: Vec<gpui::AnyElement> = rows.collect();
+    let found = rows.len();
+    let create = (!typed.is_empty()).then(|| {
+        let label = format!("Create {typed}");
+        let from = format!("from {}", b.name);
+        let plus = icon(Glyph::Add, theme::ICON_SM, theme::muted()).into_any_element();
+        let row = match crate::ui::branches::new_branch_refusal(&typed, &list).or(moves) {
+            Some(why) => disabled_menu_row("branch-create", label, why).child(div().flex_1()),
+            None => {
+                let (at, new) = (project.name.clone(), typed.clone());
+                menu_row("branch-create", Some(plus), label, Some(from), false)
+                    .tooltip(tip("Creates the branch at the current commit and switches to it.\nRuns git switch -c."))
+                    .on_click(cx.listener(move |this, _, _, cx| this.run_branch(&at, BranchOp::Create(new.clone()), cx)))
+            }
+        };
+        crate::controls::probe(row.font_family(MONO), || "branch menu create")
+    });
+    card.child(
+        div()
+            .px(px(theme::SPACE_8))
+            .pt(px(theme::SPACE_8))
+            .pb(px(theme::SPACE_6))
+            .flex()
+            .items_center()
+            .gap(px(theme::SPACE_8))
+            .child(icon(Glyph::Search, theme::ICON_SM, theme::muted()))
+            .child(crate::controls::text_field(&shell.branch_new).flex_1().min_w_0().font_family(MONO)),
+    )
+    .child(div().h(px(1.)).flex_none().bg(theme::rule()))
+    .child(crate::pieces::menu_rows("branch-rows").children(rows))
+    .when(found == 0 && typed.is_empty(), |d| d.child(crate::pieces::menu_head("No branches")))
+    .when(found == 0 && !typed.is_empty(), |d| d.child(crate::pieces::menu_head("No branch has that in its name")))
+    .when_some(create, |d, row| d.child(div().my(px(theme::SPACE_4)).h(px(1.)).flex_none().bg(theme::rule())).child(row))
 }
 
-/// The card that asks before a branch whose commits are on no other local branch is deleted.
-fn branch_delete_card(shell: &Shell, project: &Project, cx: &mut Context<Shell>) -> Option<Div> {
-    let ask = shell.branch_delete.as_ref().filter(|a| a.project == project.name)?;
+/// A branch's row in the menu while it asks before a delete: its commits are on no other local
+/// branch. The name, the one fact that matters, and the two answers, in the row's own place.
+fn branch_delete_ask(shell: &Shell, project: &str, ask: &crate::ui::branches::DeleteAsk, cx: &mut Context<Shell>) -> Div {
     let said = match ask.commits {
         0 => "Git could not say whether its commits are on another branch.".to_string(),
-        1 => "1 of its commits is on no other branch here.".to_string(),
-        n => format!("{n} of its commits are on no other branch here."),
+        1 => "1 commit is only on this branch.".to_string(),
+        n => format!("{n} commits are only on this branch."),
     };
-    let (at, gone) = (project.name.clone(), ask.branch.clone());
-    Some(confirm_card(
-        Tone::Warn,
-        format!("Delete the branch {}?", ask.branch),
-        div().child(format!("{said} Git deletes it only when they are on its remote or merged into this branch: co:op never forces a delete. Runs git branch -d.")),
-        button("branch-delete-cancel", "Cancel", false).track_focus(&shell.confirm_focus).on_click(cx.listener(|this, _, _, cx| {
+    let color = theme::danger();
+    let (at, gone) = (project.to_string(), ask.branch.clone());
+    div()
+        .mx(px(theme::SPACE_4))
+        .my(px(theme::SPACE_2))
+        .pl(px(theme::SPACE_8))
+        .pr(px(theme::SPACE_6))
+        .py(px(theme::SPACE_6))
+        .flex()
+        .items_center()
+        .gap(px(theme::SPACE_8))
+        .rounded(px(theme::RADIUS_6))
+        .bg(theme::tint_bg(color))
+        .child(icon(Glyph::Discard, theme::ICON_SM, color))
+        .child(
+            div()
+                .id("branch-delete-said")
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .child(div().font_family(MONO).text_size(px(theme::TEXT_BASE)).text_color(theme::text()).clipped(format!("Delete {}?", ask.branch)))
+                .child(div().text_size(px(theme::TEXT_SM)).line_height(px(theme::LINE_SM)).text_color(theme::body()).child(said))
+                .tooltip(tip("Deletes the branch and the commits that are only on it.\nRuns git branch -D.")),
+        )
+        .child(ButtonSize::SMALL.button("branch-delete-cancel", "Keep", false).track_focus(&shell.confirm_focus).on_click(cx.listener(|this, _, _, cx| {
+            cx.stop_propagation();
             this.branch_delete = None;
             cx.notify();
-        })),
-        crate::controls::probe(danger_button("branch-delete-go", "Delete branch"), || "branch delete go")
-            .on_click(cx.listener(move |this, _, _, cx| this.run_branch(&at, crate::git::BranchOp::Delete(gone.clone()), cx))),
-    ))
+        })))
+        .child(
+            crate::controls::probe(ButtonSize::SMALL.danger("branch-delete-go", "Delete"), || "branch delete go")
+                .on_click(cx.listener(move |this, _, _, cx| this.run_branch(&at, crate::git::BranchOp::Destroy(gone.clone()), cx))),
+        )
 }
 
 pub(super) fn branch_label(branch: &str, cx: &gpui::App) -> Div {
@@ -4361,7 +4481,7 @@ fn worktree_push(b: &Branch) -> (String, Hsla) {
     }
 }
 
-fn branch_info(w: &World, p: &Project, b: &Branch, state: Div) -> Div {
+fn branch_info(w: &World, p: &Project, b: &Branch, state: Option<Div>) -> Div {
     let repo = repo_name(w, &p.name);
     let worktree = !p.worktree_of.is_empty();
     let label = if worktree { worktree_name(&p.name, &repo) } else { &b.name };
@@ -4380,7 +4500,7 @@ fn branch_info(w: &World, p: &Project, b: &Branch, state: Div) -> Div {
         .gap(px(theme::SPACE_2))
         // The repository's name keeps the whole first line; the branch gives way on the second.
         .child(title)
-        .child(div().flex().items_center().gap(px(theme::SPACE_8)).child(state.flex_none()).child(label))
+        .child(div().flex().items_center().gap(px(theme::SPACE_8)).children(state.map(|s| s.flex_none())).child(label))
 }
 
 fn branch_count(n: usize, label: &str) -> Div {
@@ -4646,13 +4766,23 @@ fn commit_known(w: &World, project: &Project, sha: &str) -> (Option<String>, Opt
     (task, Some((c.added, c.removed)))
 }
 
-fn branch_summary(w: &World, project: &Project, b: &Branch) -> String {
+/// The line under a branch's title, when there is something to say that the title does not.
+fn branch_summary(b: &Branch) -> Option<&'static str> {
     if b.upstream.is_empty() {
-        "Not published yet".to_string()
+        Some("Not published yet")
     } else if b.ahead.is_empty() {
-        "Everything is on the remote".to_string()
+        Some("Everything is on the remote")
     } else {
-        // Everything the push decision needs, on one line.
+        None
+    }
+}
+
+/// How many tasks the commits to push close: a second count beside the commits' own.
+fn branch_closes(w: &World, project: &Project, b: &Branch) -> Option<usize> {
+    if b.upstream.is_empty() || b.ahead.is_empty() {
+        return None;
+    }
+    {
         let tasks: std::collections::HashSet<&str> = b
             .ahead
             .iter()
@@ -4660,12 +4790,7 @@ fn branch_summary(w: &World, project: &Project, b: &Branch) -> String {
             .filter(|c| !c.task.is_empty())
             .map(|c| c.task.as_str())
             .collect();
-        // The count to push is beside the title: this line adds only the tasks they close.
-        match tasks.len() {
-            0 => String::new(),
-            1 => "These commits close 1 task".to_string(),
-            n => format!("These commits close {n} tasks"),
-        }
+        Some(tasks.len()).filter(|n| *n > 0)
     }
 }
 
@@ -4763,7 +4888,7 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
     };
     let failure = push_error(shell, &project.name, b);
     let push_running = shell.op.as_ref().is_some_and(|op| matches!(op.kind, OpKind::Push | OpKind::Sign)) && shell.op_running();
-    let update = crate::model::push_face(failure, shell.pulling.contains(&project.name), project.background_loop == Some(true), push_running);
+    let update = crate::model::push_face(failure, b.behind > 0, shell.pulling.contains(&project.name), project.background_loop == Some(true), push_running);
     let refused = update != crate::model::PushFace::Push;
     let actions = div().flex().flex_none().items_center().gap(px(theme::SPACE_8)).children(checkout_action(shell, &project.name, None, cx)).child({
         let face = if shell.running_on(OpKind::Sign, &project.name) {
@@ -4785,7 +4910,11 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
                 pull_request::publish_button(source, "Create pull request…", cx)
             }
         } else if update == crate::model::PushFace::Updating {
-            busy_button("branch-update", "Updating from the remote…")
+            // A long rebase says how far it is: each commit is replayed and signed again.
+            busy_button("branch-update", match live::pull_progress(&project.path) {
+                Some((at, of)) => format!("Rebasing {} of {}…", crate::model::fmt_count(at as u64), crate::model::fmt_count(of as u64)),
+                None => "Updating from the remote…".to_string(),
+            })
         } else if let crate::model::PushFace::UpdateHeld(why) = update {
             idle_button("branch-update", "Update from the remote", why)
         } else if let Some(why) = held.filter(|_| !refused) {
@@ -4794,7 +4923,7 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
             let pull = project.name.clone();
             crate::controls::probe(button("branch-update", "Update from the remote", !offers_push), || "branch update")
                 .tooltip(tip(
-                    "Fetches the remote and rebases this branch onto it. On a conflict the update is undone. Push is in the menu beside this button.\nRuns git pull --rebase.",
+                    "Fetches the remote and rebases this branch onto it. Uncommitted changes are kept. On a conflict the update is undone, and the project's agent can resolve it. Push is in the menu beside this button.\nRuns git pull --rebase --autostash.",
                 ))
                 .on_click(cx.listener(move |this, _, _, cx| this.update_project(&pull, cx)))
         } else if unsigned > 0 {
@@ -4875,9 +5004,9 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
                         .on_click(cx.listener(move |this, _, _, cx| this.sync_branch(&fetch, false, cx))),
                 )
                 .child(
-                    menu_row("push-pull", None, "Get the latest".into(), Some("git pull --ff-only".into()), false)
-                        .tooltip(tip("Moves your branch forward to the remote's commits. It does nothing when your branch has commits the remote lacks."))
-                        .on_click(cx.listener(move |this, _, _, cx| this.sync_branch(&pull, true, cx))),
+                    menu_row("push-pull", None, "Update from the remote".into(), Some("git pull --rebase --autostash".into()), false)
+                        .tooltip(tip("Fetches the remote and rebases this branch onto it. On a conflict the update is undone, and the project's agent can resolve it."))
+                        .on_click(cx.listener(move |this, _, _, cx| this.update_project(&pull, cx))),
                 )
                 .when(worktree && cleanup.is_none(), |d| {
                     d.child(div().my(px(theme::SPACE_4)).h(px(1.)).flex_none().bg(theme::rule())).child(removal_row(
@@ -4923,7 +5052,7 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
         review_heading(icon(Glyph::Branch, theme::ICON_LG, theme::text()), title, beside)
     } else {
         // The same word as the branch's row in the list; a push failure comes with its log.
-        let indicator = inline.or_else(|| (!b.ahead.is_empty()).then(|| branch_word(shell, &project.name, b)));
+        let indicator = inline.or_else(|| (!b.ahead.is_empty() || b.behind > 0).then(|| branch_word(shell, &project.name, b, true)).flatten());
         review_heading(
             icon(Glyph::Push, theme::ICON_LG, theme::text()),
             div()
@@ -4947,8 +5076,8 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
     };
     // Row 2, the facts, under the title as on a fork and a commit.
     let facts = (!worktree)
-        .then(|| branch_summary(w, project, b))
-        .filter(|said| !said.is_empty())
+        .then(|| branch_summary(b))
+        .flatten()
         .map(|said| div().text_size(px(theme::TEXT_BASE)).text_color(theme::muted()).clipped(said));
     // Once everything is pushed, compare the worktree to the default branch.
     let commits = if b.ahead.is_empty() { project.worktree.as_ref().map_or(&[][..], |w| w.missing.as_slice()) } else { &b.ahead };
@@ -4964,7 +5093,6 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
         .child(heading)
         .children(facts)
         .children(notice)
-        .children((!worktree).then(|| branch_delete_card(shell, project, cx)).flatten())
         .children(merged_note)
         .when(total > 0 || underneath.is_some(), |d| {
             d.child(
@@ -4977,7 +5105,19 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
                     .when(total > 0, |d| {
                         let label =
                             if worktree && merged.is_none() { worktree_commits(project.worktree.as_ref(), b) } else { "Commits".into() };
+                        // The tasks they close share the count's line and take no row of their own.
+                        let closes = (!worktree).then(|| branch_closes(w, project, b)).flatten();
                         d.child(section_label(label, Some(total.to_string())).min_w_0())
+                            .when_some(closes, |d, n| {
+                                let said = if n == 1 { "These commits close 1 task".to_string() } else { format!("These commits close {n} tasks") };
+                                d.child(
+                                    section_label("Tasks closed", Some(crate::model::fmt_count(n as u64)))
+                                        .id("branch-closes")
+                                        .ml(px(theme::SPACE_12))
+                                        .flex_none()
+                                        .tooltip(tip(said)),
+                                )
+                            })
                     })
                     .when_some(underneath, |d, a| d.child(a.ml_auto().max_w_full().flex_wrap())),
             )
@@ -5617,6 +5757,72 @@ fn unpushed(p: &Project) -> Option<&Branch> {
     p.branch.as_ref().filter(|b| !b.ahead.is_empty() && !b.upstream.is_empty())
 }
 
+/// A count as the row's pull and push icons write it: whole up to 999, then in thousands.
+fn short_count(n: usize) -> String {
+    match n {
+        0..=999 => n.to_string(),
+        1000..=9949 => format!("{:.1}k", n as f32 / 1000.),
+        _ => format!("{}k", (n + 500) / 1000),
+    }
+}
+
+/// A row's pull or push icon. With nothing to move it is the plain icon, muted. With commits to
+/// move it is lit: the same icon in the body color, with the count hung under it in small
+/// tabular figures as heavy as the icon's stroke. `what` ends the
+/// hover's first sentence: "3 commits to pull".
+fn count_icon(id: SharedString, plain: Glyph, count: usize, what: &str, says: &str, why: Option<&'static str>) -> Stateful<Div> {
+    if count == 0 || why.is_some() {
+        return IconSize::SMALL.button_if(id, plain, says.to_string(), why.is_none(), why.unwrap_or_default());
+    }
+    let commits = if count == 1 { "1 commit".to_string() } else { format!("{} commits", crate::model::fmt_count(count as u64)) };
+    // The icon keeps the size and place of the plain icons beside it; the count hangs under it.
+    action(id)
+        .relative()
+        .size(px(theme::HEIGHT_SMALL))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(theme::RADIUS_6))
+        .hover(|s| s.bg(theme::wash_control_hover()))
+        .tooltip(tip(format!("{commits} {what}. {says}")))
+        .child(icon(plain, theme::ICON_SM, theme::body()))
+        .child(icon_count(count, theme::body()))
+}
+
+/// A branch row's push icon while its push runs: the same place and size as the icon it stands
+/// for, in the working color, with the arrow leaving again and again and the count still under it.
+fn pushing_icon(id: SharedString, count: usize, signing: bool) -> Stateful<Div> {
+    let commits = if count == 1 { "1 commit".to_string() } else { format!("{} commits", crate::model::fmt_count(count as u64)) };
+    div()
+        .id(id)
+        .relative()
+        .size(px(theme::HEIGHT_SMALL))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .tooltip(tip(if signing { format!("Signing {commits} before the push…") } else { format!("Pushing {commits}…") }))
+        .child(charts::pushing(theme::cyan()).size(px(theme::ICON_SM)))
+        .when(count > 0, |d| d.child(icon_count(count, theme::cyan())))
+}
+
+/// The count that hangs under a row's pull or push icon.
+fn icon_count(count: usize, color: Hsla) -> Div {
+    // Proportional figures: a lone 1 in a tabular cell sits left of the icon's axis.
+    div()
+        .absolute()
+        .top(px(theme::HEIGHT_SMALL - 4.))
+        .left(px(-8.))
+        .right(px(-8.))
+        .text_center()
+        .text_size(px(theme::TEXT_MARK))
+        .line_height(px(theme::TEXT_MARK))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(color)
+        .child(short_count(count))
+}
+
 /// A branch row's update from its remote, as an icon: `git pull --rebase` for that project alone.
 /// None for a branch that follows no remote.
 fn update_icon(shell: &Shell, p: &Project, id: SharedString, cx: &mut Context<Shell>) -> Option<Stateful<Div>> {
@@ -5632,15 +5838,16 @@ fn update_icon(shell: &Shell, p: &Project, id: SharedString, cx: &mut Context<Sh
         None
     };
     let name = p.name.clone();
+    let behind = p.branch.as_ref().map_or(0, |b| b.behind);
     Some(
-        IconSize::SMALL
-            .button_if(
-                id,
-                Glyph::Fetch,
-                "Updates this branch from its remote. On a conflict the update is undone.\nRuns git pull --rebase.",
-                why.is_none(),
-                why.unwrap_or_default(),
-            )
+        count_icon(
+            id,
+            Glyph::Fetch,
+            behind,
+            "to pull, as of the last fetch",
+            "Updates this branch from its remote. Uncommitted changes are kept. On a conflict the update is undone.\nRuns git pull --rebase --autostash.",
+            why,
+        )
             .when(why.is_none(), |d| {
                 d.on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
@@ -5929,7 +6136,8 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
     if grouped && poll {
         shell.sync_actions(w, &[], 0, cx);
     }
-    if names.len() > 1 {
+    // One project needs no heading alone, but under the forks it does: its branch is not a fork.
+    if names.len() > 1 || (!names.is_empty() && !forks.is_empty()) {
         list.push(section("Projects", names.len()).into_any_element());
     }
     for (gi, group) in groups.into_iter().enumerate() {
@@ -5952,7 +6160,7 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
                     item(SharedString::from(format!("group-{gi}")), on)
                         .on_click(cx.listener(move |this, _, _, cx| this.open_branch(&project, cx)))
                         .child(list_box(30.).child(icon(Glyph::Branch, theme::ICON_MD, theme::text())))
-                        .child(branch_info(w, p, b, status(word, theme::muted())))
+                        .child(branch_info(w, p, b, Some(status(word, theme::muted()))))
                         .children(update_icon(shell, p, SharedString::from(format!("group-update-{gi}")), cx))
                         .into_any_element(),
                 );
@@ -6005,7 +6213,7 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
                         .bg(theme::fill_control())
                         .child(icon(Glyph::Branch, theme::ICON_MD, theme::text())),
                 )
-                .child(branch_info(w, p, b, worktree_standing(p, b, pr)))
+                .child(branch_info(w, p, b, Some(worktree_standing(p, b, pr))))
                 .when_some(count, |d, tree| d.child(branch_count(tree.missing.len(), "unmerged")))
                 .into_any_element(),
         );
@@ -6082,7 +6290,7 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
                     w,
                     p,
                     b,
-                    branch_word(shell, &p.name, b),
+                    branch_word(shell, &p.name, b, false),
                 ))
                 .child(uncommit::row_button(shell, p, cx))
                 // This branch's own update and push, as icons: one click acts on one project.
@@ -6103,9 +6311,19 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
                         "Pushes this branch to its upstream.\nRuns git push."
                     };
                     let name = p.name.clone();
+                    // The push at work on this branch: its icon sends arrows up until it ends.
+                    let at_work = shell
+                        .op
+                        .as_ref()
+                        .filter(|op| shell.running_on(OpKind::Push, &p.name) && op.covers(&p.name))
+                        .and_then(|op| op.push_at())
+                        .filter(|(now, _)| *now == p.name)
+                        .map(|(_, signing)| signing);
+                    if let Some(signing) = at_work {
+                        return d.child(crate::controls::probe(pushing_icon(SharedString::from(format!("branch-pushing-{i}")), b.ahead.len(), signing), || format!("branch pushing {}", p.name)));
+                    }
                     d.child(
-                        IconSize::SMALL
-                            .button_if(SharedString::from(format!("branch-push-{i}")), Glyph::Push, says, why.is_none(), why.unwrap_or_default())
+                        count_icon(SharedString::from(format!("branch-push-{i}")), Glyph::Push, b.ahead.len(), "to push", says, why)
                             .when(why.is_none(), |d| {
                                 d.on_click(cx.listener(move |this, _, _, cx| {
                                     cx.stop_propagation();
@@ -8007,6 +8225,9 @@ impl Shell {
                 self.offer_output(Work::Op(op.clone()));
             }
             (OpKind::Push, 0) => {
+                for project in &op.projects {
+                    self.push_retried.remove(project);
+                }
                 self.just_merged = self.just_merged.take().filter(|(p, _)| !op.projects.contains(p));
                 let signed = op.state.lock().map(|s| s.lines.iter().any(|l| l.trim_start().starts_with("Signing"))).unwrap_or(false);
                 let did = if signed { "Signed and pushed" } else { "Pushed" };
@@ -8036,6 +8257,18 @@ impl Shell {
                     self.warn_as("Push", "Push failed", cx);
                     return self.offer_output(Work::Op(op.clone()));
                 };
+                // The remote has commits this Mac lacks: update from it and push again, once per
+                // press. A conflict undoes the update and stays on the branch's row; a second
+                // refusal is shown as it is.
+                if failure.reason == crate::model::REMOTE_AHEAD && op.projects.len() == 1 && self.push_retried.insert(failure.project.clone()) {
+                    self.push_after_update.insert(failure.project.clone());
+                    self.update_project(&failure.project, cx);
+                    if self.pulling.contains(&failure.project) {
+                        return self.say("The remote has new commits. Updating from it, then pushing again…", cx);
+                    }
+                    self.push_after_update.remove(&failure.project);
+                }
+                self.push_retried.remove(&failure.project);
                 let visible =
                     self.page == Page::Review && matches!(&self.landing, Some(Landing::Branch { project }) if project == &failure.project);
                 if !visible {
@@ -8118,6 +8351,8 @@ impl Shell {
         let reason = push_reason(&lines[1..]);
         op.state.lock().unwrap_or_else(|e| e.into_inner()).push_failure = Some(PushFailure { project: project.to_string(), branch: b.name, reason });
         op.end(1);
+        // The staged refusal is shown as it ends: no automatic update and second push.
+        self.push_retried.insert(project.to_string());
         self.op = Some(op);
         self.op_settled = false;
         self.select_landing(Landing::Branch { project: project.to_string() }, cx);
@@ -8179,6 +8414,55 @@ impl Shell {
         }
         let Some(dir) = self.project_path(project) else { return };
         self.sync_branch_in(dir, project.to_string(), pull, cx);
+    }
+
+    /// Keeps "to pull" current while Review is open on real projects: fetches the remotes of the
+    /// branches in view on opening and every few minutes after. It is quiet: a remote that cannot
+    /// be read says so when the person presses Check the remote, not here. A fetch changes no
+    /// branch and no file. A checkout is fetched only at the remote addresses a fetch or an update
+    /// the person pressed has reached before (`live::fetch_unasked`).
+    pub(crate) fn watch_remotes(&mut self, cx: &mut Context<Self>) {
+        const EVERY: std::time::Duration = std::time::Duration::from_secs(300);
+        if self.mode != Mode::Live || self.page != Page::Review || self.remotes_reading {
+            return;
+        }
+        if self.remotes_read.is_some_and(|at| at.elapsed() < EVERY) {
+            return;
+        }
+        // A push, a signing or an update moves the same remote branches.
+        if self.op_running() || !self.pulling.is_empty() {
+            return;
+        }
+        // A repository and its worktrees share their remote branches: one fetch reads them all.
+        let mut repos = std::collections::BTreeMap::new();
+        {
+            let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
+            for p in world.projects.iter().filter(|p| self.rebases(p)) {
+                let repo = if p.worktree_of.is_empty() { p.path.clone() } else { p.worktree_of.clone() };
+                repos.entry(repo).or_insert_with(|| (p.path.clone(), p.name.clone()));
+            }
+        }
+        self.remotes_read = Some(std::time::Instant::now());
+        if repos.is_empty() {
+            return;
+        }
+        self.remotes_reading = true;
+        let shared = self.live.clone();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .spawn(async move {
+                    for (dir, name) in repos.into_values() {
+                        live::fetch_unasked(&dir, &name);
+                    }
+                })
+                .await;
+            shared.poke.store(true, Ordering::Relaxed);
+            let _ = this.update(cx, |this, cx| {
+                this.remotes_reading = false;
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// `sync_branch` in a folder. The `pull=` and `fetch=` shot hooks run it on a scratch clone.
@@ -8258,7 +8542,8 @@ impl Shell {
                     for name in &names {
                         this.updated(name);
                     }
-                    this.say("Simulated: updated from the remote", cx)
+                    this.say("Simulated: updated from the remote", cx);
+                    this.push_updated(&names, cx)
                 });
             })
             .detach();
@@ -8295,6 +8580,14 @@ impl Shell {
                 if !done.is_empty() {
                     said.push(format!("Updated {} from the remote.", crate::setup::list_few(&done)));
                 }
+                // The update stands, and uncommitted changes that no longer applied stay on the
+                // branch's row, with a way on.
+                for ((_, name), r) in &pulled {
+                    if let Ok(Some(overlap)) = r {
+                        this.note_branch_conflict(name, overlap.files.clone(), Some(overlap.kept.clone()));
+                        said.push(format!("Your uncommitted changes in {name} overlap with it."));
+                    }
+                }
                 let failures: Vec<(String, String, String)> = pulled
                     .iter()
                     .filter_map(|((_, name), r)| {
@@ -8312,8 +8605,10 @@ impl Shell {
                 // A rebase that stopped on a conflict stays on the branch's row, with a way on.
                 for (name, _, all) in &failures {
                     if all.contains(live::REBASE_UNDONE) {
-                        this.note_branch_conflict(name, crate::model::conflict_paths(all));
-                    } else {
+                        this.note_branch_conflict(name, crate::model::conflict_paths(all), None);
+                    } else if this.branch_conflicts.get(name).is_none_or(|c| c.kept.is_none()) {
+                        // Overlapping changes stay until an update works: git refuses one while
+                        // their conflict marks are there.
                         this.branch_conflicts.remove(name);
                     }
                 }
@@ -8326,19 +8621,32 @@ impl Shell {
                 if let Some(toast) = this.toast.as_mut() {
                     toast.report = pull_report(&failures, &skipped_names);
                 }
+                for (name, _, _) in &failures {
+                    this.push_after_update.remove(name);
+                }
+                this.push_updated(&done, cx);
             });
         })
         .detach();
     }
 
+    /// Pushes again the updated branches whose push the remote had refused.
+    fn push_updated(&mut self, updated: &[String], cx: &mut Context<Self>) {
+        for name in updated {
+            if self.push_after_update.remove(name) {
+                self.ask_push(vec![name.clone()], false, cx);
+            }
+        }
+    }
+
     /// Keeps a project branch's conflict with its remote for the branch's row.
-    pub(crate) fn note_branch_conflict(&mut self, project: &str, files: Vec<String>) {
+    pub(crate) fn note_branch_conflict(&mut self, project: &str, files: Vec<String>, kept: Option<String>) {
         let names = {
             let world = self.shared().world.lock().unwrap_or_else(|e| e.into_inner());
             world.project(project).and_then(|p| p.branch.as_ref()).map(|b| (b.name.clone(), b.upstream.clone()))
         };
         if let Some((branch, upstream)) = names {
-            self.branch_conflicts.insert(project.to_string(), crate::ui::BranchConflict { branch, upstream, files, asked: false });
+            self.branch_conflicts.insert(project.to_string(), crate::ui::BranchConflict { branch, upstream, files, kept, asked: false, progress: Vec::new() });
         }
     }
 

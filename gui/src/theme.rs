@@ -221,6 +221,7 @@ pub fn shadow_float() -> Vec<gpui::BoxShadow> {
 // `theme::tests` fails on a literal off these scales in a file it checks.
 
 /// Text sizes, smallest first. The line heights that go with them follow.
+pub const TEXT_MARK: f32 = 10.; // the count that hangs under a list row's pull or push icon, and nothing else
 pub const TEXT_XS: f32 = 11.5; // chips, tags, counts, axis labels
 pub const TEXT_SM: f32 = 12.; // meta lines, section labels
 pub const TEXT_BASE: f32 = 12.5; // body, controls, tooltips, notices

@@ -314,7 +314,7 @@ fn no_app_git_runs_a_program_the_repository_names() {
     // Fetch, Pull and Push, as the push menu runs them, and a rebase that replays a commit.
     assert_eq!(crate::live::fetch_or_pull(&path, "work", false), Ok("Checked the remote.".to_string()));
     s.ok(&work, &["checkout", "-q", "--", "a.txt"]);
-    assert_eq!(crate::live::pull_rebase(&path), Ok(()));
+    assert_eq!(crate::live::pull_rebase(&path), Ok(None));
     assert_eq!(s.ok(&work, &["log", "-2", "--format=%s"]), "Mine\nSecond");
     assert_eq!(s.ok(&work, &["log", "-1", "--format=%cn"]), "Pat Doe", "the person's identity signs the rebased commit");
     let push = crate::live::output_for(&path, &["git".into(), "push".into(), "-q".into()]).unwrap();

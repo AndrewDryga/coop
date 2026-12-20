@@ -229,3 +229,4 @@ updated: <YYYY-MM-DD>                # last edit
 - [gui-say-each-fact-once](gui-say-each-fact-once.md) — the desktop app shows a fact once on a page: no notice, count or line that repeats what a row next to it already says
 - [gui-git-controls-name-their-command](gui-git-controls-name-their-command.md) — a desktop control that runs Git or coop on the repository says in plain words what it does and names the command it runs
 - [gui-a-fix-covers-every-state](gui-a-fix-covers-every-state.md) — a design fix agreed for one state of a desktop view is applied in every state of that view in the same change
+- [gui-unasked-network-calls-reach-known-addresses](gui-unasked-network-calls-reach-known-addresses.md) — a network call the desktop app starts on its own goes only to an address a press of the person's has reached before

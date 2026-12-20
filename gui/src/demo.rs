@@ -784,6 +784,7 @@ fn seed(rng: &mut Rng) -> (World, Vec<Wire>) {
             headline: "New runs need your approval".into(),
             reason: "Network rules changed since your last approval.".into(),
             refused: false,
+            runs_on_approval: false,
             mode: "filtered".into(),
             requested_mode: "filtered".into(),
             add,
@@ -3145,7 +3146,7 @@ fn network_approval_json(w: &World, project: &str) -> Option<serde_json::Value> 
     // A range the file asks for is written as coop writes one.
     let rule = |r: &Rule| match r.host.contains('/') {
         true => json!({"to": {"cidr": r.host}, "protocol": r.proto.to_lowercase(), "ports": r.ports}),
-        false => json!({"to": {"domain": r.host}, "protocol": r.proto, "ports": r.ports}),
+        false => json!({"to": {"domain": r.host}, "protocol": r.proto.to_lowercase(), "ports": r.ports}),
     };
     let gone = |r: &Rule| pending.remove.iter().any(|x| x.same_destination(r));
     let kept: Vec<&Rule> = policy.rules.iter().filter(|r| !r.pending).collect();
@@ -3526,7 +3527,7 @@ fn blocked_counts_agree_on_the_strip_the_map_blocked_activity_and_the_panel() {
     let all = w.sources_in(&Scope::default());
     let without = all.iter().filter(|&&i| !w.net.sources[i].refusals.setup).count();
     assert!(!setup.refusals.events.is_empty() && without < all.len());
-    let (total, _) = Refusals::counts(all.iter().map(|&i| &w.net.sources[i]));
+    let (total, _) = Refusals::counts(all.iter().map(|&i| &w.net.sources[i]), None);
     let every: usize = all.iter().map(|&i| w.net.sources[i].refusals.events.len()).sum();
     assert_eq!(total, every - setup.refusals.events.len());
 }

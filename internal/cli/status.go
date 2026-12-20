@@ -175,11 +175,13 @@ func statusLoopOf(repo string) (*statusLoop, error) {
 	return &statusLoop{PID: exit.PID, StartedAt: exit.StartedAt.UTC(), EndedAt: &ended, ExitCode: &exit.ExitCode, Error: exit.Error, Log: log}, nil
 }
 
-// statusBranch is the checked-out branch and the commits its upstream does not have.
+// statusBranch is the checked-out branch, the commits its upstream does not have, and how many
+// commits the upstream has that the branch lacks, as of the last fetch.
 type statusBranch struct {
 	Name     string         `json:"name"`
 	Upstream string         `json:"upstream,omitempty"` // empty when it tracks nothing
 	Ahead    []statusCommit `json:"ahead"`
+	Behind   int            `json:"behind"`
 }
 
 type statusCommit struct {
@@ -815,7 +817,7 @@ func statusInBackground[T any](read func() T) func() T {
 	return sync.OnceValue(func() T { return <-done })
 }
 
-// statusBranchOf is the checked-out branch and what its upstream lacks, newest first, at most 200
+// statusBranchOf is the checked-out branch and what its upstream lacks, newest first, at most 2000
 // commits. A commit is signed when it carries a signature header, as coop sign decides it.
 func statusBranchOf(repo string) *statusBranch {
 	name := forkspace.GitOut(repo, "rev-parse", "--abbrev-ref", "HEAD")
@@ -827,7 +829,9 @@ func statusBranchOf(repo string) *statusBranch {
 	if branch.Upstream == "" {
 		return branch
 	}
-	branch.Ahead = parseRawLog(forkspace.GitOut(repo, "log", "-n", "200", "--pretty=raw", "@{upstream}..HEAD"))
+	branch.Ahead = parseRawLog(forkspace.GitOut(repo, "log", "-n", "2000", "--pretty=raw", "@{upstream}..HEAD"))
+	// No fetch here: the count is what the last fetch saw.
+	branch.Behind, _ = strconv.Atoi(forkspace.GitOut(repo, "rev-list", "--count", "HEAD..@{upstream}"))
 	return branch
 }
 

@@ -286,8 +286,53 @@ pub struct BranchConflict {
     pub upstream: String,
     /// The files git named, for display only.
     pub files: Vec<String>,
+    /// Set when the update worked and the person's uncommitted changes no longer applied on top
+    /// of it: the commit git kept them as. `files` then hold conflict marks.
+    pub kept: Option<String>,
     /// The agent was asked to rebase and resolve.
     pub asked: bool,
+    /// Each file as the agent works, in `files`' order: read from the checkout while it works.
+    pub progress: Vec<ConflictFile>,
+}
+
+/// One conflicting file while the agent resolves the rebase.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ConflictFile {
+    /// The rebase has not stopped on it yet.
+    Waiting,
+    /// It holds this many conflicts now.
+    Conflict(usize),
+    /// It held conflicts and holds none now.
+    Resolved,
+}
+
+impl ConflictFile {
+    /// The state after a read that found `marks` conflicts in the file, or could not read it.
+    fn after(self, marks: Option<usize>) -> ConflictFile {
+        match (self, marks) {
+            (_, Some(n)) if n > 0 => ConflictFile::Conflict(n),
+            (ConflictFile::Waiting, _) => ConflictFile::Waiting,
+            _ => ConflictFile::Resolved,
+        }
+    }
+}
+
+/// How many conflicts a file of the checkout holds: the lines that open one. None for a path that
+/// leaves the checkout, a link, a file that is not text or one too large to be source. The path is
+/// git's and only ever read, and nothing but the count leaves this function.
+fn conflict_marks(dir: &str, path: &str) -> Option<usize> {
+    use std::path::Component;
+    let relative = std::path::Path::new(path);
+    if !relative.components().all(|c| matches!(c, Component::Normal(_))) {
+        return None;
+    }
+    let file = std::path::Path::new(dir).join(relative);
+    let meta = std::fs::symlink_metadata(&file).ok()?;
+    if !meta.is_file() || meta.len() > 4 << 20 {
+        return None;
+    }
+    let text = std::fs::read(&file).ok()?;
+    Some(text.split(|b| *b == b'\n').filter(|line| line.starts_with(b"<<<<<<< ")).count())
 }
 mod settings;
 mod shortcuts;
@@ -649,8 +694,9 @@ pub fn investigation_report(items: &[crate::acp::Item], id: &str) -> Report {
 
 /// How many investigations run at once. Each one starts a box.
 pub(crate) const INVESTIGATIONS_AT_ONCE: usize = 2;
-/// The task Set up preview files for a project with no dev server command.
-pub(crate) const SET_UP_PREVIEW: &str = "Set up a preview of this project: add serve.command and serve.ports to .agent/project.yaml, so coop up --serve starts its dev server in a box and publishes its address";
+/// The task Set up project files for a project with no dev server command: the whole setup of
+/// its box, which the project's coop-setup skill describes, not the dev server alone.
+pub(crate) const SET_UP_PROJECT: &str = "Set up this project for co:op, following the coop-setup skill (.agent/kb/coop-setup.md): the tools and versions its box needs, the services its checks and dev server use (.agent/compose.yml), and serve.command and serve.ports in .agent/project.yaml so coop up --serve starts its dev server and publishes its address. Prove each part by running the project's own checks in the box";
 
 /// What an investigation tells the agent of the task's conversation.
 const INVESTIGATE: &str = "Investigate this task now. It waits in the backlog until its task.md says all a worker needs. Read the code it concerns and find what the work is: the cause or the place to change, and what must be true when it is finished. Then rewrite its task.md so that an agent who reads only that file can do the work: fill in Context, Acceptance criteria, Approach and Subtasks, and keep what the person wrote there. Keep the lines between the two `---` marks as they are. When a comment stands above them, delete it: it only asks for this description. Change nothing outside the task's folder and do not start the work. End your reply with a few sentences on what you found. If a decision is the person's to make, ask it in an `ask` block and stop there. Otherwise end with an `actions` block that offers `promote` with this task's id.";
@@ -723,7 +769,7 @@ pub struct Shell {
     blocked_revision: u64,
     pub blocked_saving: bool,
     /// The rule the blocked site's panel just wrote, while the review it opened is open.
-    pub added_rule: Option<blocked::AddedRule>,
+    pub declined: Option<blocked::Declined>,
     /// The blocked host's file change is shown under its rule.
     pub blocked_all: bool,
     /// The try in the blocked site's panel whose details are open, by its place in the list.
@@ -1326,6 +1372,13 @@ pub struct Shell {
     pub just_merged: Option<(String, String)>,
     /// The projects Update from the remote is pulling now. Its button says so until their pulls end.
     pub pulling: Vec<String>,
+    /// When Review last fetched the remotes on its own, and whether that fetch still runs.
+    /// The projects whose refused push is being updated from the remote, to be pushed again once
+    /// the update ends clean, and those that already had that one automatic second try.
+    pub push_after_update: HashSet<String>,
+    pub push_retried: HashSet<String>,
+    pub remotes_read: Option<std::time::Instant>,
+    pub remotes_reading: bool,
     /// The project branches whose last update from the remote stopped on a conflict.
     pub branch_conflicts: HashMap<String, BranchConflict>,
     /// The name typed for a new branch in the branch menu.
@@ -1563,7 +1616,7 @@ impl Shell {
         }
         cx.subscribe(&review_ask, |this: &mut Shell, _, _: &crate::input::Submitted, cx| this.first_read(cx)).detach();
         let console_input = cx.new(|cx| crate::input::TextInput::new("Type an answer and press Return", cx));
-        let branch_new = cx.new(|cx| crate::input::TextInput::new("New branch name", cx).bare());
+        let branch_new = cx.new(|cx| crate::input::TextInput::new("Find or create a branch", cx).bare());
         cx.observe(&branch_new, |_, _, cx| cx.notify()).detach();
         cx.subscribe(&console_input, |this: &mut Shell, _, _: &crate::input::Submitted, cx| this.console_send(cx)).detach();
         cx.subscribe(&console_input, |this: &mut Shell, _, nudge: &crate::input::Nudge, _| {
@@ -1932,7 +1985,7 @@ impl Shell {
             blocked_info: None,
             blocked_revision: 0,
             blocked_saving: false,
-            added_rule: None,
+            declined: None,
             blocked_all: false,
             blocked_try: None,
             blocked_port,
@@ -2050,6 +2103,10 @@ impl Shell {
             confirm_delete: Vec::new(),
             just_merged: None,
             pulling: Vec::new(),
+            push_after_update: HashSet::new(),
+            push_retried: HashSet::new(),
+            remotes_read: None,
+            remotes_reading: false,
             branch_conflicts: HashMap::new(),
             branch_new,
             branch_list: None,
@@ -8318,7 +8375,10 @@ impl Shell {
     /// on, in the project's conversation, which opens.
     pub fn ask_agent_to_rebase(&mut self, project: &str, cx: &mut Context<Self>) {
         let Some(conflict) = self.branch_conflicts.get(project).filter(|c| !c.asked) else { return };
-        let text = crate::model::rebase_ask(&conflict.branch, &conflict.upstream);
+        let text = match &conflict.kept {
+            Some(kept) => crate::model::overlap_ask(&conflict.branch, &conflict.upstream, kept),
+            None => crate::model::rebase_ask(&conflict.branch, &conflict.upstream),
+        };
         let dir = match self.project_path(project) {
             Some(dir) => dir,
             None if self.mode == Mode::Demo => String::new(),
@@ -8328,7 +8388,46 @@ impl Shell {
             && let Some(conflict) = self.branch_conflicts.get_mut(project)
         {
             conflict.asked = true;
+            // Overlapping changes hold their marks already; a rebase reaches each file in turn.
+            let start = if conflict.kept.is_some() { ConflictFile::Conflict(1) } else { ConflictFile::Waiting };
+            conflict.progress = vec![start; conflict.files.len()];
+            self.follow_conflict(project.to_string(), dir, cx);
         }
+    }
+
+    /// While the agent resolves a rebase: reads the conflicting files once a second, so the
+    /// conversation's card shows each one go from waiting to in conflict to resolved. The
+    /// simulation walks the same states with no file read.
+    fn follow_conflict(&mut self, project: String, dir: String, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let mut tick = 0usize;
+            loop {
+                cx.background_executor().timer(std::time::Duration::from_secs(1)).await;
+                tick += 1;
+                let files = this.update(cx, |this, _| {
+                    let conflict = this.branch_conflicts.get(&project).filter(|c| c.asked)?;
+                    let going = if dir.is_empty() { tick <= 2 * conflict.files.len() + 1 } else { this.agent_at_work(&project) };
+                    going.then(|| conflict.files.clone())
+                });
+                let Ok(Some(files)) = files else { return };
+                let marks: Vec<Option<usize>> = if dir.is_empty() {
+                    (0..files.len()).map(|i| Some(if tick == 2 * i + 1 { 2 - i % 2 } else { 0 })).collect()
+                } else {
+                    let at = dir.clone();
+                    cx.background_executor().spawn(async move { files.iter().map(|path| conflict_marks(&at, path)).collect() }).await
+                };
+                let _ = this.update(cx, |this, cx| {
+                    if let Some(conflict) = this.branch_conflicts.get_mut(&project).filter(|c| c.progress.len() == marks.len()) {
+                        let next: Vec<ConflictFile> = conflict.progress.iter().zip(&marks).map(|(state, marks)| state.after(*marks)).collect();
+                        if next != conflict.progress {
+                            conflict.progress = next;
+                            cx.notify();
+                        }
+                    }
+                });
+            }
+        })
+        .detach();
     }
 
     /// Whether the project's agent is at work or has a message waiting.
@@ -8633,8 +8732,7 @@ impl Shell {
     /// Reads the open request with `coop approve --json`, so the panel shows coop's own review of
     /// it. Nothing is approved until the person answers; see `approve.rs`.
     pub fn review_approval(&mut self, cx: &mut Context<Self>) {
-        // A new review is not the one the blocked site's Allow opened, until Allow says so.
-        self.added_rule = None;
+        self.declined = None;
         self.approve = None;
         let Some(project) = self.approval.clone() else { return };
         self.approve = Some(match self.mode {
@@ -10505,6 +10603,7 @@ impl Render for Shell {
             self.switcher.get_mut().take();
         }
         self.watch_approval(cx);
+        self.watch_remotes(cx);
         self.watch_services(cx);
         self.open_filed_task(cx);
         self.open_idea_draft(window, cx);

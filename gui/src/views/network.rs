@@ -143,7 +143,11 @@ fn reached(w: &World, scope: &Scope, sources: &[usize]) -> Vec<Reached> {
     // could not read. One pass over the attempts: a run can keep thousands, and the page draws at
     // every frame.
     if out.iter().any(|r| r.dest.verdict == Verdict::Blocked) {
-        let per_host = Refusals::by_host(Refusals::agent_attempts(sources.iter().filter_map(|&i| w.net.sources.get(i))));
+        // The same last 24 hours as the Blocked attempts figure and the page it opens.
+        let since = std::time::SystemTime::now() - crate::model::NETWORK_WINDOW;
+        let per_host = Refusals::by_host(
+            Refusals::agent_attempts(sources.iter().filter_map(|&i| w.net.sources.get(i))).filter(|e| e.at.is_none_or(|at| at >= since)),
+        );
         out.retain_mut(|r| {
             if r.dest.verdict != Verdict::Blocked {
                 return true;
@@ -274,6 +278,20 @@ fn endpoint(host: &str, port: u16) -> String {
         _ if host.contains(':') && !host.starts_with('[') => format!("[{host}]:{port}"),
         _ => format!("{host}:{port}"),
     }
+}
+
+/// A destination in a list, as one address: tls://example.com:443. The map's own cards keep
+/// `endpoint`, where a card is as wide as a short host name and the address is its hover.
+fn address(host: &str, port: u16, proto: &str) -> String {
+    // A label in place of a name coop could not read ("Unknown site") has spaces and is no address.
+    if host.contains(' ') {
+        return host.to_string();
+    }
+    let host = if host.contains(':') && !host.starts_with('[') { format!("[{host}]") } else { host.to_string() };
+    let ports: &[u16] = if port == 0 { &[] } else { &[port] };
+    // Only a transport is a scheme. A refused lookup or request ("DNS", "Admission") names none.
+    let scheme = if matches!(proto.to_uppercase().as_str(), "TLS" | "TCP" | "UDP" | "SSH") { proto } else { "" };
+    crate::approve::destination_line(&host, ports, scheme)
 }
 
 /// `name` (a host from `endpoint`) in at most `room` characters. A name that must be cut keeps its
@@ -578,7 +596,7 @@ fn diagram(shell: &Shell, w: &World, sources: &[usize], hosts: &[Reached], cx: &
                 .items_center()
                 .gap(px(theme::SPACE_8))
                 .child(if r.unused { dot.border_1().border_color(color) } else { dot.bg(color) })
-                .child(name.clipped(endpoint(&r.dest.host, r.dest.port)))
+                .child(name.clipped(address(&r.dest.host, r.dest.port, &r.dest.proto)))
                 .child(said.child(note(r)))
         });
         dest_nodes.push(
@@ -793,7 +811,7 @@ impl PageRange {
 }
 
 fn log(shell: &Shell, w: &World, height: f32, cx: &mut Context<Shell>) -> Div {
-    const ROW: f32 = 46.;
+    const ROW: f32 = 50.;
     let now_t = now();
     let events = &shell.recorded_runs.connections;
     let total = events.len();
@@ -816,7 +834,8 @@ fn log(shell: &Shell, w: &World, height: f32, cx: &mut Context<Shell>) -> Div {
         window.iter().step_by(every).copied().collect()
     };
     let rows = (start..end).map(|i| {
-        let e = &w.net.log[events[i]];
+        let Repeated { at, count, bytes } = events[i];
+        let e = &w.net.log[at];
         let age = (now_t - e.t) as f32;
         let fresh = (1.0 - age / 1.4).clamp(0.0, 1.0);
         let (word, color) = match e.verdict {
@@ -843,17 +862,18 @@ fn log(shell: &Shell, w: &World, height: f32, cx: &mut Context<Shell>) -> Div {
             .flex()
             .flex_col()
             .justify_center()
-            .gap(px(theme::SPACE_1))
+            .gap(px(theme::SPACE_2))
             .opacity((age / 0.25).clamp(0.0, 1.0)) // opacity: a new row fades in
             .bg(alpha(color, 0.07 * fresh))
             .when(i > 0, |d| d.border_t_1().border_color(theme::rule()))
+            // The address leads, behind a dot in the answer's color. The line under it starts at the
+            // address: a refusal says so in words, an allowed connection needs none.
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap(px(theme::SPACE_8))
-                    // A dot and the word, in one column wide enough for the longest word.
-                    .child(div().w(px(STATUS_W)).flex_none().child(status(word, color)))
+                    .child(div().size(px(6.)).flex_none().rounded_full().bg(color))
                     .child(
                         div()
                             .flex_1()
@@ -861,9 +881,9 @@ fn log(shell: &Shell, w: &World, height: f32, cx: &mut Context<Shell>) -> Div {
                             .font_family(MONO)
                             .text_size(px(theme::TEXT_SM))
                             .text_color(theme::text())
-                            .clipped(endpoint(&e.host, e.port)),
+                            .clipped(address(&e.host, e.port, &e.proto)),
                     )
-                    .when_some(e.bytes, |d, b| {
+                    .when_some(bytes, |d, b| {
                         // The size, in front of a faint graph of the traffic that led up to it.
                         d.child(figure(
                             Some(div().child(charts::backdrop(before(e), theme::cyan()).size_full())),
@@ -873,18 +893,26 @@ fn log(shell: &Shell, w: &World, height: f32, cx: &mut Context<Shell>) -> Div {
             )
             .child(
                 div()
+                    .pl(px(6. + theme::SPACE_8))
                     .flex()
                     .items_center()
-                    .gap(px(theme::SPACE_8))
+                    .gap(px(theme::SPACE_6))
                     .text_size(px(theme::TEXT_SM))
                     .text_color(theme::muted())
-                    .child(num(clock(e.at)).w(px(54.)).flex_none())
+                    .when(e.verdict != Verdict::Allowed, |d| d.child(div().flex_none().font_weight(FontWeight::MEDIUM).text_color(color).child(word)).child(dot_sep()))
+                    .child(num(clock(e.at)).flex_none())
+                    .child(dot_sep())
                     .child(div().flex_none().max_w(px(150.)).clipped(e.source.clone()))
-                    .when(!e.proto.is_empty(), |d| {
-                        let word = crate::model::protocol_word(&e.proto);
-                        d.child(dot_sep()).child(div().id(("network-proto", i)).flex_none().tooltip(tip(e.proto.to_uppercase())).child(word))
-                    })
-                    .when(!e.note.is_empty(), |d| d.child(dot_sep()).child(div().min_w_0().clipped(e.note.clone()))),
+                    .when(!e.note.is_empty(), |d| d.child(dot_sep()).child(div().min_w_0().clipped(e.note.clone())))
+                    // How many times, at the row's right edge under the size they carried together.
+                    .when(count > 1, |d| {
+                        d.child(div().flex_1()).child(
+                            num(format!("{} connections", fmt_count(count as u64)))
+                                .id(("network-repeats", i))
+                                .flex_none()
+                                .tooltip(tip(format!("The same connection, made {count} times within a minute. The size is their total."))),
+                        )
+                    }),
             )
     });
     let rows: Vec<_> = rows.collect();
@@ -918,11 +946,20 @@ fn log(shell: &Shell, w: &World, height: f32, cx: &mut Context<Shell>) -> Div {
 
 /// The same index is published on every live sample. Only rebuild the
 /// scoped row numbers when the index or project selection changes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Repeated {
+    at: usize,
+    count: usize,
+    bytes: Option<u64>,
+}
+
 #[derive(Default)]
 pub struct RecordedRuns {
     index: Weak<NetRuns>,
     log: Weak<VecDeque<NetEvent>>,
-    connections: Vec<usize>,
+    /// The Connections list: each row is a run of the same connection made again within a minute,
+    /// as the log index of its newest, how many there were, and the bytes they carried together.
+    connections: Vec<Repeated>,
     record: Option<String>,
     inspected: Vec<usize>,
     scope: Scope,
@@ -942,7 +979,28 @@ impl RecordedRuns {
         self.inspected.clear();
         for (i, event) in log.iter().enumerate() {
             if !event.aside && self.scope.has_run(&event.project, &event.run) {
-                self.connections.push(i);
+                // The same box reaching the same place again, with the same answer, is one row.
+                let again = self.connections.last_mut().filter(|r| {
+                    let first = &log[r.at];
+                    first.run == event.run
+                        && first.host == event.host
+                        && first.port == event.port
+                        && first.proto == event.proto
+                        && first.verdict == event.verdict
+                        && first.unnamed == event.unnamed
+                        && first.note == event.note
+                        && (first.t - event.t).abs() < 60.
+                });
+                match again {
+                    Some(r) => {
+                        r.count += 1;
+                        r.bytes = match (r.bytes, event.bytes) {
+                            (None, None) => None,
+                            (a, b) => Some(a.unwrap_or(0) + b.unwrap_or(0)),
+                        };
+                    }
+                    None => self.connections.push(Repeated { at: i, count: 1, bytes: event.bytes }),
+                }
             }
             if record == Some(event.record.as_str()) {
                 self.inspected.push(i);
@@ -1061,19 +1119,19 @@ pub fn render(shell: &mut Shell, w: &World, window: &mut Window, cx: &mut Contex
         .flex_none()
         .gap(px(theme::SPACE_16))
         .child(stat_tile(Glyph::Agent, "Running agents", recorded(live as u64, true, counts.missing), shown, div()))
-        .child(stat_tile(Glyph::Network, "Connections allowed", counts.allowed, "by the network rules".into(), div()))
+        .child(stat_tile(Glyph::Network, "Connections allowed", counts.allowed, "in the last 24 hours".into(), div()))
         .child(inspect(
             ActivityLink::Attempts,
             stat_tile(
                 Glyph::Blocked,
                 "Blocked tries",
                 counts.attempts,
-                if counts.has_blocks { "refused by the network rules" } else { "none refused" }.into(),
+                if counts.has_blocks { "refused in the last 24 hours" } else { "none in the last 24 hours" }.into(),
                 div(),
             ),
             cx,
         ))
-        .child(inspect(ActivityLink::Hosts, stat_tile(Glyph::Blocked, "Blocked sites", counts.hosts, "named sites refused".into(), div()), cx));
+        .child(inspect(ActivityLink::Hosts, stat_tile(Glyph::Blocked, "Blocked sites", counts.hosts, "named sites in the last 24 hours".into(), div()), cx));
 
     let (map, map_h) = diagram(shell, w, &sources, &hosts, cx);
     let policy = shell.scope.project.as_ref().and_then(|name| w.project(name)).and_then(|p| p.policy.as_ref());
@@ -1113,8 +1171,12 @@ pub fn render(shell: &mut Shell, w: &World, window: &mut Window, cx: &mut Contex
                 }),
         ))
         .when_some(warn, |d, text| {
-            let detail = text.trim_start_matches("New runs need your approval.").trim().to_string();
-            d.child(div().px(px(theme::SPACE_16)).pb(px(theme::SPACE_8)).flex().flex_col().child(notice(Tone::Warn, "New runs wait for your approval", detail)))
+            // coop's headline for a request that only adds to the approval: runs go on without it.
+            let (title, detail) = match text.strip_prefix("New runs use your last approval.") {
+                Some(rest) => ("Agents run on your last approval", rest),
+                None => ("New runs wait for your approval", text.trim_start_matches("New runs need your approval.")),
+            };
+            d.child(div().px(px(theme::SPACE_16)).pb(px(theme::SPACE_8)).flex().flex_col().child(notice(Tone::Warn, title, detail.trim().to_string())))
         })
         // Full width in the narrow layout would stretch the paths across empty space: the map
         // keeps the width it has beside Connections, centered.
@@ -1771,6 +1833,9 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
                     .child(div().flex_1())
                     .child(
                         ButtonSize::LARGE.button("approval-no", if first { "Decline" } else { "No" }, false)
+                            .when(first, |d| {
+                                d.tooltip(tip("Approves nothing and takes the new network rules out of the project file, so agents run with what was approved before.\nRuns coop net settings --remove-rule."))
+                            })
                             .on_click(cx.listener(move |this, e: &gpui::ClickEvent, _, cx| this.answer_review_click(e, false, cx))),
                     )
                     .child(
@@ -1810,12 +1875,9 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
                             .collect();
                         if declined {
                             use crate::ui::blocked::Undo;
-                            match shell.added_rule.as_ref().map(|r| &r.undo) {
-                                Some(Undo::Removing) => notice(Tone::Info, "Nothing was approved", "Removing the rule you added from the project file…"),
-                                Some(Undo::Removed) => notice(Tone::Info, "Nothing was approved", "The rule you added was removed from the project file."),
-                                Some(Undo::Failed(why)) => {
-                                    notice(Tone::Warn, "Nothing was approved", format!("The rule you added is still in the project file. {why}"))
-                                }
+                            match shell.declined.as_ref().map(|r| &r.undo) {
+                                Some(Undo::Removing) => notice(Tone::Info, "Nothing was approved", "Removing the new rules from the project file…"),
+                                Some(Undo::Failed(why)) => notice(Tone::Warn, "Nothing was approved", format!("The request still waits. {why}")),
                                 _ => notice(Tone::Info, "Nothing was approved", "What you reviewed is still in the project's files and still waits for approval."),
                             }
                         } else {
@@ -1998,16 +2060,13 @@ pub fn services_panel(shell: &Shell, cx: &mut Context<Shell>) -> Option<Div> {
 
 /// Why a box was refused a host, beside the page, and the rule to add to allow it. Adding the
 /// rule is the person's edit; the waiting request then shows under Needs you for approval.
-/// A blocked host's rule in words: "Allow orbit-web to reach registry.yarnpkg.com (TLS,
-/// port 443)", read from the rule coop proposes.
+/// A blocked host's rule in words: "Allow orbit-web to reach tls://registry.yarnpkg.com:443", read from the rule coop proposes.
 fn rule_words(who: &str, host: &str, yaml: &str) -> String {
     let value = |key: &str| {
         yaml.lines().find_map(|l| l.trim().trim_start_matches("- ").strip_prefix(key)).map(|v| v.trim().trim_matches(['[', ']']).trim().to_string())
     };
-    let how = value("protocol:").map(|p| crate::model::protocol_word(&p)).unwrap_or_default();
-    let ports = value("ports:").filter(|p| !p.is_empty()).map(|p| if p.contains(',') { format!("ports {p}") } else { format!("port {p}") });
-    let detail: Vec<String> = [Some(how).filter(|h| !h.is_empty()), ports].into_iter().flatten().collect();
-    if detail.is_empty() { format!("Allow {who} to reach {host}") } else { format!("Allow {who} to reach {host} ({})", detail.join(", ")) }
+    let ports: Vec<String> = value("ports:").map(|p| p.split(',').map(|p| p.trim().to_string()).filter(|p| !p.is_empty()).collect()).unwrap_or_default();
+    format!("Allow {who} to reach {}", crate::approve::destination_line(host, &ports, &value("protocol:").unwrap_or_default()))
 }
 
 /// The task or session whose box asked for `host`, when the page's records say.
@@ -2082,7 +2141,12 @@ pub fn blocked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
                     // A kept record can lack the agent the page's own copy of the run names.
                     let named = if s.agent.is_empty() { w.net.sources.iter().find(|l| l.record == s.record).map_or("", |l| l.agent.as_str()) } else { s.agent.as_str() };
                     let agent = if named.is_empty() { "No agent recorded".to_string() } else { live::title(named) };
-                    let how = if e.port == 0 { e.kind.clone() } else { format!("{} · port {}", e.kind, e.port) };
+                    let how = match (e.kind.as_str(), e.port) {
+                        ("Admission", 0) => "request".to_string(),
+                        ("Admission", port) => format!("port {port}"),
+                        (kind, 0) => kind.to_string(),
+                        (kind, port) => format!("{kind} · port {port}"),
+                    };
                     let place = if uniform { s.project.clone() } else { format!("{} · {how}", s.project) };
                     let on = opened == Some(i);
                     let row = action(("blocked-try-row", i))
@@ -2194,7 +2258,6 @@ pub fn blocked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
                 // words for the rule are the button's tooltip.
                 let yaml = b.edit.as_ref().map_or(fix.yaml.as_str(), |e| e.yaml.as_str());
                 let protocol = yaml.lines().find_map(|l| l.trim().strip_prefix("protocol:")).map_or_else(|| "TLS".to_string(), |p| p.trim().to_uppercase());
-                let quiet = |t: &'static str| div().flex_none().text_size(px(theme::TEXT_BASE)).text_color(theme::muted()).child(t);
                 let choice = div()
                     .flex()
                     .flex_col()
@@ -2205,23 +2268,28 @@ pub fn blocked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
                             .flex()
                             .items_center()
                             .gap(px(theme::SPACE_8))
-                            .child(div().flex_none().text_size(px(theme::TEXT_BASE)).font_weight(FontWeight::MEDIUM).text_color(theme::body()).child(protocol))
-                            .child(div().min_w_0().font_family(MONO).text_size(px(theme::TEXT_BASE)).text_color(theme::text()).clipped(host.clone()))
-                            .map(|d| match (ask_port, draft.as_ref().and_then(|d| d.text(&typed)).is_some()) {
-                                // A guessed port says so on hover, where the person changes it.
-                                (true, _) => d.child(quiet("port")).child(
-                                    div()
-                                        .id("blocked-port")
-                                        .flex_none()
-                                        .child(crate::controls::text_field(&shell.blocked_port).w(px(72.)).text_size(px(theme::TEXT_BASE)).font_family(MONO))
-                                        .tooltip(tip(match (fix.likely, draft.as_ref().and_then(|d| d.tried_words())) {
-                                            (_, Some(tried)) => tried,
-                                            (true, None) => "co:op proposes this port. Check that the program uses TLS on it.".to_string(),
-                                            (false, None) => "The port to allow".to_string(),
-                                        })),
-                                ),
-                                (false, true) => d.child(quiet("port")).child(div().flex_none().font_family(MONO).text_size(px(theme::TEXT_BASE)).text_color(theme::text()).child(typed.clone())),
-                                (false, false) => d,
+                            // One address, as everywhere: tls://host:port. A port still to be typed is
+                            // the field after the colon.
+                            .gap(px(theme::SPACE_2))
+                            .map(|d| {
+                                let address = |port: &str| crate::approve::destination_line(&host, &[port], &protocol);
+                                let line = |t: String| div().min_w_0().font_family(MONO).text_size(px(theme::TEXT_BASE)).text_color(theme::text()).clipped(t);
+                                match (ask_port, draft.as_ref().and_then(|d| d.text(&typed)).is_some()) {
+                                    // A guessed port says so on hover, where the person changes it.
+                                    (true, _) => d.child(line(address(""))).child(
+                                        div()
+                                            .id("blocked-port")
+                                            .flex_none()
+                                            .child(crate::controls::text_field(&shell.blocked_port).w(px(72.)).text_size(px(theme::TEXT_BASE)).font_family(MONO))
+                                            .tooltip(tip(match (fix.likely, draft.as_ref().and_then(|d| d.tried_words())) {
+                                                (_, Some(tried)) => tried,
+                                                (true, None) => "co:op proposes this port. Check that the program uses TLS on it.".to_string(),
+                                                (false, None) => "The port to allow".to_string(),
+                                            })),
+                                    ),
+                                    (false, true) => d.child(line(address(&typed))),
+                                    (false, false) => d.child(line(crate::approve::destination_line(&host, &[] as &[String], &protocol))),
+                                }
                             })
                             .child(div().flex_1())
                             .child(allow),
@@ -2372,7 +2440,7 @@ pub fn record_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option
                     .font_family(MONO)
                     .text_size(px(theme::TEXT_SM))
                     .text_color(theme::text())
-                    .clipped(endpoint(&r.dest.host, r.dest.port)),
+                    .clipped(address(&r.dest.host, r.dest.port, &r.dest.proto)),
             )
             .child(if blocked {
                 num(format!("{}× blocked", r.conns)).text_size(px(theme::TEXT_SM)).font_weight(FontWeight::MEDIUM).text_color(theme::danger())
@@ -2398,7 +2466,7 @@ pub fn record_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option
             .child(num(clock(e.at)).w(px(58.)).flex_none().text_size(px(theme::TEXT_SM)).text_color(theme::muted()))
             .child(div().w(px(STATUS_W)).flex_none().child(status(word, color)))
             .child(
-                div().flex_1().min_w_0().font_family(MONO).text_size(px(theme::TEXT_SM)).text_color(theme::text()).clipped(endpoint(&e.host, e.port)),
+                div().flex_1().min_w_0().font_family(MONO).text_size(px(theme::TEXT_SM)).text_color(theme::text()).clipped(address(&e.host, e.port, &e.proto)),
             )
             .when_some(e.bytes, |d, b| d.child(num(fmt_bytes(b as f64)).text_size(px(theme::TEXT_SM)).text_color(theme::body())))
     });
@@ -2580,6 +2648,9 @@ impl Shell {
         // All of the project's history, by host, unless it was opened from one run.
         self.activity.view = views::activity::View { hosts, history: !record };
         self.activity.reset_filters(cx);
+        if !record {
+            self.activity.last_day();
+        }
         self.read_activity(false, cx);
         cx.notify();
     }
@@ -2644,7 +2715,7 @@ impl Shell {
     pub fn close_approval(&mut self, cx: &mut Context<Self>) {
         // A start that waited for this approval starts nothing.
         self.start_after_access = None;
-        self.added_rule = None;
+        self.declined = None;
         self.approval = None;
         self.approval_fork = None;
         self.approve = None;
@@ -2671,7 +2742,7 @@ impl Shell {
             self.start_after_access = None;
         }
         if session.declined() {
-            self.undo_added_rule(cx);
+            self.undo_declined_rules(&session, cx);
         }
         if session.done().is_none() || session.told.swap(true, Ordering::Relaxed) {
             return;
@@ -2726,8 +2797,8 @@ mod tests {
         assert_eq!(site_words("registry.npmjs.org.evil.net"), UNKNOWN_SITE);
 
         let yaml = "  - to: {domain: \"registry.yarnpkg.com\"}\n    protocol: tls\n    ports: [443]\n";
-        assert_eq!(rule_words("orbit-web", "registry.yarnpkg.com", yaml), "Allow orbit-web to reach registry.yarnpkg.com (TLS, port 443)");
-        assert_eq!(rule_words("orbit-web", "db", "  - to: {service: db}\n    protocol: tcp\n    ports: [5432, 5433]\n"), "Allow orbit-web to reach db (TCP, ports 5432, 5433)");
+        assert_eq!(rule_words("orbit-web", "registry.yarnpkg.com", yaml), "Allow orbit-web to reach tls://registry.yarnpkg.com:443");
+        assert_eq!(rule_words("orbit-web", "db", "  - to: {service: db}\n    protocol: tcp\n    ports: [5432, 5433]\n"), "Allow orbit-web to reach tcp://db:5432,5433");
         assert_eq!(rule_words("orbit-web", "x.example", ""), "Allow orbit-web to reach x.example");
     }
 
@@ -2822,11 +2893,12 @@ mod tests {
         let runs = Arc::new(NetRuns::default());
         let changed = view.sync(&runs, &narrowed("quiet", &[]));
         view.sync_connections(&log, Some("drawer"), changed);
-        assert_eq!(view.connections, [5000]);
+        assert_eq!(view.connections.iter().map(|r| (r.at, r.count)).collect::<Vec<_>>(), [(5000, 1)]);
         assert_eq!(view.inspected, [5001]);
         let changed = view.sync(&runs, &Scope::default());
         view.sync_connections(&log, None, changed);
-        assert_eq!(view.connections.len(), 5001);
+        // The 5000 repeats of one connection are one row.
+        assert_eq!(view.connections.iter().map(|r| r.count).collect::<Vec<_>>(), [5000, 1]);
         assert!(view.inspected.is_empty());
         view.sync_connections(&Arc::new(VecDeque::new()), None, false);
         assert!(view.connections.is_empty());

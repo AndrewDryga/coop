@@ -1272,11 +1272,6 @@ fn reopen_note(shell: &Shell, key: (usize, usize, usize), state: &Reopening, uid
         .when(!output.is_empty(), |d| d.child(code_copy(shell, ("reopen-copy", uid), key, output, cx)))
 }
 
-/// The color of the mark on an opened screenshot.
-fn opened_color() -> gpui::Hsla {
-    theme::body()
-}
-
 /// The paths of a task's screenshots the person has opened.
 fn opened_paths(shell: &Shell, t: &Task) -> std::collections::HashSet<String> {
     t.more.shots.iter().filter(|s| s.key.as_ref().is_some_and(|k| shell.seen.contains(k))).map(|s| s.path.clone()).collect()
@@ -1320,15 +1315,15 @@ fn screens_chip(key: &str, total: usize, new: usize) -> gpui::Stateful<Div> {
 }
 
 /// Whether the Screens view lists a finished task: it has pictures not opened, or the person asked
-/// for the seen ones too. One whose pictures were all opened in the viewer stays while the viewer
-/// is open, so no card leaves under it, and leaves when it closes, as Mark seen makes it.
+/// for the seen ones too. One whose pictures were all opened on this visit stays until the person
+/// leaves the view or dismisses its card, so no card leaves while they look at the list.
 pub fn listed_in_screens(shell: &Shell, project: &str, id: &str, new: usize) -> bool {
     let visited = shell.screens_visit.borrow().contains(&(project.to_string(), id.to_string()));
-    stays_in_screens(new, shell.screens_show_seen, visited, shell.lightbox.is_some())
+    stays_in_screens(new, shell.screens_show_seen, visited)
 }
 
-fn stays_in_screens(new: usize, show_seen: bool, visited: bool, viewing: bool) -> bool {
-    new > 0 || show_seen || (visited && viewing)
+fn stays_in_screens(new: usize, show_seen: bool, visited: bool) -> bool {
+    new > 0 || show_seen || visited
 }
 
 /// A task in the Screens view: its pictures as its panel shows them, how many of those are not
@@ -1423,7 +1418,7 @@ fn screens_feed(
             (n, 0) => format!("All {n} seen"),
             (n, new) => format!("{} of {n} seen", n - new),
         };
-        // Opened while the viewer is open: it stays, quieter, until the viewer closes.
+        // All opened on this visit: it stays, quieter, until the person dismisses it or leaves.
         let done = new == 0 && !shell.screens_show_seen && !picked;
         let head = SharedString::from(format!("screens-head-{i}"));
         let open = (project.clone(), id.clone());
@@ -1501,7 +1496,7 @@ fn screens_feed(
                             .text_size(px(theme::TEXT_SM))
                             .text_color(if new > 0 { theme::cyan() } else { theme::muted() })
                             .when(!shots.is_empty(), |d| {
-                                d.child(if new > 0 { icon(Glyph::Picture, theme::ICON_SM, theme::cyan()) } else { icon(Glyph::Ticked, theme::ICON_SM, opened_color()) })
+                                d.child(if new > 0 { icon(Glyph::Picture, theme::ICON_SM, theme::cyan()) } else { icon(Glyph::Look, theme::ICON_SM, theme::cyan()) })
                             })
                             .child(seen_line),
                     )
@@ -1510,6 +1505,17 @@ fn screens_feed(
                         d.child(
                             button(SharedString::from(format!("screens-seen-{i}")), "Mark seen", false)
                                 .on_click(cx.listener(move |this, _, _, cx| this.mark_task_seen(&task, keys.clone(), cx))),
+                        )
+                    })
+                    .when(done, |d| {
+                        let task = (project.clone(), id.clone());
+                        d.child(
+                            crate::controls::probe(button(SharedString::from(format!("screens-dismiss-{i}")), "Dismiss", false), || "screens dismiss")
+                                .tooltip(tip("Takes this task off the list. Show seen lists it again."))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.screens_visit.borrow_mut().remove(&task);
+                                    cx.notify();
+                                })),
                         )
                     }),
             )
@@ -3158,15 +3164,14 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                         // An empty queue offers the way to fill it.
                         // So does a board whose only column is empty: no task is open in this scope.
                         let fill = !filtering && (col.key == format!("s{}", TaskState::Todo.index()) || count == 1);
-                        // A new project, with no task yet and no dev server, is offered its preview here.
+                        // A new project, with no task yet and no dev server, is offered its setup here. New
+                        // task is in the title row already and is not said twice.
                         let blank = match projects.as_slice() {
                             [p] if fill && p.tasks.is_empty() && !p.dev_server => Some(p.name.clone()),
                             _ => None,
                         };
                         d.child(div().min_h(px(64.)).flex_none().flex().flex_col().items_center().justify_center().gap(px(theme::SPACE_8)).py(px(theme::SPACE_12)).rounded(px(theme::RADIUS_10)).border_1().border_dashed().border_color(theme::border_outline()).text_size(px(theme::TEXT_BASE)).text_color(theme::muted()).child(if filtering { "Nothing matches" } else { col.empty })
-                            .when(fill, |d| d.child(div().flex().items_center().gap(px(theme::SPACE_8))
-                                .child(crate::controls::ButtonSize::SMALL.button("tasks-empty-new", "New task", false).on_click(cx.listener(|this, _, window, cx| this.start_task(window, cx))))
-                                .when_some(blank, |d, name| d.child(super::preview::set_up_button(crate::controls::ButtonSize::SMALL, &name, cx))))))
+                            .when_some(blank, |d, name| d.child(super::preview::set_up_button(crate::controls::ButtonSize::SMALL, &name, cx))))
                     })
                     .scrolled(&shell.scroll(&format!("column-{}",col.key))),
             ))
@@ -4353,17 +4358,18 @@ pub fn screenshots(
             }))
             .when(opened.contains(path), |d| {
                 d.child(
+                    // An eye in the accent color, on a dark square so it reads over a light picture too.
                     div()
                         .absolute()
                         .right(px(6.))
                         .bottom(px(6.))
-                        .size(px(22.))
-                        .rounded_full()
+                        .size(px(24.))
+                        .rounded(px(theme::RADIUS_6))
                         .flex()
                         .items_center()
                         .justify_center()
-                        .bg(opened_color())
-                        .child(icon(Glyph::Ticked, theme::ICON_SM, theme::on_accent())),
+                        .bg(alpha(theme::inset(), 0.85))
+                        .child(icon(Glyph::Look, theme::ICON_MD, theme::cyan())),
                 )
             })
     };
@@ -6471,6 +6477,123 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
                                             .child(div().text_size(px(theme::TEXT_LG)).line_height(px(theme::LINE_LG)).text_color(theme::text()).child(said)),
                                     )
                             })),
+                    )
+                    .into_any_element()
+            }
+            // The app's own ask to resolve a rebase conflict: a card with what was asked, not the
+            // long text the agent reads.
+            Item::You(full) if !folded.contains_key(&ix) && (crate::model::rebase_asked(full).is_some() || crate::model::overlap_asked(full).is_some()) => {
+                let overlap = crate::model::overlap_asked(full);
+                let (branch, upstream) = overlap.clone().or_else(|| crate::model::rebase_asked(full)).unwrap_or_default();
+                let overlap = overlap.is_some();
+                // The files, for the newest ask of this project's agent while its conflict is kept.
+                let newest = !items[ix + 1..].iter().any(|i| matches!(i, Item::You(t) if crate::model::rebase_asked(t).is_some() || crate::model::overlap_asked(t).is_some()));
+                let conflict = shell
+                    .project_threads
+                    .iter()
+                    .find(|(_, t)| std::sync::Arc::ptr_eq(t, thread))
+                    .and_then(|(project, _)| shell.branch_conflicts.get(project))
+                    .filter(|c| newest && c.asked && c.kept.is_some() == overlap && c.branch == branch && c.upstream == upstream && c.progress.len() == c.files.len() && !c.files.is_empty());
+                let files = conflict.map(|c| {
+                    use crate::ui::ConflictFile;
+                    let done = c.progress.iter().filter(|s| **s == ConflictFile::Resolved).count();
+                    let rows = c.files.iter().zip(&c.progress).take(8).map(|(path, state)| {
+                        let (glyph, color, word) = match state {
+                            ConflictFile::Waiting => (Glyph::Idle, theme::muted(), "waiting".to_string()),
+                            ConflictFile::Conflict(1) => (Glyph::Warning, theme::warning(), "1 conflict".to_string()),
+                            ConflictFile::Conflict(n) => (Glyph::Warning, theme::warning(), format!("{n} conflicts")),
+                            ConflictFile::Resolved => (Glyph::Passed, theme::success(), "resolved".to_string()),
+                        };
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(theme::SPACE_6))
+                            .child(icon(glyph, theme::ICON_SM, color))
+                            .child(div().flex_1().min_w_0().font_family(MONO).text_size(px(theme::TEXT_SM)).text_color(theme::text()).clipped(path.clone()))
+                            .child(div().flex_none().text_size(px(theme::TEXT_SM)).text_color(color).child(word))
+                    });
+                    div()
+                        .p(px(theme::SPACE_8))
+                        .flex()
+                        .flex_col()
+                        .gap(px(theme::SPACE_4))
+                        .rounded(px(theme::RADIUS_8))
+                        .bg(theme::inset())
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .text_size(px(theme::TEXT_SM))
+                                .text_color(theme::muted())
+                                .child(div().flex_1().child(if c.files.len() == 1 { "1 file in conflict".to_string() } else { format!("{} files in conflict", c.files.len()) }))
+                                .child(num(format!("{done} of {} resolved", c.files.len()))),
+                        )
+                        .children(rows)
+                        .children((c.files.len() > 8).then(|| div().text_size(px(theme::TEXT_SM)).text_color(theme::muted()).child(format!("and {} more", c.files.len() - 8))))
+                });
+                let tops = tops.clone();
+                let k: usize = asked;
+                asked += 1;
+                let step = |text: &'static str| {
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(theme::SPACE_6))
+                        .child(icon(Glyph::Ticked, theme::ICON_SM, theme::muted()))
+                        .child(div().text_size(px(theme::TEXT_SM)).line_height(px(theme::LINE_SM)).text_color(theme::body()).child(text))
+                };
+                div()
+                    .id(("question", k))
+                    .relative()
+                    .flex()
+                    .justify_end()
+                    .children(tops.map(|tops| {
+                        gpui::canvas(move |bounds, _, _| tops.borrow_mut().push(f32::from(bounds.top())), |_, _, _, _| {})
+                            .absolute()
+                            .top_0()
+                            .size(px(1.))
+                    }))
+                    .child(
+                        div()
+                            .max_w(relative(0.82))
+                            .min_w(px(320.))
+                            .px(px(theme::SPACE_12))
+                            .py(px(theme::SPACE_8))
+                            .flex()
+                            .flex_col()
+                            .gap(px(theme::SPACE_8))
+                            .rounded(px(theme::RADIUS_12))
+                            .bg(theme::white(0.07)) // wash: the person's message bubble
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(theme::SPACE_8))
+                                    .child(icon(Glyph::Branch, theme::ICON_MD, theme::warning()))
+                                    .child(div().text_size(px(theme::TEXT_LG)).font_weight(FontWeight::MEDIUM).text_color(theme::text()).child(if overlap { "Merge my changes into the update" } else { "Resolve the rebase conflict" })),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(theme::SPACE_6))
+                                    .font_family(MONO)
+                                    .text_size(px(theme::TEXT_SM))
+                                    .child(div().min_w_0().text_color(theme::text()).clipped(branch))
+                                    .child(div().flex_none().font_family(crate::theme::SANS).text_color(theme::muted()).child(if overlap { "updated from" } else { "onto" }))
+                                    .child(div().min_w_0().text_color(theme::text()).clipped(upstream)),
+                            )
+                            .children(files)
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(theme::SPACE_2))
+                                    .child(step("Keep the work of both sides"))
+                                    .child(step("Run the project's checks"))
+                                    .child(step("Report each file's resolution"))
+                                    .child(step(if overlap { "Commit and push nothing" } else { "Push nothing" })),
+                            ),
                     )
                     .into_any_element()
             }
@@ -9486,14 +9609,12 @@ mod board_tests {
     #[test]
     fn the_screens_view_lists_a_task_while_a_picture_is_new_however_it_was_seen() {
         // A picture not opened lists the task; Show seen lists every task.
-        assert!(stays_in_screens(1, false, false, false));
-        assert!(stays_in_screens(0, true, false, false));
-        // Seen in the viewer: it stays while the viewer is open, and leaves when it closes.
-        assert!(stays_in_screens(0, false, true, true));
-        assert!(!stays_in_screens(0, false, true, false));
-        // Mark seen takes the task off this visit's list, so it leaves at once, the viewer open or not.
-        assert!(!stays_in_screens(0, false, false, true));
-        assert!(!stays_in_screens(0, false, false, false));
+        assert!(stays_in_screens(1, false, false));
+        assert!(stays_in_screens(0, true, false));
+        // Seen in the viewer: it stays for the rest of this visit, the viewer open or closed.
+        assert!(stays_in_screens(0, false, true));
+        // Mark seen and Dismiss take the task off this visit's list, so it leaves at once.
+        assert!(!stays_in_screens(0, false, false));
     }
 
     #[test]

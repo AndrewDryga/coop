@@ -37,3 +37,7 @@ says it, extend that row. Text buttons in a row that repeat on every row become 
 - 2026-12-19 — second round, blocked-site panel: its title became the destination's address, so the
   Host, Protocol and Port table under it was removed; a try's row names its protocol and port only
   when the tries differ; the footer's sentences moved into Allow's hover text.
+- 2026-12-19 — third round: "These commits close 131 tasks" took a row to say one number and became
+  "Tasks closed N" beside "Commits N"; the branch menu's "An agent is at work" line under the field
+  repeated the button's hover text and was removed; "Pushing…" in a branch's list row was replaced
+  by the push icon's own motion.

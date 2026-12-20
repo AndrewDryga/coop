@@ -471,6 +471,54 @@ pub fn pulse(color: Hsla, phase: f32) -> impl IntoElement + Styled {
     )
 }
 
+/// A push under way: the push mark with its base line still and its arrow leaving upward again
+/// and again. Each arrow rises from under the base, fades out past the top, and the next follows.
+pub fn pushing(color: Hsla) -> impl IntoElement + Styled {
+    // The Lucide "arrow-up-from-line" on its 24-unit grid.
+    const BASE: [(f32, f32); 2] = [(5., 21.), (19., 21.)];
+    const SHAFT: [(f32, f32); 2] = [(12., 3.), (12., 17.)];
+    const HEAD: [(f32, f32); 3] = [(18., 9.), (12., 3.), (6., 9.)];
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let side = f32::from(bounds.size.width).min(f32::from(bounds.size.height));
+            let (left, top) = (f32::from(bounds.center().x) - side / 2., f32::from(bounds.center().y) - side / 2.);
+            let width = (side / 24. * 1.75).max(1.2);
+            let mut draw = |line: &[(f32, f32)], rise: f32, color: Hsla| {
+                // The arrow never crosses the base line: what is under it is not drawn yet.
+                let floor = 19.;
+                let line: Vec<(f32, f32)> = line.iter().map(|(x, y)| (*x, (*y - rise).min(floor))).map(|(x, y)| (left + x / 24. * side, top + y / 24. * side)).collect();
+                if let Some(path) = stroke_straight(&line, width) {
+                    window.paint_path(path, color);
+                }
+            };
+            draw(&BASE, 0., color);
+            if still() {
+                draw(&SHAFT, 0., color);
+                return draw(&HEAD, 0., color);
+            }
+            // One arrow takes the whole beat: it starts 14 units low, is whole at rest height
+            // for a moment, then leaves 8 units up as it fades.
+            let beat = (now() as f32 / 1.1).fract();
+            let eased = beat * beat * (3. - 2. * beat);
+            let rise = -14. + 22. * eased;
+            let fade = if rise > 0. { (1. - rise / 8.).clamp(0., 1.) } else { 1. };
+            draw(&SHAFT, rise, alpha(color, fade));
+            draw(&HEAD, rise, alpha(color, fade));
+        },
+    )
+}
+
+/// A stroked line through the points, with straight pieces.
+fn stroke_straight(line: &[(f32, f32)], width: f32) -> Option<Path> {
+    let mut b = PathBuilder::stroke(px(width));
+    b.move_to(pt(line.first()?.0, line.first()?.1));
+    for p in &line[1..] {
+        b.line_to(pt(p.0, p.1));
+    }
+    b.build().ok()
+}
+
 /// Background work under way: the activity mark as a faint trace, with a bright stretch that runs
 /// along it from left to right and fades out behind its head, as a signal crosses a monitor.
 pub fn heartbeat(color: Hsla) -> impl IntoElement + Styled {

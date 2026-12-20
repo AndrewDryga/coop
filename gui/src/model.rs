@@ -552,6 +552,8 @@ pub struct Pending {
     pub reason: String,
     /// True when `coop approve` would refuse the request as written.
     pub refused: bool,
+    /// True when the request only adds to the approval: new runs start with the approved access.
+    pub runs_on_approval: bool,
     /// The approved mode and the one asked for; equal or empty when the mode does not change.
     pub mode: String,
     pub requested_mode: String,
@@ -599,6 +601,8 @@ pub struct Branch {
     /// Empty when the branch tracks nothing.
     pub upstream: String,
     pub ahead: Vec<Ahead>,
+    /// The commits the upstream has that this branch lacks, as of the last fetch.
+    pub behind: usize,
     pub signing: Signing,
     /// The repository's remotes, (name, push addresses one per line), read only while `upstream`
     /// is empty: where Push publishes the branch (`git::publish_remote`).
@@ -1315,10 +1319,11 @@ impl Refusals {
         sources.filter(|s| !s.refusals.setup).flat_map(|s| &s.refusals.events)
     }
 
-    /// Attempts and the named hosts they tried.
-    pub fn counts<'a>(sources: impl Iterator<Item = &'a NetSource>) -> (usize, usize) {
+    /// Attempts and the named hosts they tried, from a time on when one is given.
+    pub fn counts<'a>(sources: impl Iterator<Item = &'a NetSource>, since: Option<SystemTime>) -> (usize, usize) {
         let mut attempts = 0;
-        let hosts = Self::by_host(Self::agent_attempts(sources).inspect(|_| attempts += 1));
+        let recent = |e: &&Refused| since.is_none_or(|since| e.at.is_none_or(|at| at >= since));
+        let hosts = Self::by_host(Self::agent_attempts(sources).filter(recent).inspect(|_| attempts += 1));
         (attempts, hosts.len())
     }
 
@@ -1333,6 +1338,36 @@ impl Refusals {
         }
         hosts
     }
+}
+
+/// A refusal's reason code in a few plain words, for a table cell or a row's note. coop's full
+/// sentence for the code is `live::reason_sentence`.
+pub fn reason_label(code: &str) -> String {
+    match code {
+        "unapproved_name" => "Site not approved",
+        "wrong_port" => "Port not approved",
+        "fixed_egress_policy" => "Not in the run's rules",
+        "protected_destination" => "Protected address",
+        "tls_direct_dial_refused" => "Direct connection refused",
+        "tls_proxy_request_invalid" => "Invalid request to co:op's proxy",
+        "tls_name_missing" => "No server name sent",
+        "tls_ech_unsupported" => "Server name hidden",
+        "dns_query_invalid" => "Invalid DNS query",
+        "dns_name_invalid" => "Invalid hostname",
+        "dns_type_unsupported" => "Unsupported DNS record type",
+        "dns_ttl_expired" => "Address expired before use",
+        "enforcement_unavailable" => "Network filter unavailable",
+        "credential_broker_upstream_unavailable" => "Provider sign-in unavailable",
+        "native_broker_request_refused" => "Request the sign-in may not carry",
+        "native_broker_account_refused" => "Request for another account",
+        "native_broker_revoked" => "Sign-in stopped for this run",
+        "secret_request_refused" => "Secret not listed for this site",
+        "secret_host_request_refused" => "Site not allowed for secrets",
+        "ssh_request_invalid" => "Invalid SSH request",
+        "" => "Reason unavailable",
+        other => return crate::live::title(&other.replace('_', " ")),
+    }
+    .into()
 }
 
 /// Sites an agent often needs, with what each is and what it is used for: kept in one place for the
@@ -1367,15 +1402,6 @@ const KNOWN_SITES: &[(&str, &str, &str)] = &[
     ("security.ubuntu.com", "the Ubuntu security package mirror", "install system packages"),
     ("dl-cdn.alpinelinux.org", "the Alpine package mirror", "install system packages"),
 ];
-
-/// A connection's protocol as every page writes it: the protocol's own name, in capitals.
-pub fn protocol_word(proto: &str) -> String {
-    match proto.to_ascii_lowercase().as_str() {
-        "tls" => "TLS".into(),
-        "tcp" => "TCP".into(),
-        _ => proto.to_string(),
-    }
-}
 
 /// What a host is and what it is used for, in one sentence, for a person deciding whether to allow it.
 pub fn site_words(host: &str) -> String {
@@ -1552,6 +1578,20 @@ pub struct Net {
     /// How far behind the clock the throughput chart draws: a little more
     /// than the time between two samples.
     pub lag: f64,
+    /// The other runs of the last day, read from coop's saved records: counted in the page's
+    /// figures and listed in Connections, so a restart of the app loses none of them.
+    pub past: Vec<NetSource>,
+    /// Throughput samples the app saved before it last quit, for the chart's first two minutes.
+    pub kept: Arc<Vec<KeptTraffic>>,
+}
+
+/// How far back the Network page's figures and its Connections list reach.
+pub const NETWORK_WINDOW: Duration = Duration::from_secs(24 * 3600);
+
+pub struct KeptTraffic {
+    pub project: String,
+    pub rx: Series,
+    pub tx: Series,
 }
 
 /// Container presence alone says nothing about whether a service is ready.
@@ -3630,18 +3670,21 @@ impl World {
     }
 
     pub fn network_counts(&self, scope: &Scope, sources: &[usize]) -> NetworkCounts {
-        let shown = || sources.iter().map(|&i| &self.net.sources[i]);
+        let past = || self.net.past.iter().filter(|s| scope.has_run(&s.project, &s.run));
+        let shown = || sources.iter().map(|&i| &self.net.sources[i]).chain(past());
         let missing = self.missing_network_records(scope);
         let partial = missing || shown().any(|s| s.totals.incomplete);
-        let allowed = self
+        let allowed: u64 = self
             .net
             .links
             .iter()
             .filter(|l| sources.contains(&l.src) && self.net.dests.get(l.dst).is_some_and(|d| d.verdict == Verdict::Allowed))
             .map(|l| l.conns as u64)
-            .sum();
-        let (attempts, hosts) = Refusals::counts(shown());
-        let count = |n| recorded(n, !sources.is_empty(), partial);
+            .sum::<u64>()
+            + past().filter_map(|s| s.totals.connections).sum::<u64>();
+        // The window Blocked activity opens on, so the figure and the page it opens agree.
+        let (attempts, hosts) = Refusals::counts(shown(), Some(SystemTime::now() - NETWORK_WINDOW));
+        let count = |n| recorded(n, shown().next().is_some(), partial);
         NetworkCounts {
             allowed: count(allowed),
             attempts: count(attempts as u64),
@@ -3684,19 +3727,20 @@ impl World {
         // sparkline the newest 80 sums.
         let drawn = |list: Vec<&Series>, lag: f64| sum_tail(list.into_iter(), 80, now() - 120.0 - lag);
         let live: Vec<&NetSource> = self.net.sources.iter().filter(|s| s.live && !s.aside && scope.has_run(&s.project, &s.run)).collect();
+        let kept = || self.net.kept.iter().filter(|k| scope.run.is_none() && scope.has_project(&k.project));
         if !live.is_empty() {
             let lag = if self.net.lag > 0.0 { self.net.lag } else { 2.4 };
             return Throughput {
-                rx: drawn(live.iter().map(|s| &s.rx).collect(), lag),
-                tx: drawn(live.iter().map(|s| &s.tx).collect(), lag),
+                rx: drawn(live.iter().map(|s| &s.rx).chain(kept().map(|k| &k.rx)).collect(), lag),
+                tx: drawn(live.iter().map(|s| &s.tx).chain(kept().map(|k| &k.tx)).collect(), lag),
                 basis: "",
                 lag,
             };
         }
         let boxes: Vec<&BoxStat> = self.boxes_in(scope).collect();
         Throughput {
-            rx: drawn(boxes.iter().map(|b| &b.rx_hist).collect(), 4.6),
-            tx: drawn(boxes.iter().map(|b| &b.tx_hist).collect(), 4.6),
+            rx: drawn(boxes.iter().map(|b| &b.rx_hist).chain(kept().map(|k| &k.rx)).collect(), 4.6),
+            tx: drawn(boxes.iter().map(|b| &b.tx_hist).chain(kept().map(|k| &k.tx)).collect(), 4.6),
             basis: "",
             lag: 4.6,
         }
@@ -4671,8 +4715,8 @@ pub const UPDATE_HELD_BY_PUSH: &str = "A push is running. Update from the remote
 pub enum PushFace {
     /// Push, as always.
     Push,
-    /// Update from the remote: the remote refused the push for commits this Mac lacks, so
-    /// pushing again would fail the same way. Push waits in the menu.
+    /// Update from the remote: the remote has commits this Mac lacks, seen by the last fetch or
+    /// said by the remote when it refused a push, so a push would fail. Push waits in the menu.
     Update,
     /// That update is running.
     Updating,
@@ -4680,11 +4724,12 @@ pub enum PushFace {
     UpdateHeld(&'static str),
 }
 
-/// The branch's main button from its last push's failure, whether this project is updating
-/// from the remote, whether its loop runs and whether a push or a signing runs. Any failure but
-/// the remote's new commits keeps Push, as trying again can work.
-pub fn push_face(failure: Option<&str>, updating: bool, loop_running: bool, push_running: bool) -> PushFace {
-    if failure != Some(REMOTE_AHEAD) {
+/// The branch's main button from its last push's failure, whether the last fetch saw commits to
+/// pull, whether this project is updating from the remote, whether its loop runs and whether a
+/// push or a signing runs. Any failure but the remote's new commits keeps Push, as trying again
+/// can work.
+pub fn push_face(failure: Option<&str>, behind: bool, updating: bool, loop_running: bool, push_running: bool) -> PushFace {
+    if failure != Some(REMOTE_AHEAD) && !behind {
         PushFace::Push
     } else if updating {
         PushFace::Updating
@@ -4741,14 +4786,53 @@ pub fn conflict_paths(output: &str) -> Vec<String> {
 }
 
 /// What the app asks a project's agent after an update from the remote stopped on a conflict:
-/// fixed words and the two branch names. The agent finds the conflicting files itself.
+/// fixed words and the two branch names. The agent finds the conflicting files itself. The
+/// project's agent is told not to change source files unless asked for exactly that, so the ask
+/// says so in words; the remote's commits are fetched already, so it needs no network.
 pub fn rebase_ask(branch: &str, upstream: &str) -> String {
     format!(
         "Updating the branch {branch} from {upstream} stopped on a conflict, and the update was undone. \
          Rebase {branch} onto {upstream} in this checkout and resolve the conflicts so that the work of both sides is kept. \
+         This lifts the limit on changing source files, for this rebase only. \
+         {upstream} is fetched already: do not fetch or pull. \
          Then run the project's checks and tell me, file by file, how you resolved each conflict. \
          Do not push: I review the result first."
     )
+}
+
+/// What the app asks a project's agent after an update from the remote worked but the person's
+/// uncommitted changes no longer apply on top of it: git left conflict marks in those files and
+/// kept the changes as the commit `kept`. Fixed words, the two branch names and that commit.
+pub fn overlap_ask(branch: &str, upstream: &str, kept: &str) -> String {
+    format!(
+        "Updating the branch {branch} from {upstream} worked, but my uncommitted changes overlap with the new commits.          Git left conflict marks in the files `git diff --name-only --diff-filter=U` lists, and my changes from before the update are the commit {kept}: `git stash show -p {kept}` prints them.          Edit those files so that the remote's work and my changes are both kept, with no conflict marks left.          This lifts the limit on changing source files, for these files only.          Run `git restore --staged` on each file you resolved, so my changes stay uncommitted: do not commit, fetch or pull.          Then run the project's checks and tell me, file by file, how you resolved each conflict.          Do not push: I review the result first."
+    )
+}
+
+/// The branch and upstream of a message that is exactly `overlap_ask`.
+pub fn overlap_asked(text: &str) -> Option<(String, String)> {
+    let (branch, rest) = text.strip_prefix("Updating the branch ")?.split_once(" from ")?;
+    let (upstream, rest) = rest.split_once(" worked, but my uncommitted changes")?;
+    let kept = rest.split_once("the update are the commit ")?.1.split_once(':')?.0;
+    (overlap_ask(branch, upstream, kept) == text).then(|| (branch.to_string(), upstream.to_string()))
+}
+
+/// The commit git kept a person's uncommitted changes as, when an update put them back on top of
+/// the new commits and they no longer applied. Read from what `git pull --autostash` printed.
+pub fn kept_changes(output: &str) -> Option<String> {
+    if !output.contains("Applying autostash resulted in conflicts") {
+        return None;
+    }
+    let sha = output.lines().find_map(|l| l.strip_prefix("Created autostash: "))?.trim();
+    (!sha.is_empty() && sha.chars().all(|c| c.is_ascii_hexdigit())).then(|| sha.to_string())
+}
+
+/// The branch and upstream of a message that is exactly `rebase_ask`, so the conversation draws
+/// it as a card and not as the long text the agent reads.
+pub fn rebase_asked(text: &str) -> Option<(String, String)> {
+    let (branch, rest) = text.strip_prefix("Updating the branch ")?.split_once(" from ")?;
+    let (upstream, _) = rest.split_once(" stopped on a conflict")?;
+    (rebase_ask(branch, upstream) == text).then(|| (branch.to_string(), upstream.to_string()))
 }
 
 /// Git's reason a branch switch, create or delete failed, in one sentence without its last full
@@ -4801,6 +4885,19 @@ pub fn git_failure(output: &str) -> String {
     // Git's own wording for the common cases is two or three clipped lines: one plain sentence
     // with what to do stands for them.
     let has = |terms: &[&str]| terms.iter().any(|term| output.contains(term));
+    if has(&["untracked working tree files would be overwritten"]) {
+        let listed: Vec<&str> = output.lines().filter_map(|l| l.strip_prefix('\t')).map(str::trim).filter(|l| !l.is_empty()).collect();
+        return match listed.as_slice() {
+            [one] => format!("the remote adds {one}, and a file with that name is here that Git does not track. Move or remove it first"),
+            [first, rest @ ..] if !rest.is_empty() => {
+                format!("the remote adds {first} and {} more, and files with those names are here that Git does not track. Move or remove them first", rest.len())
+            }
+            _ => "the remote adds files that are here and that Git does not track. Move or remove them first".into(),
+        };
+    }
+    if has(&["you have unmerged files", "You have unmerged paths", "you need to resolve your current index first"]) {
+        return "files here still hold conflict marks. Resolve them first".into();
+    }
     if has(&["You have unstaged changes", "Your index contains uncommitted changes", "would be overwritten by merge", "would be overwritten by checkout"]) {
         return "you have uncommitted changes. Commit or discard them first".into();
     }
@@ -5096,8 +5193,8 @@ impl Project {
     /// first; MCP servers and dependencies alone hold no box.
     pub fn start_waits_for_access(&self, fork: Option<&str>) -> bool {
         match fork {
-            Some(name) => self.forks.iter().any(|f| f.name == name && f.approval.is_some()),
-            None => self.policy.as_ref().is_some_and(|p| p.pending.is_some() || p.services_need_rules),
+            Some(name) => self.forks.iter().any(|f| f.name == name && f.approval.as_ref().is_some_and(|a| !a.runs_on_approval)),
+            None => self.policy.as_ref().is_some_and(|p| p.pending.as_ref().is_some_and(|a| !a.runs_on_approval) || p.services_need_rules),
         }
     }
 
@@ -6301,22 +6398,22 @@ mod op_tests {
         let reason = |text: &str| push_reason(&[text.to_owned()]);
         let refused = Some(reason(" ! [rejected] main -> main (non-fast-forward)"));
         assert_eq!(refused, Some(REMOTE_AHEAD));
-        assert_eq!(push_face(Some(reason(" ! [rejected] main -> main (fetch first)")), false, false, false), PushFace::Update);
-        assert_eq!(push_face(refused, false, false, false), PushFace::Update);
-        assert_eq!(push_face(refused, true, false, false), PushFace::Updating);
-        assert_eq!(push_face(refused, false, true, false), PushFace::UpdateHeld(UPDATE_HELD_BY_LOOP));
-        assert_eq!(push_face(refused, false, false, true), PushFace::UpdateHeld(UPDATE_HELD_BY_PUSH));
+        assert_eq!(push_face(Some(reason(" ! [rejected] main -> main (fetch first)")), false, false, false, false), PushFace::Update);
+        assert_eq!(push_face(refused, false, false, false, false), PushFace::Update);
+        assert_eq!(push_face(refused, false, true, false, false), PushFace::Updating);
+        assert_eq!(push_face(refused, false, false, true, false), PushFace::UpdateHeld(UPDATE_HELD_BY_LOOP));
+        assert_eq!(push_face(refused, false, false, false, true), PushFace::UpdateHeld(UPDATE_HELD_BY_PUSH));
         // Any other failure keeps Push, whatever else holds.
         for other in [" ! [remote rejected] main -> main (hook declined)", "Connection refused", "Permission denied (publickey)", ""] {
             for (updating, looping) in [(false, false), (true, true)] {
-                assert_eq!(push_face(Some(reason(other)), updating, looping, false), PushFace::Push, "{other}");
+                assert_eq!(push_face(Some(reason(other)), false, updating, looping, false), PushFace::Push, "{other}");
             }
         }
-        assert_eq!(push_face(Some("Signing failed"), false, false, false), PushFace::Push);
-        assert_eq!(push_face(None, true, false, false), PushFace::Push);
+        assert_eq!(push_face(Some("Signing failed"), false, false, false, false), PushFace::Push);
+        assert_eq!(push_face(None, false, true, false, false), PushFace::Push);
         // An update of another project leaves the refusal; of its own, Push is back.
         let mut state = OpState { push_failure: Some(PushFailure { project: "web".into(), branch: "main".into(), reason: REMOTE_AHEAD }), ..Default::default() };
-        let face = |state: &OpState| push_face(state.push_failure.as_ref().map(|f| f.reason), false, false, false);
+        let face = |state: &OpState| push_face(state.push_failure.as_ref().map(|f| f.reason), false, false, false, false);
         state.updated("api");
         assert_eq!(face(&state), PushFace::Update);
         state.updated("web");
@@ -6643,6 +6740,14 @@ mod preset_tests {
         assert!(super::conflict_paths("error: cannot pull with rebase: You have unstaged changes.").is_empty());
         let ask = super::rebase_ask("main", "origin/main");
         assert!(ask.contains("Rebase main onto origin/main") && ask.contains("Do not push"));
+        assert_eq!(super::rebase_asked(&ask), Some(("main".to_string(), "origin/main".to_string())));
+        // The ask after uncommitted changes no longer applied is its own card, with its own words.
+        let ask = super::overlap_ask("main", "origin/main", "c883ea3");
+        assert_eq!(super::overlap_asked(&ask), Some(("main".to_string(), "origin/main".to_string())));
+        assert_eq!((super::rebase_asked(&ask), super::overlap_asked(&format!("{ask} More."))), (None, None));
+        let popped = "Created autostash: c883ea3\nApplying autostash resulted in conflicts.\nYour changes are safe in the stash.\n";
+        assert_eq!(super::kept_changes(popped), Some("c883ea3".to_string()));
+        assert_eq!(super::kept_changes("Created autostash: c883ea3\nApplied autostash.\n"), None);
         let conflict = "Auto-merging a.txt\nCONFLICT (content): Merge conflict in a.txt\nerror: could not apply 1a2b3c4... Change a\nhint: Resolve all conflicts manually, mark them as resolved with\nhint: \"git add/rm <conflicted_files>\", then run \"git rebase --continue\".\nCould not apply 1a2b3c4... Change a\n";
         assert_eq!(super::git_failure(conflict), "could not apply 1a2b3c4... Change a");
         let offline = "fatal: unable to access 'https://github.com/acme/infra/': Could not resolve host: github.com\n";

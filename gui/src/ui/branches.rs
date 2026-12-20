@@ -34,7 +34,7 @@ fn done_words(op: &BranchOp) -> String {
     match op {
         BranchOp::Switch(name) => format!("Switched to {name}"),
         BranchOp::Create(name) => format!("Created {name} and switched to it"),
-        BranchOp::Delete(name) => format!("Deleted the branch {name}"),
+        BranchOp::Delete(name) | BranchOp::Destroy(name) => format!("Deleted the branch {name}"),
     }
 }
 
@@ -43,7 +43,7 @@ pub fn failed_words(op: &BranchOp, output: &str) -> String {
     let tried = match op {
         BranchOp::Switch(name) => format!("Could not switch to {name}"),
         BranchOp::Create(name) => format!("Could not create {name}"),
-        BranchOp::Delete(name) => format!("Could not delete {name}"),
+        BranchOp::Delete(name) | BranchOp::Destroy(name) => format!("Could not delete {name}"),
     };
     format!("{tried}: {}.", crate::model::branch_failure(output).trim_end_matches('.'))
 }
@@ -52,6 +52,7 @@ impl Shell {
     /// Opens or closes a project's branch menu, and reads its branches as it opens.
     pub fn toggle_branch_menu(&mut self, project: &str, cx: &mut Context<Self>) {
         self.toggle_run_menu("branches", "", cx);
+        self.branch_delete = None;
         if self.run_menu == Some("branches") {
             self.branch_new.update(cx, |field, cx| field.set_text("", cx));
             self.read_branches(project, cx);
@@ -90,8 +91,8 @@ impl Shell {
     }
 
     /// Why a branch command waits, if it does. A switch or a new branch moves the checkout's files,
-    /// so it also waits for agents at work there.
-    pub fn branch_hold(&self, w: &World, p: &Project, moves_files: bool) -> Option<&'static str> {
+    /// so it also waits for a loop there and for an answer an agent is writing there.
+    pub fn branch_hold(&self, _w: &World, p: &Project, moves_files: bool) -> Option<&'static str> {
         if self.branch_busy.is_some() {
             Some("A branch command is running. Wait for it to finish.")
         } else if self.pulling.contains(&p.name) {
@@ -100,8 +101,13 @@ impl Shell {
             Some("Another command is running. Wait for it to finish.")
         } else if moves_files && p.background_loop == Some(true) {
             Some("A loop is running in this project. Stop it first.")
-        } else if moves_files && w.runs.iter().any(|r| r.project == p.name) {
-            Some("An agent is at work in this project. Stop it first.")
+        } else if moves_files
+            && (self.project_threads.get(&p.name).is_some_and(|t| t.busy())
+                || self.threads.iter().any(|((project, _), t)| *project == p.name && t.busy()))
+        {
+            // An open conversation is no reason to wait: only an answer being written now is. Git
+            // itself refuses a switch that would overwrite a changed file.
+            Some("An agent is writing an answer in this project. Wait for it to finish.")
         } else {
             None
         }
@@ -109,7 +115,6 @@ impl Shell {
 
     /// Delete from the menu: a branch whose commits are on no other local branch asks first.
     pub fn ask_delete_branch(&mut self, project: &str, branch: &str, cx: &mut Context<Self>) {
-        self.run_menu = None;
         let commits = match self.mode {
             Mode::Demo => Some(if branch == DEMO_UNMERGED { 2 } else { 0 }),
             Mode::Live => self.project_path(project).and_then(|dir| crate::git::only_on(&dir, branch)),
@@ -135,7 +140,7 @@ impl Shell {
             if op.name() == current && !matches!(op, BranchOp::Create(_)) {
                 return;
             }
-            self.branch_hold(&world, p, !matches!(op, BranchOp::Delete(_)))
+            self.branch_hold(&world, p, !matches!(op, BranchOp::Delete(_) | BranchOp::Destroy(_)))
         };
         if let Some(why) = hold {
             return self.warn(why, cx);
@@ -166,7 +171,7 @@ impl Shell {
                         return Err(all);
                     }
                     match &ran {
-                        BranchOp::Delete(name) => crate::git::forget_reflog(&at, name),
+                        BranchOp::Delete(name) | BranchOp::Destroy(name) => crate::git::forget_reflog(&at, name),
                         // HEAD is carried back only if nothing else moved it meanwhile: say so when it was not.
                         BranchOp::Switch(name) | BranchOp::Create(name) => {
                             let on = crate::git::read(&at, &["symbolic-ref", "--short", "HEAD"]).unwrap_or_default();
@@ -185,7 +190,7 @@ impl Shell {
                 match result {
                     Ok(()) => {
                         // The conflict note was about the branch the checkout has left.
-                        if !matches!(op, BranchOp::Delete(_)) {
+                        if !matches!(op, BranchOp::Delete(_) | BranchOp::Destroy(_)) {
                             this.branch_conflicts.remove(&project);
                         }
                         this.say(done_words(&op), cx)
@@ -202,10 +207,10 @@ impl Shell {
         match &op {
             BranchOp::Create(name) if list.contains(name) => return self.warn(failed_words(&op, "fatal: a branch named 'x' already exists"), cx),
             BranchOp::Create(name) => list.push(name.clone()),
-            BranchOp::Delete(name) => list.retain(|b| b != name),
+            BranchOp::Delete(name) | BranchOp::Destroy(name) => list.retain(|b| b != name),
             BranchOp::Switch(_) => {}
         }
-        if !matches!(op, BranchOp::Delete(_)) {
+        if !matches!(op, BranchOp::Delete(_) | BranchOp::Destroy(_)) {
             let name = op.name().to_string();
             let project = project.to_string();
             self.demo.update(|w| {

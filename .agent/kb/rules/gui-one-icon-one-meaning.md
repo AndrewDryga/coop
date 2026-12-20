@@ -4,7 +4,7 @@ description: in the desktop app one icon has one meaning and one meaning has one
 scope: architecture
 sources: [gui/src/glyph.rs, gui/src/theme.rs, gui/src/ui.rs, gui/src/controls.rs, gui/src/views/review.rs, gui/src/views/tasks.rs, gui/src/views/overview.rs, gui/src/views/network.rs, gui/src/views/needs.rs, gui/src/views/boxes.rs, gui/src/views/setup.rs, gui/src/views/timeline.rs, gui/src/views/activity.rs, gui/src/diagnostics/view.rs]
 check: make desktop-test
-updated: 2026-12-18
+updated: 2026-12-19
 ---
 
 # Give each icon one meaning, and each meaning one icon
@@ -103,3 +103,5 @@ variant for its meaning.
   side of `flame`), and `down` is "next, down a list" only; a plain run or a task's run draws
   `container` (`Glyph::Run`) on Overview and as an agent's fallback mark, and `boxes` is the Boxes
   page only. No picture is left with two meanings.
+- 2026-12-19 — third round: the unseen mark on Tasks → Screens is the eye in the accent color, not
+  a dot; a dot stays the mark of a state. The pull and push icons carry their own counts under them.

@@ -105,11 +105,20 @@ impl Activity {
     pub fn escape(&mut self, cx: &mut Context<Shell>) -> bool {
         if !self.query(cx).is_empty() {
             self.search.update(cx, |i, cx| i.set_text("", cx));
-        } else if self.filters.pop().is_none() {
+        } else if let Some(at) = self.filters.iter().rposition(|f| !matches!(f, Filter::Time(_, i64::MAX))) {
+            // The page opens on the last 24 hours: Escape leaves that window and closes the page.
+            self.filters.remove(at);
+        } else {
             return false;
         }
         self.top();
         true
+    }
+
+    /// Lists what the Network page's figures count: the last 24 hours.
+    pub fn last_day(&mut self) {
+        let since = SystemTime::now() - crate::model::NETWORK_WINDOW;
+        self.filters.push(Filter::Time(unix(since), i64::MAX));
     }
 
     fn toggle(&mut self, filter: Filter) {
@@ -241,17 +250,7 @@ struct Results {
 }
 
 pub(crate) fn reason(code: &str) -> String {
-    match code {
-        "unapproved_name" => "Site not approved".into(),
-        "wrong_port" => "Port not approved".into(),
-        "tls_direct_dial_refused" => "Direct connection refused".into(),
-        "tls_proxy_request_invalid" => "Invalid TLS request".into(),
-        "dns_query_invalid" => "Invalid DNS query".into(),
-        "dns_type_unsupported" => "Unsupported DNS record type".into(),
-        "credential_broker_upstream_unavailable" => "Provider sign-in unavailable".into(),
-        "" => "Reason unavailable".into(),
-        other => live::title(&other.replace('_', " ")),
-    }
+    reason_label(code)
 }
 
 impl Results {
@@ -401,11 +400,13 @@ impl Results {
     }
 }
 
-/// What Blocked activity lists as it opens: every attempt, and each host's count under By host.
+/// What Blocked activity lists as it opens, on the last 24 hours: every attempt, and each host's
+/// count under By host.
 #[cfg(test)]
 pub(crate) fn listed(sources: &[&NetSource]) -> (usize, Vec<(String, usize)>) {
     let sources: Vec<_> = sources.iter().map(|s| (*s, None)).collect();
-    let r = Results::from_sources(&sources, "", &[], false, false);
+    let since = SystemTime::now() - crate::model::NETWORK_WINDOW;
+    let r = Results::from_sources(&sources, "", &[Filter::Time(unix(since), i64::MAX)], false, false);
     (r.attempts.len(), r.hosts.iter().map(|h| (r.attempts[h.latest].event.host.clone(), h.count)).collect())
 }
 
@@ -626,7 +627,18 @@ fn table_row(i: usize, results: &Results, hosts: bool, cx: &mut Context<Shell>) 
     let row = &results.attempts[host.map_or(i, |h| h.latest)];
     let e = &row.event;
     let run = &row.origin;
-    let port = if e.port == 0 { e.kind.clone() } else { format!("{} · port {}", e.kind, e.port) };
+    // A try on a port reads as one address, as everywhere: tls://host:443. A lookup has no port,
+    // so its kind stays a caption.
+    let addressed = e.port != 0 && matches!(e.kind.as_str(), "TLS" | "TCP" | "SSH");
+    let place = if addressed { crate::approve::destination_line(&e.host, &[e.port], &e.kind) } else { e.host.clone() };
+    // "Admission" is coop's word for a request it refused on an approved site: the reason says it.
+    let kind = if e.kind == "Admission" { "" } else { e.kind.as_str() };
+    let port = match (addressed, e.port) {
+        (true, _) => String::new(),
+        (false, 0) => kind.to_string(),
+        (false, port) if kind.is_empty() => format!("port {port}"),
+        (false, port) => format!("{kind} · port {port}"),
+    };
     let filter = Filter::Host(e.host.clone());
     // A click opens the site's panel, where it is reviewed and allowed, for the checkout that
     // tried: the row's own, or for a site the newest that is still in the app.
@@ -649,6 +661,11 @@ fn table_row(i: usize, results: &Results, hosts: bool, cx: &mut Context<Shell>) 
             true => d.tooltip(tip(format!("Shows every try to reach {}", e.host))),
             false => {
                 let mut details = run.details.clone();
+                // What happened, in coop's own sentence, under the facts of the run.
+                if let Some(said) = live::reason_sentence(&e.reason) {
+                    details.rows.push(Fact::Rule);
+                    details = details.line(vec![FactText::Text(said)]);
+                }
                 if opens {
                     details.rows.push(Fact::Rule);
                     details = details.line(vec![FactText::Quiet("Opens this site to review and allow it".into())]);
@@ -724,7 +741,7 @@ fn table_row(i: usize, results: &Results, hosts: bool, cx: &mut Context<Shell>) 
         let projects = if run.setup { Vec::new() } else { vec![run.home.clone()] };
         let agents: Vec<&String> = if run.agent.is_empty() { Vec::new() } else { vec![&run.agent] };
         item.child(when(e.at))
-            .child(div().flex_1().min_w(px(180.)).flex().flex_col().gap(px(theme::SPACE_2)).child(label(e.host.clone()).font_family(MONO).text_size(px(theme::TEXT_BASE))).child(caption(port)))
+            .child(div().flex_1().min_w(px(180.)).flex().flex_col().gap(px(theme::SPACE_2)).child(label(place).font_family(MONO).text_size(px(theme::TEXT_BASE))).when(!port.is_empty(), |d| d.child(caption(port))))
             .child(div().w(px(220.)).flex_shrink(1.).min_w(px(120.)).child(tried_by(&projects, &agents, run.setup)))
             .child(div().w(px(240.)).flex_shrink(1.).min_w(px(120.)).child(div().text_color(theme::body()).clipped(row.reason.clone())))
     }
@@ -817,6 +834,8 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
         .children(a.filters.iter().enumerate().map(|(i, f)| {
             let text = match f {
                 Filter::Host(name) => name.clone(),
+                // The window the Network page's figures count.
+                Filter::Time(_, hi) if *hi == i64::MAX => "Last 24 hours".to_string(),
                 Filter::Time(lo, hi) => {
                     let (from, to) = (bound(*lo), bound(hi - 1));
                     if hi - lo <= 3600 { from } else { format!("{from} – {to}") }

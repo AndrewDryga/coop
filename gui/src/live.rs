@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
 
@@ -124,9 +124,24 @@ fn run(program: &Path, args: &[&str], cwd: Option<&str>) -> Option<String> {
 /// The line added to a pull's output when its rebase stopped and was undone.
 pub const REBASE_UNDONE: &str = "The rebase stopped and was undone";
 
-/// Runs `git pull --rebase` in a checkout.
-pub fn pull_rebase(dir: &str) -> Result<(), (String, String)> {
-    remote_git(dir, &["pull", "--rebase"])
+/// A person's uncommitted changes that no longer applied after an update: the commit git kept
+/// them as, and the files that now hold conflict marks.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Overlap {
+    pub kept: String,
+    pub files: Vec<String>,
+}
+
+/// Runs `git pull --rebase --autostash` in a checkout: uncommitted changes are set aside for the
+/// rebase and put back after it, or when it is undone. When they no longer apply on top of the
+/// new commits the update still stands, and what overlaps is returned.
+pub fn pull_rebase(dir: &str) -> Result<Option<Overlap>, (String, String)> {
+    let all = remote_git_within(dir, &["pull", "--rebase", "--autostash"], REMOTE_LIMIT)?;
+    refresh_worktree(dir);
+    Ok(crate::model::kept_changes(&all).map(|kept| {
+        let files = crate::git::read(dir, &["diff", "--name-only", "--diff-filter=U", "-z"]).unwrap_or_default();
+        Overlap { kept, files: files.split('\0').filter(|f| !f.is_empty()).map(str::to_string).collect() }
+    }))
 }
 
 /// The push menu's Fetch, or its Pull, which only fast-forwards: what the toast says when it
@@ -139,19 +154,97 @@ pub fn fetch_or_pull(dir: &str, project: &str, pull: bool) -> Result<String, (St
         .map_err(|(why, all)| (format!("Could not {verb} {project}: {}.", why.trim_end_matches('.')), all))
 }
 
-/// How long a fetch or pull may take before it is stopped, whatever it waits for.
+/// How far each running update's rebase is, by checkout: the commit it replays and how many.
+static PULL_PROGRESS: Mutex<BTreeMap<String, (usize, usize)>> = Mutex::new(BTreeMap::new());
+
+/// The rebase step of the update running in `dir`, once git reported one.
+pub fn pull_progress(dir: &str) -> Option<(usize, usize)> {
+    PULL_PROGRESS.lock().unwrap_or_else(|e| e.into_inner()).get(dir).copied()
+}
+
+/// The newest "Rebasing (n/m)" in what git printed.
+fn rebase_step(text: &str) -> Option<(usize, usize)> {
+    let (at, of) = text.rsplit("Rebasing (").next().filter(|_| text.contains("Rebasing ("))?.split_once(')')?.0.split_once('/')?;
+    Some((at.parse().ok()?, of.parse().ok()?))
+}
+
+/// How long a fetch or pull may stay silent before it is stopped, whatever it waits for.
 const REMOTE_LIMIT: Duration = Duration::from_secs(300);
+/// How long one may run in all, however much it prints: a server that keeps talking cannot hold
+/// a branch's buttons for ever.
+const REMOTE_TOTAL: Duration = Duration::from_secs(3600);
+/// How much of what git printed is kept: the end, where the reason for a failure is.
+const REMOTE_KEPT: usize = 1 << 20;
+
+/// The remote addresses a checkout's Git config names, as one digest: every remote's url and
+/// pushurl and every url rewrite. A box can write the repository's config, so the address a
+/// fetch would contact is whatever an agent left there.
+fn remotes_digest(dir: &str) -> Option<String> {
+    use sha2::{Digest, Sha256};
+    let listed = crate::git::read(dir, &["config", "--get-regexp", r"^(remote\..*\.(url|pushurl)|url\..*\.(insteadof|pushinsteadof))$"])?;
+    let mut lines: Vec<&str> = listed.lines().collect();
+    lines.sort_unstable();
+    Some(Sha256::digest(lines.join("\n").as_bytes()).iter().map(|b| format!("{b:02x}")).collect())
+}
+
+fn fetched_file() -> PathBuf {
+    // A test's scratch checkouts are not this Mac's projects.
+    #[cfg(test)]
+    return std::env::temp_dir().join(format!("coop-gui-test-{}", std::process::id())).join("fetched-remotes.json");
+    #[cfg(not(test))]
+    state_dir().join("fetched-remotes.json")
+}
+
+/// The remote addresses of each checkout that a fetch or an update a person pressed has reached.
+fn fetched_remotes() -> BTreeMap<String, String> {
+    std::fs::read(fetched_file()).ok().and_then(|data| serde_json::from_slice(&data).ok()).unwrap_or_default()
+}
+
+/// Records that a person's own fetch or update reached the addresses `dir` named when it began.
+fn remember_remotes(dir: &str, digest: Option<String>) {
+    let Some(digest) = digest else { return };
+    let mut known = fetched_remotes();
+    if known.get(dir) == Some(&digest) {
+        return;
+    }
+    known.insert(dir.to_string(), digest);
+    let file = fetched_file();
+    if let (Some(folder), Ok(data)) = (file.parent(), serde_json::to_vec(&known)) {
+        let _ = std::fs::create_dir_all(folder);
+        let _ = std::fs::write(file, data);
+    }
+}
+
+/// The fetch the app starts on its own. It runs only when the checkout's remote addresses are
+/// the ones a fetch or an update the person pressed has reached before: an address an agent
+/// wrote since then is contacted only after a press.
+pub fn fetch_unasked(dir: &str, project: &str) {
+    let now = remotes_digest(dir);
+    if now.is_some() && fetched_remotes().get(dir) == now.as_ref() {
+        let _ = fetch_or_pull(dir, project, false);
+    }
+}
+
+/// One remote command at a time in a checkout: the app's own fetch and a pressed update would
+/// fail on each other's locks.
+static REMOTE_RUNS: Mutex<BTreeMap<String, Arc<Mutex<()>>>> = Mutex::new(BTreeMap::new());
 
 /// Runs a git command that talks to the remote in a checkout. A failure gives git's reason in
 /// one line, and all that git printed. Nothing here can answer a question, so git and ssh may
 /// not ask one: they would wait for ever.
 fn remote_git(dir: &str, args: &[&str]) -> Result<(), (String, String)> {
-    remote_git_within(dir, args, REMOTE_LIMIT).inspect(|_| refresh_worktree(dir))
+    remote_git_within(dir, args, REMOTE_LIMIT).map(|_| refresh_worktree(dir))
 }
 
-fn remote_git_within(dir: &str, args: &[&str], limit: Duration) -> Result<(), (String, String)> {
+fn remote_git_within(dir: &str, args: &[&str], limit: Duration) -> Result<String, (String, String)> {
     use std::io::Read;
     use std::os::unix::process::CommandExt;
+    // A repository and its worktrees share their remote branches, so they share the turn.
+    let shared = crate::git::read(dir, &["rev-parse", "--path-format=absolute", "--git-common-dir"]).map_or(dir.to_string(), |d| d.trim().to_string());
+    let turn = REMOTE_RUNS.lock().unwrap_or_else(|e| e.into_inner()).entry(shared).or_default().clone();
+    let _turn = turn.lock().unwrap_or_else(|e| e.into_inner());
+    let reached = remotes_digest(dir);
+    let started = Instant::now();
     // The person's own settings apply, the repository's programs do not: see git.rs.
     // An https transfer that stalls gives up.
     let args = [&["-c", "http.lowSpeedLimit=1000", "-c", "http.lowSpeedTime=30"][..], args].concat();
@@ -186,22 +279,37 @@ fn remote_git_within(dir: &str, args: &[&str], limit: Duration) -> Result<(), (S
         });
     }
     let mut child = command.spawn().map_err(|err| (format!("could not run git: {err}"), String::new()))?;
-    let read = |pipe: Option<Box<dyn Read + Send>>| {
+    // What git prints is read as it comes: each piece moves the time limit on, so the limit is on
+    // silence and a long rebase that keeps reporting is not stopped, and the newest
+    // "Rebasing (n/m)" is kept for the button that started it.
+    let heard = Arc::new(Mutex::new(Instant::now()));
+    let read = |mut pipe: Option<Box<dyn Read + Send>>| {
+        let (heard, dir) = (heard.clone(), dir.to_string());
         std::thread::spawn(move || {
             let mut text = Vec::new();
-            if let Some(mut pipe) = pipe {
-                let _ = pipe.read_to_end(&mut text);
+            let mut piece = [0u8; 4096];
+            while let Some(n) = pipe.as_mut().and_then(|p| p.read(&mut piece).ok()).filter(|n| *n > 0) {
+                text.extend_from_slice(&piece[..n]);
+                if text.len() > 2 * REMOTE_KEPT {
+                    text.drain(..text.len() - REMOTE_KEPT);
+                }
+                *heard.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
+                let tail = String::from_utf8_lossy(&text[text.len().saturating_sub(200)..]).into_owned();
+                if let Some(step) = rebase_step(&tail) {
+                    PULL_PROGRESS.lock().unwrap_or_else(|e| e.into_inner()).insert(dir.clone(), step);
+                }
             }
             String::from_utf8_lossy(&text).into_owned()
         })
     };
     let out = read(child.stdout.take().map(|p| Box::new(p) as Box<dyn Read + Send>));
     let err = read(child.stderr.take().map(|p| Box::new(p) as Box<dyn Read + Send>));
-    let started = Instant::now();
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break Some(status),
-            Ok(None) if started.elapsed() < limit => std::thread::sleep(Duration::from_millis(100)),
+            Ok(None) if heard.lock().unwrap_or_else(|e| e.into_inner()).elapsed() < limit && started.elapsed() < REMOTE_TOTAL => {
+                std::thread::sleep(Duration::from_millis(100))
+            }
             _ => {
                 // git leads a session of its own: stop it and the ssh it started.
                 // SAFETY: kill only sends a signal to that process group.
@@ -212,13 +320,17 @@ fn remote_git_within(dir: &str, args: &[&str], limit: Duration) -> Result<(), (S
         }
     };
     let mut all = format!("{}\n{}", out.join().unwrap_or_default(), err.join().unwrap_or_default());
+    PULL_PROGRESS.lock().unwrap_or_else(|e| e.into_inner()).remove(dir);
     // A rebase that stopped on a conflict is undone when `run` goes, so the checkout is never left
     // halfway: the branch's row on Review then offers the project's agent to resolve it.
     if run.unfinished() {
         all.push_str(&format!("\n{REBASE_UNDONE}: the checkout is as it was before.\n"));
     }
     let why = match status {
-        Some(status) if status.success() => return Ok(()),
+        Some(status) if status.success() => {
+            remember_remotes(dir, reached);
+            return Ok(all);
+        }
         Some(_) => git_failure(&all),
         None => format!("git did not finish in {} seconds and was stopped", limit.as_secs()),
     };
@@ -542,6 +654,10 @@ struct Parts {
     run_paths: HashMap<String, String>,
     records: HashMap<String, Record>,
     focus: Vec<String>,
+    /// The runs of the last day, from coop's saved records.
+    day: Arc<Vec<DayRun>>,
+    /// The throughput samples saved before the app last quit.
+    kept_traffic: Arc<Vec<KeptTraffic>>,
     // Keep a failed first read visible across automatic retries until a snapshot arrives.
     failed_watches: HashSet<String>,
     boxes: Vec<BoxStat>,
@@ -825,13 +941,26 @@ const PROVIDER_HOSTS: &[(&str, &str)] = &[
 /// Why a connection was blocked, when that is not the usual cause. A host that is simply not
 /// allowed gets no words: "Blocked" already says it.
 fn plain_reason(reason: &str) -> String {
-    match reason {
-        "unapproved_name" => String::new(),
-        "tls_proxy_request_invalid" => "not a valid TLS request".into(),
-        "dns_type_unsupported" => "DNS record type not served".into(),
-        "credential_broker_upstream_unavailable" => "the provider's sign-in was unreachable".into(),
-        other => other.replace('_', " "),
+    // The usual refusal needs no note: the row already says Blocked.
+    if reason == "unapproved_name" { String::new() } else { reason_label(reason) }
+}
+
+static REASONS: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
+
+fn keep_reasons(data: &Value) {
+    let Some(said) = data["reasons"].as_object() else { return };
+    let mut known = REASONS.lock().unwrap_or_else(|e| e.into_inner());
+    let known = known.get_or_insert_with(HashMap::new);
+    for (code, sentence) in said {
+        if let Some(sentence) = sentence.as_str() {
+            known.insert(code.clone(), sentence.to_string());
+        }
     }
+}
+
+/// What a refusal's reason code means, in coop's own sentence, once the history reader gave it.
+pub fn reason_sentence(code: &str) -> Option<String> {
+    REASONS.lock().unwrap_or_else(|e| e.into_inner()).as_ref()?.get(code).cloned()
 }
 
 /// Builds the world's projects, what shipped and what waits for a person in them. It runs when a
@@ -1603,7 +1732,7 @@ fn publish(parts: &mut Parts, w: &mut World, change: Change) {
                     run: rid.clone(),
                     source: home.clone(),
                     host: d.host.clone(),
-                    port: 0,
+                    port: d.port,
                     proto: proto.into(),
                     verdict: Verdict::Blocked,
                     bytes: None,
@@ -1613,6 +1742,60 @@ fn publish(parts: &mut Parts, w: &mut World, change: Change) {
             }
         }
     }
+    // The other runs of the last day. A record shown above is read live and is not counted twice.
+    let since = SystemTime::now() - NETWORK_WINDOW;
+    for run in parts.day.iter().filter(|run| !run.setup && !focus.iter().any(|r| r.id == run.record)) {
+        let project = parts
+            .projects
+            .iter()
+            .find(|p| p.project.path == run.path || p.project.forks.iter().any(|f| f.path == run.path))
+            .map(|p| p.project.name.clone())
+            .or_else(|| parts.runs.find(&run.record).map(|r| r.project.clone()))
+            .unwrap_or_else(|| Path::new(&run.path).file_name().unwrap_or_default().to_string_lossy().into_owned());
+        let event = |at, host: &str, port, proto: &str, verdict, bytes, note: String, unnamed| NetEvent {
+            aside: false,
+            record: run.record.clone(),
+            t: app_time(at),
+            at,
+            project: project.clone(),
+            run: run.record.clone(),
+            source: project.clone(),
+            host: host.to_string(),
+            port,
+            proto: proto.to_string(),
+            verdict,
+            bytes,
+            note,
+            unnamed,
+        };
+        let mut allowed = 0;
+        for c in run.conns.iter().filter(|c| c.at.is_some_and(|at| at >= since)) {
+            let verdict = if c.attributed { Verdict::Allowed } else { Verdict::Unknown };
+            allowed += c.attributed as u64;
+            events.push(event(c.at.unwrap_or(since), &c.host, c.port, &c.proto, verdict, Some(c.sent + c.recv).filter(|b| *b > 0), String::new(), false));
+        }
+        let denials: Vec<Refused> = run.denials.iter().filter(|d| d.at.is_none_or(|at| at >= since)).cloned().collect();
+        for d in &denials {
+            if let Some(at) = d.at {
+                events.push(event(at, &d.host, d.port, &d.kind, Verdict::Blocked, None, plain_reason(&d.reason), d.unnamed));
+            }
+        }
+        if allowed == 0 && denials.is_empty() {
+            continue;
+        }
+        net.past.push(NetSource {
+            totals: NetTotals { connections: Some(allowed), incomplete: run.partial, ..Default::default() },
+            refusals: Refusals { session: run.session.clone(), started: run.started, through: run.through, events: denials, ..Default::default() },
+            record: run.record.clone(),
+            name: project.clone(),
+            detail: run.path.clone(),
+            project,
+            run: run.record.clone(),
+            agent: run.agent.clone(),
+            ..Default::default()
+        });
+    }
+    net.kept = parts.kept_traffic.clone();
     events.sort_by_key(|item| std::cmp::Reverse(item.at));
     net.blocks = events.iter().filter(|e| !e.aside && e.verdict == Verdict::Blocked).take(400).cloned().collect();
     // Scope is chosen after publication. A global prefix can hide every
@@ -1900,7 +2083,7 @@ fn forks_from(workspaces: &[Value], approvals: &Value) -> Vec<Fork> {
         let approval = approvals
             .get(path.as_str())
             .filter(|a| a.is_object())
-            .map(|a| Box::new(Pending { reason: text(a, "reason"), refused: flag(a, "refused"), ..Default::default() }));
+            .map(|a| Box::new(Pending { reason: text(a, "reason"), refused: flag(a, "refused"), runs_on_approval: flag(a, "runs_on_approval"), ..Default::default() }));
         forks.push(Fork {
             name: text(ws, "name"),
             path,
@@ -3007,7 +3190,7 @@ fn parse_refusal(d: &Value) -> Refused {
             format!("Name withheld · {id}")
         } else if matches!(
             (kind.as_str(), reason.as_str()),
-            ("TLS", "tls_direct_dial_refused") | ("DNS", "dns_query_invalid") | ("SSH", "ssh_request_invalid")
+            ("TLS", "tls_direct_dial_refused" | "tls_proxy_request_invalid") | ("DNS", "dns_query_invalid") | ("SSH", "ssh_request_invalid")
         ) {
             "Local gateway".into()
         } else {
@@ -3015,6 +3198,136 @@ fn parse_refusal(d: &Value) -> Refused {
         };
     }
     Refused { name, host, unnamed, kind, reason, port, at: time_of(d, "at") }
+}
+
+/// One run of the last day, as the bundled reader lists it.
+struct DayRun {
+    record: String,
+    path: String,
+    agent: String,
+    session: String,
+    setup: bool,
+    partial: bool,
+    started: Option<SystemTime>,
+    through: Option<SystemTime>,
+    denials: Vec<Refused>,
+    conns: Vec<Conn>,
+}
+
+fn day_runs() -> Option<Vec<DayRun>> {
+    let since = (SystemTime::now() - NETWORK_WINDOW).duration_since(UNIX_EPOCH).ok()?.as_secs().to_string();
+    let data: Value = serde_json::from_str(&run(&desktop_reader()?, &["--since", &since], None)?).ok()?;
+    keep_reasons(&data);
+    let mut runs = Vec::new();
+    for row in data["runs"].as_array()? {
+        let conns = list(row, "connections")
+            .iter()
+            .map(|c| {
+                let peer = text(c, "peer");
+                let (ip, port) = peer.rsplit_once(':').unwrap_or((peer.as_str(), "0"));
+                let name = text(c, "name");
+                Conn {
+                    host: if name.is_empty() { ip.to_string() } else { name },
+                    port: port.parse().unwrap_or(0),
+                    proto: text(c, "transport"),
+                    attributed: !flag(c, "unexpected"),
+                    sent: number(c, "bytes"),
+                    recv: 0,
+                    at: time_of(c, "at"),
+                }
+            })
+            .collect();
+        runs.push(DayRun {
+            record: text(row, "id"),
+            path: text(row, "project"),
+            agent: text(row, "agent"),
+            session: text(row, "session"),
+            setup: flag(row, "setup"),
+            partial: flag(row, "partial"),
+            started: time_of(row, "started"),
+            through: time_of(row, "through"),
+            denials: list(row, "denials").iter().map(parse_refusal).collect(),
+            conns,
+        });
+    }
+    Some(runs)
+}
+
+/// Reads the last day's runs when the window opens and each minute after, and keeps the
+/// throughput chart's samples on disk so the chart is not empty after a restart.
+fn day_loop(live: Arc<Live>) {
+    let file = state_dir().join("throughput.json");
+    let kept = kept_traffic(&file);
+    if !kept.is_empty() {
+        live.update_aux(|parts| parts.kept_traffic = Arc::new(kept));
+    }
+    let mut read: Option<Instant> = None;
+    loop {
+        if !live.shared.is_active() {
+            std::thread::sleep(Duration::from_millis(300));
+            continue;
+        }
+        if read.is_none_or(|at| at.elapsed() > Duration::from_secs(60))
+            && let Some(runs) = day_runs()
+        {
+            live.update_aux(|parts| parts.day = Arc::new(runs));
+            read = Some(Instant::now());
+        }
+        save_traffic(&live, &file);
+        live.shared.pause(Duration::from_secs(5));
+    }
+}
+
+/// How long a saved throughput sample can still be drawn: the chart's two minutes and its lag.
+const TRAFFIC_KEPT: f64 = 130.;
+
+fn save_traffic(live: &Live, file: &Path) {
+    let unix = |t: f64| SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs_f64() - (now() - t);
+    let rows: Vec<Value> = {
+        let parts = live.parts.lock().unwrap_or_else(|e| e.into_inner());
+        let from = now() - TRAFFIC_KEPT;
+        let line = |s: &Series| s.pts.iter().filter(|p| p.0 >= from).map(|p| serde_json::json!([unix(p.0), p.1])).collect::<Vec<_>>();
+        let live_now = parts.focus.iter().filter_map(|id| parts.records.get(id)).filter(|r| r.live).map(|r| {
+            // A fork's record is filed under its own folder: its traffic belongs to the project.
+            let home = parts
+                .net_box
+                .get(&r.id)
+                .and_then(|id| parts.projects.iter().find(|p| p.running.iter().any(|b| b.id == *id)))
+                .map_or(&r.project, |p| &p.project.name);
+            (home.as_str(), &r.rx, &r.tx)
+        });
+        let before = parts.kept_traffic.iter().map(|k| (k.project.as_str(), &k.rx, &k.tx));
+        live_now
+            .chain(before)
+            .map(|(project, rx, tx)| serde_json::json!({ "project": project, "rx": line(rx), "tx": line(tx) }))
+            .filter(|row| row["rx"].as_array().is_some_and(|a| !a.is_empty()) || row["tx"].as_array().is_some_and(|a| !a.is_empty()))
+            .collect()
+    };
+    // Rates and project names only: nothing a record does not already hold.
+    let _ = std::fs::write(file, Value::Array(rows).to_string());
+}
+
+fn kept_traffic(file: &Path) -> Vec<KeptTraffic> {
+    let Some(rows) = std::fs::read_to_string(file).ok().and_then(|text| serde_json::from_str::<Value>(&text).ok()) else { return Vec::new() };
+    let clock = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs_f64();
+    let line = |v: &Value| {
+        let mut series = Series::default();
+        for p in v.as_array().into_iter().flatten().take(720) {
+            let (Some(at), Some(rate)) = (p[0].as_f64(), p[1].as_f64()) else { continue };
+            let age = clock - at;
+            if (0.0..TRAFFIC_KEPT).contains(&age) && rate.is_finite() && rate >= 0. {
+                series.push(now() - age, rate as f32);
+            }
+        }
+        series
+    };
+    rows.as_array()
+        .into_iter()
+        .flatten()
+        .take(64)
+        .map(|row| KeptTraffic { project: text(row, "project"), rx: line(&row["rx"]), tx: line(&row["tx"]) })
+        .filter(|k| !k.rx.pts.is_empty() || !k.tx.pts.is_empty())
+        .collect()
 }
 
 /// All retained attempts, separate from the chart's moving window. Never
@@ -3033,6 +3346,7 @@ fn desktop_reader() -> Option<PathBuf> {
 
 pub fn blocked_history() -> Option<BlockedHistory> {
     let data: Value = serde_json::from_str(&run(&desktop_reader()?, &[], None)?).ok()?;
+    keep_reasons(&data);
     let mut sources = Vec::new();
     for row in data["runs"].as_array()? {
         let dir = text(row, "project");
@@ -3495,6 +3809,8 @@ fn accounts_loop(live: Arc<Live>) {
     let mut usage: Vec<Provider> = Vec::new();
     let mut creds = Vec::new();
     let mut usage_at: Option<Instant> = None;
+    // How long to wait before asking for usage again: longer each time a provider answers "too many requests".
+    let mut usage_wait = Duration::from_secs(300);
     let mut was_offline = false;
     let mut last_credentials = String::new();
     // The last answers, saved, so the window shows accounts and limits at once on the next start.
@@ -3510,6 +3826,14 @@ fn accounts_loop(live: Arc<Live>) {
     {
         let (providers, total, why) = parse_usage(&u);
         usage = providers;
+        // An answer under five minutes old is not asked for again: a restart costs the provider nothing.
+        let age = std::fs::metadata(saved("usage.json")).and_then(|m| m.modified()).ok().and_then(|at| at.elapsed().ok());
+        if let Some(age) = age.filter(|age| *age < Duration::from_secs(300)) {
+            usage_at = Instant::now().checked_sub(age);
+        }
+        if rate_limited(&mut usage, &[], SystemTime::now() + USAGE_BACKOFF.saturating_sub(age.unwrap_or_default())) {
+            usage_wait = USAGE_BACKOFF;
+        }
         creds = parse_credentials(&c);
         last_credentials = c;
         let merged = merge_accounts(&creds, usage.clone());
@@ -3558,11 +3882,14 @@ fn accounts_loop(live: Arc<Live>) {
             usage_at = None;
         }
         was_offline = offline;
-        if usage_at.is_none_or(|t| t.elapsed() > Duration::from_secs(300)) {
+        if usage_at.is_none_or(|t| t.elapsed() > usage_wait) {
             usage_at = Some(Instant::now());
             if let Some(out) = live.coop(&["usage", "--json"], None).filter(|o| valid_list(o, "accounts")) {
                 keep("usage.json", &out);
-                let (providers, total, why) = parse_usage(&out);
+                let (mut providers, total, why) = parse_usage(&out);
+                let limited = providers.iter().flat_map(|p| &p.accounts).any(|a| a.facts.iter().any(too_many));
+                usage_wait = if limited { (usage_wait * 2).clamp(USAGE_BACKOFF, Duration::from_secs(3600)) } else { Duration::from_secs(300) };
+                rate_limited(&mut providers, &usage, SystemTime::now() + usage_wait);
                 usage = providers;
                 let merged = merge_accounts(&creds, usage.clone());
                 live.update_aux(|parts| {
@@ -3582,6 +3909,30 @@ fn accounts_loop(live: Arc<Live>) {
         }
         live.shared.pause(Duration::from_secs(5));
     }
+}
+
+/// The first wait after a provider answers a usage lookup with "too many requests".
+const USAGE_BACKOFF: Duration = Duration::from_secs(900);
+
+fn too_many(fact: &(String, String)) -> bool {
+    fact.0 == "Limits" && fact.1.ends_with("HTTP 429")
+}
+
+/// Says in plain words that a provider is limiting lookups and when the app asks again, and keeps
+/// the limits last read for that account. True when any account was limited.
+fn rate_limited(providers: &mut [Provider], before: &[Provider], again: SystemTime) -> bool {
+    let mut any = false;
+    for p in providers.iter_mut() {
+        for a in p.accounts.iter_mut() {
+            let Some(fact) = a.facts.iter_mut().find(|f| too_many(f)) else { continue };
+            any = true;
+            fact.1 = format!("The provider is limiting lookups. Trying again at {}.", &clock(again)[..5]);
+            if let Some(was) = before.iter().find(|b| b.name == p.name).and_then(|b| b.accounts.iter().find(|b| b.name == a.name)) {
+                a.limits = was.limits.clone();
+            }
+        }
+    }
+    any
 }
 
 // ---- containers ----
@@ -4356,7 +4707,7 @@ pub fn spawn(shared: Arc<Shared>, fixed: Vec<String>) {
     } else {
         live.update_aux(|parts| parts.listed = true);
     }
-    for work in [accounts_loop as fn(Arc<Live>), network_loop, projects_loop, container_loop, sample_loop, offline_loop, disk_loop] {
+    for work in [accounts_loop as fn(Arc<Live>), network_loop, day_loop, projects_loop, container_loop, sample_loop, offline_loop, disk_loop] {
         let live = live.clone();
         std::thread::spawn(move || work(live));
     }
@@ -4700,6 +5051,7 @@ fn policy_from(v: &Value) -> Policy {
             headline: text(pending, "headline"),
             reason: text(pending, "reason"),
             refused: pending.get("refused").and_then(Value::as_bool).unwrap_or(false),
+            runs_on_approval: pending.get("runs_on_approval").and_then(Value::as_bool).unwrap_or(false),
             mode: text(v, "mode"),
             requested_mode: text(pending, "requested_mode"),
             add,
@@ -4850,6 +5202,7 @@ fn document(path: &str, v: Value) -> Option<Document> {
                 at: time_of(c, "committed_at").unwrap_or(SystemTime::UNIX_EPOCH),
             })
             .collect(),
+        behind: number(b, "behind") as usize,
         signing: crate::git::signing(),
         remotes: Vec::new(),
     });
@@ -7011,7 +7364,7 @@ mod tests {
         git(&["-C", "other", "commit", "-q", "--allow-empty", "-m", "Second"]);
         git(&["-C", "other", "push", "-q", "origin", "HEAD:main"]);
         let work = dir.join("work").to_string_lossy().into_owned();
-        assert_eq!(pull_rebase(&work), Ok(()));
+        assert_eq!(pull_rebase(&work), Ok(None));
         assert_eq!(git(&["-C", "work", "log", "-1", "--format=%s"]), "Second");
 
         git(&["-C", "work", "checkout", "-q", "-b", "deploy/x"]);
@@ -7020,6 +7373,127 @@ mod tests {
         let (why, all) = pull_rebase(&work).unwrap_err();
         assert_eq!(why, "the remote no longer has deploy/x");
         assert!(all.contains("no such ref was fetched"), "{all}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The app's own fetch reaches only remote addresses a pressed fetch has reached: after the
+    /// address changes, as an agent could change it, nothing is fetched until the next press.
+    #[test]
+    fn an_unasked_fetch_waits_for_a_press_at_a_new_address() {
+        let (dir, git) = scratch_repo("unasked");
+        crate::git::tests::person_over_ssh("unasked", "");
+        git(&["init", "-q", "--bare", "origin.git"]);
+        git(&["init", "-q", "--bare", "moved.git"]);
+        git(&["clone", "-q", "origin.git", "work"]);
+        git(&["clone", "-q", "origin.git", "other"]);
+        let (w, o) = (dir.join("work"), dir.join("other"));
+        let push = |file: &str, to: &str| {
+            std::fs::write(o.join(file), "x\n").unwrap();
+            git(&["-C", "other", "add", "."]);
+            git(&["-C", "other", "commit", "-q", "-m", file]);
+            git(&["-C", "other", "push", "-q", to, "HEAD:main"]);
+        };
+        push("one.txt", "origin");
+        let work = w.to_string_lossy().into_owned();
+        let seen = || git(&["-C", "work", "for-each-ref", "--format=%(objectname)", "refs/remotes/origin/main"]);
+        fetch_unasked(&work, "work");
+        assert_eq!(seen(), "", "fetched before any press");
+        fetch_or_pull(&work, "work", false).unwrap();
+        let first = seen();
+        assert!(!first.is_empty());
+        push("two.txt", "origin");
+        fetch_unasked(&work, "work");
+        assert_ne!(seen(), first, "the address a press reached was not fetched");
+        // The address changes: nothing is fetched from it until a press.
+        let moved = dir.join("moved.git").to_string_lossy().into_owned();
+        push("three.txt", &moved);
+        git(&["-C", "work", "remote", "set-url", "origin", &moved]);
+        let before = seen();
+        fetch_unasked(&work, "work");
+        assert_eq!(seen(), before, "a new address was fetched without a press");
+        fetch_or_pull(&work, "work", false).unwrap();
+        assert_ne!(seen(), before);
+    }
+
+    /// Update from the remote keeps uncommitted changes in every case: after a rebase, after a
+    /// rebase that stopped and was undone, when they no longer apply, and when git refuses to start.
+    #[test]
+    fn a_pull_keeps_uncommitted_changes() {
+        let (dir, git) = scratch_repo("autostash");
+        crate::git::tests::person_over_ssh("autostash", "");
+        git(&["init", "-q", "--bare", "origin.git"]);
+        git(&["clone", "-q", "origin.git", "work"]);
+        git(&["clone", "-q", "origin.git", "other"]);
+        let (w, o) = (dir.join("work"), dir.join("other"));
+        std::fs::write(w.join("a.txt"), "one\n").unwrap();
+        std::fs::write(w.join("b.txt"), "one\n").unwrap();
+        git(&["-C", "work", "add", "."]);
+        git(&["-C", "work", "commit", "-q", "-m", "First"]);
+        git(&["-C", "work", "push", "-q", "-u", "origin", "HEAD:main"]);
+        git(&["-C", "other", "pull", "-q", "origin", "main"]);
+        let work = w.to_string_lossy().into_owned();
+        let theirs = |file: &str, text: &str, subject: &str| {
+            std::fs::write(o.join(file), text).unwrap();
+            git(&["-C", "other", "add", "."]);
+            git(&["-C", "other", "commit", "-q", "-m", subject]);
+            git(&["-C", "other", "push", "-q", "origin", "HEAD:main"]);
+        };
+        let left = || !w.join(".git/rebase-merge").exists() && !w.join(".git/rebase-apply").exists() && !w.join(".git/MERGE_AUTOSTASH").exists();
+
+        // A: the remote and a local commit change one file, an uncommitted edit is in another.
+        theirs("a.txt", "two\n", "Second");
+        std::fs::write(w.join("c.txt"), "mine\n").unwrap();
+        git(&["-C", "work", "add", "c.txt"]);
+        git(&["-C", "work", "commit", "-q", "-m", "Mine"]);
+        std::fs::write(w.join("b.txt"), "edited\n").unwrap();
+        assert_eq!(pull_rebase(&work), Ok(None));
+        assert_eq!(git(&["-C", "work", "log", "-2", "--format=%s"]), "Mine\nSecond");
+        assert_eq!(std::fs::read_to_string(w.join("b.txt")).unwrap(), "edited\n");
+        assert_eq!(git(&["-C", "work", "stash", "list"]), "");
+        assert!(left());
+
+        // B: a local commit conflicts with the remote. The rebase is undone and the edit is back.
+        theirs("a.txt", "three\n", "Third");
+        std::fs::write(w.join("a.txt"), "ours\n").unwrap();
+        git(&["-C", "work", "commit", "-q", "-m", "Ours", "a.txt"]);
+        let before = git(&["-C", "work", "rev-parse", "HEAD"]);
+        let (_, all) = pull_rebase(&work).unwrap_err();
+        assert!(all.contains(REBASE_UNDONE), "{all}");
+        assert_eq!(git(&["-C", "work", "rev-parse", "HEAD"]), before);
+        assert_eq!(std::fs::read_to_string(w.join("b.txt")).unwrap(), "edited\n");
+        assert_eq!(git(&["-C", "work", "status", "--porcelain"]), "M b.txt");
+        assert_eq!(git(&["-C", "work", "stash", "list"]), "");
+        assert!(left());
+        git(&["-C", "work", "reset", "-q", "--hard", "HEAD~1"]);
+
+        // C: the remote changed the file the uncommitted edit is in.
+        std::fs::write(w.join("b.txt"), "edited\n").unwrap();
+        theirs("b.txt", "theirs\n", "Fourth");
+        let overlap = pull_rebase(&work).unwrap().expect("the edit no longer applies");
+        assert_eq!(overlap.files, ["b.txt"]);
+        assert_eq!(git(&["-C", "work", "log", "-2", "--format=%s"]), "Mine\nFourth");
+        let both = std::fs::read_to_string(w.join("b.txt")).unwrap();
+        assert!(both.contains("<<<<<<<") && both.contains("theirs\n") && both.contains("edited\n"), "{both}");
+        // The edit as it was before the update is the kept commit.
+        assert!(git(&["-C", "work", "stash", "show", "-p", &overlap.kept]).contains("+edited"));
+        assert!(left());
+        // Until the marks are resolved another update is refused, in plain words.
+        let (why, _) = pull_rebase(&work).unwrap_err();
+        assert_eq!(why, "files here still hold conflict marks. Resolve them first");
+
+        // D: the remote adds a file that is here untracked. Nothing changes.
+        git(&["-C", "work", "reset", "-q", "--hard"]);
+        std::fs::write(w.join("a.txt"), "dirty\n").unwrap();
+        std::fs::write(w.join("d.txt"), "untracked\n").unwrap();
+        theirs("d.txt", "theirs\n", "Fifth");
+        let before = git(&["-C", "work", "rev-parse", "HEAD"]);
+        let (why, _) = pull_rebase(&work).unwrap_err();
+        assert_eq!(why, "the remote adds d.txt, and a file with that name is here that Git does not track. Move or remove it first");
+        assert_eq!(git(&["-C", "work", "rev-parse", "HEAD"]), before);
+        assert_eq!(git(&["-C", "work", "status", "--porcelain"]), "M a.txt\n?? d.txt");
+        assert_eq!(std::fs::read_to_string(w.join("a.txt")).unwrap(), "dirty\n");
+        assert_eq!(std::fs::read_to_string(w.join("d.txt")).unwrap(), "untracked\n");
+        assert!(left());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

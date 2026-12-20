@@ -73,13 +73,14 @@ pub fn stop_key(project: &str, fork: Option<&str>) -> String {
     format!("preview:{project}:{}", fork.unwrap_or(""))
 }
 
-/// Set up preview, for a new project with no dev server command: it files a task for the project's
-/// agent. Offered on the Setup page and on an empty Tasks board, never in a title row.
+/// Set up project, for a new project with no dev server command: it files a task for the project's
+/// agent to set up its box, services and dev server. Offered on the Setup page and on an empty
+/// Tasks board, never in a title row.
 pub fn set_up_button(size: ButtonSize, project: &str, cx: &mut Context<Shell>) -> gpui::Stateful<Div> {
     let project = project.to_string();
     size
-        .button("preview-set-up", "Set up preview", false)
-        .tooltip(tip("Files a task for the project's agent: add the command that starts its dev server."))
+        .button("preview-set-up", "Set up project", false)
+        .tooltip(tip("Files a task for the project's agent: set up the tools its box needs, its services and the command that starts its dev server."))
         .on_click(cx.listener(move |this, _, _, cx| this.set_up_preview(&project, cx)))
 }
 
@@ -141,7 +142,7 @@ fn what(project: &str, fork: Option<&str>) -> String {
 
 /// The preview's buttons, for a page's title row or a fork's header: Start preview, a busy state
 /// while it starts, then Open preview (with a menu when it has several addresses) and Stop preview.
-/// A project with no dev server command shows none: Set up preview is offered only where a project
+/// A project with no dev server command shows none: Set up project is offered only where a project
 /// is new (its Setup page and an empty Tasks board), never in a title row.
 pub fn control(shell: &Shell, w: &World, p: &Project, fork: Option<&str>, cx: &mut Context<Shell>) -> Div {
     let row = div().flex().flex_none().items_center().gap(px(theme::SPACE_8));
@@ -321,11 +322,11 @@ impl Shell {
         self.stop_box(project, None, ids, false, cx);
     }
 
-    /// Set up preview, for a project with no dev server command: a task for its agent, filed as the
+    /// Set up project, for a project with no dev server command: a task for its agent, filed as the
     /// Super Agent's task offer files one.
     pub fn set_up_preview(&mut self, project: &str, cx: &mut Context<Self>) {
         let Some(dir) = self.project_path(project) else { return };
-        self.add_task(&dir, SET_UP_PREVIEW, cx);
+        self.add_task(&dir, SET_UP_PROJECT, cx);
     }
 }
 

@@ -46,7 +46,26 @@ pub struct Rule {
 }
 
 impl Rule {
-    /// None when the JSON is not a rule the app can state truthfully.
+    /// The host and rule text `coop net settings --remove-rule` takes for this rule, when it is one
+    /// of the three one-port shapes that command accepts. The text is checked as coop's own draft
+    /// is, so a name from a project file never reaches coop as anything but that shape.
+    pub fn removal(&self) -> Option<(String, String)> {
+        let [port] = self.ports.as_slice() else { return None };
+        if !self.types.is_empty() {
+            return None;
+        }
+        let (host, to) = match (&self.to, self.protocol.as_str()) {
+            (To::Name(name), "tls") => (name.clone(), format!("domain: \"{name}\"")),
+            (To::Range(address, 32), "tcp") => (address.to_string(), format!("cidr: \"{address}/32\"")),
+            (To::Service(label), "tcp") => (label.clone(), format!("service: \"{label}\"")),
+            _ => return None,
+        };
+        let yaml = format!("  - to: {{{to}}}\n    protocol: {}\n    ports: [{port}]\n", self.protocol);
+        let draft = Draft::parse(&yaml)?;
+        (draft.request(&port.to_string()).as_ref() == Some(self)).then_some((host, yaml))
+    }
+
+
     pub fn from_json(v: &Value) -> Option<Rule> {
         let to = v.get("to")?;
         let s = |k: &str| to.get(k).and_then(Value::as_str).filter(|s| !s.is_empty());

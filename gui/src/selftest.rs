@@ -744,8 +744,8 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         }
         let opened = window.update(cx, |shell, _, _| shell.task == Some((project.clone(), id.clone()))).unwrap_or(false);
         check("the date line under a task's title in the Screens view opens its panel", opened);
-        // A task whose pictures were all opened in the viewer stays in the Screens view while the
-        // viewer shows them, and leaves when it closes, as Mark seen makes it.
+        // A task whose pictures were all opened in the viewer stays in the Screens view for the
+        // visit, and leaves when its card is dismissed.
         let key = model::shot_key(&picture.to_string_lossy());
         let listed = |cx: &mut gpui::AsyncApp| {
             window
@@ -767,10 +767,10 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
         let stays = opened && listed(cx);
         let _ = window.update(cx, |shell, _, cx| shell.close_lightbox(cx));
         let _ = cx.update_window(any, |_, window, cx| window.draw(cx).clear(cx));
-        check("a task whose screenshots were all opened stays while the viewer shows them and leaves when it closes", stays && !listed(cx));
-        if !(stays && !listed(cx)) {
-            println!("     opened {opened}, listed while viewing {stays}");
-        }
+        let after = listed(cx);
+        check("a task whose screenshots were all opened stays on the Screens view after the viewer closes", stays && after);
+        press_drawn(cx, "screens dismiss").await;
+        check("Dismiss takes a task whose screenshots were all opened off the Screens view", after && !listed(cx));
         // A task listed only by Show seen goes when Show seen is turned off.
         let shown = |cx: &mut gpui::AsyncApp, all: bool| {
             let _ = window.update(cx, |shell, _, cx| {
@@ -3083,7 +3083,7 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     // and offers the project's agent, whose conversation opens with the app's fixed request.
     let _ = window.update(cx, |s, _, cx| {
         s.go(Page::Review, cx);
-        s.note_branch_conflict("atlas-api", vec!["src/quota.rs".into(), "README.md".into()]);
+        s.note_branch_conflict("atlas-api", vec!["src/quota.rs".into(), "README.md".into()], None);
         cx.notify();
     });
     send(cx, vec![]);
@@ -3177,11 +3177,12 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     let held = window
         .update(cx, |s, _, _| {
             let world = s.shared().world.lock().unwrap_or_else(|e| e.into_inner());
-            world.project("atlas-api").is_some_and(|p| s.branch_hold(&world, p, true).is_some() && s.branch_hold(&world, p, false).is_none())
+            // Agents run in atlas-api, but none is writing an answer in its conversation: no switch waits.
+            world.project("atlas-api").is_some_and(|p| s.branch_hold(&world, p, true).is_none() && s.branch_hold(&world, p, false).is_none())
         })
         .unwrap_or(false);
     check(
-        "the branch menu lists the branches, switches, creates and deletes, asks before a branch with its own commits, and holds a switch while agents work",
+        "the branch menu lists the branches, switches, creates and deletes, asks before a branch with its own commits, and holds no switch for agents that are not writing an answer",
         opened && switched && created && deleted && at_once && held,
     );
     // Discard a fork: the first press only asks, the second deletes it.
@@ -3858,31 +3859,14 @@ pub(super) async fn run(window: WindowHandle<Shell>, cx: &mut gpui::AsyncApp) ->
     check("a typed port is previewed again and only the port changes", changed);
     let opened = press_named(cx, "blocked-save") && window.update(cx, |s, _, _| s.blocked.is_none() && s.approval.as_deref() == Some("orbit-web")).unwrap_or(false);
     check("Allow on the address rule opens the approval and approves nothing", opened);
-    // Decline of that review takes the rule Allow wrote out again; a Decline of a review opened
-    // any other way removes nothing.
-    let undone = |cx: &mut gpui::AsyncApp| {
-        window
-            .update(cx, |s, _, cx| {
-                let kept = s.added_rule.as_ref().map(|r| r.undo == crate::ui::blocked::Undo::Kept);
-                s.answer_approval(false, cx);
-                (kept, s.added_rule.as_ref().map(|r| r.undo == crate::ui::blocked::Undo::Removed))
-            })
-            .unwrap_or_default()
-    };
-    let after_allow = undone(cx);
+    // Decline takes the review's new rules out of the project file again, and the panel then reads
+    // the settings as they are, with nothing waiting.
+    let _ = window.update(cx, |s, _, cx| s.answer_approval(false, cx));
+    send(cx, vec![]);
     send(cx, vec![]);
     snap(cx, "declined-added-rule");
-    let project = window.update(cx, |s, _, cx| {
-        let project = s.approval.clone().unwrap_or_default();
-        s.close_approval(cx);
-        s.open_approval(&project, cx);
-        project
-    });
-    let other = undone(cx);
-    check(
-        "Decline after Allow removes the rule Allow added, and a Decline of another review removes nothing",
-        project.is_ok() && after_allow == (Some(true), Some(true)) && other == (None, None),
-    );
+    let reopened = window.update(cx, |s, _, _| s.declined.is_none() && s.approve.as_ref().is_some_and(|a| !a.declined())).unwrap_or(false);
+    check("Decline removes the new rules and the panel shows the settings again", reopened);
     // A request the file already covers with a wider planted range names every covering rule.
     let _ = window.update(cx, |shell, _, cx| {
         shell.close_approval(cx);
