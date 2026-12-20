@@ -276,7 +276,7 @@ func ownCommitsFrom(ws string, candidate tasks.ForkCandidate, onto string) strin
 	return from
 }
 
-// ownBindingProblems is tasks.RebaseBindingProblems for a reviewed candidate rebased onto onto,
+// ownBindingProblems is tasks.CopiedBindingProblems for a reviewed candidate rebased onto onto,
 // which made after: the bindings of the candidate's own commits against those the rebase left.
 func ownBindingProblems(ws string, candidate tasks.ForkCandidate, onto, after string) ([]string, error) {
 	return tasks.CopiedBindingProblems(ws, ownCommitsFrom(ws, candidate, onto), candidate.Head, onto, after)

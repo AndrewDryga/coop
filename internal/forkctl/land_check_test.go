@@ -356,7 +356,7 @@ func TestSkippedTaskCommitsAreTiedToTheirBinding(t *testing.T) {
 	if bound := SkippedTaskCommits(ws, onto, before, nil); len(bound) != 0 {
 		t.Fatalf("skipped task commits = %q; want none: the skipped commit binds no task", bound)
 	}
-	if dropped, err := tasks.RebaseDroppedTaskCommits(ws, onto, before, after, skipped); err != nil || len(dropped) != 0 {
+	if dropped, err := tasks.CopiedDroppedTaskCommits(ws, onto, before, onto, after, skipped); err != nil || len(dropped) != 0 {
 		t.Fatalf("dropped task commits = %q, %v; want none: task-a gained a commit", dropped, err)
 	}
 }

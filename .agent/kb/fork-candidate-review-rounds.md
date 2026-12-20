@@ -85,7 +85,7 @@ refuses an empty rebase (HEAD is `onto`; `droppedReviewedWork` tells "the branch
 work", which needs a person to close the tasks, from "the rebase dropped it", which a rebase from
 the reviewed commit redoes; loop, merge and ls all say it through `emptyRebaseError`/`driftEmpty`)
 and any change of Coop-Task bindings over `onto..HEAD` against `onto..candidate`
-(`RebaseBindingProblems`, counted from raw objects with the audits' trailer parser, since `git log`
+(`CopiedBindingProblems`, counted from raw objects with the audits' trailer parser, since `git log`
 follows a box-written shallow file), and keeps the lines of the agent's final message that start
 with `REBASE CHECK —` (the decoders' `finalMessage`, never tool output or stderr; lines naming the
 report markers dropped) with the request, bound to the rebased tree
@@ -185,7 +185,7 @@ so a commit set aside is never replayed; a base it cannot read stops the merge) 
 fork never get an own base: their merges replay everything. A mismatch retires
 the journal and records a rebase request with a cause (`tasks.RebaseCause*`, `cause` in the request
 file, omitted for a conflict). When the rebased commits lost a Coop-Task binding
-(`RebaseBindingProblems` over the land's own rebased head, read only when the rebase dropped
+(`CopiedBindingProblems` over the land's own rebased head, read only when the rebase dropped
 commits, and checked before the line edits, since the parent having a change and its undoing leaves
 them matching) the parent already has a task's commit:
 a rebase pass could only skip it again or keep it empty, which review fails, so the cause is
@@ -210,7 +210,7 @@ a `changed`, `skipped` or `merges` request, so those stay for the merge. A confl
 (pass or by hand) that skipped a task's commit gets the same refusal from `checkForkRebase`, which
 then marks the request `skipped` (`MarkForkCandidateRebaseSkipped`), so ls, merge and the next loop
 agree without another agent run. Only a skipped commit whose own binding lost a commit counts
-(`RebaseDroppedTaskCommits` over git's `--cherry-mark` matches, `SkippedTaskCommits` for wording);
+(`CopiedDroppedTaskCommits` over git's `--cherry-mark` matches, `SkippedTaskCommits` for wording);
 an untrailered match beside another binding problem gets the ordinary binding refusal.
 A plain
 rebase skips a commit whose patch the parent has, and `--reapply-cherry-picks` still drops it as

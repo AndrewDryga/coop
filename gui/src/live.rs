@@ -7475,7 +7475,8 @@ mod tests {
         let both = std::fs::read_to_string(w.join("b.txt")).unwrap();
         assert!(both.contains("<<<<<<<") && both.contains("theirs\n") && both.contains("edited\n"), "{both}");
         // The edit as it was before the update is the kept commit.
-        assert!(git(&["-C", "work", "stash", "show", "-p", &overlap.kept]).contains("+edited"));
+        // (Read as a commit: `git stash show` takes an ID made only of digits for a stash number.)
+        assert!(git(&["-C", "work", "diff", &format!("{}^1", overlap.kept), &overlap.kept]).contains("+edited"));
         assert!(left());
         // Until the marks are resolved another update is refused, in plain words.
         let (why, _) = pull_rebase(&work).unwrap_err();

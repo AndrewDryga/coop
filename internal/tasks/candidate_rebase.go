@@ -545,22 +545,17 @@ func updateOpenForkCandidateRebase(repo string, candidate ForkCandidate, change 
 	return writeForkCandidateRebase(repo, change(open))
 }
 
-// RebaseBindingProblems compares the Coop-Task bindings of the fork's own commits before its rebase
-// onto onto (onto..before, the commits a rebase replays) with those after it (onto..after), and says
-// what changed, one sentence per binding: a rebase keeps every commit message, so each task keeps
-// exactly the bound commits it had, none dropped or doubled, and no commit binds a task it did not
-// bind before. Commits without a trailer, such as a fix the rebase needed, are not compared.
+// CopiedBindingProblems compares the Coop-Task bindings of a fork's own commits before they were
+// copied onto another base (from..before, the commits a rebase replays) with those after it
+// (onto..after), and says what changed, one sentence per binding: a rebase keeps every commit
+// message, so each task keeps exactly the bound commits it had, none dropped or doubled, and no
+// commit binds a task it did not bind before. Commits without a trailer, such as a fix the rebase
+// needed, are not compared. The two bases differ when the parent's commits were rewritten, and for
+// an isolated fork, whose private rebase copies its unpublished commits from the published boundary
+// onto the parent's HEAD, which shares no history with them.
 //
 // Both sides are read from raw objects with the audits' own trailer parser, so a shallow file, graft
 // or replacement the box writes cannot change what either counts.
-func RebaseBindingProblems(workspace, onto, before, after string) ([]string, error) {
-	return CopiedBindingProblems(workspace, onto, before, onto, after)
-}
-
-// CopiedBindingProblems is RebaseBindingProblems for commits copied from one base to another: the
-// bindings of from..before against those of onto..after. An isolated fork's private rebase copies
-// its unpublished commits from the published boundary onto the parent's HEAD, which shares no
-// history with them.
 func CopiedBindingProblems(workspace, from, before, onto, after string) ([]string, error) {
 	was, is, err := bindingCounts(workspace, from, before, onto, after)
 	if err != nil {
@@ -623,16 +618,10 @@ func bindingCounts(workspace, from, before, onto, after string) (map[string]int,
 	return was, is, nil
 }
 
-// RebaseDroppedTaskCommits is those of the commits shas, from the fork's own commits before its
-// rebase (onto..before), that bind a task the rebase onto..after left with fewer commits: a rebase
-// that skipped them lost their task's binding. A commit without a trailer, or one whose task kept
-// its commits, is not one. Read from raw objects, like RebaseBindingProblems.
-func RebaseDroppedTaskCommits(workspace, onto, before, after string, shas []string) ([]string, error) {
-	return CopiedDroppedTaskCommits(workspace, onto, before, onto, after, shas)
-}
-
-// CopiedDroppedTaskCommits is RebaseDroppedTaskCommits for commits copied from one base to another,
-// as CopiedBindingProblems is RebaseBindingProblems: the commits from..before against onto..after.
+// CopiedDroppedTaskCommits is those of the commits shas, from the fork's own commits before they
+// were copied (from..before), that bind a task the copy onto..after left with fewer commits: a
+// rebase that skipped them lost their task's binding. A commit without a trailer, or one whose task
+// kept its commits, is not one. Read from raw objects, like CopiedBindingProblems.
 func CopiedDroppedTaskCommits(workspace, from, before, onto, after string, shas []string) ([]string, error) {
 	was, is, err := bindingCounts(workspace, from, before, onto, after)
 	if err != nil {

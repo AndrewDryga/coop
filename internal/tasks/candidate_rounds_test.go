@@ -457,7 +457,7 @@ func TestForkCandidateRebaseRequestRefreshesAndIsReplaced(t *testing.T) {
 
 // A rebase keeps every commit message, so each task keeps exactly the bound commits it had. The host
 // names any binding a rebase dropped, doubled, moved to another task or added.
-func TestRebaseBindingProblemsNamesEveryChangedBinding(t *testing.T) {
+func TestCopiedBindingProblemsNamesEveryChangedBinding(t *testing.T) {
 	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(t.TempDir(), "noglobal"))
 	t.Setenv("GIT_CONFIG_SYSTEM", filepath.Join(t.TempDir(), "nosystem"))
 	ws := t.TempDir()
@@ -493,7 +493,7 @@ func TestRebaseBindingProblemsNamesEveryChangedBinding(t *testing.T) {
 		{"moved", []string{"do a\n\nCoop-Task: a", "do b\n\nCoop-Task: a"}, []string{"Coop-Task: a is on 2", "Coop-Task: b is on 0"}},
 		{"added", []string{"do a\n\nCoop-Task: a", "do b\n\nCoop-Task: b", "old\n\nCoop-Task: archived"}, []string{"Coop-Task: archived is on 1 commit(s) after the rebase and was on 0"}},
 	} {
-		problems, err := RebaseBindingProblems(ws, onto, before, rebased(tc.messages...))
+		problems, err := CopiedBindingProblems(ws, onto, before, onto, rebased(tc.messages...))
 		if err != nil {
 			t.Fatalf("%s: %v", tc.name, err)
 		}
@@ -514,7 +514,7 @@ func TestRebaseBindingProblemsNamesEveryChangedBinding(t *testing.T) {
 	boundary := forkspace.GitOut(ws, "rev-parse", after+"~1")
 	writeTaskFile(t, filepath.Join(ws, ".git", "shallow"), boundary+"\n") // the real git dir, as a box writes it
 	defer os.Remove(filepath.Join(ws, ".git", "shallow"))
-	problems, err := RebaseBindingProblems(ws, onto, before, after)
+	problems, err := CopiedBindingProblems(ws, onto, before, onto, after)
 	if err == nil && !strings.Contains(strings.Join(problems, "\n"), "Coop-Task: archived") {
 		t.Errorf("a binding below a shallow boundary went uncounted: problems %q", problems)
 	}
