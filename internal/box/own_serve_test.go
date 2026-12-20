@@ -160,9 +160,8 @@ func TestOwnServeWithoutAServeBox(t *testing.T) {
 	}
 }
 
-// A dev server that answers on the host but is on no network this box joins, such as one an older
-// Coop started, is not reachable here, which the note says rather than "not running"; the person is
-// told to restart it once.
+// A dev server that answers on the host but is on no network this box joins is not reachable here,
+// which the note and the warning say rather than "not running".
 func TestOwnServeAnsweringButUnreachable(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	quietHost(t, true)
@@ -174,7 +173,7 @@ func TestOwnServeAnsweringButUnreachable(t *testing.T) {
 	if note := usesNote(UsesEnvironment{}, links); !strings.Contains(note, "answers on the host at") || !strings.Contains(note, "this box can't reach it") || strings.Contains(note, "not running") {
 		t.Errorf("note = %q", note)
 	}
-	if !strings.Contains(out, "restart it once: coop up --serve") {
+	if !strings.Contains(out, "this box can't reach it") {
 		t.Errorf("stderr = %q", out)
 	}
 }

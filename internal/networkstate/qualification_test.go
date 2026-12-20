@@ -379,21 +379,22 @@ func TestQualificationsSkipARecordFromARetiredContract(t *testing.T) {
 	}
 }
 
-// A setup record an older co:op wrote (version 1, keyed with owner.key and pointing at an evidence
-// file) is not this coop's: loading it names the fix, and the listing skips it instead of failing.
-func TestAnOlderSetupRecordIsRefusedByName(t *testing.T) {
+// A setup record of another version is not read: loading it names the file, both versions and the
+// fix, and the listing skips it instead of failing.
+func TestASetupRecordOfAnotherVersionIsRefused(t *testing.T) {
 	store := openStore(t)
 	id := strings.Repeat("b", 64)
-	older := []byte(`{"version":1,"id":"` + id + `","contract":"` + QualificationContract + `","candidate":{},"clients":[],` +
+	record := []byte(`{"version":1,"id":"` + id + `","contract":"` + QualificationContract + `","candidate":{},"clients":[],` +
 		`"smoke":{"run_id":"` + strings.Repeat("c", 32) + `"},"completed_at":"2026-10-01T00:00:00Z"}`)
-	if err := store.publish("qualification-"+id+".json", older, false); err != nil {
+	if err := store.publish("qualification-"+id+".json", record, false); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.Qualification(id); err == nil || !strings.Contains(err.Error(), "older co:op") || !strings.Contains(err.Error(), "coop net setup") {
-		t.Fatalf("an older setup record = %v; want it refused, naming coop net setup", err)
+	want := "network setup record " + filepath.Join(store.Path(), "qualification-"+id+".json") + " is version 1; this co:op reads version 2 — run 'coop net setup'"
+	if _, err := store.Qualification(id); err == nil || err.Error() != want {
+		t.Fatalf("a setup record of version 1 = %v; want %q", err, want)
 	}
 	if records, err := store.Qualifications(context.Background()); err != nil || len(records) != 0 {
-		t.Fatalf("listing with an older setup record = %v, %v; want it skipped", records, err)
+		t.Fatalf("listing with a version 1 setup record = %v, %v; want it skipped", records, err)
 	}
 }
 

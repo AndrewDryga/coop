@@ -14,51 +14,6 @@ import (
 	"github.com/AndrewDryga/coop/internal/randid"
 )
 
-// legacyProjectRecords moves an approved project's records under the keyed id builds up to v11.3.0
-// gave it: the approval, in the version they wrote, its private anchor, and the anchor's body,
-// which is the marker's too.
-func legacyProjectRecords(t *testing.T, s *Store, project string) string {
-	t.Helper()
-	canonical, err := canonicalPath(project)
-	if err != nil {
-		t.Fatal(err)
-	}
-	id, legacy := s.projectKey(canonical), s.keyedProjectID(canonical)
-	approval, err := s.approval(id)
-	if err != nil || approval == nil {
-		t.Fatalf("approval = %v, %v", approval, err)
-	}
-	approval.Version, approval.ProjectID = 3, legacy
-	data, err := json.Marshal(approval)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(s.Path(), approvalRecord(legacy)), data, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Remove(filepath.Join(s.Path(), approvalRecord(id))); err != nil {
-		t.Fatal(err)
-	}
-	anchor := filepath.Join(s.Path(), projectAnchorName(legacy, approval.ProjectAnchor))
-	if err := os.Rename(filepath.Join(s.Path(), projectAnchorName(id, approval.ProjectAnchor)), anchor); err != nil {
-		t.Fatal(err)
-	}
-	info, err := os.Stat(anchor)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(anchor, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(anchor, projectAnchorBody(legacy, approval.ProjectAnchor), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(anchor, info.Mode().Perm()); err != nil {
-		t.Fatal(err)
-	}
-	return legacy
-}
-
 // A review digest is keyed with this store's key, so the plain hash of the very review it covers,
 // the most anyone without the key can compute, never approves; the digest itself does.
 func TestApprovalDigestWithoutTheStoreKeyNeverApproves(t *testing.T) {
@@ -114,5 +69,41 @@ func TestReplacedKeyKeepsApprovalsAndRefusesOldSnapshots(t *testing.T) {
 	}
 	if _, err := replaced.LoadSnapshot(project, snapshot.Fingerprint); err == nil {
 		t.Fatal("a snapshot captured under the old key was trusted under the new one")
+	}
+}
+
+// An approval of another version is not read: every operation on its project refuses, naming the
+// file and both versions, and none of them treats the project as unapproved.
+func TestAnApprovalOfAnotherVersionIsRefused(t *testing.T) {
+	s, project := openStore(t), t.TempDir()
+	if err := approve(s, project, egress.Filtered, []egress.Rule{rule("docs.example.com")}, nil); err != nil {
+		t.Fatal(err)
+	}
+	id, err := s.projectID(project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(s.Path(), approvalRecord(id))
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var record map[string]any
+	if err := json.Unmarshal(data, &record); err != nil {
+		t.Fatal(err)
+	}
+	record["version"] = 3
+	if data, err = json.Marshal(record); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	want := "network approval " + path + " is version 3; this co:op reads version 4"
+	if _, err := s.Admit(project, Admission{Requests: []egress.Rule{rule("docs.example.com")}}); err == nil || err.Error() != want {
+		t.Fatalf("Admit = %v; want %q", err, want)
+	}
+	if _, err := s.ApprovalAt(project); err == nil || err.Error() != want {
+		t.Fatalf("ApprovalAt = %v; want %q", err, want)
 	}
 }

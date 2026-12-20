@@ -3,7 +3,7 @@ name: box-supervisor-label-and-orphan-sweep
 description: Every box records the host process supervising it, and only a provably dead one authorizes a reap — scoped to the workspace that launched it
 subsystem: box
 sources: [internal/box/gone_checkouts.go, internal/cli/acp_cmd.go, internal/cli/build_cmd.go, internal/cli/modelscache.go, internal/config/runfiles.go, internal/testutil/dockersock/dockersock.go, internal/box/sweep.go, internal/box/services_owner.go, internal/box/services.go, internal/box/filtered_services.go, internal/forkctl/rm.go, internal/box/run.go, internal/box/open_broker.go, internal/box/reap.go, internal/box/mcp_broker.go, internal/cli/boxsweep.go, internal/cli/tempreap.go, internal/cli/doctor.go, internal/runtime/runtime.go, internal/runtime/mounts.go, internal/runtime/docker.go, internal/box/native_open.go, internal/cli/testdata/providerfixture/main.go, internal/runtime/compose.go, internal/box/hostid.go, internal/box/main_test.go, internal/processidentity/identity.go, internal/box/network_recover.go, internal/box/lifeline.go, main.go]
-updated: 2026-12-18
+updated: 2026-12-20
 ---
 A box outlives the coop that started it whenever that coop dies by SIGKILL: `--rm` is the docker
 CLIENT's promise, no Go `defer` runs, and no PID 1 inside the box can help (that limit, and why a
@@ -77,8 +77,8 @@ A v1 label (`v1:<scope>:<pid>:<token>`, written before labels named their host) 
 It names no host, so it parses as no label: REPORTED as unattributed, never reaped, and never
 rewritten. Every co:op that shared this Mac's and mac-server's Docker daemons wrote v2 (checked
 2026-11-04), which is what the "Box supervisor label" row of [[one-upgrade-for-old-state]] waited
-for. `legacyLabelsAreLocal` stays: network recovery still judges a run record that names no host
-with it (`supervisorRecordedHere`).
+for. `hostlessRecordsAreLocal` stays: a filtered run whose coop cannot name its host still writes a
+run record with no host, and network recovery judges it with it (`supervisorRecordedHere`).
 
 The decision table (`box.SurveyOrphanBoxes`), applied per container:
 
@@ -280,7 +280,7 @@ Traps:
 - "Inside a container" means any Linux PID namespace but the initial one (`pid:[4026531836]`).
   OrbStack's Docker engine itself runs in a child namespace, so even a `--pid=host` container there
   reads another; co:op on OrbStack machines, WSL2 or LXC counts as containerized, so
-  `legacyLabelsAreLocal` lets it judge no host-less network-recovery record
+  `hostlessRecordsAreLocal` lets it judge no host-less network-recovery record
   (`supervisorRecordedHere`). No box label is host-less any more.
 - The sweep adds TWO runtime `ps` listings to loop/fork/build and to every launch that runs
   `sweepBeforeFirstBox` (every coop container for boxes and brokers, then project services). The
@@ -316,6 +316,8 @@ Traps:
   point at a fresh temp root.
 
 ## Changelog
+- 2026-12-20 — `legacyLabelsAreLocal` renamed `hostlessRecordsAreLocal`: current filtered runs still
+  write a host-less run record when `thisHost` fails (task 2026-12-20-legacy-networkstate-old-records).
 - 2026-12-14 — the daily pass reaps dead per-run services of every workspace (`ReapDeadRunServices`)
   (task 2026-12-14-remove-docker-volumes-images-and-per-run-service).
 - 2026-12-14 — the daily pass recovers filesystem custody of every workspace, not only gone ones

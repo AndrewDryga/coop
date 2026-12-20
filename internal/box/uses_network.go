@@ -285,7 +285,7 @@ func planUsesLinks(ctx context.Context, d usesDocker, env UsesEnvironment, produ
 			case links.own.answering && own.filtered:
 				ui.Warn("serve: this project's dev server answers on this computer, but this filtered box can't reach it: only a dev server that runs filtered serves filtered boxes")
 			case links.own.answering:
-				ui.Warn("serve: this project's dev server answers on this computer, but this box can't reach it. If an older co:op started it, restart it once: coop up --serve")
+				ui.Warn("serve: this project's dev server answers on this computer, but this box can't reach it")
 			}
 		}
 	}

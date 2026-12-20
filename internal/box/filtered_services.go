@@ -609,13 +609,6 @@ func resolveServiceBindings(ctx context.Context, docker filteredDocker, rt runti
 	if err != nil {
 		return "", nil, nil, nil, err
 	}
-	// A network an earlier Coop made gives the host an address. Compose would recreate it to isolate
-	// it, which fails for a service `coop up` moved off it. Docker refuses the removal while a running
-	// container is attached, so it never cuts a running service off; the seed's --force-recreate
-	// replaces stopped ones, and the readback below refuses a network that stayed open.
-	if existing.Name != "" && !existing.IsolatedGateway && rt.RemoveNetwork(ctx, network) == nil {
-		existing = runtime.DockerNetwork{}
-	}
 	labels := runServiceLabels(spec, owner)
 	if labels != nil {
 		labels[serviceDefinitionLabel] = serviceDefinition(data, closure)

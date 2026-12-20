@@ -286,7 +286,7 @@ func pendingNetworkRuns(evidence *networkstate.Evidence, runID string, now time.
 // without one counts as this host's only for a coop on the host itself, outside any container.
 func supervisorRecordedHere(supervisor networkstate.Supervisor) bool {
 	if supervisor.Host == "" {
-		return legacyLabelsAreLocal()
+		return hostlessRecordsAreLocal()
 	}
 	host, err := thisHost()
 	return err == nil && supervisor.Host == host

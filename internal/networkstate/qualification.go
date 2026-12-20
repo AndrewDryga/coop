@@ -7,8 +7,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -261,7 +263,7 @@ func (s *Store) Qualification(id string) (Qualification, error) {
 		return Qualification{}, err
 	}
 	if q.Version != qualificationVersion {
-		return Qualification{}, errors.New("this host's network setup was made by an older co:op — run 'coop net setup'")
+		return Qualification{}, fmt.Errorf("network setup record %s is version %d; this co:op reads version %d — run 'coop net setup'", filepath.Join(s.path, "qualification-"+id+".json"), q.Version, qualificationVersion)
 	}
 	canonical, err := canonicalQualification(q)
 	if err != nil || q.ID != id || !equalJSON(canonical, q) || qualificationID(q) != id {
@@ -488,7 +490,7 @@ func (s *Store) removeUnusedQualification(ctx context.Context, id string, now ti
 // the image it will launch contains that provider's selected client at all.
 func (q Qualification) RequireLaunch(policy egress.Snapshot) error {
 	if q.Contract != QualificationContract {
-		return errors.New("this host's network setup was made by an older co:op")
+		return fmt.Errorf("this host's network setup checked %s; this co:op needs %s — run 'coop net setup'", q.Contract, QualificationContract)
 	}
 	if err := policy.RequireSupported(); err != nil {
 		return err

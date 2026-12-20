@@ -374,9 +374,6 @@ func (s *Store) projectIdentity(project string) (string, string, os.FileInfo, er
 	if err != nil || !info.IsDir() {
 		return "", "", nil, errors.New("network approval requires an existing project directory")
 	}
-	if err := s.refuseOldRecords(canonical); err != nil {
-		return "", "", nil, err
-	}
 	return s.projectKey(canonical), canonical, info, nil
 }
 
@@ -415,8 +412,7 @@ func ApprovalChangeFiles(path, canonical string) []string {
 
 func approvalRecord(id string) string { return "approval-" + id + ".json" }
 
-// networkApprovalVersion is an approval filed under the project's id. Versions 1 to 3 were filed
-// under a keyed id by builds up to v11.3.0; old_records.go refuses a project that still has one.
+// networkApprovalVersion is the approval format this coop writes and reads.
 const networkApprovalVersion = 4
 
 type Approval struct {
@@ -516,10 +512,13 @@ func (s *Store) approval(id string) (*Approval, error) {
 	if err := json.Unmarshal(data, &approval); err != nil {
 		return nil, err
 	}
+	if approval.Version != networkApprovalVersion {
+		return nil, fmt.Errorf("network approval %s is version %d; this co:op reads version %d", filepath.Join(s.path, approvalRecord(id)), approval.Version, networkApprovalVersion)
+	}
 	if approval.ProjectID != id || len(approval.Features) > egress.MaxFeatureExpansions {
 		return nil, errors.New("network approval identity mismatch")
 	}
-	if approval.Version != networkApprovalVersion || !projectAnchorRE.MatchString(approval.ProjectAnchor) {
+	if !projectAnchorRE.MatchString(approval.ProjectAnchor) {
 		return nil, errors.New("invalid network approval identity")
 	}
 	if _, err := egress.ParseMode(string(approval.Posture)); err != nil {

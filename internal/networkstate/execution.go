@@ -29,9 +29,9 @@ const (
 	// The kernel enforcer bounds its protected set the same way; this record
 	// only stores what that launch already accepted.
 	maxProtectedRanges = 256
-	// ExecutionVersion 2 records only whether each runtime resource is gone; whether one that is
-	// not exists is asked of the runtime by its fixed name and labels. Version 1 also journaled
-	// each create and start; a version 1 record is refused by name (old_records.go).
+	// ExecutionVersion is the run record format this coop writes and reads. It records only whether
+	// each runtime resource is gone; whether one that is not exists is asked of the runtime by its
+	// fixed name and labels.
 	ExecutionVersion     = 2
 	ExecutionPageSize    = 100
 	ExecutionLockTimeout = 5 * time.Second
@@ -348,8 +348,8 @@ func decodeExecution(id string, data []byte) (Execution, error) {
 	if err := json.Unmarshal(data, &record); err != nil {
 		return Execution{}, err
 	}
-	if record.Version < ExecutionVersion {
-		return Execution{}, fmt.Errorf("network run record %s was written by an older co:op: open its project once with co:op v12.1.0, which cleans that run up", id)
+	if record.Version != ExecutionVersion {
+		return Execution{}, fmt.Errorf("network run record execution-%s.json is version %d; this co:op reads version %d", id, record.Version, ExecutionVersion)
 	}
 	if record.ID != id {
 		return Execution{}, errors.New("invalid network execution identity")

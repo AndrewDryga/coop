@@ -3,7 +3,9 @@ package networkstate
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
+	"path/filepath"
 
 	"github.com/AndrewDryga/coop/internal/egress"
 )
@@ -22,8 +24,7 @@ import (
 
 func withdrawalRecord(id string) string { return "withdrawn-" + id + ".json" }
 
-// withdrawalVersion is a withdrawal filed under the project's id. Version 1 was filed under a keyed
-// id by builds up to v11.3.0; old_records.go refuses a project that still has one.
+// withdrawalVersion is the withdrawal format this coop writes and reads.
 const withdrawalVersion = 2
 
 // Withdrawal is the persisted barrier. Version and ProjectID are checked on
@@ -49,7 +50,10 @@ func (s *Store) withdrawn(id string) (bool, error) {
 	if err := json.Unmarshal(data, &record); err != nil {
 		return false, err
 	}
-	if record.Version != withdrawalVersion || record.ProjectID != id {
+	if record.Version != withdrawalVersion {
+		return false, fmt.Errorf("network withdrawal %s is version %d; this co:op reads version %d", filepath.Join(s.path, withdrawalRecord(id)), record.Version, withdrawalVersion)
+	}
+	if record.ProjectID != id {
 		return false, errors.New("network withdrawal identity mismatch")
 	}
 	return true, nil

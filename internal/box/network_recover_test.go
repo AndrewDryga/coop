@@ -348,9 +348,9 @@ func TestRecoverNetworkRunsJudgesOnlyThisHostsSupervisors(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			// Both answers run on every machine, so a container's refusal is proven on a Mac too.
-			saved := legacyLabelsAreLocal
-			legacyLabelsAreLocal = func() bool { return tc.onHost }
-			t.Cleanup(func() { legacyLabelsAreLocal = saved })
+			saved := hostlessRecordsAreLocal
+			hostlessRecordsAreLocal = func() bool { return tc.onHost }
+			t.Cleanup(func() { hostlessRecordsAreLocal = saved })
 			f, d, evidence, connect := recoveryFixture(t)
 			if f.record.Supervisor.Host != host {
 				t.Fatalf("run recorded host %q, want this host's %q", f.record.Supervisor.Host, host)

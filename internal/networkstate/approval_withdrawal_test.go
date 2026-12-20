@@ -168,6 +168,13 @@ func TestUnreadableWithdrawalFailsClosed(t *testing.T) {
 			t.Fatalf("Admit ignored a withdrawal marker containing %q", content)
 		}
 	}
+	if err := os.WriteFile(path, []byte(`{"version":1,"project_id":"`+id+`"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	want := "network withdrawal " + path + " is version 1; this co:op reads version 2"
+	if _, err := s.Admit(project, Admission{}); err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("a version 1 withdrawal = %v; want %q", err, want)
+	}
 }
 
 // The only thing that lifts the barrier is a fresh human approval — including

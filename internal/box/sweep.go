@@ -287,11 +287,11 @@ func (ref supervisorRef) origin(host string) labelOrigin {
 	}
 }
 
-// legacyLabelsAreLocal reports whether this coop may judge a record that names no host. Only the
-// network recovery still has such records (supervisorRecordedHere); no label does. Coop on a host
-// (macOS, or Linux in the host's own PID namespace) judges it as it always did; a coop inside a
-// container cannot tell its own from another container's sharing the Docker daemon.
-var legacyLabelsAreLocal = sync.OnceValue(func() bool {
+// hostlessRecordsAreLocal reports whether this coop may judge a network run record that names no
+// host, which a filtered run writes when its coop cannot name its host (thisHost). Coop on a host
+// (macOS, or Linux in the host's own PID namespace) judges it; a coop inside a container cannot tell
+// its own from another container's sharing the Docker daemon.
+var hostlessRecordsAreLocal = sync.OnceValue(func() bool {
 	namespace, ok := processidentity.PIDNamespace()
 	return ok && (namespace == "" || namespace == processidentity.InitialPIDNamespace)
 })
