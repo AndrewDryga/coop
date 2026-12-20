@@ -12613,17 +12613,22 @@ pub fn need_row_in(
                         .into_any_element(),
                     // A decision's reason may take two lines: it is what makes the question readable.
                     None if n.kind == NeedKind::Decision => {
+                        // One text so it can wrap, drawn like the rows beside it: the dot in
+                        // `dot_sep`'s color, and en spaces (half the size, about the rows' 6-point
+                        // gap) around it. A highlight's color is blended over the text's, so the
+                        // text takes the dot's faint color and the name and detail cover it.
+                        const SEP: &str = "\u{2002}·\u{2002}";
                         let full = SharedString::from(match project {
-                            Some(name) => format!("{name} · {}", n.detail),
+                            Some(name) => format!("{name}{SEP}{}", n.detail),
                             None => n.detail.clone(),
                         });
-                        let text = gpui::StyledText::new(full.clone()).with_highlights([(
-                            0..project.map_or(0, str::len),
-                            gpui::HighlightStyle { color: Some(theme::body()), ..Default::default() },
-                        )]);
+                        let detail_at = project.map_or(0, |name| name.len() + SEP.len());
+                        let color = |c| gpui::HighlightStyle { color: Some(c), ..Default::default() };
+                        let marks = [(0..project.map_or(0, str::len), color(theme::body())), (detail_at..full.len(), color(theme::muted()))];
+                        let text = gpui::StyledText::new(full.clone()).with_highlights(marks);
                         div()
                             .type_base()
-                            .text_color(theme::muted())
+                            .text_color(theme::placeholder())
                             .clamped_styled(2, text, full)
                             .into_any_element()
                     }

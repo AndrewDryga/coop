@@ -96,6 +96,9 @@ fn account(provider: &str, a: &Account, ix: usize, plan_row: bool, cx: &mut Cont
                 .gap(px(theme::SPACE_4))
                 .child(
                     div()
+                        // The row is as tall as the "default" tag, so a card without one starts its
+                        // plan line at the same height as its neighbour.
+                        .h(px(theme::HEIGHT_INLINE))
                         .flex()
                         .items_center()
                         .gap(px(theme::SPACE_8))

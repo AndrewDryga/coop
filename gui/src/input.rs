@@ -1485,7 +1485,7 @@ impl Element for TextElement {
             let typed = !input.content.is_empty();
             let at = if typed { place(cursor) } else { Point::default() };
             let caret = fill(
-                Bounds::new(point(bounds.left() + at.x, bounds.top() + at.y + px(1.5)), size(px(1.5), line_height - px(3.))),
+                Bounds::new(point(bounds.left() + caret_x(at.x), bounds.top() + at.y + px(1.5)), size(px(1.5), line_height - px(3.))),
                 if lit { crate::theme::cyan() } else { gpui::transparent_black() },
             );
             let mut selection = Vec::new();
@@ -1522,7 +1522,7 @@ impl Element for TextElement {
             (
                 Vec::new(),
                 Some(fill(
-                    Bounds::new(point(left + cursor_pos, bounds.top() + inset), size(px(1.5), bounds.bottom() - bounds.top() - inset * 2.)),
+                    Bounds::new(point(left + caret_x(cursor_pos), bounds.top() + inset), size(px(1.5), bounds.bottom() - bounds.top() - inset * 2.)),
                     if lit { crate::theme::cyan() } else { gpui::transparent_black() },
                 )),
             )
@@ -1702,6 +1702,18 @@ impl Element for TextElement {
     }
 }
 
+/// Where the caret's left edge goes for a caret at `x` in its line. At the start of a line it
+/// stands in the room the field keeps before its text (`CARET_ROOM`): drawn from the line's start
+/// it covered the first letter's left edge, the bar of a T or the foot of an A.
+fn caret_x(x: Pixels) -> Pixels {
+    if x <= px(0.) { px(-CARET_ROOM) } else { x }
+}
+
+/// The room a field keeps to the left of its text, inside what it clips, for the caret at a
+/// line's start. A field that has no padding there takes it with a negative margin, so its
+/// text stays where it was.
+const CARET_ROOM: f32 = crate::theme::SPACE_2;
+
 /// The runs that set `len` bytes of text: `base` throughout, with each span set apart by its flags.
 fn styled_runs(len: usize, base: &TextRun, spans: &[(std::ops::Range<usize>, u16)]) -> Vec<TextRun> {
     use crate::markdown as md;
@@ -1725,6 +1737,9 @@ fn styled_runs(len: usize, base: &TextRun, spans: &[(std::ops::Range<usize>, u16
         }
         if kind & md::MONO != 0 {
             run.font.family = crate::theme::MONO.into();
+        }
+        if kind & md::FIGURES != 0 {
+            run.font.features = crate::theme::tnum();
         }
         if kind & md::STRIKE != 0 {
             run.color = crate::theme::muted();
@@ -1843,6 +1858,9 @@ impl Render for TextInput {
                 let d = d.items_start().px(px(crate::theme::SPACE_12)).py(px(crate::theme::SPACE_8)).rounded(px(crate::theme::RADIUS_8)).bg(crate::theme::inset()).border_1();
                 if focused { d.border_color(crate::theme::cyan()).shadow(crate::controls::focus_ring()) } else { d.border_color(crate::theme::border_field()) }
             })
+            // A bare field and a title have no padding to hold the caret before their text: they
+            // take `CARET_ROOM`.
+            .when(self.bare || self.title, |d| d.ml(px(-CARET_ROOM)).pl(px(CARET_ROOM)))
             .when(self.bare && !self.fit && !self.area, |d| d.h(px(crate::theme::HEIGHT_INLINE)).flex_1().min_w_0())
             .when(self.fit, |d| d.h(px(crate::theme::HEIGHT_INLINE)).min_w_0().max_w_full())
             .when(self.title, |d| d.h(px(30.)).font_family(crate::theme::DISPLAY).font_features(crate::theme::features_title()).font_weight(gpui::FontWeight::SEMIBOLD))
@@ -1870,6 +1888,8 @@ impl Render for TextInput {
                         .id("field-viewport")
                         .w_full()
                         .min_w_0()
+                        .ml(px(-CARET_ROOM))
+                        .pl(px(CARET_ROOM))
                         .max_h(px(160.))
                         .overflow_y_scroll()
                         .child(text)

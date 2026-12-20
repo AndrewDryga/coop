@@ -74,3 +74,16 @@ Reuse the helpers above before writing a style. `make desktop-test` runs the sou
 - 2026-12-20 — The picture review found "atlas-api" drawn as "atlas - api" in every view: the
   window root had `tnum`, and Inter's `tnum` widens the hyphen. The root went back to no feature;
   figures keep `tnum()` where they are drawn.
+- 2026-12-20 — The second picture review left eight small faults. Fixed: an account row with the
+  "default" tag stood 1 point taller (the row is now `HEIGHT_INLINE` high); a decision's row in
+  Needs you joined project and detail with a plain tight dot (now en spaces and `dot_sep`'s
+  color); a numbered list's "1." and "2." had different widths (the mark takes the `FIGURES`
+  span, `tnum` in a field; a task file's highlights cannot set features, so it keeps them
+  proportional); notes in Review were split word by word with a gap wider than a space (a note
+  with no commit ID is one text now); the caret at a line's start covered the first letter
+  (it stands in `CARET_ROOM` before the text, which fields without padding take with a negative
+  margin). Decided against: the "double-storey a on page titles" (every Inter Display title goes
+  through `features_title`; a re-render shows the single-storey a in page, panel and fork titles);
+  the Overview chart's "0 B/s" cut by the bottom bar (the page scrolls there, and scrolled to the
+  end the label shows whole). All views were taken again after the hyphen fix as this task's
+  `before.png`.

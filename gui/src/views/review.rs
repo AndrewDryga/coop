@@ -2269,6 +2269,11 @@ fn agent_notes(lines: &[String], checks: bool) -> Div {
 
 /// One sentence of a note, word by word so that a commit id in it can take the code font.
 fn note_line(text: &str) -> Div {
+    // A sentence with no id is one text, so its words take the font's own space, not the gap
+    // below, which is half a point wider and read as loose next to the rest of the page.
+    if !text.split_whitespace().any(|word| commit_id(word.trim_end_matches([':', ',', '.', ';', ')']))) {
+        return div().child(text.to_string());
+    }
     // The words are TEXT_BASE (`agent_notes`); an id's line height puts it on their baseline.
     div().flex().flex_wrap().items_start().gap_x(px(theme::SPACE_4)).children(text.split_whitespace().map(|word| {
         let core = word.trim_end_matches([':', ',', '.', ';', ')']);

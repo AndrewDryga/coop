@@ -19,6 +19,9 @@ pub const UNSEEN: u16 = 512;
 /// A terminal colour, in the four bits above the flags: 1 red, 2 green, 3 yellow, 4 blue,
 /// 5 magenta, 6 cyan, 7 white, 8 grey, and 9 to 15 the bright ones. 0 is none.
 pub const INK_SHIFT: u16 = 10;
+/// Figures of one width: a numbered list's marks, so "1." and "2." end at the same place and
+/// their items' text starts at one x.
+pub const FIGURES: u16 = 1 << 14;
 
 /// Text with the ranges to set apart and the ranges that open something when clicked. Spans
 /// come in order and never overlap.
@@ -733,7 +736,7 @@ fn parse_blocks(text: &str, base: Option<&Path>) -> Vec<Block> {
         if let Some((mark, rest)) = list_item(trimmed) {
             start_line(&mut run);
             run.push(&"    ".repeat(indent / 2), 0, None);
-            run.push(&mark, 0, None);
+            run.push(&mark, if mark.starts_with('•') { 0 } else { FIGURES }, None);
             inline(rest, 0, None, &mut run, base);
             open = true;
             continue;
