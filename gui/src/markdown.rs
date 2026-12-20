@@ -441,6 +441,38 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
+thread_local! {
+    /// The folders of the project the message being parsed names, in the order it names them.
+    /// A bare file name written after one, as in a list under "saved in docs/shots/", is looked
+    /// for there. Set for the outermost parse only.
+    static FOLDERS: std::cell::RefCell<Vec<std::path::PathBuf>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The folders under `base` that `text` names with a slash: `docs/shots/`, `.agent/tmp/nav`.
+fn named_folders(text: &str, base: &Path) -> Vec<std::path::PathBuf> {
+    let plain = |c: char| c.is_alphanumeric() || matches!(c, '/' | '.' | '_' | '-' | '+' | '@');
+    let mut found: Vec<std::path::PathBuf> = Vec::new();
+    for word in text.split(|c: char| !plain(c)) {
+        let word = word.trim_start_matches("./").trim_end_matches(['/', '.']);
+        if word.len() < 3 || word.len() > 240 || !word.contains('/') || word.starts_with('/') || word.split('/').any(|p| p == ".." || p.is_empty()) {
+            continue;
+        }
+        let folder = base.join(word);
+        if !found.contains(&folder) && found.len() < 16 && folder.is_dir() {
+            found.push(folder);
+        }
+    }
+    found
+}
+
+/// Whether `file` is inside `base` once every symbolic link on the way is followed.
+fn stays_inside(file: &Path, base: &Path) -> bool {
+    match (std::fs::canonicalize(file), std::fs::canonicalize(base)) {
+        (Ok(file), Ok(base)) => file.starts_with(base),
+        _ => false,
+    }
+}
+
 fn is_file(path: &Path) -> bool {
     if let Some(known) = FILES.with_borrow(|seen| seen.as_ref().and_then(|seen| seen.get(path).copied())) {
         return known;
@@ -462,11 +494,15 @@ pub fn parse(text: &str, base: Option<&Path>) -> Vec<Block> {
     impl Drop for Forget {
         fn drop(&mut self) {
             FILES.with_borrow_mut(|seen| *seen = None);
+            FOLDERS.with_borrow_mut(Vec::clear);
         }
     }
     let _outer = FILES
         .with_borrow_mut(|seen| seen.is_none() && seen.replace(std::collections::HashMap::new()).is_none())
         .then_some(Forget);
+    if let (Some(_), Some(base)) = (&_outer, base) {
+        FOLDERS.set(named_folders(text, base));
+    }
     parse_blocks(text, base)
 }
 
@@ -1081,7 +1117,7 @@ fn file_target(target: &str, label: &str, base: Option<&Path>) -> Option<String>
     let labelled = || label.trim_matches('`').split(':').nth(1).and_then(|part| part.parse::<u32>().ok());
     let line = named.or(mark).or_else(labelled).unwrap_or(1);
     // A picture may sit anywhere on this Mac. Any other file opens only from the project folder.
-    let inside = |file: &str| base.is_some_and(|base| Path::new(file).starts_with(base));
+    let inside = |file: &str| base.is_some_and(|base| Path::new(file).starts_with(base) && stays_inside(Path::new(file), base));
     local(path, base).filter(|file| is_image(file) || inside(file)).map(|file| format!("file:{file}:{line}"))
 }
 
@@ -1100,7 +1136,15 @@ fn file_ref(text: &str, base: Option<&Path>) -> Option<String> {
     if !named || !plain || path.starts_with('/') || path.split('/').any(|p| p == ".." || p.is_empty()) {
         return None;
     }
-    base.join(path).to_str().filter(|_| is_file(&base.join(path))).map(|file| format!("file:{file}:{}", line.flatten().unwrap_or(1)))
+    // As written from the project folder, else a bare name in a folder the message names.
+    let direct = Some(base.join(path)).filter(|file| is_file(file));
+    let file = direct.or_else(|| {
+        (!path.contains('/')).then(|| FOLDERS.with_borrow(|folders| folders.iter().map(|f| f.join(path)).find(|file| is_file(file)))).flatten()
+    })?;
+    if !stays_inside(&file, base) {
+        return None;
+    }
+    file.to_str().map(|file| format!("file:{file}:{}", line.flatten().unwrap_or(1)))
 }
 
 /// Checks the parser against writing an agent sends. Returns what failed.
@@ -1486,5 +1530,37 @@ mod link_tests {
         // Nothing is kept between parses.
         assert!(FILES.with_borrow(|seen| seen.is_none()));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_bare_name_links_in_a_folder_the_message_names_and_never_outside_the_project() {
+        let root = std::env::temp_dir().join(format!("coop-gui-named-{}", std::process::id()));
+        let dir = root.join("project");
+        std::fs::create_dir_all(dir.join("docs/shots")).unwrap();
+        std::fs::write(dir.join("docs/shots/board.png"), "p").unwrap();
+        std::fs::write(dir.join("docs/shots/design.md"), "d").unwrap();
+        std::fs::write(root.join("secret.txt"), "s").unwrap();
+        let targets = |text: &str| -> Vec<String> {
+            parse(text, Some(&dir))
+                .iter()
+                .flat_map(|b| match b {
+                    Block::Text(r) => r.links.iter().map(|l| l.1.clone()).collect::<Vec<_>>(),
+                    _ => Vec::new(),
+                })
+                .collect()
+        };
+        // Named after its folder, as an agent lists what it saved.
+        let found = targets("Saved in docs/shots/ here: board.png and `design.md`, not missing.png.");
+        assert_eq!(found.len(), 2, "{found:?}");
+        assert!(found[0].ends_with("docs/shots/board.png:1") && found[1].ends_with("docs/shots/design.md:1"), "{found:?}");
+        // With no folder named, a bare name that is not in the project folder itself is plain text.
+        assert!(targets("See board.png.").is_empty());
+        // A link in the project that leads out of it does not open, by its own path or by a folder's.
+        std::os::unix::fs::symlink(root.join("secret.txt"), dir.join("docs/shots/leak.txt")).unwrap();
+        std::os::unix::fs::symlink(&root, dir.join("docs/out")).unwrap();
+        assert!(targets("Read docs/shots/leak.txt, and in docs/shots/ the file leak.txt.").is_empty());
+        assert!(targets("In docs/out/ see secret.txt, or docs/out/secret.txt.").is_empty());
+        assert!(FOLDERS.with_borrow(Vec::is_empty));
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }
