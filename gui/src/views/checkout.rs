@@ -891,7 +891,7 @@ fn file_list(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div {
                 .gap(px(theme::SPACE_8))
                 .border_b_1()
                 .border_color(theme::rule())
-                .text_size(px(theme::TEXT_LG))
+                .type_lg()
                 .font_weight(FontWeight::SEMIBOLD)
                 .child("Changed files")
                 .child(count_num(rows.len().to_string()))
@@ -1024,7 +1024,7 @@ fn file_list(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div {
                                                 .flex_col()
                                                 .child(
                                                     div()
-                                                        .text_size(px(theme::TEXT_MD))
+                                                        .type_md()
                                                         .font_weight(FontWeight::MEDIUM)
                                                         .text_color(if active { theme::text() } else { theme::body() })
                                                         .clipped_as(path_line(name), path_line(shown)),
@@ -1042,7 +1042,7 @@ fn file_list(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div {
                                                                 .flex()
                                                                 .gap(px(theme::SPACE_4))
                                                                 .text_color(theme::muted())
-                                                                .text_size(px(theme::TEXT_XS))
+                                                                .type_xs()
                                                                 .child(div().flex_none().child(said))
                                                                 .child(div().min_w_0().clipped_path(path_line(other))),
                                                         )
@@ -1050,7 +1050,7 @@ fn file_list(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div {
                                                     None if !parent.is_empty() => d.child(
                                                         div()
                                                             .text_color(theme::muted())
-                                                            .text_size(px(theme::TEXT_XS))
+                                                            .type_xs()
                                                             .clipped_path(path_line(parent)),
                                                     ),
                                                     None => d,

@@ -46,7 +46,7 @@ fn numbers(added: u32, removed: u32) -> Div {
         .flex_none()
         .items_center()
         .gap(px(theme::SPACE_6))
-        .text_size(px(theme::TEXT_SM))
+        .type_sm()
         .font_weight(FontWeight::MEDIUM)
         .font_features(theme::tnum())
         .child(big_num("lines-added", "+", added.into()).text_color(theme::success()))
@@ -224,7 +224,7 @@ pub(super) fn busy_or(word: impl Into<SharedString>, tone: Hsla, busy: bool, pha
             Some(glyph) => charts::working(glyph, theme::ICON_XS, tone),
             None => div().size(px(theme::ICON_XS)).flex_none().child(charts::pulse(tone, phase).size_full()),
         })
-        .child(div().text_size(px(theme::TEXT_SM)).font_weight(FontWeight::SEMIBOLD).text_color(tone).child(word.into()))
+        .child(div().type_sm().font_weight(FontWeight::SEMIBOLD).text_color(tone).child(word.into()))
 }
 
 /// A fork's standing as this page draws it, from the one table.
@@ -311,8 +311,8 @@ fn conflict_card(title: String, detail: String, files: &[String], shown: usize, 
                 .flex()
                 .flex_col()
                 .gap(px(theme::SPACE_2))
-                .child(div().text_size(px(theme::TEXT_BASE)).line_height(px(theme::LINE_BASE)).font_weight(FontWeight::MEDIUM).text_color(theme::text()).child(title))
-                .when(!detail.is_empty(), |d| d.child(div().text_size(px(theme::TEXT_SM)).line_height(px(theme::LINE_SM)).text_color(theme::body()).child(detail)))
+                .child(div().type_base().font_weight(FontWeight::MEDIUM).text_color(theme::text()).child(title))
+                .when(!detail.is_empty(), |d| d.child(div().type_sm().text_color(theme::body()).child(detail)))
                 .when(!files.is_empty(), |d| {
                     d.child(
                         div()
@@ -326,10 +326,10 @@ fn conflict_card(title: String, detail: String, files: &[String], shown: usize, 
                                     .items_center()
                                     .gap(px(theme::SPACE_6))
                                     .child(icon(Glyph::File, theme::ICON_SM, theme::muted()))
-                                    .child(div().min_w_0().font_family(MONO).text_size(px(theme::TEXT_SM)).text_color(theme::body()).clipped(path.clone()))
+                                    .child(div().min_w_0().font_family(MONO).type_sm().text_color(theme::body()).clipped(path.clone()))
                             }))
                             .children((files.len() > shown).then(|| {
-                                div().text_size(px(theme::TEXT_SM)).text_color(theme::muted()).child(format!("and {} more", files.len() - shown))
+                                div().type_sm().text_color(theme::muted()).child(format!("and {} more", files.len() - shown))
                             })),
                     )
                 })
@@ -363,7 +363,7 @@ fn branch_word(shell: &Shell, project: &str, b: &Branch, counts: bool) -> Option
             .items_center()
             .gap(px(theme::SPACE_2))
             .child(icon(glyph, theme::ICON_SM, theme::muted()))
-            .child(num(crate::model::fmt_count(n as u64)).text_size(px(theme::TEXT_SM)).text_color(theme::body()))
+            .child(num(crate::model::fmt_count(n as u64)).type_sm().text_color(theme::body()))
             .tooltip(tip(hint))
     };
     let commits = |n: usize| if n == 1 { "1 commit".to_string() } else { format!("{} commits", crate::model::fmt_count(n as u64)) };
@@ -406,7 +406,7 @@ fn merged_note(shell: &Shell, project: &Project, b: &Branch, push: bool, held: O
         .border_1()
         .border_color(theme::rule())
         .child(icon(Glyph::Merged, theme::ICON_MD, theme::success()))
-        .child(div().flex_1().min_w_0().text_size(px(theme::TEXT_BASE)).text_color(theme::text()).child(merged_line(&b.name, push)))
+        .child(div().flex_1().min_w_0().type_base().text_color(theme::text()).child(merged_line(&b.name, push)))
         .when(push, |d| {
             d.child(
                 button("merged-later", "Later", false)
@@ -531,7 +531,7 @@ fn file_row(
         )
         // A renamed file: its old path, muted, then an arrow to the new one.
         .when_some(row.detail.as_deref().map(path_line), |d, from| {
-            d.child(div().min_w_0().font_family(MONO).text_size(px(theme::TEXT_BASE)).text_color(theme::muted()).clipped_path(from.clone()))
+            d.child(div().min_w_0().font_family(MONO).type_base().text_color(theme::muted()).clipped_path(from.clone()))
                 .child(
                     div()
                         .id(("renamed", ix))
@@ -545,7 +545,7 @@ fn file_row(
             div()
                 .min_w_0()
                 .font_family(MONO)
-                .text_size(px(theme::TEXT_BASE))
+                .type_base()
                 .text_color(if viewed { theme::muted() } else { theme::text() })
                 .clipped_path(shown.clone()),
         )
@@ -632,8 +632,8 @@ pub(super) fn hidden_mark(id: impl Into<gpui::ElementId>) -> Stateful<Div> {
 
 /// The frame of a diff row that is not code: full width, one line high, or taller when it wraps.
 pub(super) fn row_frame(id: impl Into<gpui::ElementId>, wrap: bool) -> Stateful<Div> {
-    let base = div().id(id).w_full().flex().font_family(MONO).text_size(px(theme::TEXT_SM)).overflow_hidden();
-    if wrap { base.min_h(px(ROW)).items_start().line_height(px(ROW)) } else { base.h(px(ROW)).items_center().whitespace_nowrap() }
+    let base = div().id(id).w_full().flex().font_family(MONO).type_sm().overflow_hidden();
+    if wrap { base.min_h(px(ROW)).items_start().line_height(px(ROW)) } else { base.h(px(ROW)).items_center().whitespace_nowrap() } // scale: a wrapped diff row keeps the row's height
 }
 
 /// How far each file of a diff is scrolled sideways while long lines stay on one row, by the diff
@@ -682,7 +682,7 @@ impl Sideways {
         let mut s = self.0.borrow_mut();
         if s.em == px(0.) {
             let text = window.text_system();
-            s.em = text.advance(text.resolve_font(&gpui::font(MONO)), px(12.), 'm').map_or(px(7.2), |size| size.width);
+            s.em = text.advance(text.resolve_font(&gpui::font(MONO)), px(theme::TEXT_SM), 'm').map_or(px(7.2), |size| size.width);
         }
         let em = s.em;
         if s.widest.len() > 512 {
@@ -812,9 +812,9 @@ pub(super) fn diff_row(
             .child(n.map(|n| n.to_string()).unwrap_or_default())
     };
     // Full width, so a row's tint runs to the edge and not just to the end of its text.
-    let base = div().w_full().flex().font_family(MONO).text_size(px(theme::TEXT_SM)).overflow_hidden();
+    let base = div().w_full().flex().font_family(MONO).type_sm().overflow_hidden();
     let base =
-        if wrap { base.min_h(px(ROW)).items_start().line_height(px(ROW)) } else { base.h(px(ROW)).items_center().whitespace_nowrap() };
+        if wrap { base.min_h(px(ROW)).items_start().line_height(px(ROW)) } else { base.h(px(ROW)).items_center().whitespace_nowrap() }; // scale: a wrapped diff row keeps the row's height
     match row.kind {
         RowKind::File => div().into_any_element(),
         // With wrap off, a hunk or note wider than the pane ends in an ellipsis and shows in full on hover.
@@ -1079,7 +1079,7 @@ pub(super) fn comment_header(glyph: Glyph, tint: Hsla, parts: Vec<AnyElement>, a
 
 /// The quiet facts in a comment's header: the lines it is about, where it is.
 pub(super) fn comment_fact(text: impl Into<SharedString>) -> Div {
-    div().min_w_0().text_size(px(theme::TEXT_XS)).font_features(theme::tnum()).text_color(theme::muted()).clipped(text)
+    div().min_w_0().type_xs().font_features(theme::tnum()).text_color(theme::muted()).clipped(text)
 }
 
 /// The row of small buttons a comment card offers. It reaches past the header's line by as much
@@ -1095,7 +1095,7 @@ pub(super) fn comment_link(id: impl Into<gpui::ElementId>, label: &'static str) 
 
 /// A comment's own words.
 pub(super) fn comment_text(text: impl Into<SharedString>, closed: bool) -> Div {
-    div().text_size(px(theme::TEXT_MD)).line_height(px(theme::LINE_LG)).text_color(if closed { theme::muted() } else { theme::text() }).clipped_when(closed, text) // looser: a comment's text reads as a paragraph
+    div().type_md().line_height(px(theme::LINE_LG)).text_color(if closed { theme::muted() } else { theme::text() }).clipped_when(closed, text) // looser: a comment's text reads as a paragraph
 }
 
 /// The field a comment is typed in, in its band: what is above the field, the field, then the lines
@@ -1109,7 +1109,7 @@ pub(super) fn comment_field(above: Option<Div>, input: AnyElement, lines: Option
                 .items_center()
                 .gap(px(theme::SPACE_8))
                 .when_some(lines, |d, lines| {
-                    d.child(div().flex_none().text_size(px(theme::TEXT_SM)).font_features(theme::tnum()).text_color(theme::body()).child(lines))
+                    d.child(div().flex_none().type_sm().font_features(theme::tnum()).text_color(theme::body()).child(lines))
                 })
                 .child(
                     div()
@@ -1117,7 +1117,7 @@ pub(super) fn comment_field(above: Option<Div>, input: AnyElement, lines: Option
                         .flex_none()
                         .items_center()
                         .gap(px(theme::SPACE_6))
-                        .text_size(px(theme::TEXT_XS))
+                        .type_xs()
                         .text_color(theme::muted())
                         .child(keycap("⇧", theme::muted()))
                         .child(keycap("↵", theme::muted()))
@@ -1232,7 +1232,7 @@ fn note_row(shell: &Shell, ix: usize, c: &Comment, cx: &mut Context<Shell>) -> A
     };
     let mut parts = Vec::new();
     if c.id > 0 {
-        parts.push(div().flex_none().font_family(MONO).text_size(px(theme::TEXT_SM)).text_color(theme::muted()).child(format!("#{}", c.id)).into_any_element());
+        parts.push(div().flex_none().font_family(MONO).type_sm().text_color(theme::muted()).child(format!("#{}", c.id)).into_any_element());
     }
     parts.push(
         status(word, tint)
@@ -1270,7 +1270,7 @@ fn note_row(shell: &Shell, ix: usize, c: &Comment, cx: &mut Context<Shell>) -> A
                                     .flex()
                                     .items_center()
                                     .gap(px(theme::SPACE_8))
-                                    .text_size(px(theme::TEXT_XS))
+                                    .type_xs()
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(color)
                                     .child(who)
@@ -1300,7 +1300,7 @@ fn note_row(shell: &Shell, ix: usize, c: &Comment, cx: &mut Context<Shell>) -> A
                                         })
                                     }),
                             )
-                            .child(div().text_size(px(theme::TEXT_MD)).line_height(px(theme::LINE_LG)).text_color(theme::body()).child(r.text.clone())) // looser: a reply's text reads as a paragraph
+                            .child(div().type_md().line_height(px(theme::LINE_LG)).text_color(theme::body()).child(r.text.clone())) // looser: a reply's text reads as a paragraph
                     }))
                 })
                 .when(replying, |d| {
@@ -1309,7 +1309,7 @@ fn note_row(shell: &Shell, ix: usize, c: &Comment, cx: &mut Context<Shell>) -> A
                             .flex()
                             .items_center()
                             .gap(px(theme::SPACE_8))
-                            .child(div().flex_1().text_size(px(theme::TEXT_SM)).text_color(theme::muted()).child("Sent with your next message."))
+                            .child(div().flex_1().type_sm().text_color(theme::muted()).child("Sent with your next message."))
                             .child(comment_cancel(("reply-cancel", ix)).on_click(cx.listener(|this, _, _, cx| this.cancel_comment(cx))))
                             .child(if empty {
                                 idle_button(("reply-add", ix), "Add reply", "Type a reply first.")
@@ -1624,7 +1624,7 @@ fn file_menu(shell: &Shell, files: &Arc<Vec<FileSpan>>, cx: &mut Context<Shell>)
         .gap(px(theme::SPACE_4))
         .child(search_field("files-filter-clear", &shell.file_filter, cx))
         .when(count == 0, |d| {
-            let none = div().h(px(30.)).px(px(theme::SPACE_8)).flex().items_center().text_size(px(theme::TEXT_BASE)).text_color(theme::muted());
+            let none = div().h(px(30.)).px(px(theme::SPACE_8)).flex().items_center().type_base().text_color(theme::muted());
             d.child(none.child("No file matches"))
         })
         .when(count > 0, |d| {
@@ -1726,7 +1726,7 @@ pub(super) fn review_menu(
             div()
                 .flex_1()
                 .min_w_0()
-                .text_size(px(theme::TEXT_BASE))
+                .type_base()
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(theme::text())
                 .clipped(discard_question(comments, note)),
@@ -1741,7 +1741,7 @@ pub(super) fn review_menu(
         })))
     } else {
         // What will be sent at the left, both buttons after it, on one row.
-        row.child(div().flex_1().min_w_0().text_size(px(theme::TEXT_SM)).font_features(theme::tnum()).text_color(theme::muted()).clipped(count))
+        row.child(div().flex_1().min_w_0().type_sm().font_features(theme::tnum()).text_color(theme::muted()).clipped(count))
             .child(if drops.is_some() {
             button("review-discard", "Discard", false)
                 .tooltip(tip("Deletes every comment in this review that was not sent"))
@@ -1847,7 +1847,7 @@ fn auto_review(shell: &Shell, w: &World, landing: &Landing, project: &str, cx: &
                 .flex()
                 .items_center()
                 .gap(px(theme::SPACE_8))
-                .child(div().flex_1().min_w_0().text_size(px(theme::TEXT_BASE)).text_color(theme::body()).child("The Super Agent is reviewing this. Its findings will appear as comments on the lines."))
+                .child(div().flex_1().min_w_0().type_base().text_color(theme::body()).child("The Super Agent is reviewing this. Its findings will appear as comments on the lines."))
                 .child(crate::controls::probe(stop, || "auto review stop"))
         } else {
             let dir = w.project(project).map(|p| p.path.clone()).unwrap_or_default();
@@ -1944,7 +1944,7 @@ fn review_bar(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                 .flex_none()
                 .items_center()
                 .gap(px(theme::SPACE_6))
-                .text_size(px(theme::TEXT_SM))
+                .type_sm()
                 .text_color(theme::body())
                 .hover(|s| s.text_color(theme::text()))
                 .tooltip(tip(to))
@@ -1959,7 +1959,7 @@ fn review_bar(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
             .flex_none()
             .items_center()
             .gap(px(theme::SPACE_6))
-            .text_size(px(theme::TEXT_SM))
+            .type_sm()
             .text_color(theme::body())
             .child(icon(Glyph::Ticked, theme::ICON_SM, theme::success()))
             .child("Sent to the fork's agent")
@@ -2032,7 +2032,7 @@ fn review_bar(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                     div()
                         .min_w(px(viewed_w(files.len())))
                         .font_features(theme::tnum())
-                        .text_size(px(theme::TEXT_SM))
+                        .type_sm()
                         .text_color(theme::muted())
                         .clipped(format!("{viewed} / {} viewed", files.len())),
                 )
@@ -2162,7 +2162,7 @@ fn console<'a>(
         .flex()
         .flex_col()
         .font_family(MONO)
-        .text_size(px(theme::TEXT_SM))
+        .type_sm()
         .line_height(px(theme::LINE_MD)) // looser: log output reads line by line
         .child(shell.output(id, lines.into_iter().skip(skip), total, source, cx))
         .scrolled(scroll);
@@ -2172,7 +2172,7 @@ fn console<'a>(
 fn tabs(shell: &Shell, compact: bool, items: Vec<(Tab, &'static str, Option<usize>, Mark)>, cx: &mut Context<Shell>) -> Div {
     tab_bar().px(px(theme::SPACE_20)).mb(px(theme::SPACE_12)).children(items.into_iter().enumerate().map(|(i, (tab_of, label, count, mark))| {
         crate::controls::probe(tab(("tab", i), label, count.filter(|n| *n > 0).map(|n| n.to_string()), mark, shell.tab == tab_of), || format!("tab {label}"))
-            .when(compact, |d| d.px(px(theme::SPACE_6)).gap(px(theme::SPACE_4)).text_size(px(theme::TEXT_SM)))
+            .when(compact, |d| d.px(px(theme::SPACE_6)).gap(px(theme::SPACE_4)).type_sm())
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.selecting = None;
                 this.fork_commit = None;
@@ -2198,7 +2198,7 @@ fn for_users(shell: &Shell, project: &str, f: &Fork, r: &ForkReview, cx: &mut Co
         div().flex().flex_col().gap(px(theme::SPACE_6)).children(lines.iter().map(|line| div().child(plain_line(line))))
     };
     let said = |for_users: &[String], try_it: &[String]| {
-        let body = lines(for_users).text_size(px(theme::TEXT_MD)).text_color(theme::text()).when(!try_it.is_empty(), |d| {
+        let body = lines(for_users).type_md().text_color(theme::text()).when(!try_it.is_empty(), |d| {
             d.child(
                 div()
                     .mt(px(theme::SPACE_8))
@@ -2206,7 +2206,7 @@ fn for_users(shell: &Shell, project: &str, f: &Fork, r: &ForkReview, cx: &mut Co
                     .flex_col()
                     .gap(px(theme::SPACE_6))
                     .child(section_label("How to try it", None))
-                    .child(lines(try_it).text_size(px(theme::TEXT_BASE)).text_color(theme::body())),
+                    .child(lines(try_it).type_base().text_color(theme::body())),
             )
         });
         block("What changes for your users", None, body)
@@ -2249,7 +2249,7 @@ fn for_users(shell: &Shell, project: &str, f: &Fork, r: &ForkReview, cx: &mut Co
 /// bullet. Commit ids are set in the code font, and so are the bullets when they are the checks the
 /// agent reported. The text is the agent's: drawn as plain text, never acted on.
 fn agent_notes(lines: &[String], checks: bool) -> Div {
-    div().flex().flex_col().gap(px(theme::SPACE_6)).text_size(px(theme::TEXT_BASE)).text_color(theme::body()).children(lines.iter().map(|line| {
+    div().flex().flex_col().gap(px(theme::SPACE_6)).type_base().text_color(theme::body()).children(lines.iter().map(|line| {
         let line = plain_line(line);
         match line.strip_prefix("- ") {
             Some(item) => div()
@@ -2257,7 +2257,7 @@ fn agent_notes(lines: &[String], checks: bool) -> Div {
                 .gap(px(theme::SPACE_8))
                 .child(div().mt(px(theme::SPACE_8)).size(px(theme::SPACE_4)).flex_none().rounded(px(theme::RADIUS_2)).bg(theme::white(0.35))) // wash: a list bullet
                 .child(if checks {
-                    div().flex_1().min_w_0().font_family(MONO).text_size(px(theme::TEXT_SM)).child(item.to_string())
+                    div().flex_1().min_w_0().font_family(MONO).type_sm().child(item.to_string())
                 } else {
                     note_line(item).flex_1().min_w_0()
                 }),
@@ -2271,7 +2271,7 @@ fn note_line(text: &str) -> Div {
     div().flex().flex_wrap().gap_x(px(theme::SPACE_4)).children(text.split_whitespace().map(|word| {
         let core = word.trim_end_matches([':', ',', '.', ';', ')']);
         if commit_id(core) {
-            div().flex().child(div().font_family(MONO).text_size(px(theme::TEXT_SM)).text_color(theme::text()).child(core.to_string())).child(word[core.len()..].to_string())
+            div().flex().child(div().font_family(MONO).type_sm().text_color(theme::text()).child(core.to_string())).child(word[core.len()..].to_string())
         } else {
             div().child(word.to_string())
         }
@@ -2356,7 +2356,7 @@ fn tasks_block(project: &Project, f: &Fork, cx: &mut Context<Shell>) -> Option<D
                     .clipped(t.title.clone()),
             )
             .when(!t.subtasks.is_empty(), |d| {
-                d.child(num(format!("{ticked} of {}", t.subtasks.len())).flex_none().text_size(px(theme::TEXT_SM)).text_color(theme::muted()))
+                d.child(num(format!("{ticked} of {}", t.subtasks.len())).flex_none().type_sm().text_color(theme::muted()))
             })
             .child(div().w(px(96.)).flex_none().flex().justify_end().child(status(word, color)))
             .when(known, |d| {
@@ -2566,8 +2566,8 @@ fn conflict_files_list(into: &str, files: &[String]) -> gpui::Stateful<Div> {
         .flex()
         .flex_col()
         .gap(px(theme::SPACE_4))
-        .child(div().text_size(px(theme::TEXT_SM)).text_color(theme::muted()).child(title))
-        .children(files.iter().map(|path| div().font_family(MONO).text_size(px(theme::TEXT_SM)).text_color(theme::text()).clipped(path.clone())))
+        .child(div().type_sm().text_color(theme::muted()).child(title))
+        .children(files.iter().map(|path| div().font_family(MONO).type_sm().text_color(theme::text()).clipped(path.clone())))
 }
 
 fn output_not_kept(ran: bool, last: Option<&LastChecks>) -> bool {
@@ -2708,7 +2708,7 @@ fn fork_unread(project: &Project, f: &Fork, why: &str, cx: &mut Context<Shell>) 
             ))
             .child(fact(UNSAVED_EDITS, div().child(if f.uncommitted { "Yes" } else { "No" })))
             .when_some(f.updated_at, |d, at| d.child(fact("Last change", div().child(ago("fork-last-change", at)))))
-            .child(fact("Folder", div().font_family(MONO).text_size(px(theme::TEXT_SM)).clipped_path(f.path.clone())))
+            .child(fact("Folder", div().font_family(MONO).type_sm().clipped_path(f.path.clone())))
             .child(
                 div().px(px(theme::SPACE_16)).py(px(theme::SPACE_12)).flex().border_t_1().border_color(theme::rule()).child(look_buttons("unread", project, f, cx)),
             ),
@@ -2775,7 +2775,7 @@ fn checks_tab(
                 .flex()
                 .items_center()
                 .gap(px(theme::SPACE_8))
-                .text_size(px(theme::TEXT_BASE))
+                .type_base()
                 .child(icon(Glyph::Passed, theme::ICON_SM, theme::success()))
                 .child("The project folder has no unsaved edits.");
         }
@@ -2898,7 +2898,7 @@ fn checks_tab(
                                         .rounded(px(theme::RADIUS_4))
                                         .bg(theme::fill_control())
                                         .font_family(MONO)
-                                        .text_size(px(theme::TEXT_XS))
+                                        .type_xs()
                                         .text_color(theme::body())
                                         .clipped(c),
                                 )
@@ -2906,7 +2906,7 @@ fn checks_tab(
                     )
                     .child(
                         div()
-                            .text_size(px(theme::TEXT_BASE))
+                            .type_base()
                             .text_color(if first && changed_since {
                                 // Out of date: it waits for the person to run the checks again.
                                 theme::attention()
@@ -3028,7 +3028,7 @@ fn checks_tab(
 
     let output = if output_not_kept(ran, last) {
         // coop kept no output of that run: one line, not an empty frame.
-        div().mx(px(theme::SPACE_20)).mt(px(theme::SPACE_12)).text_size(px(theme::TEXT_BASE)).text_color(theme::muted()).child("This run's output was not kept. Run checks to see it again.")
+        div().mx(px(theme::SPACE_20)).mt(px(theme::SPACE_12)).type_base().text_color(theme::muted()).child("This run's output was not kept. Run checks to see it again.")
     } else if !ran && !conflict_files.is_empty() {
         // The recorded run stopped at a conflict: its files are what there is to show.
         well().mt(px(theme::SPACE_12)).child(conflict_files_list(into, &conflict_files))
@@ -3069,14 +3069,14 @@ fn checks_tab(
                     .border_b_1()
                     .border_color(theme::rule())
                     .child(div().size(px(theme::ICON_MD)).flex_none().child(step_mark(state)))
-                    .child(div().min_w_0().font_family(MONO).text_size(px(theme::TEXT_SM)).text_color(theme::text()).clipped(name))
+                    .child(div().min_w_0().font_family(MONO).type_sm().text_color(theme::text()).clipped(name))
                     .child(status(word, step_color(state)))
                     .when(check.is_some_and(|c| c.truncated && c.lines.is_empty()), |d| {
-                        d.child(div().text_size(px(theme::TEXT_SM)).text_color(theme::muted()).child("the end of its output"))
+                        d.child(div().type_sm().text_color(theme::muted()).child("the end of its output"))
                     })
                     .child(div().flex_1())
                     .when_some(exit.filter(|code| *code != 0), |d, code| {
-                        d.child(num(format!("exit {code}")).text_size(px(theme::TEXT_SM)).text_color(theme::muted()))
+                        d.child(num(format!("exit {code}")).type_sm().text_color(theme::muted()))
                     }),
             )
             .child(if shown.is_empty() && check.is_none() && conflicted && !conflict_files.is_empty() {
@@ -3229,7 +3229,7 @@ fn fork_activity(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut
                     .flex()
                     .items_center()
                     .gap(px(theme::SPACE_6))
-                    .text_size(px(theme::TEXT_SM))
+                    .type_sm()
                     .text_color(theme::muted())
                     .child(icon(Glyph::Comment, theme::ICON_SM, theme::muted()))
                     .child(if pending == 1 {
@@ -3277,10 +3277,10 @@ fn fork_activity(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut
                         })
                         .child(div().flex_none().font_weight(FontWeight::MEDIUM).text_color(theme::text()).child(title))
                         .when(!detail.is_empty(), |d| {
-                            d.child(div().min_w_0().text_size(px(theme::TEXT_BASE)).text_color(theme::muted()).clipped(detail))
+                            d.child(div().min_w_0().type_base().text_color(theme::muted()).clipped(detail))
                         })
                         .child(div().flex_1())
-                        .child(ago(("event-at", i), at).flex_none().text_size(px(theme::TEXT_SM)).text_color(theme::muted()))
+                        .child(ago(("event-at", i), at).flex_none().type_sm().text_color(theme::muted()))
                         // The row stays here. Its link names the tab that holds the rest.
                         .when_some(tab, |d, tab| {
                             let label = match tab {
@@ -3342,7 +3342,7 @@ fn fork_output(shell: &Shell, w: &World, project: &Project, f: &Fork, cx: &mut C
                     .child(
                         div()
                             .flex_none()
-                            .text_size(px(theme::TEXT_LG))
+                            .type_lg()
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme::text())
                             .child("The fork's loop output"),
@@ -3506,7 +3506,7 @@ fn branch_menu(shell: &Shell, w: &World, project: &Project, b: &Branch, cx: &mut
                 .child(mark)
                 .child(div().min_w_0().text_color(theme::text()).clipped(branch.clone()))
                 .child(div().flex_1())
-                .child(div().flex_none().font_family(crate::theme::SANS).text_size(px(theme::TEXT_SM)).text_color(theme::muted()).child("checked out")),
+                .child(div().flex_none().font_family(crate::theme::SANS).type_sm().text_color(theme::muted()).child("checked out")),
             Some(why) => disabled_menu_row(("branch-row", i), branch.clone(), why).child(div().flex_1()),
             None => menu_row(("branch-row", i), Some(mark), branch.clone(), None, false)
                 .tooltip(tip("Switches the checkout to this branch. Git refuses when your uncommitted changes would be overwritten.\nRuns git switch."))
@@ -3597,8 +3597,8 @@ fn branch_delete_ask(shell: &Shell, project: &str, ask: &crate::ui::branches::De
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .child(div().font_family(MONO).text_size(px(theme::TEXT_BASE)).text_color(theme::text()).clipped(format!("Delete {}?", ask.branch)))
-                .child(div().text_size(px(theme::TEXT_SM)).line_height(px(theme::LINE_SM)).text_color(theme::body()).child(said))
+                .child(div().font_family(MONO).type_base().text_color(theme::text()).clipped(format!("Delete {}?", ask.branch)))
+                .child(div().type_sm().text_color(theme::body()).child(said))
                 .tooltip(tip("Deletes the branch and the commits that are only on it.\nRuns git branch -D.")),
         )
         .child(ButtonSize::SMALL.button("branch-delete-cancel", "Keep", false).track_focus(&shell.confirm_focus).on_click(cx.listener(|this, _, _, cx| {
@@ -3699,7 +3699,7 @@ fn review_route(name: impl IntoElement, detail: Div, destination: (Div, Div)) ->
             .flex_col()
             .items_start()
             .child(div().flex().items_end().max_w_full().h(px(24.)).child(title))
-            .child(div().flex().items_center().max_w_full().h(px(20.)).text_size(px(theme::TEXT_SM)).text_color(theme::muted()).child(caption))
+            .child(div().flex().items_center().max_w_full().h(px(20.)).type_sm().text_color(theme::muted()).child(caption))
     };
     div()
         .flex_1()
@@ -4130,12 +4130,12 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                 .items_center()
                 .gap_x(px(if compact { 8. } else { 10. }))
                 .gap_y(px(theme::SPACE_4))
-                .text_size(px(theme::TEXT_BASE))
+                .type_base()
                 .text_color(theme::muted())
                 .when(f.isolated && destination.is_some(), |d| part(d).child(tag("isolated")))
                 .when(show_project, |d| part(d).child(div().flex_none().text_color(theme::body()).child(project.name.clone())))
                 .when(destination.is_none() && !f.agent.is_empty(), |d| {
-                    part(d).child(div().text_size(px(theme::TEXT_SM)).child(f.agent.clone()).flex_none().text_color(theme::body()))
+                    part(d).child(div().type_sm().child(f.agent.clone()).flex_none().text_color(theme::body()))
                 })
                 .when(added + removed > 0, |d| part(d).child(counts(added, removed)))
                 .when(tasks_total > 0, |d| {
@@ -4176,7 +4176,7 @@ fn fork_detail(shell: &Shell, w: &World, project: &Project, f: &Fork, width: f32
                                         .flex()
                                         .items_center()
                                         .gap(px(theme::SPACE_6))
-                                        .text_size(px(theme::TEXT_BASE))
+                                        .type_base()
                                         .font_weight(FontWeight::MEDIUM)
                                         .text_color(theme::warning())
                                         .child(icon(Glyph::Warning, theme::ICON_SM, theme::warning()))
@@ -4491,10 +4491,10 @@ fn branch_info(w: &World, p: &Project, b: &Branch, state: Option<Div>) -> Div {
     let label = div()
         .min_w_0()
         .when(!worktree, |d| d.font_family(MONO))
-        .text_size(px(theme::TEXT_SM))
+        .type_sm()
         .text_color(theme::muted())
         .clipped_as(label.to_owned(), if worktree { p.name.clone() } else { b.name.clone() });
-    let title = div().min_w_0().text_size(px(theme::TEXT_LG)).font_weight(FontWeight::MEDIUM).text_color(theme::text()).clipped(repo);
+    let title = div().min_w_0().type_lg().font_weight(FontWeight::MEDIUM).text_color(theme::text()).clipped(repo);
     div()
         .flex_1()
         .min_w_0()
@@ -4507,7 +4507,7 @@ fn branch_info(w: &World, p: &Project, b: &Branch, state: Option<Div>) -> Div {
 }
 
 fn branch_count(n: usize, label: &str) -> Div {
-    num(format!("{n} {label}")).flex_none().text_size(px(theme::TEXT_SM)).text_color(theme::muted())
+    num(format!("{n} {label}")).flex_none().type_sm().text_color(theme::muted())
 }
 
 fn merged_worktree<'a>(p: &Project, b: &Branch, pr: Option<&'a Incoming>) -> Option<&'a Incoming> {
@@ -4721,8 +4721,7 @@ fn commit_list(shell: &Shell, key: &'static str, rows: impl Iterator<Item = Stat
 /// When an unpushed commit was made. Nothing else shows in its place: undoing the newest one is
 /// on its branch's row and in the branch's menu, so a commit's row never changes under the pointer.
 fn unpushed_time(c: &Ahead, compact: bool) -> Div {
-    let size = px(if compact { theme::TEXT_XS } else { theme::TEXT_SM });
-    let time = ago(SharedString::from(format!("unpushed-at-{}", c.sha)), c.at).text_size(size).text_color(theme::muted());
+    let time = ago(SharedString::from(format!("unpushed-at-{}", c.sha)), c.at).when(compact, |d| d.type_xs()).when(!compact, |d| d.type_sm()).text_color(theme::muted());
     // A list row's time is the part of its second line that gives way, to the counts and the sign
     // mark; the full time stays on hover.
     if compact { div().min_w_0().child(time.min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis()) } else { div().flex_none().child(time) }
@@ -4812,7 +4811,7 @@ fn worktree_title(shell: &Shell, p: &Project, repo: &str, b: &Branch, pr: Option
                 .flex()
                 .items_center()
                 .gap(px(theme::SPACE_8))
-                .text_size(px(theme::TEXT_SM))
+                .type_sm()
                 .text_color(theme::muted())
                 .child(div().min_w_0().font_family(MONO).clipped(b.name.clone()))
                 .child(status(state, color)),
@@ -5081,7 +5080,7 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
     let facts = (!worktree)
         .then(|| branch_summary(b))
         .flatten()
-        .map(|said| div().text_size(px(theme::TEXT_BASE)).text_color(theme::muted()).clipped(said));
+        .map(|said| div().type_base().text_color(theme::muted()).clipped(said));
     // Once everything is pushed, compare the worktree to the default branch.
     let commits = if b.ahead.is_empty() { project.worktree.as_ref().map_or(&[][..], |w| w.missing.as_slice()) } else { &b.ahead };
     let total = commits.len();
@@ -5103,7 +5102,7 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
                     .flex()
                     .items_center()
                     .gap(px(theme::SPACE_8))
-                    .text_size(px(theme::TEXT_BASE))
+                    .type_base()
                     .text_color(theme::muted())
                     .when(total > 0, |d| {
                         let label =
@@ -5166,7 +5165,7 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
                 question,
                 div()
                             .child(said)
-                            .children(facts.into_iter().map(|(fine, text)| div().flex().items_center().gap(px(theme::SPACE_8)).text_size(px(theme::TEXT_BASE)).child(icon(if fine { Glyph::Passed } else { Glyph::Warning }, theme::ICON_SM, if fine { theme::success() } else { theme::warning() })).child(div().min_w_0().text_color(if fine { theme::body() } else { theme::text() }).child(text)))),
+                            .children(facts.into_iter().map(|(fine, text)| div().flex().items_center().gap(px(theme::SPACE_8)).type_base().child(icon(if fine { Glyph::Passed } else { Glyph::Warning }, theme::ICON_SM, if fine { theme::success() } else { theme::warning() })).child(div().min_w_0().text_color(if fine { theme::body() } else { theme::text() }).child(text)))),
                 button("worktree-cancel", "Cancel", false).track_focus(&shell.confirm_focus).on_click(cx.listener(|this, _, _, cx| {
                     this.confirm_discard = false;
                     cx.notify();
@@ -5206,7 +5205,7 @@ fn branch_detail(shell: &Shell, w: &World, project: &Project, b: &Branch, width:
 }
 
 fn commit_metadata() -> Div {
-    div().flex().items_center().gap(px(theme::SPACE_6)).text_size(px(theme::TEXT_SM)).line_height(px(theme::LINE_BASE)).text_color(theme::muted()) // looser: the row holds the commit's chips
+    div().flex().items_center().gap(px(theme::SPACE_6)).type_sm().line_height(px(theme::LINE_BASE)).text_color(theme::muted()) // looser: the row holds the commit's chips
 }
 
 /// Where a commit row is drawn: in the Review list (`List`, or `Nested` under its branch, set in
@@ -5256,8 +5255,8 @@ fn commit_placeholder() -> Stateful<Div> {
                 .gap(px(theme::SPACE_2))
                 .child(
                     scramble(34, 1)
-                        .text_size(px(theme::TEXT_MD))
-                        .line_height(px(theme::LINE_BASE))
+                        .type_md()
+                        .line_height(px(theme::LINE_BASE)) // tighter: a subject clamps to two lines in a dense row
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(theme::text()),
                 )
@@ -5371,8 +5370,8 @@ pub(super) fn commit_line(id: impl Into<SharedString>, f: CommitFacts, density: 
                 .gap(px(theme::SPACE_2))
                 .child(
                     subject
-                        .text_size(px(theme::TEXT_MD))
-                        .line_height(px(theme::LINE_BASE))
+                        .type_md()
+                        .line_height(px(theme::LINE_BASE)) // tighter: a subject clamps to two lines in a dense row
                         .font_weight(FontWeight::MEDIUM)
                         .clamped(2, f.subject),
                 )
@@ -5399,8 +5398,7 @@ fn commit_detail(shell: &Shell, w: &World, project: &str, sha: &str, cx: &mut Co
     let pr = pull_request(&subject).filter(|_| !github.is_empty()).map(|(text, n, after)| (text.to_string(), n, after.to_string()));
     let title = div()
         .font_family(DISPLAY)
-        .text_size(px(theme::TEXT_XL))
-        .line_height(px(theme::LINE_XL))
+        .type_xl()
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(theme::text());
     let title = match pr {
@@ -5438,8 +5436,7 @@ fn commit_detail(shell: &Shell, w: &World, project: &str, sha: &str, cx: &mut Co
             .child(
                 div()
                     .max_w(px(760.))
-                    .text_size(px(theme::TEXT_MD))
-                    .line_height(px(theme::LINE_MD))
+                    .type_md()
                     .text_color(theme::body())
                     // GPUI clamps a paragraph's wrapped rows, not the lines after a line break.
                     .map(|d| {
@@ -5454,7 +5451,7 @@ fn commit_detail(shell: &Shell, w: &World, project: &str, sha: &str, cx: &mut Co
             .when(long, |d| {
                 d.child(
                     action("commit-body-fold")
-                        .text_size(px(theme::TEXT_BASE))
+                        .type_base()
                         .text_color(theme::muted())
                         .hover(|s| s.text_color(theme::text()))
                         .on_click(cx.listener(|this, _, _, cx| {
@@ -5480,7 +5477,7 @@ fn commit_detail(shell: &Shell, w: &World, project: &str, sha: &str, cx: &mut Co
                 .hover(|s| s.text_color(theme::text()))
                 .tooltip(tip(format!("Copies {sha}")))
                 .on_click(cx.listener(move |this, _, _, cx| this.copy(&full, cx)))
-                .child(mono(sha.chars().take(8).collect::<String>()).text_size(px(theme::TEXT_XS)))
+                .child(mono(sha.chars().take(8).collect::<String>()).type_xs())
         })
         .when_some(at, |d, at| d.child(dot_sep()).child(ago("commit-at", at).flex_none()));
     let checks = w.project(project).and_then(|p| shell.actions.commit(p, sha));
@@ -5815,12 +5812,12 @@ fn icon_count(count: usize, color: Hsla) -> Div {
     // Proportional figures: a lone 1 in a tabular cell sits left of the icon's axis.
     div()
         .absolute()
-        .top(px(theme::HEIGHT_SMALL - 4.))
+        // One point higher than its 10-point text alone: LINE_MARK is 2 points taller.
+        .top(px(theme::HEIGHT_SMALL - 5.))
         .left(px(-8.))
         .right(px(-8.))
         .text_center()
-        .text_size(px(theme::TEXT_MARK))
-        .line_height(px(theme::TEXT_MARK))
+        .type_mark()
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(color)
         .child(short_count(count))
@@ -6088,13 +6085,13 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
                                 .child(
                                     div()
                                         .min_w_0()
-                                        .text_size(px(theme::TEXT_LG))
+                                        .type_lg()
                                         .font_weight(FontWeight::MEDIUM)
                                         .text_color(theme::text())
                                         .clipped(f.name.clone()),
                                 )
                                 .when_some(shown_label(w, &shell.scope, p.name.clone()), |d, name| {
-                                    d.child(div().max_w(px(110.)).min_w_0().text_size(px(theme::TEXT_SM)).text_color(theme::muted()).clipped(name))
+                                    d.child(div().max_w(px(110.)).min_w_0().type_sm().text_color(theme::muted()).clipped(name))
                                 })
                                 // Keep the full second line for the status and age.
                                 .when(f.has_changes(), |d| d.child(div().flex_1()).child(numbers(f.added, f.removed))),
@@ -6121,7 +6118,7 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
                                     d.child(actions::badge(shell, ("fork-actions", i), summary, true, cx))
                                 })
                                 .when_some(f.updated_at, |d, at| {
-                                    d.child(ago(("fork-updated", i), at).flex_none().text_size(px(theme::TEXT_SM)).text_color(theme::muted()))
+                                    d.child(ago(("fork-updated", i), at).flex_none().type_sm().text_color(theme::muted()))
                                 }),
                         ),
                 )
@@ -6488,7 +6485,7 @@ pub fn render(shell: &mut Shell, w: &World, window: &gpui::Window, cx: &mut Cont
                 .items_center()
                 .gap(px(theme::SPACE_8))
                 .rounded(px(theme::RADIUS_8))
-                .text_size(px(theme::TEXT_SM))
+                .type_sm()
                 .text_color(theme::muted())
                 .hover(|s| s.bg(theme::wash_hover()).text_color(theme::text()))
                 .child(div().w(px(20.)).flex().flex_none().justify_center().child(icon(if unfolded { Glyph::OpensBelow } else { Glyph::Right }, theme::ICON_SM, theme::muted())))
@@ -6682,7 +6679,7 @@ fn outside_search(typed: &str) -> Div {
         .gap(px(theme::SPACE_6))
         .border_b_1()
         .border_color(theme::rule())
-        .text_size(px(theme::TEXT_SM))
+        .type_sm()
         .text_color(theme::muted())
         .child(icon(Glyph::Search, theme::ICON_SM, theme::muted()))
         .child(div().min_w_0().child(format!("Not in the list: it does not match the search \"{typed}\"")))

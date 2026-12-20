@@ -85,14 +85,13 @@ pub fn notice(tone: Tone, title: impl Into<SharedString>, detail: impl Into<Shar
                 .gap(px(theme::SPACE_2))
                 .child(
                     div()
-                        .text_size(px(theme::TEXT_BASE))
-                        .line_height(px(theme::LINE_BASE))
+                        .type_base()
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(theme::text())
                         .child(title.into()),
                 )
                 .when(!detail.is_empty(), |d| {
-                    d.child(div().text_size(px(theme::TEXT_BASE)).line_height(px(theme::LINE_BASE)).text_color(theme::body()).child(detail))
+                    d.child(div().type_base().text_color(theme::body()).child(detail))
                 }),
         )
 }
@@ -140,13 +139,12 @@ pub fn confirm_card(tone: Tone, question: impl Into<SharedString>, detail: Div, 
                 .gap(px(theme::SPACE_2))
                 .child(
                     div()
-                        .text_size(px(theme::TEXT_BASE))
-                        .line_height(px(theme::LINE_BASE))
+                        .type_base()
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme::text())
                         .child(question),
                 )
-                .child(detail.flex().flex_col().gap(px(theme::SPACE_4)).text_size(px(theme::TEXT_BASE)).line_height(px(theme::LINE_BASE)).text_color(theme::body())),
+                .child(detail.flex().flex_col().gap(px(theme::SPACE_4)).type_base().text_color(theme::body())),
         )
         .child(div().flex_none().flex().items_center().gap(px(theme::SPACE_12)).child(cancel).child(act))
 }
@@ -184,8 +182,7 @@ pub(crate) fn tip_frame() -> Div {
         .py(px(theme::SPACE_6))
         .rounded(px(theme::RADIUS_8))
         .font_family(SANS)
-        .text_size(px(theme::TEXT_BASE))
-        .line_height(relative(1.45))
+        .type_base()
         .text_color(theme::text())
 }
 
@@ -355,7 +352,7 @@ fn fact_runs(runs: &[FactText], wrap: bool) -> Div {
     div().flex().when(wrap, |d| d.flex_wrap()).items_baseline().gap_x(px(theme::SPACE_4)).children(runs.iter().map(|r| match r {
         FactText::Text(t) => piece(t.clone(), theme::body()),
         FactText::Quiet(t) => piece(t.clone(), theme::muted()),
-        FactText::Mono(t) => piece(t.clone(), theme::body()).font_family(MONO).text_size(px(theme::TEXT_XS)),
+        FactText::Mono(t) => piece(t.clone(), theme::body()).font_family(MONO).type_xs(),
         FactText::Added(n) => piece(format!("+{n}"), theme::success()).font_features(tnum()),
         FactText::Removed(n) => piece(format!("−{n}"), theme::danger()).font_features(tnum()),
         FactText::Ago(at) => div()
@@ -405,8 +402,8 @@ pub fn fact_card(facts: &Facts, window: &mut Window) -> Div {
     };
     let added_w = count_w(|r| if let FactText::Added(n) = r { Some(format!("+{n}")) } else { None }, window);
     let removed_w = count_w(|r| if let FactText::Removed(n) = r { Some(format!("−{n}")) } else { None }, window);
-    let quiet = || div().text_size(px(theme::TEXT_SM)).line_height(px(theme::LINE_SM));
-    let title = |t: &String| div().font_weight(FontWeight::MEDIUM).text_color(theme::text()).line_height(px(theme::LINE_BASE)).child(t.clone());
+    let quiet = || div().type_sm();
+    let title = |t: &String| div().font_weight(FontWeight::MEDIUM).text_color(theme::text()).child(t.clone());
     tip_frame()
         .max_w(px(FACT_TIP))
         .when(wide, |d| d.w(px(FACT_TIP)))
@@ -562,7 +559,7 @@ pub fn joined() -> Div {
         .border_1()
         .border_color(theme::border_control())
         .overflow_hidden()
-        .text_size(px(theme::TEXT_SM))
+        .type_sm()
 }
 
 /// A section of a `joined` pill. Every section after the first draws the rule
@@ -591,7 +588,7 @@ pub fn section_label(title: impl Into<SharedString>, count: Option<String>) -> D
         .flex()
         .items_center()
         .gap(px(theme::SPACE_8))
-        .text_size(px(theme::TEXT_SM))
+        .type_sm()
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(theme::muted())
         .child(div().min_w_0().clipped(title))
@@ -607,7 +604,7 @@ pub fn panel_head(title: &str, right: impl IntoElement) -> Div {
         .items_center()
         .justify_between()
         .gap(px(theme::SPACE_12))
-        .child(div().text_size(px(theme::TEXT_LG)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(title.to_string()))
+        .child(div().type_lg().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(title.to_string()))
         .child(right)
 }
 
@@ -631,7 +628,7 @@ fn pill(size: PillSize) -> Div {
         .flex_none()
         .items_center()
         .rounded(px(radius))
-        .text_size(px(theme::TEXT_XS))
+        .type_xs()
         // A count in a chip keeps its width as it changes.
         .font_features(tnum())
         .whitespace_nowrap()
@@ -673,7 +670,7 @@ pub fn count_badge(n: usize, on_fill: bool) -> Div {
         .justify_center()
         .rounded_full()
         .bg(if on_fill { alpha(theme::bg(), 0.22) } else { theme::wash_pressed() })
-        .text_size(px(theme::TEXT_XS))
+        .type_xs()
         .font_features(tnum())
         .child(n.to_string())
 }
@@ -685,7 +682,7 @@ pub fn status(text: impl Into<SharedString>, color: Hsla) -> Div {
         .flex_none()
         .items_center()
         .gap(px(theme::SPACE_6))
-        .text_size(px(theme::TEXT_SM))
+        .type_sm()
         .font_features(tnum())
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(color)
@@ -715,7 +712,7 @@ pub fn meter(frac: f32, color: Hsla) -> Div {
 }
 
 pub fn mono(text: impl Into<SharedString>) -> Div {
-    div().font_family(MONO).text_size(px(theme::TEXT_SM)).child(text.into())
+    div().font_family(MONO).type_sm().child(text.into())
 }
 
 /// Text whose digits keep one width.
@@ -748,7 +745,7 @@ pub fn count_num(text: impl Into<SharedString>) -> Div {
 
 /// How many things wait for the person, in the waits-for-you yellow: "2 waiting".
 pub fn waiting_count(n: usize) -> Div {
-    div().flex_none().text_size(px(theme::TEXT_SM)).font_features(tnum()).text_color(theme::attention()).font_weight(FontWeight::SEMIBOLD).child(format!("{n} waiting"))
+    div().flex_none().type_sm().font_features(tnum()).text_color(theme::attention()).font_weight(FontWeight::SEMIBOLD).child(format!("{n} waiting"))
 }
 
 /// A key as a small cap, for the place that says what the key does.
@@ -765,7 +762,7 @@ pub fn keycap(glyph: impl Into<SharedString>, tone: Hsla) -> Div {
         .border_1()
         .border_color(theme::tint_border(tone))
         .font_family(SANS)
-        .text_size(px(10.5)) // scale: fits the 16-point cap
+        .type_mark()
         .font_weight(FontWeight::MEDIUM)
         .text_color(tone)
         .child(glyph.into())
@@ -780,8 +777,7 @@ pub fn figure(text: impl Into<SharedString>) -> Div {
     div()
         .font_family(DISPLAY)
         .font_features(tnum())
-        .text_size(px(theme::TEXT_FIGURE))
-        .line_height(px(theme::LINE_FIGURE))
+        .type_figure()
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(theme::text())
         .whitespace_nowrap()
@@ -806,7 +802,7 @@ pub fn more_mark(n: usize) -> Div {
         .justify_center()
         .rounded(px(theme::RADIUS_6))
         .bg(theme::fill_control())
-        .text_size(px(theme::TEXT_XS))
+        .type_xs()
         .font_features(tnum())
         .font_weight(FontWeight::MEDIUM)
         .text_color(theme::muted())
@@ -827,7 +823,7 @@ pub fn stat_tile_of(glyph: impl Into<Option<Drawn>>, label: &str, value: Div, ca
         .flex()
         .flex_col()
         .child(div().flex().items_center().gap(px(theme::SPACE_6)).children(glyph.into().map(|g| icon(g, theme::ICON_SM, theme::muted()))).child(
-            div().min_w_0().text_size(px(theme::TEXT_BASE)).font_weight(FontWeight::MEDIUM).text_color(theme::muted()).clipped(label.to_string()),
+            div().min_w_0().type_base().font_weight(FontWeight::MEDIUM).text_color(theme::muted()).clipped(label.to_string()),
         ))
         .child(
             div()
@@ -839,7 +835,7 @@ pub fn stat_tile_of(glyph: impl Into<Option<Drawn>>, label: &str, value: Div, ca
                 .child(div().flex_1().min_w_0().flex().justify_end().child(div().w_full().max_w(px(124.)).h(px(36.)).child(chart))),
         )
         // One line, so the tiles of a row keep one height; a cut caption shows in full on hover.
-        .when(!caption.is_empty(), |d| d.child(div().mt(px(theme::SPACE_6)).min_w_0().text_size(px(theme::TEXT_BASE)).line_height(relative(1.4)).text_color(theme::muted()).clipped(caption)))
+        .when(!caption.is_empty(), |d| d.child(div().mt(px(theme::SPACE_6)).min_w_0().type_base().text_color(theme::muted()).clipped(caption)))
 }
 
 /// Stands where a figure will be while it is read: characters that keep changing.
@@ -867,7 +863,7 @@ impl Shell {
             .items_center()
             .justify_center()
             .gap(px(theme::SPACE_12))
-            .text_size(px(theme::TEXT_MD))
+            .type_md()
             .text_color(theme::muted())
             .child(charts::working(Glyph::Loading, 28., theme::working())) // scale: a page-sized loading picture, larger than any icon
             .child(label)
@@ -916,12 +912,12 @@ fn empty_with(picture: Option<Drawn>, title: &str, hint: &str) -> Div {
             )
         })
         .child(crate::controls::probe(
-            div().text_size(px(theme::TEXT_LG)).text_color(theme::text()).font_weight(FontWeight::MEDIUM).child(title.to_string()),
+            div().type_lg().text_color(theme::text()).font_weight(FontWeight::MEDIUM).child(title.to_string()),
             || format!("empty {title}"),
         ))
         .when(!hint.is_empty(), |d| {
             d.child(crate::controls::probe(
-                div().max_w(px(420.)).text_color(theme::muted()).text_size(px(theme::TEXT_BASE)).line_height(px(theme::LINE_BASE)).child(hint.to_string()),
+                div().max_w(px(420.)).text_color(theme::muted()).type_base().child(hint.to_string()),
                 || format!("empty hint {title}"),
             ))
         })
@@ -1139,7 +1135,7 @@ pub(crate) fn menu_head(text: impl Into<SharedString>) -> Div {
         .flex()
         .flex_none()
         .items_center()
-        .text_size(px(theme::TEXT_XS))
+        .type_xs()
         .font_weight(FontWeight::MEDIUM)
         .text_color(theme::muted())
         .child(text.into())
@@ -1197,7 +1193,7 @@ pub fn agent_stop(id: &'static str, says: &'static str) -> gpui::Stateful<Div> {
 
 /// What a row of agent pickers is for, in front of it: without it the row reads as loose settings.
 pub(crate) fn pickers_label(text: &'static str, says: &'static str) -> gpui::Stateful<Div> {
-    div().id(text).flex_none().text_size(px(theme::TEXT_SM)).text_color(theme::muted()).tooltip(tip(says)).child(text)
+    div().id(text).flex_none().type_sm().text_color(theme::muted()).tooltip(tip(says)).child(text)
 }
 
 fn speed_picker(codex: bool, chosen: Speed, offered: Option<Speeds>, cx: &mut Context<Shell>) -> Div {

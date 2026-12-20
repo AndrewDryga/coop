@@ -9,7 +9,7 @@ fn head(label: &str, w: f32, right: bool) -> Div {
     div()
         .w(px(w))
         .flex_none()
-        .text_size(px(theme::TEXT_SM))
+        .type_sm()
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(theme::muted())
         .when(right, |d| d.text_align(gpui::TextAlign::Right))
@@ -306,7 +306,6 @@ fn row(cols: Columns, shell: &Shell, w: &World, b: &BoxStat, place: Place, cx: &
                         .min_w_0()
                         .flex()
                         .flex_col()
-                        .line_height(relative(1.3))
                         // Only the count or raw ID wraps. The label and idle time each
                         // have the full width, even when a long ID needs its own line.
                         .child(
@@ -318,16 +317,16 @@ fn row(cols: Columns, shell: &Shell, w: &World, b: &BoxStat, place: Place, cx: &
                                 .child(
                                     div()
                                         .min_w_0()
-                                        .text_size(px(theme::TEXT_MD))
+                                        .type_md()
                                         .font_weight(FontWeight::MEDIUM)
                                         .text_color(if part { theme::body() } else { theme::text() })
                                         .clipped(b.display_label().to_string()),
                                 )
                                 .when(!server && !cols.compact() && b.label != b.container, |d| {
-                                    d.child(div().min_w_0().font_family(MONO).text_size(px(theme::TEXT_XS)).text_color(theme::muted()).clipped(b.name.clone()))
+                                    d.child(div().min_w_0().font_family(MONO).type_xs().text_color(theme::muted()).clipped(b.name.clone()))
                                 }),
                         )
-                        .when_some(why, |d, why| d.child(div().text_size(px(theme::TEXT_XS)).text_color(theme::muted()).clipped(why))),
+                        .when_some(why, |d, why| d.child(div().type_xs().text_color(theme::muted()).clipped(why))),
                 )
                 .when(server && !b.runtime_cli.is_empty(), |d| d.child(shell.main_log_button("boxes", b, cx))),
         )
@@ -338,7 +337,7 @@ fn row(cols: Columns, shell: &Shell, w: &World, b: &BoxStat, place: Place, cx: &
                 .flex()
                 .flex_col()
                 .justify_center()
-                .text_size(px(theme::TEXT_BASE))
+                .type_base()
                 .text_color(theme::body())
                 .when(service || !role.is_empty(), |d| {
                     d.child(
@@ -353,7 +352,7 @@ fn row(cols: Columns, shell: &Shell, w: &World, b: &BoxStat, place: Place, cx: &
                     let link = action(SharedString::from(format!("port-{}-0", b.container)))
                         .min_w_0()
                         .font_family(MONO)
-                        .text_size(px(theme::TEXT_XS))
+                        .type_xs()
                         .text_color(theme::cyan())
                         .hover(|s| s.underline())
                         .tooltip(tip(first.hint()))
@@ -393,7 +392,7 @@ fn row(cols: Columns, shell: &Shell, w: &World, b: &BoxStat, place: Place, cx: &
                                 .bg(if open { theme::wash_control_hover() } else { theme::fill_control() })
                                 .hover(|s| s.bg(theme::wash_control_hover()))
                                 .font_family(MONO)
-                                .text_size(px(theme::TEXT_XS))
+                                .type_xs()
                                 .text_color(theme::body())
                                 .child(format!("+{}", b.ports.len() - 1))
                                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -413,7 +412,7 @@ fn row(cols: Columns, shell: &Shell, w: &World, b: &BoxStat, place: Place, cx: &
                     d.child(div().min_w_0().flex().items_center().gap(px(theme::SPACE_6)).child(link).children(more))
                 })
         }))
-        .child(div().w(px(cols.uptime)).flex_none().text_size(px(theme::TEXT_BASE)).text_color(theme::muted()).clipped(b.uptime.clone()))
+        .child(div().w(px(cols.uptime)).flex_none().type_base().text_color(theme::muted()).clipped(b.uptime.clone()))
         .child(
             div()
                 .w(px(cols.cpu()))
@@ -655,8 +654,8 @@ fn log_panel(shell: &Shell, tail: &LogTail, cx: &mut Context<Shell>) -> Div {
                         .flex()
                         .flex_col()
                         .gap(px(theme::SPACE_2))
-                        .child(div().font_family(MONO).text_size(px(theme::TEXT_MD)).text_color(theme::text()).clipped(tail.container.clone()))
-                        .child(div().text_size(px(theme::TEXT_BASE)).text_color(theme::muted()).child(format!(
+                        .child(div().font_family(MONO).type_md().text_color(theme::text()).clipped(tail.container.clone()))
+                        .child(div().type_base().text_color(theme::muted()).child(format!(
                             "{} · the last {} lines of its log",
                             tail.role,
                             lines.len()
@@ -673,7 +672,7 @@ fn log_panel(shell: &Shell, tail: &LogTail, cx: &mut Context<Shell>) -> Div {
                         .items_center()
                         .gap(px(theme::SPACE_6))
                         .child(charts::pulse(theme::working(), 0.0).size(px(theme::ICON_XS)))
-                        .child(div().text_size(px(theme::TEXT_SM)).font_weight(FontWeight::SEMIBOLD).text_color(theme::working()).child("Following"))
+                        .child(div().type_sm().font_weight(FontWeight::SEMIBOLD).text_color(theme::working()).child("Following"))
                         .into_any_element()
                 })
                 .child(icon_button("close-log", Glyph::Close, "Closes the log").on_click(cx.listener(|this, _, _, cx| {
@@ -694,7 +693,7 @@ fn log_panel(shell: &Shell, tail: &LogTail, cx: &mut Context<Shell>) -> Div {
                 .flex()
                 .flex_col()
                 .font_family(MONO)
-                .text_size(px(theme::TEXT_SM))
+                .type_sm()
                 .line_height(px(theme::LINE_MD)) // looser: log output reads line by line
                 .when(!lines.is_empty(), |d| d.child(crate::controls::probe(shell.output("container-log", lines.iter(), total, 0, cx), || "container log text")))
                 .when(lines.is_empty(), |d| {
@@ -809,7 +808,7 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
         .gap(px(cols.gap))
         .border_b_1()
         .border_color(theme::rule())
-        .child(div().flex_1().min_w_0().text_size(px(theme::TEXT_SM)).font_weight(FontWeight::SEMIBOLD).text_color(theme::muted()).child("Container"))
+        .child(div().flex_1().min_w_0().type_sm().font_weight(FontWeight::SEMIBOLD).text_color(theme::muted()).child("Container"))
         .child(head("Role", cols.role, false))
         .child(head("Up", cols.uptime, false))
         .child(head("CPU", cols.cpu(), true))
@@ -851,7 +850,7 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
                 fmt_bytes(with.iter().map(|h| h.mem).sum::<u64>() as f64)
             };
             let ownership = format!("{} project containers · {} co:op's helpers using {helper_memory}", members.len(), with.len());
-            header = header.child(num(summary).text_size(px(theme::TEXT_BASE)).text_color(theme::muted()).id(("usage", gi)).tooltip(tip(ownership)));
+            header = header.child(num(summary).type_base().text_color(theme::muted()).id(("usage", gi)).tooltip(tip(ownership)));
         }
         header = header.child(div().flex_1());
         if let Some(p) = project {
@@ -1000,7 +999,7 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
                     } else {
                         format!("{} containers · {} · {load:.0}% CPU", helpers.len(), fmt_bytes(memory as f64))
                     })
-                        .text_size(px(theme::TEXT_BASE))
+                        .type_base()
                         .text_color(theme::muted()),
                 )
                 .child(div().flex_1())

@@ -30,7 +30,7 @@ impl IconSheet {
     }
 
     fn label(&self, text: impl Into<gpui::SharedString>) -> Div {
-        div().text_size(self.px(theme::TEXT_SM)).text_color(theme::muted()).child(text.into())
+        div().text_size(self.px(theme::TEXT_SM)).text_color(theme::muted()).child(text.into()) // scale: the sheet draws its labels at 1x or 2x
     }
 
     fn cell(&self, glyph: Drawn, size: f32) -> Div {

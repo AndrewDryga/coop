@@ -5,6 +5,7 @@ use std::cell::RefCell;
 use std::ops::Range;
 use std::rc::Rc;
 
+use crate::theme::Typeset;
 use crate::ui::Scrolled;
 use gpui::{
     App, Bounds, ClipboardItem, Context, CursorStyle, ElementId, ElementInputHandler, Entity, EntityInputHandler, EventEmitter,
@@ -1848,25 +1849,18 @@ impl Render for TextInput {
             // Writing to read takes its size, line height and colour from what it sits in: a
             // heading, a quote and a code block each set their own.
             .when(!self.prose, |d| {
-                d.text_size(px(if self.title {
-                    crate::theme::TEXT_XL
-                } else if self.area && self.bare {
-                    crate::theme::TEXT_LG
-                } else if self.bare || self.reader {
-                    crate::theme::TEXT_BASE
-                } else {
-                    crate::theme::TEXT_MD
-                }))
-                .line_height(px(if self.title {
-                    26. // scale: a title field wraps, so it takes more room than LINE_XL
+                let d = if self.title {
+                    d.type_xl()
                 } else if self.reader {
-                    crate::theme::LINE_MD // looser: the reader shows a whole file
-                } else if self.bare && !self.area {
-                    crate::theme::LINE_BASE
+                    d.type_base().line_height(px(crate::theme::LINE_MD)) // looser: the reader shows a whole file
+                } else if self.area && self.bare {
+                    d.type_lg()
+                } else if self.bare {
+                    d.type_base()
                 } else {
-                    crate::theme::LINE_LG // a field keeps the height of a text area's reading line
-                }))
-                .text_color(if self.reader { crate::theme::body() } else { crate::theme::text() })
+                    d.type_md().line_height(px(crate::theme::LINE_LG)) // looser: a field keeps the height of a text area's reading line
+                };
+                d.text_color(if self.reader { crate::theme::body() } else { crate::theme::text() })
             })
             .overflow_hidden()
             .child({

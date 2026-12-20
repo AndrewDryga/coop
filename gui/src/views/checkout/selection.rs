@@ -341,7 +341,7 @@ pub(super) fn hunk(
         .border_t_1()
         .border_color(theme::border_control())
         .font_family(theme::SANS)
-        .text_size(px(theme::TEXT_SM))
+        .type_sm()
         .line_height(px(theme::LINE_XS)) // tighter: a compact menu under the selection
         .font_weight(FontWeight::MEDIUM)
         .text_color(theme::text())

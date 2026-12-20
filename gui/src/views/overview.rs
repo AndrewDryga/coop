@@ -214,7 +214,7 @@ pub fn run_row(ix: usize, r: &Run, trouble: Option<String>, (doing, action): (St
                                 .id(("run-title", ix))
                                 .min_w_0()
                                 .flex_1()
-                                .text_size(px(theme::TEXT_LG))
+                                .type_lg()
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(theme::text())
                                 .clipped(r.title.clone()),
@@ -233,7 +233,7 @@ pub fn run_row(ix: usize, r: &Run, trouble: Option<String>, (doing, action): (St
                         .flex()
                         .items_center()
                         .gap(px(theme::SPACE_8))
-                        .text_size(px(theme::TEXT_BASE))
+                        .type_base()
                         .child(div().flex_none().max_w(gpui::relative(0.36)).text_color(theme::body()).clipped(r.project.clone()))
                         .child(facts(ix, r)),
                 )
@@ -247,7 +247,7 @@ pub fn run_row(ix: usize, r: &Run, trouble: Option<String>, (doing, action): (St
                                 .id(("run-last", ix))
                                 .min_w_0()
                                 .flex_1()
-                                .text_size(px(theme::TEXT_SM))
+                                .type_sm()
                                 .text_color(theme::muted())
                                 // A file action is code; the subtask the agent is on is plain words, with the action behind it.
                                 .when(action.is_empty(), |d| d.font_family(MONO))
@@ -256,7 +256,7 @@ pub fn run_row(ix: usize, r: &Run, trouble: Option<String>, (doing, action): (St
                                 .when(doing.is_empty() && r.loading, |d| d.child(scramble(40, ix))),
                         )
                         .when(r.loading && r.egress.is_empty() && r.tokens.is_none() && r.progress.is_none(), |d| {
-                            d.child(scramble(6, ix + 40).text_size(px(theme::TEXT_SM)))
+                            d.child(scramble(6, ix + 40).type_sm())
                         })
                         .child(
                             num(match (r.tokens, r.cost) {
@@ -268,7 +268,7 @@ pub fn run_row(ix: usize, r: &Run, trouble: Option<String>, (doing, action): (St
                                     None => r.egress.clone(),
                                 },
                             })
-                            .text_size(px(theme::TEXT_SM))
+                            .type_sm()
                             .max_w(gpui::relative(0.5))
                             .text_color(theme::muted()),
                         ),
@@ -282,7 +282,7 @@ pub fn run_row(ix: usize, r: &Run, trouble: Option<String>, (doing, action): (St
 pub fn throughput(shell: &Shell, w: &World, window: &Window, t: &Throughput, height: f32, window_s: f64) -> Div {
     let peak = t.rx.iter().chain(t.tx.iter()).filter(|p| p.0 > now() - window_s - t.lag).map(|p| p.1).fold(0.0f32, f32::max);
     let max = charts::nice_max(peak.max(1000.0) * 1.15);
-    let axis = |v: f32| div().text_size(px(theme::TEXT_SM)).text_color(theme::muted()).font_features(theme::tnum()).child(fmt_rate(v as f64));
+    let axis = |v: f32| div().type_sm().text_color(theme::muted()).font_features(theme::tnum()).child(fmt_rate(v as f64));
 
     let end = now() - t.lag;
     let start = end - window_s;
@@ -338,9 +338,9 @@ pub fn throughput(shell: &Shell, w: &World, window: &Window, t: &Throughput, hei
                     .items_center()
                     .gap(px(theme::SPACE_8))
                     .child(status("Blocked", theme::danger()))
-                    .child(num(crate::model::clock(events[0].at)).text_size(px(theme::TEXT_SM)).text_color(theme::muted()))
+                    .child(num(crate::model::clock(events[0].at)).type_sm().text_color(theme::muted()))
                     .when(events.len() > 1, |d| {
-                        d.child(num(count(events.len(), "try")).text_size(px(theme::TEXT_SM)).text_color(theme::muted()))
+                        d.child(num(count(events.len(), "try")).type_sm().text_color(theme::muted()))
                     }),
             )
             .children(hosts.iter().take(4).map(|(e, n)| {
@@ -358,19 +358,19 @@ pub fn throughput(shell: &Shell, w: &World, window: &Window, t: &Throughput, hei
                                     .flex_1()
                                     .min_w_0()
                                     .font_family(MONO)
-                                    .text_size(px(theme::TEXT_BASE))
+                                    .type_base()
                                     .text_color(theme::text())
                                     .clipped(e.host.clone()),
                             )
-                            .when(*n > 1, |d| d.child(num(format!("{n}×")).flex_none().text_size(px(theme::TEXT_SM)).text_color(theme::muted()))),
+                            .when(*n > 1, |d| d.child(num(format!("{n}×")).flex_none().type_sm().text_color(theme::muted()))),
                     )
-                    .child(div().text_size(px(theme::TEXT_SM)).text_color(theme::muted()).clipped(if e.note.is_empty() {
+                    .child(div().type_sm().text_color(theme::muted()).clipped(if e.note.is_empty() {
                         e.source.clone()
                     } else {
                         format!("{} · {}", e.source, e.note)
                     }))
             }))
-            .when(more > 0, |d| d.child(div().text_size(px(theme::TEXT_SM)).text_color(theme::muted()).child(format!("and {more} more"))))
+            .when(more > 0, |d| d.child(div().type_sm().text_color(theme::muted()).child(format!("and {more} more"))))
     });
 
     div()
@@ -421,7 +421,7 @@ pub fn legend(t: &Throughput) -> Div {
     // hovering shows them whole.
     let item = |mark: AnyElement, text: String| {
         div().flex().items_center().gap(px(theme::SPACE_6)).min_w_0().child(mark).child(
-            div().min_w_0().font_features(theme::tnum()).text_size(px(theme::TEXT_BASE)).text_color(theme::body()).clipped(text),
+            div().min_w_0().font_features(theme::tnum()).type_base().text_color(theme::body()).clipped(text),
         )
     };
     div()
@@ -774,8 +774,8 @@ fn figure_line(
         .border_color(theme::rule())
         .on_click(cx.listener(move |this, _, _, cx| this.go(page, cx)))
         .child(icon(glyph, theme::ICON_SM, color))
-        .child(div().flex_1().min_w_0().text_size(px(theme::TEXT_BASE)).text_color(theme::text()).clipped(label.into()))
-        .child(num(value).flex_none().text_size(px(theme::TEXT_BASE)).font_weight(FontWeight::MEDIUM).text_color(color))
+        .child(div().flex_1().min_w_0().type_base().text_color(theme::text()).clipped(label.into()))
+        .child(num(value).flex_none().type_base().font_weight(FontWeight::MEDIUM).text_color(color))
 }
 
 /// One account: the limit that will stop it first, and when that limit
@@ -822,8 +822,8 @@ fn limit_line(ix: usize, provider: &str, a: &Account, loaded: bool, cx: &mut Con
         .on_click(cx.listener(|this, _, _, cx| this.go(Page::Accounts, cx)))
         .tooltip(tip(hint))
         .child(agent_icon(provider, RunKind::Run, theme::ICON_SM, theme::text()))
-        .child(div().flex_none().max_w(px(230.)).text_size(px(theme::TEXT_BASE)).text_color(theme::text()).clipped(name))
-        .child(div().flex_1().min_w_0().text_size(px(theme::TEXT_SM)).text_color(theme::muted()).clipped(about))
+        .child(div().flex_none().max_w(px(230.)).type_base().text_color(theme::text()).clipped(name))
+        .child(div().flex_1().min_w_0().type_sm().text_color(theme::muted()).clipped(about))
         .when_some(target, |d, target| {
             let place = format!("overview sign-in {target}");
             d.child(status(SIGNED_OUT, theme::attention())).child(crate::controls::probe(
@@ -845,7 +845,7 @@ fn limit_line(ix: usize, provider: &str, a: &Account, loaded: bool, cx: &mut Con
                     .w(px(58.))
                     .flex_none()
                     .text_align(gpui::TextAlign::Right)
-                    .text_size(px(theme::TEXT_BASE))
+                    .type_base()
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(if word.is_empty() { theme::text() } else { color })
                     .map(|d| if used >= 99.5 { d.child(word) } else { d.child(num(format!("{used:.0}%"))) }),

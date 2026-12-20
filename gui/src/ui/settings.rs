@@ -356,7 +356,7 @@ impl Shell {
                 .child(
                     div()
                         .flex_none()
-                        .text_size(px(theme::TEXT_XS))
+                        .type_xs()
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme::cyan())
                         .child(if s.ready { "Ready" } else { "New" }),
@@ -373,8 +373,8 @@ impl Shell {
         }
         let prefs = self.preferences;
         let about = sheet == Sheet::About;
-        let heading = |s: &str| div().text_size(px(theme::TEXT_LG)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(s.to_string());
-        let hint = |s: &str| div().text_size(px(theme::TEXT_BASE)).text_color(theme::muted()).child(s.to_string());
+        let heading = |s: &str| div().type_lg().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(s.to_string());
+        let hint = |s: &str| div().type_base().text_color(theme::muted()).child(s.to_string());
         let row = || div().flex().items_center().justify_between().gap(px(theme::SPACE_12));
         let group = || div().flex().flex_col().gap(px(theme::SPACE_8)).border_t_1().border_color(theme::rule()).pt(px(theme::SPACE_16));
         let mut card = super::sheet(if about { 400. } else { 500. })
@@ -386,7 +386,7 @@ impl Shell {
                     .child(if about {
                         img("coop-lockup.svg").w(px(104.)).h(px(theme::HEIGHT_REGULAR)).into_any_element()
                     } else {
-                        heading("Settings").font_family(theme::DISPLAY).text_size(px(theme::TEXT_XL)).into_any_element()
+                        heading("Settings").font_family(theme::DISPLAY).type_xl().into_any_element()
                     })
                     .child(icon_button("settings-close", Glyph::Close, "Closes this panel").on_click(cx.listener(|this, _, _, cx| this.dismiss(cx)))),
             );
@@ -420,7 +420,7 @@ impl Shell {
                             }))
                             .child(match s.last_check {
                                 Some(at) => {
-                                    ago_after("update-checked", "Last checked", at).text_size(px(theme::TEXT_BASE)).text_color(theme::muted())
+                                    ago_after("update-checked", "Last checked", at).type_base().text_color(theme::muted())
                                 }
                                 None => hint(crate::updater::NO_CHECKS).id("update-checked"),
                             }),

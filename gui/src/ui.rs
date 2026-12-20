@@ -23,6 +23,7 @@ pub use crate::controls::*;
 pub use crate::pieces::*;
 pub use crate::scroll::*;
 pub use crate::glyph::{Drawn, Glyph, State};
+pub use crate::theme::Typeset;
 use crate::demo;
 use crate::live;
 use crate::model::*;
@@ -3577,7 +3578,7 @@ impl Shell {
         };
         let open = self.run_menu == Some(menu);
         let fresh = thread.clone();
-        let label = |text: &'static str| div().text_size(px(theme::TEXT_XS)).text_color(theme::muted()).child(text);
+        let label = |text: &'static str| div().type_xs().text_color(theme::muted()).child(text);
         Some(
             div()
                 .relative()
@@ -3613,7 +3614,7 @@ impl Shell {
                                         .flex()
                                         .items_center()
                                         .gap(px(theme::SPACE_6))
-                                        .text_size(px(theme::TEXT_MD))
+                                        .type_md()
                                         .child(
                                             num(format!("{}%", (frac * 100.0).round() as u32)).text_color(color_or(color, theme::text())),
                                         )
@@ -3622,7 +3623,7 @@ impl Shell {
                                         .child(div().text_color(theme::muted()).child("/"))
                                         .child(num(fmt_tokens(size)).text_color(theme::muted()))
                                 } else {
-                                    div().text_size(px(theme::TEXT_MD)).text_color(theme::body()).child("Shown once the agent has answered")
+                                    div().type_md().text_color(theme::body()).child("Shown once the agent has answered")
                                 },
                             ))
                             .when(cost > 0.0, |d| {
@@ -3634,7 +3635,7 @@ impl Shell {
                                         .flex_col()
                                         .gap(px(theme::SPACE_2))
                                         .child(label("Cost"))
-                                        .child(num(format!("{cost:.2} {currency}")).text_size(px(theme::TEXT_MD)).text_color(theme::text())),
+                                        .child(num(format!("{cost:.2} {currency}")).type_md().text_color(theme::text())),
                                 )
                             })
                             .child(div().my(px(theme::SPACE_4)).h(px(1.)).flex_none().bg(theme::rule()))
@@ -4149,7 +4150,7 @@ impl Shell {
             .border_color(theme::rule())
             .when(menu, |d| d.bg(theme::wash_selected()))
             .hover(|s| s.bg(theme::wash_hover()))
-            .text_size(px(theme::TEXT_SM))
+            .type_sm()
             .font_weight(FontWeight::MEDIUM)
             .text_color(theme::muted())
             .when(!menu, |d| d.tooltip(tip(match running.len() {
@@ -4227,9 +4228,9 @@ impl Shell {
                                 .flex()
                                 .items_center()
                                 .gap(px(theme::SPACE_12))
-                                .child(div().flex_1().min_w_0().text_size(px(theme::TEXT_MD)).text_color(theme::text()).clipped(what(row, &project)))
+                                .child(div().flex_1().min_w_0().type_md().text_color(theme::text()).clipped(what(row, &project)))
                                 .children(row.ended.map(|at| {
-                                    ago(("strip-work-ago", i), at).flex_none().text_size(px(theme::TEXT_SM)).text_color(theme::muted())
+                                    ago(("strip-work-ago", i), at).flex_none().type_sm().text_color(theme::muted())
                                 })),
                         )
                         .child(
@@ -4237,7 +4238,7 @@ impl Shell {
                                 .flex()
                                 .items_center()
                                 .gap(px(theme::SPACE_6))
-                                .text_size(px(theme::TEXT_SM))
+                                .type_sm()
                                 .text_color(theme::muted())
                                 .when_some(project.clone(), |d, project| d.child(div().min_w_0().clipped(project)).child(dot_sep()))
                                 .child(match stands {
@@ -4283,13 +4284,13 @@ impl Shell {
                             .flex()
                             .flex_col()
                             .gap(px(theme::SPACE_2))
-                            .child(div().text_size(px(theme::TEXT_MD)).font_weight(FontWeight::MEDIUM).text_color(theme::body()).clipped(what))
+                            .child(div().type_md().font_weight(FontWeight::MEDIUM).text_color(theme::body()).clipped(what))
                             .child(
                                 div()
                                     .flex()
                                     .items_center()
                                     .gap(px(theme::SPACE_6))
-                                    .text_size(px(theme::TEXT_SM))
+                                    .type_sm()
                                     .text_color(theme::muted())
                                     .child(div().flex_none().child(project))
                                     .child(dot_sep())
@@ -4482,7 +4483,7 @@ impl Shell {
                 .child(
                     div()
                         .min_w_0()
-                        .text_size(px(theme::TEXT_SM))
+                        .type_sm()
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(if lit { theme::text() } else { theme::muted() })
                         .clipped(says),
@@ -4646,7 +4647,7 @@ impl Shell {
                     }))
                     .child(tab_mark(state, i as f32 * 0.29))
                     .child(icon(if matches!(tab, StripTab::Fork(_)) { Glyph::Fork } else { Glyph::Tasks }, theme::ICON_SM, theme::muted()))
-                    .child(div().min_w_0().text_size(px(theme::TEXT_SM)).font_weight(FontWeight::MEDIUM).text_color(if open || unread { theme::text() } else { theme::muted() }).clipped_as(label.clone(), format!("{label} · {}", match state {
+                    .child(div().min_w_0().type_sm().font_weight(FontWeight::MEDIUM).text_color(if open || unread { theme::text() } else { theme::muted() }).clipped_as(label.clone(), format!("{label} · {}", match state {
                         TabState::Running => "working",
                         TabState::Unread => "replied",
                         TabState::Failed => "stopped on an error",
@@ -4721,7 +4722,7 @@ impl Shell {
                     .child(
                         div()
                             .min_w_0()
-                            .text_size(px(theme::TEXT_SM))
+                            .type_sm()
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(if open { theme::text() } else { theme::muted() })
                             // Cut short, its full name shows with its state.
@@ -4811,7 +4812,7 @@ impl Shell {
                 .border_color(theme::rule())
                 .when(fold_menu, |d| d.bg(theme::wash_selected()))
                 .hover(|s| s.bg(theme::wash_hover()))
-                .text_size(px(theme::TEXT_SM))
+                .type_sm()
                 .text_color(theme::muted())
                 .gap(px(theme::SPACE_6))
                 .when(!fold_menu, |d| d.tooltip(tip(fold_tip(&folded.iter().map(|f| f.3).collect::<Vec<_>>()))))
@@ -4868,7 +4869,7 @@ impl Shell {
                 .border_color(theme::rule())
                 .when(menu, |d| d.bg(theme::wash_selected()))
                 .hover(|s| s.bg(theme::wash_hover()))
-                .text_size(px(theme::TEXT_SM))
+                .type_sm()
                 .text_color(theme::muted())
                 .when(!menu, |d| d.tooltip(tip("Tabs of the other projects. They keep running.")))
                 .when(at_work, |d| d.child(crate::charts::pulse(theme::working(), 0.2).size(px(theme::ICON_XS)).flex_none()))
@@ -5009,10 +5010,10 @@ impl Shell {
         let stalled = console.waiting_for_output(w, &text);
         let state = match text.exit {
             None if stalled => {
-                div().text_color(theme::warning()).text_size(px(theme::TEXT_SM)).font_features(tnum()).child(format!("No output for {quiet}s · check the last step"))
+                div().text_color(theme::warning()).type_sm().font_features(tnum()).child(format!("No output for {quiet}s · check the last step"))
             }
             None if console.stops.is_some() && !at_work => {
-                div().flex_none().text_size(px(theme::TEXT_SM)).font_weight(FontWeight::SEMIBOLD).text_color(theme::muted()).child(
+                div().flex_none().type_sm().font_weight(FontWeight::SEMIBOLD).text_color(theme::muted()).child(
                     if console.stops.as_ref().is_some_and(|s| s.get(1).map(String::as_str) == Some("fork")) {
                         "The fork has stopped"
                     } else {
@@ -5026,7 +5027,7 @@ impl Shell {
                 .items_center()
                 .gap(px(theme::SPACE_6))
                 .child(crate::charts::pulse(theme::working(), 0.0).size(px(theme::ICON_XS)))
-                .child(div().text_size(px(theme::TEXT_SM)).font_weight(FontWeight::SEMIBOLD).text_color(theme::working()).child("Following")),
+                .child(div().type_sm().font_weight(FontWeight::SEMIBOLD).text_color(theme::working()).child("Following")),
             None if console.follows => div().flex_none(),
             None => div()
                 .flex()
@@ -5034,7 +5035,7 @@ impl Shell {
                 .items_center()
                 .gap(px(theme::SPACE_6))
                 .child(crate::charts::pulse(theme::working(), 0.0).size(px(theme::ICON_XS)))
-                .child(div().text_size(px(theme::TEXT_SM)).font_weight(FontWeight::SEMIBOLD).text_color(theme::working()).child("Running")),
+                .child(div().type_sm().font_weight(FontWeight::SEMIBOLD).text_color(theme::working()).child("Running")),
             Some(0) => status(
                 match console.title.as_str() {
                     "coop up" => "Startup complete",
@@ -5091,7 +5092,7 @@ impl Shell {
                                 .flex_1()
                                 .min_w_0()
                                 .font_family(MONO)
-                                .text_size(px(theme::TEXT_BASE))
+                                .type_base()
                                 .text_color(theme::text())
                                 .clipped(console.title.clone()),
                         )
@@ -5164,8 +5165,8 @@ impl Shell {
                             .border_t_1()
                             .border_color(theme::rule())
                             // The prompt is a typed character, not a direction.
-                            .child(div().flex_none().font_family(MONO).text_size(px(theme::TEXT_BASE)).text_color(theme::muted()).child(">"))
-                            .child(div().flex_1().min_w_0().font_family(MONO).text_size(px(theme::TEXT_BASE)).child(self.console_input.clone())),
+                            .child(div().flex_none().font_family(MONO).type_base().text_color(theme::muted()).child(">"))
+                            .child(div().flex_1().min_w_0().font_family(MONO).type_base().child(self.console_input.clone())),
                     )
                 }),
         )
@@ -7130,7 +7131,7 @@ impl Shell {
         let total = timing.iter().map(|(_, t)| t).sum::<f64>();
         let line = div()
             .id(("startup-details", key))
-            .text_size(px(theme::TEXT_SM))
+            .type_sm()
             .text_color(theme::muted())
             .hover(|s| s.text_color(theme::text()))
             .child(format!("Startup · {total:.1}s"));
@@ -7202,7 +7203,7 @@ impl Shell {
                         .gap(px(theme::SPACE_12))
                         .child(
                             div()
-                                .text_size(px(theme::TEXT_LG))
+                                .type_lg()
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(theme::text())
                                 .child(format!("Super Agent · {project}")),
@@ -7329,7 +7330,7 @@ impl Shell {
                             .bg(theme::white(0.08)) // wash: a progress bar's empty track
                             .child(div().h_full().rounded_full().bg(theme::success()).w(relative(d as f32 / n as f32))),
                     )
-                    .child(num(format!("{d} of {n}")).flex_none().text_size(px(theme::TEXT_XS)).text_color(theme::muted()))
+                    .child(num(format!("{d} of {n}")).flex_none().type_xs().text_color(theme::muted()))
             });
             col = col.child(
                 div()
@@ -7354,16 +7355,16 @@ impl Shell {
                                 div()
                                     .flex_1()
                                     .min_w_0()
-                                    .text_size(px(theme::TEXT_MD))
+                                    .type_md()
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(theme::text())
                                     .clipped(run.title.clone()),
                             )
                             .when_some(run.started, |d, at| {
-                                d.child(num(fmt_dur(elapsed(at))).flex_none().text_size(px(theme::TEXT_SM)).text_color(theme::muted()))
+                                d.child(num(fmt_dur(elapsed(at))).flex_none().type_sm().text_color(theme::muted()))
                             }),
                     )
-                    .child(div().flex().items_center().gap(px(theme::SPACE_8)).text_size(px(theme::TEXT_BASE)).child(views::overview::facts(50_000 + ix, run)))
+                    .child(div().flex().items_center().gap(px(theme::SPACE_8)).type_base().child(views::overview::facts(50_000 + ix, run)))
                     .children(bar)
                     .map(|d| {
                         let (doing, action) = self.run_doing(w, run);
@@ -7371,7 +7372,7 @@ impl Shell {
                             d.child(
                                 div()
                                     .id(("agent-side-doing", ix))
-                                    .text_size(px(theme::TEXT_XS))
+                                    .type_xs()
                                     .text_color(theme::muted())
                                     .when(action.is_empty(), |d| d.font_family(MONO))
                                     .when(!action.is_empty(), |d| d.tooltip(tip(action)))
@@ -7447,7 +7448,7 @@ impl Shell {
             }),
         );
         if total == 0 {
-            col = col.child(div().px(px(theme::SPACE_16)).text_size(px(theme::TEXT_MD)).text_color(theme::muted()).child("No tasks in the queue."));
+            col = col.child(div().px(px(theme::SPACE_16)).type_md().text_color(theme::muted()).child("No tasks in the queue."));
         } else {
             col = col
                 .child(div().mx(px(theme::SPACE_16)).mt(px(theme::SPACE_8)).h(px(4.)).flex_none().flex().gap(px(theme::SPACE_2)).children(
@@ -7465,7 +7466,7 @@ impl Shell {
                         .flex()
                         .flex_wrap()
                         .gap_x(px(theme::SPACE_12))
-                        .text_size(px(theme::TEXT_XS))
+                        .type_xs()
                         .text_color(theme::muted())
                         .font_features(tnum())
                         .tooltip(tip("Done counts the tasks finished in the last 24 hours."))
@@ -7518,7 +7519,7 @@ impl Shell {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .text_size(px(theme::TEXT_MD))
+                            .type_md()
                             .text_color(match kind {
                                 0 => theme::muted(),
                                 1 => theme::text(),
@@ -7528,7 +7529,7 @@ impl Shell {
                             .clipped(t.title.clone()),
                     )
                     .when_some(figure, |d, figure| {
-                        d.child(num(figure).flex_none().text_size(px(theme::TEXT_XS)).text_color(theme::muted()))
+                        d.child(num(figure).flex_none().type_xs().text_color(theme::muted()))
                     }),
             );
         }
@@ -7542,7 +7543,7 @@ impl Shell {
                     .flex()
                     .items_center()
                     .gap(px(theme::SPACE_4))
-                    .text_size(px(theme::TEXT_BASE))
+                    .type_base()
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(theme::cyan())
                     .hover(|s| s.text_color(theme::text()))
@@ -7573,7 +7574,7 @@ impl Shell {
                     .flex()
                     .items_center()
                     .gap(px(theme::SPACE_4))
-                    .text_size(px(theme::TEXT_BASE))
+                    .type_base()
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(theme::cyan())
                     .hover(|s| s.text_color(theme::text()))
@@ -7611,7 +7612,7 @@ impl Shell {
                     .rounded(px(theme::RADIUS_6))
                     .hover(|s| s.bg(theme::wash_hover()))
                     .child(div().pt(px(theme::SPACE_2)).child(icon(Glyph::Ai, theme::ICON_SM, theme::muted())))
-                    .child(div().flex_1().min_w_0().text_size(px(theme::TEXT_MD)).line_height(px(theme::LINE_BASE)).text_color(theme::body()).child(ask)) // tighter: a suggestion wraps in the narrow side panel
+                    .child(div().flex_1().min_w_0().type_md().line_height(px(theme::LINE_BASE)).text_color(theme::body()).child(ask)) // tighter: a suggestion wraps in the narrow side panel
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.agent_input.update(cx, |i, cx| i.set_text(ask, cx));
                         this.agent_focus.set(true);
@@ -7818,9 +7819,9 @@ impl Shell {
                         .children(thumb.map(|t| gpui::img(t).size_full().object_fit(gpui::ObjectFit::Contain))),
                 )
             })
-            .child(div().text_size(px(theme::TEXT_BASE)).font_weight(FontWeight::MEDIUM).text_color(theme::text()).clipped(name))
-            .child(div().text_size(px(theme::TEXT_SM)).text_color(if gone { theme::warning() } else { theme::body() }).child(kind))
-            .when(!folder.is_empty(), |d| d.child(div().font_family(MONO).text_size(px(theme::TEXT_XS)).text_color(theme::muted()).clipped(folder)));
+            .child(div().type_base().font_weight(FontWeight::MEDIUM).text_color(theme::text()).clipped(name))
+            .child(div().type_sm().text_color(if gone { theme::warning() } else { theme::body() }).child(kind))
+            .when(!folder.is_empty(), |d| d.child(div().font_family(MONO).type_xs().text_color(theme::muted()).clipped(folder)));
         let (vw, vh) = (f32::from(window.viewport_size().width), f32::from(window.viewport_size().height));
         let x = f32::from(at.x).min(vw - 272.).max(8.);
         let room = if framed { 240. } else { 100. };
@@ -10333,7 +10334,7 @@ impl Shell {
                             .min_w(px(16.))
                             .whitespace_nowrap()
                             .text_align(gpui::TextAlign::Right)
-                            .text_size(px(theme::TEXT_XS))
+                            .type_xs()
                             .font_features(tnum())
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(if warn { theme::attention() } else { theme::muted() })
@@ -10367,7 +10368,7 @@ impl Shell {
             .child(rail_glyph(icon(Glyph::AllProjects.at(rail_state(all, false)), theme::ICON_LG, if all { theme::text() } else { theme::muted() })))
             .child(div().flex_1().min_w_0().text_color(if all { theme::text() } else { theme::body() }).clipped("All projects"))
             .when(!w.runs.is_empty(), |d| {
-                d.child(num(format!("{} running", w.runs.len())).text_size(px(theme::TEXT_SM)).text_color(theme::muted()))
+                d.child(num(format!("{} running", w.runs.len())).type_sm().text_color(theme::muted()))
             })
             .child(rail_slot());
         let mut tree: Vec<gpui::AnyElement> = Vec::new();
@@ -10429,7 +10430,7 @@ impl Shell {
                         d.child(
                             div()
                                 .flex_none()
-                                .text_size(px(theme::TEXT_SM))
+                                .type_sm()
                                 .font_features(tnum())
                                 .text_color(theme::muted())
                                 .child(format!("{open} open")),
@@ -10505,14 +10506,14 @@ impl Shell {
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .text_size(px(theme::TEXT_BASE))
+                                .type_base()
                                 .text_color(if on { theme::text() } else { theme::body() })
                                 .clipped(r.name.clone()),
                         )
                         // Straight to the conversation this window has with that agent.
                         .children(before)
                         .when(!r.step.is_empty(), |d| {
-                            d.child(div().flex_none().text_size(px(theme::TEXT_SM)).text_color(theme::muted()).child(step_word(&r.step)))
+                            d.child(div().flex_none().type_sm().text_color(theme::muted()).child(step_word(&r.step)))
                         })
                         .child(rail_slot().children(last))
                         .into_any_element(),
@@ -10531,7 +10532,7 @@ impl Shell {
                             }
                             cx.notify();
                         }))
-                        .child(div().flex_1().min_w_0().text_size(px(theme::TEXT_BASE)).text_color(theme::muted()).clipped(if unfolded {
+                        .child(div().flex_1().min_w_0().type_base().text_color(theme::muted()).clipped(if unfolded {
                             "Show fewer".to_string()
                         } else {
                             format!("+{folded} more")
@@ -10550,7 +10551,7 @@ impl Shell {
                     .mt(px(theme::SPACE_2))
                     .child(rail_glyph(div().size(px(6.)).rounded_full().bg(theme::cyan())))
                     .child(div().flex_1().min_w_0().text_color(theme::text()).font_weight(FontWeight::MEDIUM).clipped(name.to_string()))
-                    .child(div().flex_none().text_size(px(theme::TEXT_SM)).text_color(theme::muted()).child("Setting up"))
+                    .child(div().flex_none().type_sm().text_color(theme::muted()).child("Setting up"))
                     .child(rail_slot())
                     .into_any_element(),
             );
@@ -10581,7 +10582,7 @@ impl Shell {
                     .pr(px(theme::SPACE_20))
                     .flex()
                     .items_center()
-                    .text_size(px(theme::TEXT_SM))
+                    .type_sm()
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme::muted())
                     .child("Projects")
@@ -10652,7 +10653,7 @@ impl Shell {
                                             .items_center()
                                             .gap(px(theme::SPACE_8))
                                             .text_color(theme::muted())
-                                            .text_size(px(theme::TEXT_BASE))
+                                            .type_base()
                                             .child(crate::charts::pulse(theme::muted(), 0.0).size(px(theme::ICON_XS)))
                                             .child("Reading projects…"),
                                     );
@@ -10674,9 +10675,9 @@ impl Shell {
                                         .hover(|s| s.bg(theme::wash_hover()).border_color(theme::border_hover()))
                                         .on_click(cx.listener(|this, _, _, cx| this.choose_project(cx)))
                                         .child(icon(Glyph::Folder, theme::ICON_LG, theme::muted()))
-                                        .child(div().text_size(px(theme::TEXT_BASE)).font_weight(FontWeight::MEDIUM).text_color(theme::text())
+                                        .child(div().type_base().font_weight(FontWeight::MEDIUM).text_color(theme::text())
                                             .child("Add a project"))
-                                        .child(div().text_size(px(theme::TEXT_XS)).text_color(theme::muted()).child("Choose a folder, or drop one here")),
+                                        .child(div().type_xs().text_color(theme::muted()).child("Choose a folder, or drop one here")),
                                 )
                             })
                             .scrolled(&self.scroll("projects")),
@@ -10772,8 +10773,8 @@ impl Shell {
                                         .relative()
                                         .top(px(0.5))
                                         .ml(px(theme::SPACE_8))
-                                        .text_size(px(theme::TEXT_XL))
-                                        .line_height(px(TITLE_HEIGHT))
+                                        .type_xl()
+                                        .line_height(px(theme::LINE_TITLE)) // shares the page title's line
                                         .font_weight(FontWeight::MEDIUM)
                                         .text_color(theme::muted())
                                         .hover(|s| s.text_color(theme::text()))
@@ -10795,8 +10796,7 @@ impl Shell {
                                 div()
                                     .ml(px(theme::SPACE_2))
                                     .font_family(DISPLAY)
-                                    .text_size(px(TITLE_SIZE))
-                                    .line_height(px(TITLE_HEIGHT))
+                                    .type_title()
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(theme::text())
                                     .flex_none()
@@ -10841,8 +10841,6 @@ impl Shell {
 }
 
 
-const TITLE_SIZE: f32 = theme::TEXT_TITLE;
-const TITLE_HEIGHT: f32 = 28.;
 
 // GPUI aligns box bottoms. Match the title's space below the baseline,
 // (line height - ascent + |descent|) / 2. On macOS raw descent is negative
@@ -10853,8 +10851,8 @@ pub(crate) fn header_text<T: Styled>(label: T, family: &'static str, size: f32, 
         let font = text.resolve_font(&gpui::Font { weight, ..gpui::font(family) });
         text.ascent(font, px(size)) - text.descent(font, px(size)).abs()
     };
-    let delta = span(family, size, weight) - span(DISPLAY, TITLE_SIZE, FontWeight::SEMIBOLD);
-    label.font_family(family).text_size(px(size)).font_weight(weight).line_height(px(TITLE_HEIGHT) + delta)
+    let delta = span(family, size, weight) - span(DISPLAY, theme::TEXT_TITLE, FontWeight::SEMIBOLD);
+    label.font_family(family).text_size(px(size)).font_weight(weight).line_height(px(theme::LINE_TITLE) + delta)
 }
 
 /// Sees every click, scroll and pointer move inside the window, in front or behind, before any
@@ -11007,8 +11005,7 @@ impl Render for Shell {
                 .relative()
                 .bg(theme::bg())
                 .font_family(SANS)
-                .text_size(px(theme::TEXT_MD))
-                .line_height(relative(1.5))
+                .type_md()
                 .text_color(theme::body())
                 .child(viewer)
                 .when_some(self.sheet, |d, sheet| d.child(self.settings_sheet(sheet, w, cx)));
@@ -11052,8 +11049,7 @@ impl Render for Shell {
             .bg(theme::bg())
             .text_color(theme::body())
             .font_family(SANS)
-            .text_size(px(theme::TEXT_MD))
-            .line_height(relative(1.5))
+            .type_md()
             .child(pointer_watch(cx.entity().downgrade()))
             // The drawer's top edge follows the pointer while it is held.
             .on_mouse_move(cx.listener(|this, e: &gpui::MouseMoveEvent, window, cx| {
@@ -11262,7 +11258,7 @@ impl Render for Shell {
                             .child(
                                 div()
                                     .min_w_0()
-                                    .text_size(px(theme::TEXT_MD))
+                                    .type_md()
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(theme::text())
                                     .child(toast.text.clone()),
@@ -12537,7 +12533,7 @@ pub fn need_row_in(
                 .flex()
                 .flex_col()
                 .gap(px(theme::SPACE_1))
-                .child(div().text_size(px(theme::TEXT_LG)).font_weight(FontWeight::MEDIUM).text_color(theme::text()).clipped(title))
+                .child(div().type_lg().font_weight(FontWeight::MEDIUM).text_color(theme::text()).clipped(title))
                 // With the project left out and no detail there is no second line at all.
                 .children((project.is_some() || !n.detail.is_empty()).then(|| match diffstat(&n.detail) {
                     // A fork's row: its change as colored counts and a five-square bar, then the rest.
@@ -12548,7 +12544,7 @@ pub fn need_row_in(
                         .overflow_hidden()
                         .items_center()
                         .gap(px(theme::SPACE_6))
-                        .text_size(px(theme::TEXT_BASE))
+                        .type_base()
                         .text_color(theme::muted())
                         .when_some(project, |d, name| {
                             d.child(div().flex_none().max_w(px(NEED_PROJECT_W)).text_color(theme::body()).clipped(name.to_string())).child(dot_sep())
@@ -12556,14 +12552,14 @@ pub fn need_row_in(
                         .child(
                             big_num("lines-added", "+", added)
                                 .flex_none()
-                                .text_size(px(theme::TEXT_SM))
+                                .type_sm()
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(theme::success()),
                         )
                         .child(
                             big_num("lines-removed", "−", removed)
                                 .flex_none()
-                                .text_size(px(theme::TEXT_SM))
+                                .type_sm()
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(theme::danger()),
                         )
@@ -12592,8 +12588,7 @@ pub fn need_row_in(
                             gpui::HighlightStyle { color: Some(theme::body()), ..Default::default() },
                         )]);
                         div()
-                            .text_size(px(theme::TEXT_BASE))
-                            .line_height(px(theme::LINE_BASE))
+                            .type_base()
                             .text_color(theme::muted())
                             .clamped_styled(2, text, full)
                             .into_any_element()
@@ -12604,7 +12599,7 @@ pub fn need_row_in(
                         .overflow_hidden()
                         .items_center()
                         .gap(px(theme::SPACE_6))
-                        .text_size(px(theme::TEXT_BASE))
+                        .type_base()
                         .text_color(theme::muted())
                         .when_some(project, |d, name| {
                             let d = d.child(div().flex_none().max_w(px(NEED_PROJECT_W)).text_color(theme::body()).clipped(name.to_string()));
@@ -12623,7 +12618,7 @@ pub fn need_row_in(
                     .flex_none()
                     .flex()
                     .justify_end()
-                    .children(n.since.map(|at| ago(("need-since", ix), at).text_size(px(theme::TEXT_SM)).text_color(theme::muted()))),
+                    .children(n.since.map(|at| ago(("need-since", ix), at).type_sm().text_color(theme::muted()))),
             )
             .child(
                 div()

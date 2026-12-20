@@ -249,7 +249,7 @@ fn output_rows(lines: Vec<String>) -> Div {
         .flex()
         .flex_col()
         .text_color(theme::body())
-        .children(lines.into_iter().map(|l| div().min_w_0().font_family(MONO).text_size(px(theme::TEXT_SM)).clipped(l)))
+        .children(lines.into_iter().map(|l| div().min_w_0().font_family(MONO).type_sm().clipped(l)))
 }
 
 /// With every project in view: each project whose preview runs, and its Open button.
@@ -277,8 +277,8 @@ pub fn running_list(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option
             .gap(px(theme::SPACE_12))
             .border_t_1()
             .border_color(theme::rule())
-            .child(div().flex_none().text_size(px(theme::TEXT_MD)).text_color(theme::text()).child(p.name.clone()))
-            .child(div().flex_1().min_w_0().font_family(MONO).text_size(px(theme::TEXT_SM)).text_color(theme::muted()).clipped(address))
+            .child(div().flex_none().type_md().text_color(theme::text()).child(p.name.clone()))
+            .child(div().flex_1().min_w_0().font_family(MONO).type_sm().text_color(theme::muted()).clipped(address))
             .child(match first {
                 Some(link) => ButtonSize::SMALL.button(("preview-open-row", i), "Open", false)
                     .tooltip(tip(link.hint()))

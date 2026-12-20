@@ -307,7 +307,7 @@ impl Render for DragRowView {
             .border_color(alpha(theme::cyan(), 0.6))
             .shadow(theme::shadow_float())
             .font_family(theme::SANS)
-            .text_size(px(theme::TEXT_BASE))
+            .type_base()
             .text_color(theme::text())
             .child(div().clipped(self.0.clone()))
     }
@@ -669,7 +669,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
         shown.push((clock(end, now), "queue empties", "When the last queued task is expected to end, from how long finished tasks took. Tasks that wait for you are not counted.", theme::text()));
     }
     let face = |value: &str, label: &'static str, tint: gpui::Hsla| {
-        div().flex().flex_none().items_baseline().gap(px(theme::SPACE_6)).child(num(value.to_string()).text_size(px(theme::TEXT_MD)).font_weight(FontWeight::SEMIBOLD).text_color(tint)).child(div().text_size(px(theme::TEXT_SM)).text_color(theme::muted()).child(label))
+        div().flex().flex_none().items_baseline().gap(px(theme::SPACE_6)).child(num(value.to_string()).type_md().font_weight(FontWeight::SEMIBOLD).text_color(tint)).child(div().type_sm().text_color(theme::muted()).child(label))
     };
     // The figures wrap onto a second line in a narrow window, never cut in a word.
     let figures = div()
@@ -820,7 +820,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
             .border_1()
             .border_color(release)
             .bg(theme::bg())
-            .text_size(px(theme::TEXT_XS))
+            .type_xs()
             .text_color(theme::body())
             .whitespace_nowrap()
             .cursor_pointer()
@@ -919,7 +919,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                             .top(px(7.))
                             .left(px(x(*at)))
                             .pl(px(theme::SPACE_6))
-                            .text_size(px(theme::TEXT_XS))
+                            .type_xs()
                             .text_color(if *major { theme::muted() } else { theme::faint() })
                             .whitespace_nowrap()
                             .child(label.clone())
@@ -943,7 +943,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                         .gap(px(theme::SPACE_2))
                         .rounded_full()
                         .bg(theme::cyan())
-                        .text_size(px(theme::TEXT_XS))
+                        .type_xs()
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme::bg())
                         .occlude()
@@ -1021,14 +1021,14 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
             .px(px(theme::SPACE_4))
             .child(div().size(px(8.)).rounded(px(theme::RADIUS_4)).bg(theme::muted()))
             .child(div().font_weight(FontWeight::MEDIUM).text_color(theme::text()).child(p.name.clone()))
-            .child(num(format!("{open} open")).text_size(px(theme::TEXT_SM)).text_color(theme::muted()))
-            .when(live > 0, |d| d.child(num(format!("{live} running")).text_size(px(theme::TEXT_SM)).text_color(theme::working())))
+            .child(num(format!("{open} open")).type_sm().text_color(theme::muted()))
+            .when(live > 0, |d| d.child(num(format!("{live} running")).type_sm().text_color(theme::working())))
             // While a queued task is dragged: the forks it can be dropped on, and a new one.
             .when(cx.has_active_drag(), |d| {
                 let chip = |id: (&'static str, usize), label: String| {
-                    div().id(id).ml(px(theme::SPACE_6)).h(px(22.)).px(px(theme::SPACE_8)).flex().flex_none().items_center().gap(px(theme::SPACE_6)).rounded(px(theme::RADIUS_6)).border_1().border_dashed().border_color(alpha(theme::cyan(), 0.5)).text_size(px(theme::TEXT_SM)).text_color(theme::body()).drag_over::<DragRow>(|s, _, _, _| s.bg(alpha(theme::cyan(), 0.18)).text_color(theme::text())).child(icon(Glyph::Fork, theme::ICON_SM, theme::cyan())).child(label)
+                    div().id(id).ml(px(theme::SPACE_6)).h(px(22.)).px(px(theme::SPACE_8)).flex().flex_none().items_center().gap(px(theme::SPACE_6)).rounded(px(theme::RADIUS_6)).border_1().border_dashed().border_color(alpha(theme::cyan(), 0.5)).type_sm().text_color(theme::body()).drag_over::<DragRow>(|s, _, _, _| s.bg(alpha(theme::cyan(), 0.18)).text_color(theme::text())).child(icon(Glyph::Fork, theme::ICON_SM, theme::cyan())).child(label)
                 };
-                d.child(div().ml(px(theme::SPACE_8)).text_size(px(theme::TEXT_SM)).text_color(theme::muted()).child("Drop on"))
+                d.child(div().ml(px(theme::SPACE_8)).type_sm().text_color(theme::muted()).child("Drop on"))
                     .children(p.forks.iter().enumerate().map(|(k, f)| {
                         let (name, running) = (f.name.clone(), f.running);
                         chip(("fork-drop", i * 64 + k), f.name.clone()).on_drop(cx.listener(move |this, d: &DragRow, _, cx| this.drop_on_fork(d, &name, running, cx)))
@@ -1059,11 +1059,11 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                         .gap(px(theme::SPACE_8))
                         .child(agent_icon(&r.agent, r.kind, theme::ICON_SM, theme::text()))
                         .child(
-                            div().min_w_0().text_size(px(theme::TEXT_BASE)).font_weight(FontWeight::MEDIUM).text_color(theme::text()).clipped(name),
+                            div().min_w_0().type_base().font_weight(FontWeight::MEDIUM).text_color(theme::text()).clipped(name),
                         )
-                        .child(num(count.to_string()).text_size(px(theme::TEXT_XS)).text_color(theme::muted()))
+                        .child(num(count.to_string()).type_xs().text_color(theme::muted()))
                         .child(div().flex_1())
-                        .when_some(r.started, |d, at| d.child(num(fmt_dur(elapsed(at))).text_size(px(theme::TEXT_XS)).text_color(theme::working()))),
+                        .when_some(r.started, |d, at| d.child(num(fmt_dur(elapsed(at))).type_xs().text_color(theme::working()))),
                 )
                 .child(
                     div().relative().flex_1().h_full().overflow_hidden().child(
@@ -1113,7 +1113,7 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                 .or_else(|| recorded_work(stages?).map(|time| format!("{time} work")));
             // What the bar says about itself, to its right.
             let says: Div = {
-                let line = div().flex().min_w_0().items_center().gap(px(theme::SPACE_6)).text_size(px(theme::TEXT_XS)).whitespace_nowrap();
+                let line = div().flex().min_w_0().items_center().gap(px(theme::SPACE_6)).type_xs().whitespace_nowrap();
                 match it.kind {
                     _ if t.more.needs_host.is_some() => line
                         .text_color(theme::attention())
@@ -1249,12 +1249,12 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .text_size(px(theme::TEXT_MD))
+                                .type_md()
                                 .text_color(if done { theme::muted() } else { theme::text() })
                                 .clipped(t.title.clone()),
                         )
                         .when(t.total > 0 && !done, |d| {
-                            d.child(num(format!("{}/{}", t.done, t.total)).flex_none().text_size(px(theme::TEXT_XS)).text_color(theme::muted()))
+                            d.child(num(format!("{}/{}", t.done, t.total)).flex_none().type_xs().text_color(theme::muted()))
                         }),
                 )
                 .child(
@@ -1285,8 +1285,8 @@ pub fn render(shell: &Shell, w: &World, projects: &[&Project], shown: &[(&Projec
                                         .justify_center()
                                         .child(
                                             num((order + 1).to_string())
-                                                .text_size(px(theme::TEXT_XS))
-                                                .line_height(px(12.)) // scale: the order number fits inside a 14-point bar with its border
+                                                .type_xs()
+                                                .line_height(px(theme::LINE_MARK)) // tighter: the order number fits inside a 14-point bar with its border
                                                 .text_color(alpha(color, 0.9)),
                                         ),
                                 ),

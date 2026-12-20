@@ -221,18 +221,20 @@ pub fn shadow_float() -> Vec<gpui::BoxShadow> {
 // `theme::tests` fails on a literal off these scales in a file it checks.
 
 /// Text sizes, smallest first. The line heights that go with them follow.
-pub const TEXT_MARK: f32 = 10.; // the count that hangs under a list row's pull or push icon, and nothing else
+pub const TEXT_MARK: f32 = 10.; // a keycap, and the count that hangs under a list row's pull or push icon
 pub const TEXT_XS: f32 = 11.5; // chips, tags, counts, axis labels
 pub const TEXT_SM: f32 = 12.; // meta lines, section labels
 pub const TEXT_BASE: f32 = 12.5; // body, controls, tooltips, notices
 pub const TEXT_MD: f32 = 13.; // menu rows, rows in a dense list, fields
 pub const TEXT_LG: f32 = 13.5; // panel headings, empty-state titles, card titles, reading text
-pub const TEXT_XL: f32 = 17.; // side-panel and dialog titles, the breadcrumb, in DISPLAY
+pub const TEXT_XL: f32 = 17.; // side-panel and dialog titles in DISPLAY; the breadcrumb in SANS
 pub const TEXT_TITLE: f32 = 22.; // page titles, in DISPLAY
 pub const TEXT_FIGURE: f32 = 30.; // the figure on a tile, in DISPLAY
-/// Line heights, one per text size above. A title that wraps in a narrow card may take the next
-/// tighter one, and reading text, code or a log over several lines the next looser one; the line
-/// that does so says why in a comment.
+/// Line heights, one per text size above, set with it through `Typeset`, never alone and never as a
+/// fraction of the size. A title that wraps in a narrow card may take the next tighter one, and
+/// reading text, code or a log over several lines the next looser one; the line that does so says
+/// why in a comment (`// tighter:`, `// looser:`, `// shares` the line box of what is beside it).
+pub const LINE_MARK: f32 = 12.; // TEXT_MARK
 pub const LINE_XS: f32 = 16.; // TEXT_XS
 pub const LINE_SM: f32 = 17.; // TEXT_SM
 pub const LINE_BASE: f32 = 18.; // TEXT_BASE
@@ -290,6 +292,45 @@ pub const ICON_XS: f32 = 11.;
 pub const ICON_SM: f32 = 13.;
 pub const ICON_MD: f32 = 15.;
 pub const ICON_LG: f32 = 17.;
+
+/// A text size and its line height, set together: one call per size, so a text never takes its
+/// line height from a parent of another size. A line that needs another line height says why
+/// beside its `.line_height(..)`.
+pub trait Typeset: gpui::Styled + Sized {
+    fn type_mark(self) -> Self {
+        self.text_size(gpui::px(TEXT_MARK)).line_height(gpui::px(LINE_MARK))
+    }
+    fn type_xs(self) -> Self {
+        self.text_size(gpui::px(TEXT_XS)).line_height(gpui::px(LINE_XS))
+    }
+    fn type_sm(self) -> Self {
+        self.text_size(gpui::px(TEXT_SM)).line_height(gpui::px(LINE_SM))
+    }
+    fn type_base(self) -> Self {
+        self.text_size(gpui::px(TEXT_BASE)).line_height(gpui::px(LINE_BASE))
+    }
+    fn type_md(self) -> Self {
+        self.text_size(gpui::px(TEXT_MD)).line_height(gpui::px(LINE_MD))
+    }
+    fn type_lg(self) -> Self {
+        self.text_size(gpui::px(TEXT_LG)).line_height(gpui::px(LINE_LG))
+    }
+    /// Reading text: an agent's message, a description, a task's file.
+    fn type_read(self) -> Self {
+        self.text_size(gpui::px(TEXT_LG)).line_height(gpui::px(LINE_READ))
+    }
+    fn type_xl(self) -> Self {
+        self.text_size(gpui::px(TEXT_XL)).line_height(gpui::px(LINE_XL))
+    }
+    fn type_title(self) -> Self {
+        self.text_size(gpui::px(TEXT_TITLE)).line_height(gpui::px(LINE_TITLE))
+    }
+    fn type_figure(self) -> Self {
+        self.text_size(gpui::px(TEXT_FIGURE)).line_height(gpui::px(LINE_FIGURE))
+    }
+}
+
+impl<T: gpui::Styled> Typeset for T {}
 
 /// Figures that keep their width, so a changing number does not shift its row.
 pub fn tnum() -> FontFeatures {
@@ -664,7 +705,8 @@ pub(crate) mod tests {
     /// A public one comes first: a private method may share the name.
     fn function<'a>(source: &'a str, name: &str) -> Option<(&'a str, usize)> {
         let lines: Vec<&str> = source.lines().collect();
-        let at = |head: String| lines.iter().position(|l| l.trim_start().starts_with(&head));
+        // A generic function's name is followed by its parameters' `<`.
+        let at = |head: String| lines.iter().position(|l| [head.clone(), format!("{}<", &head[..head.len() - 1])].iter().any(|h| l.trim_start().starts_with(h.as_str())));
         let start = at(format!("pub fn {name}(")).or_else(|| at(format!("pub(crate) fn {name}("))).or_else(|| at(format!("fn {name}(")))?;
         let indent = lines[start].len() - lines[start].trim_start().len();
         let end = (start..lines.len()).find(|&i| lines[i] == format!("{}}}", " ".repeat(indent)))?;
@@ -708,6 +750,78 @@ pub(crate) mod tests {
             assert!(files.iter().any(|(f, _)| f == name), "{name} is gone: take it off NOT_YET");
         }
         assert!(wrong.is_empty(), "sizes off the scales in theme.rs; use its names:\n{}", wrong.join("\n"));
+    }
+
+    /// Each text size or line height of `source` not set from the theme's pairs, as "line: why". A
+    /// size is set with `Typeset` (`.type_md()`), which sets its line height with it; a
+    /// `.line_height(px(theme::LINE_*))` after it overrides the pair and says why on its line
+    /// (`// looser:`, `// tighter:`, `// shares`). `header_text` and `ButtonSize::typeset` set both
+    /// from the names they are given. A line that says `// scale:` and why is left alone.
+    fn loose_type(source: &str) -> Vec<String> {
+        let setters: Vec<(usize, usize)> =
+            ["header_text", "typeset"].iter().filter_map(|name| function(source, name)).map(|(body, at)| (at, at + body.lines().count())).collect();
+        let mut found = Vec::new();
+        for (n, line) in source.lines().enumerate().map(|(n, line)| (n + 1, line)) {
+            if line.contains("// scale:") || setters.iter().any(|&(from, to)| (from..to).contains(&n)) {
+                continue;
+            }
+            if line.contains(".text_size(") {
+                found.push(format!("{n}: a text size set alone; use the Typeset pair, .type_md()"));
+            }
+            for (at, _) in line.match_indices(".line_height(") {
+                let arg = &line[at + 13..];
+                if arg.starts_with(')') {
+                    continue; // `window.line_height()` reads the line height; it sets nothing
+                }
+                if !arg.starts_with("px(theme::LINE_") && !arg.starts_with("px(crate::theme::LINE_") {
+                    found.push(format!("{n}: a line height not named LINE_*"));
+                } else if !["// looser:", "// tighter:", "// shares"].iter().any(|why| line.contains(why)) {
+                    found.push(format!("{n}: a line height that overrides its size's pair says why"));
+                }
+            }
+            for short in [".text_xs()", ".text_sm()", ".text_base()", ".text_lg()", ".text_xl()", ".text_2xl()", ".text_3xl()"] {
+                if line.contains(short) {
+                    found.push(format!("{n}: GPUI's {short} is off the scale; use the Typeset pair"));
+                }
+            }
+        }
+        found
+    }
+
+    #[test]
+    fn text_takes_its_size_and_line_height_from_the_theme_together() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = Vec::new();
+        sources(&root, &root, &mut files);
+        let wrong: Vec<String> = files
+            .iter()
+            .filter(|(name, _)| name != "theme.rs")
+            .flat_map(|(name, source)| loose_type(source).into_iter().map(move |w| format!("{name}:{w}")))
+            .collect();
+        assert!(wrong.is_empty(), "text sizes and line heights come from theme.rs in pairs:\n{}", wrong.join("\n"));
+    }
+
+    #[test]
+    fn loose_type_is_found_and_pairs_pass() {
+        let source = [
+            "div().text_size(px(14.))", // scale: the sample's own off-scale size
+            ".line_height(relative(1.5))",
+            ".text_size(px(size))",
+            ".line_height(px(theme::TEXT_MARK))",
+            ".text_sm()",
+            ".text_size(px(theme::TEXT_SM))",
+            ".type_md().line_height(px(theme::LINE_LG))",
+            ".type_md().line_height(px(theme::LINE_LG)) // looser: a comment reads as a paragraph",
+            ".type_sm()",
+            "let h = window.line_height();",
+            ".line_height(px(ROW)) // scale: a diff row keeps its height",
+            "fn header_text(size: f32) {",
+            "    x.text_size(px(size)).line_height(px(theme::LINE_TITLE) + delta)",
+            "}",
+        ]
+        .join("\n");
+        let found: Vec<String> = loose_type(&source).iter().map(|w| w.split(':').next().unwrap().to_string()).collect();
+        assert_eq!(found, ["1", "2", "3", "4", "5", "6", "7"]);
     }
 
     /// Each `.opacity(` in `source` used as a state, as "line: text". Left alone: a shadow or scrim

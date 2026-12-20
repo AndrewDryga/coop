@@ -1066,7 +1066,7 @@ pub fn render(shell: &Shell, w: &World, form: &Form, source: &Source, held: Opti
         .pt(px(theme::SPACE_12))
         .border_t_1()
         .border_color(theme::rule())
-        .child(div().flex_1().min_w_0().text_color(theme::muted()).text_size(px(theme::TEXT_SM)).child(if let Some(reason) = stale {
+        .child(div().flex_1().min_w_0().text_color(theme::muted()).type_sm().child(if let Some(reason) = stale {
             // Reload preview stands beside it, as the footer's button.
             notice(Tone::Warn, "The preview is out of date", reason)
         } else if let Some(reason) = branch {
@@ -1192,7 +1192,7 @@ fn compose(
                 .items_center()
                 .gap(px(theme::SPACE_6))
                 .ml(px(theme::SPACE_8))
-                .text_size(px(theme::TEXT_SM))
+                .type_sm()
                 .text_color(theme::working())
                 .child(crate::charts::working(Glyph::Ai, theme::ICON_SM, theme::working()))
                 .child("Writing a summary…"),
@@ -1228,7 +1228,7 @@ fn compose(
                         }
                     }),
                 ))
-                .child(div().flex_1().min_w_0().text_size(px(theme::TEXT_SM)).text_color(theme::muted()).child(if form.images {
+                .child(div().flex_1().min_w_0().type_sm().text_color(theme::muted()).child(if form.images {
                     match draft.image_branch() {
                         Some(branch) => format!("Screenshots go to {branch} in this repository, outside the code diff."),
                         None => "Attached to the pull request description.".to_string(),
@@ -1268,7 +1268,7 @@ fn compose(
                 .flex_col()
                 .gap(px(theme::SPACE_8))
                 .p(px(theme::PAD_CARD))
-                .text_size(px(theme::TEXT_MD))
+                .type_md()
                 .text_color(theme::body())
                 .child(
                     div().flex().items_center().gap(px(theme::SPACE_8)).child(icon(Glyph::TaskDone, theme::ICON_MD, theme::success())).child(
@@ -1310,7 +1310,7 @@ fn compose(
                     .items_center()
                     .gap(px(theme::SPACE_6))
                     .text_color(theme::muted())
-                    .text_size(px(theme::TEXT_XS))
+                    .type_xs()
                     .child(icon(Glyph::Commit, theme::ICON_SM, theme::muted()))
                     .children(draft.commits_for(task).iter().map(|sha| {
                         div()

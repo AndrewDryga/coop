@@ -256,7 +256,7 @@ fn scramble_rows(rows: usize, seed: usize, height: f32) -> Div {
             .flex()
             .items_center()
             .when(i > 0, |d| d.border_t_1().border_color(theme::rule()))
-            .child(scramble(18 + (i * 7) % 13, seed + i).text_size(px(theme::TEXT_SM)))
+            .child(scramble(18 + (i * 7) % 13, seed + i).type_sm())
     }))
 }
 
@@ -442,7 +442,7 @@ fn diagram(shell: &Shell, w: &World, sources: &[usize], hosts: &[Reached], cx: &
                     .flex()
                     .items_center()
                     .gap(px(theme::SPACE_6))
-                    .text_size(px(theme::TEXT_SM))
+                    .type_sm()
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme::muted())
                     .child(icon(glyph, theme::ICON_SM, theme::muted()))
@@ -473,7 +473,7 @@ fn diagram(shell: &Shell, w: &World, sources: &[usize], hosts: &[Reached], cx: &
             _ if r.rate > 50.0 => theme::body(),
             _ => theme::muted(),
         };
-        let right = num(said.clone()).text_size(px(theme::TEXT_SM)).text_color(said_color).when(bold, |d| d.font_weight(FontWeight::SEMIBOLD));
+        let right = num(said.clone()).type_sm().text_color(said_color).when(bold, |d| d.font_weight(FontWeight::SEMIBOLD));
         // The traffic of the last 30 seconds, in its own slot beside the figure. A host with none
         // has no chart, and its name takes the slot.
         let activity = (!blocked && !r.unused).then(|| {
@@ -530,7 +530,7 @@ fn diagram(shell: &Shell, w: &World, sources: &[usize], hosts: &[Reached], cx: &
                         .flex_1()
                         .min_w_0()
                         .font_family(MONO)
-                        .text_size(px(theme::TEXT_SM))
+                        .type_sm()
                         .text_color(if r.unused { theme::body() } else { theme::text() })
                         .id(("network-host", i))
                         // A long name loses its middle: its first label and its domain stay.
@@ -585,8 +585,8 @@ fn diagram(shell: &Shell, w: &World, sources: &[usize], hosts: &[Reached], cx: &
                 Verdict::Unknown => theme::muted(),
             };
             let dot = div().size(px(6.)).flex_none().rounded_full();
-            let name = div().flex_1().min_w_0().font_family(MONO).text_size(px(theme::TEXT_SM)).text_color(theme::text());
-            let said = div().flex_none().text_size(px(theme::TEXT_SM)).text_color(if r.pending { theme::attention() } else { theme::muted() });
+            let name = div().flex_1().min_w_0().font_family(MONO).type_sm().text_color(theme::text());
+            let said = div().flex_none().type_sm().text_color(if r.pending { theme::attention() } else { theme::muted() });
             div()
                 .id(("hidden-host", i))
                 .h(px(theme::HEIGHT_REGULAR))
@@ -606,7 +606,7 @@ fn diagram(shell: &Shell, w: &World, sources: &[usize], hosts: &[Reached], cx: &
                     .flex()
                     .items_center()
                     .gap(px(theme::SPACE_6))
-                    .text_size(px(theme::TEXT_SM))
+                    .type_sm()
                     .text_color(theme::body())
                     .hover(|s| s.text_color(theme::text()))
                     .font_features(theme::tnum())
@@ -653,10 +653,10 @@ fn diagram(shell: &Shell, w: &World, sources: &[usize], hosts: &[Reached], cx: &
                         .min_w_0()
                         .flex()
                         .flex_col()
-                        .child(div().font_weight(FontWeight::MEDIUM).text_color(theme::text()).line_height(px(theme::LINE_SM)).clipped(s.name.clone())) // name and detail stack in one row of fixed height
-                        .child(div().text_size(px(theme::TEXT_SM)).line_height(px(theme::LINE_XS)).text_color(theme::muted()).clipped(s.detail.clone())), // tighter: under the name, in one row of fixed height
+                        .child(div().type_md().line_height(px(theme::LINE_SM)).font_weight(FontWeight::MEDIUM).text_color(theme::text()).clipped(s.name.clone())) // tighter: name and detail stack in one row of fixed height
+                        .child(div().type_sm().line_height(px(theme::LINE_XS)).text_color(theme::muted()).clipped(s.detail.clone())), // tighter: under the name, in one row of fixed height
                 )
-                .when(rate > 50.0, |d| d.child(num(fmt_rate(rate as f64)).flex_none().text_size(px(theme::TEXT_SM)).text_color(theme::body()))),
+                .when(rate > 50.0, |d| d.child(num(fmt_rate(rate as f64)).flex_none().type_sm().text_color(theme::body()))),
         )
     });
 
@@ -689,7 +689,7 @@ fn diagram(shell: &Shell, w: &World, sources: &[usize], hosts: &[Reached], cx: &
                 .flex()
                 .items_center()
                 .bg(theme::surface())
-                .text_size(px(theme::TEXT_SM))
+                .type_sm()
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(theme::cyan())
                 .child(if sources.len() == 1 { "Agent" } else { "Agents" }),
@@ -718,8 +718,8 @@ fn diagram(shell: &Shell, w: &World, sources: &[usize], hosts: &[Reached], cx: &
                             .bg(theme::raised())
                             .border_1()
                             .border_color(theme::ring())
-                            .child(scramble(9, 90 + i).text_size(px(theme::TEXT_BASE)))
-                            .child(scramble(6, 95 + i).text_size(px(theme::TEXT_SM)))
+                            .child(scramble(9, 90 + i).type_base())
+                            .child(scramble(6, 95 + i).type_sm())
                     }));
                 }
                 None => {
@@ -794,7 +794,7 @@ impl PageRange {
                 "Already showing the oldest connections",
             )
         };
-        div().flex().items_center().gap(px(theme::SPACE_4)).when(total > 0, |d| d.child(num(count).text_size(px(theme::TEXT_SM)).text_color(theme::muted()))).when(
+        div().flex().items_center().gap(px(theme::SPACE_4)).when(total > 0, |d| d.child(num(count).type_sm().text_color(theme::muted()))).when(
             self.limit > 0.,
             |d| {
                 d.child(arrow(back, Glyph::Left, newer, self.newer, self.top > 0., newest)).child(arrow(
@@ -879,7 +879,7 @@ fn log(shell: &Shell, w: &World, height: f32, cx: &mut Context<Shell>) -> Div {
                             .flex_1()
                             .min_w_0()
                             .font_family(MONO)
-                            .text_size(px(theme::TEXT_SM))
+                            .type_sm()
                             .text_color(theme::text())
                             .clipped(address(&e.host, e.port, &e.proto)),
                     )
@@ -887,7 +887,7 @@ fn log(shell: &Shell, w: &World, height: f32, cx: &mut Context<Shell>) -> Div {
                         // The size, in front of a faint graph of the traffic that led up to it.
                         d.child(figure(
                             Some(div().child(charts::backdrop(before(e), theme::cyan()).size_full())),
-                            num(fmt_bytes(b as f64)).min_w(px(64.)).text_size(px(theme::TEXT_SM)).font_weight(FontWeight::MEDIUM).text_color(theme::text()),
+                            num(fmt_bytes(b as f64)).min_w(px(64.)).type_sm().font_weight(FontWeight::MEDIUM).text_color(theme::text()),
                         ))
                     }),
             )
@@ -897,7 +897,7 @@ fn log(shell: &Shell, w: &World, height: f32, cx: &mut Context<Shell>) -> Div {
                     .flex()
                     .items_center()
                     .gap(px(theme::SPACE_6))
-                    .text_size(px(theme::TEXT_SM))
+                    .type_sm()
                     .text_color(theme::muted())
                     .when(e.verdict != Verdict::Allowed, |d| d.child(div().flex_none().font_weight(FontWeight::MEDIUM).text_color(color).child(word)).child(dot_sep()))
                     .child(num(clock(e.at)).flex_none())
@@ -1063,7 +1063,7 @@ fn runs(shell: &mut Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                     .w(px(58.))
                     .flex_none()
                     .text_align(gpui::TextAlign::Right)
-                    .text_size(px(theme::TEXT_SM))
+                    .type_sm()
                     .text_color(theme::muted()),
             )
     });
@@ -1145,7 +1145,7 @@ pub fn render(shell: &mut Shell, w: &World, window: &mut Window, cx: &mut Contex
         .flex()
         .items_center()
         .gap(px(theme::SPACE_16))
-        .text_size(px(theme::TEXT_SM))
+        .type_sm()
         .text_color(theme::muted())
         .child(key(div().size(px(6.)).rounded_full().bg(theme::success()), "Reached"))
         .child(key(
@@ -1167,7 +1167,7 @@ pub fn render(shell: &mut Shell, w: &World, window: &mut Window, cx: &mut Contex
                 .items_center()
                 .gap(px(theme::SPACE_12))
                 .when_some(last, |d, at| {
-                    d.child(ago_after("net-last-activity", "Last activity", at).min_w_0().text_size(px(theme::TEXT_BASE)).text_color(theme::muted()))
+                    d.child(ago_after("net-last-activity", "Last activity", at).min_w_0().type_base().text_color(theme::muted()))
                 }),
         ))
         .when_some(warn, |d, text| {
@@ -1228,7 +1228,7 @@ pub fn render(shell: &mut Shell, w: &World, window: &mut Window, cx: &mut Contex
                             div()
                                 .px(px(theme::SPACE_16))
                                 .py(px(if traffic.basis.is_empty() { 6. } else { 12. }))
-                                .text_size(px(theme::TEXT_BASE))
+                                .type_base()
                                 .text_color(theme::muted())
                                 .child(traffic.basis),
                         ),
@@ -1341,14 +1341,14 @@ pub fn header_action(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
                                 div()
                                     .flex_1()
                                     .min_w_0()
-                                    .text_size(px(theme::TEXT_MD))
+                                    .type_md()
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(theme::text())
                                     .clipped(name),
                             )
                             .children(label),
                     )
-                    .child(div().text_size(px(theme::TEXT_SM)).text_color(theme::muted()).clipped(detail))
+                    .child(div().type_sm().text_color(theme::muted()).clipped(detail))
                     .on_click(cx.listener(open(p, fork)))
             });
             d.child(gpui::deferred(menu.top(relative(1.)).right_0().below_gap(6.).children(rows)))
@@ -1390,7 +1390,7 @@ fn network_settings(mode: &str, services: bool, locked: Option<&'static str>, cx
         .mt(px(theme::SPACE_16))
         .flex()
         .flex_col()
-        .text_size(px(theme::TEXT_MD))
+        .type_md()
         .text_color(theme::text())
         .child(div().flex().items_center().justify_between().child(crate::approve::MODE_TITLE).child(modes))
         .child(
@@ -1427,7 +1427,7 @@ fn settings_preview(settings: &crate::approve::Settings) -> Div {
         .flex_col()
         .gap(px(theme::SPACE_8))
         .font_family(MONO)
-        .text_size(px(theme::TEXT_BASE))
+        .type_base()
         .text_color(theme::body())
         .child(
             div()
@@ -1489,7 +1489,7 @@ fn review_row(row: &crate::approve::Row) -> Div {
                 .w(px(10.))
                 .flex_none()
                 .font_family(MONO)
-                .text_size(px(theme::TEXT_MD))
+                .type_md()
                 .line_height(px(theme::LINE_LG)) // shares the line box of the names beside it
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(color)
@@ -1499,15 +1499,15 @@ fn review_row(row: &crate::approve::Row) -> Div {
             div()
                 .flex_1()
                 .min_w_0()
-                .line_height(px(theme::LINE_LG)) // one line box for the names and the details, so the rows keep one height
-                .when(names, |d| d.text_size(px(theme::TEXT_BASE)).font_weight(FontWeight::MEDIUM).text_color(theme::body()))
+                .when(names, |d| d.type_base().font_weight(FontWeight::MEDIUM).text_color(theme::body()))
                 .when(!names, |d| {
-                    d.font_family(MONO).text_size(px(if detail { theme::TEXT_XS } else { theme::TEXT_BASE })).text_color(if detail || row.mark == '-' {
+                    d.font_family(MONO).when(detail, |d| d.type_xs()).when(!detail, |d| d.type_sm()).text_color(if detail || row.mark == '-' {
                         theme::muted()
                     } else {
                         theme::text()
                     })
                 })
+                .line_height(px(theme::LINE_LG)) // shares one line box for the names and the details, so the rows keep one height
                 .when(row.mark == '-', |d| d.line_through())
                 .child(row.text.clone()),
         )
@@ -1526,7 +1526,7 @@ fn review_part(part: &crate::approve::Part) -> Div {
                 .gap(px(theme::SPACE_8))
                 .child(
                     div()
-                        .text_size(px(theme::TEXT_SM))
+                        .type_sm()
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme::muted())
                         .child(if part.title.is_empty() { "The request".to_string() } else { part.title.clone() }),
@@ -1580,7 +1580,7 @@ fn review_frame(
 
 fn change_count(sign: &str, n: usize, color: gpui::Hsla) -> Option<Div> {
     (n > 0)
-        .then(|| num(format!("{sign}{n}")).text_size(px(theme::TEXT_SM)).font_weight(FontWeight::SEMIBOLD).text_color(color))
+        .then(|| num(format!("{sign}{n}")).type_sm().font_weight(FontWeight::SEMIBOLD).text_color(color))
 }
 
 /// The side panel for a project whose file asks for access you have not approved. It reads the
@@ -1594,7 +1594,7 @@ fn service_ports(shell: &Shell, labels: &[String], cx: &mut Context<Shell>) -> D
     let busy = shell.service_adding.clone();
     div()
         .mt(px(theme::SPACE_16))
-        .child(div().text_size(px(theme::TEXT_SM)).font_weight(FontWeight::SEMIBOLD).text_color(theme::muted()).child("Services with no known port"))
+        .child(div().type_sm().font_weight(FontWeight::SEMIBOLD).text_color(theme::muted()).child("Services with no known port"))
         .child(panel().mt(px(theme::SPACE_8)).p(px(theme::SPACE_12)).bg(theme::bg()).flex().flex_col().gap(px(theme::SPACE_12)).children(
             labels.iter().map(|label| {
                 let field = shell.service_port(label, cx);
@@ -1623,8 +1623,8 @@ fn service_ports(shell: &Shell, labels: &[String], cx: &mut Context<Shell>) -> D
                             .flex()
                             .items_center()
                             .gap(px(theme::SPACE_8))
-                            .child(div().flex_1().min_w_0().font_family(MONO).text_size(px(theme::TEXT_BASE)).text_color(theme::text()).clipped(format!("service {label}")))
-                            .child(crate::controls::text_field(&field).w(px(96.)).text_size(px(theme::TEXT_MD)).font_family(MONO))
+                            .child(div().flex_1().min_w_0().font_family(MONO).type_base().text_color(theme::text()).clipped(format!("service {label}")))
+                            .child(crate::controls::text_field(&field).w(px(96.)).type_md().font_family(MONO))
                             .child(button),
                     )
                     .children(refused.map(|why| notice(Tone::Warn, "The rule was not added", why)))
@@ -1739,7 +1739,7 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
 
     let foot =
         div().flex_none().min_h(px(60.)).px(px(theme::SPACE_20)).py(px(theme::SPACE_16)).flex().flex_col().gap(px(theme::SPACE_12)).border_t_1().border_color(theme::rule());
-    let said = |text: String, color: gpui::Hsla| div().text_size(px(theme::TEXT_MD)).line_height(px(theme::LINE_MD)).text_color(color).child(text);
+    let said = |text: String, color: gpui::Hsla| div().type_md().text_color(color).child(text);
     // What this panel already saved, when that left another review to answer: a ⚠ is what the save
     // left out, such as an SSH host with no key.
     let foot = foot.children(review.earlier.iter().map(|line| {
@@ -1918,7 +1918,7 @@ pub fn approval_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Opti
         }
     };
 
-    let worktree = main_of(w, &name).map(|m| div().min_w_0().text_size(px(theme::TEXT_BASE)).text_color(theme::muted()).clipped(format!("worktree of {}", m.name)));
+    let worktree = main_of(w, &name).map(|m| div().min_w_0().type_base().text_color(theme::muted()).clipped(format!("worktree of {}", m.name)));
     let close = icon_button("close-approval", Glyph::Close, "Closes the panel. The request keeps waiting.").on_click(cx.listener(|this, _, _, cx| this.close_approval(cx)));
     Some(review_frame((label, color), name, worktree, close, headline, body, (!quiet).then_some(foot)))
 }
@@ -1952,7 +1952,7 @@ fn also_starts(uses: &[crate::start::StartUse]) -> Option<Div> {
             .flex()
             .items_center()
             .gap(px(theme::SPACE_8))
-            .text_size(px(theme::TEXT_MD))
+            .type_md()
             .child(div().flex_none().max_w(px(140.)).text_color(theme::text()).clipped(u.name.clone()))
             .child(div().flex_1().min_w_0().font_family(MONO).text_color(theme::muted()).clipped_as(folder, u.path.clone()))
             .when(!ports.is_empty(), |d| d.child(div().flex_none().text_color(theme::muted()).child(ports)))
@@ -1991,7 +1991,7 @@ pub fn services_panel(shell: &Shell, cx: &mut Context<Shell>) -> Option<Div> {
         .children(review.parts.iter().filter(|p| !p.rows.is_empty()).map(review_part))
         .children(also_starts(&session.start_uses()))
         .scrolled(&shell.scroll("services-body"));
-    let said = |text: String, color: gpui::Hsla| div().text_size(px(theme::TEXT_MD)).line_height(px(theme::LINE_MD)).text_color(color).child(text);
+    let said = |text: String, color: gpui::Hsla| div().type_md().text_color(color).child(text);
     let buttons = || div().flex().items_center().gap(px(theme::SPACE_8)).child(div().flex_1());
     let foot =
         div().flex_none().min_h(px(60.)).px(px(theme::SPACE_20)).py(px(theme::SPACE_16)).flex().flex_col().gap(px(theme::SPACE_12)).border_t_1().border_color(theme::rule());
@@ -2087,7 +2087,7 @@ pub fn blocked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
     let (project, host) = shell.blocked.clone()?;
     let info = shell.blocked_info.as_ref().filter(|(p, h, _)| *p == project && *h == host).map(|(_, _, i)| i.clone());
     let fork = shell.blocked_fork.clone();
-    let said = |text: String, color: gpui::Hsla| div().text_size(px(theme::TEXT_MD)).line_height(px(theme::LINE_MD)).text_color(color).child(text);
+    let said = |text: String, color: gpui::Hsla| div().type_md().text_color(color).child(text);
     // The choice, pinned at the panel's foot: the rule Allow adds.
     let mut foot: Option<Div> = None;
     let mut body = div().id("blocked-body").flex_1().min_h_0().overflow_y_scroll().px(px(theme::SPACE_20)).pb(px(theme::SPACE_20)).flex().flex_col();
@@ -2108,11 +2108,11 @@ pub fn blocked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
                     .flex()
                     .items_baseline()
                     .gap(px(theme::SPACE_12))
-                    .child(div().w(px(76.)).flex_none().text_size(px(theme::TEXT_BASE)).text_color(theme::muted()).child(key))
-                    .child(div().flex_1().min_w_0().text_size(px(theme::TEXT_MD)).line_height(px(theme::LINE_MD)).text_color(theme::body()).child(value))
+                    .child(div().w(px(76.)).flex_none().type_base().text_color(theme::muted()).child(key))
+                    .child(div().flex_1().min_w_0().type_md().text_color(theme::body()).child(value))
             };
             let text = |value: String| div().child(value).into_any_element();
-            let code = |value: String| div().font_family(MONO).text_size(px(theme::TEXT_BASE)).child(value).into_any_element();
+            let code = |value: String| div().font_family(MONO).type_base().child(value).into_any_element();
             let checkout = match &fork {
                 Some(fork) => format!("fork {fork} of {project}"),
                 None => project.clone(),
@@ -2156,7 +2156,7 @@ pub fn blocked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
                         .items_center()
                         .gap(px(theme::SPACE_8))
                         .rounded(px(theme::RADIUS_6))
-                        .text_size(px(theme::TEXT_BASE))
+                        .type_base()
                         .hover(|s| s.bg(theme::wash_hover()))
                         .tooltip(tip(if on { "Hides this try's details" } else { "Shows this try's details" }))
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -2207,7 +2207,7 @@ pub fn blocked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
                     ),
                 );
                 if all && total > 200 {
-                    body = body.child(div().mt(px(theme::SPACE_6)).text_size(px(theme::TEXT_SM)).text_color(theme::muted()).child(format!("and {} older", fmt_count((total - 200) as u64))));
+                    body = body.child(div().mt(px(theme::SPACE_6)).type_sm().text_color(theme::muted()).child(format!("and {} older", fmt_count((total - 200) as u64))));
                 }
             }
             // The one choice, with its button beside it: the rule Allow adds, its port typed here.
@@ -2262,7 +2262,7 @@ pub fn blocked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
                     .flex()
                     .flex_col()
                     .gap(px(theme::SPACE_8))
-                    .child(div().text_size(px(theme::TEXT_SM)).font_weight(FontWeight::MEDIUM).text_color(theme::muted()).child("Allow access to this destination"))
+                    .child(div().type_sm().font_weight(FontWeight::MEDIUM).text_color(theme::muted()).child("Allow access to this destination"))
                     .child(
                         div()
                             .flex()
@@ -2273,14 +2273,14 @@ pub fn blocked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
                             .gap(px(theme::SPACE_2))
                             .map(|d| {
                                 let address = |port: &str| crate::approve::destination_line(&host, &[port], &protocol);
-                                let line = |t: String| div().min_w_0().font_family(MONO).text_size(px(theme::TEXT_BASE)).text_color(theme::text()).clipped(t);
+                                let line = |t: String| div().min_w_0().font_family(MONO).type_base().text_color(theme::text()).clipped(t);
                                 match (ask_port, draft.as_ref().and_then(|d| d.text(&typed)).is_some()) {
                                     // A guessed port says so on hover, where the person changes it.
                                     (true, _) => d.child(line(address(""))).child(
                                         div()
                                             .id("blocked-port")
                                             .flex_none()
-                                            .child(crate::controls::text_field(&shell.blocked_port).w(px(72.)).text_size(px(theme::TEXT_BASE)).font_family(MONO))
+                                            .child(crate::controls::text_field(&shell.blocked_port).w(px(72.)).type_base().font_family(MONO))
                                             .tooltip(tip(match (fix.likely, draft.as_ref().and_then(|d| d.tried_words())) {
                                                 (_, Some(tried)) => tried,
                                                 (true, None) => "co:op proposes this port. Check that the program uses TLS on it.".to_string(),
@@ -2295,11 +2295,11 @@ pub fn blocked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Optio
                             .child(allow),
                     )
                     .when(by_address && !checking && port_ok, |d| {
-                        d.child(div().text_size(px(theme::TEXT_SM)).line_height(px(theme::LINE_SM)).text_color(theme::muted()).child(crate::net_rule::ADDRESS_SENTENCE))
+                        d.child(div().type_sm().text_color(theme::muted()).child(crate::net_rule::ADDRESS_SENTENCE))
                     });
                 // The file already holds exactly this rule: only its approval is left.
                 let choice = if exactly && !checking {
-                    div().flex().items_center().gap(px(theme::SPACE_12)).child(div().flex_1().min_w_0().text_size(px(theme::TEXT_SM)).font_weight(FontWeight::MEDIUM).text_color(theme::muted()).child("Access to this destination is pending approval")).child(
+                    div().flex().items_center().gap(px(theme::SPACE_12)).child(div().flex_1().min_w_0().type_sm().font_weight(FontWeight::MEDIUM).text_color(theme::muted()).child("Access to this destination is pending approval")).child(
                         ButtonSize::REGULAR
                             .button("blocked-review", "Review access", true)
                             .tooltip(tip("Opens the access review with every rule that waits for approval."))
@@ -2416,7 +2416,7 @@ pub fn record_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option
         } else if loaded {
             crate::ui::figure(value).text_color(color)
         } else {
-            scramble(4, seed).text_size(px(theme::TEXT_LG)).line_height(px(theme::LINE_FIGURE))
+            scramble(4, seed).type_lg().line_height(px(theme::LINE_FIGURE)) // shares the line box of the figure it stands for
         };
         stat_tile_of(glyph.map(Drawn::from), label, value, String::new(), div())
     };
@@ -2438,14 +2438,14 @@ pub fn record_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option
                     .flex_1()
                     .min_w_0()
                     .font_family(MONO)
-                    .text_size(px(theme::TEXT_SM))
+                    .type_sm()
                     .text_color(theme::text())
                     .clipped(address(&r.dest.host, r.dest.port, &r.dest.proto)),
             )
             .child(if blocked {
-                num(format!("{}× blocked", r.conns)).text_size(px(theme::TEXT_SM)).font_weight(FontWeight::MEDIUM).text_color(theme::danger())
+                num(format!("{}× blocked", r.conns)).type_sm().font_weight(FontWeight::MEDIUM).text_color(theme::danger())
             } else {
-                num(fmt_bytes(r.bytes as f64)).text_size(px(theme::TEXT_SM)).text_color(theme::body())
+                num(fmt_bytes(r.bytes as f64)).type_sm().text_color(theme::body())
             })
     });
     let event_rows = (events_from..events_to).map(|i| {
@@ -2463,12 +2463,12 @@ pub fn record_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option
             .items_center()
             .gap(px(theme::SPACE_8))
             .when(i > 0, |d| d.border_t_1().border_color(theme::rule()))
-            .child(num(clock(e.at)).w(px(58.)).flex_none().text_size(px(theme::TEXT_SM)).text_color(theme::muted()))
+            .child(num(clock(e.at)).w(px(58.)).flex_none().type_sm().text_color(theme::muted()))
             .child(div().w(px(STATUS_W)).flex_none().child(status(word, color)))
             .child(
-                div().flex_1().min_w_0().font_family(MONO).text_size(px(theme::TEXT_SM)).text_color(theme::text()).clipped(address(&e.host, e.port, &e.proto)),
+                div().flex_1().min_w_0().font_family(MONO).type_sm().text_color(theme::text()).clipped(address(&e.host, e.port, &e.proto)),
             )
-            .when_some(e.bytes, |d, b| d.child(num(fmt_bytes(b as f64)).text_size(px(theme::TEXT_SM)).text_color(theme::body())))
+            .when_some(e.bytes, |d, b| d.child(num(fmt_bytes(b as f64)).type_sm().text_color(theme::body())))
     });
     let head = side_panel_head(
         Some(if live { ("Live", theme::working()) } else { ("Ended", theme::muted()) }),
@@ -2554,7 +2554,7 @@ pub fn record_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Option
                                         .items_center()
                                         .border_t_1()
                                         .border_color(theme::rule())
-                                        .text_size(px(theme::TEXT_SM))
+                                        .type_sm()
                                         .child(scramble(32, total))
                                 });
                                 panel()

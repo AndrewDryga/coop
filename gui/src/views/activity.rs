@@ -500,7 +500,7 @@ fn distribution(d: &Distribution, filters: &[Filter], cx: &mut Context<Shell>) -
             .flex()
             .flex_col()
             .gap(px(theme::SPACE_6))
-            .child(div().text_color(theme::muted()).text_size(px(theme::TEXT_XS)).child(num(per_bar(peak, step))))
+            .child(div().text_color(theme::muted()).type_xs().child(num(per_bar(peak, step))))
             .child(
                 div()
                     .flex()
@@ -552,7 +552,7 @@ fn distribution(d: &Distribution, filters: &[Filter], cx: &mut Context<Shell>) -
                     .relative()
                     .h(px(16.))
                     .text_color(theme::muted())
-                    .text_size(px(theme::TEXT_XS))
+                    .type_xs()
                     .children(day_marks(&day_of).into_iter().filter(|&(ix, _)| (ix as f32) < bars * 0.92).map(|(ix, day)| {
                         num(day_label(day)).absolute().top_0().left(relative(ix as f32 / bars))
                     }))
@@ -561,7 +561,7 @@ fn distribution(d: &Distribution, filters: &[Filter], cx: &mut Context<Shell>) -
                     .flex()
                     .justify_between()
                     .text_color(theme::muted())
-                    .text_size(px(theme::TEXT_XS))
+                    .type_xs()
                     .children(marks.into_iter().map(|ix| num(name(ix))))
             }),
     )
@@ -575,8 +575,8 @@ fn when(at: Option<SystemTime>) -> Div {
         .flex()
         .flex_col()
         .gap(px(theme::SPACE_2))
-        .child(num(time).text_size(px(theme::TEXT_SM)).text_color(theme::text()))
-        .child(div().text_size(px(theme::TEXT_SM)).text_color(theme::muted()).child(day))
+        .child(num(time).type_sm().text_color(theme::text()))
+        .child(div().type_sm().text_color(theme::muted()).child(day))
 }
 
 fn column() -> Div {
@@ -594,7 +594,7 @@ fn label(text: String) -> Div {
 
 #[track_caller]
 fn caption(text: String) -> Div {
-    div().text_size(px(theme::TEXT_SM)).text_color(theme::muted()).clipped(text)
+    div().type_sm().text_color(theme::muted()).clipped(text)
 }
 
 /// Who tried: the projects by name, with the agents' icons; or coop's own check.
@@ -711,7 +711,7 @@ fn table_row(i: usize, results: &Results, hosts: bool, cx: &mut Context<Shell>) 
                 .flex()
                 .flex_col()
                 .gap(px(theme::SPACE_2))
-                .child(label(e.host.clone()).font_family(MONO).text_size(px(theme::TEXT_BASE)))
+                .child(label(e.host.clone()).font_family(MONO).type_base())
                 .child(caption(reason)),
         )
         .child(div().w(px(220.)).flex_shrink(1.).min_w(px(120.)).child(tried_by(&h.projects, &agents, h.setup > 0)))
@@ -729,7 +729,7 @@ fn table_row(i: usize, results: &Results, hosts: bool, cx: &mut Context<Shell>) 
             div()
                 .w(px(92.))
                 .flex_none()
-                .text_size(px(theme::TEXT_BASE))
+                .type_base()
                 .text_color(theme::body())
                 .child(match e.at {
                     Some(at) => ago(("host-seen", i), at).into_any_element(),
@@ -741,7 +741,7 @@ fn table_row(i: usize, results: &Results, hosts: bool, cx: &mut Context<Shell>) 
         let projects = if run.setup { Vec::new() } else { vec![run.home.clone()] };
         let agents: Vec<&String> = if run.agent.is_empty() { Vec::new() } else { vec![&run.agent] };
         item.child(when(e.at))
-            .child(div().flex_1().min_w(px(180.)).flex().flex_col().gap(px(theme::SPACE_2)).child(label(place).font_family(MONO).text_size(px(theme::TEXT_BASE))).when(!port.is_empty(), |d| d.child(caption(port))))
+            .child(div().flex_1().min_w(px(180.)).flex().flex_col().gap(px(theme::SPACE_2)).child(label(place).font_family(MONO).type_base()).when(!port.is_empty(), |d| d.child(caption(port))))
             .child(div().w(px(220.)).flex_shrink(1.).min_w(px(120.)).child(tried_by(&projects, &agents, run.setup)))
             .child(div().w(px(240.)).flex_shrink(1.).min_w(px(120.)).child(div().text_color(theme::body()).clipped(row.reason.clone())))
     }
@@ -886,7 +886,7 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                 .tooltip(tip("Finds tries by site, project, agent or reason")),
         );
     let total = if view.hosts { hosts } else { count };
-    let head = |text: &'static str| div().text_size(px(theme::TEXT_SM)).font_weight(FontWeight::SEMIBOLD).text_color(theme::muted()).child(text);
+    let head = |text: &'static str| div().type_sm().font_weight(FontWeight::SEMIBOLD).text_color(theme::muted()).child(text);
     let titles = line()
         .h(px(36.))
         .flex_none()

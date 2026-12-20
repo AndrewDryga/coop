@@ -18,7 +18,7 @@ pub fn render(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
 
 /// The size the two pages use for the button that does what a person came to do, and its
 /// waiting form. The only button bigger than Large.
-const HERO: ButtonSize = ButtonSize { height: 38., pad: theme::SPACE_20, text: theme::TEXT_LG, radius: theme::RADIUS_10 };
+const HERO: ButtonSize = ButtonSize { height: 38., pad: theme::SPACE_20, text: theme::TEXT_LG, line: theme::LINE_LG, radius: theme::RADIUS_10 };
 
 fn welcome(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
     div()
@@ -41,8 +41,7 @@ fn welcome(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                 .max_w(px(720.))
                 .text_align(gpui::TextAlign::Center)
                 .font_family(DISPLAY)
-                .text_size(px(26.)) // scale: the welcome's one display line, kept on purpose
-                .line_height(px(34.)) // scale: the welcome's one 26-point display line
+                .type_figure()
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(theme::text())
                 .child("Run coding agents in parallel, each in its own box."),
@@ -51,8 +50,7 @@ fn welcome(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
             div()
                 .max_w(px(600.))
                 .text_align(gpui::TextAlign::Center)
-                .text_size(px(theme::TEXT_LG))
-                .line_height(px(theme::LINE_READ))
+                .type_read()
                 .text_color(theme::body())
                 .child("Open a project folder, or start a new one. You see every file co:op adds before it is written."),
         )
@@ -65,7 +63,7 @@ fn welcome(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                 .child(
                     HERO.button("welcome-open", "Open a project", true)
                         .gap(px(theme::SPACE_8))
-                        .child(div().text_size(px(theme::TEXT_SM)).font_weight(FontWeight::MEDIUM).text_color(alpha(theme::on_accent(), 0.7)).child("⌘O"))
+                        .child(div().type_sm().font_weight(FontWeight::MEDIUM).text_color(alpha(theme::on_accent(), 0.7)).child("⌘O"))
                         .on_click(cx.listener(|this, _, _, cx| this.choose_project(cx))),
                 )
                 .child(
@@ -84,7 +82,7 @@ fn welcome(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                         .on_click(cx.listener(|this, _, window, cx| this.enter_demo(window, cx))),
                 ),
         )
-        .child(div().text_size(px(theme::TEXT_BASE)).text_color(theme::muted()).child(match &shell.opening {
+        .child(div().type_base().text_color(theme::muted()).child(match &shell.opening {
             Some(name) => format!("Reading {name}…"),
             None => "You can also drop a folder on this window.".to_string(),
         }))
@@ -195,13 +193,12 @@ fn list_line(title: &'static str, parts: Vec<Part>) -> Div {
                             .flex_col()
                             .gap(px(theme::SPACE_1))
                             .when(first, |d| {
-                                d.child(div().text_size(px(theme::TEXT_LG)).font_weight(FontWeight::MEDIUM).text_color(theme::text()).child(title))
+                                d.child(div().type_lg().font_weight(FontWeight::MEDIUM).text_color(theme::text()).child(title))
                             })
                             .when(!detail.is_empty(), |d| {
                                 d.child(
                                     div()
-                                        .text_size(px(theme::TEXT_BASE))
-                                        .line_height(px(theme::LINE_BASE))
+                                        .type_base()
                                         .text_color(if matches!(p.mark, Mark::Problem | Mark::Failed) { theme::body() } else { theme::muted() })
                                         .child(detail),
                                 )
@@ -653,7 +650,7 @@ fn instructions_preview(shell: &Shell, p: &crate::onboard::Proposal, cx: &mut Co
     let change = p.change();
     let body: AnyElement = match (&p.plan, &p.error, change) {
         (_, Some(why), _) => notice(Tone::Fail, "co:op could not show the change", why.clone()).into_any_element(),
-        (None, None, _) => div().text_size(px(theme::TEXT_BASE)).text_color(theme::muted()).child("Reading the change…").into_any_element(),
+        (None, None, _) => div().type_base().text_color(theme::muted()).child("Reading the change…").into_any_element(),
         (Some(_), None, None) if p.incomplete() => notice(
             Tone::Warn,
             "The full change is too large to preview",
@@ -684,7 +681,7 @@ fn instructions_preview(shell: &Shell, p: &crate::onboard::Proposal, cx: &mut Co
         .flex()
         .flex_col()
         .gap(px(theme::SPACE_12))
-        .child(div().text_size(px(theme::TEXT_BASE)).text_color(theme::muted()).child("AGENTS.md as co:op would change it"))
+        .child(div().type_base().text_color(theme::muted()).child("AGENTS.md as co:op would change it"))
         .child(body)
         .child(div().flex().justify_end().gap(px(theme::SPACE_8)).child(cancel).child(accept))
 }
@@ -889,7 +886,7 @@ fn fork_box_row(shell: &Shell, s: &Setup, w: &World, cx: &mut Context<Shell>) ->
         .flex()
         .flex_col()
         .gap(px(theme::SPACE_12))
-        .child(div().text_size(px(theme::TEXT_BASE)).text_color(theme::muted()).child(says))
+        .child(div().type_base().text_color(theme::muted()).child(says))
         .child(diff_panel(shell, "setup-tool-versions-content", s.tool_versions_rows(), &s.tool_versions_scroll, cx))
         .child(div().flex().justify_end().gap(px(theme::SPACE_8)).when(!s.committing_tool_versions, |d| d.child(cancel)).child(commit));
     Some(line.below(preview.into_any_element()))
@@ -1040,7 +1037,7 @@ fn fix_part(shell: &Shell, s: &Setup, w: &World, fix: &ToolFix, check: Option<&s
                 Some((n, of)) => format!("Adding {names}: step {n} of {of}{took}. Then co:op checks the tools in the sandbox."),
                 None => format!("Adding {names}: starting{took}. Then co:op checks the tools in the sandbox."),
             };
-            let show = crate::controls::quiet_link("setup-show-prepare", "Show the build", theme::TEXT_BASE)
+            let show = crate::controls::quiet_link("setup-show-prepare", "Show the build", ButtonSize::REGULAR)
                 .on_click(cx.listener(|this, _, _, cx| this.setup_show_prepare(cx)))
                 .into_any_element();
             let mut actions = vec![show];
@@ -1091,7 +1088,7 @@ fn fix_part(shell: &Shell, s: &Setup, w: &World, fix: &ToolFix, check: Option<&s
                 .flex_col()
                 .gap(px(theme::SPACE_12))
                 .children(fix.note.clone().map(|(title, why)| notice(Tone::Warn, title, why)))
-                .child(div().text_size(px(theme::TEXT_BASE)).text_color(theme::muted()).child(says))
+                .child(div().type_base().text_color(theme::muted()).child(says))
                 .children(fix.plan.as_ref().map(|plan| {
                     // As tall as the longer of the list and the open file, up to the setup review's height.
                     let tall = (plan.files().count() as f32 * 28. + 12.).max(fix.rows.len() as f32 * 22.).clamp(120., 380.);
@@ -1099,7 +1096,7 @@ fn fix_part(shell: &Shell, s: &Setup, w: &World, fix: &ToolFix, check: Option<&s
                     let press = (Shell::setup_fix_show_file as fn(&mut Shell, &str, &mut Context<Shell>), Shell::setup_fix_toggle_group as fn(&mut Shell, setup::Purpose, &mut Context<Shell>));
                     change_viewer(shell, "setup-fix-content", plan, shown, press, cx).h(px(tall))
                 }))
-                .child(div().text_size(px(theme::TEXT_BASE)).text_color(theme::body()).child(image));
+                .child(div().type_base().text_color(theme::body()).child(image));
             // A change waiting for the answer below the list, not a problem of its own.
             let detail = std::iter::once(format!("Add {names} to the sandbox.")).chain(lines).collect::<Vec<_>>().join("\n");
             part(Mark::Todo, detail, Vec::new()).below(panel.into_any_element())
@@ -1123,7 +1120,7 @@ fn image_part(shell: &Shell, s: &Setup, cx: &mut Context<Shell>) -> Option<Part>
             None if s.base_network => format!("Client image: checking that the network filter works on this Mac{took}."),
             None => format!("Client image: starting{took}. {first}"),
         };
-        let show = crate::controls::quiet_link("setup-show-build", "Show the build", theme::TEXT_BASE)
+        let show = crate::controls::quiet_link("setup-show-build", "Show the build", ButtonSize::REGULAR)
             .on_click(cx.listener(|this, _, _, cx| this.setup_show_build(cx)));
         let mut actions = vec![show.into_any_element()];
         if s.base.is_some() {
@@ -1213,7 +1210,7 @@ fn sandbox_part(shell: &Shell, s: &Setup, w: &World, cx: &mut Context<Shell>) ->
         return part(Mark::Busy, "Sandbox: the build ended. co:op checks that a run starts in it.", Vec::new());
     }
     if s.prepare.is_some() {
-        let show = crate::controls::quiet_link("setup-show-prepare", "Show the build", theme::TEXT_BASE)
+        let show = crate::controls::quiet_link("setup-show-prepare", "Show the build", ButtonSize::REGULAR)
             .on_click(cx.listener(|this, _, _, cx| this.setup_show_prepare(cx)));
         let step = s.prepare_progress();
         let took = ran(s.prepare_at);
@@ -1278,9 +1275,9 @@ fn review(shell: &Shell, s: &Setup, cx: &mut Context<Shell>) -> Option<Div> {
             .flex()
             .items_center()
             .gap(px(theme::SPACE_12))
-            .child(div().w(px(84.)).flex_none().text_size(px(theme::TEXT_BASE)).font_weight(FontWeight::MEDIUM).text_color(theme::body()).child(label))
+            .child(div().w(px(84.)).flex_none().type_base().font_weight(FontWeight::MEDIUM).text_color(theme::body()).child(label))
             .child(div().flex().flex_wrap().gap(px(theme::SPACE_6)).children(chips))
-            .child(div().flex_1().min_w_0().text_size(px(theme::TEXT_SM)).text_color(theme::muted()).child(hint))
+            .child(div().flex_1().min_w_0().type_sm().text_color(theme::muted()).child(hint))
     };
     Some(
         div()
@@ -1295,7 +1292,7 @@ fn review(shell: &Shell, s: &Setup, cx: &mut Context<Shell>) -> Option<Div> {
                     .flex_col()
                     .gap(px(theme::SPACE_12))
                     // What setup adds, in plain words, before any choice or file.
-                    .child(div().text_size(px(theme::TEXT_LG)).font_weight(FontWeight::MEDIUM).text_color(theme::text()).child(plan.summary()))
+                    .child(div().type_lg().font_weight(FontWeight::MEDIUM).text_color(theme::text()).child(plan.summary()))
                     .child(choice(
                         "Agents",
                         "Each gets its own instructions and skills folder.",
@@ -1306,12 +1303,12 @@ fn review(shell: &Shell, s: &Setup, cx: &mut Context<Shell>) -> Option<Div> {
                         "Databases and helpers your agents can start. Turn off if the project has its own.",
                         services.map(|c| c.into_any_element()).collect(),
                     ))
-                    .child(div().text_size(px(theme::TEXT_BASE)).text_color(theme::body())
+                    .child(div().type_base().text_color(theme::body())
                         .child("co:op saves the files it writes to the project's history. Files you already edited stay as they are."))
                     .when_some(s.build_offer(), |d, (_, pins)| {
-                        d.child(div().text_size(px(theme::TEXT_BASE)).text_color(theme::body())
+                        d.child(div().type_base().text_color(theme::body())
                             .child("This also approves the generated Dockerfile and these .tool-versions for a build with ordinary network access."))
-                            .child(div().font_family(MONO).text_size(px(theme::TEXT_SM)).child(pins.trim_end().to_string()))
+                            .child(div().font_family(MONO).type_sm().child(pins.trim_end().to_string()))
                     })
                     // What changes outside the files, as what it does; coop's words, with the paths
                     // and settings, are in the tooltip.
@@ -1321,7 +1318,7 @@ fn review(shell: &Shell, s: &Setup, cx: &mut Context<Shell>) -> Option<Div> {
                                 .id(("setup-effect", i))
                                 .flex()
                                 .gap(px(theme::SPACE_8))
-                                .text_size(px(theme::TEXT_BASE))
+                                .type_base()
                                 .text_color(theme::body())
                                 .tooltip(tip(e.detail.clone()))
                                 .child(div().text_color(theme::muted()).child("+"))
@@ -1380,7 +1377,7 @@ fn change_viewer(
                 .gap(px(theme::SPACE_6))
                 .rounded(px(theme::RADIUS_6))
                 .hover(|s| s.bg(theme::wash_hover()))
-                .text_size(px(theme::TEXT_SM))
+                .type_sm()
                 .tooltip(tip(if unfold { "Collapse these files" } else { "Expand these files" }))
                 .on_click(cx.listener(move |this, _, _, cx| fold(this, purpose, cx)))
                 .child(icon(if unfold { Glyph::OpensBelow } else { Glyph::Right }, theme::ICON_XS, theme::muted()))
@@ -1416,7 +1413,7 @@ fn change_viewer(
                     .when(on, |d| d.bg(theme::wash_selected()))
                     .hover(|s| s.bg(theme::wash_hover()))
                     .font_family(MONO)
-                    .text_size(px(theme::TEXT_SM))
+                    .type_sm()
                     .child(
                         div()
                             .flex_1()
@@ -1431,7 +1428,7 @@ fn change_viewer(
                         div()
                             .flex_none()
                             .font_family(theme::SANS)
-                            .text_size(px(theme::TEXT_XS))
+                            .type_xs()
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(what.1)
                             .child(what.0),
@@ -1477,12 +1474,12 @@ fn change_viewer(
                     .flex_col()
                     .child(
                         div()
-                            .text_size(px(theme::TEXT_BASE))
+                            .type_base()
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(theme::text())
                             .child(format!("{} · {}", purpose.title(agents), setup::count(files.len(), "file"))),
                     )
-                    .child(div().text_size(px(theme::TEXT_SM)).text_color(theme::body()).child(purpose.says()))
+                    .child(div().type_sm().text_color(theme::body()).child(purpose.says()))
             }))
             .into_any_element(),
     };
@@ -1500,7 +1497,7 @@ fn line(r: &DiffRow) -> AnyElement {
         .flex()
         .items_center()
         .font_family(MONO)
-        .text_size(px(theme::TEXT_SM))
+        .type_sm()
         .whitespace_nowrap()
         .overflow_hidden();
     let number = |n: Option<u32>| {
@@ -1671,7 +1668,7 @@ fn footer(s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
         // The page's title scrolls away under the files. What they are written to stays in view.
         .when(s.reviewing && matches!(step, Step::Write), |d| {
             let to = format!("To {}", s.name);
-            d.child(div().min_w_0().text_size(px(theme::TEXT_BASE)).text_color(theme::muted()).clipped(to))
+            d.child(div().min_w_0().type_base().text_color(theme::muted()).clipped(to))
         })
         // Once the files are there the project works; preparing the sandbox can wait for the first task.
         .when(matches!(step, Step::Prepare) && !in_fork(s), |d| {
@@ -1756,8 +1753,7 @@ fn page(shell: &Shell, s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
                         .child(
                             div()
                                 .font_family(DISPLAY)
-                                .text_size(px(theme::TEXT_TITLE))
-                                .line_height(px(theme::LINE_TITLE))
+                                .type_title()
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(theme::text())
                                 .clipped(format!("Set up {}", s.name)),
@@ -1765,13 +1761,13 @@ fn page(shell: &Shell, s: &Setup, w: &World, cx: &mut Context<Shell>) -> Div {
                         .child(
                             div()
                                 .font_family(MONO)
-                                .text_size(px(theme::TEXT_SM))
+                                .type_sm()
                                 .text_color(theme::muted())
                                 .clipped(shown),
                         ),
                 ),
         )
-        .when(!found.is_empty(), |d| d.child(div().text_size(px(theme::TEXT_LG)).text_color(theme::body()).child(found)))
+        .when(!found.is_empty(), |d| d.child(div().type_lg().text_color(theme::body()).child(found)))
         .child(
             panel()
                 .flex()
@@ -1841,7 +1837,7 @@ fn new_project(shell: &Shell, form: &crate::onboard::NewProject, cx: &mut Contex
     use crate::onboard::Found;
     let target = form.target(cx);
     let label = |text: &'static str| {
-        div().w(px(200.)).flex_none().pt(px(theme::SPACE_4)).text_size(px(theme::TEXT_BASE)).font_weight(FontWeight::MEDIUM).text_color(theme::body()).child(text)
+        div().w(px(200.)).flex_none().pt(px(theme::SPACE_4)).type_base().font_weight(FontWeight::MEDIUM).text_color(theme::body()).child(text)
     };
     let row = |name: &'static str, field: AnyElement| div().flex().items_start().gap(px(theme::SPACE_12)).child(label(name)).child(div().flex_1().min_w_0().child(field));
     let place = div()
@@ -1849,8 +1845,8 @@ fn new_project(shell: &Shell, form: &crate::onboard::NewProject, cx: &mut Contex
         .items_center()
         .gap(px(theme::SPACE_8))
         .child(match &form.parent {
-            Some(parent) => div().flex_1().min_w_0().font_family(MONO).text_size(px(theme::TEXT_SM)).text_color(theme::text()).clipped(parent.clone()),
-            None => div().flex_1().min_w_0().text_size(px(theme::TEXT_BASE)).text_color(theme::muted()).child("Not chosen yet"),
+            Some(parent) => div().flex_1().min_w_0().font_family(MONO).type_sm().text_color(theme::text()).clipped(parent.clone()),
+            None => div().flex_1().min_w_0().type_base().text_color(theme::muted()).child("Not chosen yet"),
         })
         .child(
             button("new-project-choose", "Choose…", false)
@@ -1879,10 +1875,10 @@ fn new_project(shell: &Shell, form: &crate::onboard::NewProject, cx: &mut Contex
                     .flex()
                     .items_center()
                     .gap(px(theme::SPACE_6))
-                    .text_size(px(theme::TEXT_BASE))
+                    .type_base()
                     .text_color(theme::body())
                     .child(div().flex_none().child(says))
-                    .child(div().min_w_0().font_family(MONO).text_size(px(theme::TEXT_SM)).text_color(theme::text()).clipped(path.to_string_lossy().into_owned())),
+                    .child(div().min_w_0().font_family(MONO).type_sm().text_color(theme::text()).clipped(path.to_string_lossy().into_owned())),
             )
         }
         _ => None,
@@ -1919,8 +1915,8 @@ fn new_project(shell: &Shell, form: &crate::onboard::NewProject, cx: &mut Contex
                     .min_w_0()
                     .flex()
                     .flex_col()
-                    .child(div().text_size(px(theme::TEXT_BASE)).text_color(theme::text()).child(format!("Cloning the repository{}", ran(Some(c.started)))))
-                    .child(div().min_w_0().font_family(MONO).text_size(px(theme::TEXT_SM)).text_color(theme::muted()).clipped(if line.is_empty() { "Connecting…".to_string() } else { line })),
+                    .child(div().type_base().text_color(theme::text()).child(format!("Cloning the repository{}", ran(Some(c.started)))))
+                    .child(div().min_w_0().font_family(MONO).type_sm().text_color(theme::muted()).clipped(if line.is_empty() { "Connecting…".to_string() } else { line })),
             )
             .child(
                 button("clone-stop", if armed { "Press again to stop" } else { "Stop" }, false)
@@ -1986,8 +1982,7 @@ fn new_project(shell: &Shell, form: &crate::onboard::NewProject, cx: &mut Contex
                 .child(
                     div()
                         .font_family(DISPLAY)
-                        .text_size(px(theme::TEXT_TITLE))
-                        .line_height(px(theme::LINE_TITLE))
+                        .type_title()
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme::text())
                         .child(if clone { "Clone from a URL" } else { "New project" }),

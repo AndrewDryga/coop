@@ -592,7 +592,7 @@ pub(in crate::views) fn badge(
         .items_center()
         .justify_center()
         .gap(px(theme::SPACE_6))
-        .text_size(px(theme::TEXT_SM))
+        .type_sm()
         .text_color(theme::body())
         .rounded(px(theme::RADIUS_4))
         .h(px(18.))
@@ -647,7 +647,7 @@ pub(crate) fn panel(shell: &Shell, cx: &mut Context<Shell>) -> Option<gpui::AnyE
                 .items_center()
                 .gap(px(theme::SPACE_6))
                 .child(mark(summary.outcome, theme::ICON_MD))
-                .child(div().text_size(px(theme::TEXT_LG)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child("GitHub Actions"))
+                .child(div().type_lg().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child("GitHub Actions"))
                 .child(div().text_color(theme::muted()).child(target))
                 .child(div().flex_1())
                 .child(ask),
@@ -688,7 +688,7 @@ pub(crate) fn panel(shell: &Shell, cx: &mut Context<Shell>) -> Option<gpui::AnyE
         });
     let card = crate::pieces::menu_card(MENU, 450., cx)
         .on_hover(cx.listener(|this, inside: &bool, _, cx| this.hover_checks_card(*inside, cx)))
-        .relative().text_size(px(theme::TEXT_SM)).max_h(px(380.)).child(heading).child(rows);
+        .relative().type_sm().max_h(px(380.)).child(heading).child(rows);
     let position = gpui::point(panel.position.x - px(14.), panel.position.y + px(15.));
     Some(
         gpui::deferred(gpui::anchored().position(position).snap_to_window_with_margin(px(10.)).child(card))
@@ -740,7 +740,7 @@ fn job_row(check: &actions::Check, repo: &str, cx: &Context<Shell>) -> Stateful<
                 .flex()
                 .flex_col()
                 .gap(px(theme::SPACE_2))
-                .child(div().text_size(px(theme::TEXT_MD)).text_color(theme::text()).font_weight(FontWeight::MEDIUM).clipped(check.name.clone()))
+                .child(div().type_md().text_color(theme::text()).font_weight(FontWeight::MEDIUM).clipped(check.name.clone()))
                 .child(div().text_color(theme::muted()).clipped(check.detail())),
         )
         .child(

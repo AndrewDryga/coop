@@ -101,7 +101,7 @@ pub(super) fn link(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Option
             .gap(px(theme::SPACE_8))
             .px(px(theme::SPACE_12))
             .text_color(color)
-            .text_size(px(theme::TEXT_SM))
+            .type_sm()
             .font_weight(FontWeight::MEDIUM)
             .when(!r.snapshot.files.is_empty(), |d| d.border_t_1().border_color(theme::rule()))
             .hover(|s| s.text_color(theme::text()).bg(theme::wash_hover()))
@@ -130,12 +130,12 @@ pub(super) fn pane(shell: &Shell, r: &Review, history: &History, cx: &mut Contex
         .gap(px(theme::SPACE_8))
         .border_b_1()
         .border_color(theme::rule())
-        .text_size(px(theme::TEXT_LG))
+        .type_lg()
         .font_weight(FontWeight::SEMIBOLD)
         .child(super::DISCARDED)
         .when(!waiting, |d| d.child(count_num(count.to_string())))
         .child(div().flex_1())
-        .child(div().text_color(theme::muted()).text_size(px(theme::TEXT_SM)).font_weight(FontWeight::NORMAL).child("Kept for 7 days"))
+        .child(div().text_color(theme::muted()).type_sm().font_weight(FontWeight::NORMAL).child("Kept for 7 days"))
         .child(icon_button("close-discards", Glyph::Close, "Closes discarded changes").on_click(cx.listener(|shell, _, _, cx| {
             shell.close_discard_history(cx);
         })));
@@ -359,11 +359,11 @@ fn row(shell: &Shell, mut i: usize, cx: &mut Context<Shell>) -> AnyElement {
                         .flex()
                         .flex_col()
                         .gap(px(theme::SPACE_2))
-                        .child(div().text_size(px(theme::TEXT_MD)).font_weight(FontWeight::MEDIUM).clipped(title))
+                        .child(div().type_md().font_weight(FontWeight::MEDIUM).clipped(title))
                         .child(
                             div()
                                 .id(("discard-when", i))
-                                .text_size(px(theme::TEXT_SM))
+                                .type_sm()
                                 .text_color(theme::muted())
                                 .truncate()
                                 .child(discard_line(&detail, time, SystemTime::now()))
@@ -415,14 +415,14 @@ fn detail(open: &Expanded, i: usize, cx: &mut Context<Shell>) -> AnyElement {
             .items_center()
             .gap(px(theme::SPACE_8))
             .child(icon(if selected { Glyph::OpensBelow } else { Glyph::Right }, theme::ICON_SM, theme::muted()))
-            .child(div().flex_1().min_w_0().text_size(px(theme::TEXT_SM)).font_family(MONO).clipped(open.paths[file].clone()))
+            .child(div().flex_1().min_w_0().type_sm().font_family(MONO).clipped(open.paths[file].clone()))
             .when(selected, |d| d.children(open.counts()))
             .hover(|s| s.bg(theme::wash_hover()))
             .on_click(cx.listener(move |shell, _, _, cx| shell.inspect_discard(file, cx)))
             .into_any_element();
     }
     let note = match open.preview.as_ref().and_then(|p| p.result.as_ref()) {
-        None => return div().w_full().px(px(theme::SPACE_32)).py(px(theme::SPACE_8)).text_size(px(theme::TEXT_SM)).child(scramble(24, i)).into_any_element(),
+        None => return div().w_full().px(px(theme::SPACE_32)).py(px(theme::SPACE_8)).type_sm().child(scramble(24, i)).into_any_element(),
         Some(Err(reason)) => {
             let failed = notice(Tone::Fail, "co:op could not read this file", reason.clone());
             return div().w_full().px(px(theme::SPACE_32)).py(px(theme::SPACE_8)).flex().flex_col().child(failed).into_any_element();
@@ -433,7 +433,7 @@ fn detail(open: &Expanded, i: usize, cx: &mut Context<Shell>) -> AnyElement {
             return review::diff_row(i - lines.start, &diff.rows, false, false, true, None, Some(line), None);
         }
     };
-    div().w_full().px(px(theme::SPACE_32)).py(px(theme::SPACE_8)).text_color(theme::muted()).text_size(px(theme::TEXT_SM)).child(note.to_owned()).into_any_element()
+    div().w_full().px(px(theme::SPACE_32)).py(px(theme::SPACE_8)).text_color(theme::muted()).type_sm().child(note.to_owned()).into_any_element()
 }
 
 #[cfg(test)]

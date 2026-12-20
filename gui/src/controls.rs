@@ -2,7 +2,7 @@
 //! their releases. Only enabled actions participate in the tab order.
 use gpui::{Div, ElementId, FontWeight, SharedString, Stateful, div, prelude::*, px};
 
-use crate::theme::{self, alpha};
+use crate::theme::{self, Typeset, alpha};
 use crate::glyph::{Drawn, Glyph, State};
 use crate::ui::{Facts, Page, Shell, fact_tip, icon, num, tip};
 
@@ -67,7 +67,7 @@ fn label_text(text: gpui::StyledText, full: SharedString) -> gpui::InteractiveTe
 #[track_caller]
 pub fn short_id(full: &str, length: usize) -> Div {
     let short: String = full.chars().take(length).collect();
-    div().font_family(theme::MONO).text_size(px(theme::TEXT_SM)).child(label_text(gpui::StyledText::new(short), full.to_owned().into()))
+    div().font_family(theme::MONO).type_sm().child(label_text(gpui::StyledText::new(short), full.to_owned().into()))
 }
 
 pub fn action(id: impl Into<ElementId>) -> Stateful<Div> {
@@ -79,16 +79,15 @@ pub fn action_if(id: impl Into<ElementId>, enabled: bool) -> Stateful<Div> {
 }
 
 /// A quiet link inside a passing status line, such as "Show the logs" beside a startup step: muted
-/// text with a dashed underline, no frame or fill, brighter on hover. `size` is the line's text
-/// size. GPUI draws no dashed text underline, so a dashed bottom border stands in for it.
-pub fn quiet_link(id: impl Into<ElementId>, label: impl Into<SharedString>, size: f32) -> Stateful<Div> {
-    action(id)
+/// text with a dashed underline, no frame or fill, brighter on hover, in the text of a button of
+/// `size`. GPUI draws no dashed text underline, so a dashed bottom border stands in for it.
+pub fn quiet_link(id: impl Into<ElementId>, label: impl Into<SharedString>, size: ButtonSize) -> Stateful<Div> {
+    size.typeset(action(id))
         .group("quiet-link")
         .flex()
         .flex_none()
         .items_center()
         .rounded(px(theme::RADIUS_2))
-        .text_size(px(size))
         .text_color(theme::muted())
         .hover(|s| s.text_color(theme::text()))
         .child(
@@ -558,7 +557,7 @@ fn tab_frame(base: Stateful<Div>, on: bool) -> Stateful<Div> {
         .flex()
         .items_center()
         .gap(px(theme::SPACE_6))
-        .text_size(px(theme::TEXT_MD))
+        .type_md()
         .font_weight(FontWeight::MEDIUM)
         .border_b_2()
         .border_color(if on { theme::amber() } else { gpui::transparent_black() })
@@ -709,8 +708,7 @@ pub fn side_panel_head(
                         .flex_1()
                         .min_w_0()
                         .font_family(theme::DISPLAY)
-                        .text_size(px(theme::TEXT_XL))
-                        .line_height(px(theme::LINE_XL))
+                        .type_xl()
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme::text())
                         .child(title),
@@ -727,7 +725,7 @@ pub fn side_panel_head(
                 .gap(px(theme::SPACE_8))
                 .when_some(status, |d, (word, color)| d.child(crate::ui::status(word, color)))
                 .when(both, |d| d.child(crate::ui::dot_sep()))
-                .when_some(context, |d, context| d.child(context.min_w_0().text_size(px(theme::TEXT_BASE)).text_color(theme::muted())))
+                .when_some(context, |d, context| d.child(context.min_w_0().type_base().text_color(theme::muted())))
                 .child(div().flex_1())
                 .child(close),
         )
@@ -735,8 +733,7 @@ pub fn side_panel_head(
             div()
                 .mt(px(theme::SPACE_8))
                 .font_family(theme::DISPLAY)
-                .text_size(px(theme::TEXT_XL))
-                .line_height(px(theme::LINE_XL))
+                .type_xl()
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(theme::text())
                 .child(title),
@@ -768,7 +765,7 @@ fn segmented_at(small: bool, parts: impl IntoIterator<Item = Stateful<Div>, Into
         .border_color(theme::border_float())
         .overflow_hidden()
         .children(parts.enumerate().map(|(i, part)| {
-            part.when(small, |d| d.px(px(theme::SPACE_8)).text_size(px(theme::TEXT_SM)))
+            part.when(small, |d| d.px(px(theme::SPACE_8)).type_sm())
                 .when(i == 0, |d| d.rounded_l(px(theme::RADIUS_INNER)))
                 .when(i > 0, |d| d.border_l_1().border_color(theme::border_control()))
                 .when(i + 1 == count, |d| d.rounded_r(px(theme::RADIUS_INNER)))
@@ -780,7 +777,7 @@ fn segment_frame(base: Stateful<Div>, on: bool) -> Stateful<Div> {
         .flex()
         .flex_none()
         .items_center()
-        .text_size(px(theme::TEXT_BASE))
+        .type_base()
         .font_weight(FontWeight::MEDIUM)
         .whitespace_nowrap()
         .when(on, |d| d.bg(theme::wash_selected()))
@@ -816,24 +813,31 @@ pub struct ButtonSize {
     pub height: f32,
     pub pad: f32,
     pub text: f32,
+    pub line: f32,
     pub radius: f32,
 }
 
 impl ButtonSize {
-    pub const SMALL: ButtonSize = ButtonSize { height: theme::HEIGHT_SMALL, pad: theme::SPACE_8, text: theme::TEXT_SM, radius: theme::RADIUS_6 };
+    pub const SMALL: ButtonSize =
+        ButtonSize { height: theme::HEIGHT_SMALL, pad: theme::SPACE_8, text: theme::TEXT_SM, line: theme::LINE_SM, radius: theme::RADIUS_6 };
     pub const REGULAR: ButtonSize =
-        ButtonSize { height: theme::HEIGHT_REGULAR, pad: theme::SPACE_12, text: theme::TEXT_BASE, radius: theme::RADIUS_8 };
-    pub const LARGE: ButtonSize = ButtonSize { height: theme::HEIGHT_LARGE, pad: theme::SPACE_16, text: theme::TEXT_MD, radius: theme::RADIUS_8 };
+        ButtonSize { height: theme::HEIGHT_REGULAR, pad: theme::SPACE_12, text: theme::TEXT_BASE, line: theme::LINE_BASE, radius: theme::RADIUS_8 };
+    pub const LARGE: ButtonSize =
+        ButtonSize { height: theme::HEIGHT_LARGE, pad: theme::SPACE_16, text: theme::TEXT_MD, line: theme::LINE_MD, radius: theme::RADIUS_8 };
+
+    /// The button's text size with its line height.
+    pub fn typeset<T: Styled>(self, d: T) -> T {
+        d.text_size(px(self.text)).line_height(px(self.line))
+    }
 
     fn frame(self, base: Stateful<Div>) -> Stateful<Div> {
-        base.h(px(self.height))
+        self.typeset(base).h(px(self.height))
             .px(px(self.pad))
             .flex()
             .flex_none()
             .items_center()
             .justify_center()
             .rounded(px(self.radius))
-            .text_size(px(self.text))
             .font_weight(FontWeight::SEMIBOLD)
             .whitespace_nowrap()
     }
@@ -1209,7 +1213,7 @@ pub fn toggle_chip_lead(
         .items_center()
         .gap(px(theme::SPACE_6))
         .rounded_full()
-        .text_size(px(theme::TEXT_SM))
+        .type_sm()
         .font_weight(FontWeight::MEDIUM)
         .border_1()
         .when(on, |d| d.bg(theme::tint_chip(color)).border_color(alpha(color, 0.5)).text_color(color))
@@ -1234,7 +1238,7 @@ pub(crate) fn menu_item(id: impl Into<ElementId>, enabled: bool) -> Stateful<Div
         .items_center()
         .gap(px(theme::SPACE_8))
         .rounded(px(theme::RADIUS_6))
-        .text_size(px(theme::TEXT_MD))
+        .type_md()
         .text_color(theme::text())
         // The pointer and the keyboard highlight a row with one fill; the keyboard adds its ring.
         .when(enabled, |d| {
@@ -1259,7 +1263,7 @@ pub fn menu_choice(
         .flex_col()
         .gap(px(theme::SPACE_2))
         .rounded(px(theme::RADIUS_6))
-        .text_size(px(theme::TEXT_MD));
+        .type_md();
     let base = match why {
         Some(why) => reasoned(base, why, false),
         None => base
@@ -1267,7 +1271,7 @@ pub fn menu_choice(
             .hover(|s| s.bg(theme::wash_control_hover()))
             .focus_visible(|s| s.bg(theme::wash_control_hover()).shadow(focus_ring())),
     };
-    base.child(div().child(label.into())).child(div().text_size(px(theme::TEXT_SM)).text_color(theme::muted()).child(does.into()))
+    base.child(div().child(label.into())).child(div().type_sm().text_color(theme::muted()).child(does.into()))
 }
 
 /// A choice in a menu: what it is, a quieter note beside it, and a check on the one chosen. The
@@ -1283,7 +1287,7 @@ pub fn menu_row(
         .children(mark)
         .child(div().min_w_0().clipped(label))
         .when_some(note, |d, note| {
-            d.child(div().min_w_0().max_w(gpui::relative(0.46)).text_size(px(theme::TEXT_SM)).text_color(theme::muted()).clipped(note))
+            d.child(div().min_w_0().max_w(gpui::relative(0.46)).type_sm().text_color(theme::muted()).clipped(note))
         })
         .child(div().flex_1())
         .when(on, |d| d.child(icon(Glyph::Ticked, theme::ICON_SM, theme::cyan())))
@@ -1485,7 +1489,7 @@ mod tests {
                     .flex()
                     .flex_col()
                     .text_size(px(14.)) // scale: the clipping test measures this size
-                    .line_height(px(theme::LINE_XL))
+                    .line_height(px(theme::LINE_XL)) // scale: the clipping test measures this line
                     .child(div().w(px(64.)).clipped("immersive-server"))
                     .child(div().w(px(240.)).clipped("coop"))
                     .on_click(cx.listener(|this, _, _, _| this.0 += 1))
@@ -1785,7 +1789,7 @@ pub fn link(id: impl Into<ElementId>) -> Stateful<Div> {
         .flex_none()
         .items_center()
         .gap(px(theme::SPACE_4))
-        .text_size(px(theme::TEXT_BASE))
+        .type_base()
         .font_weight(FontWeight::MEDIUM)
         .text_color(theme::cyan())
         .hover(|s| s.text_color(theme::text()))

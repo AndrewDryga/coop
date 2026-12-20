@@ -152,8 +152,8 @@ pub(in crate::views) fn card(shell: &Shell, w: &World, project: &str, sha: &str,
                     .flex()
                     .flex_col()
                     .gap(px(theme::SPACE_2))
-                    .child(div().text_size(px(theme::TEXT_BASE)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(question))
-                    .child(div().text_size(px(theme::TEXT_BASE)).text_color(theme::body()).child(said)),
+                    .child(div().type_base().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(question))
+                    .child(div().type_base().text_color(theme::body()).child(said)),
             )
             .child(button("undo-cancel", "Cancel", false).flex_none().on_click(cx.listener(|shell, _, _, cx| {
                 shell.undo_ask = None;

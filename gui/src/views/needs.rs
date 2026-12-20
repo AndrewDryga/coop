@@ -193,9 +193,9 @@ pub fn rows(shell: &Shell, w: &World, needs: &[&Need], limit: usize, cx: &mut Co
                     .gap(px(theme::SPACE_8))
                     .hover(|s| s.bg(theme::wash_hover()))
                     .child(icon(if expanded { Glyph::OpensBelow } else { Glyph::Right }, theme::ICON_SM, theme::muted()))
-                    .child(div().min_w_0().text_size(px(theme::TEXT_BASE)).font_weight(FontWeight::MEDIUM).text_color(theme::body()).clipped(affected_text))
+                    .child(div().min_w_0().type_base().font_weight(FontWeight::MEDIUM).text_color(theme::body()).clipped(affected_text))
                     .when(!summary.is_empty() && !expanded, |d| {
-                        d.child(div().flex_1().min_w_0().text_size(px(theme::TEXT_SM)).text_color(theme::muted()).clipped(summary))
+                        d.child(div().flex_1().min_w_0().type_sm().text_color(theme::muted()).clipped(summary))
                     })
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if !this.open_needs.remove(&key) {
@@ -217,7 +217,7 @@ pub fn rows(shell: &Shell, w: &World, needs: &[&Need], limit: usize, cx: &mut Co
                         .pl(px(60.))
                         .pr(px(theme::SPACE_16))
                         .py(px(theme::SPACE_6))
-                        .text_size(px(theme::TEXT_BASE))
+                        .type_base()
                         .text_color(theme::cyan())
                         .hover(|s| s.bg(theme::wash_hover()))
                         .clipped(task.title.clone())

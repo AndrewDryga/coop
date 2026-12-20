@@ -263,7 +263,7 @@ fn titles(order: Order, cx: &mut Context<Shell>) -> Div {
     line()
         .flex_none()
         .h(px(38.))
-        .text_size(px(theme::TEXT_SM))
+        .type_sm()
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(theme::muted())
         .border_b_1()

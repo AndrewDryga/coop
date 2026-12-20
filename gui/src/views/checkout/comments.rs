@@ -378,7 +378,7 @@ fn editor(r: &Review, q: &Quote, cx: &mut Context<Shell>) -> Div {
                 .gap(px(theme::SPACE_8))
                 .child(icon(Glyph::Comment, theme::ICON_SM, theme::attention()))
                 .child(review::comment_fact(crate::model::path_line(&q.location)))
-                .when(earlier, |d| d.child(div().text_size(px(theme::TEXT_XS)).text_color(theme::attention()).child("Earlier diff"))),
+                .when(earlier, |d| d.child(div().type_xs().text_color(theme::attention()).child("Earlier diff"))),
         )
         .when(earlier, |d| {
             d.child(
@@ -386,7 +386,7 @@ fn editor(r: &Review, q: &Quote, cx: &mut Context<Shell>) -> Div {
                     .id("quoted-code")
                     .max_h(px(90.))
                     .overflow_y_scroll()
-                    .text_size(px(theme::TEXT_SM))
+                    .type_sm()
                     .font_family(MONO)
                     // Drawn with each hidden or reordering character by its code; the quote keeps the real text.
                     .child(q.code.trim_end().lines().map(crate::model::shown_line).collect::<Vec<_>>().join("\n")),
@@ -499,7 +499,7 @@ pub(super) fn toolbar(shell: &Shell, r: &Review, cx: &mut Context<Shell>) -> Div
         .gap(px(theme::SPACE_4))
         .border_b_1()
         .border_color(theme::rule())
-        .text_size(px(theme::TEXT_SM))
+        .type_sm()
         .text_color(theme::muted());
     if files {
         for (back, icon, label, last) in

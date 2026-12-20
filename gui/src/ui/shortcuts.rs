@@ -276,14 +276,14 @@ impl Shell {
                 .flex()
                 .flex_col()
                 .gap(px(6.))
-                .child(div().pb(px(2.)).text_size(px(theme::TEXT_MD)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(name))
+                .child(div().pb(px(2.)).type_md().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(name))
                 .children(rows.into_iter().map(|(label, keys)| {
                     div()
                         .flex()
                         .items_center()
                         .gap(px(12.))
                         .min_h(px(20.))
-                        .child(div().flex_1().min_w_0().text_size(px(theme::TEXT_BASE)).text_color(theme::body()).clipped(label))
+                        .child(div().flex_1().min_w_0().type_base().text_color(theme::body()).clipped(label))
                         .child(div().flex().flex_none().gap(px(4.)).children(keys.into_iter().map(|k| keycap(k, theme::muted()))))
                 }))
         };
@@ -301,7 +301,7 @@ impl Shell {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .child(div().font_family(theme::DISPLAY).text_size(px(theme::TEXT_XL)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child("Keyboard shortcuts"))
+                    .child(div().font_family(theme::DISPLAY).type_xl().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child("Keyboard shortcuts"))
                     .child(icon_button("shortcuts-close", Glyph::Close, "Closes the shortcut guide").on_click(cx.listener(|this, _, _, cx| this.dismiss(cx)))),
             )
             .child(div().flex().gap(px(32.)).child(column(left)).child(column(right)))

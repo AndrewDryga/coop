@@ -38,7 +38,7 @@ fn limit_row(l: &Limit) -> Div {
                     .flex()
                     .items_center()
                     .gap(px(theme::SPACE_8))
-                    .text_size(px(theme::TEXT_SM))
+                    .type_sm()
                     .text_color(theme::muted())
                     .child(div().flex_1().min_w_0().child(detail))
                     // A limit that is used up says so here, where one still running says when it ends.
@@ -99,7 +99,7 @@ fn account(provider: &str, a: &Account, ix: usize, plan_row: bool, cx: &mut Cont
                         .flex()
                         .items_center()
                         .gap(px(theme::SPACE_8))
-                        .child(div().min_w_0().text_size(px(theme::TEXT_MD)).text_color(theme::text()).clipped(format!(
+                        .child(div().min_w_0().type_md().text_color(theme::text()).clipped(format!(
                             "{}@{}",
                             provider.to_lowercase(),
                             a.name
@@ -111,7 +111,7 @@ fn account(provider: &str, a: &Account, ix: usize, plan_row: bool, cx: &mut Cont
                 )
                 .when(plan_row, |d| {
                     let plan = if a.plan.is_empty() { String::new() } else { plan_name(provider, &a.plan) };
-                    d.child(div().h(px(18.)).line_height(px(theme::LINE_BASE)).text_size(px(theme::TEXT_BASE)).text_color(theme::muted()).clipped(plan))
+                    d.child(div().h(px(18.)).type_base().text_color(theme::muted()).clipped(plan))
                 }),
         )
         .child(
@@ -136,7 +136,7 @@ fn account(provider: &str, a: &Account, ix: usize, plan_row: bool, cx: &mut Cont
                     })))
                 })
                 .when(a.limits.is_empty() && a.ok && a.facts.is_empty(), |d| {
-                    d.child(div().text_size(px(theme::TEXT_BASE)).text_color(theme::muted()).child("No limits reported for this account."))
+                    d.child(div().type_base().text_color(theme::muted()).child("No limits reported for this account."))
                 })
                 .when(!a.ok, |d| {
                     d.child(
@@ -166,7 +166,7 @@ fn account(provider: &str, a: &Account, ix: usize, plan_row: bool, cx: &mut Cont
                 .items_center()
                 .gap(px(theme::SPACE_8))
                 // When it was read; a signed-out account's state is in its notice above.
-                .child(div().flex_1().min_w_0().text_size(px(theme::TEXT_SM)).text_color(theme::muted()).when(a.ok, |d| match a.refreshed {
+                .child(div().flex_1().min_w_0().type_sm().text_color(theme::muted()).when(a.ok, |d| match a.refreshed {
                     Some(at) => d.child(ago_after(SharedString::from(format!("refreshed-{provider}-{ix}")), "refreshed", at)),
                     None => d.clipped(a.status.clone()),
                 }))
@@ -174,7 +174,7 @@ fn account(provider: &str, a: &Account, ix: usize, plan_row: bool, cx: &mut Cont
                     d.child(
                         num(fmt_money(&e).trim_end_matches("/30d").to_string())
                             .id(SharedString::from(format!("estimate-{provider}-{ix}")))
-                            .text_size(px(theme::TEXT_BASE))
+                            .type_base()
                             .text_color(theme::body())
                             .tooltip(tip(estimate_tip(&a.plan))),
                     )
@@ -265,7 +265,7 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
                 .child(div().w_full().h(gpui::relative((used / 100.0).clamp(0., 1.))).bg(color.opacity(0.85))) // opacity: a chart fill
     }))
     .when(rest > 0, |d| {
-        d.child(num(format!("+{rest}")).flex_none().text_size(px(theme::TEXT_XS)).line_height(px(11.)).text_color(theme::muted())) // scale: the "+N" sits at the foot of the limit columns, as tight as its text
+        d.child(num(format!("+{rest}")).flex_none().type_xs().line_height(px(theme::LINE_MARK)).text_color(theme::muted())) // tighter: the "+N" sits at the foot of the limit columns, as tight as its text
     });
     let estimate = w.total_estimate.as_deref().map(|e| fmt_money(e).trim_end_matches("/30d").to_string());
     let summary = div()
@@ -331,11 +331,11 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
                     .bg(theme::fill_control())
                     .child(agent_icon(&name, RunKind::Run, theme::ICON_MD, lit)),
             )
-            .child(div().text_size(px(theme::TEXT_LG)).font_weight(FontWeight::SEMIBOLD).text_color(lit).child(name.clone()))
+            .child(div().type_lg().font_weight(FontWeight::SEMIBOLD).text_color(lit).child(name.clone()))
             .when_some(p.and_then(|p| p.subtotal.clone()), |d, s| {
-                d.child(num(fmt_money(&s).trim_end_matches("/30d").to_string()).text_size(px(theme::TEXT_BASE)).text_color(theme::muted()))
+                d.child(num(fmt_money(&s).trim_end_matches("/30d").to_string()).type_base().text_color(theme::muted()))
             })
-            .when(accounts.is_empty() && w.usage_loaded, |d| d.child(div().text_size(px(theme::TEXT_BASE)).text_color(theme::muted())
+            .when(accounts.is_empty() && w.usage_loaded, |d| d.child(div().type_base().text_color(theme::muted())
                 .child("Not signed in")))
             .child(div().flex_1());
         let head = if !w.usage_loaded {
@@ -349,8 +349,8 @@ pub fn render(shell: &Shell, w: &World, window: &gpui::Window, cx: &mut Context<
             )
         } else if adding {
             let agent = agent.clone();
-            head.child(div().flex_none().text_size(px(theme::TEXT_BASE)).text_color(theme::body()).child(format!("Name this {name} account")))
-                .child(crate::controls::text_field(&shell.account_name).w(px(220.)).text_size(px(theme::TEXT_BASE)))
+            head.child(div().flex_none().type_base().text_color(theme::body()).child(format!("Name this {name} account")))
+                .child(crate::controls::text_field(&shell.account_name).w(px(220.)).type_base())
                 .child(
                     button(("add-account-go", ix), "Sign in", true)
                         .tooltip(tip(format!("Runs  coop login {agent}@<name>  in a tab below.")))

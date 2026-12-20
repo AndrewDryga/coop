@@ -8,7 +8,7 @@ use gpui::{AnyElement, Context, Focusable, FontWeight, IntoElement, Window, div,
 
 use crate::controls::{menu_row, search_field};
 use crate::model::*;
-use crate::theme;
+use crate::theme::{self, Typeset};
 use crate::ui::{Console, Glyph, RAIL, Shell, agent_icon, icon};
 use crate::views;
 
@@ -233,7 +233,7 @@ pub fn render(shell: &Shell, w: &World, window: &Window, cx: &mut Context<Shell>
         kept.0.clone()
     };
     let line = |text: String| {
-        div().h(px(26.)).px(px(theme::SPACE_8)).flex().flex_none().items_center().text_size(px(theme::TEXT_SM)).text_color(theme::muted()).child(text)
+        div().h(px(26.)).px(px(theme::SPACE_8)).flex().flex_none().items_center().type_sm().text_color(theme::muted()).child(text)
     };
     let card = crate::pieces::menu_card("menu-switch", theme::MENU_WIDE, cx)
         .relative()

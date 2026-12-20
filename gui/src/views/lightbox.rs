@@ -601,7 +601,7 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                 .justify_center()
                 .rounded(px(theme::RADIUS_4))
                 .bg(if on { pink } else { alpha(pink, 0.85) })
-                .text_size(px(theme::TEXT_XS))
+                .type_xs()
                 .font_weight(FontWeight::SEMIBOLD)
                 .font_features(theme::tnum())
                 .text_color(gpui::white())
@@ -645,7 +645,7 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                 d.child(
                     div()
                         .flex_none()
-                        .text_size(px(theme::TEXT_SM))
+                        .type_sm()
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(if side == "Before" { theme::body() } else { theme::success() })
                         .child(side),
@@ -655,7 +655,7 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                 div()
                     .id(("picture-name", i))
                     .min_w_0()
-                    .text_size(px(theme::TEXT_SM))
+                    .type_sm()
                     .text_color(theme::muted())
                     .clipped_as(name_of(path), path.clone()),
             )
@@ -949,18 +949,18 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                         d.child(chip(side, color))
                     })
                     .when(!comparing, |d| {
-                        d.child(div().min_w_0().text_size(px(theme::TEXT_MD)).text_color(theme::body()).clipped_as(name_of(&left), left.clone()))
+                        d.child(div().min_w_0().type_md().text_color(theme::body()).clipped_as(name_of(&left), left.clone()))
                     })
                     .when(many && !comparing && !picking, |d| {
                         d.child(
                             num(format!("{} of {}", view.at + 1, view.shots.len()))
                                 .flex_none()
-                                .text_size(px(theme::TEXT_BASE))
+                                .type_base()
                                 .text_color(theme::muted()),
                         )
                     })
                     .when_some(verdict, |d, (text, color)| {
-                        d.child(div().min_w_0().text_size(px(theme::TEXT_MD)).font_weight(FontWeight::MEDIUM).text_color(color).clipped(text))
+                        d.child(div().min_w_0().type_md().font_weight(FontWeight::MEDIUM).text_color(color).clipped(text))
                     })
                     .child(div().flex_1())
                     .child(segmented([
@@ -1010,7 +1010,7 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .text_size(px(theme::TEXT_BASE))
+                                .type_base()
                                 .font_features(theme::tnum())
                                 .text_color(theme::body())
                                 .child(match view.change {
@@ -1095,7 +1095,7 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                                 .bg(alpha(theme::bg(), 0.9))
                                 .border_1()
                                 .border_color(theme::border_float())
-                                .text_size(px(theme::TEXT_BASE))
+                                .type_base()
                                 .text_color(theme::body())
                                 .child(icon(Glyph::Comment, theme::ICON_SM, theme::muted()))
                                 .child(format!("{count} in {place}")),
@@ -1168,7 +1168,7 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                                                     }
                                                 }),
                                         )
-                                        .child(div().text_size(px(theme::TEXT_SM)).text_color(theme::muted()).clipped_as(name_of(shot), shot.clone()))
+                                        .child(div().type_sm().text_color(theme::muted()).clipped_as(name_of(shot), shot.clone()))
                                         .on_click(cx.listener(move |this, _, _, cx| this.lightbox_pick(i, cx)))
                                 }))
                             })
@@ -1194,7 +1194,7 @@ pub fn render(shell: &Shell, window: &mut Window, cx: &mut Context<Shell>) -> Op
                         .flex()
                         .flex_col()
                         .gap(px(theme::SPACE_12))
-                        .child(div().text_size(px(theme::TEXT_LG)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child("Compare with"))
+                        .child(div().type_lg().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child("Compare with"))
                         .child(
                             div()
                                 .flex_1()

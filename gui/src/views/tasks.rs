@@ -133,7 +133,7 @@ fn front_matter(text: &str) -> (Vec<(String, String)>, &str) {
 fn task_facts(text: &str) -> Option<Div> {
     let (fields, _) = front_matter(text);
     let get = |k: &str| fields.iter().find(|f| f.0 == k).map(|f| f.1.clone()).filter(|v| !v.is_empty() && v != "[]");
-    let mut row = div().flex().flex_wrap().items_center().gap(px(theme::SPACE_8)).text_size(px(theme::TEXT_BASE)).text_color(theme::muted());
+    let mut row = div().flex().flex_wrap().items_center().gap(px(theme::SPACE_8)).type_base().text_color(theme::muted());
     let mut any = false;
     if let Some(at) = get("not_before").and_then(|v| parse_time(&v)).filter(|at| *at > std::time::SystemTime::now()) {
         row = row.child(
@@ -419,7 +419,8 @@ fn draw_prose(blocks: &[Prose], doc: &Doc, cx: &mut Context<Shell>) -> Div {
                     .py(px(theme::SPACE_1))
                     .bg(theme::inset())
                     .font_family(MONO)
-                    .text_size(px(theme::TEXT_SM))
+                    .type_base()
+                    .line_height(px(theme::LINE_MD)) // looser: code reads line by line
                     .text_color(theme::body())
                     .child(doc.read(rich, cx)),
             ),
@@ -435,25 +436,25 @@ fn draw_prose(blocks: &[Prose], doc: &Doc, cx: &mut Context<Shell>) -> Div {
                     .flex()
                     .gap(px(theme::SPACE_12))
                     .child(div().w(px(3.)).flex_none().rounded(px(theme::RADIUS_2)).bg(theme::white(0.16))) // wash: a quote's bar
-                    .child(div().flex_1().min_w_0().line_height(relative(1.6)).text_color(theme::muted()).child(doc.read(rich, cx))),
+                    .child(div().flex_1().min_w_0().type_read().text_color(theme::muted()).child(doc.read(rich, cx))),
             ),
-            Prose::Para(rich) => out.child(div().mt(px(theme::SPACE_8)).text_color(theme::body()).line_height(relative(1.6)).child(doc.read(rich, cx))),
+            Prose::Para(rich) => out.child(div().mt(px(theme::SPACE_8)).type_read().text_color(theme::body()).child(doc.read(rich, cx))),
             Prose::Title(rich) => {
                 let h = doc.read(rich, cx);
-                out.child(div().mt(px(theme::SPACE_6)).text_size(px(theme::TEXT_XL)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(h))
+                out.child(reading_heading(1).mt(px(theme::SPACE_6)).child(h))
             }
             Prose::Heading(rich) => {
                 let h = doc.read(rich, cx);
-                out.child(div().mt(px(theme::SPACE_16)).text_size(px(theme::TEXT_LG)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(h))
+                out.child(reading_heading(2).mt(px(theme::SPACE_16)).child(h))
             }
             Prose::Subheading(rich) => {
                 let h = doc.read(rich, cx);
-                out.child(div().mt(px(theme::SPACE_12)).text_size(px(theme::TEXT_LG)).font_weight(FontWeight::MEDIUM).text_color(theme::text()).child(h))
+                out.child(reading_heading(3).mt(px(theme::SPACE_12)).child(h))
             }
             Prose::Label(rich) => out.child(
                 div()
                     .mt(px(theme::SPACE_16))
-                    .text_size(px(theme::TEXT_SM))
+                    .type_sm()
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme::muted())
                     .child(doc.read(rich, cx)),
@@ -462,13 +463,13 @@ fn draw_prose(blocks: &[Prose], doc: &Doc, cx: &mut Context<Shell>) -> Div {
             Prose::Bullet(rich) => out.child(bullet(doc.read(rich, cx))),
             Prose::Field { key, value, item, stacked } => {
                 let label =
-                    div().flex_none().text_size(px(theme::TEXT_BASE)).font_weight(FontWeight::SEMIBOLD).text_color(theme::muted()).child(key.clone());
+                    div().flex_none().type_base().font_weight(FontWeight::SEMIBOLD).text_color(theme::muted()).child(key.clone());
                 let value = value.as_ref().map(|v| doc.read(v, cx));
                 if *stacked {
                     let item = item.as_ref().map(|item| bullet(doc.read(item, cx)));
                     out.child(label.mt(px(theme::SPACE_16)))
                         .when_some(value, |d, value| {
-                            d.child(div().mt(px(theme::SPACE_4)).text_color(theme::body()).line_height(relative(1.6)).child(value))
+                            d.child(div().mt(px(theme::SPACE_4)).type_read().text_color(theme::body()).child(value))
                         })
                         .when_some(item, |d, item| d.child(item))
                 } else {
@@ -479,7 +480,7 @@ fn draw_prose(blocks: &[Prose], doc: &Doc, cx: &mut Context<Shell>) -> Div {
                             .items_baseline()
                             .gap(px(theme::SPACE_12))
                             .child(label.w(px(96.)))
-                            .child(div().flex_1().min_w_0().text_color(theme::body()).line_height(relative(1.5)).children(value)),
+                            .child(div().flex_1().min_w_0().type_read().text_color(theme::body()).children(value)),
                     )
                 }
             }
@@ -488,13 +489,24 @@ fn draw_prose(blocks: &[Prose], doc: &Doc, cx: &mut Context<Shell>) -> Div {
     out
 }
 
+/// A heading inside reading text, in an agent's message or a task's file: one style per level.
+/// The first is a title, in the display cut as every title at its size.
+fn reading_heading(level: u8) -> Div {
+    match level {
+        1 => div().font_family(theme::DISPLAY).type_xl().font_weight(FontWeight::SEMIBOLD),
+        2 => div().type_read().font_weight(FontWeight::SEMIBOLD),
+        _ => div().type_read().font_weight(FontWeight::MEDIUM),
+    }
+    .text_color(theme::text())
+}
+
 fn bullet(text: gpui::Entity<crate::input::TextInput>) -> Div {
     div()
         .mt(px(theme::SPACE_6))
         .flex()
         .gap(px(theme::SPACE_8))
         .child(div().mt(px(theme::SPACE_8)).size(px(4.)).flex_none().rounded(px(theme::RADIUS_2)).bg(theme::white(0.35))) // wash: a list bullet
-        .child(div().flex_1().min_w_0().text_color(theme::body()).line_height(relative(1.6)).child(text))
+        .child(div().flex_1().min_w_0().type_read().text_color(theme::body()).child(text))
 }
 
 fn clean(s: &str) -> String {
@@ -511,7 +523,7 @@ fn subtask_row(done: bool, text: gpui::Entity<crate::input::TextInput>) -> Div {
             div()
                 .flex_1()
                 .min_w_0()
-                .line_height(relative(1.5))
+                .type_read()
                 .text_color(if done { theme::muted() } else { theme::body() })
                 .child(text),
         )
@@ -639,7 +651,7 @@ fn sections(
         counts
             .iter()
             .find(|c| c.0 == title && c.1 > 0)
-            .map(|c| div().child(num(c.1.to_string()).text_size(px(theme::TEXT_SM)).text_color(theme::muted())))
+            .map(|c| div().child(num(c.1.to_string()).type_sm().text_color(theme::muted())))
     };
     let count = move || {
         progress.map(|(done, total, color)| {
@@ -648,7 +660,7 @@ fn sections(
                 .items_center()
                 .gap(px(theme::SPACE_12))
                 .child(meter(done as f32 / total as f32, color).w(px(96.)))
-                .child(num(format!("{done} of {total}")).text_size(px(theme::TEXT_SM)).text_color(theme::body()))
+                .child(num(format!("{done} of {total}")).type_sm().text_color(theme::body()))
         })
     };
     let startup = shell.open_thread().map(|th| (th.key(), th.startup_breakdown()));
@@ -832,14 +844,14 @@ fn option_row(ix: usize, option: &str, recommended: bool, on: bool) -> gpui::Sta
                 div()
                     .w(px(18.))
                     .flex_none()
-                    .text_size(px(theme::TEXT_BASE))
+                    .type_base()
                     .line_height(px(theme::LINE_LG)) // shares the line box of the option's text beside it
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(if on { theme::text() } else { theme::muted() })
                     .child(letter),
             )
         })
-        .child(div().flex_1().min_w_0().text_size(px(theme::TEXT_MD)).line_height(px(theme::LINE_LG)).text_color(theme::text()).child(text)) // looser: an option may wrap to two lines
+        .child(div().flex_1().min_w_0().type_md().line_height(px(theme::LINE_LG)).text_color(theme::text()).child(text)) // looser: an option may wrap to two lines
         .when(recommended, |d| {
             d.child(chip_sized(PillSize::Small, theme::cyan()).mt(px(theme::SPACE_1)).child("Recommended"))
         })
@@ -931,7 +943,7 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
             .when(t.more.backlog && shell.investigating(&project.name, t).is_some(), |d| {
                 let says = "No loop takes this task while it is in the backlog. \
                             Move to Todo sends it to the loop as it is described now.";
-                d.child(div().mt(px(theme::SPACE_6)).text_size(px(theme::TEXT_SM)).line_height(px(theme::LINE_SM)).text_color(theme::muted()).child(says))
+                d.child(div().mt(px(theme::SPACE_6)).type_sm().text_color(theme::muted()).child(says))
             })
             .child(detail_extras(shell, w, project, t, cx)),
         )
@@ -971,8 +983,8 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                                                     .flex()
                                                     .flex_col()
                                                     .gap(px(theme::SPACE_1))
-                                                    .child(div().text_size(px(theme::TEXT_MD)).line_height(px(theme::LINE_MD)).text_color(if q.answered { theme::muted() } else { theme::text() }).child(q.question.clone()))
-                                                    .when(q.answered, |d| d.child(div().text_size(px(theme::TEXT_BASE)).line_height(px(theme::LINE_BASE)).text_color(theme::body()).child(format!("Answered: {}", q.answer)))),
+                                                    .child(div().type_md().text_color(if q.answered { theme::muted() } else { theme::text() }).child(q.question.clone()))
+                                                    .when(q.answered, |d| d.child(div().type_base().text_color(theme::body()).child(format!("Answered: {}", q.answer)))),
                                             )
                     };
                     if current.is_some_and(|c| q.number > c) { questions_after.push(row) } else { questions_before.push(row) }
@@ -985,7 +997,7 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                         // Every question of a task that asks several, in its order: an answered one
                         // with its answer, an open one to pick, and the picked one opened in its place.
                         .when_some(decision.filter(|d| d.all.len() > 1), |d, all| {
-                            d.child(div().mt(px(theme::SPACE_4)).mb(px(theme::SPACE_6)).text_size(px(theme::TEXT_SM)).text_color(theme::muted()).font_features(theme::tnum()).child(format!("{} of {} answered", all.answered, all.total)))
+                            d.child(div().mt(px(theme::SPACE_4)).mb(px(theme::SPACE_6)).type_sm().text_color(theme::muted()).font_features(theme::tnum()).child(format!("{} of {} answered", all.answered, all.total)))
                         })
                         .child(div().flex().flex_col().gap(px(theme::SPACE_2)).children(questions_before))
                         .when(!decision_text.trim().is_empty() && t.state == TaskState::Blocked, |d| {
@@ -1005,7 +1017,7 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                                             .flex()
                                             .items_center()
                                             .gap(px(theme::SPACE_6))
-                                            .text_size(px(theme::TEXT_SM))
+                                            .type_sm()
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(theme::attention())
                                             .child(icon(Glyph::Asks, theme::ICON_SM, theme::attention()))
@@ -1052,7 +1064,7 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                                         let doc = Doc::of_task(shell, &project.name, &t.id, "recommendation");
                                         let said = doc.marked(&recommendation, cx);
                                         d.child(decision_label("Recommendation"))
-                                            .child(div().mt(px(theme::SPACE_4)).text_color(theme::body()).line_height(relative(1.6)).child(said))
+                                            .child(div().mt(px(theme::SPACE_4)).type_read().text_color(theme::body()).child(said))
                                     })
                                     // It chooses the option the recommendation names; with none named, it
                                     // fills the answer field with the recommendation.
@@ -1096,7 +1108,7 @@ fn detail(shell: &Shell, w: &World, project: &Project, t: &Task, window: &mut Wi
                             .text_color(theme::muted())
                             .hover(|s| s.text_color(theme::body()))
                             .on_click(cx.listener(move |this, _, _, cx| this.copy(&id, cx)))
-                            .child(div().min_w_0().font_family(MONO).text_size(px(theme::TEXT_SM)).clipped(t.id.clone()))
+                            .child(div().min_w_0().font_family(MONO).type_sm().clipped(t.id.clone()))
                             .child(icon(Glyph::Copy, theme::ICON_SM, theme::muted())),
                     )
                     .child(label_field(shell, w, &t.more.labels, false, window, cx).mt(px(theme::SPACE_12)))
@@ -1455,12 +1467,12 @@ fn screens_feed(
                                     .gap(px(theme::SPACE_12))
                                     // An agent's list keeps its numbers, so the person can answer about "the third".
                                     .when_some(number, |d, n| {
-                                        d.child(num(n.to_string()).flex_none().text_size(px(theme::TEXT_LG)).text_color(theme::muted()))
+                                        d.child(num(n.to_string()).flex_none().type_lg().text_color(theme::muted()))
                                     })
                                     .child(
                                         div()
                                             .min_w_0()
-                                            .text_size(px(theme::TEXT_LG))
+                                            .type_lg()
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(theme::text())
                                             .group_hover(head.clone(), |s| s.text_color(theme::cyan()))
@@ -1472,7 +1484,7 @@ fn screens_feed(
                                     .flex()
                                     .items_center()
                                     .gap(px(theme::SPACE_6))
-                                    .text_size(px(theme::TEXT_SM))
+                                    .type_sm()
                                     .text_color(theme::muted())
                                     // An agent may show work that is not done yet: its state comes first.
                                     .when(t.state != TaskState::Done, |d| {
@@ -1493,7 +1505,7 @@ fn screens_feed(
                             .flex()
                             .items_center()
                             .gap(px(theme::SPACE_6))
-                            .text_size(px(theme::TEXT_SM))
+                            .type_sm()
                             .text_color(if new > 0 { theme::cyan() } else { theme::muted() })
                             .when(!shots.is_empty(), |d| {
                                 d.child(icon(Glyph::Look.at(if new > 0 { State::Unseen } else { State::Done }), theme::ICON_SM, theme::cyan()))
@@ -1531,7 +1543,7 @@ fn screens_feed(
         .flex()
         .flex_col()
         .gap(px(theme::SPACE_16))
-        .when_some(unknown, |d, line| d.child(div().flex_none().text_size(px(theme::TEXT_SM)).text_color(theme::muted()).child(line)))
+        .when_some(unknown, |d, line| d.child(div().flex_none().type_sm().text_color(theme::muted()).child(line)))
         .children(entries)
         .scrolled(&shell.scroll("screens-feed"))
         .into_any_element()
@@ -1671,7 +1683,7 @@ impl Render for DragCard {
                         .bg(theme::cyan())
                         // A ring of the page's color cuts the count out of the card under it.
                         .shadow(vec![gpui::BoxShadow::new(px(0.), px(0.), theme::bg()).spread_radius(px(2.))])
-                        .text_size(px(theme::TEXT_XS))
+                        .type_xs()
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme::bg())
                         .child(num(count.to_string())),
@@ -1736,7 +1748,7 @@ fn draft_card(d: &DraftCard, labeled: bool, cx: &mut Context<Shell>) -> gpui::St
                         .flex_1()
                         .min_w_0()
                         .min_h(px(19.))
-                        .text_size(px(theme::TEXT_LG))
+                        .type_lg()
                         .line_height(px(theme::LINE_MD)) // tighter: a card title wraps in a narrow card
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(if faint { theme::muted() } else { theme::text() })
@@ -1750,7 +1762,7 @@ fn draft_card(d: &DraftCard, labeled: bool, cx: &mut Context<Shell>) -> gpui::St
                     .items_center()
                     .gap(px(theme::SPACE_8))
                     .child(meter(0.0, state_color(TaskState::Todo)).flex_1())
-                    .child(num(format!("0/{}", d.subtasks)).text_size(px(theme::TEXT_SM)).text_color(theme::muted())),
+                    .child(num(format!("0/{}", d.subtasks)).type_sm().text_color(theme::muted())),
             )
         })
         .when(!d.labels.is_empty(), |c| {
@@ -1764,7 +1776,7 @@ fn draft_card(d: &DraftCard, labeled: bool, cx: &mut Context<Shell>) -> gpui::St
                 .flex()
                 .items_center()
                 .gap_x(px(theme::SPACE_6))
-                .text_size(px(theme::TEXT_SM))
+                .type_sm()
                 .text_color(theme::muted())
                 .when_some(d.project.clone().filter(|_| labeled), |c, name| {
                     c.child(div().flex_none().max_w(px(110.)).text_color(theme::body()).clipped(name))
@@ -1792,7 +1804,7 @@ fn draft_card(d: &DraftCard, labeled: bool, cx: &mut Context<Shell>) -> gpui::St
 // A change count sits right after the sha, as wide as its text; large counts shorten to k or M so the
 // footer stays on one line. The commit tooltip keeps the exact numbers.
 fn card_delta(sign: &str, lines: u32, color: gpui::Hsla) -> Div {
-    num(format!("{sign}{}", card_lines(lines))).flex_none().text_size(px(theme::TEXT_XS)).text_color(color)
+    num(format!("{sign}{}", card_lines(lines))).flex_none().type_xs().text_color(color)
 }
 
 fn card_lines(lines: u32) -> String {
@@ -1845,7 +1857,7 @@ fn card_meta(
     // The count of screenshots, on a card that names its project: it goes on that line.
     screens: Option<gpui::Stateful<Div>>,
 ) -> Div {
-    let row = || div().flex().items_center().gap(px(theme::SPACE_6)).text_size(px(theme::TEXT_SM)).text_color(theme::muted());
+    let row = || div().flex().items_center().gap(px(theme::SPACE_6)).type_sm().text_color(theme::muted());
     let when = task_when(SharedString::from(format!("when-{key}")), t).flex_none();
     let cost = t.more.cost.map(|cost| num(format!("${cost:.2}")).flex_none().text_color(theme::body()));
     // What it delivered: the lines all of its commits changed. The card opens the task, whose
@@ -1976,7 +1988,7 @@ fn card(
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .text_size(px(theme::TEXT_LG))
+                                .type_lg()
                                 .line_height(px(theme::LINE_MD)) // tighter: a card title wraps in a narrow card
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(if open { theme::text() } else { theme::body() })
@@ -1984,7 +1996,7 @@ fn card(
                         ),
                 )
                 .when_some(task_target(&t.id).0, |d, queue| {
-                    d.child(div().font_family(MONO).text_size(px(theme::TEXT_XS)).text_color(theme::muted()).clipped(queue.to_owned()))
+                    d.child(div().font_family(MONO).type_xs().text_color(theme::muted()).clipped(queue.to_owned()))
                 })
                 .when(t.total > 0 && open && !t.more.backlog, |d| {
                     d.child(
@@ -1993,11 +2005,11 @@ fn card(
                             .items_center()
                             .gap(px(theme::SPACE_8))
                             .child(meter(frac, state_color(t.state)).flex_1())
-                            .child(num(format!("{}/{}", t.done, t.total)).text_size(px(theme::TEXT_SM)).text_color(theme::muted())),
+                            .child(num(format!("{}/{}", t.done, t.total)).type_sm().text_color(theme::muted())),
                     )
                 })
                 .when_some(waits_line(p, t), |d, what| {
-                    d.child(div().flex().flex_wrap().items_center().gap(px(theme::SPACE_8)).text_size(px(theme::TEXT_SM)).child(
+                    d.child(div().flex().flex_wrap().items_center().gap(px(theme::SPACE_8)).type_sm().child(
                             div()
                                 .flex()
                                 .items_center()
@@ -2040,7 +2052,7 @@ fn card(
                     .items_start()
                     .gap(px(theme::SPACE_6))
                     .child(div().mt(px(theme::SPACE_2)).flex_none().child(icon(name, theme::ICON_SM, theme::attention())))
-                    .child(div().flex_1().min_w_0().line_height(px(theme::LINE_SM)).child(text))
+                    .child(div().flex_1().min_w_0().child(text))
             };
             d.child(
                 div()
@@ -2055,7 +2067,7 @@ fn card(
                     .border_t_1()
                     .border_color(alpha(theme::attention(), 0.22))
                     .bg(alpha(theme::attention(), 0.08))
-                    .text_size(px(theme::TEXT_SM))
+                    .type_sm()
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(theme::attention())
                     .when(t.needs_answer, |d| d.child(line(Glyph::Asks, "Needs your answer".into())))
@@ -2079,7 +2091,7 @@ fn card(
                     .border_t_1()
                     .border_color(alpha(color, 0.22))
                     .bg(alpha(color, 0.08))
-                    .text_size(px(theme::TEXT_SM))
+                    .type_sm()
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(if mark == Investigating::Waits { theme::text() } else { color })
                     .child(icon(glyph, theme::ICON_SM, color))
@@ -2105,7 +2117,7 @@ fn card(
                         .border_t_1()
                         .border_color(alpha(color, 0.22))
                         .bg(alpha(color, 0.08))
-                        .text_size(px(theme::TEXT_SM))
+                        .type_sm()
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(if unread { theme::attention() } else { theme::text() })
                         .child(if agent.is_empty() || unread {
@@ -2157,7 +2169,7 @@ fn card(
                     .border_t_1()
                     .border_color(alpha(theme::working(), 0.22))
                     .bg(alpha(theme::working(), 0.08))
-                    .text_size(px(theme::TEXT_SM))
+                    .type_sm()
                     .child(charts::pulse(theme::working(), ix as f32 * 0.37).size(px(theme::ICON_XS)).flex_none())
                     .child(agent_icon(&agent, RunKind::Loop, theme::ICON_SM, theme::text()))
                     .child(div().min_w_0().text_color(theme::text()).clipped(if who.is_empty() { agent.clone() } else { who }))
@@ -3170,7 +3182,7 @@ pub fn render(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<Sh
                             [p] if fill && p.tasks.is_empty() && !p.dev_server => Some(p.name.clone()),
                             _ => None,
                         };
-                        d.child(div().min_h(px(64.)).flex_none().flex().flex_col().items_center().justify_center().gap(px(theme::SPACE_8)).py(px(theme::SPACE_12)).rounded(px(theme::RADIUS_10)).border_1().border_dashed().border_color(theme::border_outline()).text_size(px(theme::TEXT_BASE)).text_color(theme::muted()).child(if filtering { "Nothing matches" } else { col.empty })
+                        d.child(div().min_h(px(64.)).flex_none().flex().flex_col().items_center().justify_center().gap(px(theme::SPACE_8)).py(px(theme::SPACE_12)).rounded(px(theme::RADIUS_10)).border_1().border_dashed().border_color(theme::border_outline()).type_base().text_color(theme::muted()).child(if filtering { "Nothing matches" } else { col.empty })
                             .when_some(blank, |d, name| d.child(super::preview::set_up_button(crate::controls::ButtonSize::SMALL, &name, cx))))
                     })
                     .scrolled(&shell.scroll(&format!("column-{}",col.key))),
@@ -3341,7 +3353,7 @@ fn label_field(shell: &Shell, w: &World, labels: &[String], boxed: bool, window:
                         .gap(px(theme::SPACE_6))
                         .rounded(px(theme::RADIUS_6))
                         .cursor_pointer()
-                        .text_size(px(theme::TEXT_SM))
+                        .type_sm()
                         .whitespace_nowrap()
                         .when(i == pick, |d| d.bg(alpha(theme::cyan(), 0.14)))
                         .hover(|s| s.bg(theme::wash_hover()))
@@ -3513,7 +3525,7 @@ fn queue_menu(shell: &Shell, w: &World, names: &[&str], cx: &mut Context<Shell>)
         let row = match why {
             Some((state, why)) => disabled_menu_row(("queue-project", i), name.to_string(), why)
                 .child(div().flex_1())
-                .child(div().flex_none().text_size(px(theme::TEXT_SM)).child(state)),
+                .child(div().flex_none().type_sm().child(state)),
             None => {
                 let project = name.to_string();
                 menu_row(("queue-project", i), None, project.clone(), None, false)
@@ -3621,7 +3633,7 @@ fn queue_picker(shell: &Shell, p: &Project, chosen: Option<&str>, cx: &mut Conte
             if !ok {
                 return disabled_menu_row(("create-queue", i), label, unreadable_queue(&path))
                     .child(div().flex_1())
-                    .child(div().flex_none().text_size(px(theme::TEXT_SM)).child("Unavailable"));
+                    .child(div().flex_none().type_sm().child("Unavailable"));
             }
             let (name, dir) = (p.name.clone(), p.path.clone());
             let on = chosen == Some(path.as_str());
@@ -3806,11 +3818,11 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
                                     div()
                                         .flex_1()
                                         .min_w_0()
-                                        .text_size(px(theme::TEXT_BASE))
+                                        .type_base()
                                         .text_color(theme::text())
                                         .clipped_as(path.rsplit('/').next().unwrap_or(path).to_string(), path.to_string()),
                                 )
-                                .child(num(size).text_size(px(theme::TEXT_XS)).text_color(theme::muted()))
+                                .child(num(size).type_xs().text_color(theme::muted()))
                                 .child(
                                     remove_x(("file-drop", i))
                                         .tooltip(tip("Removes this file from the task"))
@@ -3838,7 +3850,7 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
                                 })
                                 .on_click(cx.listener(|this, _, _, cx| this.choose_files(cx)))
                                 .when(files.is_empty(), |d| d.child(icon(Glyph::Picture, theme::ICON_LG, theme::muted())))
-                                .child(div().text_size(px(theme::TEXT_BASE)).text_color(theme::body()).child(if files.is_empty() {
+                                .child(div().type_base().text_color(theme::body()).child(if files.is_empty() {
                                     "Drop screenshots or files here, or choose them"
                                 } else {
                                     "Drop or choose more"
@@ -3884,8 +3896,7 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
                                     div()
                                         .flex_1()
                                         .min_w_0()
-                                        .text_size(px(theme::TEXT_MD))
-                                        .line_height(px(theme::LINE_MD))
+                                        .type_md()
                                         .text_color(theme::text())
                                         .child(sub.clone())
                                 })
@@ -3934,7 +3945,7 @@ fn create_panel(shell: &Shell, w: &World, window: &mut Window, cx: &mut Context<
                                         .rounded_b(px(theme::RADIUS_INNER))
                                         .cursor_text()
                                         .child(div().flex_none().child(icon(Glyph::Add, theme::ICON_SM, theme::muted())))
-                                        .child(div().text_size(px(theme::TEXT_MD)).text_color(theme::muted()).child("Add a subtask"))
+                                        .child(div().type_md().text_color(theme::muted()).child("Add a subtask"))
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.add_subtask(cx);
                                             let focus = this.subtask_input.read(cx).focus_handle(cx);
@@ -3980,7 +3991,7 @@ fn details_toggle(shell: &Shell, cx: &mut Context<Shell>) -> gpui::Stateful<Div>
         .items_center()
         .gap(px(theme::SPACE_6))
         .rounded(px(theme::RADIUS_6))
-        .text_size(px(theme::TEXT_SM))
+        .type_sm()
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(theme::body())
         .hover(|s| s.text_color(theme::text()))
@@ -4182,7 +4193,7 @@ pub fn artifacts(shell: &Shell, files: &[Artifact], cx: &mut Context<Shell>) -> 
                                             .when(!kind.is_empty(), |d| {
                                                 d.child(
                                                     div()
-                                                        .text_size(px(theme::TEXT_XS))
+                                                        .type_xs()
                                                         .font_weight(FontWeight::SEMIBOLD)
                                                         .text_color(theme::muted())
                                                         .child(kind.clone()),
@@ -4221,7 +4232,7 @@ pub fn artifacts(shell: &Shell, files: &[Artifact], cx: &mut Context<Shell>) -> 
                                 .flex()
                                 .items_baseline()
                                 .gap(px(theme::SPACE_8))
-                                .text_size(px(theme::TEXT_XS))
+                                .type_xs()
                                 .text_color(theme::muted())
                                 .child(div().flex_1().min_w_0().clipped_as(name, path.clone()))
                                 .child(num(size).flex_none()),
@@ -4256,7 +4267,7 @@ fn tile_mark() -> Div {
 }
 
 fn shot_caption(text: String) -> Div {
-    div().mt(px(theme::SPACE_4)).text_size(px(theme::TEXT_XS)).text_color(theme::muted()).clipped(text)
+    div().mt(px(theme::SPACE_4)).type_xs().text_color(theme::muted()).clipped(text)
 }
 
 pub(super) fn screenshot_group(
@@ -4283,14 +4294,14 @@ pub(super) fn screenshot_group(
                     d.child(
                         div()
                             .min_w_0()
-                            .text_size(px(theme::TEXT_BASE))
+                            .type_base()
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(theme::text())
                             .clipped(title.replace(['-', '_'], " ")),
                     )
                 })
                 .when(versions > 1, |d| {
-                    d.child(div().flex_none().text_size(px(theme::TEXT_XS)).text_color(theme::muted()).child(format!("{} versions", versions)))
+                    d.child(div().flex_none().type_xs().text_color(theme::muted()).child(format!("{} versions", versions)))
                 }),
         )
         .child(
@@ -4420,7 +4431,7 @@ pub fn screenshots(
 fn host_steps(shell: &Shell, p: &Project, t: &Task, cx: &mut Context<Shell>) -> Div {
     let build = p.box_build.as_ref();
     let pending = p.policy.as_ref().and_then(|pol| pol.pending.as_ref()).map(|pending| pending.reason.clone());
-    let line = |text: String| div().flex_1().min_w_0().text_size(px(theme::TEXT_BASE)).line_height(relative(1.5)).text_color(theme::body()).child(text);
+    let line = |text: String| div().flex_1().min_w_0().type_base().text_color(theme::body()).child(text);
     let step = || div().flex().items_center().gap(px(theme::SPACE_8));
     let mut rows: Vec<Div> = Vec::new();
     if let Some(b) = build {
@@ -4490,7 +4501,7 @@ fn detail_extras(shell: &Shell, w: &World, p: &Project, t: &Task, cx: &mut Conte
                     .flex()
                     .items_center()
                     .gap(px(theme::SPACE_8))
-                    .text_size(px(theme::TEXT_BASE))
+                    .type_base()
                     .child(charts::pulse(theme::working(), 0.2).size(px(theme::ICON_SM)))
                     .child(agent_icon(&r.agent, r.kind, theme::ICON_SM, theme::text()))
                     .child({
@@ -4515,7 +4526,7 @@ fn detail_extras(shell: &Shell, w: &World, p: &Project, t: &Task, cx: &mut Conte
                     .flex()
                     .items_center()
                     .gap(px(theme::SPACE_8))
-                    .text_size(px(theme::TEXT_BASE))
+                    .type_base()
                     .on_click(cx.listener(move |this, _, _, cx| this.open_task(&name, &on, cx)))
                     .child(icon(Glyph::Waits, theme::ICON_SM, theme::cyan()))
                     .child(div().flex_none().text_color(theme::muted()).child("Waits for"))
@@ -4528,7 +4539,7 @@ fn detail_extras(shell: &Shell, w: &World, p: &Project, t: &Task, cx: &mut Conte
                     .flex()
                     .items_center()
                     .gap(px(theme::SPACE_8))
-                    .text_size(px(theme::TEXT_BASE))
+                    .type_base()
                     .text_color(theme::muted())
                     .child(if t.state == TaskState::Done { "Cost" } else { "Cost so far" })
                     .child(div().flex_1())
@@ -4590,8 +4601,8 @@ fn change_row(
                 .flex()
                 .flex_col()
                 .gap(px(theme::SPACE_1))
-                .child(div().text_size(px(theme::TEXT_MD)).font_weight(FontWeight::MEDIUM).text_color(theme::text()).clipped(title))
-                .child(facts.flex().items_center().gap(px(theme::SPACE_6)).min_w_0().text_size(px(theme::TEXT_XS)).text_color(theme::muted())),
+                .child(div().type_md().font_weight(FontWeight::MEDIUM).text_color(theme::text()).clipped(title))
+                .child(facts.flex().items_center().gap(px(theme::SPACE_6)).min_w_0().type_xs().text_color(theme::muted())),
         )
         .when(added + removed > 0, |d| d.child(super::review::counts(added, removed)))
         .child(icon(Glyph::Right, theme::ICON_SM, theme::muted()))
@@ -4633,7 +4644,7 @@ fn delivery(shell: &Shell, w: &World, p: &Project, t: &Task, cx: &mut Context<Sh
     for (i, c) in commits.iter().enumerate() {
         let (project, sha) = (p.name.clone(), c.sha.clone());
         let facts = div()
-            .child(short_id(&c.sha, 7).flex_none().text_size(px(theme::TEXT_XS)))
+            .child(short_id(&c.sha, 7).flex_none().type_xs())
             .child(dot_sep())
             .child(div().flex_none().child(if c.files == 1 { "1 file".to_string() } else { format!("{} files", c.files) }))
             .child(dot_sep())
@@ -4738,7 +4749,7 @@ fn picked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                     .gap(px(theme::SPACE_6))
                     .child(
                         div()
-                            .text_size(px(theme::TEXT_LG))
+                            .type_lg()
                             .line_height(px(theme::LINE_MD)) // tighter: a card title wraps in a narrow card
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(theme::text())
@@ -4749,7 +4760,7 @@ fn picked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                             .flex()
                             .items_center()
                             .gap(px(theme::SPACE_8))
-                            .text_size(px(theme::TEXT_SM))
+                            .type_sm()
                             .text_color(theme::muted())
                             .child(div().flex_none().child(if t.more.backlog { "Backlog" } else { t.state.label() }))
                             .child(dot_sep())
@@ -4795,7 +4806,7 @@ fn picked_panel(shell: &Shell, w: &World, cx: &mut Context<Shell>) -> Div {
                         .items_center()
                         .gap(px(theme::SPACE_12))
                         .child(meter(done as f32 / total as f32, theme::white(0.5)).flex_1()) // wash: the neutral fill of the subtasks meter
-                        .child(num(format!("{done} of {total} subtasks")).text_size(px(theme::TEXT_SM)).text_color(theme::muted())),
+                        .child(num(format!("{done} of {total} subtasks")).type_sm().text_color(theme::muted())),
                 )
             }),
         )
@@ -5191,7 +5202,7 @@ pub fn queued(shell: &Shell, to: crate::queue::To, cx: &mut Context<Shell>) -> O
             .flex()
             .items_center()
             .justify_between()
-            .text_size(px(theme::TEXT_SM))
+            .type_sm()
             .text_color(theme::muted())
             .child(says)
             .child(crate::controls::probe(button, || "queued all"))
@@ -5208,14 +5219,14 @@ pub fn queued(shell: &Shell, to: crate::queue::To, cx: &mut Context<Shell>) -> O
             .items_start()
             .gap(px(theme::SPACE_8))
             .when(i > 0, |d| d.border_t_1().border_color(theme::rule()));
-        let text = div().flex_1().min_w_0().text_size(px(theme::TEXT_MD)).line_height(px(theme::LINE_MD)).text_color(theme::body());
+        let text = div().flex_1().min_w_0().type_md().text_color(theme::body());
         if open {
             return row
                 .child(div().mt(px(theme::SPACE_4)).flex_none().child(icon(Glyph::Edit, theme::ICON_SM, theme::body())))
                 .child(text.child("Editing queued message"))
                 .child(
                     action(("queued-cancel", key))
-                        .text_size(px(theme::TEXT_SM))
+                        .type_sm()
                         .text_color(theme::muted())
                         .hover(|s| s.text_color(theme::text()))
                         .tooltip(tip("Leaves the queued message as it was  Esc"))
@@ -5230,7 +5241,7 @@ pub fn queued(shell: &Shell, to: crate::queue::To, cx: &mut Context<Shell>) -> O
                     let (shown, _) = queued_tags(&message.text);
                     text.clamped_styled(3, gpui::StyledText::new(shown.clone()), shown.into())
                 })
-                .child(div().mt(px(theme::SPACE_2)).flex_none().text_size(px(theme::TEXT_SM)).text_color(theme::muted()).child("Sending next"));
+                .child(div().mt(px(theme::SPACE_2)).flex_none().type_sm().text_color(theme::muted()).child("Sending next"));
         }
         let send = match why_not {
             Some(why) => disabled(remove_button(("queued-now", key), theme::HEIGHT_INLINE), why)
@@ -5421,7 +5432,7 @@ fn table_view(
         .border_1()
         .border_color(theme::ring())
         .overflow_hidden()
-        .text_size(px(theme::TEXT_BASE))
+        .type_base()
         .line_height(px(theme::LINE_MD)) // looser: a table cell wraps to several lines
         .text_color(theme::body())
         .child(row(head, true, 0));
@@ -5503,7 +5514,7 @@ fn rich_view(
     use crate::markdown::{self as md, Block, Rich};
     let reader =
         |part: usize, rich: &Rich, cx: &mut Context<Shell>| shell.reader_at((key.0, key.1, part), Some(version as usize), rich, cx);
-    let mut out = div().flex().flex_col().gap(px(theme::SPACE_12)).text_size(px(theme::TEXT_LG)).line_height(px(theme::LINE_READ)).text_color(theme::text());
+    let mut out = div().flex().flex_col().gap(px(theme::SPACE_12)).type_read().text_color(theme::text());
     for (bi, block) in blocks.iter().enumerate() {
         let part = bi * 1000;
         // Ids are told apart between messages too: two replies have the same parts.
@@ -5514,20 +5525,14 @@ fn rich_view(
         }
         out = out.child(match block {
             Block::Text(rich) => div().child(reader(part, rich, cx)),
-            Block::Heading(level, rich) => {
-                let (size, line, gap, weight) = match level {
-                    1 => (theme::TEXT_XL, 26., 8., FontWeight::SEMIBOLD), // scale: a heading in reading text keeps room above its line
-                    2 => (theme::TEXT_LG, 23., 6., FontWeight::SEMIBOLD), // scale: as H1, a step below
-                    _ => (theme::TEXT_LG, theme::LINE_READ, 2., FontWeight::MEDIUM),
-                };
-                div()
-                    .when(bi > 0, |d| d.mt(px(gap)))
-                    .text_size(px(size))
-                    .line_height(px(line))
-                    .font_weight(weight)
-                    .text_color(theme::text())
-                    .child(reader(part, rich, cx))
-            }
+            // A heading keeps more room above it than the gap between blocks, less the lower its level.
+            Block::Heading(level, rich) => reading_heading(*level)
+                .when(bi > 0, |d| d.mt(px(match level {
+                    1 => theme::SPACE_12,
+                    2 => theme::SPACE_8,
+                    _ => theme::SPACE_2,
+                })))
+                .child(reader(part, rich, cx)),
             Block::Code { lang, body } => {
                 let rich = Rich { text: body.clone(), spans: md::code_spans(lang, body), links: Vec::new() };
                 let copy = code_copy(shell, ("code-copy", key.1 * 1000 + bi), (key.0, key.1, bi), body.clone(), cx);
@@ -5539,7 +5544,7 @@ fn rich_view(
                     .border_1()
                     .border_color(theme::ring())
                     .font_family(MONO)
-                    .text_size(px(theme::TEXT_BASE))
+                    .type_base()
                     .line_height(px(theme::LINE_MD)) // looser: code reads line by line
                     // A named block has a line of its own for the name and the copy button.
                     .when(named, |d| {
@@ -5553,7 +5558,7 @@ fn rich_view(
                                 .justify_between()
                                 .border_b_1()
                                 .border_color(theme::rule())
-                                .child(div().text_size(px(theme::TEXT_XS)).text_color(theme::muted()).child(lang.clone()))
+                                .child(div().type_xs().text_color(theme::muted()).child(lang.clone()))
                                 .child(copy),
                         )
                     })
@@ -5641,7 +5646,7 @@ fn rich_view(
                                     div()
                                         .min_w_0()
                                         .font_family(MONO)
-                                        .text_size(px(theme::TEXT_SM))
+                                        .type_sm()
                                         .text_color(theme::body())
                                         .clipped(path_line(file)),
                                 )
@@ -5650,7 +5655,7 @@ fn rich_view(
                                 .on_click(cx.listener(move |this, _, _, cx| this.open_place(&at, &place, row, cx))),
                         )
                         .when(!code.is_empty(), |d| {
-                            d.child(div().flex().flex_col().font_family(MONO).text_size(px(theme::TEXT_SM)).line_height(px(theme::LINE_LG)).children( // looser: lines of code, each with its line number
+                            d.child(div().flex().flex_col().font_family(MONO).type_sm().line_height(px(theme::LINE_LG)).children( // looser: lines of code, each with its line number
                                 code.iter().enumerate().map(|(line, (n, text, added))| {
                                     div()
                                         .id(SharedString::from(format!("review-code-{uid}-{li}-{line}")))
@@ -5700,7 +5705,7 @@ fn rich_view(
                                     d.child(
                                         action(("note-reply", uid))
                                             .flex_none()
-                                            .text_size(px(theme::TEXT_SM))
+                                            .type_sm()
                                             .font_weight(FontWeight::MEDIUM)
                                             .text_color(theme::cyan())
                                             .hover(|s| s.text_color(theme::text()))
@@ -5726,7 +5731,7 @@ fn rich_view(
                                                 .flex()
                                                 .items_center()
                                                 .gap(px(theme::SPACE_8))
-                                                .text_size(px(theme::TEXT_XS))
+                                                .type_xs()
                                                 .child(div().font_weight(FontWeight::MEDIUM).text_color(theme::text()).child("You"))
                                                 .child(div().text_color(theme::muted()).child("sent with your next message"))
                                                 .child(
@@ -5763,7 +5768,7 @@ fn rich_view(
                                         .child(
                                             div()
                                                 .flex_1()
-                                                .text_size(px(theme::TEXT_SM))
+                                                .type_sm()
                                                 .text_color(theme::muted())
                                                 .child("Sent with your next message to this agent."),
                                         )
@@ -5786,13 +5791,13 @@ fn rich_view(
                     .items_start()
                     .gap(px(theme::SPACE_8))
                     .child(
-                        div().flex_none().w(px(34.)).font_family(MONO).text_size(px(theme::TEXT_SM)).text_color(theme::muted()).child(if l.id == 0 {
+                        div().flex_none().w(px(34.)).font_family(MONO).type_sm().text_color(theme::muted()).child(if l.id == 0 {
                             String::new()
                         } else {
                             format!("#{}", l.id)
                         }),
                     )
-                    .child(div().flex_none().w(px(74.)).text_size(px(theme::TEXT_SM)).font_weight(FontWeight::MEDIUM).text_color(color).child(word))
+                    .child(div().flex_none().w(px(74.)).type_sm().font_weight(FontWeight::MEDIUM).text_color(color).child(word))
                     .child(div().flex_1().min_w_0().text_color(theme::body()).child(if l.place.is_empty() {
                         l.text.clone()
                     } else {
@@ -5803,7 +5808,7 @@ fn rich_view(
                             div()
                                 .flex_none()
                                 .font_family(MONO)
-                                .text_size(px(theme::TEXT_SM))
+                                .type_sm()
                                 .text_color(theme::muted())
                                 .clipped_as(l.commit.chars().take(7).collect::<String>(), l.commit.clone()),
                         )
@@ -5837,7 +5842,7 @@ fn rich_view(
                                     .child(gpui::img(std::path::PathBuf::from(file)).size_full().object_fit(gpui::ObjectFit::Contain)),
                             )
                             .when(!caption.is_empty(), |d| {
-                                d.child(div().text_size(px(theme::TEXT_SM)).line_height(px(theme::LINE_XS)).text_color(theme::muted()).clipped(caption.clone())) // tighter: a caption under a picture
+                                d.child(div().type_sm().line_height(px(theme::LINE_XS)).text_color(theme::muted()).clipped(caption.clone())) // tighter: a caption under a picture
                             }),
                     );
                 }
@@ -5953,7 +5958,7 @@ fn rich_view(
                         .gap(px(theme::SPACE_6))
                         .rounded(px(theme::RADIUS_8))
                         .border_1()
-                        .text_size(px(theme::TEXT_BASE))
+                        .type_base()
                         .font_weight(FontWeight::MEDIUM)
                         .when(taken, |d| {
                             d.border_color(theme::ring()).text_color(theme::muted()).child(icon(Glyph::Ticked, theme::ICON_XS, theme::success()))
@@ -5984,7 +5989,7 @@ fn rich_view(
                             d.tooltip(tip("co:op cannot reopen this task: more than two commits carry its Coop-Task trailer. Adds a task with your whole feedback that names it."))
                         })
                         .when(live, |d| d.on_click(cx.listener(move |this, _, _, cx| this.take_offer(offer_key, &dir, &kind, &about, cx))))
-                        .child(div().min_w_0().when(wraps, |d| d.line_height(px(theme::LINE_BASE))).clipped_when(!wraps, label));
+                        .child(div().min_w_0().clipped_when(!wraps, label));
                     // The thing it is about is at work: the button is its state, and opens or stops it.
                     let button = match look.now.clone() {
                         Some((words, press, tells)) => {
@@ -5999,7 +6004,7 @@ fn rich_view(
                                 .gap(px(theme::SPACE_8))
                                 .rounded(px(theme::RADIUS_8))
                                 .border_1()
-                                .text_size(px(theme::TEXT_BASE))
+                                .type_base()
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(theme::body())
                                 .border_color(if stops { alpha(theme::danger(), 0.45) } else { alpha(theme::success(), 0.35) })
@@ -6170,7 +6175,7 @@ fn rich_view(
                                 .children(
                                     answered
                                         .is_some()
-                                        .then(|| div().pl(px(theme::SPACE_8)).text_size(px(theme::TEXT_BASE)).text_color(theme::muted()).child("Not answered")),
+                                        .then(|| div().pl(px(theme::SPACE_8)).type_base().text_color(theme::muted()).child("Not answered")),
                                 );
                         }
                     }
@@ -6261,8 +6266,8 @@ pub fn build_step(text: &str) -> Option<BuildStep> {
 }
 
 fn build_card(thread: &Arc<crate::acp::Thread>, ix: usize, step: BuildStep, newest: bool, cx: &mut Context<Shell>) -> gpui::AnyElement {
-    let line = |text: &'static str| div().text_size(px(theme::TEXT_BASE)).line_height(px(theme::LINE_READ)).text_color(theme::body()).child(text);
-    let title = |text: &'static str| div().text_size(px(theme::TEXT_MD)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(text);
+    let line = |text: &'static str| div().type_base().line_height(px(theme::LINE_READ)).text_color(theme::body()).child(text); // looser: a build step reads as a paragraph
+    let title = |text: &'static str| div().type_md().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(text);
     let mut card = talk_card().gap(px(theme::SPACE_8));
     match step {
         BuildStep::Needed => {
@@ -6287,7 +6292,7 @@ fn build_card(thread: &Arc<crate::acp::Thread>, ix: usize, step: BuildStep, newe
             card = card
                 .child(title("Read the build files, then build"))
                 .child(line("co:op saved the files as they are now. The build runs exactly these, with open network access, and your agent then runs in the box they make."))
-                .child(div().font_family(MONO).text_size(px(theme::TEXT_SM)).text_color(theme::muted()).clipped_path(dockerfile.clone()));
+                .child(div().font_family(MONO).type_sm().text_color(theme::muted()).clipped_path(dockerfile.clone()));
             if newest {
                 let agent = thread.clone();
                 card = card.child(
@@ -6405,7 +6410,7 @@ fn startup_link(id: &'static str, key: usize, label: &'static str) -> gpui::Stat
 
 /// The way to a startup's log, beside its step: a quiet link, lighter than the line it belongs to.
 fn startup_log_link(id: &'static str, key: usize, label: &'static str) -> gpui::Stateful<Div> {
-    crate::controls::quiet_link((id, key), label, theme::TEXT_MD)
+    crate::controls::quiet_link((id, key), label, ButtonSize::LARGE)
 }
 
 pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread>, blocked: bool, cx: &mut Context<Shell>) -> Div {
@@ -6539,7 +6544,7 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
                                                 .flex_none()
                                                 .mt(px(theme::SPACE_1))
                                                 .font_family(MONO)
-                                                .text_size(px(theme::TEXT_SM))
+                                                .type_sm()
                                                 .text_color(theme::muted())
                                                 .child(id),
                                         )
@@ -6551,9 +6556,9 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
                                             .flex_col()
                                             .gap(px(theme::SPACE_1))
                                             .when(!about.is_empty(), |d| {
-                                                d.child(div().font_family(MONO).text_size(px(theme::TEXT_XS)).text_color(theme::muted()).child(about))
+                                                d.child(div().font_family(MONO).type_xs().text_color(theme::muted()).child(about))
                                             })
-                                            .child(div().text_size(px(theme::TEXT_LG)).line_height(px(theme::LINE_LG)).text_color(theme::text()).child(said)),
+                                            .child(div().type_lg().text_color(theme::text()).child(said)),
                                     )
                             })),
                     )
@@ -6588,8 +6593,8 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
                             .items_center()
                             .gap(px(theme::SPACE_6))
                             .child(icon(glyph, theme::ICON_SM, color))
-                            .child(div().flex_1().min_w_0().font_family(MONO).text_size(px(theme::TEXT_SM)).text_color(theme::text()).clipped(path.clone()))
-                            .child(div().flex_none().text_size(px(theme::TEXT_SM)).text_color(color).child(word))
+                            .child(div().flex_1().min_w_0().font_family(MONO).type_sm().text_color(theme::text()).clipped(path.clone()))
+                            .child(div().flex_none().type_sm().text_color(color).child(word))
                     });
                     div()
                         .p(px(theme::SPACE_8))
@@ -6602,13 +6607,13 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
                             div()
                                 .flex()
                                 .items_center()
-                                .text_size(px(theme::TEXT_SM))
+                                .type_sm()
                                 .text_color(theme::muted())
                                 .child(div().flex_1().child(if c.files.len() == 1 { "1 file in conflict".to_string() } else { format!("{} files in conflict", c.files.len()) }))
                                 .child(num(format!("{done} of {} resolved", c.files.len()))),
                         )
                         .children(rows)
-                        .children((c.files.len() > 8).then(|| div().text_size(px(theme::TEXT_SM)).text_color(theme::muted()).child(format!("and {} more", c.files.len() - 8))))
+                        .children((c.files.len() > 8).then(|| div().type_sm().text_color(theme::muted()).child(format!("and {} more", c.files.len() - 8))))
                 });
                 let tops = tops.clone();
                 let k: usize = asked;
@@ -6619,7 +6624,7 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
                         .items_center()
                         .gap(px(theme::SPACE_6))
                         .child(icon(Glyph::Ticked, theme::ICON_SM, theme::muted()))
-                        .child(div().text_size(px(theme::TEXT_SM)).line_height(px(theme::LINE_SM)).text_color(theme::body()).child(text))
+                        .child(div().type_sm().text_color(theme::body()).child(text))
                 };
                 div()
                     .id(("question", k))
@@ -6649,7 +6654,7 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
                                     .items_center()
                                     .gap(px(theme::SPACE_8))
                                     .child(icon(Glyph::Branch, theme::ICON_MD, theme::warning()))
-                                    .child(div().text_size(px(theme::TEXT_LG)).font_weight(FontWeight::MEDIUM).text_color(theme::text()).child(if overlap { "Merge my changes into the update" } else { "Resolve the rebase conflict" })),
+                                    .child(div().type_lg().font_weight(FontWeight::MEDIUM).text_color(theme::text()).child(if overlap { "Merge my changes into the update" } else { "Resolve the rebase conflict" })),
                             )
                             .child(
                                 div()
@@ -6657,7 +6662,7 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
                                     .items_center()
                                     .gap(px(theme::SPACE_6))
                                     .font_family(MONO)
-                                    .text_size(px(theme::TEXT_SM))
+                                    .type_sm()
                                     .child(div().min_w_0().text_color(theme::text()).clipped(branch))
                                     .child(div().flex_none().font_family(crate::theme::SANS).text_color(theme::muted()).child(if overlap { "updated from" } else { "onto" }))
                                     .child(div().min_w_0().text_color(theme::text()).clipped(upstream)),
@@ -6704,8 +6709,7 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
                             .py(px(theme::SPACE_8))
                             .rounded(px(theme::RADIUS_12))
                             .bg(theme::white(0.07)) // wash: the person's message bubble
-                            .text_size(px(theme::TEXT_LG))
-                            .line_height(px(theme::LINE_LG))
+                            .type_lg()
                             .text_color(theme::text())
                             .child(shell.reader_at((key, ix, usize::MAX), Some(version as usize), &rich, cx)),
                     )
@@ -6737,7 +6741,7 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
                             .flex()
                             .items_center()
                             .gap(px(theme::SPACE_4))
-                            .text_size(px(theme::TEXT_SM))
+                            .type_sm()
                             .text_color(theme::muted())
                             .hover(|s| s.text_color(theme::body()))
                             .child(label)
@@ -6763,7 +6767,7 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
                                     div()
                                         .min_w_0()
                                         .font_family(MONO)
-                                        .text_size(px(theme::TEXT_SM))
+                                        .type_sm()
                                         .text_color(if shown { theme::body() } else { theme::muted() })
                                         .clipped_when(!opened || shown, title.clone()),
                                 )
@@ -6791,7 +6795,7 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
                                     .pl(px(theme::ICON_XS / 2. + theme::SPACE_6 - 0.5))
                                     .border_l_1()
                                     .border_color(theme::white(0.10)) // wash: the line that ties a step's detail to it
-                                    .text_size(px(theme::TEXT_BASE))
+                                    .type_base()
                                     .child(rich_view(shell, (dkey, version), &blocks, &thread.spec.dir, None, None, cx)),
                             );
                         }
@@ -6825,7 +6829,7 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
                                 .rounded(px(theme::RADIUS_6))
                                 .bg(theme::inset())
                                 .font_family(MONO)
-                                .text_size(px(theme::TEXT_XS))
+                                .type_xs()
                                 .line_height(px(theme::LINE_SM)) // looser: code reads line by line
                                 .text_color(theme::body())
                                 .children(why.into_iter().map(|l| div().child(l))),
@@ -6874,7 +6878,7 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
     let timer = || {
         let took =
             if startup { format!("{} this step · {} total", fmt_dur(secs as u64), fmt_dur(total as u64)) } else { fmt_dur(secs as u64) };
-        num(took).flex_none().text_size(px(theme::TEXT_SM)).text_color(theme::muted())
+        num(took).flex_none().type_sm().text_color(theme::muted())
     };
     let doing = |color: gpui::Hsla, text: String, mono: bool| {
         let breath = if charts::still() { 0.8 } else { 0.62 + 0.30 * ((secs * 2.2).sin() as f32 * 0.5 + 0.5) };
@@ -6887,9 +6891,9 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
             .child(
                 div()
                     .min_w_0()
-                    .text_size(px(theme::TEXT_MD))
+                    .type_md()
                     .text_color(alpha(theme::text(), breath))
-                    .when(mono, |d| d.font_family(MONO).text_size(px(theme::TEXT_SM)))
+                    .when(mono, |d| d.font_family(MONO).type_sm())
                     .clipped(text),
             )
             .when(!compact, |d| d.child(timer()))
@@ -6909,7 +6913,7 @@ pub fn said(shell: &Shell, w: &World, thread: &std::sync::Arc<crate::acp::Thread
                 div()
                     .flex()
                     .gap(px(theme::SPACE_8))
-                    .text_size(px(theme::TEXT_BASE))
+                    .type_base()
                     .line_height(px(theme::LINE_MD)) // looser: a step's text wraps to several lines
                     .text_color(match at {
                         2 => theme::muted(),
@@ -7153,7 +7157,7 @@ fn activity(w: &World, p: &Project, t: &Task, log: &[String], talking: bool, cx:
                     When::At(at) => ago(("activity-when", i), at),
                     When::Never => return d,
                 };
-                d.child(time.flex_none().line_height(px(theme::LINE_LG)).text_size(px(theme::TEXT_SM)).text_color(theme::muted())) // shares the line box of the step's text
+                d.child(time.flex_none().type_sm().line_height(px(theme::LINE_LG)).text_color(theme::muted())) // shares the line box of the step's text
             })
             .when_some(opens, |d, opens| {
                 d.on_click(cx.listener(move |this, _, _, cx| match &opens {
@@ -10189,12 +10193,12 @@ pub fn fork_ask(shell: &Shell, cx: &mut Context<Shell>) -> Option<gpui::Stateful
         .flex()
         .flex_col()
         .gap(px(theme::SPACE_12))
-        .child(div().font_family(theme::DISPLAY).text_size(px(theme::TEXT_XL)).font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(title))
-        .child(div().text_size(px(theme::TEXT_MD)).line_height(px(theme::LINE_MD)).text_color(theme::body()).child(says))
+        .child(div().font_family(theme::DISPLAY).type_xl().font_weight(FontWeight::SEMIBOLD).text_color(theme::text()).child(title))
+        .child(div().type_md().text_color(theme::body()).child(says))
         .child(
             div()
                 .font_family(MONO)
-                .text_size(px(theme::TEXT_SM))
+                .type_sm()
                 .line_height(px(theme::LINE_BASE)) // looser: a command reads line by line
                 .text_color(theme::muted())
                 .flex()

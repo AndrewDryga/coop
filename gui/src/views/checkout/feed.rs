@@ -647,7 +647,7 @@ fn heading(shell: &Shell, p: usize, cx: &mut Context<Shell>) -> AnyElement {
             }
         }))
         .child(icon(if expanded { Glyph::OpensBelow } else { Glyph::Right }, theme::ICON_SM, theme::muted()))
-        .child(div().min_w_0().flex_1().font_family(MONO).text_size(px(theme::TEXT_BASE)).clipped_path(crate::model::path_line(file.shown())))
+        .child(div().min_w_0().flex_1().font_family(MONO).type_base().clipped_path(crate::model::path_line(file.shown())))
         .when(r.feed.hidden(i), |d| d.child(review::hidden_mark(("checkout-hidden", i))))
         .when_some(stats.filter(|s| *s != (0, 0)), |d, (a, b)| d.child(review::counts(a, b)))
         .when(file.selectable(), |d| {
