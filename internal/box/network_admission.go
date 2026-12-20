@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -179,8 +180,20 @@ func admitNetwork(cfg *config.Config, rt runtime.Runtime, spec RunSpec, options 
 	if err != nil {
 		return nil, err
 	}
+	// A service rule the Compose file cannot answer stops the launch, unless it is one the request
+	// adds to an approval: then the approved services are read alone, and the launch goes on only
+	// if the request turns out to add to that approval and nothing else (below).
+	var servicesErr error
 	if input.Services, err = requestedServiceDigests(policyRepo, p, spec.RepoReadOnly); err != nil {
-		return nil, err
+		servicesErr = err
+		approval, priorErr := priorApproval(root, canonical, exposed)
+		if priorErr != nil || approval == nil || broken {
+			return nil, servicesErr
+		}
+		approved := slices.Sorted(maps.Keys(approval.Services))
+		if input.Services, err = composeServiceDigests(ComposeFileAt(policyRepo, p.ComposeRel()), policyRepo, spec.RepoReadOnly, approved); err != nil {
+			return nil, servicesErr
+		}
 	}
 	// Every launch that mounts the shared MCP configuration proves its source first: that it lives
 	// outside every mount and parses. That is a property of the file the box will read, so it holds
@@ -212,6 +225,9 @@ func admitNetwork(cfg *config.Config, rt runtime.Runtime, spec RunSpec, options 
 		if again.Pending == nil && again.Approval != nil {
 			awaiting, input, preview = preview.Pending, approved, again
 		}
+	}
+	if servicesErr != nil && awaiting == nil {
+		return nil, servicesErr
 	}
 	if err := checkRuleFlags(spec, options, input, preview.Mode); err != nil {
 		return nil, err

@@ -460,6 +460,10 @@ func netCurrentCheck(access box.NetworkAccess, host string, port int, bundles ma
 	slices.Sort(names)
 	switch len(names) {
 	case 0:
+		// A rule in the file that would allow it waits for approval while runs use the last one.
+		if access.Pending != nil && access.Pending.Additive && netRulesAllow(access.Add, host, port) {
+			return netCheckAnswer{Verdict: target + " is blocked — the rule that allows it is not approved yet.", Cause: netPendingReview}
+		}
 		// Telling someone to "add a rule" without the rule leaves them to derive the YAML from the
 		// page. `coop net blocked` prints the smallest rule that would have allowed the destination;
 		// a check for the same destination knows exactly as much, so it prints the same draft.

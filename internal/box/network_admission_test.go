@@ -460,6 +460,33 @@ func TestAdmitNetworkRunsOnTheApprovalWhileAnAdditionWaits(t *testing.T) {
 	}
 }
 
+// An added service rule that names a service the Compose file lacks is part of the request that
+// waits, so the launch still starts on the approval. With no approval it stops on that rule.
+func TestAdmitNetworkRunsOnTheApprovalWhenAnAddedServiceRuleIsInvalid(t *testing.T) {
+	const earlier = "box:\n  egress_rules:\n    - to: {domain: earlier.example.com}\n      protocol: tls\n      ports: [443]\n"
+	const added = earlier + "    - to: {service: missing}\n      protocol: tcp\n      ports: [5432]\n"
+	admit := func(cfg *config.Config, repo string) error {
+		capture, err := AdmitNetwork(cfg, noSetupDocker(t), RunSpec{Repo: repo, Workdir: repo},
+			NetworkAdmission{ExistingQualification: true, ProjectBuild: DeferProjectBuild})
+		if capture != nil {
+			_ = capture.Close()
+		}
+		return err
+	}
+	cfg, repo, _ := admissionFixture(t)
+	file := filepath.Join(repo, ".agent", "project.yaml")
+	writeCopyFixture(t, file, added)
+	if err := admit(cfg, repo); err == nil || errors.Is(err, ErrNetworkSetupRequired) {
+		t.Fatalf("with no approval the launch = %v; want it stopped on the service rule", err)
+	}
+	writeCopyFixture(t, file, earlier)
+	approveFixture(t, cfg, repo)
+	writeCopyFixture(t, file, added)
+	if err := admit(cfg, repo); !errors.Is(err, ErrNetworkSetupRequired) {
+		t.Fatalf("with an approval the launch stopped at %v; want it to reach the host's setup", err)
+	}
+}
+
 // A request that drops or replaces anything approved still refuses, with or without an addition.
 func TestAdmitNetworkRefusesARequestThatRemovesApprovedAccess(t *testing.T) {
 	const rule = "    - to: {domain: %s}\n      protocol: tls\n      ports: [443]\n"
