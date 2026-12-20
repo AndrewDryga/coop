@@ -9,9 +9,8 @@ updated: 2026-12-19
 A task fork's land authority is one exact candidate ID, HEAD, tree, assignment set and projection
 digest set. The mutable generation manifest at the historical candidate path points at immutable
 round records under `.coop/candidate-history/<name>.<generation>/`; normal reads follow the current
-reference and its direct predecessor rather than scanning history. A bare version 1 candidate file,
-which co:op v12.1.0 adopted as round one at the next change, is refused by name and left as it is, as
-is a land whose candidate pointer is gone (v10.1.2 and earlier removed it before the land journal).
+reference and its direct predecessor rather than scanning history. A candidate file of another
+version is refused and left as it is, as is a land whose candidate pointer is gone.
 Unknown, malformed, linked or inconsistent state refuses instead of falling back.
 
 The live phases are `active`, `superseding`, `reviewing`, `reworking` and `publishing`. Supersession makes the

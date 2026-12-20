@@ -158,9 +158,8 @@ Without this, a later attempt that amended an accepted commit and exited nonzero
 ran), a rewrite across a Ctrl-C, or a host completion during a review let verification clear code
 no reviewer saw (`TestPendingReviewRejectsArchiveAndHistoryMutation/history`, and end to end
 `TestProviderScriptedLoopPendingReviewReviewsAChangedAcceptedCommitAgain`).
-Version 1 records also pinned commit IDs. They are refused by name and left as they are (co:op
-v12.1.0 read one without them and stored version 2). So is a task completion fingerprint with no
-`tree_format`, from before the device left the tree digest.
+A record of any version but 2 is refused in one sentence that names its version and is left as it
+is. So is a task completion fingerprint whose `tree_format` is not the current one.
 Clearing only removes the record: a crash before that reviews the subject again, and
 `coop loop --review-task <id>` on an already reviewed task asks for another review. Pre-ledger
 archives remain unknown unless the operator names an exact receipt-valid task with `--review-task`.

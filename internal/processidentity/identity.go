@@ -37,13 +37,9 @@ func StartToken(pid int) string { return platformStartToken(pid) }
 func Stable(token string) bool { return System(token) != "" }
 
 // The Linux token shape: the inode of the PID namespace the pid was read in, then "<boot id>:<start
-// ticks>". The earlier shape, "linux-proc-v1:", named no namespace; it reads as no known shape, so
-// a record holding one is unverifiable: never a match, never proof the process is gone.
+// ticks>". A token of any other shape is unverifiable: never a match, never proof the process is
+// gone.
 const linuxTokenV2 = "linux-proc-v2:"
-
-// OldLinuxToken reports a token in the earlier Linux shape, so a record holding one can be refused
-// by name instead of as malformed.
-func OldLinuxToken(token string) bool { return strings.HasPrefix(token, "linux-proc-v1:") }
 
 // System names the operating system whose kernel wrote token, "Linux" or "macOS", or returns ""
 // for a shape it does not know.
