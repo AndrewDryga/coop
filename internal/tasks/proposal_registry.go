@@ -141,18 +141,6 @@ func forkProposalRecordTemp(name string) bool {
 	return m != nil && validAssignmentID(m[1])
 }
 
-// emptyForkProposalRecord reports a zero-byte record, which only an older Coop killed between
-// creating the record and writing it leaves behind. Its import never started, since the record is
-// written before the task is, so the proposal is still in the outbox and is prepared again.
-func emptyForkProposalRecord(root *os.Root, name string) bool {
-	id, ok := strings.CutSuffix(name, ".json")
-	if !ok || !validAssignmentID(id) {
-		return false
-	}
-	info, err := root.Lstat(name)
-	return err == nil && info.Mode().IsRegular() && info.Size() == 0
-}
-
 func createForkProposalRecord(repo string, record ForkProposalRecord) error {
 	// The check also keeps AssignmentID safe as a path component below.
 	if err := validateForkProposalRecord(record); err != nil {
@@ -164,11 +152,6 @@ func createForkProposalRecord(repo string, record ForkProposalRecord) error {
 	}
 	defer root.Close()
 	name := record.ProposalID + ".json"
-	if emptyForkProposalRecord(root, name) {
-		if err := root.Remove(name); err != nil {
-			return err
-		}
-	}
 	if current, err := readForkProposalRecordFile(root, name); err == nil {
 		if reflect.DeepEqual(current, record) {
 			return nil
@@ -270,7 +253,7 @@ func forkProposalRecordsForAssignment(repo string, identity forkspace.Identity, 
 		entries, readErr := opened.ReadDir(128)
 		afterRegistryDirectoryRead()
 		for _, entry := range entries {
-			if entry.Type().IsRegular() && (forkProposalRecordTemp(entry.Name()) || emptyForkProposalRecord(root, entry.Name())) {
+			if entry.Type().IsRegular() && forkProposalRecordTemp(entry.Name()) {
 				continue
 			}
 			if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {

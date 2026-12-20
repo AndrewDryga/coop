@@ -89,7 +89,8 @@ func reviewOnlyCommand(resume string) string {
 // ID: the review finds the subject's commit by its Coop-Task trailer after Plan.BaseHead, or after
 // Base for a task another session completed with a commit from before the run.
 //
-// EndHead bounds the run work. An absent end keeps the legacy open window.
+// EndHead bounds the run work. An absent end, left while a writable review runs or by a run that
+// stopped before its end was pinned, keeps the window open to HEAD.
 // Reviewed is what its latest signoff round started on. A verdict covers only that content, so a
 // subject whose commits changed since goes back to signoff instead of being cleared.
 type PendingReviewRecord struct {
@@ -625,14 +626,13 @@ func decodePendingReviewRecord(data []byte) (PendingReviewRecord, error) {
 	return record, nil
 }
 
-// refuseOldPendingReview names a version 1 record, which pinned its subject's commit IDs. Builds
-// after v11.3.0 and up to v12.1.0 read it without them and stored version 2; this one leaves the
-// file as it is and stops, so the review is neither dropped nor started over.
-func refuseOldPendingReview(record PendingReviewRecord, name string) error {
-	if record.Version != 1 {
+// checkPendingReviewVersion refuses a record of another version, also where an invalid record is
+// skipped, so the review is neither dropped nor started over and its file stays as it is.
+func checkPendingReviewVersion(record PendingReviewRecord, name string) error {
+	if record.Version == pendingReviewVersion {
 		return nil
 	}
-	return fmt.Errorf("pending final review record %q is version 1, from co:op v11.3.0 or earlier, which this co:op no longer reads — co:op left it unchanged; finish the review once with co:op v12.1.0, which stores it as version 2, then retry", name)
+	return fmt.Errorf("pending final review record %q is version %d; this co:op reads version %d", name, record.Version, pendingReviewVersion)
 }
 
 func validatePendingReviewPlan(plan PendingReviewPlan) error {
@@ -732,7 +732,7 @@ func validatePendingReviewRecord(record PendingReviewRecord) error {
 }
 
 func validatePendingReviewSubject(task TaskInstance, fingerprint CompletionFingerprint) error {
-	if err := refuseOldCompletionFingerprint(fingerprint, "pending final review of "+task.Ref.ID); err != nil {
+	if err := checkCompletionTreeFormat(fingerprint, "pending final review of "+task.Ref.ID); err != nil {
 		return err
 	}
 	if task.Ref.ID == "" || !durableIdentityRE.MatchString(task.Ref.QueueID) ||
@@ -771,7 +771,7 @@ func readPendingReviewFile(registry *os.Root, name string) (PendingReviewRecord,
 	if err != nil {
 		return PendingReviewRecord{}, false, fmt.Errorf("decode pending-review record %q: %w", name, err)
 	}
-	if err := refuseOldPendingReview(record, name); err != nil {
+	if err := checkPendingReviewVersion(record, name); err != nil {
 		return PendingReviewRecord{}, false, err
 	}
 	if err := validatePendingReviewRecord(record); err != nil {
@@ -1246,7 +1246,7 @@ func loadPendingReviews(repo string, hosts []string, dropDeparted bool, selected
 		if record.Plan.Workspace != workspace {
 			continue
 		}
-		if err := refuseOldPendingReview(record, entry.Name()); err != nil {
+		if err := checkPendingReviewVersion(record, entry.Name()); err != nil {
 			return PendingReviewCohort{}, err
 		}
 		if err := validatePendingReviewRecord(record); err != nil {
@@ -1660,7 +1660,7 @@ func workspacePendingReviews(workspace string) ([]PendingReviewRecord, error) {
 			}
 			record, err := decodePendingReviewRecord(data)
 			if err == nil && record.Plan.Workspace == workspace {
-				if err := refuseOldPendingReview(record, entry.Name()); err != nil {
+				if err := checkPendingReviewVersion(record, entry.Name()); err != nil {
 					return nil, err
 				}
 				if validatePendingReviewRecord(record) == nil {
@@ -1725,7 +1725,7 @@ func pendingReviewSubjects(repo, root string) ([]PendingReviewRecord, error) {
 			case err != nil || record.Plan.Workspace != workspace:
 				continue
 			}
-			if err := refuseOldPendingReview(record, name); err != nil {
+			if err := checkPendingReviewVersion(record, name); err != nil {
 				return nil, err
 			}
 			if err := validatePendingReviewRecord(record); err != nil {

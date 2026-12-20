@@ -331,8 +331,8 @@ func readProjectSnapshot(repo string, roots []string) (snapshot ProjectSnapshot,
 	}
 	indexByID := make(map[string]ForkAssignmentIndex, len(indexes))
 	identitySet := map[forkspace.Identity]bool{}
-	// Queues are keyed by folder: an assignment made while the retired COOP_REPO reached the project
-	// through a link above it recorded its queue in that spelling. A configured queue's spelling wins.
+	// Queues are keyed by folder: an assignment records its queue in the spelling it was reached by,
+	// through a link or in another case, which can differ from a configured queue's. That one wins.
 	var queueRoots []string
 	spellings := map[string]string{} // a spelling seen, and the queue root it reaches
 	addQueueRoot := func(root string) string {

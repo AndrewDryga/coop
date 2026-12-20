@@ -453,9 +453,8 @@ func assignForkTask(hosts []string, request ForkAssignmentRequest, differ *[]Pro
 
 // recoverForkBlockingAssignmentsLocked finishes both sides of the blocked transition. The owner
 // enters blocking before the canonical folder move, so either crash boundary is replayable without
-// treating a blocked task as available work. The working+blocked case migrates the old write order
-// that could crash after the move but before its owner update. It returns the hand-backs that kept
-// the project's task.md over a change in the fork's copy, also with an error.
+// treating a blocked task as available work. It returns the hand-backs that kept the project's
+// task.md over a change in the fork's copy, also with an error.
 func recoverForkBlockingAssignmentsLocked(repo string, identity forkspace.Identity) ([]ProjectionResult, error) {
 	assignments, err := ForkAssignments(repo, identity)
 	if err != nil {
@@ -464,10 +463,7 @@ func recoverForkBlockingAssignmentsLocked(repo string, identity forkspace.Identi
 	var differ []ProjectionResult
 	for _, assignment := range assignments {
 		owner := *assignment.Record.Fork
-		recoverable := owner.Phase == ForkAssignmentBlocking ||
-			assignment.Item.State == StateBlocked &&
-				(owner.Phase == ForkAssignmentPreparing || owner.Phase == ForkAssignmentWorking)
-		if !recoverable {
+		if owner.Phase != ForkAssignmentBlocking {
 			continue
 		}
 		result, err := acceptForkProjectionLocked(repo, assignment.Root, assignment.Item.ID, owner)

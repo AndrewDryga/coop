@@ -7,7 +7,7 @@ import (
 )
 
 // PendingReviewEnd bounds review content without changing the live HEAD used to validate task
-// bindings and the reviewer's checkout. Legacy or interrupted work has no end. A history rewrite
+// bindings and the reviewer's checkout. Interrupted work has no end. A history rewrite
 // that removed an end also keeps the conservative live window: detached old content is not proof
 // of what is on the branch now.
 func PendingReviewEnd(repo, head string, subjects []PendingReviewRecord) (string, error) {
@@ -16,7 +16,7 @@ func PendingReviewEnd(repo, head string, subjects []PendingReviewRecord) (string
 }
 
 // The boolean distinguishes a proven recorded boundary from a fallback that happens to share
-// an endpoint's hash. A surviving endpoint alone does not bound a mixed legacy or rewritten run.
+// an endpoint's hash. A surviving endpoint alone does not bound a mixed interrupted or rewritten run.
 func resolvePendingReviewEnd(repo, head string, subjects []PendingReviewRecord) (string, bool, error) {
 	if len(subjects) == 0 {
 		return head, false, nil

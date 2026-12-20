@@ -46,7 +46,7 @@ func normalizedReviewFinding(finding string) string {
 }
 
 // HandOverUnreadableReviews blocks subjects whose recorded run window contains a merge. A merge
-// after the run's end does not enter that window. Legacy and rewritten endpoints retain the
+// after the run's end does not enter that window. Absent and rewritten endpoints retain the
 // conservative live range. Other history errors keep the debt and stop the round.
 func HandOverUnreadableReviews(repo string, hosts, ids []string) (handed []string, err error) {
 	head, err := pendingReviewHead(repo)

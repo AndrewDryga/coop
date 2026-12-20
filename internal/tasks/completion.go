@@ -45,8 +45,8 @@ type CompletionFingerprint struct {
 	Receipt     string `json:"receipt,omitempty"`
 	ReceiptBusy bool   `json:"receipt_busy,omitempty"`
 	Tree        string `json:"tree"`
-	// TreeFormat 1 digests the tree without devices. A fingerprint with none, from before it, is
-	// refused by name (refuseOldCompletionFingerprint).
+	// TreeFormat is the version of the Tree digest (completionTreeFormat); a fingerprint of another
+	// is refused (checkCompletionTreeFormat), since its Tree cannot be compared.
 	TreeFormat int `json:"tree_format,omitempty"`
 
 	// walk is the live tree Tree was computed from; nil for a recorded fingerprint. Its presence
@@ -78,19 +78,17 @@ func (recorded CompletionFingerprint) sameArchive(live CompletionFingerprint) bo
 		recorded.TreeFormat == live.TreeFormat && recorded.Tree == live.Tree
 }
 
-// refuseOldCompletionFingerprint names a fingerprint recorded before the device left the tree
-// digest (tree_format 0). A build up to v12.1.0 re-derived that digest and kept the window or
-// review valid; this one cannot compare it, so it stops instead of reading it as a changed task.
-func refuseOldCompletionFingerprint(fingerprint CompletionFingerprint, what string) error {
+// checkCompletionTreeFormat refuses a fingerprint whose tree digest has another format: it would
+// read as a changed task, which recovery acts on.
+func checkCompletionTreeFormat(fingerprint CompletionFingerprint, what string) error {
 	if fingerprint.TreeFormat == completionTreeFormat {
 		return nil
 	}
-	return fmt.Errorf("%s holds a task completion fingerprint without tree_format, from co:op v11.3.0 or earlier, which this co:op no longer compares — co:op left it unchanged; finish the run or review once with co:op v12.1.0, then retry", what)
+	return fmt.Errorf("%s holds a task completion fingerprint of tree format %d; this co:op reads tree format %d", what, fingerprint.TreeFormat, completionTreeFormat)
 }
 
 type CompletionWindowRecord struct {
 	Baseline              map[string]CompletionFingerprint `json:"baseline"`
-	AllowedDoneDeparture  string                           `json:"allowed_done_departure,omitempty"` // refused by name; the plural field replaced it
 	AllowedDoneDepartures []string                         `json:"allowed_done_departures,omitempty"`
 	ReviewWindow          bool                             `json:"review_window,omitempty"`
 	ReviewSubjects        []string                         `json:"review_subjects,omitempty"`
@@ -450,11 +448,8 @@ func ReadCompletionWindowIndex(root string) (completionWindowIndex, error) {
 		return completionWindowIndex{}, fmt.Errorf("completion window index %q is missing its windows map", name)
 	}
 	for id, record := range index.Windows {
-		if record.AllowedDoneDeparture != "" {
-			return completionWindowIndex{}, fmt.Errorf("completion window %q in %q holds a singular allowed_done_departure, from co:op v11.3.0 or earlier, which this co:op no longer reads — co:op left it unchanged; finish the run with co:op v12.1.0, then retry", id, name)
-		}
 		for task, fingerprint := range record.Baseline {
-			if err := refuseOldCompletionFingerprint(fingerprint, fmt.Sprintf("completion window %q in %q (task %s)", id, name, task)); err != nil {
+			if err := checkCompletionTreeFormat(fingerprint, fmt.Sprintf("completion window %q in %q (task %s)", id, name, task)); err != nil {
 				return completionWindowIndex{}, err
 			}
 		}

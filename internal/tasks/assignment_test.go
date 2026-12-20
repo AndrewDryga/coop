@@ -1105,12 +1105,10 @@ func TestForkUnblockReplaysPausedOwnerWhileCanonicalStillBlocked(t *testing.T) {
 func TestForkAssignmentReplaysBlockedAcceptanceAtBothCrashBoundaries(t *testing.T) {
 	for _, tc := range []struct {
 		name          string
-		phase         ForkAssignmentPhase
 		moveCanonical bool
 	}{
-		{name: "after intent", phase: ForkAssignmentBlocking},
-		{name: "after canonical move", phase: ForkAssignmentBlocking, moveCanonical: true},
-		{name: "legacy move before owner write", phase: ForkAssignmentWorking, moveCanonical: true},
+		{name: "after intent"},
+		{name: "after canonical move", moveCanonical: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			repo, root, assignment := proposalAssignment(t, "blocked-replay")
@@ -1124,7 +1122,7 @@ func TestForkAssignmentReplaysBlockedAcceptanceAtBothCrashBoundaries(t *testing.
 				t.Fatal(err)
 			}
 			if _, err := UpdateForkTaskAssignment(root, "assigned", assignment.Owner, func(owner *ForkTaskOwner) error {
-				owner.Phase = tc.phase
+				owner.Phase = ForkAssignmentBlocking
 				owner.ProjectionDigest = result.Digest
 				return nil
 			}); err != nil {
@@ -1136,9 +1134,7 @@ func TestForkAssignmentReplaysBlockedAcceptanceAtBothCrashBoundaries(t *testing.
 					t.Fatal(err)
 				}
 			}
-			if tc.phase == ForkAssignmentBlocking {
-				assertPausePreservesOwner(t, repo, root, "assigned", assignment.Owner.Fork)
-			}
+			assertPausePreservesOwner(t, repo, root, "assigned", assignment.Owner.Fork)
 			resumed, err := AssignForkTask([]string{root}, ForkAssignmentRequest{
 				AuthorityRepo: repo, Fork: assignment.Owner.Fork,
 				WorkspaceRoot: forkspace.Workspace(repo, assignment.Owner.Fork.Name),
@@ -1291,35 +1287,6 @@ func TestPendingForkDiscardFailsClosedAndReplayCoversCurrentAssignments(t *testi
 	}
 	if held, _ := mustCurrentTask(t, root, "crash-held"); held.State != StateTodo {
 		t.Fatalf("crash-held after the replay = %+v", held)
-	}
-
-	// An assignment the journaled intent does not name was acquired after an interrupted discard by
-	// a build up to v12.1.0, which replayed it too. This one refuses by name and changes nothing,
-	// rather than leave it fork-owned once the generation goes.
-	assignment, err = AssignForkTask([]string{root}, request)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := assignment.Lease.Release(); err != nil {
-		t.Fatal(err)
-	}
-	acquired := assignment.Task.Item.ID
-	if err := writeForkDiscard(repo, forkDiscardIntent{
-		Version: forkDiscardVersion, Fork: identity, CreatedAt: time.Now().UTC(),
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if err := DiscardForkTaskStateLocked(repo, identity); err == nil || !strings.Contains(err.Error(), "did not journal") || !strings.Contains(err.Error(), "v12.1.0") {
-		t.Fatalf("replay with an unlisted assignment = %v; want a refusal naming the converting build", err)
-	}
-	if item, _ := mustCurrentTask(t, root, acquired); item.State == StateTodo {
-		t.Fatalf("%s was released by a refused replay: %+v", acquired, item)
-	}
-	if _, pending, err := readForkDiscard(repo, identity); err != nil || !pending {
-		t.Fatalf("the interrupted discard intent after the refusal: pending=%v err=%v", pending, err)
-	}
-	if after, _ := IndexedForkAssignments(repo, identity); len(after) != 1 {
-		t.Fatalf("indexes after the refused replay = %+v; want the assignment kept", after)
 	}
 }
 

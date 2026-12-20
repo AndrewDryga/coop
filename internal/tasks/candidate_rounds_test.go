@@ -716,10 +716,10 @@ func TestForkDiscardReplayRecognizesDroppedUnreviewedAttempt(t *testing.T) {
 	}
 }
 
-// A bare version 1 candidate, from Coop v10.1.2 or earlier, was adopted into round history by the
-// next change. It is refused by name on every read and change, left exactly as it was, and never read
-// as no candidate. The other states this reader refuses stay refused.
-func TestForkCandidateVersion1IsRefusedAndStrictStateRefusals(t *testing.T) {
+// A candidate state of another version, here a bare version 1 candidate, is refused on every read
+// and change, left exactly as it was, and never read as no candidate. The other states this reader
+// refuses stay refused.
+func TestForkCandidateOfAnotherVersionIsRefusedAndStrictStateRefusals(t *testing.T) {
 	f := newCandidateRoundFixture(t, "alpha")
 	if err := validateForkCandidateManifest(forkCandidateManifest{
 		Version: forkCandidateManifestVersion, Fork: f.identity, Phase: forkCandidateLanded, UpdatedAt: time.Now().UTC(),
@@ -746,8 +746,8 @@ func TestForkCandidateVersion1IsRefusedAndStrictStateRefusals(t *testing.T) {
 	}
 	refused := func(what string, err error) {
 		t.Helper()
-		if err == nil || !strings.Contains(err.Error(), "version 1 review candidate") || !strings.Contains(err.Error(), "v12.1.0") {
-			t.Fatalf("%s = %v; want a refusal naming version 1 and the converting build", what, err)
+		if err == nil || !strings.Contains(err.Error(), "is version 1; this co:op reads version 2") {
+			t.Fatalf("%s = %v; want a refusal naming the version found and the one read", what, err)
 		}
 	}
 	_, _, err = BeginForkCandidateReview(f.repo, f.identity, head, tree)
@@ -791,7 +791,7 @@ func TestForkCandidateVersion1IsRefusedAndStrictStateRefusals(t *testing.T) {
 	if err := os.WriteFile(ForkCandidatePath(f.repo, f.identity), unknown, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := ReadForkCandidate(f.repo, f.identity); err == nil || !strings.Contains(err.Error(), "unsupported") {
+	if _, _, err := ReadForkCandidate(f.repo, f.identity); err == nil || !strings.Contains(err.Error(), "is version 99") {
 		t.Fatalf("unknown candidate state = %v", err)
 	}
 	outside := filepath.Join(t.TempDir(), "candidate")
@@ -821,8 +821,8 @@ func TestForkCandidateVersion1IsRefusedAndStrictStateRefusals(t *testing.T) {
 	}
 }
 
-// A land of Coop v10.1.2 or earlier removed the candidate pointer before its land journal. The
-// journal is then the only record, so marking the candidate landed refuses by name and writes nothing.
+// With the candidate pointer and its history gone, marking the candidate landed refuses and writes
+// nothing.
 func TestForkCandidateRefusesLandAfterCandidatePointerRemoval(t *testing.T) {
 	f := newCandidateRoundFixture(t, "alpha")
 	head, tree := f.headTree()
@@ -836,8 +836,8 @@ func TestForkCandidateRefusesLandAfterCandidatePointerRemoval(t *testing.T) {
 	if err := os.RemoveAll(forkCandidateHistoryDir(f.repo, f.identity)); err != nil {
 		t.Fatal(err)
 	}
-	if err := MarkForkCandidateLandedLocked(f.repo, candidate); err == nil || !strings.Contains(err.Error(), "no candidate record") || !strings.Contains(err.Error(), "v12.1.0") {
-		t.Fatalf("MarkForkCandidateLandedLocked = %v; want a refusal naming the converting build", err)
+	if err := MarkForkCandidateLandedLocked(f.repo, candidate); err == nil || !strings.Contains(err.Error(), "no candidate record") {
+		t.Fatalf("MarkForkCandidateLandedLocked = %v; want a refusal naming the missing candidate record", err)
 	}
 	if _, exists, err := ReadForkCandidateRoundStatus(f.repo, f.identity); err != nil || exists {
 		t.Fatalf("a refused land wrote candidate state: exists=%v err=%v", exists, err)

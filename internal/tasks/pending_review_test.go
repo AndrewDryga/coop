@@ -1161,9 +1161,9 @@ func TestPendingReviewSearchesOnlyTheRecordedRange(t *testing.T) {
 	})
 }
 
-// Version 1 records pinned commit IDs. Builds after v11.3.0 and up to v12.1.0 read one without them
-// and stored version 2; this build refuses it by name on every read, and leaves the file as it was.
-func TestPendingReviewRefusesVersion1Records(t *testing.T) {
+// A record of another version is refused on every read, also by the listers that skip an invalid
+// record, and its file is left as it was.
+func TestPendingReviewRefusesAnotherVersion(t *testing.T) {
 	repo, root, _, assignment, done, plan := pendingReviewTestCompletion(t)
 	if err := assignment.Lease.MarkCompletedForReview(repo, done, plan, false); err != nil {
 		t.Fatal(err)
@@ -1179,17 +1179,16 @@ func TestPendingReviewRefusesVersion1Records(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var legacy map[string]any
-	if err := json.Unmarshal(data, &legacy); err != nil {
+	var other map[string]any
+	if err := json.Unmarshal(data, &other); err != nil {
 		t.Fatal(err)
 	}
-	legacy["version"] = 1
-	legacy["binding"] = map[string]any{"head": strings.Repeat("a", 40), "raw": []string{strings.Repeat("a", 40)}, "subject": map[string]any{}, "history": []any{}}
+	other["version"] = 1
 	name, err := pendingReviewRecordName(root, done.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	data, err = json.Marshal(legacy)
+	data, err = json.Marshal(other)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1204,8 +1203,8 @@ func TestPendingReviewRefusesVersion1Records(t *testing.T) {
 
 	refused := func(what string, err error) {
 		t.Helper()
-		if err == nil || !strings.Contains(err.Error(), "is version 1") || !strings.Contains(err.Error(), "v12.1.0") {
-			t.Fatalf("%s = %v; want a refusal naming version 1 and the converting build", what, err)
+		if err == nil || !strings.Contains(err.Error(), "is version 1; this co:op reads version 2") {
+			t.Fatalf("%s = %v; want a refusal naming the version found and the one read", what, err)
 		}
 	}
 	_, _, err = readPendingReviewRecord(root, done.ID)

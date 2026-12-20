@@ -297,18 +297,6 @@ func DiscardForkTaskStateLocked(repo string, identity forkspace.Identity) error 
 			return err
 		}
 	}
-	if exists {
-		// Builds up to v12.1.0 let a fork acquire an assignment after a discard was interrupted,
-		// and a replay then covered it. This one replays only the journaled set, so it refuses
-		// rather than leave such an assignment fork-owned once the generation is removed.
-		indexes, problems := IndexedForkAssignments(repo, identity)
-		if len(problems) > 0 {
-			return errors.Join(problems...)
-		}
-		if len(unionForkAssignmentIndexes(intent.Assignments, indexes)) != len(intent.Assignments) {
-			return fmt.Errorf("fork %s holds an assignment its interrupted discard did not journal, which co:op v12.1.0 and earlier allowed — co:op left everything unchanged; finish the discard with co:op v12.1.0 (coop fork rm %s --force)", identity.Name, identity.Name)
-		}
-	}
 	if err := discardForkProposalsLocked(repo, identity); err != nil {
 		return err
 	}
@@ -346,23 +334,6 @@ func DiscardForkTaskStateLocked(repo string, identity forkspace.Identity) error 
 		return err
 	}
 	return nil
-}
-
-// unionForkAssignmentIndexes appends the current indexes the journaled intent does not name,
-// keyed by assignment id, keeping the journaled order first so a replay stays deterministic.
-func unionForkAssignmentIndexes(journaled, current []ForkAssignmentIndex) []ForkAssignmentIndex {
-	seen := make(map[string]bool, len(journaled))
-	for _, index := range journaled {
-		seen[index.AssignmentID] = true
-	}
-	merged := append([]ForkAssignmentIndex(nil), journaled...)
-	for _, index := range current {
-		if !seen[index.AssignmentID] {
-			seen[index.AssignmentID] = true
-			merged = append(merged, index)
-		}
-	}
-	return merged
 }
 
 // discardedWith opens the log.md note untickDiscardedWork writes (coopLogNotes).

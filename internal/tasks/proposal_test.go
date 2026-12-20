@@ -465,9 +465,9 @@ func TestForcedForkDiscardKeepsImportedTaskAndDropsPreparedProposal(t *testing.T
 	}
 }
 
-// A host process killed while writing a proposal record leaves the writer's temp file, or (from an
-// older Coop) a zero-byte record. Neither blocks the fork: the import prepares the proposal again
-// and a discard succeeds. A stray name of any other shape still refuses.
+// A host process killed while writing a proposal record leaves the writer's temp file. It does not
+// block the fork: the import prepares the proposal again and a discard succeeds. A stray name of any
+// other shape still refuses.
 func TestForkProposalRecordsSurviveAKilledWriter(t *testing.T) {
 	leftovers := func(t *testing.T, repo string, assignment ForkAssignment, id string) string {
 		t.Helper()
@@ -475,13 +475,8 @@ func TestForkProposalRecordsSurviveAKilledWriter(t *testing.T) {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			t.Fatal(err)
 		}
-		for name, body := range map[string]string{
-			"." + id + ".json-4242-1700000000000000000": `{"version":1}`,
-			id + ".json": "",
-		} {
-			if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
-				t.Fatal(err)
-			}
+		if err := os.WriteFile(filepath.Join(dir, "."+id+".json-4242-1700000000000000000"), []byte(`{"version":1}`), 0o600); err != nil {
+			t.Fatal(err)
 		}
 		return dir
 	}
