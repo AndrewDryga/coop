@@ -21,9 +21,9 @@ import (
 // A project with a .tool-versions and no box Dockerfile runs in a toolchain image: the shared base
 // plus the pinned tools, built by Coop from the Dockerfile `coop init --stack asdf` would write.
 // Every box of the project shares the image, and none can change it: each writes only its own
-// container layer, thrown away with the box. Boxes used to install the tools when they started,
-// into one ~/.asdf volume every project shared, so one project's box could change the tools the
-// next project's box ran.
+// container layer, thrown away with the box. Boxes do not install the tools when they start into
+// one ~/.asdf volume every project shares, since one project's box could then change the tools the
+// next project's box runs.
 //
 // The tag is a digest of the base it builds on and the files it builds from, so a changed
 // .tool-versions or a new base is a new image, built on the next launch, and projects that pin the

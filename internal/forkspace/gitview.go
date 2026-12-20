@@ -297,7 +297,7 @@ func openGitView(ctx context.Context, workTree string, base []string) (*gitView,
 	if err != nil {
 		if fresh {
 			// A view this process never laid out is not kept, so the next command still finds it
-			// new and keeps the state an earlier coop left in it.
+			// new and keeps the state an earlier command left in it.
 			view.workTree = ""
 			forgetGitView(view)
 		}

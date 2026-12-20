@@ -154,7 +154,7 @@ func openExecutionRegistry(repo string, create bool) (*os.Root, error) {
 // executionRegistryRoot holds the service-launch locks.
 func executionRegistryRoot() (string, error) {
 	if strings.HasSuffix(filepath.Base(os.Args[0]), ".test") {
-		// Falling back to HOME let tests leave tens of thousands of service-launch locks in the
+		// Falling back to HOME would let tests leave tens of thousands of service-launch locks in the
 		// developer's real registry, so a test binary that names no root fails instead.
 		if root := os.Getenv(TestExecutionRegistryRootEnv); root != "" {
 			return root, nil
@@ -447,8 +447,8 @@ func launchLockPath(repo, name string) (string, error) {
 // launchHolderFolder has one empty file for each execution whose box holds the service launch lock now,
 // named by its record. A record is published before any lock is taken, so being there says nothing. A
 // field in it would not do either: its supervisor rewrites the record from another process to change its
-// role, which would lose the field, and a running older build refuses a record it cannot fully read,
-// which stops work on forks.
+// role, which would lose the field, and a coop of another build running at the same time refuses a
+// record it cannot fully read, which stops work on forks.
 const launchHolderFolder = "launch-holders"
 
 // launchWaiterFolder is the same for each execution whose box waits for the lock before it starts its

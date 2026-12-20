@@ -476,8 +476,8 @@ func describeGroup(pid int, heading string) string {
 // of its own group, and between its exit and its reaping it is still there as a zombie.
 //
 // The survivor check and the message it prints both come from one reading of the process table on
-// purpose. They used to be two observations — `kill(-pid, 0)` to decide, then `ps` to explain — and a
-// leader caught mid-exit satisfied the first and vanished before the second, producing the
+// purpose. With two observations — `kill(-pid, 0)` to decide, then `ps` to explain — a leader
+// caught mid-exit satisfies the first and vanishes before the second, producing the
 // self-contradiction "process group N survived leader exit (nothing was left in the group by the
 // time it was listed)".
 //

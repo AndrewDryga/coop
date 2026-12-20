@@ -131,7 +131,7 @@ func openPrivateAccountTree(path string, names ...string) (*accountAuthorityRoot
 }
 
 // privateAccountDirectory refuses a folder others can read. It guards what a box can reach: a
-// native home's box can chmod the home it mounts, and a legacy profile folder was a box mount.
+// native home's box can chmod the home it mounts.
 func privateAccountDirectory(dir *os.File) error {
 	info, err := dir.Stat()
 	if err != nil {

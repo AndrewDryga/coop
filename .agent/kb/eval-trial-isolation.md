@@ -3,7 +3,7 @@ name: eval-trial-isolation
 description: What isolates one coop eval trial from the next and from the grader — and why the obvious credential fix would break authentication
 subsystem: eval
 sources: [internal/cli/eval_cmd.go, internal/cli/eval_trial.go, internal/cli/eval_grade.go, internal/cli/eval_runtime_profile.go, internal/cli/eval_loop.go, internal/cli/eval_results.go, internal/loop/loop.go, internal/loop/host.go, internal/eval/compare.go, internal/eval/execute.go, internal/eval/fixtures.go, internal/eval/suite.go, internal/eval/stage.go, internal/eval/stage_copy.go, internal/eval/runtime_profile.go, internal/eval/stage_profile.go, internal/eval/workspace.go, internal/eval/snapshot.go, internal/eval/store.go, internal/eval/catalog.go, internal/eval/private_root.go, internal/runtime/runtime.go, internal/box/run.go, internal/box/mounts.go, internal/box/authority_mounts.go, internal/agent/codex.go, examples/evals/maintenance/suite.yaml, examples/evals/maintenance/qualification.sh, examples/evals/maintenance/runtime-qualification.sh, internal/agent/antigravity.go, internal/agent/antigravity_credentials.go, internal/box/native_broker.go]
-updated: 2026-12-18
+updated: 2026-12-20
 ---
 
 `coop eval` measures configurations against each other, so its whole value rests on two trials
@@ -74,8 +74,8 @@ the map, and the reasoning behind the one place the obvious fix is wrong.
   candidate; even harmless flags would alter a trial without appearing in its fingerprint.
 - **Loop trials** — a subprocess with a PINNED environment, not an inherited one, started in the
   trial's workspace, which names its repository (`internal/cli/eval_loop.go`). An operator's
-  `COOP_REPO` cannot point it at their own checkout: co:op no longer reads the setting, and refuses a
-  process that sets it. A small guardian pins its process-group ID until the final signal:
+  `COOP_REPO` cannot point it at their own checkout: co:op does not read the setting, and one in
+  the environment is ignored. A small guardian pins its process-group ID until the final signal:
   a canceled loop gets cleanup time after TERM, but a surviving descendant cannot keep its output
   pipe and trial slot open indefinitely. The final group KILL occurs before releasing that ID.
 
@@ -174,6 +174,8 @@ already fully correct. The shipped verifier runs each subcommand on inputs no ta
 also why it cannot be satisfied by a loop that moves folders without finishing anything.
 
 ## Changelog
+- 2026-12-20 — `COOP_REPO` in the environment is ignored, not refused. Verified against
+  internal/cli (no reader of COOP_REPO).
 - 2026-12-12 — loop trials run in the trial workspace; `COOP_REPO` is retired, so none is pinned (task 2026-10-17-decide-how-coop-treats-a-coop-repo-whose-parent).
 - 2026-12-06 — Antigravity's web search: routed in ordinary runs, dropped from a trial's broker
   (`NativeBrokerRoute.WebSearch`); probes of deny rules and custom agents recorded above.

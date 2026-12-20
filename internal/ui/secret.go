@@ -16,8 +16,8 @@ const secretInputLimit = 64 << 10
 // ReadSecret reads one terminal line with echo disabled. It never accepts a pipe or redirected
 // input: credentials must not be smuggled through process arguments, shell history or a shared
 // stream. The returned bytes exclude only the terminal line ending. Ctrl-C, or Ctrl-D before
-// anything was typed, is ErrCancelled: the person gave no secret, and Coop used to die of the first
-// and take the second for an empty one.
+// anything was typed, is ErrCancelled: the person gave no secret, so the first must not end Coop and
+// the second must not read as an empty one.
 func ReadSecret(prompt string) ([]byte, error) {
 	if !IsTerminal(os.Stdin) {
 		return nil, errors.New("secret input requires an interactive terminal")

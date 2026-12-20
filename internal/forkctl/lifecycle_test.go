@@ -1556,9 +1556,9 @@ func TestStopBeforeDestroyGivesNoContinueHint(t *testing.T) {
 	}
 }
 
-// A stop that finds no note of how the loop was started (a worker an older Coop started, or a note
-// that could not be written) names no target: a bare coop fork runs the fork's saved target, and a
-// line that named only the agent would switch the fork to that agent's default model and account.
+// A stop that finds no note of how the loop was started (one that could not be written) names no
+// target: a bare coop fork runs the fork's saved target, and a line that named only the agent would
+// switch the fork to that agent's default model and account.
 // The loop it stops ran in the background, so the line says -d.
 func TestForkStopWithoutANoteResumesTheSavedTarget(t *testing.T) {
 	repo := initRepo(t)

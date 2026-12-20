@@ -34,7 +34,7 @@ func TestLinuxStartTicks(t *testing.T) {
 // A pid means something only in the PID namespace it was read in, so a token names that namespace.
 // A token from another namespace, a container's sharing the host's fork records or the host's seen
 // from a container, is Foreign: here its pid is gone or another process, and acting on that would
-// take a live run's state. A token an earlier coop wrote without the namespace is judged as before.
+// take a live run's state. A token without the namespace is Unknown.
 func TestATokenFromAnotherPIDNamespaceIsForeign(t *testing.T) {
 	pid := os.Getpid()
 	token := StartToken(pid)

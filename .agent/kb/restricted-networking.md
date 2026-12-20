@@ -144,7 +144,7 @@ behind. An approval made through a symlink is filed under its target, so once th
 path locates nothing, and forget says so instead of removing another project's. Approvals,
 withdrawals, run records and setup records each have one version; a file of another version is
 refused with its path and both versions, never skipped, so a withdrawal coop cannot read still bars
-its project. Files an older build filed under other names are not looked for. Observed traffic is
+its project. Observed traffic is
 evidence, never a grant. Admission marks the resolved posture explicit through `cfg.SetEgress` (in
 `AdmitNetwork`), so the project overlay cannot decide the mode a second time. An open or offline
 run writes NO host state — the preview creates no owner key (`networkstate.PreviewAdmission`);
@@ -475,8 +475,8 @@ Traps:
   `play.googleapis.com` requests. Bundle content is pinned per `NetworkBundleVersion` by a unit test of the
   release (`TestNetworkBundlesChangeOnlyWithANewVersion` in internal/agent): changing a bundle
   without bumping the version fails it, so the version moves with the content (`2026-09-10.1`
-  added the proxy). The owner store only validates a selection (`Store.checkBundles`); older builds
-  left `bundle-*.json` copies there, now unread. The rule is
+  added the proxy). The owner store only validates a selection (`Store.checkBundles`) and reads no
+  `bundle-*.json` file. The rule is
   [[provider-bundles-carry-function-not-chatter]].
 - Online coding runs broker the selected accounts, API-key and subscription alike. The canonical
   host authority owns grants and renewal; repository-local native homes receive only public
@@ -552,6 +552,8 @@ digest and lists every covering rule in `covered_by` (all of them, so the file c
 rule in front of a wide one), since the approval takes the file whole.
 
 ## Changelog
+- 2026-12-20 — dropped the sentences about files older builds wrote; the store reads one name and
+  version per record. Verified against internal/networkstate.
 - 2026-12-20 — old_records.go is gone: no network operation scans for records older builds filed,
   and `coop net forget` removes only the current approval; each format's version check names the
   file and both versions (task 2026-12-20-legacy-networkstate-old-records).

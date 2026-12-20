@@ -229,8 +229,8 @@ type runJudge struct {
 //   - It names its owner: that process is provably gone from this host (pid gone or reused), and
 //     the run either started no container (no daemon record), started its box on the pinned daemon
 //     (whose listing the caller checked), or ended before this host's last boot.
-//   - It names no owner, because this host could not name the process or an earlier Coop made the
-//     folder: it names the pinned daemon, or it last changed before this host's last boot. No
+//   - It names no owner, because this host could not name the process or the folder records none:
+//     it names the pinned daemon, or it last changed before this host's last boot. No
 //     process outlives a reboot, nor does a box on a daemon that can mount this host's files.
 //
 // Everything else stays: a live owner, one this host cannot check, a record it cannot read, a box

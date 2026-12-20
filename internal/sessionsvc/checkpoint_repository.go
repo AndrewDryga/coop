@@ -338,8 +338,8 @@ func readCheckpointRepository(ctx context.Context, repository string, input io.R
 
 // checkpointObjectWriters writes staged objects through one `git hash-object --stdin-paths`
 // per object type, not one process per object, and checks every printed id, in order, against the
-// member's name. A checkpoint of thousands of objects used to start thousands of processes while
-// its session was fenced.
+// member's name. One process per object would start thousands of processes for a checkpoint of
+// thousands of objects while its session is fenced.
 type checkpointObjectWriters struct {
 	ctx        context.Context
 	repository string

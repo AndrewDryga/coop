@@ -14,9 +14,8 @@ import (
 // SweepForkRecords is the daily pass's share of coop fork rm --gone, looking at no more than limit
 // folders and lock files, and says how many it removed: the records folders that hold nothing but
 // lock files no process holds (GoneForkRecords' Empty), and, in the other folders, each fork lock
-// file no process holds whose fork has no record left there. Earlier builds left one such lock for
-// every fork they removed, and a sessions-service discard did until it unlinked its own. Removing a
-// gone project's records, or any record, stays a person's command.
+// file no process holds whose fork has no record left there. Removing a gone project's records, or
+// any record, stays a person's command.
 func SweepForkRecords(limit int, now time.Time) (int, error) {
 	forks, err := openForksFolder()
 	if errors.Is(err, os.ErrNotExist) {

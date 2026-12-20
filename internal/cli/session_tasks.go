@@ -104,8 +104,8 @@ const (
 // threads. A claim names the supervisor that served the session (sessionTaskClaimant) and cannot
 // name the thread, since one task-tools server serves every thread of a box. So when the editor
 // restarts, the supervisor that loads a thread takes over every claim of the one that last served
-// it, once that one is provably gone: the agent comes back to tasks that are still its own, where
-// they used to read as stopped, open to another agent's plain claim and the loop's pre-flight.
+// it, once that one is provably gone: the agent comes back to tasks that are still its own, not to
+// tasks that read as stopped, open to another agent's plain claim and the loop's pre-flight.
 type threadClaims struct {
 	ctx  context.Context // ends when this supervisor stops, and every waiter with it
 	cfg  *config.Config

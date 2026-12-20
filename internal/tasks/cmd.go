@@ -4647,8 +4647,8 @@ func runDecisionBrowser(project string, refs []decisionRef, in io.Reader, out io
 		// A task with several questions returns to todo with its last answer, so the counts differ.
 		outcomes = append(outcomes, fmt.Sprintf("answered %s — %s returned to todo", ui.Count(answered, "question"), ui.Count(returned, "task")))
 	}
-	// A new answer for a task already back in todo is saved too, though nothing was unblocked: with
-	// only that, the closing line used to say no answer was saved.
+	// A new answer for a task already back in todo is saved too, though nothing was unblocked, so the
+	// closing line counts it rather than say no answer was saved.
 	if changed > 0 {
 		outcomes = append(outcomes, "changed "+ui.Count(changed, "answer"))
 	}

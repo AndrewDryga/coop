@@ -64,8 +64,8 @@ func isTextArtifact(mediaType string) bool {
 		mediaType == "application/x-yaml"
 }
 
-// Text attachments used to append up to 8 MiB outside the prompt bound. Keep
-// exact bytes in the existing session mount; follow-up turns can reread them.
+// A text attachment is not appended to the prompt, where up to 8 MiB would escape the
+// prompt bound. Keep exact bytes in the existing session mount; follow-up turns can reread them.
 func stageSessionTextArtifact(outputRoot string, artifact session.InputArtifact) (string, error) {
 	digest := sha256.Sum256(artifact.Data)
 	if hex.EncodeToString(digest[:]) != artifact.SHA256 {

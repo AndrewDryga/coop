@@ -162,7 +162,7 @@ func (a *app) cmdUp(args []string) (int, error) {
 		}
 		if len(p.Uses) > 0 {
 			// A restart stops a running process the review only listed, so the yes restarts it only
-			// with --restart-uses: an older reader's yes never showed restart_uses.
+			// with --restart-uses: a plain yes does not show that the person saw restart_uses.
 			answer := &reviewedRestarts{producers: restarts, restart: answers.restartUses,
 				next: scope.command("--json") + ", then " + scope.command("--digest <digest> --yes --restart-uses")}
 			if err := a.startApprovedUses(ctx, repo, p, uses, answer); err != nil {

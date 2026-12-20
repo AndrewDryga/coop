@@ -72,7 +72,7 @@ func TestFilesystemSystemdSlicesShapeTheHelperAndParent(t *testing.T) {
 	}
 }
 
-// A record says which layout its cgroups use; older records have none and are plain cgroups.
+// A record says which layout its cgroups use; a record that names none uses plain cgroups.
 func TestFilesystemControllerRecordCgroupDriver(t *testing.T) {
 	r := readyControllerRecord(t, "coop-fs-controller-"+strings.Repeat("c", 32), "unix:///var/run/docker.sock")
 	for driver, valid := range map[string]bool{"": true, "systemd": true, "cgroupfs": false, "Systemd": false} {

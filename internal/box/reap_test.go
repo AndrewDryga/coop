@@ -294,7 +294,7 @@ func TestReapRunfilesJudgesARunFolderByItsOwnerAndDaemon(t *testing.T) {
 
 // A coop acp editor session keeps its tool handoff folder for as long as the editor stays open, and
 // a killed session leaves it behind. The sweep removes one by the run folder's rule: only once its
-// owner is provably gone, or, for an earlier Coop's folder that names no owner, once it predates the
+// owner is provably gone, or, for a folder that names no owner, once it predates the
 // last boot. Old and unmounted alone never make a live session's folder unused.
 func TestReapRunfilesJudgesAnEditorHandoffFolderByItsOwner(t *testing.T) {
 	workspace := t.TempDir()
@@ -518,7 +518,7 @@ func TestReapRunfilesCoversCoopClientConfigs(t *testing.T) {
 // A live run keeps handing Docker its client directory without mounting it, so in a temp directory
 // other users can write, removing one would let any of them recreate it with a Docker config of
 // their own. A temp directory sweep therefore never removes one, not even from a temp directory
-// only this user can write, where earlier versions left theirs; everything else is swept as before.
+// only this user can write; everything else is swept as before.
 func TestReapTempLeavesDockerClientConfigs(t *testing.T) {
 	for name, mode := range map[string]os.FileMode{"private temp directory": 0o700, "shared temp directory": 0o1777} {
 		t.Run(name, func(t *testing.T) {

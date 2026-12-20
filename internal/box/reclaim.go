@@ -22,7 +22,7 @@ import (
 // that definition leaves the previous one TAGGED — `docker image prune` reclaims only dangling
 // images, so those ~3 GB stay forever. Removing every other definition's image is not the answer
 // either: a second installed Coop (another checkout, an older deployment) runs its own, and taking
-// it would restart the rebuild ping-pong the per-definition tag was introduced to end.
+// it would make the two rebuild each other's images in turn, which the per-definition tag prevents.
 //
 // So the rule is one boring sentence: after a successful build, remove the images of that same
 // family which nothing has used for reclaimAfter and no container references. A Coop still in use

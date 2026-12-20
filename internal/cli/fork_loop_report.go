@@ -13,7 +13,7 @@ import (
 )
 
 // What a fork loop says when it has nothing to do. A foreground loop prints it, and a background
-// worker's output is its log, which `coop fork logs` shows: both used to end in silence, after a
+// worker's output is its log, which `coop fork logs` shows: neither may end in silence after a
 // "✓ Started" that said work had begun.
 
 // refuseClosedFork refuses a loop on a fork whose reviewed work already landed (or was discarded). Its

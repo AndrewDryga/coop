@@ -250,8 +250,8 @@ func Parse(name string, data []byte) (*Config, error) {
 			return nil, fmt.Errorf("%s: %s.writes must be tasks or repo, got %q", name, stage.name, stage.writes)
 		}
 	}
-	// Leave rounds out for the default. A value below 1 has no meaning, and the loop used to read it
-	// as the default without a word.
+	// Leave rounds out for the default. A value below 1 has no meaning, so it is refused rather than
+	// read as the default without a word.
 	if c.Signoff.Rounds != nil && *c.Signoff.Rounds < 1 {
 		return nil, fmt.Errorf("%s: signoff.rounds must be 1 or more, got %d", name, *c.Signoff.Rounds)
 	}

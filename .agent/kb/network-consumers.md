@@ -3,7 +3,7 @@ name: network-consumers
 description: how the loop, direct/ACP runs and remote sessions consume one frozen network capture per box, and which surface reads which evidence
 subsystem: networking
 sources: [internal/networkstate/execution.go, internal/networkstate/execution_index.go, internal/networkstate/diagnostic.go, internal/egress/snapshot.go, internal/networkreport/report.go, internal/box/run.go, internal/box/launch_sections.go, internal/box/network_summary.go, internal/box/network_admission.go, internal/cli/launch_box.go, internal/loop/network.go, internal/loop/host.go, internal/cli/commands.go, internal/cli/acp_cmd.go, internal/acpproxy/proxy.go, internal/acpctl/warm.go, internal/cli/fork_cmd.go, internal/cli/fork_acp.go, internal/cli/boxsweep.go, internal/forkctl/meta.go, internal/forkctl/merge.go, internal/forkctl/status.go, internal/forkctl/ls.go, internal/cli/net_cmd.go, internal/cli/net_diagnostic.go, internal/cli/net_ssh.go, internal/sshagent/record.go, internal/box/network_session.go, internal/box/network_recover.go, internal/sessionsvc/network.go, internal/sessionsvc/service.go, internal/sessionsvc/acp.go, internal/sessionsvc/http.go, internal/networkstate/admission.go, internal/networkstate/job.go, internal/networkstate/execution_retention.go, internal/networkstate/session_retention.go, internal/sessionsvc/network_retention.go, internal/networkstate/snapshot_retention.go, internal/networkstate/unretained.go, internal/networkstate/qualification.go, internal/box/network_setup.go, internal/session/schema.go, internal/workerproto/protocol.go, internal/cli/acp_refresh.go, internal/networkgateway/resolver.go, internal/networkgateway/collector.go, internal/networkstate/inspection.go, internal/box/project_preparation.go, internal/box/derived_image.go, internal/box/credential_broker.go, internal/box/network_bundles.go, internal/box/staleness.go, internal/ui/section.go, internal/box/repo.go, internal/box/apple_execution.go, internal/box/apple.go, gui/src/acp_host.rs, internal/cli/desktop_acp.go]
-updated: 2026-12-18
+updated: 2026-12-20
 ---
 
 Admission happens ONCE per unit of work and the resulting `*box.CapturedEgress` is passed down; a
@@ -215,7 +215,7 @@ its next child is refused with "start the session again" (`CapturedEgressFromRef
 
 **What no rule removes** — image tree/file records, project build records and their locks, unmarked
 snapshots no worker session's run names, `.publish-*` leftovers and any name this co:op does not
-write (an older co:op's `bundle-*`, `qualification-evidence-*`) — `coop doctor` only counts, by kind
+write (such as `bundle-*` and `qualification-evidence-*`) — `coop doctor` only counts, by kind
 with ids folded to `*` (`networkstate/unretained.go`, `UnretainedFiles`, from a run listing read
 whole). `retainedName` is the list of names a rule or a person's `coop net forget` owns: a new
 record kind must be added there or it shows as unretained.
@@ -298,6 +298,7 @@ Test with a real lookup. Address-family discovery can fail before DNS when
 the guest has no non-loopback interface.
 
 ## Changelog
+- 2026-12-20 — names the unwritten kinds without saying which build wrote them.
 - 2026-12-15 — share completed run summaries across desktop projects during startup.
 - 2026-12-15 — traced desktop startup in coop-playground and shared filtered recovery across the session's children.
 - 2026-12-15 — `coop net runs` lists from the run index and reads only the runs it shows (`ExecutionIndex`, `ExecutionSummaries`; task 2026-12-14-filter-coop-net-runs-all-projects-by-project-bef, owner decision A).

@@ -13,8 +13,8 @@ import (
 // person or a tool to read (coop status). No decision reads it.
 //
 // It lives in a folder of its own beside the execution registry, keyed by the execution's ID,
-// because the registry reads its records strictly: an older Coop reading a field it does not know
-// would refuse the whole registry and with it every fork change.
+// because the registry reads its records strictly: a Coop of another build reading a field it does
+// not know would refuse the whole registry and with it every fork change.
 type ExecutionFacts struct {
 	Version int    `json:"version"`
 	ID      string `json:"id"` // the execution record's ID

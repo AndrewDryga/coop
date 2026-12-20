@@ -1000,8 +1000,8 @@ func TestRecoverNetworkRunsRemovesSnapshotsNoRetainedRunUses(t *testing.T) {
 }
 
 // A setup check's snapshot goes one pass after the record of the check's run, like a launch's: the
-// admission marked it. One an earlier coop wrote without a marker is not marked any more and stays,
-// as does a launch's from before markers: a session this host cannot see may still use it.
+// admission marked it. One without a marker stays, as does a launch's without one: a session this
+// host cannot see may still use it.
 func TestRecoverNetworkRunsRemovesSetupCheckSnapshots(t *testing.T) {
 	f, d, evidence, connect := recoveryFixture(t)
 	ctx := context.Background()

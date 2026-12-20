@@ -38,7 +38,7 @@ func (s *Store) projectBuildID(tag string) (string, error) {
 func projectBuildRecordName(id string) string { return "projectbuild-" + id + ".json" }
 
 // ApprovedProjectBuild returns the image built from exactly these approved inputs, or "" when
-// approval is missing, unreadable, foreign, legacy or for other inputs.
+// approval is missing, unreadable, foreign, of another version or for other inputs.
 func (s *Store) ApprovedProjectBuild(tag, inputs string) string {
 	image, _ := s.ProjectBuildStatus(tag, inputs)
 	return image
@@ -228,8 +228,8 @@ func (s *Store) RecordProjectBuildReview(project, review string, files map[strin
 }
 
 // ProjectBuildReviewedFiles returns the files the last approved build of project covered, each path's
-// digest, or false when no approval lists them: none was made, or it came from an older build or a
-// context too big to list.
+// digest, or false when no approval lists them: none was made, its record is of another version, or
+// the context was too big to list.
 func (s *Store) ProjectBuildReviewedFiles(project string) (map[string]string, bool) {
 	if s.intactAuthority() != nil || !filepath.IsAbs(project) {
 		return nil, false

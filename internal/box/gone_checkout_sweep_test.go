@@ -42,8 +42,8 @@ func age(t *testing.T, path string, by time.Duration) {
 	}
 }
 
-// A launch that hides nothing writes no record and keeps no lock, and drops an empty record an
-// earlier build wrote; one that hides something records its checkout's path.
+// A launch that hides nothing writes no record and keeps no lock, and drops an empty record it
+// finds; one that hides something records its checkout's path.
 func TestALaunchThatHidesNothingKeepsNoHiddenFilesRecord(t *testing.T) {
 	isolateServiceState(t)
 	repo := t.TempDir()

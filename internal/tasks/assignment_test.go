@@ -988,7 +988,7 @@ func TestUnblockedForkAssignmentRestoresBlockedProjectionForSameGeneration(t *te
 	if err != nil || answer != "Do not re-run the box gate; the host gate is green." {
 		t.Fatalf("projected unblock answer = %q, err=%v", answer, err)
 	}
-	// Older Coop could stop after the canonical unblock with this stale execution copy.
+	// An unblock that stopped after the canonical copy leaves this stale execution copy.
 	writeTaskFile(t, filepath.Join(projected.Dir, "decision.md"), "# Decision\n\n**Resolution:** <!-- HUMAN -->\n")
 	resumed, err := AssignForkTask([]string{root}, request)
 	if err != nil || resumed.Outcome != ForkAssignmentSelected {

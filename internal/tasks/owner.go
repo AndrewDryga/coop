@@ -58,9 +58,9 @@ type ForkTaskOwner struct {
 	UpdatedAt      time.Time `json:"updated_at"`
 }
 
-// TaskOwnerRecord keeps the human fields flat beside a typed owner and exact task instance. An older
-// Coop sees version 2 at the same registry name and fails closed instead of adopting a sandbox-owned
-// task; this Coop does the same for the version 1 human-only record before it.
+// TaskOwnerRecord keeps the human fields flat beside a typed owner and exact task instance. A record
+// of any version but taskOwnershipRecordVersion fails closed instead of adopting a sandbox-owned
+// task.
 type TaskOwnerRecord struct {
 	Version int           `json:"version"`
 	TaskID  string        `json:"task_id"`

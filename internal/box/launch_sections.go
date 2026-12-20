@@ -735,8 +735,8 @@ func stopReason(code int, err error, interrupt *hostInterrupt) string {
 // can act on — a box's gateway, volumes and receipt are exact-owned, none of it is --rm, so a
 // signal that killed coop where it stood would strand three containers — and REMEMBERS which signal
 // it was, so teardown can name it instead of inferring it from an exit status. SIGHUP is the
-// terminal closing: coop used to die of it with the box still running. A second signal takes the
-// default action, so a wedged teardown is still escapable.
+// terminal closing, which would otherwise end coop with the box still running. A second signal takes
+// the default action, so a wedged teardown is still escapable.
 type hostInterrupt struct {
 	mu  sync.Mutex
 	sig os.Signal
@@ -786,8 +786,9 @@ func listenForInterrupt(parent context.Context) (context.Context, *hostInterrupt
 }
 
 // UntilInterrupted runs step under a context the first SIGINT, SIGTERM or SIGHUP cancels, as a
-// launch does once it is running, for the work before one that a signal used to kill coop in: the
-// first filtered launch on a host qualifies it there, which takes seconds and runs a box of its own.
+// launch does once it is running, for the work before one that a signal would otherwise kill coop
+// in: the first filtered launch on a host qualifies it there, which takes seconds and runs a box of
+// its own.
 // It returns the status a shell gives a command that signal ended, 130 for Ctrl-C, or 0 when none
 // arrived. The signals have their default action again by then, and one that landed after step
 // finished still counts: it was this launch's to stop.

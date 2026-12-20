@@ -78,9 +78,9 @@ func serviceStateRoot(name string) (string, error) {
 
 func serviceApprovalRoot() (string, error) { return serviceStateRoot("service-approvals") }
 
-// serviceApprovalVersion is the approval format coop writes and the only one it reads. An older
-// approval (version 4 and below) grants nothing and labels nothing: the files it covered stay hidden
-// until `coop up` shows the review again (.agent/kb/rules/one-upgrade-for-old-state.md).
+// serviceApprovalVersion is the approval format coop writes and the only one it reads. An approval
+// of any other version grants nothing and labels nothing: the files it covered stay hidden until
+// `coop up` shows the review again (.agent/kb/rules/one-upgrade-for-old-state.md).
 const serviceApprovalVersion = 5
 
 func composeDigest(data []byte) string {

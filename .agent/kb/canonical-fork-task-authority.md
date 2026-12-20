@@ -3,7 +3,7 @@ name: canonical-fork-task-authority
 description: the project owns one Markdown task; a fork owns only an exact-generation execution projection and reviewed candidate
 subsystem: tasks
 sources: [internal/tasks/identity.go, internal/tasks/landed_fork.go, internal/tasks/owner.go, internal/tasks/assignment.go, internal/tasks/assignment_registry.go, internal/tasks/registry_file.go, internal/tasks/proposal_registry.go, internal/tasks/projection.go, internal/tasks/candidate.go, internal/tasks/snapshot.go, internal/tasks/channel.go, internal/tasks/cmd.go, internal/tasks/queue.go, internal/tasks/watch.go, internal/tasks/discard.go, internal/tasks/proposal.go, internal/tasks/audit.go, internal/tasks/lease.go, internal/forkspace/generation.go, internal/forkspace/execution.go, internal/forkctl/land.go, internal/forkctl/merge.go, internal/cli/fork_cmd.go, internal/loop/prompts.go, internal/tasks/fork_feedback.go, internal/tasks/interrupted_completion.go, internal/tasks/task_text.go]
-updated: 2026-12-18
+updated: 2026-12-20
 ---
 
 The canonical queue is the task database. Fork work never creates a second authority: the host
@@ -184,10 +184,9 @@ labels and consistency checks only.
 assignment roots), typed owners, reverse indexes, generations, candidates, land intents, detached
 workers, sandbox executions, and remote-session reservations. Corrupt or unverifiable evidence is
 rendered as a problem and blocks mutation; copied queue folders are never state-ranked into truth.
-Execution records live beside fork state. The per-project fallback folder older builds could use
-(`~/.local/state/coop/executions/v1/<key>/`) is no longer read: anything in it is reported by path
-as a problem, and the service-launch locks beside it stay. What a scan meets in the live registry
-and skips as not corruption: the `.<id>.new` file a new record is written into before it takes its
+Execution records live beside fork state. `~/.local/state/coop/executions/v1/` holds only the
+service-launch locks (`service-locks/`); no execution record is read from it. What a scan meets in
+the live registry and skips as not corruption: the `.<id>.new` file a new record is written into before it takes its
 name, the `.<id>.role-<pid>-<nanos>` file a role update writes before renaming it over its record,
 and a record its box removed after the directory was read ([[fork-lifecycle-state-file]] says how a
 record is published).
@@ -283,6 +282,8 @@ lease, the close and the final review take their existing path. A box cannot rea
 fork's task and any task not blocked.
 
 ## Changelog
+- 2026-12-20 — the execution folder under `executions/v1/` holds only the service-launch locks;
+  nothing reports or reads records there. Verified against internal/forkspace/execution.go.
 - 2026-12-14 — host `coop tasks unblock` at a terminal accepts the commit at a stopped fork's HEAD
   for its in-progress task stuck before the interrupted-completion grant, writing the same
   `Interrupted` reopen record (task 2026-12-14-let-a-person-release-a-fork-task-stuck-on-its-ow).

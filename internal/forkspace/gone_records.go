@@ -288,8 +288,7 @@ func goneRecordsFolder(forks *os.Root, key string, now time.Time) (GoneProject, 
 		return project, false, err
 	}
 	// Lock files are empty and name no project. A fork's removal unlinks its own (RemoveLockLocked),
-	// but earlier builds left one behind for every removed fork, so a folder of lock files alone holds
-	// no record.
+	// but a lock file can outlive its fork, so a folder of lock files alone holds no record.
 	if !slices.ContainsFunc(files, func(file string) bool { return !forkLockFile(file) }) {
 		return project, now.Sub(newest) >= emptyRecordsAge, nil
 	}
@@ -317,7 +316,7 @@ func goneRecordsFolder(forks *os.Root, key string, now time.Time) (GoneProject, 
 // forkLockFile says whether file, a path in a records folder, is a fork's lifecycle lock: <name>.lock
 // at the top, for a valid fork name. Other locks there (the sessions service's companion snapshot
 // locks, which it takes through LockStateContext in a records folder of its own) belong to a
-// long-running process that may be of an earlier build, so a folder holding one is never counted
+// long-running process that may be of another build, so a folder holding one is never counted
 // as empty.
 func forkLockFile(file string) bool {
 	name, ok := strings.CutSuffix(file, ".lock")

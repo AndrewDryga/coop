@@ -225,8 +225,8 @@ func foldedSecretName(name string, profile fsfilter.Profile) bool {
 
 // The host follows a link when it saves a file under the link's name, so a hidden link to a file the
 // box reads would hand the box what the host saves. The filter refuses such a link when the box makes
-// one (secret_target in filter.c). A link made before the launch, by hand, by a box under mount
-// protection or by an older Coop, is refused here: a hidden link must lead to what this launch hides,
+// one (secret_target in filter.c). A link made before the launch, by hand or by a box under mount
+// protection, is refused here: a hidden link must lead to what this launch hides,
 // or to a name the filter would let the box link to.
 func hiddenLinksStayHidden(root string, paths []string, objects map[string]filesystemObject, flags map[string]uint32) error {
 	var links []string

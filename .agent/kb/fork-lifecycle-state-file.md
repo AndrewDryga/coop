@@ -18,10 +18,10 @@ flock already covers both windows.
 ## Reading it
 
 Every read of its bytes goes through `ReadWorkerState`, forkctl's included; `ClearPidIfMine`
-compares the same bounded bytes, and `NeedsStop` only asks whether the name exists. Builds up to
-v11.3.0 kept these records in `<repo>-forks/.coop`, where a box whose mount held that folder
-(another project's, through a nested repository or a non-git parent folder) could put anything at
-the name. The private folder is not box-writable, but `OpenStateFile` still opens it with
+compares the same bounded bytes, and `NeedsStop` only asks whether the name exists. A records
+folder a box could reach (another project's, through a nested repository or a non-git parent
+folder) would let the box put anything at the name. The private folder is not box-writable, but
+`OpenStateFile` still opens it with
 `O_NOFOLLOW|O_NONBLOCK`: a
 link fails with ELOOP, a socket with ENXIO (Linux) or EOPNOTSUPP (macOS), and fstat must say
 regular. The record read then stops past 4 KiB (a real record is about 150 bytes). Each refusal
@@ -83,9 +83,9 @@ host-private like the record, because a person pastes it, and nothing in the wor
 agent writes, may supply it. The start writes it under the lock right after the record, replacing
 the last start's note or, when it cannot, removing it, so a stop never repeats another run's
 command. Stop reads it before its cleanup removes the record, removes it, and prints it as the
-Continue line (with `-d`: only a background loop has a record to stop); a worker with no note,
-started by an older co:op, gets `coop fork <name> --loop -d`, which runs the fork's saved target (see
-below), never the bare agent. `ReadWorkerContinue` returns only one plain line that begins
+Continue line (with `-d`: only a background loop has a record to stop); a worker with no note
+(one that could not be written) gets `coop fork <name> --loop -d`, which runs the fork's saved
+target (see below), never the bare agent. `ReadWorkerContinue` returns only one plain line that begins
 `coop fork <name> `. A worker that ends by itself leaves its note for the next start or stop to
 replace or remove: only a stop that finds the record prints it.
 `coop fork rework` reads the note to start the loop again for a person's feedback (dropping
@@ -163,9 +163,9 @@ unsupported-version error. Neither becomes a `WorkerState`.
 `forkctl.CheckWorkerStateFormat` refuses before start, recreate, merge, removal or stop probes the
 runtime or changes workspace metadata, and the locked start and stop parse again. `RunningPid`
 returns 0 for such bytes while `NeedsStop` and `StateOwner` stay held; co:op never infers or signals
-a pid from invalid bytes. The start reservations and cleanup markers earlier builds wrote
-(`start-claim`, `start-launched`, `reap-pending`; last released in 11.3.0) now read as malformed,
-and there is no reader for them. A `reap-pending` record can name a worker that still runs, so the
+a pid from invalid bytes. Start reservations and cleanup markers (`start-claim`, `start-launched`,
+`reap-pending`), shapes nothing writes, read as malformed, and there is no reader for them. A
+`reap-pending` record can name a worker that still runs, so the
 refusal (`workerStateFormatError`) prints the guarded recovery in order: list the fork's loops
 with `pgrep -fl -- '[f]ork <name> .*--_detached'` (the bracket keeps pgrep's own shell out), stop
 only one whose working directory is this repository (the command line names no repository),
@@ -252,7 +252,7 @@ to a process or a container, or prints, it is supervision.
   empty folder goes deepest first by plain rmdir, so a file made meanwhile stops it; a gone
   project's folder is kept if any of its `.lock` files is held (a non-blocking flock, released at
   once) before `os.Root.RemoveAll`. Lock files are never read. A folder of lock files alone counts as
-  empty (builds up to v15.2.1 left one per removed fork): `removeEmptyFolder` locks each without
+  empty (a lock file can outlive its fork): `removeEmptyFolder` locks each without
   waiting, keeps the folder if any is held or its path no longer names the file locked, and unlinks
   them all while it holds them. Only top-level fork lifecycle locks count (`forkLockFile`): a folder
   holding any other lock, such as the sessions service's `companion-snapshot-*` ones
@@ -454,6 +454,9 @@ checkout), which is its pid+start token for `coop loop stop`, its row in `coop s
 The checkout lock (`loop.CheckCheckoutFree`, `lockLoopCheckout`) stays the authority.
 
 ## Changelog
+- 2026-12-20 — body text describes the records folder threat, the worker without a note, the
+  unread start reservations and lock files that outlive their fork without naming older builds.
+  Verified against internal/forkspace/state.go, gone_records.go and lock_sweep.go.
 - 2026-12-20 — removed the readers and by-name refusals of older fork state: `owner-v1` now reads
   as an unsupported version, `RequireNoOldForkRecords`, the old execution folder and the
   linked-worktree removal are gone, generation and reservation records of another version get one

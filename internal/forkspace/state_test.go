@@ -612,8 +612,8 @@ func TestForkWorkerStateWireFormat(t *testing.T) {
 		{name: "owner-v1 header missing newline", raw: "owner-v1", wantIs: ErrUnsupportedWorkerStateVersion},
 		{name: "generation scoped running", raw: OwnerStateV2 + GenerationTag + string(generation) + "\n42\n" + starttoken.Stale() + "\n", want: WorkerState{Pid: 42, Token: starttoken.Stale(), Generation: generation}},
 		{name: "headerless worker", raw: "42\nlinux-proc-v1:boot:123\n", bad: true},
-		// Earlier Coop builds also wrote start reservations and cleanup markers. Nothing writes
-		// them now, and they never become an identity: stop and start refuse them unchanged.
+		// Start reservations and cleanup markers are shapes nothing writes. They never become an
+		// identity: stop and start refuse them unchanged.
 		{name: "retired start reservation", raw: testOwnerHeader + "start-claim\n42\nlinux-proc-v1:boot:123\n", bad: true},
 		{name: "retired launched reservation", raw: OwnerStateV2 + GenerationTag + string(generation) + "\nstart-launched\n42\nlinux-proc-v1:boot:123\n", bad: true},
 		{name: "retired cleanup marker", raw: OwnerStateV2 + GenerationTag + string(generation) + "\nreap-pending\n", bad: true},

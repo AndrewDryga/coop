@@ -1051,8 +1051,8 @@ func prepareForkProjection(authorityRepo, root, id string, expected ForkTaskOwne
 		return err
 	}
 	if resume && result.State == StateBlocked && expected.Phase == ForkAssignmentPaused {
-		// An unblock that stopped before copying the answer, or one from an older Coop, left this
-		// copy without it. Copy it now, before the worker reads it.
+		// An unblock that stopped before copying the answer left this copy without it. Copy it now,
+		// before the worker reads it.
 		if err := syncForkDecision(authorityRepo, root, id, expected, true); err != nil {
 			return fmt.Errorf("copy the answer into the fork's copy of task %s: %w", id, err)
 		}

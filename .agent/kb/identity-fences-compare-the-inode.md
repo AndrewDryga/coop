@@ -3,7 +3,7 @@ name: identity-fences-compare-the-inode
 description: inode and timestamp reuse is real; durable fork and network roots use private hardlink anchors, while tasks and destructive plans combine logical identity, semantic checks and live pins
 subsystem: security
 sources: [internal/fsidentity/anchor.go, internal/fsidentity/link_unix.go, internal/forkspace/generation.go, internal/networkstate/project_anchor.go, internal/networkstate/authority.go, internal/box/serviceanchor.go, internal/box/authority_mounts.go, internal/tasks/identity.go, internal/tasks/completion.go, internal/sessionsvc/workspace.go, internal/sessionsvc/service.go, internal/device_fence_test.go, internal/box/filesystem_snapshot.go, internal/box/filesystem_walk.go, internal/box/filesystem_probe.go, internal/box/hidden_files.go]
-updated: 2026-12-18
+updated: 2026-12-20
 ---
 
 co:op often needs to answer “is this still the object I authorized?” Linux overlayfs disproved the
@@ -61,12 +61,10 @@ temporary name) still keeps the anchor and workspace for retry. Retirement remov
 before unlinking its record; session rollback and discard likewise retire exact generation
 authority before deleting the workspace, and accept only exact prefix-completed retries.
 
-Migration is explicit. Allocator-based network approvals are refused by version on every read
-(`networkstate` `approval`); they never grant. A v1/v2 fork generation record (inode, and inode plus birth time) is
-refused by name on every read and left as it is: the fork is neither unbound nor free, and co:op
-v12.1.0 anchored it when the stopped fork next started, after verifying the branch and absolute
-canonical origin and refusing a repository-controlled `commondir` redirect. Ordinary forks require
-no reservation; a version 1 reservation keeps its fork name blocked and every reservation read
+Each record is read at one version. A network approval of any other version is refused on every
+read (`networkstate` `approval`); it never grants. A fork generation record that is not version 3 or
+4 is refused on every read and left as it is: the fork is neither unbound nor free. Ordinary forks
+require no reservation; a reservation of another version keeps its fork name blocked and is
 refused. A network review reuses an intact binding
 without interrupting boxes; creating, replacing, or moving one re-reads policy while holding the
 exclusive cross-box launch lock. Commit reuses only the reviewed exact binding.
@@ -82,6 +80,10 @@ from a malicious process already running as the host user: that actor can alter 
 records directly. The relevant attacker is repository/model code confined to the box.
 
 ## Changelog
+- 2026-12-20 — records paragraph: generation records, reservations and network approvals are
+  refused by version in plain words, with no older build named. Verified against
+  internal/forkspace/generation.go, internal/forkspace/reservation.go and
+  internal/networkstate/authority.go.
 - 2026-11-17 — the hidden-file record stores the root's device and re-anchors entries recorded on it
   at load (task 2026-11-17-keep-a-moved-hidden-file-hidden-after-the-host-r); its one comparison is in
   the fence test's table. Verified against internal/box/hidden_files.go.

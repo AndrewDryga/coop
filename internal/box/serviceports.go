@@ -211,8 +211,8 @@ func serviceURLEnv(ports []ServicePort) []string {
 const servicePortLabel = "coop.service.port"
 
 // serviceURLPort is the one port a service's COOP_SERVICE_<NAME>_URL names: the label's when it is
-// set, else the first exposed. A variable holds one value, so every port after the first used to
-// overwrite it and the last one listed won. A label naming a port the service does not expose is
+// set, else the first exposed. A variable holds one value, so it names one chosen port rather than
+// the last one listed. A label naming a port the service does not expose is
 // refused, since the variable would otherwise silently name a different port. Zero means none.
 func serviceURLPort(service, label string, exposed []int) (int, error) {
 	label = strings.TrimSpace(label)

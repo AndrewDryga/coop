@@ -19,7 +19,7 @@ func TestUnretainedFilesCountsOnlyWhatNoRuleRemoves(t *testing.T) {
 		"snapshot-" + strings.Repeat("1", 64) + ".json":               3, // no admitted mark, no session run
 		"imagetree-" + strings.Repeat("2", 64) + ".json":              5,
 		"imagetree-" + strings.Repeat("3", 64) + ".json":              7,
-		"bundle-" + strings.Repeat("4", 64) + ".json":                 11, // an older Coop's
+		"bundle-" + strings.Repeat("4", 64) + ".json":                 11, // a kind nothing writes
 		"qualification-evidence-" + strings.Repeat("5", 32) + ".json": 13,
 		".publish-" + strings.Repeat("6", 32):                         17,
 	}

@@ -224,8 +224,8 @@ func TestRemoveEmptyFolderKeepsAFileThatAppears(t *testing.T) {
 	}
 }
 
-// Earlier builds left a removed fork's lock file behind, so a project's records folder could hold
-// lock files alone. Such a folder names no project and holds no record: once unchanged long enough
+// A removed fork's lock file can outlive it, so a project's records folder can hold lock files
+// alone. Such a folder names no project and holds no record: once unchanged long enough
 // it counts as empty, and its removal locks and unlinks each lock file first. A lock a process holds
 // keeps the whole folder.
 func TestGoneForkRecordsRemovesAFolderOfLockFilesAlone(t *testing.T) {
