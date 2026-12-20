@@ -245,7 +245,8 @@ pub enum Motion {
     /// The parts travel `way` units and fade as they leave; the next enters behind them
     /// (`timing::TRAVEL`). Still: the `echo` parts drawn again 5 units behind.
     Travel { parts: &'static [usize], way: (f32, f32), echo: &'static [usize] },
-    /// A bright stretch runs along one part (`timing::FLOW`). Still: a dot resting on it.
+    /// A bright stretch runs along one part (`timing::FLOW`). Still: the part faint, with a
+    /// bead resting halfway along it.
     Flow { part: usize },
     /// The whole picture turns (`timing::TURN`). Still: turned half way.
     Turn,
@@ -254,7 +255,8 @@ pub enum Motion {
     Draw { parts: &'static [usize] },
     /// The parts light one after another (`timing::BREATH`), in the `Working` picture. Still: all lit.
     Blink { parts: &'static [usize] },
-    /// The parts grow and shrink about their middle (`timing::BREATH`). Still: grown.
+    /// The parts grow and shrink about their middle (`timing::BREATH`). Still: grown, and the
+    /// first element filled.
     Breathe { parts: &'static [usize] },
 }
 
@@ -514,8 +516,11 @@ pub fn still_form(glyph: Glyph) -> Vec<Element> {
             parts.extend(echoes);
         }
         Some(Motion::Flow { part }) => {
-            if let Some(p) = parts.get(part).and_then(|e| e.lines.first()).and_then(|l| along(l, 0.4)) {
-                parts.push(Element { lines: vec![ellipse(p, 2.5)], filled: true, faint: false });
+            if let Some(e) = parts.get_mut(part) {
+                e.faint = true;
+                if let Some(p) = e.lines.first().and_then(|l| along(l, 0.5)) {
+                    parts.push(Element { lines: vec![ellipse(p, 3.)], filled: true, faint: false });
+                }
             }
         }
         Some(Motion::Turn) => parts = parts.iter().map(|e| turned(e, std::f32::consts::PI)).collect(),
@@ -530,6 +535,9 @@ pub fn still_form(glyph: Glyph) -> Vec<Element> {
                 if let Some(e) = parts.get_mut(*i) {
                     *e = scaled(e, 1.5);
                 }
+            }
+            if let Some(e) = parts.first_mut() {
+                e.filled = true;
             }
         }
     }

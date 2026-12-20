@@ -2,9 +2,9 @@
 name: gui-one-icon-one-meaning
 description: in the desktop app one icon has one meaning and one meaning has one icon; the table of fixed meanings and their glyphs
 scope: architecture
-sources: [gui/src/glyph.rs, gui/src/theme.rs, gui/src/ui.rs, gui/src/controls.rs, gui/src/views/review.rs, gui/src/views/tasks.rs, gui/src/views/overview.rs, gui/src/views/network.rs, gui/src/views/needs.rs, gui/src/views/boxes.rs, gui/src/views/setup.rs, gui/src/views/timeline.rs, gui/src/views/activity.rs, gui/src/diagnostics/view.rs]
+sources: [gui/src/glyph.rs, gui/src/theme.rs, gui/src/charts.rs, gui/src/pieces.rs, gui/src/icon_sheet.rs, gui/src/ui.rs, gui/src/controls.rs, gui/src/views/review.rs, gui/src/views/tasks.rs, gui/src/views/overview.rs, gui/src/views/network.rs, gui/src/views/needs.rs, gui/src/views/boxes.rs, gui/src/views/setup.rs, gui/src/views/timeline.rs, gui/src/views/activity.rs, gui/src/diagnostics/view.rs]
 check: make desktop-test
-updated: 2026-12-19
+updated: 2026-12-20
 ---
 
 # Give each icon one meaning, and each meaning one icon
@@ -80,10 +80,10 @@ the states each meaning has, `theme::icon_svg` draws each as `<file>@<state>`, a
 | fold every file | rest: unfolded (`chevrons-down-up`); `off`: folded (`chevrons-up-down`) |
 | look | `unseen`: the pupil filled, not opened yet; `done`: a check for a pupil, opened |
 | copy | `done`: `copy-check`, for the time the button says it copied |
-| the console | `open`: the prompt under a line of output, the log shown |
+| the console | `open`: a filled bar along the top over the prompt, the log shown |
 | opens below | `open`: the chevron turned up, Show fewer |
 | options | `changed`: a filled dot at the top line's end, not the defaults |
-| stop | `armed`: `octagon-x`, the next press stops or kills (a tab's close and a box's stop) |
+| stop | `armed`: the stop square, filled inside; the next press stops or kills (a tab's close and a box's stop). Not a crossed shape: that is Failed |
 
 Pairs that are two meanings stay two glyphs: Start and Pause, Maximize and Minimize, a closed fold
 (`right`) and an open one (`chevron-down`), the two sort arrows, a question asked and answered.
@@ -102,14 +102,14 @@ differs in shape from the resting picture. The timings are the four in `glyph::t
 | push, sign and push | `arrow-up-from-line`: the arrow travels up and out (TRAVEL) | a second arrowhead 5 units under the first |
 | fetch, pull, clone, update, checking for a PR | `arrow-down-to-line`: the arrow arrives from above (TRAVEL) | a second arrowhead 5 units above |
 | send a message or an answer | `send-horizontal`: the plane leaves to the right (TRAVEL) | a second plane 5 units behind |
-| merging | `merge`: a bright stretch runs along the curve into the trunk (FLOW) | a dot resting on the curve |
-| a loop at work (Overview's Running list) | `loop-track`: a bright stretch goes round the track (FLOW) | a dot resting on the track |
-| background work | `activity`: a bright stretch crosses the line (FLOW) | a dot resting on the line |
+| merging | `merge`: a bright stretch runs along the curve into the trunk (FLOW) | the curve faint, a bead resting on it |
+| a loop at work (Overview's Running list) | `loop-track`: a bright stretch goes round the track (FLOW) | the track faint, a bead resting on it |
+| background work | `activity`: a bright stretch crosses the line (FLOW) | the line faint, a bead resting on it |
 | loading, a step or a check running, any busy button with no work of its own | `spinner`: the arc turns (TURN) | the arc turned half way |
 | retry, restart | `retry`: the arc turns (TURN) | turned half way |
 | a box or a service starting, a preview starting | `box`: the seams draw from the middle out (BREATH) | the outline with the upright seam only |
 | an agent working on a task | `bot@working`: three dots light in turn (BREATH) | the head with three dots for eyes |
-| AI writing a message, a summary, a review | `sparkles`: the small spark grows (BREATH) | the spark grown |
+| AI writing a message, a summary, a review | `sparkles`: the small spark grows (BREATH) | the spark grown, the star filled |
 
 The pulse (`charts::pulse`) stays for running things with no icon of their own: a project's dot,
 a tab, a status word, an agent shown by its company mark. `glyph::tests::every_motion_has_a_still_form_of_its_own`
@@ -176,3 +176,16 @@ variant for its meaning.
   page only. No picture is left with two meanings.
 - 2026-12-19 — third round: the unseen mark on Tasks → Screens is the eye in the accent color, not
   a dot; a dot stays the mark of a state. The pull and push icons carry their own counts under them.
+- 2026-12-20 — the whole-app sweep (task 2026-12-19-desktop-icons-the-right-picture-everywhere-custo):
+  every glyph now sits on one sheet at 11, 13, 15 and 17 points (`COOP_GUI_ICONS=2x|1x` with
+  `--shot`, screenshot build only). Found and fixed: six borrowed meanings (unsigned, files,
+  preset, native role, dock, unattributed) got their own pictures; twelve shared pictures were
+  split; decoration icons left headings and labels; co:op's own things (box, run, fork, loop,
+  rules, approvals, Needs you, closed task, Super Agent) got drawings on Lucide's grid. States
+  (chosen, empty, off, done, open, changed, armed, unseen, working) became drawings named through
+  `Glyph::at`, and running marks became `charts::working` motions with still forms of their own.
+  Left as they were: the priority flame and snowflake, menus without icons, the Network page's
+  empty states, and the pulse for running things with no icon of their own.
+  A review of the sheet at real size then found an armed Stop read as Failed, so armed became the
+  stop square; the open console and changed options read as their rest forms, and three still
+  forms (merge, background, AI) as their idle icons, so each got a bolder shape.
