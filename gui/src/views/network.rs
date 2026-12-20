@@ -452,7 +452,7 @@ fn diagram(shell: &Shell, w: &World, sources: &[usize], hosts: &[Reached], cx: &
         }
         let center = y + DEST_H / 2.0;
         let blocked = d.verdict == Verdict::Blocked;
-        let hot = if blocked { (1.0 - (now_t - r.seen) as f32 / 1.6).clamp(0.0, 1.0) } else { 0.0 };
+        let hot = if blocked { hot((now_t - r.seen) as f32, charts::still()) } else { 0.0 };
         let color = match d.verdict {
             Verdict::Allowed => theme::success(),
             Verdict::Blocked => theme::danger(),
@@ -2798,9 +2798,23 @@ impl Shell {
     }
 }
 
+/// How strongly a host just blocked is marked, by the seconds since: it fades out over 1.6 s.
+/// Under Reduce Motion it stays at full strength for that time, then is gone, with no fade.
+fn hot(age: f32, still: bool) -> f32 {
+    let left = (1.0 - age / 1.6).clamp(0.0, 1.0);
+    if still && left > 0.0 { 1.0 } else { left }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_blocked_host_s_mark_fades_only_with_motion_on() {
+        assert_eq!((hot(0.0, false), hot(0.8, false), hot(1.6, false), hot(5.0, false)), (1.0, 0.5, 0.0, 0.0));
+        // Under Reduce Motion: one strength for its time, then gone.
+        assert_eq!((hot(0.0, true), hot(0.8, true), hot(1.5, true), hot(1.6, true), hot(5.0, true)), (1.0, 1.0, 1.0, 0.0, 0.0));
+    }
 
     fn reached_host(host: &str, verdict: Verdict, pending: bool) -> Reached {
         let group = if verdict == Verdict::Blocked { "Blocked" } else { "Project rules" };
