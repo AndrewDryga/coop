@@ -3,12 +3,11 @@ name: usage-history-cache
 description: coop usage's per-transcript token cache; changed files invalidate entries, and a complete full check prunes each history folder's unused entries
 subsystem: usage
 sources: [internal/agent/usage.go, internal/agent/usage_cache.go, internal/cli/usage.go, internal/cli/target.go, internal/box/history.go, internal/box/profiles.go, internal/config/config.go]
-updated: 2026-12-18
+updated: 2026-12-20
 ---
 
 `ReadUsageHistory` caches normalized token records in private `LocalHome()/usage-cache`
-(`~/.local/state/coop/usage-cache`; `BoxHome` only when no local folder is set).
-`config.MoveLocalRecords` moves an older `BoxHome/usage-cache` there once. The cache has one folder
+(`~/.local/state/coop/usage-cache`; `BoxHome` only when no local folder is set). The cache has one folder
 per provider history root, named by the SHA-256 of the provider kind and absolute root path, and
 one entry per transcript, named by the SHA-256 of its root-relative path. An entry keeps tokens
 and coverage flags, versioned by decoder schema. Device/inode, size, mtime and ctime invalidate
@@ -54,6 +53,7 @@ Best-effort callers (completion, rotation, hints) ignore the error and say why; 
 account qualifier refuses a catalog it cannot read.
 
 ## Changelog
+- 2026-12-20 — `MoveLocalRecords` removed: nothing moves a `BoxHome/usage-cache` any more (task 2026-12-20-legacy-cli-config-runtime-and-project-tombstones).
 - 2026-12-14 — Prune removes everything the complete check did not use, whatever its name, and empty history folders; it used to match only digest names, so Dropbox conflicted copies moved in by `MoveLocalRecords` and 572 empty folders stayed forever (task 2026-12-14-let-the-usage-cache-prune-remove-folders-it-does).
 - 2026-11-17 — named the one-time move of an older `BoxHome/usage-cache` (`MoveLocalRecords`).
 - 2026-11-17 — the cache lives under `LocalHome()` since 3d4b11fc, not `BoxHome` (audit AG-16);

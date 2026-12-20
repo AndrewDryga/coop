@@ -216,13 +216,17 @@ func TestMainConfAbsentVersusInvalid(t *testing.T) {
 		{"environment-only ACP trace", "COOP_ACP_TRACE=1\n", "COOP_ACP_TRACE can only be set in the environment, not in coop.conf."},
 		{"environment-only color", "NO_COLOR=1\n", "NO_COLOR can only be set in the environment, not in coop.conf."},
 		{"box setting", "COOP_CONSULT_STREAM_LIMIT=1\n", "COOP_CONSULT_STREAM_LIMIT is read inside the box, not from coop.conf."},
-		{"retired box setting", "COOP_NO_ASDF=1\n", `Setting "COOP_NO_ASDF" was retired.`},
 		{"box consult limit", "COOP_CONSULT_STREAM_LIMIT=10\n", "COOP_CONSULT_STREAM_LIMIT is read inside the box, not from coop.conf."},
 		{"box delegate timeout", "COOP_DELEGATE_TIMEOUT=3600\n", "COOP_DELEGATE_TIMEOUT is read inside the box, not from coop.conf."},
 		{"invalid value", "COOP_CACHE=maybe\n", "Invalid value for COOP_CACHE."},
-		{"retired key", "COOP_LOOP_MODEL=old\n", `Setting "COOP_LOOP_MODEL" was retired.`},
-		{"retired project folder", "COOP_REPO=/work/app\n", `Setting "COOP_REPO" was retired.`},
-		{"retired package override", "COOP_AGENT_PACKAGES=@openai/codex@0.1.0\n", `Setting "COOP_AGENT_PACKAGES" was retired.`},
+		{"unread COOP_AGENT_PACKAGES", "COOP_AGENT_PACKAGES=1\n", `Unknown setting "COOP_AGENT_PACKAGES".`},
+		{"unread COOP_NO_ASDF", "COOP_NO_ASDF=1\n", `Unknown setting "COOP_NO_ASDF".`},
+		{"unread COOP_LOOP_CMD", "COOP_LOOP_CMD=1\n", `Unknown setting "COOP_LOOP_CMD".`},
+		{"unread COOP_LOOP_MODEL", "COOP_LOOP_MODEL=1\n", `Unknown setting "COOP_LOOP_MODEL".`},
+		{"unread COOP_MAX_REVIEW_ROUNDS", "COOP_MAX_REVIEW_ROUNDS=1\n", `Unknown setting "COOP_MAX_REVIEW_ROUNDS".`},
+		{"unread COOP_PREFLIGHT", "COOP_PREFLIGHT=1\n", `Unknown setting "COOP_PREFLIGHT".`},
+		{"unread COOP_REPO", "COOP_REPO=1\n", `Unknown setting "COOP_REPO".`},
+		{"unread COOP_REVIEW_MODEL", "COOP_REVIEW_MODEL=1\n", `Unknown setting "COOP_REVIEW_MODEL".`},
 		{"misspelled adapter", "COOP_CLUADE_CMD=claude\n", `Unknown setting "COOP_CLUADE_CMD".`},
 		{"misspelled adapter suffix", "COOP_CODEX_MODLE=gpt\n", `Unknown setting "COOP_CODEX_MODLE".`},
 		{"overlong line", "COOP_GATE=" + strings.Repeat("x", maxMainConfLineBytes) + "\n", "This line is too long to read."},
@@ -1193,46 +1197,6 @@ func TestSettingsGitignoreKeepsOnlySharedSettings(t *testing.T) {
 	gone.EnsureSettingsGitignore()
 	if _, err := os.Stat(gone.BoxHome); !os.IsNotExist(err) {
 		t.Error("it created a settings folder")
-	}
-}
-
-// Earlier records move once, an existing one is kept, and settings and accounts stay put.
-func TestMoveLocalRecords(t *testing.T) {
-	home, local := t.TempDir(), filepath.Join(t.TempDir(), "coop")
-	write := func(path, body string) {
-		t.Helper()
-		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	write(filepath.Join(home, "image-meta", "a"), "old")
-	write(filepath.Join(home, "acp-trace-7.log"), "trace")
-	write(filepath.Join(home, "image-use", "b"), "old")
-	write(filepath.Join(local, "image-use", "b"), "new")
-	write(filepath.Join(home, "coop.conf"), "x")
-	write(filepath.Join(home, "agents", "claude", "credentials", "k"), "x")
-	write(filepath.Join(home, "runfiles", "coop-run-1", "f"), "x")
-	c := &Config{BoxHome: home, LocalDir: local}
-	c.MoveLocalRecords()
-	if data, _ := os.ReadFile(filepath.Join(local, "image-meta", "a")); string(data) != "old" {
-		t.Error("the record did not move")
-	}
-	if data, _ := os.ReadFile(filepath.Join(local, "acp-trace-7.log")); string(data) != "trace" {
-		t.Error("the trace did not move")
-	}
-	if data, _ := os.ReadFile(filepath.Join(local, "image-use", "b")); string(data) != "new" {
-		t.Error("an existing record was replaced")
-	}
-	for _, kept := range []string{"coop.conf", "agents/claude/credentials/k", "runfiles/coop-run-1/f", "image-use/b"} {
-		if _, err := os.Stat(filepath.Join(home, kept)); err != nil {
-			t.Errorf("%s moved: %v", kept, err)
-		}
-	}
-	if c.LocalHome() != local || (&Config{BoxHome: home}).LocalHome() != home {
-		t.Error("LocalHome chose the wrong folder")
 	}
 }
 

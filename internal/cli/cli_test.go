@@ -170,57 +170,30 @@ func TestBoxLaunchesRefuseTheHomeFolderBeforeRuntime(t *testing.T) {
 	}
 }
 
-// COOP_REPO is no longer read. A shell that still sets it gets one refusal, before any runtime call,
-// that names the command to run from the project's folder instead, even when it names the folder
-// coop runs in, so no setup keeps depending on it. The version still prints.
-func TestMainRefusesCOOPREPO(t *testing.T) {
+// The project is the folder coop runs from: a COOP_REPO in the environment names nothing, so a task
+// added with one set lands in the working folder's queue and never in the folder it names.
+func TestMainIgnoresCOOPREPO(t *testing.T) {
 	t.Setenv("COOP_NO_UPDATE_CHECK", "1")
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	conf := filepath.Join(t.TempDir(), "coop.conf")
 	if err := os.WriteFile(conf, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	marker := filepath.Join(t.TempDir(), "runtime-called")
-	runtime := filepath.Join(t.TempDir(), "runtime")
-	if err := os.WriteFile(runtime, []byte("#!/bin/sh\n: > \""+marker+"\"\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
 	t.Setenv("COOP_CONF", conf)
-	t.Setenv("COOP_RUNTIME", runtime)
-	here, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+	pinGitConfig(t)
+	here, git := gitrepo.New(t)
+	git("commit", "--allow-empty", "-qm", "base")
+	other, gitOther := gitrepo.New(t)
+	gitOther("commit", "--allow-empty", "-qm", "base")
+	t.Setenv("COOP_REPO", other)
 	t.Chdir(here)
-	for _, tc := range []struct {
-		name, repo string
-		argv       []string
-		want       string
-	}{
-		{"another folder", "/work/my app", []string{"tasks", "add", "Read the notes"},
-			"unset COOP_REPO && cd '/work/my app' && coop tasks add 'Read the notes'"},
-		{"this folder", here, []string{"run", "--", "true"}, "unset COOP_REPO && cd " + here + " && coop run -- true"},
-	} {
-		t.Setenv("COOP_REPO", tc.repo)
-		var code int
-		stderr := captureStderr(t, func() { code = Main(tc.argv) })
-		if code != 1 || !strings.Contains(stderr, "✗ COOP_REPO is no longer read\n") ||
-			!strings.Contains(stderr, "co:op works on the project of the folder it runs from.") ||
-			!strings.Contains(stderr, "Run coop from the project folder:") || !strings.Contains(stderr, tc.want+"\n") ||
-			strings.Count(stderr, "✗") != 1 {
-			t.Errorf("%s: exit %d, said %q; want one refusal naming %q", tc.name, code, stderr, tc.want)
-		}
-	}
-	if _, err := os.Stat(marker); !os.IsNotExist(err) {
-		t.Fatalf("a refused command reached the runtime (marker: %v)", err)
-	}
-	if added, _ := filepath.Glob(filepath.Join(here, ".agent", "tasks", "*", "*")); len(added) != 0 {
-		t.Errorf("a refused command wrote tasks: %v", added)
-	}
-	t.Setenv("COOP_REPO", "/work/app")
 	var code int
-	out := captureStdout(t, func() { code = Main([]string{"--version"}) })
-	if code != 0 || !strings.Contains(out, "coop") {
-		t.Errorf("coop --version with COOP_REPO set = %d, %q; want the version", code, out)
+	captureStderr(t, func() { code = Main([]string{"tasks", "add", "Read the notes"}) })
+	added, _ := filepath.Glob(filepath.Join(here, tasks.TasksRoot, tasks.StateTodo, "*-read-the-notes"))
+	elsewhere, _ := filepath.Glob(filepath.Join(other, tasks.TasksRoot, "*", "*"))
+	if code != 0 || len(added) != 1 || len(elsewhere) != 0 {
+		t.Fatalf("tasks add with COOP_REPO set = %d, added %v here and %v in COOP_REPO; want the task here only", code, added, elsewhere)
 	}
 }
 

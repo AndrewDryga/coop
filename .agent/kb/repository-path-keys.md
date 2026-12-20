@@ -3,14 +3,14 @@ name: repository-path-keys
 description: what co:op keys by the repository's path, which keys resolve links first and which take the spelling as given, what a spelling change moves (forks, images, serve ports, agent history), and why paths recorded in fork state match by folder
 subsystem: box
 sources: [internal/box/repo.go, internal/cli/build_cmd.go, internal/cli/cli.go, internal/cli/loop_cmd.go, internal/forkspace/forkspace.go, internal/box/image.go, internal/box/derived_image.go, internal/box/run.go, internal/box/history.go, internal/project/project.go, internal/tasks/lease.go, internal/tasks/identity.go, internal/tasks/queue.go, internal/tasks/proposal.go, internal/tasks/projection.go, internal/tasks/assignment.go, internal/tasks/assignment_registry.go, internal/tasks/dir.go, internal/tasks/snapshot.go, internal/loop/lock.go, internal/networkstate/authority.go, internal/cli/commands.go, internal/cli/context.go, internal/cli/doctor.go, internal/cli/fork_cmd.go, internal/cli/services_cmd.go, internal/forkspace/state.go, internal/config/config.go, internal/box/known_projects.go, internal/cli/modelscache.go, internal/cli/eval_loop.go, internal/cli/uses_start.go, internal/sessionsvc/acp.go]
-updated: 2026-12-18
+updated: 2026-12-20
 ---
 
 `box.ResolveRepo` names the project for nearly every command: the folder `FindRepo` walks to from
 the kernel's working directory, which never names a link. Outside any repository it is the kernel's
 working directory, never the home folder or a folder above it (`ErrHomeProject` ends both
-refusals). `COOP_REPO` is retired: `cli.Main` refuses a process whose environment sets it
-(`retiredRepoSetting`), and coop.conf refuses the line. Only co:op's own code sets
+refusals). Nothing reads `COOP_REPO`: one in the environment is ignored, and coop.conf refuses the
+line as an unknown setting. Only co:op's own code sets
 `Config.RepoOverride` (login's empty stage folder, tests) or passes `ResolveRepo` a path (`coop uses
 set` targets, known projects); `ResolveRepo` follows such a path through links (`EvalSymlinks`) and
 takes the disk's spelling, and one that cannot be resolved is kept as given. co:op's own child
@@ -75,6 +75,7 @@ repository, as `RepoOverride` or as a child's working folder, must resolve it fi
 from co:op.
 
 ## Changelog
+- 2026-12-20 — `COOP_REPO` in the environment is ignored, not refused; coop.conf gives it the unknown-setting answer (task 2026-12-20-legacy-cli-config-runtime-and-project-tombstones).
 - 2026-12-12 — `COOP_REPO` retired: the project always comes from the working folder; the override
   is code-only, its link-to-home refusal and `ResolveBoxRepo`'s home check went with it (task
   2026-10-17-decide-how-coop-treats-a-coop-repo-whose-parent).

@@ -48,12 +48,12 @@ const (
 	runtimeAppleContainer
 )
 
-// retiredRuntimes are runtimes Coop used to drive and no longer does, keyed by lowercase base
-// name. They are named here so an explicit COOP_RUNTIME selection fails with the reason instead of
-// falling through to the unknown-executable path, where `podman --version` would succeed and Coop
-// would silently drive Podman with Docker's flags. Matched case-insensitively because a
-// case-insensitive filesystem resolves `Podman` on PATH just as happily as `podman`.
-var retiredRuntimes = map[string]string{
+// unsupportedRuntimes are installed widely and answer like Docker, keyed by lowercase base name.
+// They are named so an explicit COOP_RUNTIME selection fails with the reason instead of passing the
+// unknown-executable check, where `podman --version` succeeds and Coop would drive Podman with
+// Docker's flags. Matched case-insensitively because a case-insensitive filesystem resolves `Podman`
+// on PATH just as happily as `podman`.
+var unsupportedRuntimes = map[string]string{
 	"podman":        "it cannot deliver co:op's Docker feature set (restricted filesystems, resource limits, Compose services)",
 	"podman-remote": "it cannot deliver co:op's Docker feature set (restricted filesystems, resource limits, Compose services)",
 }
@@ -82,9 +82,8 @@ func DetectContext(ctx context.Context, override string) (Runtime, error) {
 		return Runtime{}, err
 	}
 	if override != "" {
-		// A retired runtime is refused by name, before PATH: it is installed on plenty of
-		// machines, and being on PATH is exactly how it used to be selected.
-		if reason, retired := retiredRuntimes[strings.ToLower(filepath.Base(override))]; retired {
+		// Refused by name, before the PATH and --version checks, which podman passes.
+		if reason, unsupported := unsupportedRuntimes[strings.ToLower(filepath.Base(override))]; unsupported {
 			return Runtime{}, fmt.Errorf("COOP_RUNTIME=%q is not supported — %s. Use docker (or container on macOS 26)", override, reason)
 		}
 		// Validate the COOP_RUNTIME override here, not later with a misleading "image not built":

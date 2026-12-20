@@ -50,7 +50,7 @@ func desktopACPHost(in io.Reader, out io.Writer) int {
 }
 
 // Take the private reply channel before starting any subprocess. A failed
-// handoff, an older desktop or a different runtime uses local recovery.
+// handoff, or a launch without one, uses local recovery.
 func desktopACPChannel() net.Conn {
 	raw, ok := os.LookupEnv(desktopRecoveryFD)
 	if !ok {

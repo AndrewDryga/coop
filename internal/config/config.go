@@ -1062,17 +1062,6 @@ var boxEnvironmentKeys = map[string]struct{}{
 	"COOP_DELEGATE_TIMEOUT":     {},
 }
 
-var retiredMainConfigKeys = map[string]struct{}{
-	"COOP_AGENT_PACKAGES":    {},
-	"COOP_NO_ASDF":           {},
-	"COOP_LOOP_CMD":          {},
-	"COOP_LOOP_MODEL":        {},
-	"COOP_MAX_REVIEW_ROUNDS": {},
-	"COOP_PREFLIGHT":         {},
-	"COOP_REPO":              {},
-	"COOP_REVIEW_MODEL":      {},
-}
-
 var booleanMainConfigKeys = map[string]struct{}{
 	"COOP_ALLOW_CASE_EXPOSED_SECRETS": {},
 	"COOP_AUTO_UP":                    {},
@@ -1242,13 +1231,8 @@ func fileReason(err error) string {
 }
 
 // validateMainConfigKey answers with the problem and the fix, or two empty strings when the setting
-// is one Coop reads. A retired setting is named as retired rather than as a typo: deleting the line
-// is the fix, and a near-miss suggestion would send the reader looking for a setting that is gone.
-// A real setting that this file cannot hold says where it goes instead.
+// is one Coop reads. A real setting that this file cannot hold says where it goes instead.
 func validateMainConfigKey(key string) (problem, action string) {
-	if _, retired := retiredMainConfigKeys[key]; retired {
-		return fmt.Sprintf("Setting %q was retired.", key), "Delete this line — co:op no longer reads it."
-	}
 	if _, ok := environmentOnlyKeys[key]; ok {
 		return key + " can only be set in the environment, not in coop.conf.", "Delete this line, and set it in the environment instead."
 	}
@@ -1599,38 +1583,6 @@ func (c *Config) LocalHome() string {
 		return c.LocalDir
 	}
 	return c.BoxHome
-}
-
-// localRecords are the per-machine records earlier versions kept in BoxHome. run files are not here:
-// a running box may be using them, so the sweep retires that folder instead.
-var localRecords = []string{"image-inputs", "image-meta", "image-use", "usage-cache", "update-check", "temp-reap"}
-
-// MoveLocalRecords brings earlier versions' records to LocalHome once, by rename. They are only
-// records and caches, so a name already there or a move that fails just leaves the old copy unused.
-func (c *Config) MoveLocalRecords() {
-	if c.LocalDir == "" || c.BoxHome == "" || c.LocalDir == c.BoxHome {
-		return
-	}
-	for _, name := range localRecords {
-		from, to := filepath.Join(c.BoxHome, name), filepath.Join(c.LocalDir, name)
-		if _, err := os.Lstat(from); err != nil {
-			continue
-		}
-		if _, err := os.Lstat(to); !errors.Is(err, os.ErrNotExist) {
-			continue
-		}
-		if EnsurePrivateDir(c.LocalDir) == nil {
-			_ = os.Rename(from, to)
-		}
-	}
-	// Traces can hold prompts and file contents. A running session keeps writing to its open file.
-	traces, _ := filepath.Glob(filepath.Join(c.BoxHome, "acp-trace-*.log*"))
-	for _, from := range traces {
-		to := filepath.Join(c.LocalDir, filepath.Base(from))
-		if _, err := os.Lstat(to); errors.Is(err, os.ErrNotExist) && EnsurePrivateDir(c.LocalDir) == nil {
-			_ = os.Rename(from, to)
-		}
-	}
 }
 
 // DropboxRules reports whether Dropbox's rules file at the sync root holds an active rule for path,

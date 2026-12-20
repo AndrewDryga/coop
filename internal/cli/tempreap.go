@@ -115,8 +115,9 @@ func reapTemp(rt runtime.Runtime, cfg *config.Config, stamp string) {
 	if errors.Is(err, box.ErrMountsUnknown) {
 		return
 	}
-	// Earlier versions kept run files beside the settings. A box they started may still use its own, so
-	// the sweep retires them as they end, and the folder goes once it is empty.
+	// A run with no state folder to name keeps its run files beside the settings (LocalHome falls back to
+	// BoxHome). A box it started may still use its own, so the sweep retires them as they end, and the
+	// folder goes once it is empty.
 	if cfg.LocalDir != "" && cfg.BoxHome != "" && cfg.LocalDir != cfg.BoxHome {
 		earlier := cfg.Clone()
 		earlier.LocalDir = ""

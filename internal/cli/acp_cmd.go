@@ -162,9 +162,6 @@ func (a *app) cmdACP(args []string) (int, error) {
 	if err != nil {
 		return 2, err
 	}
-	if err := refuseRemovedExposureFlags("coop acp", args, launchOffers{peers: true, fork: true}); err != nil {
-		return 2, err
-	}
 	peerVals, args, err := extractPeer("coop acp", args)
 	if err != nil {
 		return 2, err

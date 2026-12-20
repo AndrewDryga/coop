@@ -75,7 +75,7 @@ func traceLog() io.Writer {
 		traceGaveUp = true
 		return nil
 	}
-	if err := f.Chmod(0o600); err != nil { // also tighten logs created by older Coop versions
+	if err := f.Chmod(0o600); err != nil { // O_CREATE keeps an existing file's mode, whoever made it
 		_ = f.Close()
 		traceWarn(path, "could not be protected", err)
 		traceGaveUp = true
@@ -162,7 +162,6 @@ func pruneOldTraces(keep string) {
 	matches, _ := filepath.Glob(filepath.Join(dir, "acp-trace-*.log"))
 	backups, _ := filepath.Glob(filepath.Join(dir, "acp-trace-*.log.1"))
 	for _, backup := range backups {
-		secureRetainedTrace(backup)
 		base := strings.TrimSuffix(backup, ".1")
 		if _, err := os.Stat(base); errors.Is(err, os.ErrNotExist) {
 			if pid := tracePID(backup); pid <= 0 || !pidAlive(pid) {
@@ -177,8 +176,6 @@ func pruneOldTraces(keep string) {
 	}
 	var ents []ent
 	for _, m := range matches {
-		secureRetainedTrace(m)
-		secureRetainedTrace(m + ".1")
 		fi, err := os.Stat(m)
 		if err != nil {
 			continue
@@ -197,14 +194,6 @@ func pruneOldTraces(keep string) {
 		}
 		_ = os.Remove(e.path)
 		_ = os.Remove(e.path + ".1")
-	}
-}
-
-// secureRetainedTrace tightens traces written by older Coop versions. If an existing trace cannot
-// be secured, remove it: retaining a readable protocol transcript is worse than losing old debug data.
-func secureRetainedTrace(path string) {
-	if err := os.Chmod(path, 0o600); err != nil && !errors.Is(err, os.ErrNotExist) {
-		_ = os.Remove(path)
 	}
 }
 

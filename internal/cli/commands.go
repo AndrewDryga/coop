@@ -344,44 +344,21 @@ func runCommandStart(args []string) int {
 	return i
 }
 
-// launchOffers is what a launch command has in place of the removed --readonly and --bare.
-type launchOffers struct {
-	peers     bool // takes --peer <target>, a read-only second opinion
-	fork      bool // its work could move into a fork for isolation
-	agentArgs bool // its `--` hands the rest to the agent's own CLI
-}
+// launchOffers is unused; fork acp still passes one until its call goes.
+type launchOffers struct{ peers bool }
 
-// refuseRemovedExposureFlags refuses the removed --readonly and --bare as unknown options, with
-// advice, before anything launches. They are not passed on: Claude Code has its own --bare, so
-// passing coop's through would start a normal writable box. Only coop's own arguments are read;
-// past `--` they belong to the agent or the command.
-func refuseRemovedExposureFlags(command string, args []string, offers launchOffers) error {
+// refuseRemovedExposureFlags refuses --readonly and --bare among coop's own arguments, before `--`, as
+// unknown options. An agent launch hands every word it does not take to the agent, and Claude Code
+// reads its own --bare, so either flag would otherwise start an ordinary writable box. Past `--` they
+// belong to the agent.
+func refuseRemovedExposureFlags(command string, args []string, _ launchOffers) error {
 	for _, arg := range args {
 		if arg == "--" {
 			return nil
 		}
-		var advice []string
-		switch arg {
-		case "--readonly":
-			advice = append(advice, command+" always runs a writable box.")
-			if offers.peers {
-				advice = append(advice, "For a read-only second opinion, add --peer <target>.")
-			}
-			if offers.fork {
-				advice = append(advice, "For isolation, work in a fork: coop fork <name> <target>.")
-			}
-		case "--bare":
-			advice = append(advice, "There is no replacement: co:op always mounts the project.")
-			if offers.agentArgs {
-				advice = append(advice, "For Claude Code's own minimal mode, put --bare after --: "+command+" -- --bare",
-					"That runs a normal writable box.")
-			}
-		default:
-			continue
+		if arg == "--readonly" || arg == "--bare" {
+			return ui.UnknownOption(arg, command, "")
 		}
-		refusal := ui.UnknownOption(arg, command, "")
-		refusal.Cause = strings.Join(advice, "\n")
-		return refusal
 	}
 	return nil
 }
@@ -393,9 +370,6 @@ func (a *app) cmdRun(args []string) (int, error) {
 		return 2, err
 	}
 	if options, err = a.takeSSHFlags(options); err != nil {
-		return 2, err
-	}
-	if err := refuseRemovedExposureFlags("coop run", options, launchOffers{}); err != nil {
 		return 2, err
 	}
 	if len(options) > 0 {
@@ -430,9 +404,6 @@ func (a *app) cmdShell(args []string) (int, error) {
 	if args, err = a.takeSSHFlags(args); err != nil {
 		return 2, err
 	}
-	if err := refuseRemovedExposureFlags("coop shell", args, launchOffers{}); err != nil {
-		return 2, err
-	}
 	if len(args) > 0 {
 		return 2, extraArgErr(args[0], "coop shell", "coop shell [<options>]", runOptions)
 	}
@@ -459,7 +430,7 @@ func (a *app) launchAgent(target string, args []string) (int, error) {
 	if args, err = a.takeSSHFlags(args); err != nil {
 		return 2, err
 	}
-	if err := refuseRemovedExposureFlags("coop "+target, args, launchOffers{peers: true, fork: true, agentArgs: true}); err != nil {
+	if err := refuseRemovedExposureFlags("coop "+target, args, launchOffers{}); err != nil {
 		return 2, err
 	}
 	peerVals, args, err := extractPeer(a.launchCommand(), args)
@@ -516,7 +487,7 @@ func (a *app) launchPreset(p *preset.Preset, args []string) (int, error) {
 	if err != nil {
 		return 2, err
 	}
-	if err := refuseRemovedExposureFlags("coop "+p.Name, args, launchOffers{peers: true, fork: true, agentArgs: true}); err != nil {
+	if err := refuseRemovedExposureFlags("coop "+p.Name, args, launchOffers{}); err != nil {
 		return 2, err
 	}
 	peerVals, args, err := extractPeer(a.launchCommand(), args)

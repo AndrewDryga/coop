@@ -4,7 +4,7 @@ description: "a stored account is publicly a \"credential\"; \"profile\" is reti
 scope: cli-grammar
 sources: [internal/cli/profiles.go, internal/cli/help.go, internal/cli/commands.go, README.md, site/docs.html, MIGRATING.md, docs/agents.md]
 check: "none"
-updated: 2026-11-04
+updated: 2026-12-20
 ---
 
 # The account concept is publicly named "credentials", never "profiles"
@@ -20,12 +20,11 @@ on an agent launch it forwards to the agent like any other arg (codex has its ow
 `--profile`) and elsewhere it's an unknown argument. The RECIPE concept (lead + roles +
 models) is a **preset**, never a profile.
 
-**One exception:** a removed SAFETY flag whose passthrough could reach an agent's own same-named
-flag and start a writable box is refused as an unknown option with advice
-(`refuseRemovedExposureFlags`). `--readonly` and `--bare` are refused that way in every command
-that took them, because `claude --help` shows Claude Code's own `--bare` ("Minimal mode: skip
-hooks, LSP, plugin…"): forwarding coop's would start a normal writable box. It is still not an
-alias, since nothing runs under the old flags, and a flag after `--` still reaches the agent.
+**One exception:** an agent launch forwards the words it does not take, so `--readonly` and
+`--bare` before `--` are refused there as plain unknown options (`refuseRemovedExposureFlags`):
+`claude --help` shows Claude Code's own `--bare` ("Minimal mode: skip hooks, LSP, plugin…"), and
+forwarding coop's would start a normal writable box. Every other command already refuses them as
+unknown options. No advice and no alias; a flag after `--` still reaches the agent.
 
 **Why:** "Profile" was carrying two unrelated meanings (an account, and a runtime
 preference bundle), which is exactly what the credentials/presets split resolved. Any
@@ -65,3 +64,4 @@ identifiers and tests, never current help, errors, or hints.
 - 2026-11-04 — removed the test that named `coop profiles` and other retired commands, and this
   card's citations of it. Those names reach the ordinary unknown-command path, which the 03a and 03b
   transcripts prove. The rule is unchanged.
+- 2026-12-20 — the --readonly/--bare refusal lost its advice and now covers only agent and preset launches (and fork acp until its call goes); run, shell and acp refuse them through their ordinary unknown-option check (task 2026-12-20-legacy-cli-config-runtime-and-project-tombstones).

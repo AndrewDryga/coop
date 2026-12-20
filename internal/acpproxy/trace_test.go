@@ -70,28 +70,13 @@ func TestTraceTightensSensitiveLogPermissions(t *testing.T) {
 	if err := os.Chmod(path, 0o644); err != nil { // ignore a restrictive test-process umask
 		t.Fatal(err)
 	}
-	legacy := []string{
-		path + ".1",
-		filepath.Join(cdir, "acp-trace-2000000001.log"),
-		filepath.Join(cdir, "acp-trace-2000000001.log.1"),
-	}
-	for _, retained := range legacy {
-		if err := os.WriteFile(retained, []byte("older sensitive trace\n"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Chmod(retained, 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
 	Trace("new sensitive trace")
-	for _, secured := range append([]string{path}, legacy...) {
-		info, err := os.Stat(secured)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got := info.Mode().Perm(); got != 0o600 {
-			t.Fatalf("trace %s permissions = %04o, want 0600", filepath.Base(secured), got)
-		}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := info.Mode().Perm(); got != 0o600 {
+		t.Fatalf("trace permissions = %04o, want 0600", got)
 	}
 }
 
@@ -215,10 +200,6 @@ func TestTracePrunesOldFiles(t *testing.T) {
 		got, err := os.ReadFile(path)
 		if err != nil || string(got) != want {
 			t.Fatalf("live foreign trace changed: %s = %q, %v", path, got, err)
-		}
-		info, err := os.Stat(path)
-		if err != nil || info.Mode().Perm() != 0o600 {
-			t.Fatalf("live foreign trace not private: %s, %v", path, err)
 		}
 	}
 	if _, err := os.Stat(orphan); !errors.Is(err, os.ErrNotExist) {

@@ -176,10 +176,9 @@ func TestDaemonIDNamesTheDaemonThatAnswered(t *testing.T) {
 	}
 }
 
-// Podman was a supported runtime and is installed on plenty of machines, so its removal has to be
-// refused by NAME. Falling through to the unknown-executable path would accept it — `podman
-// --version` succeeds — and coop would then drive it with Docker's flags.
-func TestDetectRefusesRetiredRuntime(t *testing.T) {
+// Podman is installed on plenty of machines, so it is refused by NAME. The unknown-executable path
+// would accept it — `podman --version` succeeds — and coop would then drive it with Docker's flags.
+func TestDetectRefusesPodman(t *testing.T) {
 	dir := t.TempDir()
 	podman := filepath.Join(dir, "podman")
 	if err := os.WriteFile(podman, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
@@ -202,9 +201,9 @@ func TestDetectRefusesRetiredRuntime(t *testing.T) {
 		t.Fatalf("auto-detect with only podman on PATH = (%+v, %v), want no runtime found", got, err)
 	}
 	// And it never gains a capability, however it was constructed.
-	retired := Runtime{Name: podman}
-	if retired.SupportsInit() || retired.SupportsRunLimits() || retired.SupportsCIDFile() || retired.SupportsRestrictedFilesystem() {
-		t.Fatal("a retired runtime kept Docker capabilities")
+	refused := Runtime{Name: podman}
+	if refused.SupportsInit() || refused.SupportsRunLimits() || refused.SupportsCIDFile() || refused.SupportsRestrictedFilesystem() {
+		t.Fatal("podman gained Docker capabilities")
 	}
 }
 

@@ -35,28 +35,6 @@ const (
 	DefaultSSHPort = 22
 )
 
-// removedSSHSettings refuses a box.ssh setting that was removed with a sentence saying what to do,
-// rather than the bare "unknown setting" the strict decode would give. It reads the file leniently,
-// so a file that does not parse is left for that decode to report.
-func removedSSHSettings(data []byte) error {
-	var doc struct {
-		Box struct {
-			SSH []struct {
-				Approve yaml.Node `yaml:"approve"`
-			} `yaml:"ssh"`
-		} `yaml:"box"`
-	}
-	if yaml.Unmarshal(data, &doc) != nil {
-		return nil
-	}
-	for i, h := range doc.Box.SSH {
-		if h.Approve.Kind != 0 {
-			return fmt.Errorf("%s: %s entry %d approve: was removed; an approved host is always available to runs, so delete the line", File, sshField, i+1)
-		}
-	}
-	return nil
-}
-
 // normalizeSSH lowercases each box.ssh host, fills port 22 and refuses an entry Coop could not
 // enforce exactly as written. data is the file itself: an empty user: or a port: 0 decode like an
 // omitted one, and both must refuse rather than mean "any user" or "22".
