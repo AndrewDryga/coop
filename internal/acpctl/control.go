@@ -775,10 +775,6 @@ type nativeTargetResult struct {
 }
 
 func nativeTargetKey(provider, field string) string {
-	// The adapter exposes two switches for one mutually exclusive choice.
-	if field == "ultrafast" {
-		field = "fast"
-	}
 	return provider + "\x00" + field
 }
 
@@ -849,10 +845,8 @@ func (c *Control) trackNativeOption(id json.RawMessage, configID, value, session
 		field = "model"
 	case "effort", "reasoning_effort":
 		field = "effort"
-	case "fast", "fast-mode": // Claude's and Codex's fast mode, "on" or "off"
+	case "fast", "fast-mode": // Claude's fast mode ("on", "off") and codex-acp's speed ("off", "fast", "ultrafast")
 		field = "fast"
-	case "ultrafast-mode":
-		field = "ultrafast"
 	}
 	if field != "" {
 		c.registerNativeTarget(string(id), field, value, session, false)
@@ -898,15 +892,8 @@ func (c *Control) commitNativeTarget(line []byte) nativeTargetResult {
 			case "effort":
 				pref.Effort = change.value
 			case "fast":
-				pref.Fast = change.value == "on"
-				if pref.Fast {
-					pref.Ultrafast = false
-				}
-			case "ultrafast":
-				pref.Ultrafast = change.value == "on"
-				if pref.Ultrafast {
-					pref.Fast = false
-				}
+				pref.Fast = change.value == "on" || change.value == "fast"
+				pref.Ultrafast = change.value == "ultrafast"
 			}
 			c.plainTargets[change.provider] = pref
 		}
@@ -918,7 +905,7 @@ func (c *Control) commitNativeTarget(line []byte) nativeTargetResult {
 				c.target.Model = pref.Model
 			case "effort":
 				c.target.Effort = pref.Effort
-			case "fast", "ultrafast":
+			case "fast":
 				c.target.Fast = pref.Fast
 			}
 		}

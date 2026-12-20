@@ -11,17 +11,17 @@ import (
 
 // pinnedNetworkBundles is each release-owned bundle's canonical content under one
 // NetworkBundleVersion: the sha256 of its JSON after egress.SelectedBundles, by provider/client.
-const pinnedNetworkBundleVersion = "2026-12-12.2"
+const pinnedNetworkBundleVersion = "2026-12-19.1"
 
 var pinnedNetworkBundles = map[string]string{
-	"antigravity/cli": "3ed9e9f4854451a9e8036e2b8d9bf00736796ed0a842900011b80b82374408a5",
-	"antigravity/acp": "b525c32a58e4154b945767cec11ca9459e507f2e555f9b08ec975ea3b9b68071",
-	"claude/cli":      "8620828714a8a7c204aee9d1de85ab700004dc8483871601911b30ee2c08b89d",
-	"claude/acp":      "9431ce3cf6be392e82472a95aa2ac46c801190db06dcc8cf6162ac839e72acf1",
-	"codex/cli":       "e7fff56abdda1ae2d7dd351727c1a986c3cb969d6e236863aca7a5d6146afb2d",
-	"codex/acp":       "015fb487f4229a1f46ffde535354d480af26234cf2aabd42bd5a1669a0ebfd3b",
-	"grok/cli":        "0c2a71fd49c6f4e4c48fc50a75b982abe0ceed33976d897fd48c28d2ab689e0a",
-	"grok/acp":        "8b097128b24d5d9ac6fcd06479f75761ac21ae5052b64080d1eb9f95e60d4e51",
+	"antigravity/cli": "5437ec6efb6be5afd7d0d41afcff78168caf33b34e2b827734e1dd979cc49d07",
+	"antigravity/acp": "143d45ca2e875d1cc6267b263fbd9cb3e439793f47d68e8036b232590bf6e82a",
+	"claude/cli":      "57e4d4fa94e95d279d2491ca085f31a82d0e4a8e035ae692254153af8e04c8ac",
+	"claude/acp":      "4616b62ac9ed812484a9cf69ac0213a753cc4a96296b9f6813dac8eb9b04600c",
+	"codex/cli":       "bc9b309ebed8c1b9cf1605fe44c9f6503285409b1926496310f24a3db7fc2090",
+	"codex/acp":       "d0eb3f9729df8e8421e481f069d0adc8d144bc81100b312377892ab47dd444be",
+	"grok/cli":        "5aa8427ba8494a8a3ffdcc6697d80dc50462d0ad6bc1be5a9999bbab83bab205",
+	"grok/acp":        "459fcae34e614e60b7d866d7e37af0fda24119b810d59e9c7425d51efa91c875",
 }
 
 // A bundle's content under its version never changes: a new endpoint set needs a new

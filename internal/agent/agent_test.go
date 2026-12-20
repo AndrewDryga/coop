@@ -1567,7 +1567,7 @@ func TestACPSessionSettingsAndBoxEnv(t *testing.T) {
 	if got := codex.ACPSessionSettings(fast); !slices.Equal(got, []ACPSessionSetting{
 		{Method: ACPSetConfigOption, ConfigID: "model", Value: "model-x"},
 		{Method: ACPSetConfigOption, ConfigID: "reasoning_effort", Value: "xhigh"},
-		{Method: ACPSetConfigOption, ConfigID: "fast-mode", Value: "on"},
+		{Method: ACPSetConfigOption, ConfigID: "fast-mode", Value: "fast"},
 	}) {
 		t.Errorf("codex fast ACPSessionSettings = %v", got)
 	}

@@ -3,7 +3,7 @@ name: provider-client-qualification
 description: locked clients, conformance rows, on-demand live suites and the client bump procedure
 subsystem: agent
 sources: [internal/agent/locked_clients.go, internal/agent/model_catalog_test.go, internal/agent/codex.go, internal/agent/antigravity.go, internal/agent/grok.go, internal/networkgateway/native_client_requests_test.go, internal/agent/locked-clients/package.json, internal/agent/locked-clients/package-lock.json, internal/box/locked_image.go, internal/box/image.go, internal/box/gitenv.go, Makefile, internal/cli/provider_live_e2e_test.go, internal/cli/provider_loop_live_e2e_test.go, internal/cli/provider_resume_live_e2e_test.go, internal/cli/provider_network_live_e2e_test.go, internal/cli/provider_consult_live_e2e_test.go, internal/loop/provider_accounts_live_e2e_test.go, internal/acpproxy/e2e_test.go, internal/box/credential_broker_test.go, internal/box/locked_client_fixture_e2e_test.go, internal/box/skills_runtime_e2e_test.go, internal/box/native_roles_runtime_e2e_test.go, internal/box/mcp_runtime_e2e_test.go, internal/testutil/liveprovider/contract.go, internal/testutil/liveprovider/credentials.go, internal/acpctl/network.go, internal/acpctl/control.go, internal/acpctl/visible_selects.go, internal/box/mcp_broker_test.go, internal/ladder/limit_test.go, internal/cli/scripted_skills_process_e2e_test.go, internal/cli/scripted_mcp_process_e2e_test.go, internal/box/testdata/mcpprobe/main.go]
-updated: 2026-12-18
+updated: 2026-12-19
 ---
 
 **One manifest.** `locked-clients/package.json` + `package-lock.json` (embedded) and each adapter's
@@ -247,6 +247,23 @@ executable or world-writable modes, retaining their paths/types and exact semant
 reflog and index checks.
 
 ## Changelog
+- 2026-12-19 — Claude Code 2.1.353, claude-agent-acp 0.118.1 (SDK claude 2.1.347, package
+  0.3.347), Codex 0.178.0 (not 0.179.0: codex-acp 2.16.1 requires ^0.178.0, and npm nests a second
+  codex under the adapter otherwise), codex-acp 2.16.1, Grok 1.0.116, agy 1.6.1 (build
+  5833254750781440, archives match the vendor manifest's SHA-512), Playwright 1.66.1, and new
+  digests for node:26.15.1-trixie-slim and golang:1.27.5-bookworm. Same offline kit on the old and
+  new client images, Linux arm64; the kit's copy lives in the 2026-12-12 bump task, and the image
+  was built from `lockedImageDefinition`'s context with plain `docker build` under its own tag, so
+  no co:op state was touched. Unchanged: every request class through capx (Codex's app-server also
+  read `plugins/featured` and `installed?scope=GLOBAL`, both already admitted), API-key and MCP
+  lines with header secrets, agy's per-model generation lines, rejected-key output, stream shapes,
+  the Codex managed layer, the box git identity in each shell tool, and the Grok and agy
+  `session/new` catalogs. Changed: codex-acp folds its two speed switches into the one `fast-mode`
+  option with the values `off`, `fast` and `ultrafast`; `fast-mode=on` and `ultrafast-mode` are now
+  Invalid params, so `ACPSessionSettings` sends `fast` or `ultrafast` and the control reads those
+  values. Claude's `fast` option still takes `on`. The Claude and Codex `session/new` fixtures were
+  recaptured (new model descriptions, the Speed option). NetworkBundleVersion is 2026-12-19.1
+  because the bundle sources name the client versions.
 - 2026-12-12 — Codex 0.177.3 and codex-acp 2.14.1 (which requires ^0.177.3), for GPT-6.3 Astra,
   whose minimal client is 0.177.0. Only Codex changed, so only its rows were rerun: the same offline
   kit on the old and new client images, Linux arm64. Unchanged: the request classes through capx

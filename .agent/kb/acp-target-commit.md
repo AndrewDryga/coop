@@ -3,7 +3,7 @@ name: acp-target-commit
 description: ACP model and effort choices become controller truth only from the effective provider response
 subsystem: acp
 sources: [gui/src/acp/switch.rs, internal/acpctl/visible_selects.go, internal/acpctl/control.go, internal/acpctl/control_test.go, internal/cli/fork_acp.go, internal/cli/fork_acp_test.go, internal/agent/grok.go, internal/acpproxy/proxy.go, internal/acpproxy/scripted_matrix_e2e_test.go]
-updated: 2026-12-18
+updated: 2026-12-19
 ---
 
 Native and synthesized target requests carry a monotonic provider/field sequence. A provider success
@@ -49,10 +49,13 @@ values, and the target would lag the choice that produced them. A fork's native 
 unchanged, so a fork's editor learns the effort from the update alone.
 `TestACPControlSessionAnswerShowsTheTargetEffort` covers it.
 
-Codex exposes `fast-mode` and `ultrafast-mode` as two switches for one speed. They share a
-sequence in `nativeTargetKey` so a late response cannot restore an older tier. The accepted
-Ultrafast choice lives in the plain provider preference and is reapplied by `sessionSettings`
-after the model and effort on session recreation.
+codex-acp 2.16 has one `fast-mode` option for speed, with the values `off`, `fast` and, on a model
+that serves it, `ultrafast` (2.14 had two on/off switches, `fast-mode` and `ultrafast-mode`).
+Claude's option is `fast` with `on` and `off`. Both are the one `fast` field, so one sequence
+orders every speed change and a late response cannot restore an older tier. An accepted value sets
+both `Fast` and `Ultrafast` in the plain provider preference, and `sessionSettings` reapplies it
+after the model and effort on session recreation. The desktop app reads the same option
+(`Speeds` in `gui/src/acp.rs`) and offers Ultrafast only when the option lists it.
 
 Live conformance changes a model only when the installed adapter advertises a distinct option. Grok
 0.2.101 can truthfully expose only its current agent model. co:op must not merge the illustrative
@@ -69,6 +72,8 @@ A rejection, timeout or interruption must leave the queued prompt unsent. Forget
 partially switched binding on disconnect. Other editors still omit inert selectors.
 
 ## Changelog
+- 2026-12-19 - codex-acp 2.16.1 folded its two speed switches into one `fast-mode` option; the
+  control, the Codex session settings and the desktop app read and send its values.
 - 2026-12-15 — separated desktop replay readiness from the editor's early toolbar.
 - 2026-12-15 — documented desktop target confirmation and replay.
 - 2026-12-15 — tracked the two Codex speed switches together across session recreation.

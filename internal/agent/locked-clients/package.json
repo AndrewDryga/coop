@@ -3,10 +3,10 @@
   "private": true,
   "version": "1.0.0",
   "dependencies": {
-    "@agentclientprotocol/claude-agent-acp": "0.117.1",
-    "@agentclientprotocol/codex-acp": "2.14.1",
-    "@anthropic-ai/claude-code": "2.1.346",
-    "@openai/codex": "0.177.3",
-    "playwright": "1.66.0"
+    "@agentclientprotocol/claude-agent-acp": "0.118.1",
+    "@agentclientprotocol/codex-acp": "2.16.1",
+    "@anthropic-ai/claude-code": "2.1.353",
+    "@openai/codex": "0.178.0",
+    "playwright": "1.66.1"
   }
 }

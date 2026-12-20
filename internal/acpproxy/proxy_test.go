@@ -1235,8 +1235,8 @@ func resumeAfterRestart(t *testing.T, desktop bool) {
 	}
 	if desktop {
 		writeLine(t, c2.outW, `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"S1b","update":{"sessionUpdate":"config_option_update","configOptions":[]}}}`)
-		writeLine(t, c2.outW, `{"jsonrpc":"2.0","id":"coop-inject-resume-setting","result":{"configOptions":[{"id":"ultrafast-mode","currentValue":"on"}]}}`)
-		if update := readLine(t, clientOut); !strings.Contains(string(update), "ultrafast-mode") || sessionID(parse(update).Params) != "S1" {
+		writeLine(t, c2.outW, `{"jsonrpc":"2.0","id":"coop-inject-resume-setting","result":{"configOptions":[{"id":"fast-mode","currentValue":"ultrafast"}]}}`)
+		if update := readLine(t, clientOut); !strings.Contains(string(update), `"currentValue":"ultrafast"`) || sessionID(parse(update).Params) != "S1" {
 			t.Fatalf("first desktop toolbar must report the settled speed on the editor session: %s", update)
 		}
 	} else {

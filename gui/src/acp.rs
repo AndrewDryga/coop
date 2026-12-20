@@ -319,35 +319,30 @@ impl Speed {
 
 #[derive(Clone, Copy, Default)]
 pub struct Speeds {
-    fast: Option<&'static str>,
+    /// The option's ID and the value that turns Fast on.
+    fast: Option<(&'static str, &'static str)>,
     ultra: bool,
     current: Speed,
 }
 
 impl Speeds {
-    // The pinned codex-acp offers separate switches for each supported tier.
-    // Enabling one replaces the other. Standard turns off the active switch.
+    // Each adapter has one speed option. Claude's `fast` is "on" or "off". The pinned codex-acp's
+    // `fast-mode` is "off", "fast" and, on a model that serves it, "ultrafast".
     fn read(options: &Value) -> Option<Self> {
         let mut choices = Self::default();
         for option in options.as_array()? {
-            let speed = match option["id"].as_str() {
-                Some("fast") => {
-                    choices.fast = Some("fast");
-                    Speed::Fast
-                }
-                Some("fast-mode") => {
-                    choices.fast = Some("fast-mode");
-                    Speed::Fast
-                }
-                Some("ultrafast-mode") => {
-                    choices.ultra = true;
-                    Speed::Ultrafast
-                }
+            let (key, on) = match option["id"].as_str() {
+                Some("fast") => ("fast", "on"),
+                Some("fast-mode") => ("fast-mode", "fast"),
                 _ => continue,
             };
-            if option["currentValue"] == "on" {
-                choices.current = speed;
-            }
+            choices.fast = Some((key, on));
+            choices.ultra = option["options"].as_array().is_some_and(|rows| rows.iter().any(|row| row["value"] == "ultrafast"));
+            choices.current = match option["currentValue"].as_str() {
+                Some(value) if value == on => Speed::Fast,
+                Some("ultrafast") => Speed::Ultrafast,
+                _ => Speed::Standard,
+            };
         }
         Some(choices)
     }
@@ -364,9 +359,15 @@ impl Speeds {
         if self.current == desired {
             return None;
         }
-        let toggle = if desired == Speed::Standard { self.current } else { desired };
-        let key = if toggle == Speed::Ultrafast { "ultrafast-mode" } else { self.fast.unwrap_or("fast-mode") };
-        Some((key, if desired == Speed::Standard { "off" } else { "on" }))
+        let (key, on) = self.fast.unwrap_or(("fast-mode", "fast"));
+        Some((
+            key,
+            match desired {
+                Speed::Standard => "off",
+                Speed::Fast => on,
+                Speed::Ultrafast => "ultrafast",
+            },
+        ))
     }
 }
 
@@ -386,6 +387,7 @@ struct SpeedChange {
     id: i64,
     speed: Speed,
     key: &'static str,
+    value: &'static str,
     text: String,
     requested: std::time::Instant,
 }
@@ -393,8 +395,7 @@ struct SpeedChange {
 impl SpeedChange {
     fn confirmed(&self, options: Option<&Value>) -> bool {
         let Some(options) = options else { return false };
-        let expected = if self.speed == Speed::Standard { "off" } else { "on" };
-        options.as_array().is_some_and(|rows| rows.iter().any(|row| row["id"] == self.key && row["currentValue"] == expected))
+        options.as_array().is_some_and(|rows| rows.iter().any(|row| row["id"] == self.key && row["currentValue"] == self.value))
             && Speeds::read(options).is_some_and(|s| s.current == self.speed)
     }
 }
@@ -1392,14 +1393,14 @@ impl Thread {
             // The first option list can still describe the adapter's default
             // model. Ask the adapter about the requested model before giving up.
             if choices.fast.is_none() && locked(&self.command).last().is_some_and(|a| a.starts_with("claude")) {
-                choices.fast = Some("fast");
+                choices.fast = Some(("fast", "on"));
             }
             if let Some((key, value)) = choices.change(speed) {
                 let id = self.ids.fetch_add(1, Ordering::Relaxed);
                 let session = locked(&self.session).clone();
                 let request = json!({"jsonrpc":"2.0","id":id,"method":"session/set_config_option",
                     "params":{"sessionId":session,"configId":key,"value":value}});
-                w.changing_speed = Some(SpeedChange { id, speed, key, text, requested: std::time::Instant::now() });
+                w.changing_speed = Some(SpeedChange { id, speed, key, value, text, requested: std::time::Instant::now() });
                 if writeln!(w.stdin, "{request}").and_then(|_| w.stdin.flush()).is_err() {
                     let _ = locked(child).kill();
                 }
@@ -2222,33 +2223,43 @@ mod tests {
         let change = SpeedChange {
             id: 17,
             speed: Speed::Standard,
-            key: "ultrafast-mode",
+            key: "fast-mode",
+            value: "off",
             text: "hello".into(),
             requested: std::time::Instant::now(),
         };
         assert!(!change.confirmed(None));
         assert!(!change.confirmed(Some(&json!([]))));
-        assert!(!change.confirmed(Some(&json!([{"id":"fast-mode","currentValue":"off"}]))));
-        assert!(change.confirmed(Some(&json!([{"id":"ultrafast-mode","currentValue":"off"}]))));
+        assert!(!change.confirmed(Some(&json!([{"id":"fast-mode","currentValue":"ultrafast"}]))));
+        assert!(!change.confirmed(Some(&json!([{"id":"fast","currentValue":"off"}]))));
+        assert!(change.confirmed(Some(&json!([{"id":"fast-mode","currentValue":"off"}]))));
     }
 
     #[test]
-    fn speed_uses_the_session_switches_and_only_changes_the_active_tier() {
+    fn speed_uses_the_session_option_and_sends_the_value_its_adapter_takes() {
         assert_eq!(Speed::saved(None), Speed::Standard);
         assert_eq!(Speed::saved(Some("Ultrafast")), Speed::Ultrafast);
-        let fast = Speeds::read(&json!([{"id":"fast-mode","currentValue":"off"}])).unwrap();
+        // codex-acp 2.16: one option, "off", "fast" and "ultrafast" where the model serves it.
+        let fast = Speeds::read(&json!([{"id":"fast-mode","currentValue":"off","options":[{"value":"off"},{"value":"fast"}]}])).unwrap();
         assert!(fast.supports(Speed::Fast));
         assert!(!fast.supports(Speed::Ultrafast));
-        assert_eq!(fast.change(Speed::Fast), Some(("fast-mode", "on")));
+        assert_eq!(fast.change(Speed::Fast), Some(("fast-mode", "fast")));
+        assert_eq!(fast.change(Speed::Standard), None);
         let ultra = Speeds::read(&json!([
-            {"id":"fast-mode","currentValue":"off"},
-            {"id":"ultrafast-mode","currentValue":"on"}
+            {"id":"fast-mode","currentValue":"ultrafast","options":[{"value":"off"},{"value":"fast"},{"value":"ultrafast"}]}
         ]))
         .unwrap();
+        assert!(ultra.supports(Speed::Ultrafast));
         assert_eq!(ultra.change(Speed::Ultrafast), None);
-        assert_eq!(ultra.change(Speed::Fast), Some(("fast-mode", "on")));
-        assert_eq!(ultra.change(Speed::Standard), Some(("ultrafast-mode", "off")));
-        let claude = Speeds::read(&json!([{"id":"fast","currentValue":"on"}])).unwrap();
+        assert_eq!(ultra.change(Speed::Fast), Some(("fast-mode", "fast")));
+        assert_eq!(ultra.change(Speed::Standard), Some(("fast-mode", "off")));
+        let on = Speeds::read(&json!([{"id":"fast-mode","currentValue":"fast","options":[{"value":"off"},{"value":"fast"},{"value":"ultrafast"}]}])).unwrap();
+        assert_eq!(on.change(Speed::Fast), None);
+        assert_eq!(on.change(Speed::Ultrafast), Some(("fast-mode", "ultrafast")));
+        // Claude's option is "on" or "off" and has no third speed.
+        let claude = Speeds::read(&json!([{"id":"fast","currentValue":"on","options":[{"value":"off"},{"value":"on"}]}])).unwrap();
+        assert!(!claude.supports(Speed::Ultrafast));
+        assert_eq!(claude.change(Speed::Fast), None);
         assert_eq!(claude.change(Speed::Standard), Some(("fast", "off")));
     }
 

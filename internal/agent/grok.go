@@ -327,7 +327,7 @@ func grokUsageQuota(ctx context.Context, input UsageQuotaInput) (UsageQuota, err
 	var raw grokQuotaResponse
 	err = readUsageQuota(ctx, http.MethodGet, "https://cli-chat-proxy.grok.com/v1/billing?format=credits", http.Header{
 		"Authorization": {"Bearer " + state.AccessToken}, "X-Xai-Token-Auth": {"xai-grok-cli"},
-		"X-Userid": {state.AccountID}, "X-Grok-Client-Version": {"1.0.106"}, "X-Grok-Client-Mode": {"headless"},
+		"X-Userid": {state.AccountID}, "X-Grok-Client-Version": {"1.0.116"}, "X-Grok-Client-Mode": {"headless"},
 	}, nil, &raw)
 	if err != nil {
 		return UsageQuota{}, err
@@ -895,15 +895,15 @@ func (grokAgent) LockedClients(platform ClientPlatform) []LockedClient {
 	if !platform.valid() {
 		return nil
 	}
-	arch, digest := "aarch64", "17cd3e231246a38f11ef4c253ad836980b8cdd13155a6d88c28347782dfc4bf2"
+	arch, digest := "aarch64", "022c2aa1f02922cdb19cb2cfbc39830bb6fae21c3e53147cb4bffb08f22d86ce"
 	if platform.Architecture == "amd64" {
-		arch, digest = "x86_64", "36ab53f0c7e602cc61ef19dedea66ea33d7b104e229d1355e35f2da195a7d9a4"
+		arch, digest = "x86_64", "042653b4480e9f43e7de448e0fb79a10c720dd85109c316ff7202fb6f5b77861"
 	}
 	destination := lockedClientRoot + "/native/grok"
-	client := LockedClient{Version: "1.0.106", Binary: "grok", Exec: []string{destination},
-		RequiredExecutables: []LockedExecutable{{Path: destination, Version: "1.0.106"}},
+	client := LockedClient{Version: "1.0.116", Binary: "grok", Exec: []string{destination},
+		RequiredExecutables: []LockedExecutable{{Path: destination, Version: "1.0.116"}},
 		NativeArtifact: &LockedNativeArtifact{
-			URL:    "https://storage.googleapis.com/grok-build-public-artifacts/cli/grok-1.0.106-linux-" + arch + ".gz",
+			URL:    "https://storage.googleapis.com/grok-build-public-artifacts/cli/grok-1.0.116-linux-" + arch + ".gz",
 			SHA256: digest, Destination: destination,
 		}}
 	cli, acp := client, client
@@ -914,7 +914,7 @@ func (grokAgent) LockedClients(platform ClientPlatform) []LockedClient {
 func (a grokAgent) NetworkBundle(input NetworkBundleInput) (egress.Bundle, error) {
 	return directNetworkBundle(a.Name(), "access-file", input,
 		[]string{"auth.x.ai", "cli-chat-proxy.grok.com", "code.grok.com"},
-		[]string{"https://storage.googleapis.com/grok-build-public-artifacts/cli/grok-1.0.106-linux-aarch64.gz"})
+		[]string{"https://storage.googleapis.com/grok-build-public-artifacts/cli/grok-1.0.116-linux-aarch64.gz"})
 }
 
 // NetworkAuthSelection: restricted networking serves Grok's signed-in login, never an API key.

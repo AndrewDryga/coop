@@ -2300,23 +2300,23 @@ func TestACPCodexSpeedFollowsAcceptedSwitches(t *testing.T) {
 	check := func(want string) {
 		t.Helper()
 		settings := string(bytes.Join(c.sessionReady("S"), nil))
-		for _, key := range []string{"fast-mode", "ultrafast-mode"} {
-			if strings.Contains(settings, `"configId":"`+key+`"`) != (want == key) {
+		for _, value := range []string{"fast", "ultrafast"} {
+			if strings.Contains(settings, `"configId":"fast-mode","sessionId":"S","value":"`+value+`"`) != (want == value) {
 				t.Fatalf("wanted only %q enabled after reload, got %s", want, settings)
 			}
 		}
 	}
-	request(1, "fast-mode", "on")
-	request(2, "ultrafast-mode", "on")
+	request(1, "fast-mode", "fast")
+	request(2, "fast-mode", "ultrafast")
 	c.ObserveNativeTargetResponse([]byte(`{"id":2,"result":{}}`))
 	c.ObserveNativeTargetResponse([]byte(`{"id":1,"result":{}}`))
-	check("ultrafast-mode")
-	request(3, "fast-mode", "on")
+	check("ultrafast")
+	request(3, "fast-mode", "fast")
 	c.ObserveNativeTargetResponse([]byte(`{"id":3,"error":{"message":"unavailable"}}`))
-	check("ultrafast-mode")
-	request(4, "fast-mode", "on")
+	check("ultrafast")
+	request(4, "fast-mode", "fast")
 	c.ObserveNativeTargetResponse([]byte(`{"id":4,"result":{}}`))
-	check("fast-mode")
+	check("fast")
 	request(5, "fast-mode", "off")
 	c.ObserveNativeTargetResponse([]byte(`{"id":5,"result":{}}`))
 	check("")
@@ -2334,12 +2334,12 @@ func TestACPLaunchFastModeReachesEveryBox(t *testing.T) {
 		t.Fatalf("spawn target = %q (ok %v), want codex:gpt-6-luna/high+fast", target, ok)
 	}
 	options := `[{"id":"model","type":"select","currentValue":"gpt-6-luna","options":[{"value":"gpt-6-luna","name":"Luna"}]},` +
-		`{"id":"fast-mode","type":"select","currentValue":"off","options":[{"value":"off","name":"Off"},{"value":"on","name":"On"}]}]`
+		`{"id":"fast-mode","type":"select","currentValue":"off","options":[{"value":"off","name":"Standard"},{"value":"fast","name":"Fast"}]}]`
 	answer := string(toEd(c, []byte(`{"jsonrpc":"2.0","id":2,"result":{"sessionId":"S","configOptions":`+options+`}}`+"\n")))
-	if !strings.Contains(answer, `"currentValue":"on","id":"fast-mode"`) {
+	if !strings.Contains(answer, `"currentValue":"fast","id":"fast-mode"`) {
 		t.Errorf("session/new answer does not show fast mode on:\n%s", answer)
 	}
-	if joined := string(bytes.Join(c.sessionReady("S"), nil)); !strings.Contains(joined, `"configId":"fast-mode","sessionId":"S","value":"on"`) {
+	if joined := string(bytes.Join(c.sessionReady("S"), nil)); !strings.Contains(joined, `"configId":"fast-mode","sessionId":"S","value":"fast"`) {
 		t.Errorf("session settings do not turn fast mode on:\n%s", joined)
 	}
 	off := []byte(`{"jsonrpc":"2.0","id":3,"method":"session/set_config_option","params":{"sessionId":"S","configId":"fast-mode","value":"off"}}` + "\n")
