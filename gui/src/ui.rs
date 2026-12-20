@@ -7840,6 +7840,15 @@ impl Shell {
         Some(gpui::deferred(placed.child(card)).with_priority(3).into_any_element())
     }
 
+    /// Whether a file a link names is still inside a folder the app works in, once every
+    /// symbolic link on the way is followed: a listed project's folder or a conversation's.
+    fn link_stays_inside(&self, path: &str) -> bool {
+        let file = std::path::Path::new(path);
+        let mut roots: Vec<String> = self.shared().world.lock().unwrap_or_else(|e| e.into_inner()).projects.iter().map(|p| p.path.clone()).collect();
+        roots.extend(self.project_threads.values().chain(self.threads.values()).chain(self.fork_threads.values()).map(|t| t.spec.dir.clone()));
+        link_inside_a_root(file, &roots)
+    }
+
     pub fn open_link(&mut self, target: &str, cx: &mut Context<Self>) {
         self.link_hover = None;
         if let Some(path) = target.strip_prefix("gone:") {
@@ -7853,6 +7862,12 @@ impl Shell {
             let lower = path.to_lowercase();
             if crate::markdown::is_image(path) {
                 return self.open_lightbox(vec![path.to_string()], 0, cx);
+            }
+            // The link was checked when the message was drawn. The file may have become a link
+            // out of its folder since, so it is checked again before anything shows it.
+            if self.mode == Mode::Live && !self.link_stays_inside(path) {
+                let name = path.rsplit('/').next().unwrap_or(path);
+                return self.warn(format!("{name} now leads outside its project folder, so it was not opened."), cx);
             }
             if lower.ends_with(".html") || lower.ends_with(".htm") {
                 if self.mode == Mode::Demo {
@@ -12143,6 +12158,11 @@ fn running_segment(width: f32, color: Hsla, moves: bool) -> Svg {
     })
 }
 
+/// Whether `file` sits under one of `roots` by its path and still does once links are followed.
+fn link_inside_a_root(file: &std::path::Path, roots: &[String]) -> bool {
+    roots.iter().filter(|root| !root.is_empty() && file.starts_with(root)).any(|root| crate::markdown::stays_inside(file, std::path::Path::new(root)))
+}
+
 /// A project row picked up from the list. It is also what follows the pointer.
 /// What offers may name: see `Shell::note_offers`.
 #[derive(Default)]
@@ -13690,6 +13710,25 @@ mod artifact_tests {
         queue.retain(|f| !f.path.starts_with("/t/b"));
         enqueue(&mut queue, &longer, vec![file("b3", 2)]);
         assert_eq!(order(&queue), ["b3", "a1", "a2"]);
+    }
+
+    #[test]
+    fn a_pressed_file_link_that_now_leads_out_of_its_folder_does_not_open() {
+        let root = std::env::temp_dir().join(format!("coop-gui-press-{}", std::process::id()));
+        let project = root.join("project");
+        std::fs::create_dir_all(project.join("docs")).unwrap();
+        std::fs::write(root.join("secret.txt"), "s").unwrap();
+        let file = project.join("docs/notes.txt");
+        std::fs::write(&file, "n").unwrap();
+        let roots = [project.to_str().unwrap().to_string(), String::new()];
+        assert!(link_inside_a_root(&file, &roots));
+        // The agent swaps the file it named for a link to a file outside the project.
+        std::fs::remove_file(&file).unwrap();
+        std::os::unix::fs::symlink(root.join("secret.txt"), &file).unwrap();
+        assert!(!link_inside_a_root(&file, &roots));
+        // A file under no known folder never opens.
+        assert!(!link_inside_a_root(&root.join("secret.txt"), &roots));
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

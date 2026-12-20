@@ -475,7 +475,7 @@ fn named_folders(text: &str, base: &Path) -> Vec<std::path::PathBuf> {
 }
 
 /// Whether `file` is inside `base` once every symbolic link on the way is followed.
-fn stays_inside(file: &Path, base: &Path) -> bool {
+pub fn stays_inside(file: &Path, base: &Path) -> bool {
     match (std::fs::canonicalize(file), std::fs::canonicalize(base)) {
         (Ok(file), Ok(base)) => file.starts_with(base),
         _ => false,

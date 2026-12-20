@@ -4,6 +4,7 @@
 
 <!-- Add entries here as you ship; this heading is renamed to the version on the next release. -->
 
+- In the desktop app, a file link in a message is checked again when you press it: a file that became a symbolic link out of its project folder since the message was drawn does not open.
 - In the desktop app, a fork's Loop output tab shows the loop's own moving track while it runs, and a merge or checks still running on a fork's activity list move their own icon instead of a pulse.
 - In the desktop app, icons that looked alike at small sizes are told apart: Review's icon is a page with a plus and a minus, unlike a pull request; a fork splits in a Y into the project and a box, unlike a branch or a merge; and the Overview card for tasks done today shows a done task, not a commit.
 - In the desktop app, words of two sizes or a name in the code face beside words sit on one baseline, paths are cut at their start so the file name stays, and an agent's message or a task file stops at about 80 characters a line in a wide window.
