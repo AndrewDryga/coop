@@ -14,7 +14,7 @@ old signers, removed commands and which versions behaved differently. Examples u
 such as `VER=vX.Y.Z`, not a real old version.
 
 When old releases still need different handling, keep that in the code that handles them, as
-`install.sh` does with its exact list of old signers. Upgrade steps belong in MIGRATING.md,
+`install.sh` does with `bundle_required`. Upgrade steps belong in MIGRATING.md,
 changes in CHANGELOG.md and maintainer notes in `.agent/kb/`.
 
 **Why:** on 2026-11-04 the owner read the README's manual verification steps, which carried a

@@ -17,8 +17,8 @@
 # agent (coop finds its pid in its own ancestry) stays actionable.
 #
 # Without `coop` on PATH, or when it cannot print a list, the held list is empty and the hook counts
-# every in-progress task. In place of the waiting list (a box has no coop, and an older coop has no
-# --waiting) the hook reads one wait itself: a todo task whose task.md front matter has a
+# every in-progress task. In place of the waiting list (a box has no coop) the hook
+# reads one wait itself: a todo task whose task.md front matter has a
 # `not_before:` RFC 3339 time that GNU `date -d` reads as still ahead. The box's tasks_claim refuses
 # that task, so counting it would hold the sweep for good. Anything else counts, `waits_on:` too.
 

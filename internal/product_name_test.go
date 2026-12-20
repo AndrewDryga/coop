@@ -76,16 +76,13 @@ func TestSentencesWriteTheNameCoOp(t *testing.T) {
 		}
 	}
 	pages := []string{"README.md", "MIGRATING.md", "CONTRIBUTING.md", "AGENTS.md", "docs", "site",
-		"internal/scaffold/templates", "skills", ".agent/skills"}
+		"internal/scaffold/templates", "skills", ".agent/skills", "gui/README.md", "gui/RELEASING.md"}
 	for _, top := range pages {
 		err := filepath.WalkDir(filepath.Join("..", top), func(path string, d fs.DirEntry, err error) error {
 			if err != nil {
 				return err
 			}
 			if d.IsDir() {
-				if d.Name() == "casts" {
-					return filepath.SkipDir // recordings of what an older build printed
-				}
 				return nil
 			}
 			switch filepath.Ext(path) {

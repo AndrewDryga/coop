@@ -21,7 +21,7 @@ runner. It does not run the window self-test, whose click and typing checks fail
 
 ## Checking a release on another Mac
 
-Run this on a Mac that has never had the app or Coop's images, or in a new user account, and
+Run this on a Mac that has never had the app or co:op's images, or in a new user account, and
 record each result in the release's notes for yourself:
 
 1. Download the image from the release page with a browser. Note the macOS version.

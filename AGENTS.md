@@ -4,6 +4,7 @@
 ## BOOT — on a fresh start or after compaction, read in order:
 1. this file
 2. .agent/tasks/      (the queue + recent 99_done/ — what's left and what shipped; start at .agent/tasks/README.md)
+3. .agent/kb/rules/README.md and .agent/kb/README.md  (the two indexes only; open a card when your change touches it)
 
 ## How we build (the creed)
 - **Boring first.** Reach for the dull, proven shape; clever earns its place only when boring can't do the job — and you can say *why* in one sentence.

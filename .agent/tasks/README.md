@@ -47,7 +47,7 @@ archive is a manual, human step: `coop tasks rm --all-done`.
 `coop backlog add`, in-box proposals, and fork imports use it too. A subproject's own
 `.agent/tasks/README.md` controls only its queue, and `--tasks <path>` selects that queue's
 README. There is no root-template inheritance. Without a README or a `**Template:**` marker in
-its `task.md` section, Coop uses its built-in starter. A malformed declared template fails before
+its `task.md` section, co:op uses its built-in starter. A malformed declared template fails before
 creating a task folder. Edit literal `- [ ]` lines to add or remove default gates; keep at least one
 checklist item and at most one `<…>` step placeholder. Repeated `--subtask` values replace
 that placeholder and leave literal defaults intact (or append if there is no placeholder).
@@ -135,6 +135,18 @@ It stays in `00_todo/` and is not blocked, since nobody has to decide anything. 
 passed the line changes nothing and can stay. To start the task sooner, change or delete the line.
 `coop tasks lint` names a value it cannot read, and a task with such a value does not wait.
 
+When only a host session can continue a task, keep it in its current lifecycle folder and add
+`needs_host: "<short reason>"` to `task.md`. The loop and forks skip marked Todo and InProgress
+tasks; `coop tasks ls` and `coop tasks watch` show the reason. An interactive box's `tasks_claim`
+refuses the marker, while a person may still use `coop tasks claim <id>` on the host. A box worker
+records the marker with `tasks_update_state` after preserving the prepared candidate and evidence,
+the exact pending checks in `state.md`, and the next action. It then stops without claiming
+completion or filing a human decision. Resume in a host session. When the task can run in a box
+again, a person runs `coop tasks resume <id>` on the host: it removes the line from `task.md`, and
+from the fork's copy when a fork holds the task. A run that stops because only host work remains
+reports the reason and exits `1`. For a fork, record host results in its retained projected task
+folder first; canonical notes are not copied into an existing fork.
+
 ---
 
 ## state.md — the resume snapshot
@@ -164,7 +176,7 @@ a few lines, and on resume read it first.
 
 After the final commit, refresh the same snapshot with `**Status:** complete` and
 `**Next action:** none`, preserving the useful summary and traps. Then move the folder to done as
-the final filesystem action. Coop enforces those two lifecycle values atomically at completion;
+the final filesystem action. co:op enforces those two lifecycle values atomically at completion;
 missing or malformed snapshots are repaired to a minimal safe form.
 
 ---
@@ -268,6 +280,8 @@ Skip internal changes, tests, documentation and ordinary command output. Give ea
 view its own `screenshots/<what>/` folder. Save `before.png` before editing an existing view
 and `v1.png` for the finished result at the same size, state and scroll position. A new view
 needs only `v1.png`. Keep prior versions and use the next number for a later revision.
+Only pictures in `screenshots/` appear in Tasks → Screens. If images are present
+only in `artifacts/`, completion gives a reminder and leaves the files in place.
 
 `artifacts/` holds other durable evidence a reviewer or future maintainer needs: repros, captured data, the logs that
 prove a check ran. Both remain with the task in `99_done/` until a human prunes the archive, so
@@ -289,7 +303,7 @@ similar link-heavy trees under /tmp, not the task's tmp/.
 - One task = one outcome = one commit (the code change). The `99_done/` move itself is local — the queue is gitignored.
 - Claim with `coop tasks claim <id>` BEFORE you start.
 - Blocked? `coop tasks block <id>`, then fill in `50_blocked/<id>/decision.md`.
-- Finish with `coop tasks done <id>` — the task is **moved** to `99_done/`, never deleted; Coop
+- Finish with `coop tasks done <id>` — the task is **moved** to `99_done/`, never deleted; co:op
   finalizes its lifecycle fields and removes only disposable `tmp/`. A state write or cleanup
   failure fails completion loudly and an already-done retry finishes the work.
 - Pruning the archive is a manual, human step: `coop tasks rm --all-done` (or

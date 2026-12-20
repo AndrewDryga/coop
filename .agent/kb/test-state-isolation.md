@@ -86,7 +86,7 @@ egress `none`.
 
 **Host programs.** The cli binary's untagged tests also stay off the developer's provider CLIs and
 container runtime. `guardHostCLIs` (`internal/cli/hostclis_test.go`) puts a failing stub for codex,
-claude, gemini, grok, gcloud (the Gemini usage report's token), docker and Apple's container first
+claude, agy, grok, gcloud (the Antigravity usage report's token), docker and Apple's container first
 on PATH; a stub records its call, and the binary fails after its tests, listing the calls. Before
 it, three `coop models` tests ran the real `codex debug models` (which reads `~/.codex`) and
 `docker info`, and every `coop init` test left runtime detection to the host: Apple's container

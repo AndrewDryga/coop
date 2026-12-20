@@ -6,8 +6,8 @@ reaches on the network, the containers co:op runs, and how much of each account'
 
 The desktop app has its own Rust build and checks. The Go release builds the CLI separately.
 
-When Coop restores a project at launch, it starts that project's Super Agent in the
-background. If you left **All projects** selected, Coop skips this step. Opening the
+When co:op restores a project at launch, it starts that project's Super Agent in the
+background. If you left **All projects** selected, co:op skips this step. Opening the
 drawer reuses the session or starts one on demand. If the box idles out while the
 drawer is open, typing starts it again. Drafts stay local until you send them.
 In a task conversation, typing starts the box for that task. Opening the task alone
@@ -21,10 +21,10 @@ gives back the height you chose.
 Rest the pointer on **Startup · 8.3s** in a task, the Super Agent drawer or **Review →
 Conversation**, or reach it with Tab, for the time spent on each step. **Show the logs** opens the startup terminal for that agent.
 A fork has its own log even while the parent project is building. After 20 seconds on one
-step you can cancel the start. Coop keeps an unsent message with its attachments for editing
+step you can cancel the start. co:op keeps an unsent message with its attachments for editing
 or retry. If delivery was possible but unconfirmed, read the conversation before sending again.
 
-After the first prompt goes out, Coop can warm one other signed-in provider in the
+After the first prompt goes out, co:op can warm one other signed-in provider in the
 background. It favors a provider you have used recently. The desktop allows two parked
 boxes across projects and releases spares under memory pressure or after ten idle minutes.
 Use `COOP_ACP_WARM=0` to turn warming off. The active Super Agent stops after 30 idle minutes by default.
@@ -42,7 +42,7 @@ its own ACP worker, conversation, permissions and services.
 
 In model menus, "· default" marks the model configured for that provider; the closed
 picker shows its name alone. Selecting that row follows the setting as it changes. **Auto** lets
-the provider choose when Coop has no configured model to show. A checkmark
+the provider choose when co:op has no configured model to show. A checkmark
 shows your current selection.
 
 In Super Agent or automatic review, open the sliders beside the model to choose **Speed**.
@@ -174,7 +174,7 @@ When the disk that holds the projects or the container runtime's data has less t
 Overview's notice and a Needs-you item say **This Mac is low on disk space: N GB free. Agents stop
 when it fills.** Their button, **Open storage settings**, opens the Mac's storage settings. The
 window reads the free space from the file system once a minute and the warning clears itself when
-there is room again. Coop deletes, prunes or cleans nothing to make room.
+there is room again. co:op deletes, prunes or cleans nothing to make room.
 The Account limits panel lists the four accounts nearest to stopping work: an
 account that is signed out first, then the fullest limits. A signed-out account's line says
 **Signed out**, as its card on Accounts, Needs you and the sidebar do, with a **Sign in** button.
@@ -189,7 +189,7 @@ opens the first row, and Up and Down move to the others. The list draws 50 rows 
 rest.
 
 To choose the projects yourself, pass their paths: `gui/run ~/Projects/os/coop ~/Projects/emisar`.
-Without paths, the window follows the projects known to Coop and the folders you add or hide.
+Without paths, the window follows the projects known to co:op and the folders you add or hide.
 
 ## First launch and a new project
 
@@ -220,7 +220,7 @@ folder it made and says why, with **Try again** and, when the server refused acc
 **Open the address**. A finished copy opens as a project and goes to its setup. In the demo nothing
 is cloned: Clone says what it would do.
 
-Opening a folder Coop has not set up shows the setup page. A folder that is already set up joins
+Opening a folder co:op has not set up shows the setup page. A folder that is already set up joins
 the project list at once. The first project's setup has the window to itself; while another
 project is set up the sidebar stays with the projects already there and what waits in them, and
 going to one of its pages leaves the setup (a build keeps running in the bottom bar's background work). The folder being set
@@ -235,7 +235,7 @@ The page keeps one width at every stage, so nothing moves when the files open.
 | Line | Ready when | The button |
 | --- | --- | --- |
 | Git repository | Git is installed and the folder is a repository | Installs Apple's developer tools, or creates the repository together with the files |
-| Container runtime | Apple Container with Coop's network filters or a Docker daemon answers | Starts Apple Container or the installed Docker app, or offers each runtime's download page |
+| Container runtime | Apple Container with co:op's network filters or a Docker daemon answers | Starts Apple Container or the installed Docker app, or offers each runtime's download page |
 | AI account | One agent is signed in | Runs `coop login <agent>` in the panel at the bottom |
 | Project files | `coop init --plan` has nothing left to write | Shows the proposed files, then writes and commits the reviewed changes |
 | Sandbox | The images agents run in are built and the project's tools were found in them | Builds the client image, then the project's image, then checks the tools: one phase after another on the line, with one progress bar |
@@ -243,34 +243,34 @@ The page keeps one width at every stage, so nothing moves when the files open.
 On Apple silicon with macOS 26 or later, install Apple Container 1.7.1 or a newer
 1.x release. You can use the desktop app without Docker or Compose. Choose
 **Start Apple Container** if its service is stopped. When both engines answer,
-Coop prefers Docker. To use Apple Container, choose it in **Settings** and
+co:op prefers Docker. To use Apple Container, choose it in **Settings** and
 select **Restart to apply**. Boxes and logs follow the same choice.
 
 The page asks `coop init --check --json` every few seconds, so installing or starting the runtime
 elsewhere moves it on by itself. **Look at the files** shows the setup plan: one sentence on what
-Coop adds, what each change outside the files does (Coop's own words, with paths, on hover), and the
+co:op adds, what each change outside the files does (co:op's own words, with paths, on hover), and the
 files folded under what they are for, such as the agents' instructions, the check before each
 commit and the task folder. No file is open until one is pressed. If the project has
-its own AGENTS.md, **Preview the change** shows exactly what Coop can add or update. Accept the
+its own AGENTS.md, **Preview the change** shows exactly what co:op can add or update. Accept the
 change to include it in the first write, or cancel to keep your file. A different change to
 AGENTS.md needs a new review.
 
-**Save the setup** applies the plan by digest. If the project changed, Coop shows the new
-plan first. The local commit includes only the reviewed files Coop wrote. Files with earlier
+**Save the setup** applies the plan by digest. If the project changed, co:op shows the new
+plan first. The local commit includes only the reviewed files co:op wrote. Files with earlier
 edits, including untracked files that already existed, stay out of it. Other staged changes
-stay staged. Coop signs the commit with your host Git key. If Git cannot sign, the files
+stay staged. co:op signs the commit with your host Git key. If Git cannot sign, the files
 stay on disk. Check your global signing settings and retry the commit from setup.
 
-When Coop generates a toolchain Dockerfile, **Save the setup and build** also approves the
+When co:op generates a toolchain Dockerfile, **Save the setup and build** also approves the
 displayed build inputs. The build runs with ordinary network access. A changed recipe,
 tool version, build context or runtime requires a new review. Existing custom builds keep
-their own approval step. As soon as the sandbox is ready, Coop checks the project's tools
+their own approval step. As soon as the sandbox is ready, co:op checks the project's tools
 without network access. **Check again** retries an unsuccessful check.
 
 When the box Dockerfile copies a `.tool-versions` the last commit lacks, a fork's box cannot be
 built. **Commit the tool versions** on that line shows the file as the commit would hold it, and
 **Commit this file** runs `coop init --commit <digest> --tool-versions --sign --json`: one commit with
-only that file and no commit hook. Coop refuses a file that changed since it was shown, a link,
+only that file and no commit hook. co:op refuses a file that changed since it was shown, a link,
 and another staged version of the file, and the page shows why. It offers only a plain text file
 of at most 64 KiB and 500 lines with no control or invisible character, so the preview shows every
 byte, and the commit records it as a plain file, never an executable one. Other staged and
@@ -338,9 +338,9 @@ number is the commit count, so it grows with every release.
 
 **Settings** (⌘,) sets the Super Agent idle timeout to 10, 30, 60 or 120 minutes.
 The countdown in Boxes follows that choice. Selecting Docker or Apple Container
-checks the installation before saving it. If the check fails, Coop keeps the
+checks the installation before saving it. If the check fails, co:op keeps the
 previous choice. A restart stops services the app started. After restarting,
-open **Boxes** to start Apple Container if needed. To follow your Coop configuration
+open **Boxes** to start Apple Container if needed. To follow your co:op configuration
 again, pick **Default**, quit and reopen the app from Finder. The runtime preference
 applies to the desktop and its commands, leaving commands in your terminal alone.
 
@@ -351,7 +351,7 @@ pages, opens the offer. **About co:op** shows the app version, build and a link 
 
 Downloads and idle restarts are off by default. Enable downloads to install on quit,
 or choose **Install update** (marked **Ready**) in the sidebar once a download is ready; the app restarts. You can
-also enable **Install and restart when idle**. Coop then waits for a minute in the
+also enable **Install and restart when idle**. co:op then waits for a minute in the
 background with no active agents, services, commands or queued messages in any project.
 If it cannot confirm that work has stopped or save drafts, the update waits.
 
@@ -368,7 +368,7 @@ A missing companion program makes it exit 1. The packaging script runs it on eve
 **Install Command-Line Tool** in the app menu links `coop` to the app's own coop, in
 a folder your login shell already searches. On a standard Mac, move co-op.app to Applications
 first. macOS may ask for permission to create or remove `/usr/local/bin/coop`. If your shell
-already searches `~/.local/bin`, Coop can use it without administrator access.
+already searches `~/.local/bin`, co:op can use it without administrator access.
 It never replaces a `coop` installed another way, and it refuses while the app runs from its disk
 image, where the link would break on eject. **Remove Command-Line Tool** removes only that
 link.
@@ -376,7 +376,7 @@ link.
 ## What each page reads
 
 The window lists known projects immediately and fills in saved snapshots while a
-single watcher reads live updates. The packaged app uses its bundled Coop reader
+single watcher reads live updates. The packaged app uses its bundled co:op reader
 and fetches Git history, worktrees and accounts separately. Development builds can
 use `coop status --json --watch --all-projects`. Passing paths starts a separate
 watch for each one. The window saves its state and drafts in the local configuration
@@ -499,7 +499,7 @@ listed yet, with **Show the board**; it still opens if it is listed later.
 | Tasks | Project status and the selected task’s files, including task, state, log and decision text. A Git worktree chosen in the sidebar shows the tasks of the project it belongs to, and New task files there, unless the worktree has tasks of its own |
 | Review | Project status, `coop fork review <name> --json`, `coop fork logs <name> --follow`, Git history and diffs |
 | Network | Network policy from project status, `coop net runs --all-projects --json`, `coop net watch` for live runs and `coop net inspect` for recorded runs |
-| Boxes | The selected runtime lists Coop's containers and their stats. Selecting one shows the last 300 log lines and follows new output. |
+| Boxes | The selected runtime lists co:op's containers and their stats. Selecting one shows the last 300 log lines and follows new output. |
 | Accounts | `coop credentials --json` and `coop usage --json` |
 | Overview | All of the above, `coop status --json` for the boxes running and who works in each, and `git log` for commits that carry a `Coop-Task` trailer |
 
@@ -508,7 +508,7 @@ known limit; the sidebar, the Usage tile, the Overview and the cards all count u
 An unreadable limit contributes no percentage. The 30-day amounts estimate the value of
 recorded requests at list prices, which a subscription covers. A signed-out account's card
 says so in one notice that holds its Sign in button. Shared history counts once in the provider
-and overall totals. A partial figure covers only the requests Coop could price.
+and overall totals. A partial figure covers only the requests co:op could price.
 
 ## Blocked activity
 
@@ -590,7 +590,7 @@ may reach.
   of activity across the live sessions in view.
   The menu lists projects, worktrees and forks that need approval first.
   If only one checkout is available, the button opens it directly. A project
-  with missing service rules opens Coop's offer to add them. You can also
+  with missing service rules opens co:op's offer to add them. You can also
   open a request from Needs you. The panel shows
   the review `coop approve --json` prints:
   the network mode, the rules, secrets and SSH hosts added or removed, and the file access in
@@ -754,11 +754,11 @@ local checks.
 
 **Ask Super Agent** sends this snapshot to the project conversation. The agent
 can also read recent results for the selected revision in its project context.
-Coop includes up to 24 results with links and leaves out logs and step output.
+co:op includes up to 24 results with links and leaves out logs and step output.
 
-While Review is active, Coop refreshes recent runs about every 45 seconds.
+While Review is active, co:op refreshes recent runs about every 45 seconds.
 The list covers the latest 100 runs per visible repository. Selecting an older
-commit can fetch its runs when Coop can verify that GitHub has the commit.
+commit can fetch its runs when co:op can verify that GitHub has the commit.
 A missing icon means no result is available.
 
 ### Open a GitHub pull request
@@ -770,7 +770,7 @@ first. A pushed branch with changes for the default branch offers
 **Create pull request…** when there’s no matching PR. This uses the
 existing branch and leaves uncommitted edits on your machine.
 
-For a Coop fork, choose **Create pull request…** from the menu beside
+For a co:op fork, choose **Create pull request…** from the menu beside
 the main action. In either preview, check the destination and edit the title.
 It starts as the first task's title, with "and N more" when the fork has more tasks.
 Write a summary or click the wand to draft one from task titles, completed
@@ -787,7 +787,7 @@ updated from here says why.
 The summary appears first on GitHub. Each task shows its completed
 steps, screenshots and commit links inline. Each comparison shows the original
 and latest image side by side, with the changes outlined on both. With
-numbered versions and no original, Coop compares the last two. Click a
+numbered versions and no original, co:op compares the last two. Click a
 screenshot in the desktop preview to enlarge it. Use the arrows to see the
 other versions and the comparison. GitHub shows the originals below the comparison.
 Tasks without images still appear. With no tasks, the description lists
@@ -801,11 +801,11 @@ what you haven't pushed.
 
 If the fork, tasks or destination change, a notice says the preview is out of date;
 click **Reload preview** beside it.
-Coop keeps your edited title, manually edited summary and screenshot choice.
+co:op keeps your edited title, manually edited summary and screenshot choice.
 Generate a fresh summary if you used the draft without editing it.
 Review the preview before you click **Create pull request**.
 
-Coop pushes the reviewed commit to a new `coop/…` branch. **Include screenshots**
+co:op pushes the reviewed commit to a new `coop/…` branch. **Include screenshots**
 [attaches images to the PR description](https://docs.github.com/en/github-cli/github-cli/attaching-files-with-github-cli)
 under each task. Git LFS is only needed if the fork commits LFS files.
 Turn off **Include screenshots** for a text-only PR.
@@ -826,10 +826,10 @@ Discarding the local fork leaves the PR and its branch on GitHub.
 
 If you closed a PR without merging it, choose **Reopen PR…** in the fork header.
 Check the branches, summary, completed tasks and screenshots, then click
-**Reopen PR #42**. If the source branch was deleted, Coop recreates it at
+**Reopen PR #42**. If the source branch was deleted, co:op recreates it at
 the PR's last published commit. It leaves a branch that moved to a different
-commit untouched. Once the PR is open, Coop refreshes the description from the current fork.
-The PR keeps its title, discussion and any text around Coop's task list.
+commit untouched. Once the PR is open, co:op refreshes the description from the current fork.
+The PR keeps its title, discussion and any text around co:op's task list.
 Edit the summary or click the wand to draft a new one.
 If someone edits the description on GitHub, reload the preview to see
 their changes before publishing. Merged PRs can only be viewed.
@@ -837,19 +837,19 @@ their changes before publishing. Merged PRs can only be viewed.
 If you added commits to the fork, check the list in the preview.
 **Reopen and push 2 commits**, for example, reopens the same PR and
 pushes those two commits. For an open PR, choose **Push commits…** to
-review the list first. Coop checks that the PR branch still points to
+review the list first. co:op checks that the PR branch still points to
 the saved commit and that your changes extend it.
 
-Coop remembers PRs you create on this Mac. The saved link appears while
-Coop reads the fork and checks GitHub. Returning to the same fork within
+co:op remembers PRs you create on this Mac. The saved link appears while
+co:op reads the fork and checks GitHub. Returning to the same fork within
 30 seconds can reuse the result if the commit is unchanged.
-Coop checks GitHub about every 30 seconds and when you return to the
+co:op checks GitHub about every 30 seconds and when you return to the
 window after a few seconds away. When the PR branch is ahead,
 **Get the latest 2 commits** becomes the primary action and shows the incoming count.
 Save or discard any fork edits first.
 
 Get the latest updates only the idle fork. Review the new commits before merging.
-Coop can fast-forward a linear history. Diverged branches, merge commits,
+co:op can fast-forward a linear history. Diverged branches, merge commits,
 submodule updates and Git LFS changes need manual handling.
 
 ### Review changes in your checkout
@@ -865,7 +865,7 @@ review the parent checkout. The list and diff follow edits and staging
 automatically.
 
 Review and Uncommitted changes load all files in one scrolling diff.
-Coop marks oversized previews and continues with the next file. Click a
+co:op marks oversized previews and continues with the next file. Click a
 filename in the sidebar to jump to its changes. This unfolds the file if
 needed and keeps the other matching files in view. Click a file header
 to fold it. Jumping between files leaves your selection intact.
@@ -896,7 +896,7 @@ opens the same menu from the keyboard. Discard asks you to confirm the files in 
 Only checked files and hunks go into a commit. Use **Stage file** or its
 checkbox to stage the entire file. In a modified text file, click
 **Stage** on a hunk's header row, the "Line N" row above its code, to include that block in the
-Coop commit. A cyan gutter and line numbers mark the selected edits. Red
+co:op commit. A cyan gutter and line numbers mark the selected edits. Red
 and green still distinguish removals and additions. Click **Staged** to
 leave the hunk out again. Hover to see the Git range. Changing this selection
 leaves your Git index untouched.
@@ -910,12 +910,12 @@ While the draft is being written, the field says **Writing a message…** and
 Commit says it waits for the draft; click the square Stop button in the
 same spot to cancel. You can start a new draft immediately. Hover
 over the provider icon beside the wand to see the current model. Click it
-to search signed-in providers and their models. Coop
+to search signed-in providers and their models. co:op
 remembers this choice across projects and restarts. Chat, task and review
 model choices stay separate. If the saved provider signs out, sign in again
 or choose another provider.
 
-Coop sends only the selected diff, without surrounding lines. You can edit
+co:op sends only the selected diff, without surrounding lines. You can edit
 the draft before clicking **Commit**. Offline projects, protected files,
 suspected credentials and diffs over 64 KiB require a manual message or a
 smaller selection.
@@ -923,28 +923,28 @@ smaller selection.
 **Commit** includes the full working copy of each checked file and just the
 chosen blocks of partially checked files. Other staging stays intact. A changed
 file loses its check on an external edit. Changing the branch, HEAD or Git
-staging outside Coop clears the selection.
+staging outside co:op clears the selection.
 
-Coop signs each new commit with your host Git key. If signing fails, the
+co:op signs each new commit with your host Git key. If signing fails, the
 branch and index stay unchanged. Check your Git identity and signing key,
 then retry. Once the checkout is clean, **Back to Review** counts down
 from five seconds. Click it to return immediately or **Stay** to keep
 watching for changes.
 
 Click **Discard** beside a hunk to remove just that block immediately.
-Coop keeps the other staged hunks checked when it can verify their edits.
+co:op keeps the other staged hunks checked when it can verify their edits.
 
 To discard entire files, right-click them in the sidebar, or use a row's **More** button, and confirm.
 The question names one file, or counts several; Cancel has the keyboard, and choosing other files closes it.
 The files disappear immediately while Git restores the version in HEAD
-or removes a new file. If Git refuses the discard, Coop shows the files
+or removes a new file. If Git refuses the discard, co:op shows the files
 again and explains what happened.
 
 Open **Discarded changes** at the bottom of Changed files. If the checkout is
 clean, you can also open it from Review. Expand a discard to see the lines
 that changed. For a group, expand a filename to inspect its diff. You can
 inspect saved changes even when Restore is unavailable. Some older hunks
-lack the original lines. Coop says when it cannot reconstruct them.
+lack the original lines. co:op says when it cannot reconstruct them.
 
 Choose **Restore** beside the file, group or hunk you want. Files discarded
 together come back together, including their Git staging. Other files keep
@@ -954,7 +954,7 @@ If a file or its staging has changed, the row explains why Restore is
 unavailable. For successive hunks in one file, you may need to restore the
 newer hunk first. The folder icon shows the saved data in Finder.
 
-Coop keeps completed discards outside the checkout for seven days, including
+co:op keeps completed discards outside the checkout for seven days, including
 across restarts. Whole-file discards save the original files and their staged
 patch. Text hunks save the selected patch and the edits needed to reverse it.
 Interrupted operations keep their recovery files.
@@ -981,12 +981,12 @@ A task that must run outside a box appears in Needs you with its handoff reason.
 tasks that depend on it wait in the timeline until that handoff clears.
 
 **Sign**, **Push** and **Sign and push** show progress on the button. If a
-command fails, Coop opens its output in the bottom terminal. For a failed push,
+command fails, co:op opens its output in the bottom terminal. For a failed push,
 the affected branch shows the reason when known. **Show the log** reopens the output without
 retrying the push. When the remote refused the push because it has new commits, the main button
 becomes **Update from the remote** for that project: it fetches and rebases the branch onto the
 remote, as the Shipped section's button does, and undoes an update that stops on a conflict.
-**Push** waits in the menu beside it until the update succeeds. Coop logs these commands to `~/.cache/coop-gui/run` so they can finish
+**Push** waits in the menu beside it until the update succeeds. co:op logs these commands to `~/.cache/coop-gui/run` so they can finish
 if the window closes.
 
 A change's size is shown as lines added and removed and five squares: green for the share that
@@ -1200,8 +1200,8 @@ does not name it back is not read, nor is one whose object or ref store links el
   the final steps, startup output and prompts in scrollback. Collapse the
   terminal to keep the dev server running. Closing its tab stops the foreground command.
   Quitting the desktop app also stops dev servers and Compose services it started,
-  including automatic dependencies. Coop keeps volumes, services it reused and servers
-  still needed by another running Coop box or an approved consumer's Compose stack.
+  including automatic dependencies. co:op keeps volumes, services it reused and servers
+  still needed by another running co:op box or an approved consumer's Compose stack.
   A `coop up` launched from your own terminal keeps its usual lifetime.
 - **Overview** with one project chosen offers the same start as **Start preview** in its title row,
   and Boxes and Overview read one state. With the review beside it at a small window, Overview's
@@ -1252,7 +1252,7 @@ does not name it back is not read, nor is one whose object or ref store links el
   device across all projects. Search by project, event or result. Select **Failures** or
   **Warnings** to narrow the list. Open **Startup steps** and click **Duration** to
   find the slowest step. Click a repeat count to see individual memory readings.
-  Click an event whose output Coop still keeps in this session (a command's terminal, a
+  Click an event whose output co:op still keeps in this session (a command's terminal, a
   branch action's log or an agent's startup steps) to open that output in a console tab.
   A row with nothing more than the table shows opens nothing. Hover the time for the exact
   time, and hover a row to copy the event. A failure message the app shows is listed under
@@ -1307,7 +1307,7 @@ notification. Items already waiting when the window opens do not.
 
 - Usage refreshes about every five minutes and after a sign-in change. Project status and
   network watches update independently.
-- Live tokens and cost appear when Coop reports them. An execution can identify its task
+- Live tokens and cost appear when co:op reports them. An execution can identify its task
   directly. For a network record without an execution, a single claimed task gives the
   window a fallback.
 - The window reads container figures from Apple Container or Docker. Session totals include the helpers that
@@ -1325,7 +1325,7 @@ notification. Items already waiting when the window opens do not.
 - **Connections** lists every recorded connection for the sessions shown.
   Use the arrows to move one screen at a time or scroll to any row. The
   range in the header follows the visible connections.
-- Check output stays in the window. Coop retains the result and duration of the last run.
+- Check output stays in the window. co:op retains the result and duration of the last run.
 - **Discard** asks for confirmation before removing a fork and its work. **Merge** runs
   the project's merge policy. Once a merge or check starts, the window cannot cancel it.
 
@@ -1347,7 +1347,7 @@ that attach different files under one name go one at a time. Nothing else goes o
 answer stops, and Stop still stops the agent and keeps every message. After Stop, a failed answer, an
 agent that ended or a file that is gone, the queue waits until you press **Send next**, and Return
 adds behind it. The regular window restores queued messages paused. After an interruption,
-Coop checks delivery records and refreshes the running container list. An already
+co:op checks delivery records and refreshes the running container list. An already
 dispatched message stays out of the retry queue. Windows launched with explicit flags
 use separate project transcripts and leave the regular window's drafts alone. A file named in a sent message is a tag
 with a picture or page sign. Rest the pointer on it to see its type and folder, with a thumbnail
@@ -1367,7 +1367,7 @@ your own `cargo` otherwise.
 The build needs the Xcode Command Line Tools and not a full Xcode: the Metal shaders are compiled
 when the app starts.
 
-`run` also builds a local history reader with the Go toolchain used by Coop.
+`run` also builds a local history reader with the Go toolchain used by co:op.
 The first build compiles about 400 crates and writes about 1.5 GB to `gui/target`.
 
 ## Checking it
@@ -1426,11 +1426,11 @@ open -n target/co-op.app --args --notify-test
 `fixtures/setup-plan.json`. `new-project`, `new-project-ready`, `new-project-exists` and
 `new-project-failed` show the New project form empty, filled in, on a folder that holds files, and
 after the folder could not be made; `clone`, `clone-ready`, `clone-refused`, `clone-running` and
-`clone-failed` show Clone from a URL the same way; nothing on the Mac is looked at. `apple-update` (Apple Container too old), `check-failed` (Coop could
+`clone-failed` show Clone from a URL the same way; nothing on the Mac is looked at. `apple-update` (Apple Container too old), `check-failed` (co:op could
 not check the Mac: the runtime line's notice with Check again), `tools-other` (missing tools the page does not add by itself, with their
 buttons), `uncommitted` (setup files not committed yet) and `commit-failed` (their commit failed
-because Git could not sign it) and `commit-unchecked` (every setup file is committed, but Coop could not read the
-last commit), `read-failed` (Coop could not read the project), `tool-versions-failed` (committing
+because Git could not sign it) and `commit-unchecked` (every setup file is committed, but co:op could not read the
+last commit), `read-failed` (co:op could not read the project), `tool-versions-failed` (committing
 .tool-versions alone failed), `tools-check-failed` (the check of the tools in the built sandbox failed) and
 `tools-fix-failed` (adding a missing tool stopped at a failed rebuild) show those problem lines, each
 reason in the shared notice under its line. `--setup-test <folder>` sets a real folder up the way the page does
