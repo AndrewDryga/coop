@@ -138,9 +138,12 @@ pub struct Overlap {
 pub fn pull_rebase(dir: &str) -> Result<Option<Overlap>, (String, String)> {
     let all = remote_git_within(dir, &["pull", "--rebase", "--autostash"], REMOTE_LIMIT)?;
     refresh_worktree(dir);
-    Ok(crate::model::kept_changes(&all).map(|kept| {
+    // The update worked, and Git refuses one in a checkout that already holds unmerged files. So
+    // files unmerged now are the changes it set aside and could not put back.
+    Ok(crate::model::autostash_commit(&all).and_then(|kept| {
         let files = crate::git::read(dir, &["diff", "--name-only", "--diff-filter=U", "-z"]).unwrap_or_default();
-        Overlap { kept, files: files.split('\0').filter(|f| !f.is_empty()).map(str::to_string).collect() }
+        let files: Vec<String> = files.split('\0').filter(|f| !f.is_empty()).map(str::to_string).collect();
+        (!files.is_empty()).then_some(Overlap { kept, files })
     }))
 }
 

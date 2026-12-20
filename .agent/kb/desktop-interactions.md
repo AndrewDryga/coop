@@ -1050,7 +1050,11 @@ missing service rules.
 
 Update from the remote runs `git pull --rebase --autostash` (`live::pull_rebase`). When the
 person's uncommitted changes no longer apply on the new commits, the update stands, the files hold
-conflict marks, and Git prints the commit it kept the changes as. That commit is in no stash list:
+conflict marks, and Git prints the commit it kept the changes as (`Created autostash: <id>`). The
+app tells an overlap by that line plus unmerged files after an update that worked, never by Git's
+sentence about the conflict: Git 2.47 says "Applying autostash resulted in conflicts", Git 2.56
+"Your local changes are stashed, however applying them resulted in conflicts", and the CI runner
+has the newer one. That commit is in no stash list:
 the app's protected Git view keeps no reflog, so nothing but the printed ID names it, and
 `git gc` may prune it once it is older than Git's prune age. `Shell::keep_branch_conflict` writes
 the overlap to `kept-changes.json` in the app's state folder (checkout, branch, files, commit ID),
@@ -1061,7 +1065,8 @@ marks resolved while the app was closed, removes the record. Read such an ID wit
 number.
 
 ## Changelog
-- 2026-12-19 — an overlap left by Update from the remote is written down and read back at start.
+- 2026-12-19 — an overlap left by Update from the remote is written down and read back at start;
+  it is told by unmerged files, since Git 2.56 reworded the autostash conflict.
 - 2026-12-18 — `Reveals` brings Tab's reveal to `uniform_list` and `list`; the innermost control's place wins.
 - 2026-12-18 — Tab scrolls the focused row into view through `Reveal`, once per move.
 - 2026-12-18 — A tracked focus handle replaces the element's tab stop; `confirm_opener` handles are tab stops.

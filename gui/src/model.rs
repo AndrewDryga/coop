@@ -4817,12 +4817,10 @@ pub fn overlap_asked(text: &str) -> Option<(String, String)> {
     (overlap_ask(branch, upstream, kept) == text).then(|| (branch.to_string(), upstream.to_string()))
 }
 
-/// The commit git kept a person's uncommitted changes as, when an update put them back on top of
-/// the new commits and they no longer applied. Read from what `git pull --autostash` printed.
-pub fn kept_changes(output: &str) -> Option<String> {
-    if !output.contains("Applying autostash resulted in conflicts") {
-        return None;
-    }
+/// The commit `git pull --autostash` set a person's uncommitted changes aside as, read from what
+/// it printed. Whether they applied again afterwards is read from the checkout, not from Git's
+/// sentence about it, which changed between Git 2.47 and 2.56.
+pub fn autostash_commit(output: &str) -> Option<String> {
     let sha = output.lines().find_map(|l| l.strip_prefix("Created autostash: "))?.trim();
     (!sha.is_empty() && sha.chars().all(|c| c.is_ascii_hexdigit())).then(|| sha.to_string())
 }
@@ -6746,8 +6744,12 @@ mod preset_tests {
         assert_eq!(super::overlap_asked(&ask), Some(("main".to_string(), "origin/main".to_string())));
         assert_eq!((super::rebase_asked(&ask), super::overlap_asked(&format!("{ask} More."))), (None, None));
         let popped = "Created autostash: c883ea3\nApplying autostash resulted in conflicts.\nYour changes are safe in the stash.\n";
-        assert_eq!(super::kept_changes(popped), Some("c883ea3".to_string()));
-        assert_eq!(super::kept_changes("Created autostash: c883ea3\nApplied autostash.\n"), None);
+        assert_eq!(super::autostash_commit(popped), Some("c883ea3".to_string()));
+        // Git 2.56 says it in other words; the commit is named the same way.
+        let newer = "Created autostash: 2064432\nRebasing (1/1)Your local changes are stashed, however applying them\nresulted in conflicts.\n";
+        assert_eq!(super::autostash_commit(newer), Some("2064432".to_string()));
+        assert_eq!(super::autostash_commit("Already up to date.\n"), None);
+        assert_eq!(super::autostash_commit("Created autostash: not-a-commit\n"), None);
         let conflict = "Auto-merging a.txt\nCONFLICT (content): Merge conflict in a.txt\nerror: could not apply 1a2b3c4... Change a\nhint: Resolve all conflicts manually, mark them as resolved with\nhint: \"git add/rm <conflicted_files>\", then run \"git rebase --continue\".\nCould not apply 1a2b3c4... Change a\n";
         assert_eq!(super::git_failure(conflict), "could not apply 1a2b3c4... Change a");
         let offline = "fatal: unable to access 'https://github.com/acme/infra/': Could not resolve host: github.com\n";
