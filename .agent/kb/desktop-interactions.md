@@ -3,7 +3,7 @@ name: desktop-interactions
 description: GPUI input dispatch, overlay isolation and checks for the desktop app
 subsystem: gui
 sources: [gui/src/git/pull_request/worktree.rs, gui/src/git/pull_request/actions.rs, gui/src/views/review/actions.rs, gui/src/views/draft.rs, gui/src/views/checkout/history.rs, internal/cli/status.go, gui/src/views/checkout/comments.rs, gui/src/views/checkout/feed.rs, gui/src/git/checkout/hunks.rs, gui/src/views/checkout/selection.rs, gui/src/views/checkout/composer.rs, internal/cli/desktop_commit.go, gui/src/approve/settings.rs, gui/src/approve.rs, internal/cli/fork_acp.go, gui/src/views/pull_request.rs, gui/src/git/pull_request.rs, gui/src/git/pull_request/publish.rs, gui/src/git/pull_request/evidence.rs, internal/forkctl/review_json.go, gui/src/ui/settings.rs, gui/src/updater.rs, gui/package.sh, gui/src/shelltool.rs, internal/cli/status_containers.go, internal/runtime/runtime.go, gui/src/changes.rs, gui/src/diagnostics.rs, gui/src/diagnostics/view.rs, gui/src/acp/switch.rs, gui/src/git/checkout/undo.rs, gui/src/git/checkout/undo/preview.rs, gui/src/views/needs.rs, gui/src/views/boxes.rs, gui/src/acp.rs, gui/src/git.rs, gui/src/git/checkout.rs, gui/src/views/checkout.rs, internal/tasks/snapshot.go, internal/tasks/reopen.go, internal/tasks/state_periods.go, gui/src/brief.rs, gui/src/queue.rs, gui/src/controls.rs, gui/src/housekeeping.rs, gui/src/input.rs, gui/src/main.rs, gui/src/selftest.rs, gui/src/probes.rs, gui/src/live.rs, internal/cli/cli.go, gui/src/ui.rs, gui/src/scroll.rs, gui/src/pieces.rs, gui/src/ui/blocked.rs, gui/src/views/lightbox.rs, gui/src/demo.rs, gui/src/model.rs, gui/src/views/review.rs, gui/src/views/review/uncommit.rs, gui/src/views/activity.rs, gui/src/views/network.rs, gui/src/views/tasks.rs, gui/src/views/timeline.rs, gui/src/markdown.rs, gui/blocked/main.go, gui/run, internal/loop/telemetry.go, internal/networkstate/execution.go, gui/src/views/switcher.rs, gui/src/setup.rs, internal/cli/init_plan.go]
-updated: 2026-12-18
+updated: 2026-12-19
 ---
 
 The desktop app has its own Rust build. From `gui/`, `cargo test --locked` exercises
@@ -1046,7 +1046,22 @@ services toggle. A file-only save or a mismatch leaves any review unanswered.
 Use the new document for the heading even if the previous status still mentions
 missing service rules.
 
+## Update from the remote and uncommitted changes
+
+Update from the remote runs `git pull --rebase --autostash` (`live::pull_rebase`). When the
+person's uncommitted changes no longer apply on the new commits, the update stands, the files hold
+conflict marks, and Git prints the commit it kept the changes as. That commit is in no stash list:
+the app's protected Git view keeps no reflog, so nothing but the printed ID names it, and
+`git gc` may prune it once it is older than Git's prune age. `Shell::keep_branch_conflict` writes
+the overlap to `kept-changes.json` in the app's state folder (checkout, branch, files, commit ID),
+and a start in live mode reads back every record whose files still hold conflict marks
+(`kept_conflicts`), so the branch's row names the commit after a restart. An update that works, or
+marks resolved while the app was closed, removes the record. Read such an ID with `git show` or
+`git diff <id>^1 <id>`: `git stash show` takes an abbreviated ID made only of digits for a stash
+number.
+
 ## Changelog
+- 2026-12-19 — an overlap left by Update from the remote is written down and read back at start.
 - 2026-12-18 — `Reveals` brings Tab's reveal to `uniform_list` and `list`; the innermost control's place wins.
 - 2026-12-18 — Tab scrolls the focused row into view through `Reveal`, once per move.
 - 2026-12-18 — A tracked focus handle replaces the element's tab stop; `confirm_opener` handles are tab stops.

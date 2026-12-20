@@ -8609,7 +8609,7 @@ impl Shell {
                     } else if this.branch_conflicts.get(name).is_none_or(|c| c.kept.is_none()) {
                         // Overlapping changes stay until an update works: git refuses one while
                         // their conflict marks are there.
-                        this.branch_conflicts.remove(name);
+                        this.forget_branch_conflict(name);
                     }
                 }
                 let failed = pulled.iter().find_map(|((dir, _), r)| r.as_ref().err().map(|(_, all)| (dir.clone(), all.clone())));
@@ -8646,7 +8646,7 @@ impl Shell {
             world.project(project).and_then(|p| p.branch.as_ref()).map(|b| (b.name.clone(), b.upstream.clone()))
         };
         if let Some((branch, upstream)) = names {
-            self.branch_conflicts.insert(project.to_string(), crate::ui::BranchConflict { branch, upstream, files, kept, asked: false, progress: Vec::new() });
+            self.keep_branch_conflict(project, crate::ui::BranchConflict { branch, upstream, files, kept, asked: false, progress: Vec::new() });
         }
     }
 

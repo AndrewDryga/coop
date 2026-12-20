@@ -334,6 +334,72 @@ fn conflict_marks(dir: &str, path: &str) -> Option<usize> {
     let text = std::fs::read(&file).ok()?;
     Some(text.split(|b| *b == b'\n').filter(|line| line.starts_with(b"<<<<<<< ")).count())
 }
+/// Where the overlaps an update left are written, so a restart still names the commit that holds
+/// a person's changes: that commit is in no stash list.
+fn kept_file() -> std::path::PathBuf {
+    // A test's scratch checkouts are not this Mac's projects.
+    #[cfg(test)]
+    return std::env::temp_dir().join(format!("coop-gui-test-{}", std::process::id())).join("kept-changes.json");
+    #[cfg(not(test))]
+    live::state_dir().join("kept-changes.json")
+}
+
+fn kept_records() -> serde_json::Map<String, serde_json::Value> {
+    std::fs::read(kept_file()).ok().and_then(|data| serde_json::from_slice(&data).ok()).unwrap_or_default()
+}
+
+fn write_kept(records: &serde_json::Map<String, serde_json::Value>) {
+    let file = kept_file();
+    if let (Some(folder), Ok(data)) = (file.parent(), serde_json::to_vec(records)) {
+        let _ = std::fs::create_dir_all(folder);
+        let _ = std::fs::write(file, data);
+    }
+}
+
+/// Writes a project's overlap down: its checkout, branch, files and the commit that holds the
+/// changes as they were.
+fn remember_kept(project: &str, dir: &str, conflict: &BranchConflict) {
+    let Some(kept) = &conflict.kept else { return };
+    let mut records = kept_records();
+    records.insert(
+        project.to_string(),
+        serde_json::json!({"dir": dir, "branch": conflict.branch, "upstream": conflict.upstream, "files": conflict.files, "kept": kept}),
+    );
+    write_kept(&records);
+}
+
+fn forget_kept(project: &str) {
+    let mut records = kept_records();
+    if records.remove(project).is_some() {
+        write_kept(&records);
+    }
+}
+
+/// The overlaps written down before the app last quit whose files still hold conflict marks. One
+/// a person resolved since then is dropped from the file.
+fn kept_conflicts() -> HashMap<String, BranchConflict> {
+    let records = kept_records();
+    let mut still = serde_json::Map::new();
+    let mut conflicts = HashMap::new();
+    for (project, record) in &records {
+        let text = |key: &str| record[key].as_str().unwrap_or_default().to_string();
+        let files: Vec<String> = record["files"].as_array().map(|f| f.iter().filter_map(|f| f.as_str().map(str::to_string)).collect()).unwrap_or_default();
+        let (dir, kept) = (text("dir"), text("kept"));
+        let named = (7..=64).contains(&kept.len()) && kept.chars().all(|c| c.is_ascii_hexdigit());
+        if !named || !files.iter().any(|path| conflict_marks(&dir, path).is_some_and(|marks| marks > 0)) {
+            continue;
+        }
+        still.insert(project.clone(), record.clone());
+        conflicts.insert(
+            project.clone(),
+            BranchConflict { branch: text("branch"), upstream: text("upstream"), files, kept: Some(kept), asked: false, progress: Vec::new() },
+        );
+    }
+    if still.len() != records.len() {
+        write_kept(&still);
+    }
+    conflicts
+}
 mod settings;
 mod shortcuts;
 pub use settings::{Preferences, Sheet, runtime_notice};
@@ -2107,7 +2173,7 @@ impl Shell {
             push_retried: HashSet::new(),
             remotes_read: None,
             remotes_reading: false,
-            branch_conflicts: HashMap::new(),
+            branch_conflicts: if mode == Mode::Live { kept_conflicts() } else { HashMap::new() },
             branch_new,
             branch_list: None,
             branch_busy: None,
@@ -8430,13 +8496,31 @@ impl Shell {
         .detach();
     }
 
+    /// Keeps a project branch's conflict with its remote for the branch's row. An overlap is
+    /// also written down, so the row names the commit that holds the changes after a restart.
+    pub(crate) fn keep_branch_conflict(&mut self, project: &str, conflict: BranchConflict) {
+        if self.mode == Mode::Live {
+            match self.project_path(project) {
+                Some(dir) if conflict.kept.is_some() => remember_kept(project, &dir, &conflict),
+                _ => forget_kept(project),
+            }
+        }
+        self.branch_conflicts.insert(project.to_string(), conflict);
+    }
+
+    pub(crate) fn forget_branch_conflict(&mut self, project: &str) {
+        if self.branch_conflicts.remove(project).is_some_and(|c| c.kept.is_some()) && self.mode == Mode::Live {
+            forget_kept(project);
+        }
+    }
+
     /// Whether the project's agent is at work or has a message waiting.
     pub fn agent_at_work(&self, project: &str) -> bool {
         self.project_threads.get(project).is_some_and(|t| t.busy()) || self.queues.waits(&crate::queue::To::Agent(project.to_string()))
     }
 
     pub(crate) fn updated(&mut self, project: &str) {
-        self.branch_conflicts.remove(project);
+        self.forget_branch_conflict(project);
         if let Some(op) = self.op.as_ref().filter(|op| op.kind == OpKind::Push) {
             op.state.lock().unwrap_or_else(|e| e.into_inner()).updated(project);
         }
@@ -13413,5 +13497,46 @@ mod thumbnail_tests {
         super::stop_thumbnails();
         assert_eq!(running.wait().unwrap().signal(), Some(libc::SIGKILL));
         assert!(super::THUMBNAILING.lock().unwrap().is_empty());
+    }
+}
+
+#[cfg(test)]
+mod kept_tests {
+    use super::*;
+
+    /// An overlap is written down and read back after a restart for as long as its files hold
+    /// conflict marks. One the person resolved, or whose commit ID is not one, is dropped.
+    #[test]
+    fn an_overlap_outlives_a_restart_until_its_marks_are_resolved() {
+        let dir = std::env::temp_dir().join(format!("coop-gui-kept-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let at = dir.to_string_lossy().to_string();
+        std::fs::write(dir.join("b.txt"), "<<<<<<< Updated upstream\ntheirs\n=======\nmine\n>>>>>>> Stashed changes\n").unwrap();
+        let conflict = |kept: &str| BranchConflict {
+            branch: "main".into(),
+            upstream: "origin/main".into(),
+            files: vec!["b.txt".into()],
+            kept: Some(kept.into()),
+            asked: false,
+            progress: Vec::new(),
+        };
+        remember_kept("api", &at, &conflict("1852495"));
+        remember_kept("web", &at, &conflict("not a commit"));
+        let read = kept_conflicts();
+        assert_eq!(read.get("api").and_then(|c| c.kept.as_deref()), Some("1852495"));
+        assert_eq!(read.get("api").map(|c| (c.branch.as_str(), c.upstream.as_str(), c.files.len())), Some(("main", "origin/main", 1)));
+        assert!(!read.contains_key("web"));
+        assert!(!kept_records().contains_key("web"));
+        // Resolved by hand while the app was closed: the next start has nothing to show.
+        std::fs::write(dir.join("b.txt"), "mine\n").unwrap();
+        assert!(kept_conflicts().is_empty());
+        assert!(kept_records().is_empty());
+        // An update that worked forgets it at once.
+        std::fs::write(dir.join("b.txt"), "<<<<<<< Updated upstream\n").unwrap();
+        remember_kept("api", &at, &conflict("1852495"));
+        forget_kept("api");
+        assert!(kept_conflicts().is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
