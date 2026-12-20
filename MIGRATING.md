@@ -11,7 +11,11 @@ This version reads one version of each record it keeps under `~/.local/state/coo
 `~/.config/coop`, and no longer names the older version that could convert an old one.
 A record in an older format is refused with a message that names the file. Finish or
 remove forks, reviews and claimed tasks that an older version started before you upgrade,
-or remove the named file afterwards. Session data on a worker is the exception: run
+or remove the named file afterwards. Network approvals and withdrawals that v11.3.0 or
+earlier saved are no longer looked for: a project that such a file barred is not barred
+by it, so withdraw it again with this version. Fork records that v12.0.0 or earlier kept in
+`<repo>-forks/.coop` are not read either: stop and merge or remove such forks first.
+Session data on a worker is the exception: run
 `coop sessions check` with the new build before you swap it.
 
 ### Name the recommended option when blocking a task
