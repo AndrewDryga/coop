@@ -439,7 +439,7 @@ func awaitingApprovalNote(waits []string) string {
 		return ""
 	}
 	return "\n# Network change waiting for approval\n" +
-		".agent/project.yaml asks for " + strings.Join(waits, ", ") + " that nobody approved yet.\n" +
+		"The project's settings now add " + strings.Join(waits, ", ") + ", and nobody approved that yet.\n" +
 		"This box has only the access approved before, so what the change adds is not available.\n" +
 		"Don't retry it or work around it. Say what waits; the human approves it with \"coop approve\" on the host.\n"
 }

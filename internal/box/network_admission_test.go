@@ -442,7 +442,7 @@ func TestAdmitNetworkRunsOnTheApprovalWhileAnAdditionWaits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if note := awaitingApprovalNote(awaitingAccess(cfg, RunSpec{Repo: repo, Workdir: repo}, p, repo)); !strings.Contains(note, "asks for network rules that nobody approved yet") {
+	if note := awaitingApprovalNote(awaitingAccess(cfg, RunSpec{Repo: repo, Workdir: repo}, p, repo)); !strings.Contains(note, "now add network rules, and nobody approved that yet") {
 		t.Fatalf("the agent's note = %q; want it to name the network rules", note)
 	}
 	writeCopyFixture(t, file, earlier)
